@@ -17,18 +17,12 @@ router.post('/auth/login', (req, res) => {
     if (!username || !password) {
       return res.status(400).json({ error: 'username and password required' });
     }
-    const user = db.prepare('SELECT * FROM app_users WHERE username = ?').get(username);
+    const user = db.prepare('SELECT * FROM app_users WHERE LOWER(username) = LOWER(?)').get(username);
     if (!user) return res.status(401).json({ error: 'invalid credentials' });
     const stored = user.password_hash || '';
-    const looksHashed = stored.startsWith('$2');
-    const ok = looksHashed ? bcrypt.compareSync(password, stored) : password === stored;
+    // SECURITY (rule #4): passwords are ALWAYS bcrypt-hashed — no plaintext comparison, no auto-upgrade.
+    const ok = stored.startsWith('$2') && bcrypt.compareSync(password, stored);
     if (!ok) return res.status(401).json({ error: 'invalid credentials' });
-    if (!looksHashed) {
-      db.prepare('UPDATE app_users SET password_hash = ? WHERE id = ?').run(
-        bcrypt.hashSync(password, 10),
-        user.id
-      );
-    }
 
     const token = jwt.sign({ uid: user.id, username: user.username, role: user.role }, JWT_SECRET, {
       expiresIn: JWT_EXPIRES_IN,

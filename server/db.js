@@ -5,6 +5,8 @@ const Database = require('better-sqlite3');
 const path = require('path');
 
 const dbDir = process.env.DATABASE_DIR || __dirname;
+// Ensure the DB directory exists before opening (fixes "directory does not exist" in tests and fresh installs)
+require('fs').mkdirSync(dbDir, { recursive: true });
 const db = new Database(path.join(dbDir, 'database.sqlite'));
 db.pragma('journal_mode = WAL');
 db.pragma('synchronous = NORMAL');
