@@ -1,0 +1,97 @@
+import { describe, it, expect } from 'vitest';
+import {
+  parseProduct,
+  parseCustomer,
+  parseDocument,
+  parseLedgerEntry,
+  toArr,
+  toObj,
+} from '../parseProduct';
+
+describe('parseProduct utils', () => {
+  it('toArr handles arrays and json strings', () => {
+    expect(toArr([1, 2])).toEqual([1, 2]);
+    expect(toArr('[1, 2]')).toEqual([1, 2]);
+    expect(toArr('invalid')).toEqual([]);
+    expect(toArr(null)).toEqual([]);
+    expect(toArr('{"a":1}')).toEqual([]); // not an array
+  });
+
+  it('toObj handles objects and json strings', () => {
+    expect(toObj({ a: 1 })).toEqual({ a: 1 });
+    expect(toObj('{"a": 1}')).toEqual({ a: 1 });
+    expect(toObj('invalid')).toEqual({});
+    expect(toObj(null)).toEqual({});
+    expect(toObj('[1, 2]')).toEqual({}); // not an object
+  });
+
+  it('parseProduct parses correctly', () => {
+    expect(
+      parseProduct({
+        id: 'p1',
+        name: 'Product 1',
+        buyPrice: 10,
+      })
+    ).toMatchObject({
+      id: 'p1',
+      name: 'Product 1',
+      buyPrice: 10,
+      category: '',
+      shopStock: 0,
+      warehouseStock: 0,
+      sellPrice: 0,
+    });
+
+    expect(parseProduct('invalid')).toMatchObject({ id: '', name: '', buyPrice: 0 });
+  });
+
+  it('parseCustomer parses correctly', () => {
+    expect(
+      parseCustomer({
+        id: 1,
+        name: 'Cust 1',
+        debt: 100,
+        blacklist: true,
+      })
+    ).toMatchObject({
+      id: 1,
+      name: 'Cust 1',
+      debt: 100,
+      blacklist: true,
+      balance: 0,
+      creditLimit: null,
+    });
+
+    expect(parseCustomer({ currentDebt: 50 })).toMatchObject({ debt: 50 });
+  });
+
+  it('parseDocument parses correctly', () => {
+    expect(
+      parseDocument({
+        id: 'd1',
+        amount: 500,
+        type: 'invoice',
+      })
+    ).toMatchObject({
+      id: 'd1',
+      amount: 500,
+      type: 'invoice',
+    });
+  });
+
+  it('parseLedgerEntry parses correctly', () => {
+    expect(
+      parseLedgerEntry({
+        id: 'l1',
+        debit: 100,
+        credit: 50,
+        details: '[1]',
+      })
+    ).toMatchObject({
+      id: 'l1',
+      debit: 100,
+      credit: 50,
+      details: [1],
+    });
+  });
+});

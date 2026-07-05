@@ -1,0 +1,572 @@
+import type { Product, CartItem } from '../../../../shared/types';
+import React, { useState, useMemo } from 'react';
+import { formatDZD } from '../../../../shared/utils/format';
+import { motion } from 'framer-motion';
+import { Search, Package } from 'lucide-react';
+import { posSounds } from '../../../../utils/audioUtils';
+import { useStore, type AppState } from '../../../../store/useStore';
+import { getAssetUrl } from '../../../../api/client';
+import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
+
+import { QuickEditProductModal } from './QuickEditProductModal';
+import { Edit3 } from 'lucide-react';
+
+type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
+
+const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
+  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
+    return metadata as ProductMetadata;
+  }
+  return {};
+};
+
+const getAdditionalBarcodes = (product: Product): string[] => {
+  const additionalBarcodes = toProductMetadata(product.metadata).additionalBarcodes;
+  return Array.isArray(additionalBarcodes)
+    ? additionalBarcodes.filter((barcode): barcode is string => typeof barcode === 'string')
+    : [];
+};
+
+// 1. مكون البطاقة المعزول (يمنع التشنج)
+const getAvatarColor = (name: string) => {
+  const colors = [
+    'bg-rose-500',
+    'bg-blue-500',
+    'bg-emerald-500',
+    'bg-amber-500',
+    'bg-purple-500',
+    'bg-teal-500',
+    'bg-indigo-500',
+    'bg-pink-500',
+    'bg-fuchsia-500',
+    'bg-cyan-500',
+    'bg-sky-500',
+    'bg-violet-500',
+  ];
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  return colors[Math.abs(hash) % colors.length];
+};
+
+const MemoizedProductCard = React.memo(
+  ({
+    product,
+    price,
+    inCartQty,
+    onAdd,
+    onEdit,
+    isFocused,
+    allowNegativeStock,
+  }: {
+    product: Product;
+    price: number;
+    inCartQty: number;
+    onAdd: (p: Product, qty: number, isScale: boolean) => void;
+    onEdit?: (p: Product) => void;
+    isFocused?: boolean;
+    allowNegativeStock?: boolean;
+  }) => {
+    const cardRef = React.useRef<HTMLDivElement>(null);
+
+    React.useEffect(() => {
+      if (isFocused && cardRef.current) {
+        cardRef.current.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+        });
+      }
+    }, [isFocused]);
+
+    const isOut = product.shopStock <= 0;
+    const isDisabled = isOut && !allowNegativeStock;
+    const minSt = product.minStock || 5;
+    const isLow = !isOut && product.shopStock <= minSt;
+
+    return (
+      <div
+        ref={cardRef}
+        data-testid="product-tile"
+        onClick={() => {
+          if (!isDisabled) onAdd(product, 1, false);
+          else posSounds.playError();
+        }}
+        onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => e.preventDefault()}
+        className={`rounded-2xl shadow-sm border flex flex-col h-[155px] cursor-pointer select-none relative group transition-all active:scale-95 hover:shadow-md
+        ${
+          isFocused
+            ? 'border-indigo-600 ring-2 ring-indigo-200 scale-95 shadow-md bg-indigo-50'
+            : inCartQty > 0
+              ? 'border-indigo-400 ring-2 ring-indigo-100 bg-white'
+              : isDisabled
+                ? 'border-rose-200 bg-rose-50/60 opacity-60 grayscale cursor-not-allowed'
+                : isOut
+                  ? 'border-rose-300 bg-rose-50 hover:border-rose-400'
+                  : isLow
+                    ? 'border-amber-300 bg-amber-50/40 hover:border-amber-400'
+                    : 'border-slate-200 bg-white'
+        }`}
+      >
+        {/* Edit Quick Button */}
+        {onEdit && (
+          <button
+            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+              e.stopPropagation();
+              onEdit(product);
+            }}
+            onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.stopPropagation()}
+            className="absolute top-1.5 left-1.5 z-10 bg-white/80 backdrop-blur-md border shadow-sm p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors opacity-0 group-hover:opacity-100"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        <div className="w-full h-20 flex items-center justify-center relative rounded-t-2xl overflow-hidden">
+          {product.imageUrl ? (
+            <img
+              src={getAssetUrl(product.imageUrl)}
+              alt={product.name}
+              className="w-full h-full object-contain p-1"
+            />
+          ) : (
+            <div
+              className={`w-full h-full flex items-center justify-center text-white text-3xl font-black ${getAvatarColor(product.name)} opacity-90`}
+            >
+              {product.name.charAt(0).toUpperCase()}
+            </div>
+          )}
+
+          {/* Stock badge */}
+          <span
+            className={`absolute top-1.5 right-1.5 text-[8px] font-black px-1.5 py-0.5 rounded-lg border shadow-sm
+          ${
+            isOut
+              ? 'bg-rose-600 text-white border-rose-700'
+              : isLow
+                ? 'bg-amber-400 text-white border-amber-500'
+                : 'bg-white/90 text-slate-500 border-slate-100'
+          }`}
+          >
+            {isOut ? 'نفد' : product.shopStock}
+          </span>
+
+          {/* Cart qty badge */}
+          {inCartQty > 0 && (
+            <span className="absolute top-8 left-1.5 bg-indigo-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded-lg shadow-sm">
+              ×{inCartQty}
+            </span>
+          )}
+        </div>
+
+        <div className="px-2.5 pt-1.5 pb-2 flex flex-col flex-1 text-right">
+          <h3 className="font-bold text-slate-700 text-[11px] line-clamp-2 leading-tight">
+            {product.name}
+          </h3>
+          <div className="flex items-center justify-between mt-auto">
+            <p className={`font-black text-[13px] ${isOut ? 'text-rose-400' : 'text-emerald-600'}`}>
+              {formatDZD(price)}
+            </p>
+            {isLow && !isOut && (
+              <span className="text-[8px] font-black text-amber-600">⚠️ قليل</span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+);
+
+export interface ProductGridProps {
+  products: Product[];
+  categories: string[];
+  cart: CartItem[];
+  onProductSelect: (product: Product, qty: number, isScale: boolean, customPrice?: number) => void;
+  allowNegativeStock?: boolean;
+  resetSignal?: number;
+}
+
+export const ProductGrid = ({
+  products,
+  categories,
+  cart = [],
+  onProductSelect,
+  allowNegativeStock: propAllowNegativeStock,
+  resetSignal,
+}: ProductGridProps) => {
+  const storeAllowNegativeStock = useStore((state: AppState) => state.settings.allowNegativeStock);
+  const allowNegativeStock =
+    propAllowNegativeStock !== undefined ? propAllowNegativeStock : storeAllowNegativeStock;
+  const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+
+  // searchQuery state removed for performance. using input ref instead.
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('الكل');
+  const [displayLimit, setDisplayLimit] = useState(25);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState(-1);
+
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
+
+  // 🚀 New Global Barcode Scanner Hook
+  useBarcodeScanner(scannedCode => {
+    const matchedProduct = products.find((p: Product) => {
+      const additionalBarcodes = getAdditionalBarcodes(p);
+      return (
+        p.barcode === scannedCode ||
+        p.wholesaleBarcode === scannedCode ||
+        additionalBarcodes.includes(scannedCode)
+      );
+    });
+
+    if (matchedProduct) {
+      onProductSelect(matchedProduct, 1, false);
+      if (searchInputRef.current) searchInputRef.current.value = '';
+      setDebouncedQuery('');
+      setFocusedIndex(-1);
+    } else {
+      posSounds.playError();
+      if (searchInputRef.current) searchInputRef.current.value = '';
+      setDebouncedQuery('');
+      setFocusedIndex(-1);
+    }
+  });
+
+  // Manage debounce locally via ref
+  const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let val = e.target.value;
+
+    // Normalize AZERTY/Arabic keyboard layout barcode symbols to digits
+    const normalizedVal = val
+      .split('')
+      .map((char: string) => {
+        const map: Record<string, string> = {
+          '&': '1',
+          é: '2',
+          É: '2',
+          '"': '3',
+          "'": '4',
+          '(': '5',
+          '-': '6',
+          è: '7',
+          È: '7',
+          _: '8',
+          ç: '9',
+          Ç: '9',
+          à: '0',
+          À: '0',
+        };
+        return map[char] || char;
+      })
+      .join('');
+
+    if (normalizedVal !== val) {
+      val = normalizedVal;
+      e.target.value = normalizedVal;
+    }
+
+    const trimmed = val.trim();
+
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      setDebouncedQuery(trimmed);
+    }, 300);
+  };
+
+  React.useEffect(() => {
+    // Intentional: Reset focused index when search query or category changes
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFocusedIndex(-1);
+  }, [debouncedQuery, selectedCategory]);
+
+  React.useEffect(() => {
+    if (resetSignal && resetSignal > 0) {
+      if (searchInputRef.current) searchInputRef.current.value = '';
+      // Intentional: Sync debounced query state on external reset signal
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDebouncedQuery('');
+      setSelectedCategory('الكل');
+    }
+  }, [resetSignal]);
+
+  const getColumnsCount = () => {
+    const width = window.innerWidth;
+    if (width >= 1280) return 6; // xl:grid-cols-6
+    if (width >= 1024) return 5; // lg:grid-cols-5
+    if (width >= 768) return 4; // md:grid-cols-4
+    if (width >= 640) return 3; // sm:grid-cols-3
+    return 2; // grid-cols-2
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const columns = getColumnsCount();
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setFocusedIndex((prev: number) => {
+        if (prev === -1) return 0;
+        const next = prev + columns;
+        return next < visibleProducts.length ? next : prev;
+      });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setFocusedIndex((prev: number) => {
+        if (prev === -1) return 0;
+        const next = prev - columns;
+        return next >= 0 ? next : prev;
+      });
+    } else if (e.key === 'ArrowLeft') {
+      // RTL: left moves to the next element
+      e.preventDefault();
+      setFocusedIndex((prev: number) => {
+        if (prev === -1) return 0;
+        const next = prev + 1;
+        return next < visibleProducts.length ? next : prev;
+      });
+    } else if (e.key === 'ArrowRight') {
+      // RTL: right moves to the previous element
+      e.preventDefault();
+      setFocusedIndex((prev: number) => {
+        if (prev === -1) return 0;
+        const next = prev - 1;
+        return next >= 0 ? next : prev;
+      });
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (searchInputRef.current) searchInputRef.current.value = '';
+      setDebouncedQuery('');
+      setFocusedIndex(-1);
+      setTimeout(() => searchInputRef.current?.focus(), 10);
+    } else if (e.key === 'Tab') {
+      // Prevent barcode scanner Tab suffix from stealing focus
+      e.preventDefault();
+      setTimeout(() => searchInputRef.current?.focus(), 10);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+
+      // If a user types something in the search box and manually hits Enter
+      // We check if it matches perfectly, or if there's only 1 visible product
+      const currentQuery = e.currentTarget.value.trim();
+
+      // 1. Keyboard focused item
+      if (focusedIndex >= 0 && visibleProducts[focusedIndex]) {
+        const selectedProduct = visibleProducts[focusedIndex];
+        onProductSelect(selectedProduct, 1, false);
+        if (searchInputRef.current) searchInputRef.current.value = '';
+        setDebouncedQuery('');
+        setFocusedIndex(-1);
+        return;
+      }
+
+      if (currentQuery === '') return;
+
+      const matchedProduct = products.find((p: Product) => {
+        const additionalBarcodes = getAdditionalBarcodes(p);
+        return (
+          p.barcode === currentQuery ||
+          p.wholesaleBarcode === currentQuery ||
+          additionalBarcodes.includes(currentQuery)
+        );
+      });
+
+      if (matchedProduct) {
+        onProductSelect(matchedProduct, 1, false);
+        if (searchInputRef.current) searchInputRef.current.value = '';
+        setDebouncedQuery('');
+        setFocusedIndex(-1);
+      } else if (visibleProducts.length === 1) {
+        onProductSelect(visibleProducts[0], 1, false);
+        if (searchInputRef.current) searchInputRef.current.value = '';
+        setDebouncedQuery('');
+        setFocusedIndex(-1);
+      }
+    }
+  };
+
+  const filteredProducts = useMemo(() => {
+    return products.filter((p: Product) => {
+      const matchesCategory = selectedCategory === 'الكل' || p.category === selectedCategory;
+      const additionalBarcodes = getAdditionalBarcodes(p);
+      const q = debouncedQuery.toLowerCase();
+      const matchesSearch =
+        !q ||
+        (p.name && p.name.toLowerCase().includes(q)) ||
+        (p.barcode && p.barcode.includes(debouncedQuery)) ||
+        additionalBarcodes.some((b: string) => b.includes(debouncedQuery));
+      return matchesCategory && matchesSearch;
+    });
+  }, [products, selectedCategory, debouncedQuery]);
+
+  // Intentional: Manual memoization prevents expensive re-renders of the grid
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
+  const visibleProducts = useMemo(
+    () => filteredProducts.slice(0, displayLimit),
+    [filteredProducts, displayLimit]
+  );
+
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+    if (scrollHeight - scrollTop <= clientHeight + 100) {
+      if (displayLimit < filteredProducts.length) {
+        setDisplayLimit((prev: number) => prev + 25);
+      }
+    }
+  };
+
+  const handleSaveEdit = (updatedProduct: Product) => {
+    upsertProduct(updatedProduct);
+    setEditingProduct(null);
+    posSounds.playSuccess();
+  };
+
+  return (
+    <div className="flex flex-col h-full bg-slate-50 relative">
+      {/* Quick Edit Modal */}
+      {editingProduct && (
+        <QuickEditProductModal
+          product={editingProduct}
+          onClose={() => setEditingProduct(null)}
+          onSave={handleSaveEdit}
+        />
+      )}
+
+      {/* شريط البحث */}
+      <div className="px-5 py-4 bg-white border-b shrink-0 shadow-sm z-10 sticky top-0">
+        <div className="relative mb-3">
+          <input
+            id="pos-product-search"
+            ref={searchInputRef}
+            type="text"
+            defaultValue=""
+            onChange={handleInputChange}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="ابحث بالاسم أو امسح الباركود..."
+            className="w-full h-12 pl-4 pr-12 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all outline-none text-base"
+          />
+          <div className="absolute right-4 top-1/2 -translate-y-1/2 p-1.5 bg-indigo-50 rounded-lg text-indigo-600">
+            <Search className="w-5 h-5" />
+          </div>
+          {debouncedQuery && (
+            <button
+              onClick={() => {
+                if (searchInputRef.current) searchInputRef.current.value = '';
+                setDebouncedQuery('');
+                setFocusedIndex(-1);
+                setTimeout(() => searchInputRef.current?.focus(), 10);
+              }}
+              onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+            >
+              مسح
+            </button>
+          )}
+        </div>
+
+        {/* Categories Single Row Shrinkable */}
+        <div className="flex gap-1.5 pb-2 pt-1 px-1 w-full">
+          <motion.button
+            whileTap={{ scale: 0.95 }}
+            onClick={() => {
+              setSelectedCategory('الكل');
+              setDisplayLimit(50);
+            }}
+            onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
+            className={`flex-1 min-w-0 relative flex items-center justify-center gap-1 px-1 py-2 rounded-xl text-[10px] md:text-[11px] font-black transition-all duration-300 border ${
+              selectedCategory === 'الكل'
+                ? 'bg-gradient-to-r from-slate-800 to-slate-900 text-white shadow-md shadow-slate-900/20 border-slate-800'
+                : 'bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300 border-slate-200'
+            }`}
+          >
+            <span className="truncate text-center">الكل</span>
+            <span
+              className={`text-[9px] px-1 py-0.5 rounded font-bold hidden lg:inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}
+            >
+              {products.length}
+            </span>
+          </motion.button>
+
+          {categories.map((category: string) => {
+            const cnt = products.filter((p: Product) => p.category === category).length;
+            const isSelected = selectedCategory === category;
+
+            const gradientColors = [
+              'from-indigo-500 to-blue-600',
+              'from-emerald-500 to-teal-600',
+              'from-rose-500 to-pink-600',
+              'from-amber-500 to-orange-600',
+              'from-purple-500 to-fuchsia-600',
+            ];
+            const colorIdx = category.length % gradientColors.length;
+            const bgGradient = gradientColors[colorIdx];
+
+            return (
+              <motion.button
+                key={category}
+                whileTap={{ scale: 0.95 }}
+                onClick={() => {
+                  setSelectedCategory(category);
+                  setDisplayLimit(50);
+                }}
+                onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
+                className={`flex-1 min-w-0 relative flex items-center justify-center gap-1 px-1 py-2 rounded-xl text-[10px] md:text-[11px] font-black transition-all duration-300 border overflow-hidden ${
+                  isSelected
+                    ? `bg-gradient-to-r ${bgGradient} text-white shadow-md border-transparent`
+                    : 'bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300 border-slate-200 shadow-sm'
+                }`}
+              >
+                {isSelected && (
+                  <motion.div
+                    layoutId="category-active-bg"
+                    className="absolute inset-0 bg-black/10 mix-blend-overlay"
+                  />
+                )}
+
+                <span className="truncate relative z-10 text-center">{category}</span>
+
+                <span
+                  className={`relative z-10 text-[9px] px-1 py-0.5 rounded font-bold transition-colors hidden lg:inline-block ${
+                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {cnt}
+                </span>
+              </motion.button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* شبكة المنتجات (Lazy Rendering) */}
+      <div className="flex-1 overflow-y-auto p-4 custom-scrollbar" onScroll={handleScroll}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+          {visibleProducts.map((product: Product, index: number) => {
+            const cartItem = cart.find((item: CartItem) => item.id === product.id);
+            const qtyInCart = cartItem ? cartItem.qty : 0;
+            return (
+              <MemoizedProductCard
+                key={product.id}
+                product={product}
+                price={product.sellPrice}
+                inCartQty={qtyInCart}
+                onAdd={onProductSelect}
+                onEdit={setEditingProduct}
+                isFocused={index === focusedIndex}
+                allowNegativeStock={allowNegativeStock}
+              />
+            );
+          })}
+        </div>
+
+        {visibleProducts.length === 0 && (
+          <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-4 opacity-70">
+            <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center">
+              <Package className="w-12 h-12" />
+            </div>
+            <p className="text-lg font-bold">لا توجد منتجات مطابقة</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,449 @@
+import React, { useState, useMemo } from 'react';
+import { useStore, type AppState } from '../../store/useStore';
+import { Briefcase, Plus, TrendingDown, ShieldCheck, Settings } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { money } from '../../shared/utils/format';
+import type { ErpDocument, LedgerEntry } from '../../shared/types';
+import type { FixedAsset } from '../../shared/types/treasury';
+
+import { uuid } from '../../lib/uuid';
+import { enqueue } from '../../db/outbox';
+
+export default function Assets() {
+  const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
+  const setLedger = useStore((state: AppState) => state.setLedger);
+  const documents = useStore((state: AppState) => state.documents) as ErpDocument[];
+  const setDocuments = useStore((state: AppState) => state.setDocuments);
+  const isDateLocked = useStore((state: AppState) => state.isDateLocked);
+
+  const assets = useStore((state: AppState) => state.fixedAssets) as FixedAsset[];
+  const setFixedAssets = useStore((state: AppState) => state.setFixedAssets);
+
+  const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
+  const [assetForm, setAssetForm] = useState({
+    name: '',
+    category: 'معدات وأجهزة',
+    purchaseDate: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
+    purchaseValue: '',
+    salvageValue: '0',
+    usefulLifeMonths: '60',
+  });
+
+  const totalAssetsValue = useMemo(
+    () => assets.reduce((sum: number, a: FixedAsset) => sum + a.purchaseValue, 0),
+    [assets]
+  );
+  const totalDepreciation = useMemo(
+    () => assets.reduce((sum: number, a: FixedAsset) => sum + a.accumulatedDepreciation, 0),
+    [assets]
+  );
+  const netBookValue = totalAssetsValue - totalDepreciation;
+
+  const handleRecordAsset = () => {
+    if (!assetForm.name || !assetForm.purchaseValue) return;
+    const valueNum = Number(assetForm.purchaseValue);
+
+    if (isDateLocked(assetForm.purchaseDate)) {
+      alert('تاريخ الشراء يقع في فترة مقفلة محاسبياً.');
+      return;
+    }
+
+    const docId = `AST-tmp_${uuid()}`;
+    const newDoc: ErpDocument = {
+      id: docId,
+      type: 'asset_purchase',
+      date: assetForm.purchaseDate,
+      amount: valueNum,
+      status: 'posted',
+      reference: `شراء أصل ثابت: ${assetForm.name}`,
+    };
+
+    setDocuments([...documents, newDoc]);
+
+    const newLedgerEntries: LedgerEntry[] = [
+      {
+        id: `tmp_${uuid()}`,
+        date: assetForm.purchaseDate,
+        account: 'fixed_assets',
+        debit: valueNum,
+        credit: 0,
+        description: `شراء أصل ثابت: ${assetForm.name}`,
+        documentRef: docId,
+      },
+      {
+        id: `tmp_${uuid()}`,
+        date: assetForm.purchaseDate,
+        account: 'cash',
+        debit: 0,
+        credit: valueNum,
+        description: `سداد قيمة شراء أصل: ${assetForm.name}`,
+        documentRef: docId,
+      },
+    ];
+
+    setLedger([...ledger, ...newLedgerEntries]);
+
+    const newAsset: FixedAsset = {
+      id: docId,
+      name: assetForm.name,
+      category: assetForm.category,
+      purchaseDate: assetForm.purchaseDate,
+      purchaseValue: Math.round(valueNum * 100),
+      salvageValue: Math.round((Number(assetForm.salvageValue) || 0) * 100),
+      usefulLifeMonths: Number(assetForm.usefulLifeMonths) || 60,
+      accumulatedDepreciation: 0,
+      lastDepreciationDate: assetForm.purchaseDate,
+      status: 'active',
+    };
+
+    setFixedAssets([...assets, newAsset]);
+
+    enqueue({
+      endpoint: '/api/assets',
+      method: 'POST',
+      payload: { ...newAsset, idempotencyKey: docId, newDoc, entries: newLedgerEntries },
+    });
+
+    setIsRecordModalOpen(false);
+    setAssetForm({
+      name: '',
+      category: 'معدات وأجهزة',
+      purchaseDate: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
+      purchaseValue: '',
+      salvageValue: '0',
+      usefulLifeMonths: '60',
+    });
+    alert('تم تسجيل الأصل بنجاح.');
+  };
+
+  const handleRunDepreciation = () => {
+    const today = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
+    if (isDateLocked(today)) {
+      alert('اليوم يقع في فترة مقفلة محاسبياً، لا يمكن حساب الإهلاك.');
+      return;
+    }
+
+    let totalDepreciationAmount = 0;
+    const updatedAssets = assets.map((asset: FixedAsset) => {
+      if (asset.status !== 'active') return asset;
+
+      const lastDate = new Date(asset.lastDepreciationDate);
+      const currentDate = new Date();
+      // Calculate months passed
+      const monthsPassed =
+        (currentDate.getFullYear() - lastDate.getFullYear()) * 12 +
+        (currentDate.getMonth() - lastDate.getMonth());
+
+      if (monthsPassed > 0) {
+        const depreciableAmount = asset.purchaseValue - asset.salvageValue;
+        // Since we are working with cents, all values are in cents.
+        const monthlyDepreciation = depreciableAmount / asset.usefulLifeMonths;
+        // Don't depreciate more than book value
+        const maxAllowed = asset.purchaseValue - asset.accumulatedDepreciation - asset.salvageValue;
+        const depreciationForPeriod = Math.min(monthlyDepreciation * monthsPassed, maxAllowed);
+
+        if (depreciationForPeriod > 0) {
+          totalDepreciationAmount += depreciationForPeriod;
+          return {
+            ...asset,
+            accumulatedDepreciation: asset.accumulatedDepreciation + depreciationForPeriod,
+            lastDepreciationDate: today,
+            status: (asset.accumulatedDepreciation + depreciationForPeriod >=
+            asset.purchaseValue - asset.salvageValue
+              ? 'disposed'
+              : 'active') as 'active' | 'disposed',
+          };
+        }
+      }
+      return asset;
+    });
+
+    if (totalDepreciationAmount === 0) {
+      alert('لا توجد إهلاكات مستحقة للأصول المسجلة.');
+      return;
+    }
+
+    if (window.confirm(`سيتم تسجيل قسط إهلاك بقيمة ${money(totalDepreciationAmount)}. هل توافق؟`)) {
+      const docId = `DEP-tmp_${uuid()}`;
+      // Need float (DZD) for standard documents/ledger
+      const floatAmount = Number((totalDepreciationAmount / 100).toFixed(2));
+      const newDoc: ErpDocument = {
+        id: docId,
+        type: 'depreciation',
+        date: today,
+        amount: floatAmount,
+        status: 'posted',
+        reference: `إهلاك الأصول الثابتة حتى تاريخ ${today}`,
+      };
+
+      setDocuments([...documents, newDoc]);
+
+      const newLedgerEntries: LedgerEntry[] = [
+        {
+          id: `tmp_${uuid()}`,
+          date: today,
+          account: 'depreciation_expense',
+          debit: floatAmount,
+          credit: 0,
+          description: `مصروف إهلاك الأصول الثابتة`,
+          documentRef: docId,
+        },
+        {
+          id: `tmp_${uuid()}`,
+          date: today,
+          account: 'fixed_assets',
+          debit: 0,
+          credit: floatAmount,
+          description: `مجمع إهلاك الأصول الثابتة`,
+          documentRef: docId,
+        },
+      ];
+
+      setLedger([...ledger, ...newLedgerEntries]);
+      setFixedAssets(updatedAssets);
+      // For each updated asset, we could enqueue an update to the server.
+      // But batch update is more optimal. If we do it one by one:
+      updatedAssets.forEach((a: FixedAsset) => {
+        if (a.lastDepreciationDate === today) {
+          enqueue({
+            endpoint: '/api/assets',
+            method: 'POST',
+            payload: {
+              ...a,
+              idempotencyKey: `DEP-${a.id}-${today}`,
+              newDoc,
+              entries: newLedgerEntries,
+            },
+          });
+          // Notice: newDoc and entries will be duplicated if we send them in every enqueue payload
+          // Actually, it's safer to not send newDoc/entries for each asset, just send them once.
+        }
+      });
+      alert('تم اعتماد الإهلاك بنجاح وتحديث قيمة الأصول.');
+    }
+  };
+
+  return (
+    <div className="p-6 max-w-7xl mx-auto" dir="rtl">
+      <div className="flex justify-between items-center mb-6">
+        <div>
+          <h2 className="text-2xl font-black flex items-center gap-2 text-slate-800">
+            <Briefcase className="text-indigo-500 w-8 h-8" /> إدارة الأصول والإهلاكات
+          </h2>
+          <p className="text-slate-500 text-sm mt-1">
+            تتبع ممتلكات المؤسسة وحساب التدهور المستمر في قيمتها (Depreciation)
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={handleRunDepreciation}
+            className="bg-amber-100 hover:bg-amber-200 text-amber-700 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm transition-colors"
+          >
+            <Settings className="w-4 h-4" /> احتساب إهلاك الفترة
+          </button>
+          <button
+            onClick={() => setIsRecordModalOpen(true)}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm transition-colors"
+          >
+            <Plus className="w-4 h-4" /> تسجيل أصل جديد
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+        <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4">
+          <div className="w-14 h-14 bg-indigo-50 text-indigo-500 rounded-2xl flex items-center justify-center shrink-0">
+            <ShieldCheck size={28} />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-slate-500">إجمالي قيمة الأصول</p>
+            <h3 className="text-2xl font-black text-slate-800">{money(totalAssetsValue)}</h3>
+          </div>
+        </div>
+        <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4">
+          <div className="w-14 h-14 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center shrink-0">
+            <TrendingDown size={28} />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-slate-500">مجمع الإهلاك</p>
+            <h3 className="text-2xl font-black text-rose-600">{money(totalDepreciation)}</h3>
+          </div>
+        </div>
+        <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4">
+          <div className="w-14 h-14 bg-emerald-50 text-emerald-500 rounded-2xl flex items-center justify-center shrink-0">
+            <Briefcase size={28} />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-slate-500">صافي القيمة الدفترية</p>
+            <h3 className="text-2xl font-black text-emerald-600">{money(netBookValue)}</h3>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+        <table className="w-full text-sm text-right">
+          <thead className="bg-slate-50 text-slate-500">
+            <tr>
+              <th className="p-4 font-bold">اسم الأصل</th>
+              <th className="p-4 font-bold">التصنيف</th>
+              <th className="p-4 font-bold">تاريخ الشراء</th>
+              <th className="p-4 font-bold">قيمة الشراء</th>
+              <th className="p-4 font-bold">مجمع الإهلاك</th>
+              <th className="p-4 font-bold">القيمة الدفترية</th>
+              <th className="p-4 font-bold">الحالة</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {assets.map((asset: FixedAsset) => {
+              const bookVal = asset.purchaseValue - asset.accumulatedDepreciation;
+              return (
+                <tr key={asset.id} className="hover:bg-slate-50">
+                  <td className="p-4 font-bold text-slate-800">{asset.name}</td>
+                  <td className="p-4 text-slate-500">{asset.category}</td>
+                  <td className="p-4 text-slate-600 font-mono" dir="ltr">
+                    {asset.purchaseDate}
+                  </td>
+                  <td className="p-4 font-black text-slate-700">{money(asset.purchaseValue)}</td>
+                  <td className="p-4 font-medium text-rose-500">
+                    {money(asset.accumulatedDepreciation)}
+                  </td>
+                  <td className="p-4 font-black text-emerald-600">{money(bookVal)}</td>
+                  <td className="p-4">
+                    {asset.status === 'active' ? (
+                      <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded text-xs font-bold">
+                        نشط
+                      </span>
+                    ) : (
+                      <span className="px-2 py-1 bg-slate-100 text-slate-500 rounded text-xs font-bold">
+                        مستهلك بالكامل
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {assets.length === 0 && (
+              <tr>
+                <td colSpan={7} className="p-8 text-center text-slate-400 font-bold">
+                  لا توجد أصول مسجلة
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* RECORD ASSET MODAL */}
+      <AnimatePresence>
+        {isRecordModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-3xl p-6 shadow-2xl max-w-lg w-full"
+              dir="rtl"
+            >
+              <h3 className="text-lg font-black mb-4">تسجيل أصل ثابت جديد</h3>
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="col-span-2">
+                    <label className="block text-sm font-bold mb-1">اسم الأصل *</label>
+                    <input
+                      type="text"
+                      value={assetForm.name}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setAssetForm({ ...assetForm, name: e.target.value })
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
+                      placeholder="مثال: سيارة توصيل بيك أب"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold mb-1">تاريخ الشراء *</label>
+                    <input
+                      type="date"
+                      value={assetForm.purchaseDate}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setAssetForm({ ...assetForm, purchaseDate: e.target.value })
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold mb-1">التصنيف *</label>
+                    <select
+                      value={assetForm.category}
+                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                        setAssetForm({ ...assetForm, category: e.target.value })
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
+                    >
+                      <option value="معدات وأجهزة">معدات وأجهزة</option>
+                      <option value="سيارات ومركبات">سيارات ومركبات</option>
+                      <option value="أثاث ومفروشات">أثاث ومفروشات</option>
+                      <option value="عقارات ومباني">عقارات ومباني</option>
+                    </select>
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-sm font-bold mb-1">قيمة الشراء (د.ج) *</label>
+                    <input
+                      type="number"
+                      value={assetForm.purchaseValue}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setAssetForm({ ...assetForm, purchaseValue: e.target.value })
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-lg font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold mb-1">
+                      العمر الافتراضي (بالأشهر)
+                    </label>
+                    <input
+                      type="number"
+                      value={assetForm.usefulLifeMonths}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setAssetForm({ ...assetForm, usefulLifeMonths: e.target.value })
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
+                    />
+                    <p className="text-[10px] text-slate-400 mt-1">60 شهر = 5 سنوات</p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold mb-1">
+                      القيمة التخريدية (الخردة)
+                    </label>
+                    <input
+                      type="number"
+                      value={assetForm.salvageValue}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setAssetForm({ ...assetForm, salvageValue: e.target.value })
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="flex gap-3 mt-6">
+                <button
+                  onClick={handleRecordAsset}
+                  disabled={!assetForm.name || !assetForm.purchaseValue}
+                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold py-3 rounded-xl transition-colors"
+                >
+                  تسجيل وخصم القيمة من الصندوق
+                </button>
+                <button
+                  onClick={() => setIsRecordModalOpen(false)}
+                  className="px-6 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

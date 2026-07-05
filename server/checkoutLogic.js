@@ -1,0 +1,254 @@
+const { addCents, subCents, mulCents } = require('./money');
+
+function calculateCheckout(input) {
+  const { cartTotal, amountPaid, hasCustomer, paymentMethod, creditMarkupPct } = input;
+
+  let customerDebt = input.customerDebt || 0;
+  let customerCreditBalance = input.customerCreditBalance || 0;
+
+  let effectiveTotal = cartTotal;
+  let markupAmount = 0;
+  let usedCreditBalance = 0;
+  let newDebtFromSale = 0;
+  let surplusToCredit = 0;
+  let changeDue = 0;
+  let finalDebt = customerDebt;
+  let finalCredit = customerCreditBalance;
+
+  // 1. Calculate effective total and markup
+  if (
+    hasCustomer &&
+    paymentMethod === 'credit' &&
+    creditMarkupPct > 0 &&
+    cartTotal > 0 &&
+    !input.isReturn
+  ) {
+    markupAmount = mulCents(cartTotal, creditMarkupPct / 100);
+    effectiveTotal = addCents(cartTotal, markupAmount);
+  }
+
+  // 2. No customer case
+  if (!hasCustomer) {
+    if (amountPaid > effectiveTotal) {
+      changeDue = subCents(amountPaid, effectiveTotal);
+    }
+    return {
+      effectiveTotal,
+      markupAmount,
+      usedCreditBalance: 0,
+      newDebtFromSale: 0,
+      surplusToCredit: 0,
+      changeDue,
+      finalDebt: 0,
+      finalCredit: 0,
+      finalNet: 0,
+    };
+  }
+
+  // 3. With Customer
+  if (cartTotal === 0) {
+    surplusToCredit = amountPaid;
+  } else if (paymentMethod === 'cash') {
+    if (amountPaid >= effectiveTotal) {
+      changeDue = subCents(amountPaid, effectiveTotal);
+    } else {
+      newDebtFromSale = subCents(effectiveTotal, amountPaid);
+    }
+  } else if (paymentMethod === 'credit') {
+    if (amountPaid >= effectiveTotal) {
+      surplusToCredit = subCents(amountPaid, effectiveTotal);
+    } else {
+      let remainingToPay = subCents(effectiveTotal, amountPaid);
+
+      if (customerCreditBalance > 0) {
+        if (customerCreditBalance >= remainingToPay) {
+          usedCreditBalance = remainingToPay;
+          remainingToPay = 0;
+        } else {
+          usedCreditBalance = customerCreditBalance;
+          remainingToPay = subCents(remainingToPay, usedCreditBalance);
+        }
+      }
+
+      newDebtFromSale = remainingToPay;
+    }
+  }
+
+  finalCredit = addCents(subCents(customerCreditBalance, usedCreditBalance), surplusToCredit);
+  finalDebt = addCents(customerDebt, newDebtFromSale);
+
+  if (finalCredit > 0 && finalDebt > 0) {
+    if (finalCredit >= finalDebt) {
+      finalCredit = subCents(finalCredit, finalDebt);
+      finalDebt = 0;
+    } else {
+      finalDebt = subCents(finalDebt, finalCredit);
+      finalCredit = 0;
+    }
+  }
+
+  const finalNet = subCents(finalCredit, finalDebt);
+
+  return {
+    effectiveTotal,
+    markupAmount,
+    usedCreditBalance,
+    newDebtFromSale,
+    surplusToCredit,
+    changeDue,
+    finalDebt,
+    finalCredit,
+    finalNet,
+  };
+}
+
+function buildLedgerEntries(input) {
+  const {
+    now,
+    newDocId,
+    isDebtSettlement,
+    isNetReturn,
+    advancePayment,
+    paymentMethod,
+    addChangeToCredit,
+    effectiveTotal,
+    newDebtFromSale,
+    usedCreditBalance,
+  } = input;
+
+  let surplusToCredit = input.surplusToCredit;
+
+  if (!isNetReturn && !isDebtSettlement && paymentMethod === 'cash') {
+    if (advancePayment > effectiveTotal && addChangeToCredit) {
+      surplusToCredit = subCents(advancePayment, effectiveTotal);
+    }
+  }
+
+  if (isDebtSettlement) {
+    surplusToCredit = advancePayment;
+  }
+
+  const dateStr = new Date(now).toISOString();
+  let entries = [];
+
+  if (isDebtSettlement) {
+    entries = [
+      {
+        id: `LED-${now}-1`,
+        date: dateStr,
+        account: 'Cash',
+        debit: advancePayment,
+        credit: 0,
+        description: 'دفع دين',
+        documentRef: newDocId,
+      },
+      {
+        id: `LED-${now}-2`,
+        date: dateStr,
+        account: 'AccountsReceivable',
+        debit: 0,
+        credit: advancePayment,
+        description: 'سداد دين',
+        documentRef: newDocId,
+      },
+    ];
+  } else if (isNetReturn) {
+    entries = [
+      {
+        id: `LED-${now}-1`,
+        date: dateStr,
+        account: 'AccountsReceivable',
+        debit: 0,
+        credit: effectiveTotal,
+        description: 'مبيعات مستردة (دين)',
+        documentRef: newDocId,
+      },
+      {
+        id: `LED-${now}-2`,
+        date: dateStr,
+        account: 'SalesRevenue',
+        debit: effectiveTotal,
+        credit: 0,
+        description: 'مبيعات مستردة',
+        documentRef: newDocId,
+      },
+    ];
+  } else {
+    let cashAmount = advancePayment;
+
+    if (paymentMethod === 'cash' && !addChangeToCredit && cashAmount > effectiveTotal) {
+      cashAmount = effectiveTotal;
+    }
+
+    entries.push({
+      id: `LED-${now}-SR`,
+      date: dateStr,
+      account: 'SalesRevenue',
+      debit: 0,
+      credit: effectiveTotal,
+      description: 'مبيعات',
+      documentRef: newDocId,
+    });
+
+    if (cashAmount > 0) {
+      entries.push({
+        id: `LED-${now}-CSH`,
+        date: dateStr,
+        account: 'Cash',
+        debit: cashAmount,
+        credit: 0,
+        description: 'دفع نقدي',
+        documentRef: newDocId,
+      });
+    }
+
+    if (newDebtFromSale > 0) {
+      entries.push({
+        id: `LED-${now}-AR`,
+        date: dateStr,
+        account: 'AccountsReceivable',
+        debit: newDebtFromSale,
+        credit: 0,
+        description: 'مبيعات آجل (دين)',
+        documentRef: newDocId,
+      });
+    }
+
+    if (usedCreditBalance > 0) {
+      entries.push({
+        id: `LED-${now}-UCB`,
+        date: dateStr,
+        account: 'AccountsReceivable',
+        debit: usedCreditBalance,
+        credit: 0,
+        description: 'خصم من الرصيد',
+        documentRef: newDocId,
+      });
+    }
+
+    if (surplusToCredit > 0) {
+      entries.push({
+        id: `LED-${now}-STC`,
+        date: dateStr,
+        account: 'AccountsReceivable',
+        debit: 0,
+        credit: surplusToCredit,
+        description: 'رصيد زائد للزبون',
+        documentRef: newDocId,
+      });
+    }
+  }
+
+  const totalDebit = entries.reduce((sum, e) => addCents(sum, e.debit), 0);
+  const totalCredit = entries.reduce((sum, e) => addCents(sum, e.credit), 0);
+  if (totalDebit !== totalCredit) {
+    throw new Error(`القيد غير متوازن: المدين ${totalDebit} والدائن ${totalCredit}`);
+  }
+
+  return entries;
+}
+
+module.exports = {
+  calculateCheckout,
+  buildLedgerEntries,
+};

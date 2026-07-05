@@ -1,0 +1,647 @@
+import { logger } from '../../../shared/utils/logger';
+import React, { useState, useEffect } from 'react';
+import { X, Sparkles } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { useStore, type AppState } from '../../../store/useStore';
+import type { Product } from '../../../shared/types';
+import { ProductsAPI } from '../../../api/client';
+import { uuid } from '../../../lib/uuid';
+
+type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
+type ProductFormData = {
+  name: string;
+  barcode: string;
+  additionalBarcodes: string[];
+  category: string;
+  unitType: string;
+  unitsPerPack: number;
+  wholesaleBarcode: string;
+  buyPrice: number;
+  sellPrice: number;
+  creditPrice: number;
+  wholesalePrice: number;
+  semiWholesalePrice: number;
+  shopStock: number;
+  warehouseStock: number;
+  minStock: number;
+  expiryDate: string;
+  batchNo: string;
+  imageUrl: string;
+};
+
+const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
+  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
+    return metadata as ProductMetadata;
+  }
+  return {};
+};
+
+const getAdditionalBarcodes = (metadata: Product['metadata']): string[] => {
+  const additionalBarcodes = toProductMetadata(metadata).additionalBarcodes;
+  return Array.isArray(additionalBarcodes)
+    ? additionalBarcodes.filter((barcode): barcode is string => typeof barcode === 'string')
+    : [];
+};
+
+interface ProductFormProps {
+  isOpen: boolean;
+  onClose: () => void;
+  productId?: string | number | null;
+  lang?: 'ar' | 'fr';
+}
+
+export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: ProductFormProps) {
+  const products = useStore((state: AppState) => state.products);
+  const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+
+  const [formData, setFormData] = useState<ProductFormData>({
+    name: '',
+    barcode: '',
+    additionalBarcodes: [] as string[],
+    category: 'مواد أساسية',
+    unitType: 'piece',
+    unitsPerPack: 1,
+    wholesaleBarcode: '',
+    buyPrice: 0,
+    sellPrice: 0,
+    creditPrice: 0,
+    wholesalePrice: 0,
+    semiWholesalePrice: 0,
+    shopStock: 0,
+    warehouseStock: 0,
+    minStock: 10,
+    expiryDate: '',
+    batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+    imageUrl: '',
+  });
+
+  // eslint-disable-next-line unused-imports/no-unused-vars
+  const [isFetchingImage, setIsFetchingImage] = useState(false);
+  const [newBarcode, setNewBarcode] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState('');
+
+  const addBarcode = () => {
+    const trimmedBarcode = newBarcode.trim();
+    if (!trimmedBarcode) return;
+    if (
+      !formData.additionalBarcodes.includes(trimmedBarcode) &&
+      formData.barcode !== trimmedBarcode
+    ) {
+      setFormData((prev: ProductFormData) => ({
+        ...prev,
+        additionalBarcodes: [...prev.additionalBarcodes, trimmedBarcode],
+      }));
+    }
+    setNewBarcode('');
+  };
+
+  const handleAddBarcode = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addBarcode();
+    }
+  };
+
+  const removeBarcode = (barcodeToRemove: string) => {
+    setFormData((prev: ProductFormData) => ({
+      ...prev,
+      additionalBarcodes: prev.additionalBarcodes.filter((b: string) => b !== barcodeToRemove),
+    }));
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setIdempotencyKey(`prod-submit-${uuid()}`);
+    }
+    if (productId) {
+      const p = products.find((prod: Product) => prod.id === productId);
+      if (p) {
+        setFormData({
+          name: p.name,
+          barcode: p.barcode || '',
+          additionalBarcodes: getAdditionalBarcodes(p.metadata),
+          category: p.category,
+          unitType: p.unitType || 'piece',
+          unitsPerPack: p.unitsPerPack || 1,
+          wholesaleBarcode: p.wholesaleBarcode || '',
+          buyPrice: p.buyPrice || 0,
+          sellPrice: p.sellPrice || 0,
+          creditPrice: p.creditPrice || 0,
+          wholesalePrice: p.wholesalePrice || 0,
+          semiWholesalePrice: p.semiWholesalePrice || 0,
+          shopStock: p.shopStock || 0,
+          warehouseStock: p.warehouseStock || 0,
+          minStock: p.minStock || 10,
+          expiryDate: p.expiryBatches?.[0]?.expiryDate || '',
+          batchNo:
+            p.expiryBatches?.[0]?.batchNo ||
+            `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+          imageUrl: p.imageUrl || '',
+        });
+      }
+    } else {
+      setFormData({
+        name: '',
+        barcode: '',
+        additionalBarcodes: [],
+        category: 'مواد أساسية',
+        unitType: 'piece',
+        unitsPerPack: 1,
+        wholesaleBarcode: '',
+        buyPrice: 0,
+        sellPrice: 0,
+        creditPrice: 0,
+        wholesalePrice: 0,
+        semiWholesalePrice: 0,
+        shopStock: 0,
+        warehouseStock: 0,
+        minStock: 10,
+        expiryDate: '',
+        batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+        imageUrl: '',
+      });
+    }
+  }, [productId, products, isOpen]);
+
+  const handleAIFill = () => {
+    if (!formData.name) return;
+    const name = formData.name.toLowerCase();
+    let category = formData.category;
+    let keyword = 'grocery';
+
+    if (name.includes('حليب') || name.includes('ياغورت') || name.includes('جبن')) {
+      category = 'ألبان';
+      keyword = 'dairy,milk';
+    } else if (name.includes('مشروب') || name.includes('عصير') || name.includes('ماء')) {
+      category = 'مشروبات';
+      keyword = 'beverage,juice';
+    } else if (name.includes('قهوة') || name.includes('شاي')) {
+      category = 'قهوة وشاي';
+      keyword = 'coffee,tea';
+    } else if (name.includes('بسكويت') || name.includes('شوكولاتة') || name.includes('حلوى')) {
+      category = 'حلويات';
+      keyword = 'snacks,biscuit';
+    } else if (name.includes('شامبو') || name.includes('صابون') || name.includes('إيزيس')) {
+      category = 'منظفات';
+      keyword = 'soap,shampoo';
+    }
+
+    const seed = uuid();
+    const imageUrl = `https://loremflickr.com/320/320/${keyword}/all?lock=${seed}`;
+
+    setFormData({ ...formData, category, imageUrl });
+  };
+
+  // eslint-disable-next-line unused-imports/no-unused-vars
+  const handleAutoFetchImage = async () => {
+    if (!formData.name) return;
+    setIsFetchingImage(true);
+    try {
+      const res = await ProductsAPI.fetchTempImage(formData.name);
+      if (res && res.url) {
+        setFormData((prev: ProductFormData) => ({ ...prev, imageUrl: res.url }));
+      }
+    } catch (err) {
+      logger.error(err);
+    } finally {
+      setIsFetchingImage(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    const totalStock = Number(formData.shopStock) + Number(formData.warehouseStock);
+
+    if (productId) {
+      // Edit mode
+      const existing = products.find((p: Product) => p.id === productId);
+      if (!existing) return;
+
+      const updated = {
+        ...existing,
+        ...formData,
+        metadata: {
+          ...toProductMetadata(existing.metadata),
+          additionalBarcodes: formData.additionalBarcodes,
+        },
+        status: (totalStock === 0
+          ? 'out'
+          : totalStock <= Number(formData.minStock)
+            ? 'low'
+            : 'good') as 'out' | 'low' | 'good',
+      };
+
+      try {
+        const res = await ProductsAPI.update(productId, updated);
+        if (res && res.product) {
+          await upsertProduct(res.product); // Cache server truth!
+        }
+        onClose();
+      } catch (err) {
+        logger.error('Error updating product:', err);
+      } finally {
+        setIsSubmitting(false);
+      }
+    } else {
+      // Create mode
+      const newId = `tmp_${uuid()}`;
+      const item: Product & { idempotencyKey?: string } = {
+        id: newId,
+        idempotencyKey,
+        barcode: formData.barcode || '',
+        wholesaleBarcode:
+          formData.wholesaleBarcode || (formData.barcode ? formData.barcode + '-W' : ''),
+        name: formData.name,
+        category: formData.category,
+        unitType: formData.unitType,
+        unitsPerPack: Number(formData.unitsPerPack) || 1,
+        buyPrice: Number(formData.buyPrice),
+        sellPrice: Number(formData.sellPrice),
+        creditPrice: 0,
+        wholesalePrice:
+          Number(formData.wholesalePrice) ||
+          Math.round((Number(formData.sellPrice) * 0.95) / 5) * 5,
+        semiWholesalePrice:
+          Number(formData.semiWholesalePrice) ||
+          Math.round((Number(formData.sellPrice) * 0.97) / 5) * 5,
+        shopStock: Number(formData.shopStock),
+        warehouseStock: Number(formData.warehouseStock),
+        minStock: Number(formData.minStock),
+        expiryBatches: formData.expiryDate
+          ? [
+              {
+                batchNo: formData.batchNo,
+                qty: totalStock,
+                expiryDate: formData.expiryDate,
+              },
+            ]
+          : [],
+        salesHistory: [],
+        status: (totalStock === 0
+          ? 'out'
+          : totalStock <= Number(formData.minStock)
+            ? 'low'
+            : 'good') as 'out' | 'low' | 'good',
+        linkMargin: true,
+        imageUrl: formData.imageUrl || '',
+        metadata: {
+          additionalBarcodes: formData.additionalBarcodes,
+        },
+      };
+
+      try {
+        const res = await ProductsAPI.create(item);
+        if (res && res.product) {
+          await upsertProduct(res.product); // Cache server truth!
+        }
+        onClose();
+      } catch (err) {
+        logger.error('Error saving new product:', err);
+      } finally {
+        setIsSubmitting(false);
+      }
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <AnimatePresence>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+          onClick={onClose}
+        />
+        <motion.div
+          initial={{ opacity: 0, scale: 0.95, y: 20 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.95, y: 20 }}
+          className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        >
+          <div className="flex items-center justify-between p-6 border-b border-slate-100 bg-slate-50/50">
+            <div>
+              <h2 className="text-xl font-bold text-slate-800">
+                {productId
+                  ? lang === 'ar'
+                    ? 'تعديل منتج'
+                    : 'Modifier le produit'
+                  : lang === 'ar'
+                    ? 'إضافة منتج جديد'
+                    : 'Nouveau produit'}
+              </h2>
+              <p className="text-sm text-slate-500 mt-1">
+                {lang === 'ar'
+                  ? 'أدخل تفاصيل المنتج بدقة'
+                  : 'Entrez les détails du produit avec précision'}
+              </p>
+            </div>
+            <button
+              onClick={onClose}
+              className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="p-6 overflow-y-auto custom-scrollbar">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+              {/* Section 1: Basic Info */}
+              <div className="space-y-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center font-bold">
+                    1
+                  </div>
+                  <h3 className="font-bold text-slate-800">المعلومات الأساسية</h3>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                      اسم المنتج
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={formData.name}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setFormData({ ...formData, name: e.target.value })
+                        }
+                        className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAIFill}
+                        className="px-3 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl hover:bg-indigo-100 flex items-center justify-center"
+                        title="إكمال تلقائي ذكي"
+                      >
+                        <Sparkles className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                        باركود الحبة (البيع)
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.barcode}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setFormData({ ...formData, barcode: e.target.value })
+                        }
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                        باركود الكرتون
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.wholesaleBarcode}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setFormData({ ...formData, wholesaleBarcode: e.target.value })
+                        }
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                      باركودات إضافية (تعدد الباركود للمنتج الواحد)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newBarcode}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setNewBarcode(e.target.value)
+                        }
+                        onKeyDown={handleAddBarcode}
+                        placeholder="اضغط Enter لإضافة باركود إضافي للمنتج..."
+                        className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                      />
+                    </div>
+                    {formData.additionalBarcodes && formData.additionalBarcodes.length > 0 && (
+                      <div className="flex flex-wrap gap-2 mt-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                        {formData.additionalBarcodes.map((b: string, idx: number) => (
+                          <div
+                            key={idx}
+                            className="flex items-center gap-1.5 bg-white border border-slate-200 px-3 py-1 rounded-xl text-xs font-mono shadow-sm"
+                          >
+                            <span className="text-slate-700 font-bold">{b}</span>
+                            <button
+                              type="button"
+                              onClick={() => removeBarcode(b)}
+                              className="text-rose-500 hover:text-rose-700 transition-colors ml-1 font-bold"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                        التصنيف
+                      </label>
+                      <select
+                        value={formData.category}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                          setFormData({ ...formData, category: e.target.value })
+                        }
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                      >
+                        {['مواد أساسية', 'ألبان', 'مشروبات', 'قهوة وشاي', 'حلويات', 'منظفات'].map(
+                          c => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                        الوحدة في الكرتون
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={formData.unitsPerPack}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setFormData({ ...formData, unitsPerPack: Number(e.target.value) })
+                        }
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Pricing & Stock */}
+              <div className="space-y-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold">
+                    2
+                  </div>
+                  <h3 className="font-bold text-slate-800">التسعير والمخزون</h3>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                      سعر الشراء (التكلفة)
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      value={formData.buyPrice}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setFormData({ ...formData, buyPrice: Number(e.target.value) })
+                      }
+                      className="w-full px-4 py-2.5 bg-rose-50/50 border border-rose-100 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                      سعر البيع (تجزئة)
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      value={formData.sellPrice}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                        const val = Number(e.target.value);
+                        setFormData({
+                          ...formData,
+                          sellPrice: val,
+                          wholesalePrice: Math.round((val * 0.95) / 5) * 5,
+                          semiWholesalePrice: Math.round((val * 0.97) / 5) * 5,
+                        });
+                      }}
+                      className="w-full px-4 py-2.5 bg-emerald-50/50 border border-emerald-100 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-emerald-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                      مخزون المحل
+                    </label>
+                    <input
+                      type="number"
+                      value={formData.shopStock}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setFormData({ ...formData, shopStock: Number(e.target.value) })
+                      }
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                      مخزون المستودع
+                    </label>
+                    <input
+                      type="number"
+                      value={formData.warehouseStock}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setFormData({ ...formData, warehouseStock: Number(e.target.value) })
+                      }
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                      حد التنبيه
+                    </label>
+                    <input
+                      type="number"
+                      value={formData.minStock}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setFormData({ ...formData, minStock: Number(e.target.value) })
+                      }
+                      className="w-full px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Expiry initial (Only on create, to simplify) */}
+                {!productId && (
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                        تاريخ الصلاحية (اختياري)
+                      </label>
+                      <input
+                        type="date"
+                        value={formData.expiryDate}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setFormData({ ...formData, expiryDate: e.target.value })
+                        }
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                        رقم الدفعة الآلي
+                      </label>
+                      <input
+                        type="text"
+                        disabled
+                        value={formData.batchNo}
+                        className="w-full px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-slate-500 font-mono text-sm"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </form>
+
+          <div className="p-6 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="px-6 py-2.5 rounded-xl font-medium text-slate-600 hover:bg-slate-200 transition-colors disabled:opacity-50"
+            >
+              {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+            </button>
+            <button
+              onClick={handleSubmit}
+              disabled={isSubmitting}
+              className="px-8 py-2.5 rounded-xl font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-md hover:shadow-lg transition-all active:scale-95 disabled:opacity-50 flex items-center gap-2"
+            >
+              {isSubmitting
+                ? lang === 'ar'
+                  ? 'جاري الحفظ...'
+                  : 'Enregistrement...'
+                : productId
+                  ? lang === 'ar'
+                    ? 'حفظ التعديلات'
+                    : 'Enregistrer'
+                  : lang === 'ar'
+                    ? 'إضافة المنتج'
+                    : 'Ajouter'}
+            </button>
+          </div>
+        </motion.div>
+      </div>
+    </AnimatePresence>
+  );
+}

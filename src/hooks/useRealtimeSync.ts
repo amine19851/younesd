@@ -1,0 +1,196 @@
+import { logger } from '../shared/utils/logger';
+import { useEffect } from 'react';
+import { io } from 'socket.io-client';
+import { useStore, type AppState } from '../store/useStore';
+import type { Customer, ErpDocument, LedgerEntry, Product } from '../shared/types';
+import type { Expense, ExpenseTemplate, FixedAsset, Loan } from '../shared/types/treasury';
+import { parseProduct } from '../shared/utils/parseProduct';
+import { getApiBase, getApiToken } from '../api/client';
+import toast from 'react-hot-toast';
+
+type TreasuryBootstrap = {
+  assets?: FixedAsset[];
+  loans?: Loan[];
+  expenses?: Expense[];
+  templates?: ExpenseTemplate[];
+};
+
+type TreasuryDeltaPayload = {
+  type: 'asset' | 'loan' | 'expense' | 'expense_template';
+  data: FixedAsset | Loan | Expense | ExpenseTemplate;
+};
+
+type HasId = { id: string | number };
+
+export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
+  const updateProductsDelta = useStore((state: AppState) => state.updateProductsDelta);
+  const setLedger = useStore((state: AppState) => state.setLedger);
+  const setProducts = useStore((state: AppState) => state.setProducts);
+  const setCustomers = useStore((state: AppState) => state.setCustomers);
+  const setDocuments = useStore((state: AppState) => state.setDocuments);
+  const setFixedAssets = useStore((state: AppState) => state.setFixedAssets);
+  const setLoans = useStore((state: AppState) => state.setLoans);
+  const setExpenses = useStore((state: AppState) => state.setExpenses);
+  const setExpenseTemplates = useStore((state: AppState) => state.setExpenseTemplates);
+
+  useEffect(() => {
+    if (!serverIp || !isAuthenticated) return;
+
+    const socket = io(getApiBase(), {
+      reconnectionAttempts: 10,
+      reconnectionDelay: 2000,
+      reconnectionDelayMax: 10000,
+      auth: { token: getApiToken() },
+    });
+
+    socket.on('connect', async () => {
+      logger.debug('⚡ متصل بمحرك المزامنة اللحظية (Delta Sync Active)');
+
+      // Fetch initial treasury data
+      try {
+        const token = getApiToken();
+        const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+
+        const [assetsRes, loansRes, expRes, tplRes] = await Promise.all([
+          fetch(getApiBase() + '/api/assets', { headers }),
+          fetch(getApiBase() + '/api/loans', { headers }),
+          fetch(getApiBase() + '/api/expenses', { headers }),
+          fetch(getApiBase() + '/api/expense-templates', { headers }),
+        ]);
+
+        if (assetsRes.ok) {
+          const payload = (await assetsRes.json()) as TreasuryBootstrap;
+          setFixedAssets(payload.assets || []);
+        }
+        if (loansRes.ok) {
+          const payload = (await loansRes.json()) as TreasuryBootstrap;
+          setLoans(payload.loans || []);
+        }
+        if (expRes.ok) {
+          const payload = (await expRes.json()) as TreasuryBootstrap;
+          setExpenses(payload.expenses || []);
+        }
+        if (tplRes.ok) {
+          const payload = (await tplRes.json()) as TreasuryBootstrap;
+          setExpenseTemplates(payload.templates || []);
+        }
+      } catch (e: unknown) {
+        logger.error('Failed to fetch initial treasury data', e);
+      }
+    });
+
+    // 🚀 Reconnection Self-Healing
+    socket.io.on('reconnect', async () => {
+      try {
+        const token = getApiToken();
+        const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+        const res = await fetch(getApiBase() + '/api/products', {
+          headers,
+        });
+        if (res.ok) {
+          const products = (await res.json()) as Product[];
+          setProducts(products.map(parseProduct));
+        }
+      } catch (err) {
+        logger.error('Failed to heal products on reconnect', err);
+      }
+    });
+
+    socket.io.on('reconnect_failed', () => {
+      toast.error('تعذر الاتصال بالخادم — النظام يعمل في وضع Offline');
+    });
+
+    socket.on('products_delta', (changedProducts: Partial<Product>[]) => {
+      updateProductsDelta(changedProducts);
+    });
+
+    socket.on('products_updated', (allProducts: Product[]) => {
+      setProducts(Array.isArray(allProducts) ? allProducts : []);
+    });
+
+    socket.on('products_deleted', (deletedId: string | number) => {
+      const normalizedDeletedId = Number(deletedId);
+      setProducts((prev: Product[]) =>
+        prev.filter((p: Product) => p.id !== deletedId && p.id !== normalizedDeletedId)
+      );
+    });
+
+    socket.on('customers_updated', (allCustomers: Customer[]) => {
+      setCustomers(allCustomers);
+    });
+
+    socket.on('documents_updated', (allDocs: ErpDocument[]) => {
+      setDocuments(allDocs);
+    });
+
+    // 🚀 الهاتف المرافق (Flutter)
+    socket.on('phone_scan_barcode', (product: Product) => {
+      window.dispatchEvent(new CustomEvent('phone_scan_barcode', { detail: product }));
+    });
+
+    socket.on('phone_scan_ocr_invoice', (invoiceDraft: unknown) => {
+      window.dispatchEvent(new CustomEvent('phone_scan_ocr_invoice', { detail: invoiceDraft }));
+    });
+
+    socket.on('ledger_updated', (updatedLedger: LedgerEntry[]) => {
+      setLedger(updatedLedger);
+    });
+
+    socket.on('remote_lock', (data: { locked: boolean }) => {
+      window.dispatchEvent(new CustomEvent('remote_lock', { detail: data }));
+    });
+
+    socket.on('treasury_delta', ({ type, data }: TreasuryDeltaPayload) => {
+      if (type === 'asset') {
+        const asset = data as FixedAsset;
+        setFixedAssets((prev: FixedAsset[]) => {
+          const exists = prev.find((a: FixedAsset) => a.id === (asset as HasId).id);
+          if (exists)
+            return prev.map((a: FixedAsset) => (a.id === (asset as HasId).id ? asset : a));
+          return [...prev, asset];
+        });
+      } else if (type === 'loan') {
+        const loan = data as Loan;
+        setLoans((prev: Loan[]) => {
+          const exists = prev.find((l: Loan) => l.id === (loan as HasId).id);
+          if (exists) return prev.map((l: Loan) => (l.id === (loan as HasId).id ? loan : l));
+          return [...prev, loan];
+        });
+      } else if (type === 'expense') {
+        const expense = data as Expense;
+        setExpenses((prev: Expense[]) => {
+          const exists = prev.find((e: Expense) => e.id === (expense as HasId).id);
+          if (exists)
+            return prev.map((e: Expense) => (e.id === (expense as HasId).id ? expense : e));
+          return [...prev, expense];
+        });
+      } else if (type === 'expense_template') {
+        const template = data as ExpenseTemplate;
+        setExpenseTemplates((prev: ExpenseTemplate[]) => {
+          const exists = prev.find((t: ExpenseTemplate) => t.id === (template as HasId).id);
+          if (exists)
+            return prev.map((t: ExpenseTemplate) =>
+              t.id === (template as HasId).id ? template : t
+            );
+          return [...prev, template];
+        });
+      }
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [
+    serverIp,
+    isAuthenticated,
+    updateProductsDelta,
+    setLedger,
+    setProducts,
+    setCustomers,
+    setDocuments,
+    setFixedAssets,
+    setLoans,
+    setExpenses,
+    setExpenseTemplates,
+  ]);
+};

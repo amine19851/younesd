@@ -1,0 +1,953 @@
+{
+  "totalFiles": 146,
+  "totalAny": 219,
+  "totalConsole": 50,
+  "giantFiles": [
+    {
+      "file": "src\\components\\Dashboard.tsx",
+      "lines": 460
+    },
+    {
+      "file": "src\\components\\Invoices.tsx",
+      "lines": 406
+    },
+    {
+      "file": "src\\components\\Layout.tsx",
+      "lines": 447
+    },
+    {
+      "file": "src\\data\\translations.ts",
+      "lines": 757
+    },
+    {
+      "file": "src\\modules\\Inventory\\components\\ProductForm.tsx",
+      "lines": 435
+    },
+    {
+      "file": "src\\modules\\Inventory\\components\\StockOperations.tsx",
+      "lines": 657
+    },
+    {
+      "file": "src\\modules\\Inventory\\components\\tools\\DataDoctorTab.tsx",
+      "lines": 579
+    },
+    {
+      "file": "src\\modules\\MobileApp\\Inventory\\ProductsList.tsx",
+      "lines": 501
+    },
+    {
+      "file": "src\\modules\\MobileApp\\Inventory\\ScannerView.tsx",
+      "lines": 695
+    },
+    {
+      "file": "src\\modules\\Purchases\\Suppliers\\index.tsx",
+      "lines": 1202
+    },
+    {
+      "file": "src\\modules\\Purchases\\Suppliers\\SupplierSmartTable.tsx",
+      "lines": 424
+    },
+    {
+      "file": "src\\modules\\Reports\\views\\ProfitAndLossReport.tsx",
+      "lines": 458
+    },
+    {
+      "file": "src\\modules\\Sales\\POS\\components\\ProductGrid.tsx",
+      "lines": 491
+    },
+    {
+      "file": "src\\modules\\Sales\\POS\\index.tsx",
+      "lines": 711
+    },
+    {
+      "file": "src\\modules\\Settings\\index.tsx",
+      "lines": 422
+    },
+    {
+      "file": "server\\index.js",
+      "lines": 2466
+    },
+    {
+      "file": "server\\routes\\inventoryRoutes.js",
+      "lines": 450
+    }
+  ],
+  "details": [
+    {
+      "file": "src/ai/agents/AssistantAgent.ts",
+      "lines": 42,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/ai/agents/RestockAgent.ts",
+      "lines": 169,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/ai/agents/SalesAgent.ts",
+      "lines": 117,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/ai/components/ChatWidget.tsx",
+      "lines": 110,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/ai/providers/GeminiProvider.ts",
+      "lines": 84,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/api/client.ts",
+      "lines": 164,
+      "anyCount": 28,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/App.tsx",
+      "lines": 369,
+      "anyCount": 3,
+      "consoleCount": 2
+    },
+    {
+      "file": "src/components/CustomerDisplay.tsx",
+      "lines": 126,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Dashboard.tsx",
+      "lines": 460,
+      "anyCount": 7,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Invoices.tsx",
+      "lines": 406,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Layout.tsx",
+      "lines": 447,
+      "anyCount": 6,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Login.tsx",
+      "lines": 283,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Settings/index.tsx",
+      "lines": 121,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Settings/tabs/AiConfigCard.tsx",
+      "lines": 76,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Settings/tabs/AudioSettingsCard.tsx",
+      "lines": 117,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Settings/tabs/HardwareCard.tsx",
+      "lines": 60,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Settings/tabs/SecurityCard.tsx",
+      "lines": 70,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Settings/tabs/StoreIdentityCard.tsx",
+      "lines": 64,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/Settings/tabs/SystemBackupCard.tsx",
+      "lines": 49,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/components/SystemDiagnostic.tsx",
+      "lines": 114,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/auth/migratePasswords.ts",
+      "lines": 40,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/auth/password.ts",
+      "lines": 27,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/db/repository.ts",
+      "lines": 36,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/db/reset.ts",
+      "lines": 50,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/db/salesRepository.ts",
+      "lines": 29,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/errors/AppError.ts",
+      "lines": 39,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/errors/ErrorBoundary.tsx",
+      "lines": 73,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/cartMath.ts",
+      "lines": 70,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/checkoutMath.test.ts",
+      "lines": 71,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/checkoutMath.ts",
+      "lines": 130,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/customerMath.ts",
+      "lines": 26,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/inventoryMath.ts",
+      "lines": 20,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/ledgerBuilder.test.ts",
+      "lines": 98,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/ledgerBuilder.ts",
+      "lines": 89,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/__tests__/cartMath.test.ts",
+      "lines": 99,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/__tests__/customerMath.test.ts",
+      "lines": 73,
+      "anyCount": 3,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/financial/__tests__/inventoryMath.test.ts",
+      "lines": 40,
+      "anyCount": 6,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/core/sync/syncEngine.ts",
+      "lines": 87,
+      "anyCount": 3,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/data/customersData.ts",
+      "lines": 6,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/data/ledgerTypes.ts",
+      "lines": 87,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/data/mockData.ts",
+      "lines": 4,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/data/procurementTypes.ts",
+      "lines": 73,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/data/translations.ts",
+      "lines": 757,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/db/database.ts",
+      "lines": 49,
+      "anyCount": 4,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/db/migration.ts",
+      "lines": 56,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/hooks/useBarcodeScanner.ts",
+      "lines": 65,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/hooks/usePersistedState.ts",
+      "lines": 33,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/hooks/useRealtimeSync.ts",
+      "lines": 84,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/hooks/useServerConnection.ts",
+      "lines": 44,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/main.tsx",
+      "lines": 13,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Assets/index.tsx",
+      "lines": 342,
+      "anyCount": 4,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Expenses/index.tsx",
+      "lines": 375,
+      "anyCount": 6,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/AIReorder.tsx",
+      "lines": 155,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/BatchManager.tsx",
+      "lines": 126,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/InventoryToolsModal.tsx",
+      "lines": 75,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/ProductForm.tsx",
+      "lines": 435,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/ProductList.tsx",
+      "lines": 320,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/StockOperations.tsx",
+      "lines": 657,
+      "anyCount": 3,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/tools/BulkCategorizeTab.tsx",
+      "lines": 177,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/tools/DataDoctorTab.tsx",
+      "lines": 579,
+      "anyCount": 9,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/components/tools/SmartMergeModal.tsx",
+      "lines": 154,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/hooks/useInventory.ts",
+      "lines": 293,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Inventory/index.tsx",
+      "lines": 205,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Loans/index.tsx",
+      "lines": 359,
+      "anyCount": 4,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/MobileApp/Home/index.tsx",
+      "lines": 200,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/MobileApp/Inventory/index.tsx",
+      "lines": 334,
+      "anyCount": 6,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/MobileApp/Inventory/ProductsList.tsx",
+      "lines": 501,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/MobileApp/Inventory/ScannerView.tsx",
+      "lines": 695,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/MobileApp/Invoices/index.tsx",
+      "lines": 156,
+      "anyCount": 5,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/MobileApp/Layout.tsx",
+      "lines": 103,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/MobileApp/POS/index.tsx",
+      "lines": 292,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/MobileApp/Settings/index.tsx",
+      "lines": 260,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/components/OCR/OCRExtractionTable.tsx",
+      "lines": 258,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/components/OCR/OCRMetadataPanel.tsx",
+      "lines": 90,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/components/OCR/OCRQueueSidebar.tsx",
+      "lines": 74,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/components/OCR/OCRViewer.tsx",
+      "lines": 85,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/components/SupplierFormModal.tsx",
+      "lines": 187,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/hooks/useOCRInvoices.ts",
+      "lines": 275,
+      "anyCount": 7,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/index.tsx",
+      "lines": 1202,
+      "anyCount": 4,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/OCRInvoicesTab.tsx",
+      "lines": 280,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/PurchaseOrdersTab.tsx",
+      "lines": 394,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/SupplierGrid.tsx",
+      "lines": 191,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/SupplierKPIs.tsx",
+      "lines": 128,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/SupplierKPIStrip.tsx",
+      "lines": 149,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/SupplierSmartTable.tsx",
+      "lines": 424,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Purchases/Suppliers/utils/ocrParser.ts",
+      "lines": 271,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/components/InvoiceDetailsModal.tsx",
+      "lines": 185,
+      "anyCount": 3,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/components/ReportFilterBar.tsx",
+      "lines": 100,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/index.tsx",
+      "lines": 182,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/utils/reportUtils.ts",
+      "lines": 34,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/views/AssetsValuationReport.tsx",
+      "lines": 139,
+      "anyCount": 3,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/views/ExpensesReport.tsx",
+      "lines": 145,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/views/InventoryValuationReport.tsx",
+      "lines": 189,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/views/LoansAdvancesReport.tsx",
+      "lines": 150,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/views/OverviewDashboard.tsx",
+      "lines": 379,
+      "anyCount": 4,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/views/ProfitAndLossReport.tsx",
+      "lines": 458,
+      "anyCount": 6,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/views/SalesRegisterReport.tsx",
+      "lines": 347,
+      "anyCount": 7,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Reports/views/TreasuryReport.tsx",
+      "lines": 124,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Returns/components/ReturnResultView.tsx",
+      "lines": 88,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Returns/components/ReturnsScreen.tsx",
+      "lines": 158,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Returns/hooks/useReturn.ts",
+      "lines": 110,
+      "anyCount": 7,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Returns/types.ts",
+      "lines": 34,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/Customers/components/CustomerFormModal.tsx",
+      "lines": 170,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/Customers/components/CustomerLedger.tsx",
+      "lines": 134,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/Customers/components/CustomerProfile.tsx",
+      "lines": 384,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/Customers/components/CustomersList.tsx",
+      "lines": 320,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/Customers/components/DebtKPICards.tsx",
+      "lines": 114,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/Customers/components/QuickPaymentModal.tsx",
+      "lines": 191,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/Customers/index.tsx",
+      "lines": 231,
+      "anyCount": 2,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/components/CartPanel.tsx",
+      "lines": 371,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/components/CashFlowModal.tsx",
+      "lines": 161,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/components/CheckoutModal.tsx",
+      "lines": 348,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/components/CustomerSelectModal.tsx",
+      "lines": 167,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/components/HoldCartModal.tsx",
+      "lines": 93,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/components/ProductGrid.tsx",
+      "lines": 491,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/components/QuickEditProductModal.tsx",
+      "lines": 209,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/hooks/useCartLogic.ts",
+      "lines": 82,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Sales/POS/index.tsx",
+      "lines": 711,
+      "anyCount": 0,
+      "consoleCount": 1
+    },
+    {
+      "file": "src/modules/Sales/POS/__tests__/atomicSale.test.ts",
+      "lines": 60,
+      "anyCount": 4,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Settings/components/FactoryResetModal.tsx",
+      "lines": 118,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Settings/components/UsersTab.tsx",
+      "lines": 197,
+      "anyCount": 3,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Settings/index.tsx",
+      "lines": 422,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/modules/Treasury/index.tsx",
+      "lines": 235,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/components/Modal.tsx",
+      "lines": 80,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/components/modals/NumpadModal.tsx",
+      "lines": 95,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/components/ui/Badge.tsx",
+      "lines": 49,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/components/ui/Button.tsx",
+      "lines": 47,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/components/ui/Card.tsx",
+      "lines": 44,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/components/ui/IconButton.tsx",
+      "lines": 53,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/types/index.ts",
+      "lines": 112,
+      "anyCount": 3,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/utils/format.ts",
+      "lines": 11,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/shared/utils/logger.ts",
+      "lines": 14,
+      "anyCount": 3,
+      "consoleCount": 3
+    },
+    {
+      "file": "src/shared/utils/parseProduct.ts",
+      "lines": 67,
+      "anyCount": 12,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/store/useStore.ts",
+      "lines": 365,
+      "anyCount": 3,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/utils/audioUtils.ts",
+      "lines": 87,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/utils/offlineQueue.ts",
+      "lines": 73,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/utils/soundFeedback.ts",
+      "lines": 32,
+      "anyCount": 1,
+      "consoleCount": 0
+    },
+    {
+      "file": "src/utils/supplierUtils.ts",
+      "lines": 139,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "server/checkoutLogic.js",
+      "lines": 176,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "server/db.js",
+      "lines": 116,
+      "anyCount": 0,
+      "consoleCount": 2
+    },
+    {
+      "file": "server/idempotency.js",
+      "lines": 11,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "server/index.js",
+      "lines": 2466,
+      "anyCount": 2,
+      "consoleCount": 35
+    },
+    {
+      "file": "server/routes/aiRoutes.js",
+      "lines": 223,
+      "anyCount": 0,
+      "consoleCount": 4
+    },
+    {
+      "file": "server/routes/inventoryRoutes.js",
+      "lines": 450,
+      "anyCount": 0,
+      "consoleCount": 0
+    },
+    {
+      "file": "server/routes/posRoutes.js",
+      "lines": 164,
+      "anyCount": 0,
+      "consoleCount": 1
+    },
+    {
+      "file": "server/seed.js",
+      "lines": 50,
+      "anyCount": 0,
+      "consoleCount": 2
+    }
+  ]
+}

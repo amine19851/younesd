@@ -1,0 +1,205 @@
+import React, { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { Sparkles, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
+import { io } from 'socket.io-client';
+import { ProductsAPI, getApiBase, getApiToken } from '../../../../api/client';
+import { useStore } from '../../../../store/useStore';
+import type { Product } from '../../../../shared/types';
+
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+interface BulkCategorizeTabProps {}
+
+type BulkCategorizeResponse = {
+  success?: boolean;
+  message?: string;
+  total?: number;
+};
+
+type BulkCategorizeLog = {
+  name: string;
+  status: 'success' | 'failed';
+  category?: string;
+};
+
+export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
+  const [progress, setProgress] = useState({ current: 0, total: 0 });
+  const [logs, setLogs] = useState<BulkCategorizeLog[]>([]);
+  const [isStarted, setIsStarted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const socket = io(getApiBase(), { auth: { token: getApiToken() } });
+
+    socket.on(
+      'bulk_categorize_progress',
+      (data: {
+        current: number;
+        total: number;
+        productId?: number;
+        productName: string;
+        status: 'success' | 'failed';
+        category?: string;
+      }) => {
+        setIsStarted(true);
+        setProgress({ current: data.current, total: data.total });
+        setLogs((prev: BulkCategorizeLog[]) => [
+          { name: data.productName, status: data.status, category: data.category },
+          ...prev.slice(0, 19),
+        ]);
+
+        if (data.status === 'success' && data.productId && data.category) {
+          const state = useStore.getState();
+          const existingProduct = state.products.find((p: Product) => p.id === data.productId);
+          if (existingProduct) {
+            state.updateProductsDelta([{ ...existingProduct, category: data.category }]);
+          }
+        }
+      }
+    );
+
+    return () => {
+      socket.disconnect();
+    };
+  }, []);
+
+  const handleStart = async () => {
+    setIsStarted(true);
+    setError(null);
+    try {
+      const data = (await ProductsAPI.bulkAutoCategorize()) as BulkCategorizeResponse;
+      if (!data.success) {
+        if (data.message === 'عملية التصنيف التلقائي قيد التشغيل بالفعل في الخلفية.') {
+          setError(null);
+        } else {
+          setError(data.message || 'حدث خطأ غير متوقع');
+          setIsStarted(false);
+        }
+      } else {
+        setProgress({ current: 0, total: data.total || 0 });
+        if (data.total === 0) {
+          setError('جميع المنتجات تمتلك تصنيفاً بالفعل!');
+          setIsStarted(false);
+        }
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'فشل الاتصال بالسيرفر');
+      setIsStarted(false);
+    }
+  };
+
+  const percentage = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
+
+  return (
+    <div className="flex flex-col h-full" dir="rtl">
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[75vh]">
+        {/* Header */}
+        <div className="px-6 py-4 border-b flex justify-between items-center bg-indigo-50">
+          <div>
+            <h2 className="text-lg font-black text-indigo-800 flex items-center gap-2">
+              <Sparkles className="text-indigo-600 animate-pulse" />
+              المصنف الذكي (AI Auto-Categorizer)
+            </h2>
+            <p className="text-xs text-indigo-600/70 font-medium">
+              تصنيف المنتجات غير المصنفة تلقائياً باستخدام الذكاء الاصطناعي
+            </p>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-hidden flex flex-col p-6 bg-slate-50/50 gap-6 text-right">
+          {!isStarted ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center">
+              <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center">
+                <Sparkles className="w-8 h-8 text-indigo-600" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold text-slate-800 mb-2">
+                  هل تريد ترتيب مخزنك سحرياً؟
+                </h3>
+                <p className="text-slate-500 max-w-sm text-sm">
+                  سيقوم الذكاء الاصطناعي (Gemini) بالبحث عن كافة المنتجات التي لا تمتلك تصنيفاً،
+                  ويقوم بتخمين التصنيف المناسب لها فوراً (مثال: حليب المراعي ➔ ألبان وأجبان).
+                </p>
+              </div>
+
+              {error && (
+                <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4" />
+                  {error}
+                </div>
+              )}
+
+              <button
+                onClick={handleStart}
+                className="mt-4 bg-indigo-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-indigo-700 active:scale-95 transition-all shadow-lg shadow-indigo-200 flex items-center gap-2"
+              >
+                <Sparkles className="w-5 h-5" />
+                بدء التصنيف الذكي الآن
+              </button>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col gap-6">
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm text-center">
+                <div className="flex justify-between text-sm font-bold text-slate-600 mb-2">
+                  <span>نسبة الإنجاز</span>
+                  <span>{percentage}%</span>
+                </div>
+                <div className="h-4 bg-slate-100 rounded-full overflow-hidden">
+                  <motion.div
+                    className="h-full bg-gradient-to-r from-indigo-500 to-purple-500"
+                    initial={{ width: 0 }}
+                    animate={{ width: `${percentage}%` }}
+                    transition={{ duration: 0.3 }}
+                  />
+                </div>
+                <div className="mt-3 text-sm text-slate-500 font-medium">
+                  تم تصنيف {progress.current} من أصل {progress.total} منتج
+                </div>
+                {progress.current === progress.total && progress.total > 0 && (
+                  <div className="mt-4 inline-flex items-center gap-2 text-emerald-600 font-bold bg-emerald-50 px-4 py-2 rounded-lg">
+                    <CheckCircle className="w-5 h-5" />
+                    تم إكمال جميع التصنيفات بنجاح!
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 bg-slate-900 rounded-2xl p-4 overflow-y-auto font-mono text-sm shadow-inner relative">
+                <div className="absolute top-0 left-0 right-0 h-4 bg-gradient-to-b from-slate-900 to-transparent z-10" />
+                <div className="flex flex-col gap-2">
+                  {logs.map((log: BulkCategorizeLog, i: number) => (
+                    <motion.div
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      key={i}
+                      className="flex items-center justify-between p-2 rounded-lg bg-slate-800/50 border border-slate-700/50"
+                    >
+                      <span className="text-slate-300 truncate pr-2 w-1/2">{log.name}</span>
+                      {log.status === 'success' ? (
+                        <div className="flex items-center gap-2">
+                          <span className="text-indigo-400 font-bold bg-indigo-500/10 px-2 py-0.5 rounded text-xs truncate max-w-[120px]">
+                            {log.category}
+                          </span>
+                          <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                        </div>
+                      ) : (
+                        <span className="text-red-400 flex items-center gap-1">
+                          فشل <AlertTriangle className="w-3 h-3" />
+                        </span>
+                      )}
+                    </motion.div>
+                  ))}
+                  {progress.current < progress.total && (
+                    <div className="flex items-center gap-3 text-slate-500 p-2">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>جاري التحليل باستخدام Gemini AI...</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

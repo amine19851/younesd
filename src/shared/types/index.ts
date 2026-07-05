@@ -1,0 +1,141 @@
+export interface Product {
+  id: string | number;
+  barcode: string;
+  sku?: string;
+  name: string;
+  category: string;
+  shopStock: number;
+  warehouseStock: number;
+  minStock: number;
+  buyPrice: number;
+  sellPrice: number;
+  price?: number;
+  isActive?: boolean;
+  salesHistory?: Array<{ date: string; qty: number; price?: number }>;
+  unitType?: string;
+  unitsPerPack?: number;
+  creditPrice?: number;
+  wholesalePrice?: number;
+  semiWholesalePrice?: number;
+  expiryBatches?: { batchNo: string; qty: number; expiryDate: string }[];
+  metadata?: unknown;
+  status?: string;
+  imageUrl?: string;
+  isNew?: boolean;
+  wholesaleBarcode?: string;
+  linkMargin?: boolean;
+}
+
+export interface Customer {
+  id: string | number;
+  name: string;
+  phone?: string;
+  debt: number;
+  creditBalance: number;
+  loyaltyPoints: number | null;
+  lifetimeValue: number | null;
+  creditLimit: number | null;
+  balance: number;
+  address?: string | null;
+  blacklist?: boolean;
+  nif?: string | null;
+  nis?: string | null;
+  art?: string | null;
+  rc?: string | null;
+  category?: string | null;
+  familyAccount?: string | null;
+  note?: string | null;
+  creditMargin?: number | null;
+}
+
+export interface CartItem extends Product {
+  cartItemId: string;
+  qty: number;
+  price: number;
+  isScale?: boolean;
+  isWholesale?: boolean;
+  isManualPrice?: boolean;
+}
+
+export interface HeldCart {
+  timestamp: number;
+  cart: CartItem[];
+  customer: Customer | null;
+  paymentMethod?: 'cash' | 'credit';
+}
+
+export interface LedgerEntry {
+  id: string;
+  date: string;
+  account:
+    | 'cash'
+    | 'bank'
+    | 'inventory'
+    | 'revenue'
+    | 'cogs'
+    | 'scrap_expense'
+    | 'payables'
+    | 'equity'
+    | 'receivable'
+    | 'expense'
+    | 'fixed_assets'
+    | 'depreciation_expense'
+    | 'loans_receivable'
+    | string;
+  debit: number;
+  credit: number;
+  description: string;
+  documentRef?: string;
+}
+
+export interface ErpDocument {
+  id: string;
+  type:
+    | 'sale'
+    | 'purchase'
+    | 'scrap'
+    | 'payment'
+    | 'opening'
+    | 'return'
+    | 'cash_deposit'
+    | 'check_deposit'
+    | 'account_netting'
+    | 'expense'
+    | 'asset_purchase'
+    | 'depreciation'
+    | 'loan_issue'
+    | 'loan_payment'
+    | string;
+  date: string;
+  amount: number;
+  cashier?: string;
+  details?: unknown;
+  status?: 'draft' | 'posted' | 'cancelled' | 'ملغاة' | 'مكتملة' | 'معلقة' | string;
+  total?: number;
+  supplierName?: string;
+  supplierId?: string | number;
+  customerName?: string;
+  reference?: string;
+  metadata?: unknown;
+  isVoided?: boolean;
+}
+
+export interface Transaction {
+  id: string | number;
+  date: string;
+  customerId?: string | number;
+  customerName?: string;
+  type?: 'sale' | 'payment' | 'refund' | string;
+  amount?: number;
+  total: number;
+  items?: CartItem[] | unknown[];
+  status?: string;
+  remainingDebt?: number;
+  method?: string;
+  cashier?: string;
+  isVoided?: boolean;
+  profit?: number;
+  cogs?: number;
+}
+
+export type Sale = Transaction;

@@ -1,0 +1,99 @@
+import React from 'react';
+import { Search, Calendar, Download, Printer } from 'lucide-react';
+
+interface ReportFilterBarProps {
+  title: string;
+  description: string;
+  dateRange: string;
+  setDateRange: (range: string) => void;
+  searchQuery?: string;
+  setSearchQuery?: (q: string) => void;
+  onExport?: () => void;
+  onPrint?: () => void;
+  extraFilters?: React.ReactNode;
+}
+
+export const ReportFilterBar = ({
+  title,
+  description,
+  dateRange,
+  setDateRange,
+  searchQuery,
+  setSearchQuery,
+  onExport,
+  onPrint,
+  extraFilters,
+}: ReportFilterBarProps) => {
+  return (
+    <div className="bg-slate-50 border-b border-slate-200 p-5 flex flex-col gap-4">
+      {/* Header & Actions */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-black text-slate-800">{title}</h2>
+          <p className="text-sm font-medium text-slate-500">{description}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          {onPrint && (
+            <button
+              onClick={onPrint}
+              className="p-2.5 bg-white border border-slate-300 rounded-xl text-slate-600 hover:bg-slate-50 transition-colors shadow-sm"
+              title="طباعة التقرير"
+            >
+              <Printer className="w-5 h-5" />
+            </button>
+          )}
+          {onExport && (
+            <button
+              onClick={onExport}
+              className="px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-700 font-bold flex items-center gap-2 hover:bg-slate-50 transition-colors shadow-sm"
+            >
+              <Download className="w-5 h-5" />
+              تصدير
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-3">
+        {/* Date Filter */}
+        <div className="relative">
+          <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
+            <Calendar className="w-5 h-5 text-slate-400" />
+          </div>
+          <select
+            value={dateRange}
+            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setDateRange(e.target.value)}
+            className="pl-4 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm appearance-none min-w-[160px]"
+          >
+            <option value="today">اليوم</option>
+            <option value="yesterday">الأمس</option>
+            <option value="week">آخر 7 أيام</option>
+            <option value="month">هذا الشهر</option>
+            <option value="year">هذا العام</option>
+            <option value="all">كل الأوقات</option>
+          </select>
+        </div>
+
+        {/* Search Filter */}
+        {setSearchQuery && (
+          <div className="relative flex-1 min-w-[200px] max-w-md">
+            <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
+              <Search className="w-5 h-5 text-slate-400" />
+            </div>
+            <input
+              type="text"
+              value={searchQuery || ''}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
+              placeholder="البحث في التقرير..."
+              className="w-full pl-4 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700 focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm"
+            />
+          </div>
+        )}
+
+        {/* Extra Filters injected from parent */}
+        {extraFilters}
+      </div>
+    </div>
+  );
+};

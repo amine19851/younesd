@@ -1,0 +1,183 @@
+import { logger } from '../../../../shared/utils/logger';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+export type PriceMode = 'retail' | 'wholesale';
+export type PaymentMethod = 'cash' | 'credit';
+import type { Product, CartItem } from '../../../../shared/types';
+import { calculateCartTotals } from '../../../../core/financial/cartMath';
+import { CartLineSchema } from '../../../../schemas/zodSchemas';
+import { useStore, type AppState } from '../../../../store/useStore';
+import { uuid } from '../../../../lib/uuid';
+
+/** Coerce all numeric fields on a cart item so toCents() never sees non-finite */
+function sanitizeCartItem(raw: CartItem): CartItem {
+  const parsed = CartLineSchema.safeParse(raw);
+  const safe = parsed.success ? parsed.data : { ...raw, price: 0, buyPrice: 0, qty: 0 };
+  return { ...raw, ...safe } as CartItem;
+}
+
+const CART_STORAGE_KEY = 'younespos_cart';
+
+export const useCartLogic = () => {
+  const settings = useStore((state: AppState) => state.settings);
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(CART_STORAGE_KEY);
+      const parsed: CartItem[] = saved ? JSON.parse(saved) : [];
+      return parsed.map(sanitizeCartItem);
+    } catch {
+      return [];
+    }
+  });
+  const [globalDiscount, setGlobalDiscount] = useState(0);
+  const [isReturnMode, setIsReturnMode] = useState(false);
+  const [cashReceived, setCashReceived] = useState(0);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const creditMarkupPct = (settings.creditMarkupPct || 0) / 100;
+
+  useEffect(() => {
+    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+  }, [cart]);
+
+  const addToCart = useCallback(
+    (product: Product, qty: number = 1, isScale: boolean = false, customPrice?: number) => {
+      setCart((prev: CartItem[]) => {
+        const actualQty = isReturnMode ? -qty : qty;
+        const isDivers = product.barcode === '999999999';
+        if (isDivers || isScale)
+          return [
+            sanitizeCartItem({
+              ...product,
+              cartItemId: `tmp_${uuid()}`,
+              qty: actualQty,
+              price: customPrice ?? product.sellPrice,
+              isScale,
+              isWholesale: false,
+            } as CartItem),
+            ...prev,
+          ];
+
+        const existingItemIndex = prev.findIndex((item: CartItem) => item.id === product.id);
+
+        if (existingItemIndex >= 0) {
+          const updated = [...prev];
+          const existingItem = updated[existingItemIndex];
+          if (!existingItem) {
+            return prev;
+          }
+          const newQty = existingItem.qty + actualQty;
+          if (newQty === 0) {
+            return updated.filter((_, i) => i !== existingItemIndex);
+          }
+          updated[existingItemIndex] = {
+            ...existingItem,
+            qty: newQty,
+          };
+          return updated;
+        }
+        return [
+          sanitizeCartItem({
+            ...product,
+            cartItemId: `tmp_${uuid()}`,
+            qty: actualQty,
+            price: product.sellPrice,
+            isWholesale: false,
+          } as CartItem),
+          ...prev,
+        ];
+      });
+      // Optional: User requested "يجب عند النقر على زر الارجاع واتمام العملية يرجع الى لوضع العادي"
+      // The reset of isReturnMode will be handled during checkout, or they meant they want to disable it right after adding?
+      // "اتمام العملية" means completing the whole checkout operation. So clearCart will handle it.
+    },
+    [isReturnMode]
+  );
+
+  // Intentional: Manual memoization prevents unneeded renders in grid components
+  const removeFromCart = useCallback((cartItemId: string) => {
+    setCart((prev: CartItem[]) => prev.filter((item: CartItem) => item.cartItemId !== cartItemId));
+  }, []);
+
+  const updateQty = useCallback(
+    (cartItemId: string, newQty: number) => {
+      // Intentional: Calling external stable function is safe
+      if (newQty === 0) {
+        removeFromCart(cartItemId);
+        return;
+      }
+      setCart((prev: CartItem[]) =>
+        prev.map((item: CartItem) =>
+          item.cartItemId === cartItemId ? { ...item, qty: newQty } : item
+        )
+      );
+    },
+    [removeFromCart]
+  );
+  const toggleItemPriceMode = useCallback((cartItemId: string) => {
+    setCart((prev: CartItem[]) =>
+      prev.map((item: CartItem) => {
+        if (item.cartItemId === cartItemId) {
+          const newIsWholesale = !item.isWholesale;
+          return {
+            ...item,
+            isWholesale: newIsWholesale,
+            price: newIsWholesale ? item.wholesalePrice || item.sellPrice : item.sellPrice,
+          };
+        }
+        return item;
+      })
+    );
+  }, []);
+  const clearCart = useCallback(() => {
+    setCart([]);
+    setGlobalDiscount(0);
+    setCashReceived(0);
+    setIsReturnMode(false);
+    setPaymentMethod('cash');
+  }, []);
+  const restoreCart = useCallback((restoredCart: CartItem[], method?: PaymentMethod) => {
+    setCart(restoredCart);
+    if (method) setPaymentMethod(method);
+  }, []);
+  const reorderCart = useCallback((newCart: CartItem[]) => {
+    setCart(newCart);
+  }, []);
+
+  const { subtotal, total, itemCount, changeDue, appliedDiscount } = useMemo(() => {
+    return calculateCartTotals(cart, globalDiscount, isReturnMode, cashReceived, paymentMethod);
+  }, [cart, globalDiscount, isReturnMode, cashReceived, paymentMethod]);
+
+  // Broadcast to Customer Display
+  useEffect(() => {
+    try {
+      const bc = new BroadcastChannel('pos_cart_channel');
+      bc.postMessage({ cart, total, isReturnMode, discount: appliedDiscount });
+      bc.close();
+    } catch (e) {
+      logger.warn('BroadcastChannel error', e);
+    }
+  }, [cart, total, isReturnMode, appliedDiscount]);
+
+  return {
+    cart,
+    globalDiscount: appliedDiscount,
+    itemCount,
+    toggleItemPriceMode,
+    isReturnMode,
+    cashReceived,
+    paymentMethod,
+    creditMarkupPct,
+    setGlobalDiscount,
+    setIsReturnMode,
+    setCashReceived,
+    setPaymentMethod,
+    addToCart,
+    updateQty,
+    removeFromCart,
+    clearCart,
+    restoreCart,
+    reorderCart,
+    subtotal,
+    total,
+    changeDue,
+  };
+};

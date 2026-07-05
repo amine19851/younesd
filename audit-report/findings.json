@@ -1,0 +1,86 @@
+[
+  {
+    "id": "P0-1",
+    "severity": "P0",
+    "area": "security",
+    "title": "API Authentication Bypass Default",
+    "file": "server/index.js",
+    "lines": "45-56",
+    "impact": "If API_TOKEN is missing in .env, all API routes (except heartbeat/ip) are fully open to unauthenticated writes.",
+    "fix": "Fail server startup if API_TOKEN is missing, or strictly require authentication for all /api endpoints.",
+    "roadmap_phase": 7,
+    "status": "not-started"
+  },
+  {
+    "id": "P1-1",
+    "severity": "P1",
+    "area": "architecture",
+    "title": "God Object / Monolithic Server File",
+    "file": "server/index.js",
+    "lines": "1-2582",
+    "impact": "server/index.js handles DB migrations, auth, socket routing, AI processing, checkout, and ledger math. Hard to maintain.",
+    "fix": "Split into routers, controllers, and services (e.g., aiService.js, checkoutController.js).",
+    "roadmap_phase": 4,
+    "status": "not-started"
+  },
+  {
+    "id": "P1-2",
+    "severity": "P1",
+    "area": "security",
+    "title": "Permissive CORS Default",
+    "file": "server/index.js",
+    "lines": "17-19",
+    "impact": "If ALLOWED_ORIGINS is empty, CORS defaults to '*'. Allows any local/network origin to interact with the POS.",
+    "fix": "Default to localhost/internal IPs, reject '*' in production.",
+    "roadmap_phase": 7,
+    "status": "not-started"
+  },
+  {
+    "id": "P1-3",
+    "severity": "P1",
+    "area": "i18n",
+    "title": "Hard-coded Arabic Strings in Server",
+    "file": "server/index.js",
+    "lines": "521-528",
+    "impact": "Transactions are logged with hard-coded Arabic descriptions ('إرجاع مبيعات'), breaking i18n support in reports.",
+    "fix": "Store standard enum codes in DB, map to translations on the client.",
+    "roadmap_phase": 6,
+    "status": "not-started"
+  },
+  {
+    "id": "P1-4",
+    "severity": "P1",
+    "area": "money",
+    "title": "UI formatting uses raw .toFixed",
+    "file": "src/modules/Reports/views/ProfitAndLossReport.tsx",
+    "lines": "245-249",
+    "impact": "Money display ignores the standard formatMoney utility, leading to localization and rounding bugs.",
+    "fix": "Replace .toFixed(2) with formatDZD() or fromCents/formatMoney combinations.",
+    "roadmap_phase": 3,
+    "status": "not-started"
+  },
+  {
+    "id": "P2-1",
+    "severity": "P2",
+    "area": "types",
+    "title": "Extensive use of raw 'any'",
+    "file": "Multiple files",
+    "lines": "N/A",
+    "impact": "201 instances of ': any' reduce type safety and increase risk of runtime regressions.",
+    "fix": "Gradually type components and backend responses using strict interfaces.",
+    "roadmap_phase": 4,
+    "status": "not-started"
+  },
+  {
+    "id": "P2-2",
+    "severity": "P2",
+    "area": "architecture",
+    "title": "Direct API Fetches",
+    "file": "Multiple files",
+    "lines": "N/A",
+    "impact": "18 instances of fetch('/api...') makes global error handling and retries extremely difficult.",
+    "fix": "Abstract all fetches into an API client/service wrapper.",
+    "roadmap_phase": 8,
+    "status": "not-started"
+  }
+]

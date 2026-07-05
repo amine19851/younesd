@@ -1,0 +1,22 @@
+appId: com.younespos.ai
+productName: YounesPOS Command Center
+directories:
+  output: release
+  buildResources: build
+files:
+  - 'dist/**/*'
+  - 'server/**/*'
+  - 'electron-main.cjs'
+  - 'package.json'
+win:
+  target:
+    - nsis
+  icon: public/favicon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: YounesPOS
+publish:
+  provider: github
+  owner: younes-erp
+  repo: younespos-releases

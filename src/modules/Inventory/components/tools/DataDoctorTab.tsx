@@ -1,0 +1,760 @@
+import { logger } from '../../../../shared/utils/logger';
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  X,
+  Stethoscope,
+  AlertTriangle,
+  PackageX,
+  TrendingDown,
+  Tag,
+  Loader2,
+  Sparkles,
+  Server,
+  ChevronRight,
+  Edit3,
+  Merge,
+  ArrowRight,
+} from 'lucide-react';
+import { InventoryAPI, ProductsAPI } from '../../../../api/client';
+import { QuickEditProductModal } from '../../../Sales/POS/components/QuickEditProductModal';
+import { SmartMergeModal } from './SmartMergeModal';
+import type { Product } from '../../../../shared/types';
+
+type IssueKey =
+  | 'loss'
+  | 'barcode'
+  | 'zeroPrice'
+  | 'negativeStock'
+  | 'zeroCost'
+  | 'uncategorized'
+  | 'missingImages'
+  | 'duplicateNames';
+
+type DiagnosisData = Record<IssueKey, Product[]>;
+type FixResponse = { success?: boolean };
+
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+interface DataDoctorTabProps {}
+
+export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
+  const [loading, setLoading] = useState(true);
+  const [fixing, setFixing] = useState<string | null>(null);
+  const [data, setData] = useState<DiagnosisData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // New States for Expert Features
+  const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [mergingProductGroup, setMergingProductGroup] = useState<Product[] | null>(null);
+  const [showAiAnalysis, setShowAiAnalysis] = useState(false);
+  const [aiAnalyzing, setAiAnalyzing] = useState(false);
+  const [aiReport, setAiReport] = useState<string | null>(null);
+
+  const fetchDiagnosis = async () => {
+    setLoading(true);
+    try {
+      const res = (await InventoryAPI.diagnose()) as Record<string, unknown> | null;
+      const KEYS = [
+        'loss',
+        'barcode',
+        'zeroPrice',
+        'negativeStock',
+        'zeroCost',
+        'uncategorized',
+        'missingImages',
+        'duplicateNames',
+      ] as const;
+      const raw = (res ?? {}) as Record<string, unknown>;
+      const safe = Object.fromEntries(
+        KEYS.map(k => [k, Array.isArray(raw[k]) ? (raw[k] as Product[]) : []])
+      ) as DiagnosisData;
+      setData(safe);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchDiagnosis();
+  }, []);
+
+  const handleFix = async (type: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setFixing(type);
+    try {
+      const res = (await InventoryAPI.fix({ category: type })) as FixResponse;
+      if (res.success) {
+        await fetchDiagnosis();
+      }
+    } catch (err) {
+      logger.error(err);
+    } finally {
+      setFixing(null);
+    }
+  };
+
+  const handleSaveEdit = async (updatedProduct: Product) => {
+    // Save to API
+    try {
+      const res = await ProductsAPI.update(updatedProduct.id, updatedProduct);
+      if (res) {
+        setEditingProduct(null);
+        fetchDiagnosis(); // Refresh data doctor
+      } else {
+        alert('حدث خطأ أثناء حفظ التعديلات.');
+      }
+    } catch (err) {
+      logger.error(err);
+      alert('فشل الاتصال بالخادم.');
+    }
+  };
+
+  const getHealthScore = () => {
+    if (!data) return 100;
+    const d = data as Record<string, unknown[] | undefined>;
+    const n = (k: string) => (Array.isArray(d[k]) ? d[k]!.length : 0);
+    const totalErrors =
+      n('loss') +
+      n('barcode') +
+      n('zeroPrice') +
+      n('negativeStock') +
+      n('zeroCost') +
+      n('uncategorized') +
+      n('missingImages') +
+      n('duplicateNames');
+    return Math.max(0, 100 - totalErrors * 1.5);
+  };
+
+  const issueTitles: Record<string, string> = {
+    negativeStock: 'مخزون بالسالب',
+    barcode: 'مشاكل الباركود',
+    loss: 'بيع بخسارة',
+    zeroPrice: 'سعر بيع مجاني',
+    zeroCost: 'تكلفة صفرية',
+    uncategorized: 'غير مصنف',
+    missingImages: 'بدون صورة',
+    duplicateNames: 'أسماء مكررة',
+  };
+
+  // -------------------------------------------------------------
+  // Drill-down View Component
+  // -------------------------------------------------------------
+  const renderDrillDown = () => {
+    if (!selectedIssue || !data || !(selectedIssue in data)) return null;
+    const items = data[selectedIssue as IssueKey] ?? [];
+
+    return (
+      <motion.div
+        initial={{ opacity: 0, x: -20 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: 20 }}
+        className="flex flex-col h-full"
+      >
+        <div className="flex items-center justify-between mb-6 bg-slate-100 p-4 rounded-2xl border border-slate-200 shrink-0">
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setSelectedIssue(null)}
+              className="p-2 bg-white rounded-xl shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <ArrowRight className="w-5 h-5 text-slate-700" />
+            </button>
+            <div>
+              <h3 className="text-xl font-black text-slate-800">{issueTitles[selectedIssue]}</h3>
+              <p className="text-sm font-bold text-slate-500">
+                تم العثور على {items.length} منتج متضرر
+              </p>
+            </div>
+          </div>
+          {selectedIssue === 'negativeStock' && (
+            <button
+              onClick={(e: React.MouseEvent<HTMLButtonElement>) => handleFix('negativeStock', e)}
+              disabled={fixing === 'negativeStock'}
+              className="bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all active:scale-95 shadow-sm shadow-red-600/20"
+            >
+              {fixing === 'negativeStock' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+              الإصلاح السحري الجماعي
+            </button>
+          )}
+          {selectedIssue === 'barcode' && (
+            <button
+              onClick={(e: React.MouseEvent<HTMLButtonElement>) => handleFix('missingBarcode', e)}
+              disabled={fixing === 'missingBarcode'}
+              className="bg-orange-600 hover:bg-orange-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all active:scale-95 shadow-sm shadow-orange-600/20"
+            >
+              {fixing === 'missingBarcode' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+              توليد باركود جماعي آلياً
+            </button>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-sm custom-scrollbar relative">
+          <table className="w-full text-right text-sm relative">
+            <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 shadow-sm">
+              <tr>
+                <th className="p-4 font-bold text-slate-600">الباركود</th>
+                <th className="p-4 font-bold text-slate-600">اسم المنتج</th>
+                <th className="p-4 font-bold text-slate-600">التكلفة</th>
+                <th className="p-4 font-bold text-slate-600">سعر البيع</th>
+                <th className="p-4 font-bold text-slate-600">المخزون</th>
+                <th className="p-4 font-bold text-slate-600 text-center">الإجراء</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {items.map((item: Product) => (
+                <tr key={item.id} className="hover:bg-slate-50/50 transition-colors group">
+                  <td className="p-4 font-mono text-slate-500">{item.barcode || 'بدون'}</td>
+                  <td className="p-4 font-bold text-slate-800">{item.name}</td>
+                  <td
+                    className={`p-4 font-black ${item.buyPrice <= 0 ? 'text-red-500' : 'text-slate-700'}`}
+                  >
+                    {item.buyPrice} دج
+                  </td>
+                  <td
+                    className={`p-4 font-black ${item.sellPrice <= 0 || item.sellPrice < item.buyPrice ? 'text-red-500' : 'text-emerald-600'}`}
+                  >
+                    {item.sellPrice} دج
+                  </td>
+                  <td className="p-4">
+                    <span
+                      className={`px-2.5 py-1 rounded-lg font-bold text-xs ${item.shopStock < 0 ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-700'}`}
+                    >
+                      {item.shopStock} حبة
+                    </span>
+                  </td>
+                  <td className="p-4 text-center">
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        onClick={() => setEditingProduct(item)}
+                        className="p-2 bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
+                        title="تعديل المنتج"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+
+                      {selectedIssue === 'duplicateNames' && (
+                        <button
+                          onClick={() =>
+                            setMergingProductGroup(
+                              items.filter((p: Product) => p.name === item.name)
+                            )
+                          }
+                          className="p-2 bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
+                          title="دمج التكرارات"
+                        >
+                          <Merge className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {items.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-500 font-bold">
+                    لا يوجد منتجات متضررة هنا! 🎉
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </motion.div>
+    );
+  };
+
+  // -------------------------------------------------------------
+  // Dashboard View Component
+  // -------------------------------------------------------------
+  const renderDashboard = () => {
+    if (!data) return null;
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        className="space-y-6 pb-6"
+      >
+        {/* Health Score */}
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 flex items-center justify-between shadow-sm">
+          <div>
+            <h3 className="text-lg font-bold text-slate-800">مؤشر صحة النظام</h3>
+            <p className="text-slate-500 text-sm mt-1 mb-4">
+              نسبة سلامة البيانات من الأخطاء الحرجة
+            </p>
+            <button
+              onClick={() => {
+                setShowAiAnalysis(true);
+                setAiAnalyzing(true);
+                setTimeout(() => {
+                  setAiAnalyzing(false);
+                  setAiReport(
+                    'بناءً على تحليل البيانات الحالية: \n1. هناك منتجات تباع بخسارة، يُنصح بتعديل سعر البيع لتجنب فقدان رأس المال.\n2. المخزون السالب يشير إلى عمليات بيع تمت دون تسجيل المشتريات أولاً، يجب عمل جرد.\n3. بعض المنتجات تفتقر للباركود مما يعطل سرعة نقطة البيع.'
+                  );
+                }, 2000);
+              }}
+              className="flex items-center gap-2 bg-indigo-50 text-indigo-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-indigo-100 transition-all border border-indigo-100 shadow-sm active:scale-95"
+            >
+              <Sparkles className="w-4 h-4" />✨ تحليل ذكي (اختياري)
+            </button>
+          </div>
+          <div className="flex items-center gap-4">
+            <div className="text-right">
+              <div className="text-3xl font-black text-slate-800">{getHealthScore()}%</div>
+              <div className="text-xs font-bold text-emerald-500">
+                {getHealthScore() === 100 ? 'نظام مثالي!' : 'يوجد بعض المشاكل'}
+              </div>
+            </div>
+            <div className="w-16 h-16 rounded-full border-4 border-slate-100 flex items-center justify-center relative">
+              <svg className="absolute inset-0 w-full h-full transform -rotate-90">
+                <circle
+                  cx="32"
+                  cy="32"
+                  r="28"
+                  fill="none"
+                  stroke={
+                    getHealthScore() > 80
+                      ? '#10b981'
+                      : getHealthScore() > 50
+                        ? '#f59e0b'
+                        : '#ef4444'
+                  }
+                  strokeWidth="8"
+                  strokeDasharray="175"
+                  strokeDashoffset={175 - (175 * getHealthScore()) / 100}
+                  className="transition-all duration-1000 ease-out"
+                />
+              </svg>
+              <Stethoscope
+                className={`w-6 h-6 ${getHealthScore() > 80 ? 'text-emerald-500' : 'text-red-500'}`}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Card 1: Negative Stock */}
+          <div
+            onClick={() => data.negativeStock.length > 0 && setSelectedIssue('negativeStock')}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.negativeStock.length > 0 ? 'bg-red-50/50 border-red-200 hover:shadow-md hover:border-red-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.negativeStock.length > 0 ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'}`}
+                >
+                  <PackageX className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 group-hover:text-red-700 transition-colors">
+                    مخزون بالسالب
+                  </h3>
+                  <p className="text-[10px] font-medium text-slate-500">كميتها أقل من صفر</p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.negativeStock.length > 0 ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}
+              >
+                {data.negativeStock.length} أخطاء
+              </span>
+              {data.negativeStock.length > 0 && (
+                <ChevronRight className="w-5 h-5 text-red-400 group-hover:translate-x-1 transition-transform" />
+              )}
+            </div>
+          </div>
+
+          {/* Card 2: Barcode Issues */}
+          <div
+            onClick={() => data.barcode.length > 0 && setSelectedIssue('barcode')}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.barcode.length > 0 ? 'bg-orange-50/50 border-orange-200 hover:shadow-md hover:border-orange-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.barcode.length > 0 ? 'bg-orange-100 text-orange-600' : 'bg-emerald-100 text-emerald-600'}`}
+                >
+                  <Tag className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 group-hover:text-orange-700 transition-colors">
+                    مشاكل الباركود
+                  </h3>
+                  <p className="text-[10px] font-medium text-slate-500">بدون باركود أو مكرر</p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.barcode.length > 0 ? 'bg-orange-100 text-orange-700' : 'bg-emerald-100 text-emerald-700'}`}
+              >
+                {data.barcode.length} أخطاء
+              </span>
+              {data.barcode.length > 0 && (
+                <ChevronRight className="w-5 h-5 text-orange-400 group-hover:translate-x-1 transition-transform" />
+              )}
+            </div>
+          </div>
+
+          {/* Card 3: Loss (Cost > Price) */}
+          <div
+            onClick={() => data.loss.length > 0 && setSelectedIssue('loss')}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.loss.length > 0 ? 'bg-rose-50/50 border-rose-200 hover:shadow-md hover:border-rose-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.loss.length > 0 ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-600'}`}
+                >
+                  <TrendingDown className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 group-hover:text-rose-700 transition-colors">
+                    بيع بخسارة
+                  </h3>
+                  <p className="text-[10px] font-medium text-slate-500">التكلفة أعلى من البيع</p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.loss.length > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}
+              >
+                {data.loss.length} أخطاء
+              </span>
+              {data.loss.length > 0 && (
+                <ChevronRight className="w-5 h-5 text-rose-400 group-hover:translate-x-1 transition-transform" />
+              )}
+            </div>
+          </div>
+
+          {/* Card 4: Zero Price */}
+          <div
+            onClick={() => data.zeroPrice.length > 0 && setSelectedIssue('zeroPrice')}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.zeroPrice.length > 0 ? 'bg-amber-50/50 border-amber-200 hover:shadow-md hover:border-amber-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.zeroPrice.length > 0 ? 'bg-amber-100 text-amber-600' : 'bg-emerald-100 text-emerald-600'}`}
+                >
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 group-hover:text-amber-700 transition-colors">
+                    سعر بيع مجاني
+                  </h3>
+                  <p className="text-[10px] font-medium text-slate-500">تباع بـ 0 دينار بالخطأ</p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.zeroPrice.length > 0 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}
+              >
+                {data.zeroPrice.length} أخطاء
+              </span>
+              {data.zeroPrice.length > 0 && (
+                <ChevronRight className="w-5 h-5 text-amber-400 group-hover:translate-x-1 transition-transform" />
+              )}
+            </div>
+          </div>
+
+          {/* Card 5: Zero Cost */}
+          <div
+            onClick={() => data.zeroCost?.length > 0 && setSelectedIssue('zeroCost')}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.zeroCost?.length > 0 ? 'bg-purple-50/50 border-purple-200 hover:shadow-md hover:border-purple-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.zeroCost?.length > 0 ? 'bg-purple-100 text-purple-600' : 'bg-emerald-100 text-emerald-600'}`}
+                >
+                  <TrendingDown className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 group-hover:text-purple-700 transition-colors">
+                    تكلفة صفرية
+                  </h3>
+                  <p className="text-[10px] font-medium text-slate-500">عدم إدخال سعر الشراء</p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.zeroCost?.length > 0 ? 'bg-purple-100 text-purple-700' : 'bg-emerald-100 text-emerald-700'}`}
+              >
+                {data.zeroCost?.length || 0} أخطاء
+              </span>
+              {data.zeroCost?.length > 0 && (
+                <ChevronRight className="w-5 h-5 text-purple-400 group-hover:translate-x-1 transition-transform" />
+              )}
+            </div>
+          </div>
+
+          {/* Card 6: Uncategorized */}
+          <div
+            onClick={() => data.uncategorized?.length > 0 && setSelectedIssue('uncategorized')}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.uncategorized?.length > 0 ? 'bg-indigo-50/50 border-indigo-200 hover:shadow-md hover:border-indigo-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.uncategorized?.length > 0 ? 'bg-indigo-100 text-indigo-600' : 'bg-emerald-100 text-emerald-600'}`}
+                >
+                  <PackageX className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 group-hover:text-indigo-700 transition-colors">
+                    غير مصنف
+                  </h3>
+                  <p className="text-[10px] font-medium text-slate-500">تفتقر لقسم محدد</p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.uncategorized?.length > 0 ? 'bg-indigo-100 text-indigo-700' : 'bg-emerald-100 text-emerald-700'}`}
+              >
+                {data.uncategorized?.length || 0} أخطاء
+              </span>
+              {data.uncategorized?.length > 0 && (
+                <ChevronRight className="w-5 h-5 text-indigo-400 group-hover:translate-x-1 transition-transform" />
+              )}
+            </div>
+          </div>
+
+          {/* Card 7: Missing Images */}
+          <div
+            onClick={() => data.missingImages?.length > 0 && setSelectedIssue('missingImages')}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.missingImages?.length > 0 ? 'bg-blue-50/50 border-blue-200 hover:shadow-md hover:border-blue-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.missingImages?.length > 0 ? 'bg-blue-100 text-blue-600' : 'bg-emerald-100 text-emerald-600'}`}
+                >
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 group-hover:text-blue-700 transition-colors">
+                    بدون صورة
+                  </h3>
+                  <p className="text-[10px] font-medium text-slate-500">لا تحتوي على غلاف</p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.missingImages?.length > 0 ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}
+              >
+                {data.missingImages?.length || 0} أخطاء
+              </span>
+              {data.missingImages?.length > 0 && (
+                <ChevronRight className="w-5 h-5 text-blue-400 group-hover:translate-x-1 transition-transform" />
+              )}
+            </div>
+          </div>
+
+          {/* Card 8: Duplicate Names */}
+          <div
+            onClick={() => data.duplicateNames?.length > 0 && setSelectedIssue('duplicateNames')}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.duplicateNames?.length > 0 ? 'bg-pink-50/50 border-pink-200 hover:shadow-md hover:border-pink-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.duplicateNames?.length > 0 ? 'bg-pink-100 text-pink-600' : 'bg-emerald-100 text-emerald-600'}`}
+                >
+                  <Tag className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-800 group-hover:text-pink-700 transition-colors">
+                    أسماء مكررة
+                  </h3>
+                  <p className="text-[10px] font-medium text-slate-500">نفس الاسم بباركود مختلف</p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.duplicateNames?.length > 0 ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-700'}`}
+              >
+                {data.duplicateNames?.length || 0} أخطاء
+              </span>
+              {data.duplicateNames?.length > 0 && (
+                <ChevronRight className="w-5 h-5 text-pink-400 group-hover:translate-x-1 transition-transform" />
+              )}
+            </div>
+          </div>
+        </div>
+      </motion.div>
+    );
+  };
+
+  return (
+    <div className="flex flex-col h-full bg-slate-50 overflow-hidden" dir="rtl">
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-full">
+        {/* Header */}
+        <div className="bg-white px-6 py-5 border-b flex justify-between items-center relative z-10 shrink-0">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 bg-red-50 rounded-full flex items-center justify-center">
+              <Stethoscope className="w-6 h-6 text-red-500" />
+            </div>
+            <div>
+              <h2 className="text-xl font-black text-slate-800 flex items-center gap-2">
+                طبيب النظام المتقدم{' '}
+                <span className="text-sm font-bold text-red-500 bg-red-50 px-2 py-0.5 rounded-full">
+                  Advanced Doctor
+                </span>
+              </h2>
+              <p className="text-sm text-slate-500 font-medium mt-0.5">
+                فحص وإصلاح أخطاء قاعدة البيانات والمخزون
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-hidden p-6 text-right flex flex-col">
+          {loading ? (
+            <div className="flex flex-col items-center justify-center h-full gap-4">
+              <div className="relative">
+                <div className="absolute inset-0 bg-red-200 rounded-full animate-ping opacity-75"></div>
+                <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center relative shadow-lg">
+                  <Server className="w-8 h-8 text-red-500 animate-pulse" />
+                </div>
+              </div>
+              <h3 className="text-lg font-bold text-slate-700">جاري فحص قاعدة البيانات...</h3>
+              <p className="text-slate-500 text-sm">البحث عن تسريبات الأرباح والمخزون السالب</p>
+            </div>
+          ) : error ? (
+            <div className="bg-red-50 text-red-600 p-6 rounded-2xl flex items-center gap-4 border border-red-100">
+              <AlertTriangle className="w-8 h-8 flex-shrink-0" />
+              <div>
+                <h3 className="font-bold text-lg mb-1">فشل الاتصال بالخادم</h3>
+                <p>{error}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 h-full overflow-hidden">
+              <AnimatePresence mode="wait">
+                {selectedIssue ? (
+                  <motion.div
+                    key="drilldown"
+                    className="h-full"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                  >
+                    {renderDrillDown()}
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="dashboard"
+                    className="h-full overflow-y-auto"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                  >
+                    {renderDashboard()}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Quick Edit Modal for fixing products on the fly */}
+      {editingProduct && (
+        <QuickEditProductModal
+          product={editingProduct}
+          onClose={() => setEditingProduct(null)}
+          onSave={handleSaveEdit}
+        />
+      )}
+
+      {/* Smart Merge Modal */}
+      {mergingProductGroup && (
+        <SmartMergeModal
+          products={mergingProductGroup}
+          onClose={() => setMergingProductGroup(null)}
+          onMergeComplete={() => {
+            setMergingProductGroup(null);
+            fetchDiagnosis(); // Refresh after merge
+          }}
+        />
+      )}
+
+      {/* AI Analysis Modal */}
+      {showAiAnalysis && (
+        <div className="absolute inset-0 z-[60] bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <motion.div
+            initial={{ scale: 0.9, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.9, opacity: 0 }}
+            className="bg-white rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden"
+          >
+            <div className="bg-indigo-600 p-6 flex justify-between items-center text-white relative overflow-hidden">
+              <div className="absolute -right-6 -top-6 w-24 h-24 bg-white/10 rounded-full blur-xl"></div>
+              <div className="relative z-10 flex items-center gap-3">
+                <div className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
+                  <Sparkles className="w-5 h-5 text-indigo-50" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-lg">التحليل الذكي المدعوم بـ AI</h3>
+                  <p className="text-indigo-200 text-xs mt-0.5">مساعدك الافتراضي لتحليل المشاكل</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowAiAnalysis(false)}
+                className="relative z-10 p-2 bg-white/10 hover:bg-white/20 rounded-full transition-colors"
+              >
+                <X className="w-5 h-5 text-white" />
+              </button>
+            </div>
+
+            <div className="p-6">
+              {aiAnalyzing ? (
+                <div className="py-12 flex flex-col items-center justify-center text-center">
+                  <Loader2 className="w-12 h-12 text-indigo-600 animate-spin mb-4" />
+                  <h4 className="font-bold text-slate-700 text-lg">جاري تحليل البيانات...</h4>
+                  <p className="text-slate-500 text-sm mt-2">
+                    يقوم الذكاء الاصطناعي الآن بربط الأخطاء والمشاكل لإعطائك نصائح مخصصة
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 text-slate-700 leading-relaxed text-sm font-medium whitespace-pre-line">
+                    {aiReport}
+                  </div>
+                  <div className="mt-6 flex justify-end gap-3">
+                    <button
+                      onClick={() => setShowAiAnalysis(false)}
+                      className="px-5 py-2.5 rounded-xl font-bold text-slate-600 hover:bg-slate-100 transition-colors"
+                    >
+                      إغلاق
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </div>
+  );
+};

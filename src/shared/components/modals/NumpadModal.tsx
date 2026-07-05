@@ -1,0 +1,115 @@
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { X, Delete } from 'lucide-react';
+import { posSounds } from '../../../utils/audioUtils';
+
+interface NumpadModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirm: (value: number) => void;
+  title: string;
+  initialValue?: number;
+  isPrice?: boolean; // If true, allows decimals easily
+}
+
+export const NumpadModal = ({
+  isOpen,
+  onClose,
+  onConfirm,
+  title,
+  initialValue = 0,
+  isPrice = false,
+}: NumpadModalProps) => {
+  const [value, setValue] = useState(initialValue.toString());
+
+  useEffect(() => {
+    if (isOpen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setValue(initialValue > 0 ? initialValue.toString() : '');
+    }
+  }, [isOpen, initialValue]);
+
+  const handleKeyPress = (key: string) => {
+    posSounds.playAdd();
+    if (key === 'C') {
+      setValue('');
+    } else if (key === 'DEL') {
+      setValue((prev: string) => prev.slice(0, -1));
+    } else if (key === '.') {
+      if (!value.includes('.')) setValue((prev: string) => prev + '.');
+    } else {
+      setValue((prev: string) => (prev === '0' ? key : prev + key));
+    }
+  };
+
+  const handleConfirm = () => {
+    const num = parseFloat(value);
+    if (!isNaN(num)) {
+      onConfirm(num);
+      posSounds.playSuccess();
+    }
+    onClose();
+  };
+
+  const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'C', '0', isPrice ? '.' : '00'];
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm"
+          dir="rtl"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 20 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 20 }}
+            className="bg-white/80 backdrop-blur-2xl w-full max-w-sm rounded-3xl shadow-2xl border border-white p-5"
+          >
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-xl font-bold text-gray-800">{title}</h3>
+              <button
+                onClick={onClose}
+                className="p-2 text-gray-400 hover:text-red-500 bg-white/50 rounded-full transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="bg-slate-100/50 p-4 rounded-2xl mb-4 border border-slate-200/50 shadow-inner flex items-center justify-between">
+              <span className="text-4xl font-digital text-blue-900 font-bold tracking-wider">
+                {value || '0'}
+              </span>
+              <button onClick={() => handleKeyPress('DEL')} className="text-red-400 p-2">
+                <Delete size={24} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 mb-4">
+              {keys.map((k, i) => (
+                <button
+                  key={i}
+                  onClick={() => handleKeyPress(k)}
+                  className={`h-14 text-2xl font-bold rounded-xl shadow-sm transition-all active:scale-95 ${
+                    k === 'C'
+                      ? 'bg-red-50 text-red-500 border border-red-100 hover:bg-red-100'
+                      : 'bg-white text-gray-700 border border-gray-100 hover:bg-blue-50 hover:text-blue-600'
+                  }`}
+                >
+                  {k}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={handleConfirm}
+              className="w-full h-14 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white text-xl font-bold rounded-xl shadow-lg shadow-blue-500/30 transition-all active:scale-95"
+            >
+              تأكيد
+            </button>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+};

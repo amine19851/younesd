@@ -1,0 +1,235 @@
+import { db } from './database';
+import { getApiBase, getApiToken } from '../api/client';
+import toast from 'react-hot-toast';
+
+export type OutboxStatus =
+  | 'pending'
+  | 'inflight'
+  | 'failed'
+  | 'blocked' // 401: whole queue paused, waiting for a successful re-login
+  | 'deadletter'; // permanently quarantined (403 / repeated 4xx / repeated 5xx)
+
+const MAX_CLIENT_RETRIES = 5; // 400 / 404 / 422 ...
+const MAX_SERVER_RETRIES = 20; // real 5xx responses only (network errors NOT counted)
+
+export interface OutboxItem {
+  id?: number;
+  endpoint: string; // e.g. '/api/checkout', '/api/purchase', '/api/returns'
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  payload: unknown;
+  idempotencyKey: string;
+  status: OutboxStatus;
+  retries: number;
+  lastError?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function normalizeEndpoint(ep: string): string {
+  let e = (ep || '').trim();
+  if (!e.startsWith('/')) e = '/' + e;
+  if (e !== '/api' && !e.startsWith('/api/')) e = '/api' + e;
+  return e;
+}
+
+export async function enqueue(op: {
+  endpoint: string;
+  method: OutboxItem['method'];
+  payload: unknown;
+  idempotencyKey?: string;
+}): Promise<void> {
+  const now = Date.now();
+  await db.outbox.add({
+    endpoint: op.endpoint,
+    method: op.method,
+    payload: op.payload,
+    idempotencyKey: op.idempotencyKey ?? crypto.randomUUID(),
+    status: 'pending',
+    retries: 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  void flushOutbox();
+}
+
+let flushing = false;
+export let queuePaused = false; // set true on 401 until resumeBlockedItems() after re-login
+
+export function __resetForTests() {
+  flushing = false;
+  queuePaused = false;
+}
+
+export async function flushOutbox(): Promise<void> {
+  if (flushing || queuePaused) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  flushing = true;
+  try {
+    const items = await db.outbox.where('status').anyOf('pending', 'failed').sortBy('createdAt'); // strict FIFO
+
+    for (const item of items) {
+      const backoff = Math.min(30000, 1000 * 2 ** item.retries);
+      if (item.status === 'failed' && Date.now() - item.updatedAt < backoff) continue;
+
+      await db.outbox.update(item.id!, { status: 'inflight', updatedAt: Date.now() });
+      try {
+        const token = getApiToken();
+        const finalEndpoint = normalizeEndpoint(item.endpoint);
+        const res = await fetch(`${getApiBase()}${finalEndpoint}`, {
+          method: item.method,
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': item.idempotencyKey,
+            ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          },
+          body: JSON.stringify(item.payload),
+        });
+
+        // 401 — expired token affects EVERY request → pause whole queue, stop pass.
+        if (res.status === 401) {
+          await db.outbox.update(item.id!, {
+            status: 'blocked',
+            lastError: 'Auth 401 — session expired, queue paused',
+            updatedAt: Date.now(),
+          });
+          queuePaused = true;
+          toast.error('انتهت الجلسة — سجّل الدخول لاستئناف المزامنة', { id: 'outbox-auth' });
+          break; // do NOT process the rest of this pass
+        }
+
+        // 403 — forbidden for THIS item only → quarantine it, keep flushing rest.
+        if (res.status === 403) {
+          await db.outbox.update(item.id!, {
+            status: 'deadletter',
+            retries: item.retries + 1,
+            lastError: 'Forbidden 403 — requires higher role (admin). Needs manual review.',
+            updatedAt: Date.now(),
+          });
+          continue;
+        }
+
+        // 409 — already processed (idempotent dedupe). Safe to drop.
+        if (res.status === 409) {
+          await db.outbox.delete(item.id!);
+          continue;
+        }
+
+        // 429 — rate limited → transient retry, never deadletter.
+        if (res.status === 429) {
+          await db.outbox.update(item.id!, {
+            status: 'failed',
+            retries: item.retries + 1,
+            lastError: 'Rate limited 429 — will retry',
+            updatedAt: Date.now(),
+          });
+          continue;
+        }
+
+        // other 4xx (400/404/422...) → retry a few times, then quarantine.
+        if (res.status >= 400 && res.status < 500) {
+          const nextRetries = item.retries + 1;
+          const permanent = nextRetries >= MAX_CLIENT_RETRIES;
+          await db.outbox.update(item.id!, {
+            status: permanent ? 'deadletter' : 'failed',
+            retries: nextRetries,
+            lastError: `Client ${res.status}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
+            updatedAt: Date.now(),
+          });
+          continue;
+        }
+
+        if (!res.ok) throw new Error(`Server ${res.status}`); // 5xx → retry later
+
+        const responseData = await res.json().catch(() => null);
+        if (responseData && responseData.idMap) {
+          import('../core/sync/syncEngine').then(({ syncEngine }) => {
+            syncEngine.reconcileIds(responseData.idMap).catch(console.error);
+          });
+        }
+        await db.outbox.delete(item.id!); // success
+      } catch (err) {
+        // Only real 5xx counts toward the cap; network failures retry indefinitely.
+        const message = String((err as Error)?.message ?? err);
+        const isServerError = message.startsWith('Server ');
+        const nextRetries = item.retries + 1;
+        const permanent = isServerError && nextRetries >= MAX_SERVER_RETRIES;
+        await db.outbox.update(item.id!, {
+          status: permanent ? 'deadletter' : 'failed',
+          retries: nextRetries,
+          lastError: message + (permanent ? ' — deadlettered after retries' : ''),
+          updatedAt: Date.now(),
+        });
+      }
+    }
+  } finally {
+    flushing = false;
+  }
+}
+
+// Call after a successful (re)login: unpause and re-queue blocked items.
+export async function resumeBlockedItems(): Promise<void> {
+  queuePaused = false;
+  const blocked = await db.outbox.where('status').equals('blocked').toArray();
+  for (const item of blocked) {
+    await db.outbox.update(item.id!, { status: 'pending', updatedAt: Date.now() });
+  }
+  await flushOutbox();
+}
+
+// Items needing human attention (paused auth / quarantined) — for Diagnostics UI.
+export async function getQuarantinedItems(): Promise<OutboxItem[]> {
+  return db.outbox.where('status').anyOf('blocked', 'deadletter').toArray() as Promise<
+    OutboxItem[]
+  >;
+}
+
+// Manual replay — keeps SAME idempotencyKey so the server dedupes (no duplicates).
+export async function replayItem(id: number): Promise<void> {
+  await db.outbox.update(id, {
+    status: 'pending',
+    retries: 0,
+    lastError: undefined,
+    updatedAt: Date.now(),
+  });
+  void flushOutbox();
+}
+
+export async function migrateLegacyQueue(): Promise<void> {
+  const raw = localStorage.getItem('younespos_offline_queue');
+  if (!raw) return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const legacy = JSON.parse(raw) as Array<Record<string, any>>;
+    for (const old of legacy) {
+      let endpoint: string | undefined = old.endpoint ?? old.url;
+      if (!endpoint) {
+        if (old.type === 'adjust_stock') endpoint = '/inventory/adjust';
+        else if (old.type === 'add_product') endpoint = '/products';
+        else if (old.type === 'ghost_item') endpoint = '/ghost-items';
+      }
+      if (!endpoint) continue;
+      await db.outbox.add({
+        endpoint: normalizeEndpoint(endpoint),
+        method: old.method ?? 'POST',
+        payload: old.payload ?? old.body ?? old,
+        idempotencyKey: old.idempotencyKey ?? crypto.randomUUID(),
+        status: 'pending',
+        retries: 0,
+        createdAt: old.timestamp ?? Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  } catch {
+    /* ignore malformed */
+  }
+  localStorage.removeItem('younespos_offline_queue');
+}
+
+export async function pendingCount(): Promise<number> {
+  return db.outbox.where('status').anyOf('pending', 'failed', 'inflight').count();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => void flushOutbox());
+  setInterval(() => void flushOutbox(), 15000);
+}

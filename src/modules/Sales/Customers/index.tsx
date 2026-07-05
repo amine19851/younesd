@@ -1,0 +1,272 @@
+import { logger } from '../../../shared/utils/logger';
+import type { Customer, LedgerEntry as StoreLedgerEntry } from '../../../shared/types';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { UserPlus } from 'lucide-react';
+import { CustomersList } from './components/CustomersList';
+import { DebtKPICards } from './components/DebtKPICards';
+import { QuickPaymentModal } from './components/QuickPaymentModal';
+import { CustomerFormModal } from './components/CustomerFormModal';
+import { CustomerProfile } from './components/CustomerProfile';
+import { useStore, type AppState } from '../../../store/useStore';
+import { CustomersAPI } from '../../../api/client';
+import { db } from '../../../db/database';
+import type { LedgerEntry as CustomerLedgerEntry } from './components/CustomerLedger';
+
+import { uuid } from '../../../lib/uuid';
+
+/**
+ * المنسّق الرئيسي لوحدة الزبائن
+ * يربط بين: قائمة الزبائن، بطاقات KPI، نافذة الدفع، نافذة الإضافة/التعديل، وسجل الحركات.
+ */
+export default function CustomersModule({
+  // eslint-disable-next-line unused-imports/no-unused-vars
+  lang = 'ar',
+  setActiveTab,
+}: {
+  lang?: 'ar' | 'fr';
+  setActiveTab?: (tab: string, subTab?: string, filter?: string) => void;
+}) {
+  const storeCustomers = useStore((state: AppState) => state.customers);
+  const setCustomers = useStore((state: AppState) => state.setCustomers);
+
+  const isCustomerLedgerEntry = (value: unknown): value is CustomerLedgerEntry => {
+    if (typeof value !== 'object' || value === null) return false;
+    const entry = value as Record<string, unknown>;
+    return (
+      typeof entry.id === 'string' &&
+      typeof entry.date === 'string' &&
+      (entry.type === 'credit_sale' || entry.type === 'payment') &&
+      typeof entry.amount === 'number' &&
+      typeof entry.description === 'string' &&
+      typeof entry.balanceAfter === 'number'
+    );
+  };
+
+  // تحويل بيانات الـ Store إلى الواجهة الجزائرية
+  const customers: Customer[] = (storeCustomers || []).map((c: Customer) => ({
+    ...c,
+    id: c.id,
+    name: c.name || '',
+    phone: c.phone || '',
+    category: c.category || 'عادي',
+    creditLimit: c.creditLimit ?? 10000,
+    debt: c.debt ?? c.balance ?? 0,
+    balance: c.balance ?? 0,
+    creditBalance: c.creditBalance ?? 0,
+    lifetimeValue: c.lifetimeValue ?? 0,
+    loyaltyPoints: c.loyaltyPoints ?? 0,
+    blacklist: c.blacklist ?? false,
+    address: c.address || '',
+    note: c.note || '',
+  }));
+
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | number | null>(null);
+  const selectedCustomer = useMemo(() => {
+    return customers.find((c: Customer) => c.id === selectedCustomerId) || null;
+  }, [customers, selectedCustomerId]);
+
+  const [isPaymentOpen, setIsPaymentOpen] = useState(false);
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+
+  // حركات الزبون المحدد
+  const [ledgerEntries, setLedgerEntries] = useState<CustomerLedgerEntry[]>([]);
+
+  const handleSelectCustomer = useCallback((c: Customer) => {
+    setSelectedCustomerId(c.id);
+  }, []);
+
+  const storeLedger = useStore((state: AppState) => state.ledger) as StoreLedgerEntry[];
+
+  useEffect(() => {
+    if (!selectedCustomerId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLedgerEntries([]);
+      return;
+    }
+    CustomersAPI.getLedger(selectedCustomerId)
+      .then((data: unknown[]) => {
+        if (Array.isArray(data) && data.every(isCustomerLedgerEntry)) {
+          setLedgerEntries(data);
+        }
+      })
+      .catch(err => logger.error('Error fetching ledger:', err));
+  }, [selectedCustomerId, storeCustomers, storeLedger]);
+
+  const handleEditCustomer = useCallback((c: Customer) => {
+    setEditingCustomer(c);
+    setIsFormOpen(true);
+  }, []);
+
+  const handleToggleBlacklist = useCallback(
+    (c: Customer) => {
+      const updated = { ...c, blacklist: !c.blacklist };
+      CustomersAPI.update(c.id, updated)
+        .then(async res => {
+          if (res.success && res.customer) {
+            setCustomers((prev: Customer[]) =>
+              prev.map((item: Customer) => (item.id === c.id ? res.customer : item))
+            );
+            await db.customers.put(res.customer);
+          }
+        })
+        .catch(err => logger.error('Error toggling blacklist:', err));
+    },
+    [setCustomers]
+  );
+
+  const handleDeleteCustomer = useCallback(
+    (id: string | number) => {
+      if (confirm('هل أنت متأكد من حذف هذا الزبون بالكامل من السجل؟')) {
+        CustomersAPI.remove(id)
+          .then(async () => {
+            setCustomers((prev: Customer[]) => prev.filter((c: Customer) => c.id !== id));
+            if (selectedCustomerId === id) {
+              setSelectedCustomerId(null);
+            }
+            await db.customers.delete(id as unknown);
+          })
+          .catch(err => logger.error('Error deleting customer:', err));
+      }
+    },
+    [setCustomers, selectedCustomerId]
+  );
+
+  const handleSaveCustomer = useCallback(
+    (data: Partial<Customer>) => {
+      const isEdit = !!data.id;
+      const apiCall = isEdit
+        ? CustomersAPI.update(data.id as string | number, data)
+        : CustomersAPI.create(data);
+
+      apiCall
+        .then(async result => {
+          if (result.success) {
+            const savedCustomer = result.customer;
+            setCustomers((prev: Customer[]) => {
+              if (isEdit) {
+                return prev.map((c: Customer) => (c.id === savedCustomer.id ? savedCustomer : c));
+              } else {
+                if (prev.some((c: Customer) => c.id === savedCustomer.id)) return prev;
+                return [...prev, savedCustomer];
+              }
+            });
+            await db.customers.put(savedCustomer);
+            setEditingCustomer(null);
+            setIsFormOpen(false);
+          }
+        })
+        .catch(err => logger.error('Error saving customer:', err));
+    },
+    [setCustomers]
+  );
+
+  const handleConfirmPayment = useCallback(
+    (customerId: string | number, amount: number) => {
+      const customer = customers.find(c => c.id === customerId);
+      if (!customer) return;
+      const idempotencyKey = uuid();
+
+      CustomersAPI.pay(customerId, { amount, idempotencyKey })
+        .then(async _res => {
+          const updatedCustomer = {
+            ...customer,
+            debt: Math.max(0, (customer.debt || 0) - amount),
+          };
+
+          setCustomers((prev: Customer[]) =>
+            prev.map((c: Customer) => {
+              if (c.id === customerId) {
+                return updatedCustomer;
+              }
+              return c;
+            })
+          );
+          // Server will broadcast ledger and documents updates via socket.
+
+          await db.customers.put(updatedCustomer);
+
+          setIsPaymentOpen(false);
+          alert(
+            `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
+          );
+        })
+        .catch(err => logger.error('Error confirming payment:', err));
+    },
+    [customers, setCustomers]
+  );
+
+  return (
+    <div
+      className="flex flex-col gap-5 p-1 pb-12"
+      dir="rtl"
+      style={{ fontFamily: "'Tajawal','Cairo','Inter',system-ui,sans-serif" }}
+    >
+      {!selectedCustomer ? (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="flex flex-col gap-5"
+        >
+          {/* صف البطاقات العلوية (KPI) */}
+          <DebtKPICards customers={customers} />
+
+          {/* زر إضافة زبون */}
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-black text-slate-800">سجل الزبائن</h2>
+            <button
+              onClick={() => {
+                setEditingCustomer(null);
+                setIsFormOpen(true);
+              }}
+              className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-xl shadow-lg shadow-blue-500/20 font-bold text-sm transition-all active:scale-95 cursor-pointer"
+            >
+              <UserPlus size={18} /> إضافة زبون جديد
+            </button>
+          </div>
+
+          {/* جدول الزبائن (يأخذ عرض الشاشة بالكامل) */}
+          <div className="w-full">
+            <CustomersList
+              customers={customers}
+              onSelectCustomer={handleSelectCustomer}
+              onEditCustomer={handleEditCustomer}
+              onToggleBlacklist={handleToggleBlacklist}
+              onDeleteCustomer={handleDeleteCustomer}
+              onViewDetails={() => {}}
+              onPayment={() => {}}
+            />
+          </div>
+        </motion.div>
+      ) : (
+        <CustomerProfile
+          customer={selectedCustomer}
+          ledgerEntries={ledgerEntries}
+          onBack={() => setSelectedCustomerId(null)}
+          onEdit={handleEditCustomer}
+          onCollectPayment={() => setIsPaymentOpen(true)}
+          onViewInvoice={docId => setActiveTab && setActiveTab('reports', 'invoices', docId)}
+        />
+      )}
+
+      {/* النوافذ المنبثقة */}
+      <QuickPaymentModal
+        isOpen={isPaymentOpen}
+        onClose={() => setIsPaymentOpen(false)}
+        customer={selectedCustomer}
+        onConfirmPayment={handleConfirmPayment}
+      />
+
+      <CustomerFormModal
+        isOpen={isFormOpen}
+        onClose={() => {
+          setIsFormOpen(false);
+          setEditingCustomer(null);
+        }}
+        onSave={handleSaveCustomer}
+        editingCustomer={editingCustomer}
+      />
+    </div>
+  );
+}
