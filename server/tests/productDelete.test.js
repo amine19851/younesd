@@ -22,7 +22,10 @@ describe('Product Delete behavior tests', () => {
       cwd: process.cwd(),
       encoding: 'utf8',
     });
-    const lines = output.trim().split('\n').filter(l => l.startsWith('{') || l.startsWith('['));
+    const lines = output
+      .trim()
+      .split('\n')
+      .filter(l => l.startsWith('{') || l.startsWith('['));
     if (lines.length > 0) {
       return JSON.parse(lines.at(-1));
     }
@@ -49,7 +52,7 @@ describe('Product Delete behavior tests', () => {
       const after = db.prepare("SELECT * FROM products WHERE id = ?").get(p.id);
       console.log(JSON.stringify({ exists: !!after }));
     `);
-    
+
     expect(result.exists).toBe(false);
   });
 
@@ -88,7 +91,7 @@ describe('Product Delete behavior tests', () => {
         inList
       }));
     `);
-    
+
     expect(result.exists).toBe(true);
     expect(result.status).toBe('deleted');
     expect(result.inList).toBe(false);
@@ -113,7 +116,7 @@ describe('Product Delete behavior tests', () => {
       const after = db.prepare("SELECT * FROM products WHERE id = ?").get(pId);
       console.log(JSON.stringify({ exists: !!after, crashed }));
     `);
-    
+
     expect(result.crashed).toBe(false);
     expect(result.exists).toBe(false);
   });

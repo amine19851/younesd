@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "postinstall": "cd server && npm ci",
     "dev": "vite --host --port 5173 --strictPort",
     "build": "tsc && vite build",
     "test": "vitest run",

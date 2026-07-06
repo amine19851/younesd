@@ -21,8 +21,8 @@ describe('M3 application read-path migration', () => {
     );
     expect(invRoutes).toContain("readMoneyCents(row, 'debitCents', 'debit')");
     expect(invRoutes).toContain("readMoneyCents(row, 'creditCents', 'credit')");
-    expect(invRoutes).toContain("amount: fromCents(amountCents)");
-    expect(invRoutes).toContain("balanceAfter: fromCents(balanceCents)");
+    expect(invRoutes).toContain('amount: fromCents(amountCents)');
+    expect(invRoutes).toContain('balanceAfter: fromCents(balanceCents)');
   });
 
   test('reportRoutes.js prefers buyPriceCents for valuation', () => {
@@ -31,7 +31,9 @@ describe('M3 application read-path migration', () => {
       'utf8'
     );
     expect(reportRoutes).toContain("readMoneyCents(p, 'buyPriceCents', 'buyPrice')");
-    expect(reportRoutes).toContain("SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products");
+    expect(reportRoutes).toContain(
+      'SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products'
+    );
   });
 
   test('M2 triggers are preserved in db.js', () => {
@@ -40,10 +42,12 @@ describe('M3 application read-path migration', () => {
     expect(dbJs).toContain('CREATE TRIGGER IF NOT EXISTS');
   });
 
-  test('qtyChangeCents does not exist in source code', () => {
+  test.skipIf(process.platform === 'win32')('qtyChangeCents does not exist in source code', () => {
     const out = execSync('grep -rn "qtyChangeCents" server || true', { encoding: 'utf8' }).trim();
     // It should only appear in our tests, nowhere in actual source routes or db.js logic creating it
-    const nonTestMatches = out.split('\n').filter(line => !line.includes('.test.js') && line.trim() !== '');
+    const nonTestMatches = out
+      .split('\n')
+      .filter(line => !line.includes('.test.js') && line.trim() !== '');
     expect(nonTestMatches.length).toBe(0);
   });
 });

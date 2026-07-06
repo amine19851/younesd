@@ -5,7 +5,14 @@ const { db, recordStockLedgerEntry } = require('../db');
 const { idem } = require('../services/idempotencyService');
 const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
-const { readMoneyCents, fromCents, toCents, mulCents, normalizeSalePriceDinars, validatePricing } = require('../money');
+const {
+  readMoneyCents,
+  fromCents,
+  toCents,
+  mulCents,
+  normalizeSalePriceDinars,
+  validatePricing,
+} = require('../money');
 const socketService = require('../services/socketService');
 const { activeClients, broadcastWs } = socketService;
 
@@ -26,7 +33,9 @@ const io = {
 router.get('/products', (req, res) => {
   try {
     // نرسل البيانات الخام، و React هو من سيقوم بفك التشفير (JSON.parse)
-    const products = db.prepare("SELECT * FROM products WHERE status IS NULL OR status != 'deleted'").all();
+    const products = db
+      .prepare("SELECT * FROM products WHERE status IS NULL OR status != 'deleted'")
+      .all();
     res.json(products);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -121,8 +130,10 @@ router.post('/products', requireRole('admin'), (req, res) => {
     const p = req.body;
     if (p.sellPrice !== undefined) p.sellPrice = normalizeSalePriceDinars(p.sellPrice);
     if (p.creditPrice !== undefined) p.creditPrice = normalizeSalePriceDinars(p.creditPrice);
-    if (p.wholesalePrice !== undefined) p.wholesalePrice = normalizeSalePriceDinars(p.wholesalePrice);
-    if (p.semiWholesalePrice !== undefined) p.semiWholesalePrice = normalizeSalePriceDinars(p.semiWholesalePrice);
+    if (p.wholesalePrice !== undefined)
+      p.wholesalePrice = normalizeSalePriceDinars(p.wholesalePrice);
+    if (p.semiWholesalePrice !== undefined)
+      p.semiWholesalePrice = normalizeSalePriceDinars(p.semiWholesalePrice);
     if (p.idempotencyKey) {
       const existIdem = db
         .prepare('SELECT * FROM products WHERE idempotencyKey = ?')
@@ -144,7 +155,7 @@ router.post('/products', requireRole('admin'), (req, res) => {
     });
     if (!priceCheck.valid) {
       return res.status(400).json({
-        error: "Sale price must be greater than purchase price",
+        error: 'Sale price must be greater than purchase price',
         field: priceCheck.field,
         salePrice: priceCheck.salePrice,
         buyPrice: priceCheck.buyPrice,
@@ -276,8 +287,10 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
     const p = req.body;
     if (p.sellPrice !== undefined) p.sellPrice = normalizeSalePriceDinars(p.sellPrice);
     if (p.creditPrice !== undefined) p.creditPrice = normalizeSalePriceDinars(p.creditPrice);
-    if (p.wholesalePrice !== undefined) p.wholesalePrice = normalizeSalePriceDinars(p.wholesalePrice);
-    if (p.semiWholesalePrice !== undefined) p.semiWholesalePrice = normalizeSalePriceDinars(p.semiWholesalePrice);
+    if (p.wholesalePrice !== undefined)
+      p.wholesalePrice = normalizeSalePriceDinars(p.wholesalePrice);
+    if (p.semiWholesalePrice !== undefined)
+      p.semiWholesalePrice = normalizeSalePriceDinars(p.semiWholesalePrice);
 
     // For PUT, if buyPrice is omitted, fetch current from db
     let checkBuyPrice = p.buyPrice;
@@ -285,17 +298,17 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
       const current = db.prepare('SELECT buyPrice FROM products WHERE id = ?').get(id);
       if (current) checkBuyPrice = current.buyPrice;
     }
-    
+
     const priceCheck = validatePricing(checkBuyPrice, {
       sellPrice: p.sellPrice,
       creditPrice: p.creditPrice,
       wholesalePrice: p.wholesalePrice,
       semiWholesalePrice: p.semiWholesalePrice,
     });
-    
+
     if (!priceCheck.valid) {
       return res.status(400).json({
-        error: "Sale price must be greater than purchase price",
+        error: 'Sale price must be greater than purchase price',
         field: priceCheck.field,
         salePrice: priceCheck.salePrice,
         buyPrice: priceCheck.buyPrice,
@@ -375,7 +388,7 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
 router.delete('/products/:id', requireRole('admin'), (req, res) => {
   try {
     const { id } = req.params;
-    
+
     try {
       db.prepare('DELETE FROM products WHERE id = ?').run(id);
     } catch (dbErr) {
@@ -385,7 +398,7 @@ router.delete('/products/:id', requireRole('admin'), (req, res) => {
         throw dbErr;
       }
     }
-    
+
     // لإرسال حدث الحذف للمزامنة، نرسل معرف المنتج المحذوف
     io.emit('products_deleted', id);
     res.json({ success: true });
@@ -624,7 +637,10 @@ router.get('/inventory/adjustments', requireRole('admin', 'manager'), (req, res)
           )
           .all(since)
       : db.prepare('SELECT * FROM inventory_adjustments ORDER BY created_at DESC LIMIT 200').all();
-    const totalValueDiff = rows.reduce((s, r) => s + fromCents(readMoneyCents(r, 'valueDiffCents', 'valueDiff')), 0);
+    const totalValueDiff = rows.reduce(
+      (s, r) => s + fromCents(readMoneyCents(r, 'valueDiffCents', 'valueDiff')),
+      0
+    );
     res.json({ count: rows.length, totalValueDiff, adjustments: rows });
   } catch (e) {
     console.error('[inventory/adjustments]', e);
@@ -718,7 +734,9 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
 router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) => {
   try {
     const products = db
-      .prepare('SELECT id, name, category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products')
+      .prepare(
+        'SELECT id, name, category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products'
+      )
       .all();
 
     let totalValueCents = 0;
@@ -1158,12 +1176,17 @@ router.get('/inventory/sessions', requireRole('admin', 'manager'), (req, res) =>
       params.push(user.toString());
     }
     sql += ' GROUP BY sessionId, created_by ORDER BY started_at DESC LIMIT 500';
-    const sessions = db.prepare(sql).all(...params).map(s => ({
-      ...s,
-      totalValueDiff: fromCents(s.totalValueDiffCents || 0),
-    }));
+    const sessions = db
+      .prepare(sql)
+      .all(...params)
+      .map(s => ({
+        ...s,
+        totalValueDiff: fromCents(s.totalValueDiffCents || 0),
+      }));
     // Remove intermediate cents field from API response
-    sessions.forEach(s => { delete s.totalValueDiffCents; });
+    sessions.forEach(s => {
+      delete s.totalValueDiffCents;
+    });
     res.json({ count: sessions.length, sessions });
   } catch (e) {
     console.error('[inventory/sessions]', e);
@@ -1182,7 +1205,10 @@ router.get('/inventory/sessions/:id', requireRole('admin', 'manager'), (req, res
         WHERE a.sessionId = ? ORDER BY a.created_at ASC`
       )
       .all(req.params.id);
-    const totalValueDiff = rows.reduce((s, r) => s + fromCents(readMoneyCents(r, 'valueDiffCents', 'valueDiff')), 0);
+    const totalValueDiff = rows.reduce(
+      (s, r) => s + fromCents(readMoneyCents(r, 'valueDiffCents', 'valueDiff')),
+      0
+    );
     res.json({ sessionId: req.params.id, count: rows.length, totalValueDiff, adjustments: rows });
   } catch (e) {
     console.error('[inventory/session detail]', e);

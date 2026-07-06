@@ -115,7 +115,7 @@ describe('M5 JSON Payload cents migration behavioral tests', () => {
     // Net revenue cents = 1234 -> decimal 12.34 (not 999.99)
     expect(result.revenue).toBe(12.34);
     // Cost: 2*500 - 500 = 500 -> 5.00
-    expect(result.cogs).toBe(5.00);
+    expect(result.cogs).toBe(5.0);
     // Returns: 1234 -> 12.34
     expect(result.returnsTotal).toBe(12.34);
   });

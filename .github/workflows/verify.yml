@@ -11,6 +11,8 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: ci-dummy-secret-not-real-min-32-characters
 
     steps:
       - name: Checkout

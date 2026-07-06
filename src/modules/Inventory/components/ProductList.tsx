@@ -46,7 +46,7 @@ export function ProductList({
     null
   );
   const [editValue, setEditValue] = useState<string>('');
-  
+
   const [deletingIds, setDeletingIds] = useState<Set<string | number>>(new Set());
 
   const [currentPage, setCurrentPage] = useState(1);
@@ -64,7 +64,14 @@ export function ProductList({
 
   const handleDelete = async (e: React.MouseEvent, id: string | number) => {
     e.stopPropagation();
-    if (!window.confirm(lang === 'ar' ? 'هل أنت متأكد من حذف هذا المنتج؟' : 'Êtes-vous sûr de vouloir supprimer ce produit ?')) return;
+    if (
+      !window.confirm(
+        lang === 'ar'
+          ? 'هل أنت متأكد من حذف هذا المنتج؟'
+          : 'Êtes-vous sûr de vouloir supprimer ce produit ?'
+      )
+    )
+      return;
     if (deletingIds.has(id)) return;
     setDeletingIds(prev => new Set(prev).add(id));
     try {
@@ -315,7 +322,7 @@ export function ProductList({
                           <button
                             type="button"
                             disabled={deletingIds.has(p.id)}
-                            onClick={(e) => handleDelete(e, p.id)}
+                            onClick={e => handleDelete(e, p.id)}
                             className={`p-1.5 rounded-lg ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 hover:bg-rose-50'}`}
                           >
                             <Trash2 className="w-4 h-4" />
@@ -398,7 +405,7 @@ export function ProductList({
                   <button
                     type="button"
                     disabled={deletingIds.has(p.id)}
-                    onClick={(e) => handleDelete(e, p.id)}
+                    onClick={e => handleDelete(e, p.id)}
                     className={`p-1.5 rounded-lg transition-colors ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-500 hover:bg-rose-50'}`}
                   >
                     <Trash2 className="w-4 h-4" />
