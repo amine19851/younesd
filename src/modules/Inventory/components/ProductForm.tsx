@@ -214,6 +214,32 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     e.preventDefault();
     if (isSubmitting) return;
     setIsSubmitting(true);
+    
+    // Normalize and validate pricing before submit
+    const bPrice = Number(formData.buyPrice) || 0;
+    let sPrice = Number(formData.sellPrice) || 0;
+    if (sPrice > 0) {
+      sPrice = Math.ceil(sPrice / 5) * 5;
+    }
+    
+    const wholesalePrice = Number(formData.wholesalePrice) || Math.round((sPrice * 0.95) / 5) * 5;
+    const semiWholesalePrice = Number(formData.semiWholesalePrice) || Math.round((sPrice * 0.97) / 5) * 5;
+
+    if (bPrice > 0 && (sPrice <= bPrice || wholesalePrice <= bPrice || semiWholesalePrice <= bPrice)) {
+      alert(lang === 'ar' ? 'يجب أن تكون جميع أسعار البيع أكبر من سعر الشراء' : 'All sale prices must be greater than purchase price');
+      setIsSubmitting(false);
+      return;
+    }
+
+    // Instead of mutating formData, we create a normalized version
+    const normalizedFormData = {
+      ...formData,
+      sellPrice: sPrice,
+      wholesalePrice: wholesalePrice,
+      semiWholesalePrice: semiWholesalePrice,
+      buyPrice: bPrice,
+    };
+
     const totalStock = Number(formData.shopStock) + Number(formData.warehouseStock);
 
     if (productId) {
@@ -223,14 +249,14 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
 
       const updated = {
         ...existing,
-        ...formData,
+        ...normalizedFormData,
         metadata: {
           ...toProductMetadata(existing.metadata),
-          additionalBarcodes: formData.additionalBarcodes,
+          additionalBarcodes: normalizedFormData.additionalBarcodes,
         },
         status: (totalStock === 0
           ? 'out'
-          : totalStock <= Number(formData.minStock)
+          : totalStock <= Number(normalizedFormData.minStock)
             ? 'low'
             : 'good') as 'out' | 'low' | 'good',
       };
@@ -252,44 +278,40 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       const item: Product & { idempotencyKey?: string } = {
         id: newId,
         idempotencyKey,
-        barcode: formData.barcode || '',
+        barcode: normalizedFormData.barcode || '',
         wholesaleBarcode:
-          formData.wholesaleBarcode || (formData.barcode ? formData.barcode + '-W' : ''),
-        name: formData.name,
-        category: formData.category,
-        unitType: formData.unitType,
-        unitsPerPack: Number(formData.unitsPerPack) || 1,
-        buyPrice: Number(formData.buyPrice),
-        sellPrice: Number(formData.sellPrice),
+          normalizedFormData.wholesaleBarcode || (normalizedFormData.barcode ? normalizedFormData.barcode + '-W' : ''),
+        name: normalizedFormData.name,
+        category: normalizedFormData.category,
+        unitType: normalizedFormData.unitType,
+        unitsPerPack: Number(normalizedFormData.unitsPerPack) || 1,
+        buyPrice: bPrice,
+        sellPrice: sPrice,
         creditPrice: 0,
-        wholesalePrice:
-          Number(formData.wholesalePrice) ||
-          Math.round((Number(formData.sellPrice) * 0.95) / 5) * 5,
-        semiWholesalePrice:
-          Number(formData.semiWholesalePrice) ||
-          Math.round((Number(formData.sellPrice) * 0.97) / 5) * 5,
-        shopStock: Number(formData.shopStock),
-        warehouseStock: Number(formData.warehouseStock),
-        minStock: Number(formData.minStock),
-        expiryBatches: formData.expiryDate
+        wholesalePrice: wholesalePrice,
+        semiWholesalePrice: semiWholesalePrice,
+        shopStock: Number(normalizedFormData.shopStock),
+        warehouseStock: Number(normalizedFormData.warehouseStock),
+        minStock: Number(normalizedFormData.minStock),
+        expiryBatches: normalizedFormData.expiryDate
           ? [
               {
-                batchNo: formData.batchNo,
+                batchNo: normalizedFormData.batchNo,
                 qty: totalStock,
-                expiryDate: formData.expiryDate,
+                expiryDate: normalizedFormData.expiryDate,
               },
             ]
           : [],
         salesHistory: [],
         status: (totalStock === 0
           ? 'out'
-          : totalStock <= Number(formData.minStock)
+          : totalStock <= Number(normalizedFormData.minStock)
             ? 'low'
             : 'good') as 'out' | 'low' | 'good',
         linkMargin: true,
-        imageUrl: formData.imageUrl || '',
+        imageUrl: normalizedFormData.imageUrl || '',
         metadata: {
-          additionalBarcodes: formData.additionalBarcodes,
+          additionalBarcodes: normalizedFormData.additionalBarcodes,
         },
       };
 
@@ -524,6 +546,18 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                       type="number"
                       required
                       value={formData.sellPrice}
+                      onBlur={() => {
+                        const val = Number(formData.sellPrice);
+                        if (!isNaN(val) && val > 0) {
+                          const normalized = Math.ceil(val / 5) * 5;
+                          setFormData({
+                            ...formData,
+                            sellPrice: normalized,
+                            wholesalePrice: Math.round((normalized * 0.95) / 5) * 5,
+                            semiWholesalePrice: Math.round((normalized * 0.97) / 5) * 5,
+                          });
+                        }
+                      }}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                         const val = Number(e.target.value);
                         setFormData({
