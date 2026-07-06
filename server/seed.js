@@ -1,3 +1,6 @@
+if (process.env.NODE_ENV === 'production') {
+  throw new Error('Refusing to run seed.js in production.');
+}
 const { db } = require('./db');
 
 const numProducts = 6500;

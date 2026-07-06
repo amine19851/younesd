@@ -1,4 +1,5 @@
 const { db } = require('../db');
+const { fromCents } = require('../money');
 
 function getLiveTickerData() {
   try {
@@ -8,13 +9,13 @@ function getLiveTickerData() {
     const revenueRow = db
       .prepare(
         `
-      SELECT SUM(amount) as total 
+      SELECT COALESCE(SUM(COALESCE(amountCents, CAST(ROUND(amount * 100) AS INTEGER))), 0) as totalCents 
       FROM documents 
       WHERE type = 'sale' AND date LIKE ?
     `
       )
       .get(`${today}%`);
-    const dailyRevenue = revenueRow ? revenueRow.total || 0 : 0;
+    const dailyRevenueCents = revenueRow ? revenueRow.totalCents || 0 : 0;
 
     // 2. Recent Transactions Count
     const countRow = db
@@ -29,11 +30,11 @@ function getLiveTickerData() {
     const recentTransactionsCount = countRow ? countRow.cnt || 0 : 0;
 
     // 3. Daily Profit (estimated at 20% margin)
-    const dailyProfit = dailyRevenue * 0.2;
+    const dailyProfitCents = Math.round(dailyRevenueCents * 0.2);
 
     return {
-      dailyRevenue,
-      dailyProfit,
+      dailyRevenue: fromCents(dailyRevenueCents),
+      dailyProfit: fromCents(dailyProfitCents),
       recentTransactionsCount,
     };
   } catch (err) {

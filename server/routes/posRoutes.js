@@ -3,7 +3,7 @@ const router = express.Router();
 const { db, recordStockLedgerEntry } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { idem } = require('../services/idempotencyService');
-const { toCents, fromCents } = require('../money');
+const { toCents, fromCents, mulCents, readMoneyCents, readJsonMoneyCents } = require('../money');
 const checkoutLogic = require('../checkoutLogic');
 const { assertValidQty, evaluateLineStock, InsufficientStockError } = require('../checkoutGuards');
 const { asyncHandler } = require('../middleware/asyncHandler');
@@ -36,7 +36,7 @@ function broadcastLiveTicker() {
 // ==========================================
 // 📊 مبيعات اليوم (Quick Stats for POS bar)
 // ==========================================
-router.get('/sales/today', (req, res) => {
+router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
     // نجمع المدخلات السالبة (مبيعات) من مخزن المحل فقط
@@ -44,7 +44,7 @@ router.get('/sales/today', (req, res) => {
       .prepare(
         `
       SELECT
-        COALESCE(SUM(ABS(qty_change) * valuation_rate), 0) AS total,
+        COALESCE(SUM(ABS(qty_change) * COALESCE(valuationRateCents, CAST(ROUND(valuation_rate * 100) AS INTEGER))), 0) AS totalCents,
         COUNT(DISTINCT voucher_ref)                         AS count
       FROM stock_ledger
       WHERE location = 'shop'
@@ -54,7 +54,7 @@ router.get('/sales/today', (req, res) => {
     `
       )
       .get(today);
-    res.json({ total: row?.total || 0, count: row?.count || 0, date: today });
+    res.json({ total: fromCents(row?.totalCents || 0), count: row?.count || 0, date: today });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -98,8 +98,8 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
       const _parsed = JSON.parse(origDoc.details || '{}');
       const origItems = Array.isArray(_parsed) ? _parsed : _parsed.cart || [];
 
-      let refundAmount = 0;
-      let cogsAmount = 0;
+      let refundAmountCents = 0;
+      let cogsAmountCents = 0;
       const returnDetails = [];
       const stockUpdates = [];
 
@@ -135,25 +135,35 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
           throw new Error(`Cumulative return exceeds sold qty for product ${productId}`);
         }
 
-        // Recompute amounts using original prices and costs
-        const lineRefund = returnQty * (saleItem.price || 0);
-        const lineCogs = returnQty * (saleItem.cost || 0);
+        // Recompute amounts using integer cents internally
+        const saleItemPriceCents = readJsonMoneyCents(saleItem, 'priceCents', 'price');
+        const saleItemCostCents = readJsonMoneyCents(saleItem, 'costCents', 'cost');
+        
+        const lineRefundCents = mulCents(saleItemPriceCents, returnQty);
+        const lineCogsCents = mulCents(saleItemCostCents, returnQty);
+        const lineRefund = fromCents(lineRefundCents);
+        const lineCogs = fromCents(lineCogsCents);
 
-        refundAmount += lineRefund;
-        cogsAmount += lineCogs;
+        refundAmountCents += lineRefundCents;
+        cogsAmountCents += lineCogsCents;
 
         returnDetails.push({
           productId,
           name: saleItem.name,
           returnQty,
-          refundPrice: saleItem.price || 0,
-          cost: saleItem.cost || 0,
+          refundPrice: fromCents(saleItemPriceCents),
+          cost: fromCents(saleItemCostCents),
           lineRefund,
           lineCogs,
+          lineRefundCents,
+          lineCogsCents,
         });
 
         stockUpdates.push({ productId, returnQty, cost: saleItem.cost || 0 });
       });
+
+      const refundAmount = fromCents(refundAmountCents);
+      const cogsAmount = fromCents(cogsAmountCents);
 
       const docId = 'DOC-RET-' + crypto.randomUUID();
       const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -307,8 +317,8 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
 
 router.post(
   '/checkout',
+  requireRole('admin', 'manager', 'cashier'),
   asyncHandler(async (req, res) => {
-    console.log('--- Incoming /api/checkout ---', req.body);
     const {
       cart,
       customerId,
@@ -436,8 +446,8 @@ router.post(
             });
           }
 
-          const lineSellCents = toCents(prod.sellPrice || 0);
-          const lineBuyCents = toCents(prod.buyPrice || 0);
+          const lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
+          const lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
 
           cartTotalCents += lineSellCents * qty;
           totalCOGSCents += lineBuyCents * qty;
@@ -451,6 +461,8 @@ router.post(
             qty,
             price: fromCents(lineSellCents),
             cost: fromCents(lineBuyCents),
+            priceCents: lineSellCents,
+            costCents: lineBuyCents,
             name: prod.name,
           });
           recordStockLedgerEntry(
@@ -468,8 +480,8 @@ router.post(
         if (customerId) {
           const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
           if (c) {
-            customerDebtCents = toCents(c.currentDebt || 0);
-            customerCreditBalanceCents = toCents(c.creditBalance || 0);
+            customerDebtCents = readMoneyCents(c, 'currentDebtCents', 'currentDebt');
+            customerCreditBalanceCents = readMoneyCents(c, 'creditBalanceCents', 'creditBalance');
           }
         }
 

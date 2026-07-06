@@ -304,6 +304,110 @@ if (!acols.some(c => c.name === 'sessionId')) {
 db.exec('CREATE INDEX IF NOT EXISTS idx_adj_session ON inventory_adjustments(sessionId)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_adj_created_at ON inventory_adjustments(created_at)');
 
+function quoteIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+function columnExists(tableName, columnName) {
+  return db
+    .prepare(`PRAGMA table_info(${quoteIdent(tableName)})`)
+    .all()
+    .some(col => col.name === columnName);
+}
+function addColumnIfMissing(tableName, columnName, definition) {
+  if (!columnExists(tableName, columnName)) {
+    db.exec(`ALTER TABLE ${quoteIdent(tableName)} ADD COLUMN ${quoteIdent(columnName)} ${definition}`);
+  }
+}
+const MONEY_CENTS_COLUMNS = [
+  { table: 'products', source: 'buyPrice', target: 'buyPriceCents' },
+  { table: 'products', source: 'sellPrice', target: 'sellPriceCents' },
+  { table: 'products', source: 'creditPrice', target: 'creditPriceCents' },
+  { table: 'products', source: 'wholesalePrice', target: 'wholesalePriceCents' },
+  { table: 'products', source: 'semiWholesalePrice', target: 'semiWholesalePriceCents' },
+  { table: 'customers', source: 'creditLimit', target: 'creditLimitCents' },
+  { table: 'customers', source: 'currentDebt', target: 'currentDebtCents' },
+  { table: 'customers', source: 'creditBalance', target: 'creditBalanceCents' },
+  { table: 'customers', source: 'lifetimeValue', target: 'lifetimeValueCents' },
+  { table: 'documents', source: 'amount', target: 'amountCents' },
+  { table: 'ledger', source: 'debit', target: 'debitCents' },
+  { table: 'ledger', source: 'credit', target: 'creditCents' },
+  { table: 'transactions', source: 'amount', target: 'amountCents' },
+  { table: 'transactions', source: 'remainingDebt', target: 'remainingDebtCents' },
+  { table: 'stock_ledger', source: 'valuation_rate', target: 'valuationRateCents' },
+  { table: 'inventory_adjustments', source: 'valueDiff', target: 'valueDiffCents' },
+];
+function tableExists(tableName) {
+  const row = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(tableName);
+  return !!row;
+}
+function ensureMoneyCentsColumns() {
+  for (const { table, source, target } of MONEY_CENTS_COLUMNS) {
+    if (!tableExists(table)) continue;
+    if (!columnExists(table, source)) continue;
+    addColumnIfMissing(table, target, 'INTEGER');
+    db.exec(`
+      UPDATE ${quoteIdent(table)}
+      SET ${quoteIdent(target)} =
+        CASE
+          WHEN ${quoteIdent(source)} IS NULL THEN NULL
+          ELSE CAST(ROUND(${quoteIdent(source)} * 100) AS INTEGER)
+        END
+      WHERE ${quoteIdent(target)} IS NULL
+        AND ${quoteIdent(source)} IS NOT NULL
+    `);
+  }
+}
+
+function triggerName(tableName, sourceColumn, suffix) {
+  return `trg_money_cents_${tableName}_${sourceColumn}_${suffix}`.replace(/[^a-zA-Z0-9_]/g, '_');
+}
+
+function ensureMoneyCentsTriggers() {
+  for (const { table, source, target } of MONEY_CENTS_COLUMNS) {
+    if (!tableExists(table)) continue;
+    if (!columnExists(table, source)) continue;
+    if (!columnExists(table, target)) continue;
+    
+    const insertTrigger = triggerName(table, source, 'ai');
+    const updateTrigger = triggerName(table, source, 'au');
+    
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS ${quoteIdent(insertTrigger)}
+      AFTER INSERT ON ${quoteIdent(table)}
+      FOR EACH ROW
+      BEGIN
+        UPDATE ${quoteIdent(table)}
+        SET ${quoteIdent(target)} =
+          CASE
+            WHEN NEW.${quoteIdent(source)} IS NULL THEN NULL
+            ELSE CAST(ROUND(NEW.${quoteIdent(source)} * 100) AS INTEGER)
+          END
+        WHERE rowid = NEW.rowid;
+      END;
+    `);
+    
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS ${quoteIdent(updateTrigger)}
+      AFTER UPDATE OF ${quoteIdent(source)} ON ${quoteIdent(table)}
+      FOR EACH ROW
+      BEGIN
+        UPDATE ${quoteIdent(table)}
+        SET ${quoteIdent(target)} =
+          CASE
+            WHEN NEW.${quoteIdent(source)} IS NULL THEN NULL
+            ELSE CAST(ROUND(NEW.${quoteIdent(source)} * 100) AS INTEGER)
+          END
+        WHERE rowid = NEW.rowid;
+      END;
+    `);
+  }
+}
+
+ensureMoneyCentsColumns();
+ensureMoneyCentsTriggers();
+
 console.log('✅ Database Engine Ready.');
 
-module.exports = { db, recordStockLedgerEntry };
+module.exports = { db, recordStockLedgerEntry, ensureMoneyCentsColumns, ensureMoneyCentsTriggers };
