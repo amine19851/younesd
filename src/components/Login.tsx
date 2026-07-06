@@ -48,13 +48,13 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     e.preventDefault();
     setFormError('');
     if (isLocked || loading) return;
-    
+
     const errs: { username?: string; password?: string } = {};
     if (!username.trim()) errs.username = 'أدخل اسم المستخدم';
     if (!password) errs.password = 'أدخل كلمة السر';
     setFieldError(errs);
     if (Object.keys(errs).length > 0) return;
-    
+
     const ok = await login(username.trim(), password);
     if (!ok) {
       const err = useAuth.getState().error || '';
@@ -62,7 +62,11 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       let msg = err || 'اسم المستخدم أو كلمة السر غير صحيحة';
       if (low.includes('network') || low.includes('fetch') || low.includes('timed out')) {
         msg = 'تعذّر الاتصال بالخادم. تحقّق من الشبكة وحاول مجدداً.';
-      } else if (low.includes('401') || low.includes('invalid credentials') || low.includes('unauthorized')) {
+      } else if (
+        low.includes('401') ||
+        low.includes('invalid credentials') ||
+        low.includes('unauthorized')
+      ) {
         msg = 'اسم المستخدم أو كلمة السر غير صحيحة';
       }
       setPassword('');
@@ -106,14 +110,21 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                 <ShoppingCart className="w-8 h-8 text-indigo-600 dark:text-indigo-400" />
               </div>
             </div>
-            <h1 className="text-3xl font-black text-slate-800 dark:text-slate-100 mb-1 tracking-tight">YOUNES POS</h1>
-            <p className="text-slate-500 dark:text-slate-400 text-xs font-semibold">سجّل الدخول للمتابعة</p>
+            <h1 className="text-3xl font-black text-slate-800 dark:text-slate-100 mb-1 tracking-tight">
+              YOUNES POS
+            </h1>
+            <p className="text-slate-500 dark:text-slate-400 text-xs font-semibold">
+              سجّل الدخول للمتابعة
+            </p>
           </div>
           <form onSubmit={handleSubmit} noValidate className="space-y-5">
             <fieldset disabled={loading || isLocked} className="space-y-5 border-none p-0 m-0">
               {/* Username */}
               <div className="space-y-1.5">
-                <label htmlFor="login-username" className="block text-xs font-bold text-slate-600 dark:text-slate-300 pr-1">
+                <label
+                  htmlFor="login-username"
+                  className="block text-xs font-bold text-slate-600 dark:text-slate-300 pr-1"
+                >
                   اسم المستخدم
                 </label>
                 <div className="relative">
@@ -132,21 +143,28 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                     aria-describedby={fieldError.username ? 'login-username-error' : undefined}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                       setUsername(e.target.value);
-                      if (fieldError.username) setFieldError((p) => ({ ...p, username: undefined }));
+                      if (fieldError.username) setFieldError(p => ({ ...p, username: undefined }));
                     }}
                     className="w-full min-h-[48px] text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl pr-10 pl-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all font-bold shadow-sm disabled:opacity-50"
                     placeholder="أدخل اسم المستخدم"
                   />
                 </div>
                 {fieldError.username && (
-                  <p id="login-username-error" role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400 pr-1">
+                  <p
+                    id="login-username-error"
+                    role="alert"
+                    className="text-xs font-semibold text-red-600 dark:text-red-400 pr-1"
+                  >
                     {fieldError.username}
                   </p>
                 )}
               </div>
               {/* Password */}
               <div className="space-y-1.5">
-                <label htmlFor="login-password" className="block text-xs font-bold text-slate-600 dark:text-slate-300 pr-1">
+                <label
+                  htmlFor="login-password"
+                  className="block text-xs font-bold text-slate-600 dark:text-slate-300 pr-1"
+                >
                   كلمة السر
                 </label>
                 <div className="relative">
@@ -164,14 +182,14 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                     aria-describedby={fieldError.password ? 'login-password-error' : undefined}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                       setPassword(e.target.value);
-                      if (fieldError.password) setFieldError((p) => ({ ...p, password: undefined }));
+                      if (fieldError.password) setFieldError(p => ({ ...p, password: undefined }));
                     }}
                     className="w-full min-h-[48px] text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl pr-10 pl-11 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all font-bold shadow-sm disabled:opacity-50"
                     placeholder="أدخل كلمة السر"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword((s) => !s)}
+                    onClick={() => setShowPassword(s => !s)}
                     aria-label={showPassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
                     aria-pressed={showPassword}
                     className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors focus:outline-none"
@@ -180,7 +198,11 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                   </button>
                 </div>
                 {fieldError.password && (
-                  <p id="login-password-error" role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400 pr-1">
+                  <p
+                    id="login-password-error"
+                    role="alert"
+                    className="text-xs font-semibold text-red-600 dark:text-red-400 pr-1"
+                  >
                     {fieldError.password}
                   </p>
                 )}
@@ -188,13 +210,19 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
               {/* Form-level status (network / credentials / lock) */}
               <div aria-live="polite" className="space-y-2">
                 {formError && !isLocked && (
-                  <div role="alert" className="flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl px-3 py-2">
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl px-3 py-2"
+                  >
                     <AlertCircle className="h-4 w-4 shrink-0" />
                     {formError}
                   </div>
                 )}
                 {isLocked && (
-                  <div role="alert" className="flex items-center gap-2 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-xl px-3 py-2">
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-xl px-3 py-2"
+                  >
                     <AlertCircle className="h-4 w-4 shrink-0" />
                     تم تجاوز عدد المحاولات. أعد المحاولة بعد {secondsLeft} ثانية.
                   </div>

@@ -67,10 +67,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
   });
 
   test('money.js exports readMoneyCents helper', () => {
-    const source = fs.readFileSync(
-      path.join(process.cwd(), 'server', 'money.js'),
-      'utf8'
-    );
+    const source = fs.readFileSync(path.join(process.cwd(), 'server', 'money.js'), 'utf8');
     expect(source).toContain('function readMoneyCents(row, centsKey, legacyKey)');
     expect(source).toContain('readMoneyCents');
   });

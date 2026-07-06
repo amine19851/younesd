@@ -189,7 +189,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         {activeTab === 'list' && (
           <ProductList
             onEditProduct={openEditProduct}
-            onDeleteProduct={async (id) => {
+            onDeleteProduct={async id => {
               try {
                 logger.debug('Delete requested for id:', id);
                 const res = await ProductsAPI.remove(id);

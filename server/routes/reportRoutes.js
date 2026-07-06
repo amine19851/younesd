@@ -159,7 +159,13 @@ router.get('/reports/top-products', requireRole('admin'), (req, res) => {
       const cart = Array.isArray(d) ? d : d.cart || [];
       for (const it of cart) {
         const key = String(it.id != null ? it.id : it.name);
-        map[key] = map[key] || { id: it.id, name: it.name, qty: 0, revenueCents: 0, profitCents: 0 };
+        map[key] = map[key] || {
+          id: it.id,
+          name: it.name,
+          qty: 0,
+          revenueCents: 0,
+          profitCents: 0,
+        };
         const qty = Number(it.qty) || 0;
         map[key].qty += qty;
         const linePriceCents = readJsonMoneyCents(it, 'priceCents', 'price');
@@ -179,7 +185,10 @@ router.get('/reports/top-products', requireRole('admin'), (req, res) => {
       .sort((a, b) => b.qty - a.qty)
       .slice(0, limit);
     // Remove the cents fields from the API response to preserve shape
-    items.forEach(i => { delete i.revenueCents; delete i.profitCents; });
+    items.forEach(i => {
+      delete i.revenueCents;
+      delete i.profitCents;
+    });
     res.json({ from, to, items });
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -17,7 +17,9 @@ router.post('/auth/login', (req, res) => {
     if (!username || !password) {
       return res.status(400).json({ error: 'username and password required' });
     }
-    const user = db.prepare('SELECT * FROM app_users WHERE LOWER(username) = LOWER(?)').get(username);
+    const user = db
+      .prepare('SELECT * FROM app_users WHERE LOWER(username) = LOWER(?)')
+      .get(username);
     if (!user) return res.status(401).json({ error: 'invalid credentials' });
     const stored = user.password_hash || '';
     // SECURITY (rule #4): passwords are ALWAYS bcrypt-hashed — no plaintext comparison, no auto-upgrade.

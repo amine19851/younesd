@@ -214,19 +214,27 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     e.preventDefault();
     if (isSubmitting) return;
     setIsSubmitting(true);
-    
+
     // Normalize and validate pricing before submit
     const bPrice = Number(formData.buyPrice) || 0;
     let sPrice = Number(formData.sellPrice) || 0;
     if (sPrice > 0) {
       sPrice = Math.ceil(sPrice / 5) * 5;
     }
-    
-    const wholesalePrice = Number(formData.wholesalePrice) || Math.round((sPrice * 0.95) / 5) * 5;
-    const semiWholesalePrice = Number(formData.semiWholesalePrice) || Math.round((sPrice * 0.97) / 5) * 5;
 
-    if (bPrice > 0 && (sPrice <= bPrice || wholesalePrice <= bPrice || semiWholesalePrice <= bPrice)) {
-      alert(lang === 'ar' ? 'يجب أن تكون جميع أسعار البيع أكبر من سعر الشراء' : 'All sale prices must be greater than purchase price');
+    const wholesalePrice = Number(formData.wholesalePrice) || Math.round((sPrice * 0.95) / 5) * 5;
+    const semiWholesalePrice =
+      Number(formData.semiWholesalePrice) || Math.round((sPrice * 0.97) / 5) * 5;
+
+    if (
+      bPrice > 0 &&
+      (sPrice <= bPrice || wholesalePrice <= bPrice || semiWholesalePrice <= bPrice)
+    ) {
+      alert(
+        lang === 'ar'
+          ? 'يجب أن تكون جميع أسعار البيع أكبر من سعر الشراء'
+          : 'All sale prices must be greater than purchase price'
+      );
       setIsSubmitting(false);
       return;
     }
@@ -280,7 +288,8 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
         idempotencyKey,
         barcode: normalizedFormData.barcode || '',
         wholesaleBarcode:
-          normalizedFormData.wholesaleBarcode || (normalizedFormData.barcode ? normalizedFormData.barcode + '-W' : ''),
+          normalizedFormData.wholesaleBarcode ||
+          (normalizedFormData.barcode ? normalizedFormData.barcode + '-W' : ''),
         name: normalizedFormData.name,
         category: normalizedFormData.category,
         unitType: normalizedFormData.unitType,

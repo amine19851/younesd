@@ -138,7 +138,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         // Recompute amounts using integer cents internally
         const saleItemPriceCents = readJsonMoneyCents(saleItem, 'priceCents', 'price');
         const saleItemCostCents = readJsonMoneyCents(saleItem, 'costCents', 'cost');
-        
+
         const lineRefundCents = mulCents(saleItemPriceCents, returnQty);
         const lineCogsCents = mulCents(saleItemCostCents, returnQty);
         const lineRefund = fromCents(lineRefundCents);

@@ -315,7 +315,9 @@ function columnExists(tableName, columnName) {
 }
 function addColumnIfMissing(tableName, columnName, definition) {
   if (!columnExists(tableName, columnName)) {
-    db.exec(`ALTER TABLE ${quoteIdent(tableName)} ADD COLUMN ${quoteIdent(columnName)} ${definition}`);
+    db.exec(
+      `ALTER TABLE ${quoteIdent(tableName)} ADD COLUMN ${quoteIdent(columnName)} ${definition}`
+    );
   }
 }
 const MONEY_CENTS_COLUMNS = [
@@ -369,10 +371,10 @@ function ensureMoneyCentsTriggers() {
     if (!tableExists(table)) continue;
     if (!columnExists(table, source)) continue;
     if (!columnExists(table, target)) continue;
-    
+
     const insertTrigger = triggerName(table, source, 'ai');
     const updateTrigger = triggerName(table, source, 'au');
-    
+
     db.exec(`
       CREATE TRIGGER IF NOT EXISTS ${quoteIdent(insertTrigger)}
       AFTER INSERT ON ${quoteIdent(table)}
@@ -387,7 +389,7 @@ function ensureMoneyCentsTriggers() {
         WHERE rowid = NEW.rowid;
       END;
     `);
-    
+
     db.exec(`
       CREATE TRIGGER IF NOT EXISTS ${quoteIdent(updateTrigger)}
       AFTER UPDATE OF ${quoteIdent(source)} ON ${quoteIdent(table)}
