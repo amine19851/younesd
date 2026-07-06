@@ -46,6 +46,8 @@ export function ProductList({
     null
   );
   const [editValue, setEditValue] = useState<string>('');
+  
+  const [deletingIds, setDeletingIds] = useState<Set<string | number>>(new Set());
 
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 50;
@@ -59,6 +61,22 @@ export function ProductList({
       return matchesSearch && matchesCategory;
     });
   }, [products, search, filterCategory]);
+
+  const handleDelete = async (e: React.MouseEvent, id: string | number) => {
+    e.stopPropagation();
+    if (!window.confirm(lang === 'ar' ? 'هل أنت متأكد من حذف هذا المنتج؟' : 'Êtes-vous sûr de vouloir supprimer ce produit ?')) return;
+    if (deletingIds.has(id)) return;
+    setDeletingIds(prev => new Set(prev).add(id));
+    try {
+      await Promise.resolve(onDeleteProduct(id));
+    } finally {
+      setDeletingIds(prev => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
 
   const totalPages = Math.ceil(filteredProducts.length / itemsPerPage);
   const paginatedProducts = filteredProducts.slice(
@@ -295,8 +313,10 @@ export function ProductList({
                             <Edit className="w-4 h-4" />
                           </button>
                           <button
-                            onClick={() => onDeleteProduct(p.id)}
-                            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                            type="button"
+                            disabled={deletingIds.has(p.id)}
+                            onClick={(e) => handleDelete(e, p.id)}
+                            className={`p-1.5 rounded-lg ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 hover:bg-rose-50'}`}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -376,8 +396,10 @@ export function ProductList({
                     <Edit className="w-3 h-3" /> {lang === 'ar' ? 'تعديل' : 'Modifier'}
                   </button>
                   <button
-                    onClick={() => onDeleteProduct(p.id)}
-                    className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors"
+                    type="button"
+                    disabled={deletingIds.has(p.id)}
+                    onClick={(e) => handleDelete(e, p.id)}
+                    className={`p-1.5 rounded-lg transition-colors ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-500 hover:bg-rose-50'}`}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

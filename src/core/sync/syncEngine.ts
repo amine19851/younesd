@@ -85,16 +85,20 @@ class SyncEngine {
         [db.products, db.customers, db.documents, db.purchase_orders, db.supplier_invoices],
         async () => {
           for (const [tmpId, finalId] of Object.entries(idMap)) {
-            const p = await db.products.get(tmpId as unknown);
+            const numericTmpId = Number(tmpId);
+            const productKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
+            const customerKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
+
+            const p = await db.products.get(productKey);
             if (p) {
-              await db.products.delete(tmpId as unknown);
-              p.id = finalId as number;
+              await db.products.delete(productKey);
+              p.id = Number(finalId);
               await db.products.put(p);
             }
-            const c = await db.customers.get(tmpId as unknown);
+            const c = await db.customers.get(customerKey);
             if (c) {
-              await db.customers.delete(tmpId as unknown);
-              c.id = finalId as number;
+              await db.customers.delete(customerKey);
+              c.id = Number(finalId);
               await db.customers.put(c);
             }
           }

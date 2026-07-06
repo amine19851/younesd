@@ -1,5 +1,7 @@
 import { logger } from '../../shared/utils/logger';
 import React, { useState } from 'react';
+import { ProductsAPI } from '../../api/client';
+import { useStore } from '../../store/useStore';
 import {
   PackageSearch,
   Boxes,
@@ -187,9 +189,17 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         {activeTab === 'list' && (
           <ProductList
             onEditProduct={openEditProduct}
-            onDeleteProduct={id => {
-              /* Delete handled optionally here, or you could add a modal for confirmation */
-              logger.debug('Delete requested for id:', id);
+            onDeleteProduct={async (id) => {
+              try {
+                logger.debug('Delete requested for id:', id);
+                const res = await ProductsAPI.remove(id);
+                if (res && res.success) {
+                  const removeProduct = useStore.getState().removeProduct;
+                  await removeProduct(id);
+                }
+              } catch (err) {
+                logger.error('Failed to delete product:', err);
+              }
             }}
             onAddBatch={openAddBatch}
             onAddProduct={openAddProduct}

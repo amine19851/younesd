@@ -93,6 +93,7 @@ export interface AppState {
 
   setProducts: (updater: Product[] | ((prev: Product[]) => Product[])) => Promise<void>;
   upsertProduct: (product: Product) => Promise<void>;
+  removeProduct: (id: string | number) => Promise<void>;
   setCustomers: (updater: Customer[] | ((prev: Customer[]) => Customer[])) => Promise<void>;
   setLedger: (updater: LedgerEntry[] | ((prev: LedgerEntry[]) => LedgerEntry[])) => Promise<void>;
   setDocuments: (
@@ -229,6 +230,14 @@ const createAppState = (set: StoreSet, get: StoreGet): AppState => ({
       };
     });
     await db.products.put(parsedProduct);
+  },
+
+  removeProduct: async (id: string | number) => {
+    const numericId = Number(id);
+    set((state: AppState) => ({
+      products: state.products.filter((p: Product) => p.id !== id && p.id !== numericId),
+    }));
+    await db.products.delete(numericId);
   },
 
   setCustomers: async (updater: ArrayUpdater<Customer>) => {

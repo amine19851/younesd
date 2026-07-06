@@ -26,6 +26,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
   const updateProductsDelta = useStore((state: AppState) => state.updateProductsDelta);
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setProducts = useStore((state: AppState) => state.setProducts);
+  const removeProduct = useStore((state: AppState) => state.removeProduct);
   const setCustomers = useStore((state: AppState) => state.setCustomers);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
   const setFixedAssets = useStore((state: AppState) => state.setFixedAssets);
@@ -109,10 +110,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
     });
 
     socket.on('products_deleted', (deletedId: string | number) => {
-      const normalizedDeletedId = Number(deletedId);
-      setProducts((prev: Product[]) =>
-        prev.filter((p: Product) => p.id !== deletedId && p.id !== normalizedDeletedId)
-      );
+      removeProduct(deletedId);
     });
 
     socket.on('customers_updated', (allCustomers: Customer[]) => {
