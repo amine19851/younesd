@@ -61,6 +61,42 @@ function formatMoney(cents, lang) {
   return `${formatter.format(amount)} ${symbol}`;
 }
 
+function readMoneyCents(row, centsKey, legacyKey) {
+  if (row[centsKey] != null) return row[centsKey];
+  if (row[legacyKey] != null) return toCents(row[legacyKey]);
+  return 0;
+}
+function readJsonMoneyCents(item, centsKey, legacyKey) {
+  if (item && item[centsKey] != null && Number.isInteger(item[centsKey])) {
+    return item[centsKey];
+  }
+  if (item && item[legacyKey] != null) {
+    return toCents(item[legacyKey]);
+  }
+  return 0;
+}
+
+function normalizeSalePriceDinars(value) {
+  if (value == null || value === '') return value;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  if (num === 0) return 0;
+  return Math.ceil(num / 5) * 5;
+}
+
+function validatePricing(buyPrice, salePrices) {
+  const bPrice = Number(buyPrice) || 0;
+  for (const [field, value] of Object.entries(salePrices)) {
+    if (value !== undefined && value !== null && value !== '') {
+      const sPrice = Number(value);
+      if (sPrice <= bPrice) {
+        return { valid: false, field, salePrice: sPrice, buyPrice: bPrice };
+      }
+    }
+  }
+  return { valid: true };
+}
+
 module.exports = {
   toCents,
   fromCents,
@@ -68,4 +104,8 @@ module.exports = {
   subCents,
   mulCents,
   formatMoney,
+  readMoneyCents,
+  readJsonMoneyCents,
+  normalizeSalePriceDinars,
+  validatePricing,
 };

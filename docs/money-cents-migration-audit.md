@@ -165,3 +165,12 @@ The Money Cents migration is now **safely closed** under Option A (Legacy REAL D
 - **valuation_rate**: Synchronized strictly to `valuationRateCents` (currency per unit).
 - **JSON Cents**: Fully migrated. Legacy fields have fallback protection, and new documents explicitly write explicit `priceCents`/`costCents`/`lineRefundCents`/`lineCogsCents`.
 - **Recommended Next Task**: Implementing supermarket sale price rounding rules (5 DA / 10 DA style).
+
+### Supermarket sale price rules
+- Purchase prices (`buyPrice`) may be decimal.
+- Sale prices are normalized upward to the nearest 5 DA.
+- Sale prices must be strictly greater than `buyPrice` after normalization.
+- The rule applies to `sellPrice`, `creditPrice`, `wholesalePrice`, and `semiWholesalePrice`.
+- The rule does not apply to `buyPrice` or `valuation_rate`.
+- Cents storage remains the internal financial source. `sellPriceCents` matches the exact normalized value.
+- Future settings may allow nearest 1 / 5 / 10 DA, but the default is 5 DA.
