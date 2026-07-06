@@ -489,6 +489,18 @@ router.post(
         let amountPaidCents =
           amountPaid !== undefined && amountPaid !== null ? toCents(amountPaid) : cartTotalCents;
 
+        if (amountPaidCents < 0) {
+          const err = new Error('amountPaid cannot be negative');
+          err.code = 'NEGATIVE_AMOUNT_PAID';
+          throw err;
+        }
+
+        if (cartTotalCents < 0) {
+          const err = new Error('cartTotal cannot be negative');
+          err.code = 'NEGATIVE_CART_TOTAL';
+          throw err;
+        }
+
         if (!customerId && amountPaidCents < cartTotalCents) {
           if (!allowAnonymousUnderpayment) {
             const err = new Error('UNDERPAID_ANONYMOUS');
@@ -663,6 +675,14 @@ router.post(
           productId: error.productId,
           error: 'كمية غير صالحة في السلة',
         });
+      }
+
+      if (error && error.code === 'NEGATIVE_AMOUNT_PAID') {
+        return res.status(400).json({ error: 'amountPaid cannot be negative' });
+      }
+
+      if (error && error.code === 'NEGATIVE_CART_TOTAL') {
+        return res.status(400).json({ error: 'cartTotal cannot be negative' });
       }
 
       if (error.message === 'UNDERPAID_ANONYMOUS') {

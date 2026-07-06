@@ -174,3 +174,8 @@ The Money Cents migration is now **safely closed** under Option A (Legacy REAL D
 - The rule does not apply to `buyPrice` or `valuation_rate`.
 - Cents storage remains the internal financial source. `sellPriceCents` matches the exact normalized value.
 - Future settings may allow nearest 1 / 5 / 10 DA, but the default is 5 DA.
+
+### P0.2-B Checkout Money Invariants
+- Backend strictly rejects negative `amountPaidCents` and negative `cartTotalCents` at `POST /checkout`.
+- Zero totals (e.g., debt settlement flows) remain supported where existing routes permit them.
+- Legacy REAL columns, M2 triggers, Auth, SyncEngine, and delete logic remain untouched.
