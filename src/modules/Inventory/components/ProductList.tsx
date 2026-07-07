@@ -9,6 +9,7 @@ import {
   Box,
   Layers,
   Plus,
+  X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
@@ -54,12 +55,62 @@ export function ProductList({
 
   const categories = ['الكل', 'مواد أساسية', 'ألبان', 'مشروبات', 'قهوة وشاي', 'حلويات', 'منظفات'];
 
+  const normalize = (str?: unknown): string => {
+    if (!str) return '';
+    return String(str)
+      .toLowerCase()
+      .trim()
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ى/g, 'ي')
+      .replace(/ة/g, 'ه')
+      .replace(/[\u064B-\u0652]/g, '');
+  };
+
   const filteredProducts = useMemo(() => {
-    return products.filter((item: Product) => {
-      const matchesSearch = item.name.includes(search) || item.barcode.includes(search);
+    const q = normalize(search);
+
+    const results = products.filter((item: Product) => {
       const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
-      return matchesSearch && matchesCategory;
+      if (!matchesCategory) return false;
+      if (!q) return true;
+
+      const normName = normalize(item.name);
+      const normBarcode = normalize(item.barcode);
+      const normWholesale = normalize(item.wholesaleBarcode);
+      const normCat = normalize(item.category);
+      
+      const meta = item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata) 
+        ? item.metadata as Record<string, unknown> 
+        : {};
+      
+      const addBarcodes = Array.isArray(meta.additionalBarcodes) 
+        ? meta.additionalBarcodes.map(normalize) 
+        : [];
+
+      return (
+        normName.includes(q) ||
+        normBarcode.includes(q) ||
+        normWholesale.includes(q) ||
+        addBarcodes.some(b => b.includes(q)) ||
+        normCat.includes(q)
+      );
     });
+
+    if (q) {
+      results.sort((a, b) => {
+        const normNameA = normalize(a.name);
+        const normBarcodeA = normalize(a.barcode);
+        const normNameB = normalize(b.name);
+        const normBarcodeB = normalize(b.barcode);
+
+        const scoreA = normBarcodeA === q ? 100 : normNameA.startsWith(q) ? 50 : normNameA.includes(q) ? 10 : 0;
+        const scoreB = normBarcodeB === q ? 100 : normNameB.startsWith(q) ? 50 : normNameB.includes(q) ? 10 : 0;
+        
+        return scoreB - scoreA;
+      });
+    }
+
+    return results;
   }, [products, search, filterCategory]);
 
   const handleDelete = async (e: React.MouseEvent, id: string | number) => {
@@ -177,16 +228,28 @@ export function ProductList({
               type="text"
               placeholder={
                 lang === 'ar'
-                  ? 'البحث بالاسم أو الباركود...'
-                  : 'Rechercher par nom ou code-barres...'
+                  ? 'البحث بالاسم، الباركود، التصنيف...'
+                  : 'Rechercher par nom, code-barres...'
               }
-              className="w-full pl-4 pr-10 py-2.5 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-800 placeholder-slate-400 transition-all"
+              className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-800 placeholder-slate-400 transition-all"
               value={search}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                 setSearch(e.target.value);
                 setCurrentPage(1);
               }}
             />
+            {search && (
+              <button
+                onClick={() => {
+                  setSearch('');
+                  setCurrentPage(1);
+                }}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-200 transition-colors"
+                title="مسح البحث"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           <div className="relative">
@@ -206,6 +269,11 @@ export function ProductList({
               ))}
             </select>
           </div>
+          {search && (
+            <div className="text-sm font-medium text-slate-600 bg-indigo-50 px-3 py-2 rounded-xl border border-indigo-100 whitespace-nowrap">
+              {filteredProducts.length} نتيجة
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-3 w-full lg:w-auto">
@@ -404,6 +472,27 @@ export function ProductList({
                 </div>
               </motion.div>
             ))}
+          </div>
+        )}
+
+        {/* Empty State */}
+        {filteredProducts.length === 0 && (
+          <div className="p-12 text-center flex flex-col items-center justify-center bg-white border-b border-slate-100">
+            <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-4">
+              <Search className="w-8 h-8 text-slate-300" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-800 mb-2">لا توجد نتائج</h3>
+            <p className="text-slate-500 max-w-sm mx-auto mb-6">
+              لم نتمكن من العثور على أي منتجات مطابقة لبحثك "{search}". جرب استخدام كلمات مختلفة أو التحقق من التصنيف.
+            </p>
+            {search && (
+              <button
+                onClick={() => setSearch('')}
+                className="px-4 py-2 bg-indigo-50 text-indigo-600 font-medium rounded-xl hover:bg-indigo-100 transition-colors"
+              >
+                مسح البحث
+              </button>
+            )}
           </div>
         )}
 
