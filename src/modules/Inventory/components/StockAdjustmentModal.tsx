@@ -19,7 +19,9 @@ export function StockAdjustmentModal({
   product,
 }: StockAdjustmentModalProps) {
   const [countedShop, setCountedShop] = useState<string>(product?.shopStock?.toString() || '0');
-  const [countedWarehouse, setCountedWarehouse] = useState<string>(product?.warehouseStock?.toString() || '0');
+  const [countedWarehouse, setCountedWarehouse] = useState<string>(
+    product?.warehouseStock?.toString() || '0'
+  );
   const [reason, setReason] = useState<string>('تسوية دورية');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,7 +96,6 @@ export function StockAdjustmentModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
-
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-100 bg-slate-50/50">
           <div>
@@ -120,7 +121,6 @@ export function StockAdjustmentModal({
           )}
 
           <form id="adjust-form" onSubmit={handleSubmit} className="space-y-6">
-
             {/* Shop Stock */}
             <div className="space-y-2">
               <label className="text-sm font-bold text-slate-700 flex justify-between">
@@ -134,14 +134,15 @@ export function StockAdjustmentModal({
                   min="0"
                   step="0.01"
                   value={countedShop}
-                  onChange={(e) => setCountedShop(e.target.value)}
-                  onFocus={(e) => e.target.select()}
+                  onChange={e => setCountedShop(e.target.value)}
+                  onFocus={e => e.target.select()}
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
                 />
                 <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
                   {shopDiff !== 0 && (
                     <span className={shopDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                      {shopDiff > 0 ? '+' : ''}{shopDiff}
+                      {shopDiff > 0 ? '+' : ''}
+                      {shopDiff}
                     </span>
                   )}
                 </div>
@@ -162,14 +163,15 @@ export function StockAdjustmentModal({
                     min="0"
                     step="0.01"
                     value={countedWarehouse}
-                    onChange={(e) => setCountedWarehouse(e.target.value)}
-                    onFocus={(e) => e.target.select()}
+                    onChange={e => setCountedWarehouse(e.target.value)}
+                    onFocus={e => e.target.select()}
                     className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
                   />
                   <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
                     {warehouseDiff !== 0 && (
                       <span className={warehouseDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                        {warehouseDiff > 0 ? '+' : ''}{warehouseDiff}
+                        {warehouseDiff > 0 ? '+' : ''}
+                        {warehouseDiff}
                       </span>
                     )}
                   </div>
@@ -182,7 +184,7 @@ export function StockAdjustmentModal({
               <label className="text-sm font-bold text-slate-700">سبب التسوية</label>
               <select
                 value={reason}
-                onChange={(e) => setReason(e.target.value)}
+                onChange={e => setReason(e.target.value)}
                 className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="تسوية دورية">تسوية دورية (جرد)</option>
@@ -192,7 +194,6 @@ export function StockAdjustmentModal({
                 <option value="أخرى">أخرى</option>
               </select>
             </div>
-
           </form>
         </div>
 
@@ -221,7 +222,6 @@ export function StockAdjustmentModal({
             )}
           </button>
         </div>
-
       </div>
     </div>
   );

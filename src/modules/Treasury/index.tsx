@@ -41,7 +41,10 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
   const handleDeposit = async () => {
     const amount = Number(depositAmount);
-    if (!amount || amount <= 0) { notify.warning('يرجى إدخال مبلغ صحيح'); return; }
+    if (!amount || amount <= 0) {
+      notify.warning('يرجى إدخال مبلغ صحيح');
+      return;
+    }
     if (depositType === 'cash_deposit' && amount > cashBalance) {
       if (!window.confirm('المبلغ أكبر من الرصيد المتوفر في الصندوق. هل تريد المتابعة؟')) return;
     }

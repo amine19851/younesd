@@ -274,7 +274,9 @@ export function useOCRInvoices() {
     } catch (error: unknown) {
       const errorMessage = getErrorMessage(error);
       if (errorMessage.includes('Rate Limit')) {
-        notify.info('تنبيه: تم الوصول للحد المجاني لـ Gemini. سيتم تحويل النظام لمحرك Tesseract المحلي.');
+        notify.info(
+          'تنبيه: تم الوصول للحد المجاني لـ Gemini. سيتم تحويل النظام لمحرك Tesseract المحلي.'
+        );
         setUseGemini(false);
         setInvoiceQueue((prev: QueueItem[]) =>
           prev.map((q: QueueItem) => (q.id === item.id ? { ...q, status: 'pending' } : q))

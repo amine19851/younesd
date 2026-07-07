@@ -18,16 +18,8 @@ export const notify = {
 };
 
 // Safe error extractor: never throws, no `any`.
-export function notifyError(
-  err: unknown,
-  fallback = 'حدث خطأ غير متوقع'
-): string {
-  const message =
-    err instanceof Error
-      ? err.message
-      : typeof err === 'string'
-        ? err
-        : fallback;
+export function notifyError(err: unknown, fallback = 'حدث خطأ غير متوقع'): string {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : fallback;
   notify.error(message);
   return message;
 }

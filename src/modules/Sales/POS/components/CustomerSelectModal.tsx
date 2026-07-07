@@ -117,7 +117,10 @@ export const CustomerSelectModal = ({
                     </button>
                     <button
                       onClick={() => {
-                        if (!newCustomer.name.trim()) { notify.warning('يرجى إدخال اسم الزبون'); return; }
+                        if (!newCustomer.name.trim()) {
+                          notify.warning('يرجى إدخال اسم الزبون');
+                          return;
+                        }
                         const customerData: Customer = {
                           id: `tmp_${uuid()}`,
                           name: newCustomer.name,

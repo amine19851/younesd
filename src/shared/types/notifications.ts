@@ -1,11 +1,6 @@
 export type NotificationSeverity = 'success' | 'error' | 'warning' | 'info';
 
-export type NotificationCategory =
-  | 'general'
-  | 'low_stock'
-  | 'inventory'
-  | 'sync'
-  | 'system';
+export type NotificationCategory = 'general' | 'low_stock' | 'inventory' | 'sync' | 'system';
 
 export type NotificationStatus = 'open' | 'acknowledged' | 'resolved';
 

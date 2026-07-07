@@ -75,11 +75,11 @@ export function ProductList({
 
     products.forEach((p: Product) => {
       total++;
-      
+
       const stock = stockBasis(p);
-      
+
       // Use explicit minStock, fallback to 5 as seen in UI conditionally
-      const minStockThreshold = p.minStock ?? 5; 
+      const minStockThreshold = p.minStock ?? 5;
       if (stock <= minStockThreshold) {
         lowStock++;
       }
@@ -139,13 +139,14 @@ export function ProductList({
       const normBarcode = normalize(item.barcode);
       const normWholesale = normalize(item.wholesaleBarcode);
       const normCat = normalize(item.category);
-      
-      const meta = item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata) 
-        ? item.metadata as Record<string, unknown> 
-        : {};
-      
-      const addBarcodes = Array.isArray(meta.additionalBarcodes) 
-        ? meta.additionalBarcodes.map(normalize) 
+
+      const meta =
+        item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata)
+          ? (item.metadata as Record<string, unknown>)
+          : {};
+
+      const addBarcodes = Array.isArray(meta.additionalBarcodes)
+        ? meta.additionalBarcodes.map(normalize)
         : [];
 
       return (
@@ -164,9 +165,11 @@ export function ProductList({
         const normNameB = normalize(b.name);
         const normBarcodeB = normalize(b.barcode);
 
-        const scoreA = normBarcodeA === q ? 100 : normNameA.startsWith(q) ? 50 : normNameA.includes(q) ? 10 : 0;
-        const scoreB = normBarcodeB === q ? 100 : normNameB.startsWith(q) ? 50 : normNameB.includes(q) ? 10 : 0;
-        
+        const scoreA =
+          normBarcodeA === q ? 100 : normNameA.startsWith(q) ? 50 : normNameA.includes(q) ? 10 : 0;
+        const scoreB =
+          normBarcodeB === q ? 100 : normNameB.startsWith(q) ? 50 : normNameB.includes(q) ? 10 : 0;
+
         return scoreB - scoreA;
       });
     }
@@ -350,7 +353,9 @@ export function ProductList({
           </div>
           <div className="min-w-0">
             <p className="text-sm text-slate-500 font-medium truncate">إجمالي المنتجات</p>
-            <p className="text-xl font-bold text-slate-800 truncate">{stats.total.toLocaleString('en-US')}</p>
+            <p className="text-xl font-bold text-slate-800 truncate">
+              {stats.total.toLocaleString('en-US')}
+            </p>
           </div>
         </div>
         <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
@@ -359,7 +364,9 @@ export function ProductList({
           </div>
           <div className="min-w-0">
             <p className="text-sm text-slate-500 font-medium truncate">ناقص المخزون</p>
-            <p className="text-xl font-bold text-slate-800 truncate">{stats.lowStock.toLocaleString('en-US')}</p>
+            <p className="text-xl font-bold text-slate-800 truncate">
+              {stats.lowStock.toLocaleString('en-US')}
+            </p>
           </div>
         </div>
         <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
@@ -368,7 +375,9 @@ export function ProductList({
           </div>
           <div className="min-w-0">
             <p className="text-sm text-slate-500 font-medium truncate">بدون باركود</p>
-            <p className="text-xl font-bold text-slate-800 truncate">{stats.noBarcode.toLocaleString('en-US')}</p>
+            <p className="text-xl font-bold text-slate-800 truncate">
+              {stats.noBarcode.toLocaleString('en-US')}
+            </p>
           </div>
         </div>
         <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
@@ -377,7 +386,13 @@ export function ProductList({
           </div>
           <div className="min-w-0">
             <p className="text-sm text-slate-500 font-medium truncate">قيمة المخزون</p>
-            <p className="text-xl font-bold text-slate-800 truncate">{(stats.valueCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} دج</p>
+            <p className="text-xl font-bold text-slate-800 truncate">
+              {(stats.valueCents / 100).toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}{' '}
+              دج
+            </p>
           </div>
         </div>
       </div>
@@ -452,7 +467,7 @@ export function ProductList({
                           </button>
                           <div className="relative">
                             <button
-                              onClick={(e) => {
+                              onClick={e => {
                                 e.stopPropagation();
                                 setOpenMenuId(openMenuId === p.id ? null : p.id);
                               }}
@@ -464,18 +479,19 @@ export function ProductList({
                             {openMenuId === p.id && (
                               <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
                                 <button
-                                  onClick={(e) => {
+                                  onClick={e => {
                                     e.stopPropagation();
                                     setAdjustingProduct(p);
                                     setOpenMenuId(null);
                                   }}
                                   className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                                 >
-                                  <ClipboardList className="w-4 h-4 text-orange-500" /> تسوية المخزون
+                                  <ClipboardList className="w-4 h-4 text-orange-500" /> تسوية
+                                  المخزون
                                 </button>
                                 {(p.unitsPerPack || 0) > 1 && (
                                   <button
-                                    onClick={(e) => {
+                                    onClick={e => {
                                       e.stopPropagation();
                                       handleUnpack(p.id);
                                       setOpenMenuId(null);
@@ -486,7 +502,7 @@ export function ProductList({
                                   </button>
                                 )}
                                 <button
-                                  onClick={(e) => {
+                                  onClick={e => {
                                     e.stopPropagation();
                                     onAddBatch(p.id);
                                     setOpenMenuId(null);
@@ -499,7 +515,7 @@ export function ProductList({
                                 <button
                                   type="button"
                                   disabled={deletingIds.has(p.id)}
-                                  onClick={(e) => {
+                                  onClick={e => {
                                     handleDelete(e, p.id);
                                     setOpenMenuId(null);
                                   }}
@@ -578,7 +594,7 @@ export function ProductList({
                   </button>
                   <div className="relative">
                     <button
-                      onClick={(e) => {
+                      onClick={e => {
                         e.stopPropagation();
                         setOpenMenuId(openMenuId === p.id ? null : p.id);
                       }}
@@ -590,7 +606,7 @@ export function ProductList({
                     {openMenuId === p.id && (
                       <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
                         <button
-                          onClick={(e) => {
+                          onClick={e => {
                             e.stopPropagation();
                             setAdjustingProduct(p);
                             setOpenMenuId(null);
@@ -601,7 +617,7 @@ export function ProductList({
                         </button>
                         {(p.unitsPerPack || 0) > 1 && (
                           <button
-                            onClick={(e) => {
+                            onClick={e => {
                               e.stopPropagation();
                               handleUnpack(p.id);
                               setOpenMenuId(null);
@@ -612,7 +628,7 @@ export function ProductList({
                           </button>
                         )}
                         <button
-                          onClick={(e) => {
+                          onClick={e => {
                             e.stopPropagation();
                             onAddBatch(p.id);
                             setOpenMenuId(null);
@@ -625,7 +641,7 @@ export function ProductList({
                         <button
                           type="button"
                           disabled={deletingIds.has(p.id)}
-                          onClick={(e) => {
+                          onClick={e => {
                             handleDelete(e, p.id);
                             setOpenMenuId(null);
                           }}
@@ -650,7 +666,8 @@ export function ProductList({
             </div>
             <h3 className="text-lg font-bold text-slate-800 mb-2">لا توجد نتائج</h3>
             <p className="text-slate-500 max-w-sm mx-auto mb-6">
-              لم نتمكن من العثور على أي منتجات مطابقة لبحثك "{search}". جرب استخدام كلمات مختلفة أو التحقق من التصنيف.
+              لم نتمكن من العثور على أي منتجات مطابقة لبحثك "{search}". جرب استخدام كلمات مختلفة أو
+              التحقق من التصنيف.
             </p>
             {search && (
               <button
