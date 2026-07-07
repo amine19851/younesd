@@ -464,8 +464,11 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
 // ==========================================
 router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
   try {
-    const { productId, countedShop, countedWarehouse, reason, created_by, sessionId } =
+    const { productId, countedShop, countedWarehouse, reason, sessionId } =
       req.body || {};
+    // Server-authoritative audit field: the actor comes from the authenticated
+    // session (requireRole guarantees req.user), never from the client payload.
+    const created_by = req.user?.username || 'unknown';
     const idempotencyKey = req.body?.idempotencyKey || req.headers['idempotency-key'];
     if (!productId || !idempotencyKey)
       return res.status(400).json({ error: 'productId and idempotencyKey are required' });

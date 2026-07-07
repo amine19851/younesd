@@ -11,12 +11,18 @@ import {
   Plus,
   X,
   ClipboardList,
+  MoreVertical,
+  Package,
+  AlertTriangle,
+  Barcode,
+  CircleDollarSign,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
 import { getAssetUrl } from '../../../api/client';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
+import { warehouseEnabled } from '../../../shared/config/features';
 import type { Product } from '../../../shared/types';
 
 interface ProductListProps {
@@ -53,6 +59,57 @@ export function ProductList({
   const [adjustingProduct, setAdjustingProduct] = useState<Product | null>(null);
 
   const [deletingIds, setDeletingIds] = useState<Set<string | number>>(new Set());
+  const [openMenuId, setOpenMenuId] = useState<string | number | null>(null);
+
+  const stats = useMemo(() => {
+    let total = 0;
+    let lowStock = 0;
+    let noBarcode = 0;
+    let valueCents = 0;
+
+    const stockBasis = (p: Product) => {
+      const shop = p.shopStock || 0;
+      const warehouse = p.warehouseStock || 0;
+      return warehouseEnabled ? shop + warehouse : shop;
+    };
+
+    products.forEach((p: Product) => {
+      total++;
+      
+      const stock = stockBasis(p);
+      
+      // Use explicit minStock, fallback to 5 as seen in UI conditionally
+      const minStockThreshold = p.minStock ?? 5; 
+      if (stock <= minStockThreshold) {
+        lowStock++;
+      }
+
+      if (!p.barcode || p.barcode.trim() === '') {
+        noBarcode++;
+      }
+
+      const cost = p.buyPrice || 0;
+      // Integer math for money
+      valueCents += Math.round(cost * 100) * stock;
+    });
+
+    return { total, lowStock, noBarcode, valueCents };
+  }, [products]);
+
+  React.useEffect(() => {
+    const handleGlobalClick = () => setOpenMenuId(null);
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    if (openMenuId !== null) {
+      document.addEventListener('click', handleGlobalClick);
+      document.addEventListener('keydown', handleGlobalKeyDown);
+    }
+    return () => {
+      document.removeEventListener('click', handleGlobalClick);
+      document.removeEventListener('keydown', handleGlobalKeyDown);
+    };
+  }, [openMenuId]);
 
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 50;
@@ -260,15 +317,13 @@ export function ProductList({
         </div>
 
         <div className="flex items-center gap-3 w-full lg:w-auto">
-          {products.length === 0 && (
-            <button
-              onClick={onAddProduct}
-              className="flex-1 lg:flex-none flex items-center justify-center gap-2 px-6 py-2 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-all active:scale-95"
-            >
-              <Plus className="w-5 h-5" />
-              <span className="font-bold">إضافة منتج</span>
-            </button>
-          )}
+          <button
+            onClick={onAddProduct}
+            className="flex-1 lg:flex-none flex items-center justify-center gap-2 px-6 py-2 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-all active:scale-95"
+          >
+            <Plus className="w-5 h-5" />
+            <span className="font-bold">إضافة منتج</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-lg">
@@ -284,6 +339,46 @@ export function ProductList({
           >
             <LayoutGrid className="w-5 h-5" />
           </button>
+        </div>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
+          <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
+            <Package className="w-6 h-6" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm text-slate-500 font-medium truncate">إجمالي المنتجات</p>
+            <p className="text-xl font-bold text-slate-800 truncate">{stats.total.toLocaleString('en-US')}</p>
+          </div>
+        </div>
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
+          <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm text-slate-500 font-medium truncate">ناقص المخزون</p>
+            <p className="text-xl font-bold text-slate-800 truncate">{stats.lowStock.toLocaleString('en-US')}</p>
+          </div>
+        </div>
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
+          <div className="w-12 h-12 bg-slate-50 text-slate-600 rounded-xl flex items-center justify-center shrink-0">
+            <Barcode className="w-6 h-6" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm text-slate-500 font-medium truncate">بدون باركود</p>
+            <p className="text-xl font-bold text-slate-800 truncate">{stats.noBarcode.toLocaleString('en-US')}</p>
+          </div>
+        </div>
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
+          <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center shrink-0">
+            <CircleDollarSign className="w-6 h-6" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm text-slate-500 font-medium truncate">قيمة المخزون</p>
+            <p className="text-xl font-bold text-slate-800 truncate">{(stats.valueCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} دج</p>
+          </div>
         </div>
       </div>
 
@@ -347,44 +442,74 @@ export function ProductList({
                       <td className="p-4 text-center">{renderPriceCell(p, 'buyPrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'sellPrice')}</td>
                       <td className="p-4 text-center">
-                        <div className="flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                          {(p.unitsPerPack || 0) > 1 && (
-                            <button
-                              onClick={() => handleUnpack(p.id)}
-                              className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg"
-                              title="تفكيك كرتون للمحل"
-                            >
-                              <Box className="w-4 h-4" />
-                            </button>
-                          )}
-                          <button
-                            onClick={() => onAddBatch(p.id)}
-                            className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
-                            title="إضافة دفعة"
-                          >
-                            <Layers className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => setAdjustingProduct(p)}
-                            className="p-1.5 text-orange-600 hover:bg-orange-50 rounded-lg"
-                            title="تسوية المخزون"
-                          >
-                            <ClipboardList className="w-4 h-4" />
-                          </button>
+                        <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => onEditProduct(p.id)}
-                            className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                            className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg flex items-center gap-1"
+                            title="تعديل"
                           >
                             <Edit className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            disabled={deletingIds.has(p.id)}
-                            onClick={e => handleDelete(e, p.id)}
-                            className={`p-1.5 rounded-lg ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 hover:bg-rose-50'}`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="relative">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenuId(openMenuId === p.id ? null : p.id);
+                              }}
+                              className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg"
+                              title="المزيد من الإجراءات"
+                            >
+                              <MoreVertical className="w-4 h-4" />
+                            </button>
+                            {openMenuId === p.id && (
+                              <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setAdjustingProduct(p);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                >
+                                  <ClipboardList className="w-4 h-4 text-orange-500" /> تسوية المخزون
+                                </button>
+                                {(p.unitsPerPack || 0) > 1 && (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleUnpack(p.id);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                  >
+                                    <Box className="w-4 h-4 text-blue-500" /> تفكيك كرتون
+                                  </button>
+                                )}
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onAddBatch(p.id);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                >
+                                  <Layers className="w-4 h-4 text-emerald-500" /> إضافة دفعة
+                                </button>
+                                <div className="my-1 border-t border-slate-100"></div>
+                                <button
+                                  type="button"
+                                  disabled={deletingIds.has(p.id)}
+                                  onClick={(e) => {
+                                    handleDelete(e, p.id);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className={`w-full text-right px-4 py-2 text-sm flex items-center gap-2 ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 hover:bg-rose-50'}`}
+                                >
+                                  <Trash2 className="w-4 h-4" /> حذف المنتج
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
                     </motion.tr>
@@ -451,14 +576,66 @@ export function ProductList({
                   >
                     <Edit className="w-3 h-3" /> {lang === 'ar' ? 'تعديل' : 'Modifier'}
                   </button>
-                  <button
-                    type="button"
-                    disabled={deletingIds.has(p.id)}
-                    onClick={e => handleDelete(e, p.id)}
-                    className={`p-1.5 rounded-lg transition-colors ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-500 hover:bg-rose-50'}`}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="relative">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenMenuId(openMenuId === p.id ? null : p.id);
+                      }}
+                      className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors"
+                      title="المزيد من الإجراءات"
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                    {openMenuId === p.id && (
+                      <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAdjustingProduct(p);
+                            setOpenMenuId(null);
+                          }}
+                          className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                        >
+                          <ClipboardList className="w-4 h-4 text-orange-500" /> تسوية المخزون
+                        </button>
+                        {(p.unitsPerPack || 0) > 1 && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleUnpack(p.id);
+                              setOpenMenuId(null);
+                            }}
+                            className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          >
+                            <Box className="w-4 h-4 text-blue-500" /> تفكيك كرتون
+                          </button>
+                        )}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAddBatch(p.id);
+                            setOpenMenuId(null);
+                          }}
+                          className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                        >
+                          <Layers className="w-4 h-4 text-emerald-500" /> إضافة دفعة
+                        </button>
+                        <div className="my-1 border-t border-slate-100"></div>
+                        <button
+                          type="button"
+                          disabled={deletingIds.has(p.id)}
+                          onClick={(e) => {
+                            handleDelete(e, p.id);
+                            setOpenMenuId(null);
+                          }}
+                          className={`w-full text-right px-4 py-2 text-sm flex items-center gap-2 ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 hover:bg-rose-50'}`}
+                        >
+                          <Trash2 className="w-4 h-4" /> حذف المنتج
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </motion.div>
             ))}
@@ -481,6 +658,15 @@ export function ProductList({
                 className="px-4 py-2 bg-indigo-50 text-indigo-600 font-medium rounded-xl hover:bg-indigo-100 transition-colors"
               >
                 مسح البحث
+              </button>
+            )}
+            {!search && (
+              <button
+                onClick={onAddProduct}
+                className="mt-4 px-6 py-2 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-all active:scale-95 flex items-center gap-2"
+              >
+                <Plus className="w-5 h-5" />
+                <span className="font-bold">إضافة منتج جديد</span>
               </button>
             )}
           </div>

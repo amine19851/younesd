@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Check, AlertCircle } from 'lucide-react';
 import { apiFetch } from '../../../api/client';
+import { warehouseEnabled } from '../../../shared/config/features';
 import type { Product } from '../../../shared/types';
 
 interface StockAdjustmentModalProps {
@@ -28,7 +29,7 @@ export function StockAdjustmentModal({
   const currentWarehouse = product.warehouseStock || 0;
 
   const shopDiff = Number(countedShop) - currentShop;
-  const warehouseDiff = Number(countedWarehouse) - currentWarehouse;
+  const warehouseDiff = warehouseEnabled ? Number(countedWarehouse) - currentWarehouse : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,7 +39,7 @@ export function StockAdjustmentModal({
     }
 
     const newShop = Number(countedShop);
-    const newWarehouse = Number(countedWarehouse);
+    const newWarehouse = warehouseEnabled ? Number(countedWarehouse) : currentWarehouse;
 
     if (isNaN(newShop) || isNaN(newWarehouse)) {
       setError('الكميات يجب أن تكون أرقاماً صحيحة');
@@ -66,7 +67,7 @@ export function StockAdjustmentModal({
           countedShop: newShop,
           countedWarehouse: newWarehouse,
           reason,
-          created_by: 'النظام',
+
           idempotencyKey: crypto.randomUUID(),
         }),
       });
@@ -138,31 +139,33 @@ export function StockAdjustmentModal({
             </div>
 
             {/* Warehouse Stock */}
-            <div className="space-y-2">
-              <label className="text-sm font-bold text-slate-700 flex justify-between">
-                <span>مخزون المستودع الفعلي</span>
-                <span className="text-slate-500 font-normal">الدفتري: {currentWarehouse}</span>
-              </label>
-              <div className="relative">
-                <input
-                  type="number"
-                  required
-                  min="0"
-                  step="0.01"
-                  value={countedWarehouse}
-                  onChange={(e) => setCountedWarehouse(e.target.value)}
-                  onFocus={(e) => e.target.select()}
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
-                />
-                <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
-                  {warehouseDiff !== 0 && (
-                    <span className={warehouseDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                      {warehouseDiff > 0 ? '+' : ''}{warehouseDiff}
-                    </span>
-                  )}
+            {warehouseEnabled && (
+              <div className="space-y-2">
+                <label className="text-sm font-bold text-slate-700 flex justify-between">
+                  <span>مخزون المستودع الفعلي</span>
+                  <span className="text-slate-500 font-normal">الدفتري: {currentWarehouse}</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    step="0.01"
+                    value={countedWarehouse}
+                    onChange={(e) => setCountedWarehouse(e.target.value)}
+                    onFocus={(e) => e.target.select()}
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
+                  />
+                  <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
+                    {warehouseDiff !== 0 && (
+                      <span className={warehouseDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                        {warehouseDiff > 0 ? '+' : ''}{warehouseDiff}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {/* Reason */}
             <div className="space-y-2">
