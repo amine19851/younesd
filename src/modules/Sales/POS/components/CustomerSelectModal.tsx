@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { notify } from '../../../../shared/notify';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Search, UserPlus, ShieldAlert } from 'lucide-react';
@@ -116,7 +117,7 @@ export const CustomerSelectModal = ({
                     </button>
                     <button
                       onClick={() => {
-                        if (!newCustomer.name.trim()) return alert('يرجى إدخال اسم الزبون');
+                        if (!newCustomer.name.trim()) { notify.warning('يرجى إدخال اسم الزبون'); return; }
                         const customerData: Customer = {
                           id: `tmp_${uuid()}`,
                           name: newCustomer.name,
@@ -194,7 +195,7 @@ export const CustomerSelectModal = ({
                           onClick={() => {
                             if (isOverLimit) {
                               posSounds.playError();
-                              alert('هذا الزبون تجاوز سقف الكريدي المسموح به!');
+                              notify.warning('هذا الزبون تجاوز سقف الكريدي المسموح به!');
                               return;
                             }
                             posSounds.playSuccess();

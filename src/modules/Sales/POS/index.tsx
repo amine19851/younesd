@@ -1,4 +1,5 @@
 import { logger } from '../../../shared/utils/logger';
+import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useCartLogic } from './hooks/useCartLogic';
 import type {
@@ -175,12 +176,12 @@ export default function POSModule({
     }) => {
       if (cartLogic.paymentMethod === 'credit' && !selectedCustomer) {
         posSounds.playError();
-        alert('البيع الآجل يتطلب اختيار زبون.');
+        notify.warning('البيع الآجل يتطلب اختيار زبون.');
         return;
       }
 
       if (isTrainingMode) {
-        alert('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
+        notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
         posSounds.playSuccess();
         cartLogic.clearCart();
         setIsCheckoutOpen(false);
@@ -362,7 +363,7 @@ export default function POSModule({
             const url = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(text)}`;
             window.open(url, '_blank');
           } else {
-            alert('لا يدعم جهازك ميزة المشاركة، ولا يوجد هاتف للزبون لإرسال واتساب.');
+            notify.warning('لا يدعم جهازك ميزة المشاركة، ولا يوجد هاتف للزبون لإرسال واتساب.');
           }
         }
 
@@ -376,7 +377,7 @@ export default function POSModule({
       } catch (err) {
         logger.error('❌ Error confirming sale:', err);
         posSounds.playError();
-        alert('حدث خطأ أثناء الاتصال بالخادم. لم يتم حفظ العملية!');
+        notify.error('حدث خطأ أثناء الاتصال بالخادم. لم يتم حفظ العملية!');
       }
     },
     [
@@ -596,7 +597,7 @@ export default function POSModule({
   const handleCashFlowConfirm = useCallback(
     async (amount: number, reason: string, type: 'in' | 'out') => {
       if (isTrainingMode) {
-        alert('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
+        notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
         setIsCashflowOpen(false);
         return;
       }
@@ -655,11 +656,11 @@ export default function POSModule({
         await setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
 
         posSounds.playSuccess();
-        alert('تم تسجيل حركة الصندوق بنجاح!');
+        notify.success('تم تسجيل حركة الصندوق بنجاح!');
       } catch (err) {
         logger.error('❌ Error recording cashflow:', err);
         posSounds.playError();
-        alert('حدث خطأ أثناء الاتصال بالخادم. لم يتم تسجيل الحركة!');
+        notify.error('حدث خطأ أثناء الاتصال بالخادم. لم يتم تسجيل الحركة!');
       }
     },
     [setLedger, setDocuments, isTrainingMode]
@@ -684,7 +685,7 @@ export default function POSModule({
       } catch (err) {
         logger.error('❌ Error adding customer:', err);
         posSounds.playError();
-        alert('حدث خطأ أثناء حفظ الزبون في قاعدة البيانات بالسيرفر!');
+        notify.error('حدث خطأ أثناء حفظ الزبون في قاعدة البيانات بالسيرفر!');
       }
     },
     [setCustomers, handleSelectCustomer]

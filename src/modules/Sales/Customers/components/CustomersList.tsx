@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { notify } from '../../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search,
@@ -59,7 +60,7 @@ export const CustomersList = ({
   const sendWhatsAppReminder = (e: React.MouseEvent, cust: Customer) => {
     e.stopPropagation();
     if (!cust.phone) {
-      alert('لا يوجد رقم هاتف مسجل لهذا الزبون');
+      notify.warning('لا يوجد رقم هاتف مسجل لهذا الزبون');
       return;
     }
 
