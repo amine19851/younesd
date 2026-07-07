@@ -14,6 +14,7 @@ import {
   computeBalanceFromDocs,
   computeAgingFromDocs,
   buildStatementFromDocs,
+  asDocType,
   type LedgerDocument,
 } from './utils/supplierLedger';
 import { formatDZD } from '../../../shared/utils/format';
@@ -76,7 +77,10 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     const ambiguous = new Set<string>();
 
     // يفضّل supplierId؛ يرجع للاسم المطبّع؛ لا يربط الأسماء المكرّرة عشوائيًا؛ يسجّل بدل الإسقاط الصامت
-    const resolve = (supplierId: unknown, supplierName?: string): Supplier | undefined => {
+    const resolve = (
+      supplierId: string | number | undefined | null,
+      supplierName?: string
+    ): Supplier | undefined => {
       if (supplierId != null && String(supplierId) !== '') {
         const s = byId.get(String(supplierId));
         if (s) return s;
@@ -123,14 +127,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       if (!s) return;
       out.push({
         id: doc.id,
-        type:
-          doc.type === 'opening'
-            ? 'opening_balance'
-            : doc.type === 'payment'
-              ? 'payment'
-              : doc.type === 'return'
-                ? 'return'
-                : 'invoice',
+        type: asDocType(doc.type),
         supplierId: String(s.id),
         amount: Math.abs(doc.amount), // موجب دائمًا في LedgerDocument
         date: doc.date,
