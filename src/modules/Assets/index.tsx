@@ -8,6 +8,7 @@ import type { FixedAsset } from '../../shared/types/treasury';
 
 import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
+import { notify } from '../../shared/notify';
 
 export default function Assets() {
   const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
@@ -44,7 +45,7 @@ export default function Assets() {
     const valueNum = Number(assetForm.purchaseValue);
 
     if (isDateLocked(assetForm.purchaseDate)) {
-      alert('تاريخ الشراء يقع في فترة مقفلة محاسبياً.');
+      notify.warning('تاريخ الشراء يقع في فترة مقفلة محاسبياً.');
       return;
     }
 
@@ -113,13 +114,13 @@ export default function Assets() {
       salvageValue: '0',
       usefulLifeMonths: '60',
     });
-    alert('تم تسجيل الأصل بنجاح.');
+    notify.success('تم تسجيل الأصل بنجاح.');
   };
 
   const handleRunDepreciation = () => {
     const today = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
     if (isDateLocked(today)) {
-      alert('اليوم يقع في فترة مقفلة محاسبياً، لا يمكن حساب الإهلاك.');
+      notify.warning('اليوم يقع في فترة مقفلة محاسبياً، لا يمكن حساب الإهلاك.');
       return;
     }
 
@@ -159,7 +160,7 @@ export default function Assets() {
     });
 
     if (totalDepreciationAmount === 0) {
-      alert('لا توجد إهلاكات مستحقة للأصول المسجلة.');
+      notify.info('لا توجد إهلاكات مستحقة للأصول المسجلة.');
       return;
     }
 
@@ -219,7 +220,7 @@ export default function Assets() {
           // Actually, it's safer to not send newDoc/entries for each asset, just send them once.
         }
       });
-      alert('تم اعتماد الإهلاك بنجاح وتحديث قيمة الأصول.');
+      notify.success('تم اعتماد الإهلاك بنجاح وتحديث قيمة الأصول.');
     }
   };
 

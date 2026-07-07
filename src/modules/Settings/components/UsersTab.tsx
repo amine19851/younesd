@@ -4,6 +4,7 @@ import { hashPassword } from '../../../core/auth/password';
 import { Users, Edit2, Trash2 } from 'lucide-react';
 
 import { uuid } from '../../../lib/uuid';
+import { notify } from '../../../shared/notify';
 
 type UserFormData = Pick<AppUser, 'username' | 'pin' | 'name' | 'role'> & {
   password?: string;
@@ -25,7 +26,7 @@ export default function UsersTab() {
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.username || !formData.pin || !formData.name) {
-      alert('الرجاء ملء جميع الحقول المطلوبة.');
+      notify.warning('الرجاء ملء جميع الحقول المطلوبة.');
       return;
     }
 
@@ -65,7 +66,7 @@ export default function UsersTab() {
 
   const handleDelete = (id: string) => {
     if (users.length <= 1) {
-      alert('لا يمكن حذف آخر مستخدم في النظام!');
+      notify.error('لا يمكن حذف آخر مستخدم في النظام!');
       return;
     }
     if (confirm('هل أنت متأكد من حذف هذا المستخدم؟')) {

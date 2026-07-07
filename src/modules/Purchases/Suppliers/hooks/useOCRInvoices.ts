@@ -1,4 +1,5 @@
 import { logger } from '../../../../shared/utils/logger';
+import { notify } from '../../../../shared/notify';
 import { useState, useRef } from 'react';
 import { useStore, type AppState } from '../../../../store/useStore';
 import {
@@ -273,7 +274,9 @@ export function useOCRInvoices() {
     } catch (error: unknown) {
       const errorMessage = getErrorMessage(error);
       if (errorMessage.includes('Rate Limit')) {
-        alert('تنبيه: تم الوصول للحد المجاني لـ Gemini. سيتم تحويل النظام لمحرك Tesseract المحلي.');
+        notify.info(
+          'تنبيه: تم الوصول للحد المجاني لـ Gemini. سيتم تحويل النظام لمحرك Tesseract المحلي.'
+        );
         setUseGemini(false);
         setInvoiceQueue((prev: QueueItem[]) =>
           prev.map((q: QueueItem) => (q.id === item.id ? { ...q, status: 'pending' } : q))

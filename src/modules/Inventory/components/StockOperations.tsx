@@ -1,5 +1,6 @@
 import { logger } from '../../../shared/utils/logger';
 import React, { useState, useEffect } from 'react';
+import { notify } from '../../../shared/notify';
 import {
   Search,
   Save,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useInventory } from '../hooks/useInventory';
 import { useStore, type AppState } from '../../../store/useStore';
-import { InventoryAPI, getApiBase } from '../../../api/client';
+import { InventoryAPI, getApiBase, apiFetch } from '../../../api/client';
 import type { ErpDocument, Product } from '../../../shared/types';
 
 import { uuid } from '../../../lib/uuid';
@@ -161,7 +162,7 @@ export function StockOperations() {
       }, 2000);
     } catch (err) {
       logger.error(err);
-      alert('خطأ في الاتصال بالخادم.');
+      notify.error('خطأ في الاتصال بالخادم.');
     } finally {
       setIsSubmitting(false);
     }
@@ -206,22 +207,20 @@ export function StockOperations() {
     if (bulkItems.length === 0) return;
     setIsBulkSubmitting(true);
     try {
-      const res = await fetch(`${apiBase}/inventory/reconcile`, {
+      const data = await apiFetch<InventoryAdjustmentResponse>('/api/inventory/reconcile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reconciliationItems: bulkItems }),
       });
-      const data = (await res.json()) as InventoryAdjustmentResponse;
       if (data.success) {
         setBulkSuccess(true);
         setBulkItems([]);
         setTimeout(() => setBulkSuccess(false), 2000);
       } else {
-        alert('خطأ في معالجة الطلب: ' + data.error);
+        notify.error('خطأ في معالجة الطلب: ' + data.error);
       }
     } catch (err) {
       logger.error(err);
-      alert('خطأ في الاتصال بالخادم.');
+      notify.error('خطأ في الاتصال بالخادم.');
     } finally {
       setIsBulkSubmitting(false);
     }
@@ -231,8 +230,7 @@ export function StockOperations() {
   const fetchLedger = async () => {
     setIsLedgerLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/inventory/ledger`);
-      const data = (await res.json()) as LedgerRow[];
+      const data = await apiFetch<LedgerRow[]>('/api/inventory/ledger');
       setLedgerEntries(Array.isArray(data) ? data : []);
     } catch (err) {
       logger.error(err);
@@ -245,8 +243,7 @@ export function StockOperations() {
   const fetchValuation = async () => {
     setIsValuationLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/inventory/valuation`);
-      const data = (await res.json()) as ValuationData;
+      const data = await apiFetch<ValuationData>('/api/inventory/valuation');
       setValuationData(data);
     } catch (err) {
       logger.error(err);
@@ -795,7 +792,7 @@ export function StockOperations() {
                     إجمالي كمية المخزون
                   </span>
                   <span className="text-3xl font-extrabold text-slate-800 mt-2 block font-mono">
-                    {valuationData.totalQty.toLocaleString()}{' '}
+                    {Number(valuationData.totalQty ?? 0).toLocaleString()}{' '}
                     <span className="text-lg font-bold text-slate-500">حبة</span>
                   </span>
                 </div>
@@ -804,7 +801,7 @@ export function StockOperations() {
                     إجمالي قيمة الأصول المخزنية
                   </span>
                   <span className="text-3xl font-extrabold text-indigo-700 mt-2 block font-mono">
-                    {valuationData.totalValue.toLocaleString()}{' '}
+                    {Number(valuationData.totalValue ?? 0).toLocaleString()}{' '}
                     <span className="text-lg font-bold text-indigo-500">دج</span>
                   </span>
                 </div>
@@ -815,20 +812,20 @@ export function StockOperations() {
                 <h3 className="font-bold text-slate-800 mb-4">توزيع قيمة المخزون حسب الفئات</h3>
                 <div className="space-y-4">
                   {(
-                    Object.entries(valuationData.categoryBreakdown) as Array<
+                    Object.entries(valuationData.categoryBreakdown || {}) as Array<
                       [string, { qty: number; value: number }]
                     >
                   ).map(([category, stats]) => {
-                    const pct =
-                      valuationData.totalValue > 0
-                        ? (stats.value / valuationData.totalValue) * 100
-                        : 0;
+                    const totalVal = Number(valuationData.totalValue ?? 0);
+                    const statsValue = Number(stats?.value ?? 0);
+                    const statsQty = Number(stats?.qty ?? 0);
+                    const pct = totalVal > 0 ? (statsValue / totalVal) * 100 : 0;
                     return (
                       <div key={category} className="space-y-1.5">
                         <div className="flex justify-between text-sm">
                           <span className="font-bold text-slate-700">{category}</span>
                           <span className="text-slate-500 font-mono">
-                            {stats.qty} حبة | {stats.value.toLocaleString()} دج ({pct.toFixed(1)}%)
+                            {statsQty} حبة | {statsValue.toLocaleString()} دج ({pct.toFixed(1)}%)
                           </span>
                         </div>
                         <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">

@@ -1,4 +1,5 @@
 import { logger } from '../../../shared/utils/logger';
+import { notify } from '../../../shared/notify';
 import type { Customer, LedgerEntry as StoreLedgerEntry } from '../../../shared/types';
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
@@ -188,7 +189,7 @@ export default function CustomersModule({
           await db.customers.put(updatedCustomer);
 
           setIsPaymentOpen(false);
-          alert(
+          notify.success(
             `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
           );
         })

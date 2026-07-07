@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, Clock, ShieldCheck, Trash2 } from 'lucide-react';
+import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
 
@@ -122,9 +123,7 @@ export function BatchManager() {
                       <td className="p-4 text-center">
                         <button
                           onClick={() => {
-                            // Find the correct index in the original product array's batches
-                            // This is a simplification. Ideally, backend handles batch deletion by batchNo.
-                            alert('يتم الحذف قريبا.. استخدم قائمة المنتجات.');
+                            notify.info('يتم الحذف قريبا.. استخدم قائمة المنتجات.');
                           }}
                           className="p-2 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors"
                           title="حذف هذه الدفعة"

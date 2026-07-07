@@ -8,6 +8,7 @@ import type { Loan } from '../../shared/types/treasury';
 
 import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
+import { notify } from '../../shared/notify';
 
 export default function Loans() {
   const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
@@ -52,7 +53,7 @@ export default function Loans() {
     if (!issueForm.employeeName || amountNum <= 0) return;
 
     if (isDateLocked(issueForm.issueDate)) {
-      alert('لا يمكن منح سلفة في تاريخ مقفل محاسبياً.');
+      notify.warning('لا يمكن منح سلفة في تاريخ مقفل محاسبياً.');
       return;
     }
 
@@ -116,7 +117,7 @@ export default function Loans() {
       amount: '',
       notes: '',
     });
-    alert('تم صرف السلفة وخصم المبلغ من الصندوق بنجاح.');
+    notify.success('تم صرف السلفة وخصم المبلغ من الصندوق بنجاح.');
   };
 
   const handlePayLoan = () => {
@@ -124,12 +125,12 @@ export default function Loans() {
     const amountNum = Number(payForm.amount);
     const amountCents = Math.round(amountNum * 100);
     if (amountCents <= 0 || amountCents > selectedLoan.totalAmount - selectedLoan.paidAmount) {
-      alert('المبلغ غير صحيح أو يتجاوز الرصيد المتبقي.');
+      notify.warning('المبلغ غير صحيح أو يتجاوز الرصيد المتبقي.');
       return;
     }
 
     if (isDateLocked(payForm.date)) {
-      alert('لا يمكن تسجيل سداد سلفة في تاريخ مقفل محاسبياً.');
+      notify.warning('لا يمكن تسجيل سداد سلفة في تاريخ مقفل محاسبياً.');
       return;
     }
 
@@ -201,7 +202,7 @@ export default function Loans() {
     setIsPayModalOpen(false);
     setSelectedLoan(null);
     setPayForm({ date: new Date().toISOString().split('T')[0], amount: '', notes: '' });
-    alert('تم تسجيل السداد وإضافة المبلغ للصندوق بنجاح.');
+    notify.success('تم تسجيل السداد وإضافة المبلغ للصندوق بنجاح.');
   };
 
   return (

@@ -8,6 +8,7 @@ import type { Expense, ExpenseTemplate } from '../../shared/types/treasury';
 
 import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
+import { notify } from '../../shared/notify';
 
 export default function Expenses() {
   const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
@@ -49,7 +50,7 @@ export default function Expenses() {
     const amountNum = Number(expenseForm.amount);
 
     if (isDateLocked(expenseForm.date)) {
-      alert('لا يمكن تسجيل مصروف في تاريخ مقفل محاسبياً.');
+      notify.warning('لا يمكن تسجيل مصروف في تاريخ مقفل محاسبياً.');
       return;
     }
 
@@ -115,7 +116,7 @@ export default function Expenses() {
       notes: '',
       date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
     });
-    alert('تم تسجيل المصروف بنجاح وخصم المبلغ من الصندوق.');
+    notify.success('تم تسجيل المصروف بنجاح وخصم المبلغ من الصندوق.');
   };
 
   const handleSaveTemplate = () => {

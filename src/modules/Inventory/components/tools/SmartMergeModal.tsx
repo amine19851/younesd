@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { notify } from '../../../../shared/notify';
 import { motion } from 'framer-motion';
 import {
   X,
@@ -41,11 +42,11 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
       if (res.success) {
         onMergeComplete();
       } else {
-        alert('فشل الدمج: ' + res.error);
+        notify.error('فشل الدمج: ' + res.error);
       }
       // eslint-disable-next-line unused-imports/no-unused-vars
     } catch (err) {
-      alert('حدث خطأ في الاتصال بالخادم');
+      notify.error('حدث خطأ في الاتصال بالخادم');
     } finally {
       setMerging(false);
     }
