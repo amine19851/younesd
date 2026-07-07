@@ -1,5 +1,6 @@
 import { logger } from '../../../../shared/utils/logger';
 import React, { useState, useEffect } from 'react';
+import { notify } from '../../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -105,11 +106,11 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
         setEditingProduct(null);
         fetchDiagnosis(); // Refresh data doctor
       } else {
-        alert('حدث خطأ أثناء حفظ التعديلات.');
+        notify.error('حدث خطأ أثناء حفظ التعديلات.');
       }
     } catch (err) {
       logger.error(err);
-      alert('فشل الاتصال بالخادم.');
+      notify.error('فشل الاتصال بالخادم.');
     }
   };
 

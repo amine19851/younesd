@@ -1,5 +1,6 @@
 import { logger } from '../../../shared/utils/logger';
 import { useState, useMemo } from 'react';
+import { notify } from '../../../shared/notify';
 import { useStore, type AppState } from '../../../store/useStore';
 import { ProductsAPI, InventoryAPI } from '../../../api/client';
 import type { Product } from '../../../shared/types';
@@ -145,7 +146,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     newBatchForm: { batchNo: string; expiryDate: string; qty: number }
   ) => {
     if (!newBatchForm.expiryDate || newBatchForm.qty <= 0) {
-      alert(
+      notify.warning(
         lang === 'ar'
           ? 'الرجاء إدخال تاريخ انتهاء وكمية صحيحة!'
           : 'Invalid expiry date or quantity!'
@@ -160,7 +161,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     const updatedBatches = [...(p.expiryBatches || [])];
 
     if (updatedBatches.some(b => b.batchNo === batchNo)) {
-      alert(lang === 'ar' ? 'رقم الدفعة موجود بالفعل!' : 'Batch number already exists!');
+      notify.warning(lang === 'ar' ? 'رقم الدفعة موجود بالفعل!' : 'Batch number already exists!');
       return false;
     }
 

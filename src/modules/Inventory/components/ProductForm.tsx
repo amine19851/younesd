@@ -1,6 +1,7 @@
 import { logger } from '../../../shared/utils/logger';
 import React, { useState, useEffect } from 'react';
 import { X, Sparkles } from 'lucide-react';
+import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore, type AppState } from '../../../store/useStore';
 import type { Product } from '../../../shared/types';
@@ -230,7 +231,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       bPrice > 0 &&
       (sPrice <= bPrice || wholesalePrice <= bPrice || semiWholesalePrice <= bPrice)
     ) {
-      alert(
+      notify.warning(
         lang === 'ar'
           ? 'يجب أن تكون جميع أسعار البيع أكبر من سعر الشراء'
           : 'All sale prices must be greater than purchase price'

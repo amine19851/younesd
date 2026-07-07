@@ -1,5 +1,6 @@
 import { logger } from '../../../shared/utils/logger';
 import React, { useState, useEffect } from 'react';
+import { notify } from '../../../shared/notify';
 import {
   Search,
   Save,
@@ -161,7 +162,7 @@ export function StockOperations() {
       }, 2000);
     } catch (err) {
       logger.error(err);
-      alert('خطأ في الاتصال بالخادم.');
+      notify.error('خطأ في الاتصال بالخادم.');
     } finally {
       setIsSubmitting(false);
     }
@@ -215,11 +216,11 @@ export function StockOperations() {
         setBulkItems([]);
         setTimeout(() => setBulkSuccess(false), 2000);
       } else {
-        alert('خطأ في معالجة الطلب: ' + data.error);
+        notify.error('خطأ في معالجة الطلب: ' + data.error);
       }
     } catch (err) {
       logger.error(err);
-      alert('خطأ في الاتصال بالخادم.');
+      notify.error('خطأ في الاتصال بالخادم.');
     } finally {
       setIsBulkSubmitting(false);
     }
