@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { notify } from '../../../shared/notify';
 import { useStore, type AppState } from '../../../store/useStore';
 import {
   Package,
@@ -92,16 +93,16 @@ export default function PurchaseOrdersTab({ lang = 'ar' }: { lang?: 'ar' | 'fr' 
 
   const handleSubmitPO = () => {
     if (!newPoSupplier || newPoSupplier === '') {
-      alert('يجب اختيار المورد قبل إنشاء أمر الشراء');
+      notify.warning('يجب اختيار المورد قبل إنشاء أمر الشراء');
       return;
     }
     const supplierExists = suppliers.some((s: Supplier) => s.id === newPoSupplier);
     if (!supplierExists) {
-      alert('المورد المختار غير موجود في قاعدة البيانات');
+      notify.warning('المورد المختار غير موجود في قاعدة البيانات');
       return;
     }
     if (newPoItems.length === 0) {
-      alert('يجب إضافة منتج واحد على الأقل');
+      notify.warning('يجب إضافة منتج واحد على الأقل');
       return;
     }
     const totalAmount = sumMoney(
@@ -161,7 +162,7 @@ export default function PurchaseOrdersTab({ lang = 'ar' }: { lang?: 'ar' | 'fr' 
     setIsNewModalOpen(false);
     setNewPoItems([]);
     setSyncWithInventory(true);
-    alert('تم إنشاء أمر الشراء بنجاح' + (syncWithInventory ? ' وتم تحديث المخزون' : ''));
+    notify.success('تم إنشاء أمر الشراء بنجاح' + (syncWithInventory ? ' وتم تحديث المخزون' : ''));
   };
 
   // Example data if DB is empty

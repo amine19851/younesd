@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles,
@@ -83,7 +84,7 @@ export default function OCRInvoicesTab({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) 
   const confirmApprove = async () => {
     const success = await actions.handleApproveMigration();
     if (success) {
-      alert('بدأ الترحيل في الخلفية بفضل (Background Sync)!');
+      notify.info('بدأ الترحيل في الخلفية بفضل (Background Sync)!');
       setShowSummaryModal(false);
     }
   };

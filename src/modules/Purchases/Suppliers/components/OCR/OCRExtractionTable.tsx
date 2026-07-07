@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { notify } from '../../../../../shared/notify';
 import {
   Trash2,
   Edit2,
@@ -337,7 +338,7 @@ export function OCRExtractionTable({
                                 internalProductId: internalProd.id,
                               }),
                             }).then(() =>
-                              alert(
+                              notify.success(
                                 'تم حفظ الرابط بنجاح! سيتعرف عليه النظام تلقائياً في الفواتير القادمة.'
                               )
                             );
@@ -354,7 +355,7 @@ export function OCRExtractionTable({
                               )
                             );
                           } else {
-                            alert('لم يتم العثور على المنتج في المخزن.');
+                            notify.warning('لم يتم العثور على المنتج في المخزن.');
                           }
                         }
                       }}
