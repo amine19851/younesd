@@ -1,6 +1,7 @@
 import { logger } from '../../shared/utils/logger';
 import { db } from '../../db/database';
 import { useStore } from '../../store/useStore';
+import { notify } from '../../shared/notify';
 
 export const generateBackupData = async () => {
   const store = useStore.getState();
@@ -44,6 +45,6 @@ export const secureFactoryReset = async () => {
     window.location.reload();
   } catch (error) {
     logger.error('Factory Reset Failed:', error);
-    alert('حدث خطأ أثناء مسح البيانات.');
+    notify.error('حدث خطأ أثناء مسح البيانات.');
   }
 };
