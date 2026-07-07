@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Check, AlertCircle } from 'lucide-react';
 import { apiFetch } from '../../../api/client';
+import { uuid } from '../../../lib/uuid';
 import { warehouseEnabled } from '../../../shared/config/features';
 import type { Product } from '../../../shared/types';
 
@@ -22,6 +23,14 @@ export function StockAdjustmentModal({
   const [reason, setReason] = useState<string>('تسوية دورية');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Idempotency key: generated ONCE per modal open, stable across retries (rule #6).
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => uuid());
+
+  // Fresh idempotency key per modal open; stable across retries of the same open (rule #6).
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (isOpen) setIdempotencyKey(uuid());
+  }, [isOpen]);
 
   if (!isOpen || !product) return null;
 
@@ -68,9 +77,10 @@ export function StockAdjustmentModal({
           countedWarehouse: newWarehouse,
           reason,
 
-          idempotencyKey: crypto.randomUUID(),
+          idempotencyKey,
         }),
       });
+      setIdempotencyKey(uuid());
       onSuccess();
       onClose();
     } catch (err: unknown) {
