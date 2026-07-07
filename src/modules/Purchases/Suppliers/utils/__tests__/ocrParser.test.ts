@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseInvoiceText } from '../ocrParser';
+import type { Product, Supplier } from '../../../../data/procurementTypes';
 
 describe('ocrParser', () => {
   const products = [
@@ -42,8 +43,7 @@ describe('ocrParser', () => {
       TTC: 58.31
     `;
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = parseInvoiceText(rawText, products as any, suppliers as any);
+    const result = parseInvoiceText(rawText, products as Product[], suppliers as Supplier[]);
 
     expect(result.supplier?.name).toBe('Supplier A');
     expect(result.meta.invoiceNumber).toBe('INV-1001');
@@ -62,8 +62,7 @@ describe('ocrParser', () => {
 
   it('handles empty or malformed text gracefully', () => {
     const rawText = `Random text without much info`;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = parseInvoiceText(rawText, products as any, suppliers as any);
+    const result = parseInvoiceText(rawText, products as Product[], suppliers as Supplier[]);
 
     expect(result.supplier).toBeNull();
     expect(result.products).toHaveLength(0);
