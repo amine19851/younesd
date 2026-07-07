@@ -10,11 +10,13 @@ import {
   Layers,
   Plus,
   X,
+  ClipboardList,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
 import { getAssetUrl } from '../../../api/client';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import { StockAdjustmentModal } from './StockAdjustmentModal';
 import type { Product } from '../../../shared/types';
 
 interface ProductListProps {
@@ -47,6 +49,8 @@ export function ProductList({
     null
   );
   const [editValue, setEditValue] = useState<string>('');
+
+  const [adjustingProduct, setAdjustingProduct] = useState<Product | null>(null);
 
   const [deletingIds, setDeletingIds] = useState<Set<string | number>>(new Set());
 
@@ -152,32 +156,11 @@ export function ProductList({
   };
 
   const renderStockCell = (p: Product, field: 'shopStock' | 'warehouseStock') => {
-    const isEditing = editingCell?.id === p.id && editingCell?.field === field;
-    if (isEditing) {
-      return (
-        <input
-          type="number"
-          value={editValue}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditValue(e.target.value)}
-          onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) =>
-            handleSpreadsheetKeyDown(e, p.id, field)
-          }
-          onBlur={() => {
-            saveCellEdit(p.id, field, editValue);
-            setEditingCell(null);
-          }}
-          autoFocus
-          className="w-20 px-2 py-1 border-2 border-indigo-500 rounded text-center outline-none"
-        />
-      );
-    }
     return (
       <div
-        onClick={() => {
-          setEditingCell({ id: p.id, field });
-          setEditValue(p[field].toString());
-        }}
-        className={`cursor-text px-2 py-1 rounded font-bold hover:bg-slate-100 ${p[field] <= (field === 'shopStock' ? 5 : p.minStock) ? 'text-rose-600' : 'text-slate-800'}`}
+        onClick={() => setAdjustingProduct(p)}
+        className={`cursor-pointer px-2 py-1 rounded font-bold hover:bg-slate-100 ${p[field] <= (field === 'shopStock' ? 5 : p.minStock) ? 'text-rose-600' : 'text-slate-800'}`}
+        title="تسوية الجرد"
       >
         {p[field]}
       </div>
@@ -382,6 +365,13 @@ export function ProductList({
                             <Layers className="w-4 h-4" />
                           </button>
                           <button
+                            onClick={() => setAdjustingProduct(p)}
+                            className="p-1.5 text-orange-600 hover:bg-orange-50 rounded-lg"
+                            title="تسوية المخزون"
+                          >
+                            <ClipboardList className="w-4 h-4" />
+                          </button>
+                          <button
                             onClick={() => onEditProduct(p.id)}
                             className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"
                           >
@@ -519,6 +509,17 @@ export function ProductList({
           </div>
         )}
       </div>
+
+      {/* Modals */}
+      {adjustingProduct && (
+        <StockAdjustmentModal
+          key={adjustingProduct.id}
+          isOpen={true}
+          product={adjustingProduct}
+          onClose={() => setAdjustingProduct(null)}
+          onSuccess={() => setAdjustingProduct(null)}
+        />
+      )}
     </div>
   );
 }
