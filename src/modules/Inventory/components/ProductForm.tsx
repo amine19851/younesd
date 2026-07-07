@@ -383,75 +383,79 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
 
           <form onSubmit={handleSubmit} className="p-6 overflow-y-auto custom-scrollbar">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-              {/* Section 1: Basic Info */}
-              <div className="space-y-5">
-                <div className="flex items-center gap-2 mb-4">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center font-bold">
-                    1
-                  </div>
-                  <h3 className="font-bold text-slate-800">المعلومات الأساسية</h3>
-                </div>
-
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                      اسم المنتج
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        required
-                        value={formData.name}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          setFormData({ ...formData, name: e.target.value })
-                        }
-                        className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAIFill}
-                        className="px-3 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl hover:bg-indigo-100 flex items-center justify-center"
-                        title="إكمال تلقائي ذكي"
-                      >
-                        <Sparkles className="w-5 h-5" />
-                      </button>
+              {/* Column 1: Basic Info & Category */}
+              <div className="space-y-8">
+                {/* Section 1: Basic Info */}
+                <div className="space-y-5">
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center font-bold">
+                      1
                     </div>
+                    <h3 className="font-bold text-slate-800">المعلومات الأساسية</h3>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-4">
                     <div>
                       <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                        باركود الحبة (البيع)
+                        اسم المنتج <span className="text-rose-500">*</span>
                       </label>
-                      <input
-                        type="text"
-                        value={formData.barcode}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          setFormData({ ...formData, barcode: e.target.value })
-                        }
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={formData.name}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setFormData({ ...formData, name: e.target.value })
+                          }
+                          placeholder="مثال: عصير برتقال 1 لتر"
+                          className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAIFill}
+                          className="px-3 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl hover:bg-indigo-100 flex items-center justify-center transition-colors"
+                          title="إكمال تلقائي ذكي للتصنيف"
+                        >
+                          <Sparkles className="w-5 h-5" />
+                        </button>
+                      </div>
                     </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                          باركود الحبة
+                        </label>
+                        <input
+                          type="text"
+                          value={formData.barcode}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setFormData({ ...formData, barcode: e.target.value })
+                          }
+                          placeholder="مسح الباركود..."
+                          className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                          باركود الكرتون
+                        </label>
+                        <input
+                          type="text"
+                          value={formData.wholesaleBarcode}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setFormData({ ...formData, wholesaleBarcode: e.target.value })
+                          }
+                          placeholder="مسح الباركود..."
+                          className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
+                        />
+                      </div>
+                    </div>
+
                     <div>
                       <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                        باركود الكرتون
+                        باركودات إضافية (اختياري)
                       </label>
-                      <input
-                        type="text"
-                        value={formData.wholesaleBarcode}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          setFormData({ ...formData, wholesaleBarcode: e.target.value })
-                        }
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                      باركودات إضافية (تعدد الباركود للمنتج الواحد)
-                    </label>
-                    <div className="flex gap-2">
                       <input
                         type="text"
                         value={newBarcode}
@@ -460,41 +464,51 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                         }
                         onKeyDown={handleAddBarcode}
                         placeholder="اضغط Enter لإضافة باركود إضافي للمنتج..."
-                        className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
                       />
-                    </div>
-                    {formData.additionalBarcodes && formData.additionalBarcodes.length > 0 && (
-                      <div className="flex flex-wrap gap-2 mt-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                        {formData.additionalBarcodes.map((b: string, idx: number) => (
-                          <div
-                            key={idx}
-                            className="flex items-center gap-1.5 bg-white border border-slate-200 px-3 py-1 rounded-xl text-xs font-mono shadow-sm"
-                          >
-                            <span className="text-slate-700 font-bold">{b}</span>
-                            <button
-                              type="button"
-                              onClick={() => removeBarcode(b)}
-                              className="text-rose-500 hover:text-rose-700 transition-colors ml-1 font-bold"
+                      {formData.additionalBarcodes && formData.additionalBarcodes.length > 0 && (
+                        <div className="flex flex-wrap gap-2 mt-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                          {formData.additionalBarcodes.map((b: string, idx: number) => (
+                            <div
+                              key={idx}
+                              className="flex items-center gap-1.5 bg-white border border-slate-200 px-3 py-1 rounded-xl text-xs font-mono shadow-sm"
                             >
-                              ✕
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                              <span className="text-slate-700 font-bold">{b}</span>
+                              <button
+                                type="button"
+                                onClick={() => removeBarcode(b)}
+                                className="text-rose-500 hover:text-rose-700 transition-colors ml-1 font-bold"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 2: Category & Packaging */}
+                <div className="space-y-5 pt-6 border-t border-slate-100">
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="w-8 h-8 rounded-lg bg-purple-100 text-purple-600 flex items-center justify-center font-bold">
+                      2
+                    </div>
+                    <h3 className="font-bold text-slate-800">التصنيف والتعبئة</h3>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                        التصنيف
+                        التصنيف <span className="text-rose-500">*</span>
                       </label>
                       <select
                         value={formData.category}
                         onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
                           setFormData({ ...formData, category: e.target.value })
                         }
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none transition-all cursor-pointer"
                       >
                         {['مواد أساسية', 'ألبان', 'مشروبات', 'قهوة وشاي', 'حلويات', 'منظفات'].map(
                           c => (
@@ -516,129 +530,142 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                         onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                           setFormData({ ...formData, unitsPerPack: Number(e.target.value) })
                         }
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none transition-all"
                       />
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Section 2: Pricing & Stock */}
-              <div className="space-y-5">
-                <div className="flex items-center gap-2 mb-4">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold">
-                    2
+              {/* Column 2: Pricing & Stock */}
+              <div className="space-y-8">
+                {/* Section 3: Pricing */}
+                <div className="space-y-5">
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold">
+                      3
+                    </div>
+                    <h3 className="font-bold text-slate-800">التسعير</h3>
                   </div>
-                  <h3 className="font-bold text-slate-800">التسعير والمخزون</h3>
-                </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                      سعر الشراء (التكلفة)
-                    </label>
-                    <input
-                      type="number"
-                      required
-                      value={formData.buyPrice}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setFormData({ ...formData, buyPrice: Number(e.target.value) })
-                      }
-                      className="w-full px-4 py-2.5 bg-rose-50/50 border border-rose-100 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                      سعر البيع (تجزئة)
-                    </label>
-                    <input
-                      type="number"
-                      required
-                      value={formData.sellPrice}
-                      onBlur={() => {
-                        const val = Number(formData.sellPrice);
-                        if (!isNaN(val) && val > 0) {
-                          const normalized = Math.ceil(val / 5) * 5;
-                          setFormData({
-                            ...formData,
-                            sellPrice: normalized,
-                            wholesalePrice: Math.round((normalized * 0.95) / 5) * 5,
-                            semiWholesalePrice: Math.round((normalized * 0.97) / 5) * 5,
-                          });
-                        }
-                      }}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                        const val = Number(e.target.value);
-                        setFormData({
-                          ...formData,
-                          sellPrice: val,
-                          wholesalePrice: Math.round((val * 0.95) / 5) * 5,
-                          semiWholesalePrice: Math.round((val * 0.97) / 5) * 5,
-                        });
-                      }}
-                      className="w-full px-4 py-2.5 bg-emerald-50/50 border border-emerald-100 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-bold text-emerald-700"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                      مخزون المحل
-                    </label>
-                    <input
-                      type="number"
-                      value={formData.shopStock}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setFormData({ ...formData, shopStock: Number(e.target.value) })
-                      }
-                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                      حد التنبيه
-                    </label>
-                    <input
-                      type="number"
-                      value={formData.minStock}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setFormData({ ...formData, minStock: Number(e.target.value) })
-                      }
-                      className="w-full px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Expiry initial (Only on create, to simplify) */}
-                {!productId && (
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                        تاريخ الصلاحية (اختياري)
+                        سعر الشراء (التكلفة) <span className="text-rose-500">*</span>
                       </label>
                       <input
-                        type="date"
-                        value={formData.expiryDate}
+                        type="number"
+                        required
+                        value={formData.buyPrice}
                         onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          setFormData({ ...formData, expiryDate: e.target.value })
+                          setFormData({ ...formData, buyPrice: Number(e.target.value) })
                         }
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                        className="w-full px-4 py-2.5 bg-rose-50/50 border border-rose-100 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition-all font-semibold"
                       />
                     </div>
                     <div>
                       <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                        رقم الدفعة الآلي
+                        سعر البيع (تجزئة) <span className="text-rose-500">*</span>
                       </label>
                       <input
-                        type="text"
-                        disabled
-                        value={formData.batchNo}
-                        className="w-full px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-slate-500 font-mono text-sm"
+                        type="number"
+                        required
+                        value={formData.sellPrice}
+                        onBlur={() => {
+                          const val = Number(formData.sellPrice);
+                          if (!isNaN(val) && val > 0) {
+                            const normalized = Math.ceil(val / 5) * 5;
+                            setFormData({
+                              ...formData,
+                              sellPrice: normalized,
+                              wholesalePrice: Math.round((normalized * 0.95) / 5) * 5,
+                              semiWholesalePrice: Math.round((normalized * 0.97) / 5) * 5,
+                            });
+                          }
+                        }}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                          const val = Number(e.target.value);
+                          setFormData({
+                            ...formData,
+                            sellPrice: val,
+                            wholesalePrice: Math.round((val * 0.95) / 5) * 5,
+                            semiWholesalePrice: Math.round((val * 0.97) / 5) * 5,
+                          });
+                        }}
+                        className="w-full px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none transition-all font-bold text-emerald-700"
                       />
                     </div>
                   </div>
-                )}
+                </div>
+
+                {/* Section 4: Stock */}
+                <div className="space-y-5 pt-6 border-t border-slate-100">
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center font-bold">
+                      4
+                    </div>
+                    <h3 className="font-bold text-slate-800">المخزون والصلاحية</h3>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                        الكمية الحالية <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        value={formData.shopStock}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setFormData({ ...formData, shopStock: Number(e.target.value) })
+                        }
+                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                        حد التنبيه للمخزون
+                      </label>
+                      <input
+                        type="number"
+                        value={formData.minStock}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                          setFormData({ ...formData, minStock: Number(e.target.value) })
+                        }
+                        className="w-full px-4 py-2.5 bg-amber-50/50 border border-amber-100 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  {!productId && (
+                    <div className="grid grid-cols-2 gap-4 mt-4">
+                      <div>
+                        <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                          تاريخ الصلاحية (اختياري)
+                        </label>
+                        <input
+                          type="date"
+                          value={formData.expiryDate}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setFormData({ ...formData, expiryDate: e.target.value })
+                          }
+                          className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none transition-all"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                          رقم الدفعة
+                        </label>
+                        <input
+                          type="text"
+                          disabled
+                          value={formData.batchNo}
+                          className="w-full px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-slate-400 font-mono text-sm cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </form>
