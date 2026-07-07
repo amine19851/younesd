@@ -77,7 +77,10 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     const ambiguous = new Set<string>();
 
     // يفضّل supplierId؛ يرجع للاسم المطبّع؛ لا يربط الأسماء المكرّرة عشوائيًا؛ يسجّل بدل الإسقاط الصامت
-    const resolve = (supplierId: string | number | undefined | null, supplierName?: string): Supplier | undefined => {
+    const resolve = (
+      supplierId: string | number | undefined | null,
+      supplierName?: string
+    ): Supplier | undefined => {
       if (supplierId != null && String(supplierId) !== '') {
         const s = byId.get(String(supplierId));
         if (s) return s;
