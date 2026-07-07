@@ -1156,6 +1156,7 @@ router.get('/customers/:id/ledger', (req, res) => {
 // GET /inventory/sessions?from=&to=&user=  -> grouped session summaries
 router.get('/inventory/sessions', requireRole('admin', 'manager'), (req, res) => {
   try {
+    const { from, to, user } = req.query;
     let sql = `SELECT sessionId, created_by,
           MIN(created_at) AS started_at,
           COUNT(*) AS itemCount,
