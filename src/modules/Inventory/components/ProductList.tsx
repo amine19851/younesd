@@ -209,13 +209,15 @@ export function ProductList({
         </div>
 
         <div className="flex items-center gap-3 w-full lg:w-auto">
-          <button
-            onClick={onAddProduct}
-            className="flex-1 lg:flex-none flex items-center justify-center gap-2 px-6 py-2 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-all active:scale-95"
-          >
-            <Plus className="w-5 h-5" />
-            <span className="font-bold">إضافة منتج</span>
-          </button>
+          {products.length === 0 && (
+            <button
+              onClick={onAddProduct}
+              className="flex-1 lg:flex-none flex items-center justify-center gap-2 px-6 py-2 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-all active:scale-95"
+            >
+              <Plus className="w-5 h-5" />
+              <span className="font-bold">إضافة منتج</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-lg">
@@ -244,7 +246,6 @@ export function ProductList({
                   <th className="p-4 text-slate-500 font-semibold text-sm">المنتج</th>
                   <th className="p-4 text-slate-500 font-semibold text-sm">الباركود</th>
                   <th className="p-4 text-slate-500 font-semibold text-sm text-center">المحل</th>
-                  <th className="p-4 text-slate-500 font-semibold text-sm text-center">المخزن</th>
                   <th className="p-4 text-slate-500 font-semibold text-sm text-center">
                     الشراء (دج)
                   </th>
@@ -292,7 +293,6 @@ export function ProductList({
                       </td>
                       <td className="p-4 text-slate-600 font-mono text-sm">{p.barcode}</td>
                       <td className="p-4 text-center">{renderStockCell(p, 'shopStock')}</td>
-                      <td className="p-4 text-center">{renderStockCell(p, 'warehouseStock')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'buyPrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'sellPrice')}</td>
                       <td className="p-4 text-center">
@@ -382,15 +382,6 @@ export function ProductList({
                       className={`font-bold ${p.shopStock <= 5 ? 'text-rose-600' : 'text-slate-800'}`}
                     >
                       {p.shopStock}
-                    </p>
-                  </div>
-                  <div className="w-px h-8 bg-slate-200 mx-2"></div>
-                  <div className="text-center flex-1">
-                    <p className="text-slate-500 mb-0.5">المخزن</p>
-                    <p
-                      className={`font-bold ${p.warehouseStock <= p.minStock ? 'text-rose-600' : 'text-slate-800'}`}
-                    >
-                      {p.warehouseStock}
                     </p>
                   </div>
                 </div>

@@ -28,6 +28,8 @@ import { InventoryReportsPage } from '../../features/inventory/pages/InventoryRe
 export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const { stats, handleAddBatch } = useInventory(lang);
 
+  const showSmartInventoryPanel = false;
+
   const [activeTab, setActiveTab] = useState<
     'list' | 'operations' | 'batches' | 'reorder' | 'reports'
   >('list');
@@ -162,11 +164,11 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             icon: Layers,
             label: lang === 'ar' ? 'دفعات الصلاحية (FEFO)' : 'Lots (FEFO)',
           },
-          {
+          ...(showSmartInventoryPanel ? [{
             id: 'reorder',
             icon: TrendingUp,
             label: lang === 'ar' ? 'التنبؤ الذكي' : 'Prévisions IA',
-          },
+          }] : []),
           { id: 'reports', icon: FileBarChart, label: lang === 'ar' ? 'تقارير الجرد' : 'Rapports' },
         ].map(tab => (
           <button
@@ -207,7 +209,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         )}
         {activeTab === 'operations' && <StockOperations />}
         {activeTab === 'batches' && <BatchManager />}
-        {activeTab === 'reorder' && <AIReorder />}
+        {showSmartInventoryPanel && activeTab === 'reorder' && <AIReorder />}
         {activeTab === 'reports' && <InventoryReportsPage />}
       </div>
 
