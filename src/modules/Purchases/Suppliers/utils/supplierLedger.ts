@@ -176,6 +176,13 @@ export function buildSupplierStatement(
 // ===== إضافات نسخة المستندات (تعيد استخدام دوال المصفوفات السابقة) =====
 export type DocType = 'invoice' | 'payment' | 'return' | 'opening_balance';
 
+export function asDocType(rawType: string): DocType {
+  if (rawType === 'opening' || rawType === 'opening_balance') return 'opening_balance';
+  if (rawType === 'payment') return 'payment';
+  if (rawType === 'return') return 'return';
+  return 'invoice';
+}
+
 export interface LedgerDocument {
   id: string;
   type: DocType;
