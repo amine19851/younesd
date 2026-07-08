@@ -221,11 +221,12 @@ function App() {
   const [activeTab, setActiveTab] = usePersistedState<string>('younes_activeTab', initialTab);
 
   useEffect(() => {
-    if (urlParams.get('tab')) {
-      setActiveTab(urlParams.get('tab') as string);
+    const currentUrlParams = new URLSearchParams(window.location.search);
+    if (currentUrlParams.get('tab')) {
+      setActiveTab(currentUrlParams.get('tab') as string);
       window.history.replaceState({}, '', window.location.pathname);
     }
-  }, []);
+  }, [setActiveTab]);
 
   const [lang, setLang] = usePersistedState<'ar' | 'fr'>('younes_lang', 'ar');
   const [allowNegativeStock, setAllowNegativeStock] = usePersistedState<boolean>(
@@ -377,6 +378,7 @@ function App() {
     setTransactions,
     effectiveIp,
     isAuthenticated,
+    updateSettings,
   ]);
 
   // دالة التنقل بين الصفحات

@@ -12,6 +12,14 @@ export function useServerConnection() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSync, setLastSync] = useState<string | null>(null);
 
+  const syncNow = useCallback(async () => {
+    if (isSyncing || pendingOps === 0) return;
+    setIsSyncing(true);
+    await flushOutbox();
+    setLastSync(new Date().toLocaleTimeString('ar-DZ'));
+    setIsSyncing(false);
+  }, [isSyncing, pendingOps]);
+
   const checkConnection = useCallback(async () => {
     try {
       const res = await fetch(`${getApiBase()}/api/health`, { signal: AbortSignal.timeout(2000) });
@@ -19,21 +27,12 @@ export function useServerConnection() {
       setIsOnline(res.ok);
       if (wasOffline && res.ok) {
         // عادت الشبكة — ازامن تلقائياً
-        // eslint-disable-next-line react-hooks/immutability
         syncNow();
       }
     } catch {
       setIsOnline(false);
     }
-  }, [hostname, isOnline]);
-
-  const syncNow = async () => {
-    if (isSyncing || pendingOps === 0) return;
-    setIsSyncing(true);
-    await flushOutbox();
-    setLastSync(new Date().toLocaleTimeString('ar-DZ'));
-    setIsSyncing(false);
-  };
+  }, [isOnline, syncNow]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
