@@ -1,6 +1,7 @@
 import { db } from './database';
 import { getApiBase, getApiToken } from '../api/client';
 import toast from 'react-hot-toast';
+import { uuid } from '../lib/uuid';
 
 export type OutboxStatus =
   | 'pending'
@@ -43,7 +44,7 @@ export async function enqueue(op: {
     endpoint: op.endpoint,
     method: op.method,
     payload: op.payload,
-    idempotencyKey: op.idempotencyKey ?? crypto.randomUUID(),
+    idempotencyKey: op.idempotencyKey ?? uuid(),
     status: 'pending',
     retries: 0,
     createdAt: now,
