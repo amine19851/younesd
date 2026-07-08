@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const rateLimit = require('express-rate-limit');
 const { db } = require('../db');
 const { JWT_SECRET } = require('../config/env');
 const { runBackup } = require('../services/backupService');
@@ -8,10 +9,18 @@ const fs = require('fs');
 
 const router = express.Router();
 const { authMiddleware } = require('../middleware/auth');
-const JWT_EXPIRES_IN = '30d';
+const JWT_EXPIRES_IN = '12h';
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too many login attempts' },
+});
 
 // POST /api/auth/login  { username, password } -> { token, role, username, displayName }
-router.post('/auth/login', (req, res) => {
+router.post('/auth/login', loginLimiter, (req, res) => {
   try {
     const { username, password } = req.body || {};
     if (!username || !password) {
