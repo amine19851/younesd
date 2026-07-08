@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion } from 'framer-motion';
 import {
@@ -94,8 +94,7 @@ export const CheckoutModal = ({
       if (total === 0) setPaymentMethod('cash');
       if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived(0);
     }
-    // Intentional omission: only sync when modal opens or cart total changes
-  }, [isOpen, total]);
+  }, [isOpen, total, paymentMethod, cash, setPaymentMethod, setCashReceived]);
 
   const mathResult = calculateCheckout({
     cartTotal: Math.abs(total),
@@ -148,14 +147,14 @@ export const CheckoutModal = ({
   const isDebtSettlementEmpty = total === 0 && cash <= 0;
   const isConfirmDisabled = isCreditDisabled || isCashShort || confirming || isDebtSettlementEmpty;
 
-  const handleConfirm = async () => {
+  const handleConfirm = useCallback(async () => {
     setConfirming(true);
     try {
       await onConfirmSale({ sendWhatsApp, addChangeToCredit });
     } finally {
       setConfirming(false);
     }
-  };
+  }, [onConfirmSale, sendWhatsApp, addChangeToCredit]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -165,8 +164,7 @@ export const CheckoutModal = ({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-    // Intentional omission: handleConfirm is not memoized, onClose is stable
-  }, [isOpen, isConfirmDisabled, handleConfirm]);
+  }, [isOpen, isConfirmDisabled, handleConfirm, onClose]);
 
   if (!isOpen) return null;
 

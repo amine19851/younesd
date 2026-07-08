@@ -70,7 +70,7 @@ const SupplierGrid = React.memo(function SupplierGrid({
       });
     }
     return sortable;
-  }, [suppliers, sortConfig]);
+  }, [suppliers, sortConfig, filterCategory, filterStatus]);
 
   return (
     <motion.div
