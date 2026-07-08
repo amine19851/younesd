@@ -8,7 +8,7 @@ const fs = require('fs');
 
 const router = express.Router();
 const { authMiddleware } = require('../middleware/auth');
-const JWT_EXPIRES_IN = '30d';
+const JWT_EXPIRES_IN = '12h';
 
 // POST /api/auth/login  { username, password } -> { token, role, username, displayName }
 router.post('/auth/login', (req, res) => {
