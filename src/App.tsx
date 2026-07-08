@@ -204,6 +204,15 @@ function App() {
     throw new Error('Test Crash');
   }
 
+  useEffect(() => {
+    const handleForceLogout = () => {
+      useAuth.getState().logout();
+      window.location.reload();
+    };
+    window.addEventListener('force-logout', handleForceLogout);
+    return () => window.removeEventListener('force-logout', handleForceLogout);
+  }, []);
+
   // الحالات العامة للنظام
   const [isAuthenticated, setIsAuthenticated] = usePersistedState<boolean>('younes_auth', false);
   const [currentUserId] = usePersistedState<string | null>('younes_user_id', null);
