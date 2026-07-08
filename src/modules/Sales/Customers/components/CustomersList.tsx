@@ -36,10 +36,8 @@ export const CustomersList = ({
   onEditCustomer,
   onToggleBlacklist,
   onDeleteCustomer,
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  onViewDetails,
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  onPayment,
+  _onViewDetails,
+  _onPayment,
 }: CustomersListProps) => {
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('الكل');

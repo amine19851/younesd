@@ -184,6 +184,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
     updateProductsDelta,
     setLedger,
     setProducts,
+    removeProduct,
     setCustomers,
     setDocuments,
     setFixedAssets,

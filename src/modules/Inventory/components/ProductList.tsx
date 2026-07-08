@@ -38,8 +38,7 @@ export function ProductList({
   onAddBatch,
   onAddProduct,
 }: ProductListProps) {
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const { products, lang, saveCellEdit, handlePack, handleUnpack } = useInventory();
+  const { products, lang, saveCellEdit, handleUnpack } = useInventory();
 
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [search, setSearch] = useState('');

@@ -5,10 +5,9 @@ const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 
 const { createBackup, logError } = require('../services/backupService');
-const { genAI } = require('../services/aiService'); // For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
+// For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const socketService = require('../services/socketService');
-const { activeClients } = socketService;
 
 let _io = null;
 const setIo = instance => {
@@ -346,12 +345,8 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
 });
 
 router.post('/system/doctor/fix', requireRole('admin'), (req, res) => {
-  const { type, productIds, newValue } = req.body; // type: 'negativeStock', 'missingBarcode', 'zeroPrice', 'loss'
+  const { type } = req.body; // type: 'negativeStock', 'missingBarcode', 'zeroPrice', 'loss'
   try {
-    const updateWarehouseStockStmt = db.prepare(
-      'UPDATE products SET warehouseStock = 0 WHERE id = ?'
-    );
-    const updateShopStockStmt = db.prepare('UPDATE products SET shopStock = 0 WHERE id = ?');
     const updateBarcodeStmt = db.prepare('UPDATE products SET barcode = ? WHERE id = ?');
 
     db.transaction(() => {

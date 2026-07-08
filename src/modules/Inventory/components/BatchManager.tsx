@@ -7,8 +7,7 @@ import { useInventory } from '../hooks/useInventory';
 type ExpirationBatch = ReturnType<typeof useInventory>['expirationBatches'][number];
 
 export function BatchManager() {
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const { expirationBatches, lang, handleDeleteBatch } = useInventory();
+  const { expirationBatches } = useInventory();
 
   const expired = expirationBatches.filter((b: ExpirationBatch) => b.status === 'expired');
   const critical = expirationBatches.filter((b: ExpirationBatch) => b.status === 'critical');

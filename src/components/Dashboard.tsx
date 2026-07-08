@@ -94,9 +94,7 @@ export default function Dashboard({
   }, [ledger, todayStr, cancelledDocIds]);
 
   // 🚀 تحسين الأداء 2: حساب المؤشرات المالية مرة واحدة فقط عند تغير القيود
-
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const { todaySales, todayCogs, todayScrap, todayProfit, todayInvoices } = useMemo(() => {
+  const { todaySales, todayProfit, todayInvoices } = useMemo(() => {
     let sales = 0,
       cogs = 0,
       scrap = 0;
@@ -131,8 +129,7 @@ export default function Dashboard({
   }, [products]);
 
   // 🚀 تحسين الأداء 4: حساب ديون الزبائن
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const { totalDebt, blacklisted, nearLimit, topDebtors } = useMemo(() => {
+  const { totalDebt, blacklisted, topDebtors } = useMemo(() => {
     let debt = 0,
       blocked = 0,
       near = 0;

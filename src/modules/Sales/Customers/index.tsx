@@ -21,8 +21,7 @@ import { uuid } from '../../../lib/uuid';
  * يربط بين: قائمة الزبائن، بطاقات KPI، نافذة الدفع، نافذة الإضافة/التعديل، وسجل الحركات.
  */
 export default function CustomersModule({
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  lang = 'ar',
+  _lang = 'ar',
   setActiveTab,
 }: {
   lang?: 'ar' | 'fr';

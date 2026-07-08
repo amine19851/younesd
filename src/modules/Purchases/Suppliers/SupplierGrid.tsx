@@ -70,7 +70,6 @@ const SupplierGrid = React.memo(function SupplierGrid({
       });
     }
     return sortable;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suppliers, sortConfig]);
 
   return (
@@ -194,8 +193,6 @@ const SupplierGrid = React.memo(function SupplierGrid({
         <table className="w-full text-sm text-right text-slate-600 dark:text-slate-300 border-collapse">
           <thead className="bg-slate-100/50 dark:bg-slate-900/50 border-b border-slate-200/50 dark:border-slate-800 text-slate-500 backdrop-blur-md">
             <tr>
-              // eslint-disable-next-line unused-imports/no-unused-vars // eslint-disable-next-line
-              unused-imports/no-unused-vars
               <th className="p-4 w-4 rounded-tr-2xl">
                 <input
                   type="checkbox"

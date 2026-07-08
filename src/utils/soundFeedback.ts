@@ -25,8 +25,7 @@ export function playBeep(type: 'success' | 'error' = 'success') {
     gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
     oscillator.start(audioCtx.currentTime);
     oscillator.stop(audioCtx.currentTime + 0.3);
-    // eslint-disable-next-line unused-imports/no-unused-vars
-  } catch (e) {
+  } catch {
     // صامت إذا فشل Audio API
   }
 }

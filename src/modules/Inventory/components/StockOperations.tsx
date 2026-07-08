@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useInventory } from '../hooks/useInventory';
 import { useStore, type AppState } from '../../../store/useStore';
-import { InventoryAPI, getApiBase, apiFetch } from '../../../api/client';
+import { InventoryAPI, apiFetch } from '../../../api/client';
 import type { ErpDocument, Product } from '../../../shared/types';
 
 import { uuid } from '../../../lib/uuid';
@@ -71,8 +71,7 @@ const parseScrapDetails = (details: ErpDocument['details']): ParsedScrapDetails 
 };
 
 export function StockOperations() {
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const { products, lang } = useInventory();
+  const { products } = useInventory();
   const documents = useStore((state: AppState) => state.documents) as ErpDocument[];
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
 
@@ -116,8 +115,6 @@ export function StockOperations() {
         !bulkItems.some((item: BulkItem) => item.productId === p.id)
     )
     .slice(0, 10);
-
-  const apiBase = getApiBase();
 
   const handleSelect = (id: string | number) => {
     const p = products.find((prod: Product) => prod.id === id);
@@ -259,7 +256,6 @@ export function StockOperations() {
     } else if (activeTab === 'valuation') {
       fetchValuation();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
   return (

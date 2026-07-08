@@ -44,8 +44,7 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
       } else {
         notify.error('فشل الدمج: ' + res.error);
       }
-      // eslint-disable-next-line unused-imports/no-unused-vars
-    } catch (err) {
+    } catch {
       notify.error('حدث خطأ في الاتصال بالخادم');
     } finally {
       setMerging(false);

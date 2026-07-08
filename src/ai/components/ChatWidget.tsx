@@ -22,7 +22,7 @@ export function ChatWidget({ context }: ChatWidgetProps) {
       const gemini = new GeminiProvider();
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAgent(new AssistantAgent(gemini));
-    } catch (e) {
+    } catch {
       logger.error('Failed to initialize Gemini Provider:', e);
     }
   }, []);
@@ -37,8 +37,7 @@ export function ChatWidget({ context }: ChatWidgetProps) {
     try {
       const response = await agent.answer(question, context);
       setAnswer(response);
-      // eslint-disable-next-line unused-imports/no-unused-vars
-    } catch (error) {
+    } catch {
       setAnswer('عذراً، تعذر الاتصال بالمساعد الذكي.');
     } finally {
       setIsLoading(false);

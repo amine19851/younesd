@@ -22,8 +22,7 @@ type ReorderItem = {
 };
 
 export function AIReorder() {
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const { products, lang } = useInventory();
+  const { products } = useInventory();
   const [poGenerated, setPoGenerated] = useState(false);
 
   const aiReorderList = useMemo(() => {
@@ -72,8 +71,7 @@ export function AIReorder() {
       toast.success('تم توليد أمر الشراء!');
       setPoGenerated(true);
       setTimeout(() => setPoGenerated(false), 3000);
-      // eslint-disable-next-line unused-imports/no-unused-vars
-    } catch (e) {
+    } catch {
       toast.dismiss('po_loading');
       toast.error('فشل توليد أمر الشراء');
     }

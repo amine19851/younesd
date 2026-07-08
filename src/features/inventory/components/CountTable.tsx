@@ -57,8 +57,6 @@ export const CountTable: React.FC = () => {
     const row = draft.rows[index];
     const diffTotal = row.diffShop + row.diffWarehouse;
     const isDeficit = diffTotal < 0;
-    // eslint-disable-next-line unused-imports/no-unused-vars
-    const isSurplus = diffTotal > 0;
 
     return (
       <div
