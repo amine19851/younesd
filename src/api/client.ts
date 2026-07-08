@@ -68,7 +68,16 @@ export async function apiFetch<T = unknown>(
         typeof data === 'object' && data !== null && 'error' in data
           ? ((data as ApiErrorPayload).error ?? `HTTP ${res.status}`)
           : `HTTP ${res.status}`;
-      if (!res.ok) throw new AppError(errorMessage, res.status, data ?? text);
+
+      if (!res.ok) {
+        if (res.status === 401) {
+          clearApiToken();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('force-logout'));
+          }
+        }
+        throw new AppError(errorMessage, res.status, data ?? text);
+      }
       return (isJson ? data : text) as T;
     } catch (err) {
       const isAbort = (err as Error).name === 'AbortError';
