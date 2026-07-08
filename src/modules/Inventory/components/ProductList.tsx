@@ -24,6 +24,7 @@ import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
 import { warehouseEnabled } from '../../../shared/config/features';
 import type { Product } from '../../../shared/types';
+import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
 interface ProductListProps {
   onEditProduct: (id: string | number) => void;
@@ -176,16 +177,22 @@ export function ProductList({
     return results;
   }, [products, search, filterCategory]);
 
+  const confirm = useConfirmDialog();
+
   const handleDelete = async (e: React.MouseEvent, id: string | number) => {
     e.stopPropagation();
-    if (
-      !window.confirm(
+    const confirmed = await confirm({
+      title: lang === 'ar' ? 'تأكيد الحذف' : 'Confirmer la suppression',
+      message:
         lang === 'ar'
           ? 'هل أنت متأكد من حذف هذا المنتج؟'
-          : 'Êtes-vous sûr de vouloir supprimer ce produit ?'
-      )
-    )
-      return;
+          : 'Êtes-vous sûr de vouloir supprimer ce produit ?',
+      confirmLabel: lang === 'ar' ? 'حذف' : 'Supprimer',
+      cancelLabel: lang === 'ar' ? 'إلغاء' : 'Annuler',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
     if (deletingIds.has(id)) return;
     setDeletingIds(prev => new Set(prev).add(id));
     try {

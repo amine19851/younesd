@@ -4,6 +4,7 @@ import { notify } from '../../../shared/notify';
 import { useStore, type AppState } from '../../../store/useStore';
 import { ProductsAPI, InventoryAPI } from '../../../api/client';
 import type { Product } from '../../../shared/types';
+import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -15,6 +16,7 @@ type InventoryMutationResponse = {
 export function useInventory(lang: 'ar' | 'fr' = 'ar') {
   const products = useStore((state: AppState) => state.products) as Product[];
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+  const confirmDialog = useConfirmDialog();
   // Global settings
   const [globalLinkMargin, setGlobalLinkMargin] = useState(true);
 
@@ -193,14 +195,17 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
   };
 
   const handleDeleteBatch = async (productId: string | number, index: number) => {
-    if (
-      !confirm(
+    const confirmed = await confirmDialog({
+      title: lang === 'ar' ? 'تأكيد الحذف' : 'Confirmer la suppression',
+      message:
         lang === 'ar'
           ? 'هل أنت متأكد من حذف هذه الدفعة نهائياً من الصلاحية والمخزن؟'
-          : 'Are you sure you want to delete this batch permanently?'
-      )
-    )
-      return false;
+          : 'Are you sure you want to delete this batch permanently?',
+      confirmLabel: lang === 'ar' ? 'حذف' : 'Supprimer',
+      cancelLabel: lang === 'ar' ? 'إلغاء' : 'Annuler',
+      variant: 'danger',
+    });
+    if (!confirmed) return false;
 
     const p = products.find((prod: Product) => prod.id === productId);
     if (!p) return false;
