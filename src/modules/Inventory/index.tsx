@@ -2,6 +2,7 @@ import { logger } from '../../shared/utils/logger';
 import React, { useState } from 'react';
 import { ProductsAPI } from '../../api/client';
 import { useStore } from '../../store/useStore';
+import { notify, notifyError } from '../../shared/notify';
 import {
   PackageSearch,
   Boxes,
@@ -202,9 +203,20 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
                 if (res && res.success) {
                   const removeProduct = useStore.getState().removeProduct;
                   await removeProduct(id);
+                  notify.success(
+                    lang === 'ar' ? 'تم حذف المنتج بنجاح' : 'Produit supprimé avec succès'
+                  );
+                } else {
+                  notify.error(
+                    lang === 'ar' ? 'فشل حذف المنتج' : 'Échec de la suppression du produit'
+                  );
                 }
               } catch (err) {
                 logger.error('Failed to delete product:', err);
+                notifyError(
+                  err,
+                  lang === 'ar' ? 'حدث خطأ أثناء حذف المنتج' : 'Erreur lors de la suppression'
+                );
               }
             }}
             onAddBatch={openAddBatch}
