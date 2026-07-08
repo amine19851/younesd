@@ -31,8 +31,7 @@ export const logger = {
           message,
         })
         .catch((e: unknown) => console.error('Failed to write to errorLog:', e));
-      // eslint-disable-next-line unused-imports/no-unused-vars
-    } catch (e) {
+    } catch {
       // Ignore
     }
   },

@@ -26,9 +26,7 @@ import type { OCRProduct } from './utils/ocrParser';
 import type { Supplier } from '../../../data/procurementTypes';
 import { formatDZD } from '../../../shared/utils/format';
 import { sumMoney, lineTotal } from '../../../core/financial/money';
-
-// eslint-disable-next-line unused-imports/no-unused-vars
-export default function OCRInvoicesTab({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
+export default function OCRInvoicesTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr' }) {
   const { state, setters, actions } = useOCRInvoices();
   const [showSummaryModal, setShowSummaryModal] = useState(false);
   const [showRawText, setShowRawText] = useState(false);

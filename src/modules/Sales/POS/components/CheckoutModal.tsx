@@ -95,7 +95,6 @@ export const CheckoutModal = ({
       if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived(0);
     }
     // Intentional omission: only sync when modal opens or cart total changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, total]);
 
   const mathResult = calculateCheckout({
@@ -167,7 +166,6 @@ export const CheckoutModal = ({
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
     // Intentional omission: handleConfirm is not memoized, onClose is stable
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, isConfirmDisabled, handleConfirm]);
 
   if (!isOpen) return null;

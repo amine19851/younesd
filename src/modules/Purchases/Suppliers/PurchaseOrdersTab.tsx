@@ -36,17 +36,13 @@ type NewItemForm = {
   unitPrice: string;
   expiryDate: string;
 };
-
-// eslint-disable-next-line unused-imports/no-unused-vars
-export default function PurchaseOrdersTab({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
+export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr' }) {
   const purchaseOrders = useStore((state: AppState) => state.purchaseOrders) as PurchaseOrder[];
   const suppliers = useStore((state: AppState) => state.suppliers) as Supplier[];
   const setPurchaseOrders = useStore((state: AppState) => state.setPurchaseOrders);
   const products = useStore((state: AppState) => state.products) as Product[];
   const updateProductsDelta = useStore((state: AppState) => state.updateProductsDelta);
 
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const [editingId, setEditingId] = useState<string | number | null>(null);
   const [search, setSearch] = useState('');
 
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);

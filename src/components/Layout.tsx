@@ -84,9 +84,7 @@ export default function Layout({
     (p: Product) => p.shopStock + p.warehouseStock <= p.minStock
   ).length;
   const totalDebt = customers.reduce((sum: number, c: Customer) => sum + (c.debt || 0), 0);
-
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const { isOnline, pendingOps } = useServerConnection();
+  useServerConnection();
 
   const [time, setTime] = useState(now);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
@@ -105,9 +103,6 @@ export default function Layout({
     }
     return true; // fallback
   });
-
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const activeItem = allowedMenuItems.find(m => m.id === activeTab) || allowedMenuItems[0];
 
   return (
     <div

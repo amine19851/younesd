@@ -59,7 +59,7 @@ ${JSON.stringify(
       const insights = await this.gemini.generateJSON<SalesInsights>(prompt);
       logger.debug('🤖 SalesAgent: تحليل اليوم جاهز');
       return insights;
-    } catch (error) {
+    } catch {
       logger.warn('🤖 SalesAgent: فشل تحليل الذكاء الاصطناعي، يتم استخدام التحليل المحلي.', error);
 
       // Fallback: Local Calculation
@@ -117,8 +117,7 @@ ${JSON.stringify(
 
     try {
       return await this.gemini.generate(prompt);
-      // eslint-disable-next-line unused-imports/no-unused-vars
-    } catch (error) {
+    } catch {
       return `ملخص الأسبوع: إجمالي المبيعات ${totalRevenue} دج من ${transactions.length} معاملة. (تعذر توليد التقرير الذكي).`;
     }
   }

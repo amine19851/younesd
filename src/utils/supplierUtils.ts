@@ -27,9 +27,7 @@ interface SupplierInvoiceLike {
   createdAt?: string;
   status?: string;
 }
-
-// eslint-disable-next-line unused-imports/no-unused-vars
-interface SupplierTransactionLike {
+interface _SupplierTransactionLike {
   supplierId?: string | number;
   amount?: number;
   date?: string;

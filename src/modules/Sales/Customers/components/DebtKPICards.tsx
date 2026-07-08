@@ -36,8 +36,7 @@ export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
     });
 
     // Mock trend data for sparklines to make it look premium
-    // eslint-disable-next-line unused-imports/no-unused-vars
-    const trendData = Array.from({ length: 10 }).map((_, i) => ({
+    const trendData = Array.from({ length: 10 }).map((_val, _i) => ({
       // eslint-disable-next-line react-hooks/purity
       val: Math.random() * 100 + 50,
     }));

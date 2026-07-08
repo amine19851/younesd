@@ -32,8 +32,6 @@ export const exportToCSV = (
   link.click();
   document.body.removeChild(link);
 };
-
-// eslint-disable-next-line unused-imports/no-unused-vars
-export const printReport = (elementId: string = 'report-content') => {
+export const printReport = (_elementId: string = 'report-content') => {
   window.print();
 };

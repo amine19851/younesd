@@ -72,8 +72,7 @@ export class GeminiProvider {
 
     try {
       return JSON.parse(responseText) as T;
-      // eslint-disable-next-line unused-imports/no-unused-vars
-    } catch (firstError) {
+    } catch {
       // If parsing fails, try to clean up markdown code blocks
       try {
         let cleanedText = responseText.trim();

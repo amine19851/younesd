@@ -216,7 +216,6 @@ function App() {
       setActiveTab(urlParams.get('tab') as string);
       window.history.replaceState({}, '', window.location.pathname);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const [lang, setLang] = usePersistedState<'ar' | 'fr'>('younes_lang', 'ar');
@@ -360,7 +359,6 @@ function App() {
       }
     };
     initAndLoadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     serverIp,
     setProducts,

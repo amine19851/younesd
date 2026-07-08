@@ -25,7 +25,6 @@ export function useServerConnection() {
     } catch {
       setIsOnline(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostname, isOnline]);
 
   const syncNow = async () => {

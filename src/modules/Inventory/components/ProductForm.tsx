@@ -76,8 +76,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     imageUrl: '',
   });
 
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const [isFetchingImage, setIsFetchingImage] = useState(false);
   const [newBarcode, setNewBarcode] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState('');
@@ -194,9 +192,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
 
     setFormData({ ...formData, category, imageUrl });
   };
-
-  // eslint-disable-next-line unused-imports/no-unused-vars
-  const handleAutoFetchImage = async () => {
+  const _handleAutoFetchImage = async () => {
     if (!formData.name) return;
     setIsFetchingImage(true);
     try {
