@@ -479,6 +479,7 @@ export function ProductList({
                             {openMenuId === p.id && (
                               <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
                                 <button
+                                  type="button"
                                   onClick={e => {
                                     e.stopPropagation();
                                     setAdjustingProduct(p);
@@ -606,6 +607,7 @@ export function ProductList({
                     {openMenuId === p.id && (
                       <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
                         <button
+                          type="button"
                           onClick={e => {
                             e.stopPropagation();
                             setAdjustingProduct(p);
