@@ -721,13 +721,19 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                       <input
                         type="number"
                         required
+                        disabled={!!productId}
                         value={formData.shopStock}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
                         onChange={e =>
                           setFormData({ ...formData, shopStock: Number(e.target.value) })
                         }
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none transition-all font-medium"
+                        className={`w-full px-4 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none transition-all font-medium ${
+                          productId
+                            ? 'bg-slate-100 text-slate-500 cursor-not-allowed'
+                            : 'bg-slate-50 text-slate-800'
+                        }`}
+                        title={productId ? 'استخدم تسوية الجرد لتعديل المخزون' : ''}
                       />
                     </div>
                     <div>
@@ -736,13 +742,19 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                       </label>
                       <input
                         type="number"
+                        disabled={!!productId}
                         value={formData.warehouseStock}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
                         onChange={e =>
                           setFormData({ ...formData, warehouseStock: Number(e.target.value) })
                         }
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none transition-all font-medium"
+                        className={`w-full px-4 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none transition-all font-medium ${
+                          productId
+                            ? 'bg-slate-100 text-slate-500 cursor-not-allowed'
+                            : 'bg-slate-50 text-slate-800'
+                        }`}
+                        title={productId ? 'استخدم تسوية الجرد لتعديل المخزون' : ''}
                       />
                     </div>
                   </div>
