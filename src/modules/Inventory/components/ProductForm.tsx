@@ -240,12 +240,8 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       if (sPrice > 0) {
         sPrice = Math.ceil(sPrice / 500) * 500;
       }
-      wholesalePrice = formData.wholesalePrice
-        ? toCents(formData.wholesalePrice)
-        : Math.round((sPrice * 0.95) / 500) * 500;
-      semiWholesalePrice = formData.semiWholesalePrice
-        ? toCents(formData.semiWholesalePrice)
-        : Math.round((sPrice * 0.97) / 500) * 500;
+      wholesalePrice = formData.wholesalePrice ? toCents(formData.wholesalePrice) : 0;
+      semiWholesalePrice = formData.semiWholesalePrice ? toCents(formData.semiWholesalePrice) : 0;
     } catch {
       notify.error(lang === 'ar' ? 'صيغة السعر غير صحيحة' : 'Invalid price format');
       setIsSubmitting(false);
@@ -264,7 +260,9 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
 
     if (
       bPrice >= 0 &&
-      (sPrice <= bPrice || wholesalePrice <= bPrice || semiWholesalePrice <= bPrice)
+      (sPrice <= bPrice ||
+        (wholesalePrice > 0 && wholesalePrice <= bPrice) ||
+        (semiWholesalePrice > 0 && semiWholesalePrice <= bPrice))
     ) {
       notify.warning(
         lang === 'ar'
@@ -279,9 +277,10 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     const normalizedFormData = {
       ...formData,
       sellPrice: sPrice,
-      wholesalePrice: wholesalePrice,
-      semiWholesalePrice: semiWholesalePrice,
+      wholesalePrice: wholesalePrice || undefined,
+      semiWholesalePrice: semiWholesalePrice || undefined,
       buyPrice: bPrice,
+      creditPrice: undefined,
     };
 
     const totalStock = Number(formData.shopStock) + Number(formData.warehouseStock);
@@ -340,9 +339,9 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
         unitsPerPack: Number(normalizedFormData.unitsPerPack) || 1,
         buyPrice: bPrice,
         sellPrice: sPrice,
-        creditPrice: 0,
-        wholesalePrice: wholesalePrice,
-        semiWholesalePrice: semiWholesalePrice,
+        creditPrice: undefined,
+        wholesalePrice: wholesalePrice || undefined,
+        semiWholesalePrice: semiWholesalePrice || undefined,
         shopStock: Number(normalizedFormData.shopStock),
         warehouseStock: Number(normalizedFormData.warehouseStock),
         minStock: Number(normalizedFormData.minStock),
