@@ -7,6 +7,7 @@ import { useStore, type AppState } from '../../../store/useStore';
 import type { Product } from '../../../shared/types';
 import { ProductsAPI } from '../../../api/client';
 import { uuid } from '../../../lib/uuid';
+import { toCents, fromCents } from '../../../core/financial/money';
 
 type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
 type ProductFormData = {
@@ -17,11 +18,11 @@ type ProductFormData = {
   unitType: string;
   unitsPerPack: number;
   wholesaleBarcode: string;
-  buyPrice: number;
-  sellPrice: number;
-  creditPrice: number;
-  wholesalePrice: number;
-  semiWholesalePrice: number;
+  buyPrice: number | string;
+  sellPrice: number | string;
+  creditPrice: number | string;
+  wholesalePrice: number | string;
+  semiWholesalePrice: number | string;
   shopStock: number;
   warehouseStock: number;
   minStock: number;
@@ -141,11 +142,11 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
           unitType: p.unitType || 'piece',
           unitsPerPack: p.unitsPerPack || 1,
           wholesaleBarcode: p.wholesaleBarcode || '',
-          buyPrice: p.buyPrice || 0,
-          sellPrice: p.sellPrice || 0,
-          creditPrice: p.creditPrice || 0,
-          wholesalePrice: p.wholesalePrice || 0,
-          semiWholesalePrice: p.semiWholesalePrice || 0,
+          buyPrice: fromCents(p.buyPrice || 0),
+          sellPrice: fromCents(p.sellPrice || 0),
+          creditPrice: fromCents(p.creditPrice || 0),
+          wholesalePrice: fromCents(p.wholesalePrice || 0),
+          semiWholesalePrice: fromCents(p.semiWholesalePrice || 0),
           shopStock: p.shopStock || 0,
           warehouseStock: p.warehouseStock || 0,
           minStock: p.minStock || 10,
@@ -216,7 +217,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       if (res && res.url) {
         setFormData((prev: ProductFormData) => ({ ...prev, imageUrl: res.url }));
       }
-    } catch (err) {
+    } catch {
       logger.error(err);
     } finally {
       setIsFetchingImage(false);
@@ -229,18 +230,40 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     setIsSubmitting(true);
 
     // Normalize and validate pricing before submit
-    const bPrice = Number(formData.buyPrice) || 0;
-    let sPrice = Number(formData.sellPrice) || 0;
-    if (sPrice > 0) {
-      sPrice = Math.ceil(sPrice / 5) * 5;
+    let bPrice = 0,
+      sPrice = 0,
+      wholesalePrice = 0,
+      semiWholesalePrice = 0;
+    try {
+      bPrice = toCents(formData.buyPrice || 0);
+      sPrice = toCents(formData.sellPrice || 0);
+      if (sPrice > 0) {
+        sPrice = Math.ceil(sPrice / 500) * 500;
+      }
+      wholesalePrice = formData.wholesalePrice
+        ? toCents(formData.wholesalePrice)
+        : Math.round((sPrice * 0.95) / 500) * 500;
+      semiWholesalePrice = formData.semiWholesalePrice
+        ? toCents(formData.semiWholesalePrice)
+        : Math.round((sPrice * 0.97) / 500) * 500;
+    } catch {
+      notify.error(lang === 'ar' ? 'صيغة السعر غير صحيحة' : 'Invalid price format');
+      setIsSubmitting(false);
+      return;
     }
 
-    const wholesalePrice = Number(formData.wholesalePrice) || Math.round((sPrice * 0.95) / 5) * 5;
-    const semiWholesalePrice =
-      Number(formData.semiWholesalePrice) || Math.round((sPrice * 0.97) / 5) * 5;
+    if (bPrice < 0) {
+      notify.warning(
+        lang === 'ar'
+          ? 'يجب أن يكون سعر الشراء أكبر من أو يساوي الصفر'
+          : 'Purchase price must be >= 0'
+      );
+      setIsSubmitting(false);
+      return;
+    }
 
     if (
-      bPrice > 0 &&
+      bPrice >= 0 &&
       (sPrice <= bPrice || wholesalePrice <= bPrice || semiWholesalePrice <= bPrice)
     ) {
       notify.warning(
@@ -599,14 +622,13 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                         سعر الشراء (التكلفة) <span className="text-rose-500">*</span>
                       </label>
                       <input
-                        type="number"
+                        type="text"
+                        inputMode="decimal"
                         required
                         value={formData.buyPrice}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
-                        onChange={e =>
-                          setFormData({ ...formData, buyPrice: Number(e.target.value) })
-                        }
+                        onChange={e => setFormData({ ...formData, buyPrice: e.target.value })}
                         className="w-full px-4 py-2.5 bg-rose-50/50 border border-rose-100 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition-all font-semibold text-rose-700"
                       />
                     </div>
@@ -615,30 +637,36 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                         سعر البيع (تجزئة) <span className="text-rose-500">*</span>
                       </label>
                       <input
-                        type="number"
+                        type="text"
+                        inputMode="decimal"
                         required
                         value={formData.sellPrice}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
                         onBlur={() => {
-                          const val = Number(formData.sellPrice);
-                          if (!isNaN(val) && val > 0) {
-                            const normalized = Math.ceil(val / 5) * 5;
-                            setFormData({
-                              ...formData,
-                              sellPrice: normalized,
-                              wholesalePrice: Math.round((normalized * 0.95) / 5) * 5,
-                              semiWholesalePrice: Math.round((normalized * 0.97) / 5) * 5,
-                            });
+                          try {
+                            const val = toCents(formData.sellPrice || 0);
+                            if (val > 0) {
+                              const normalized = Math.ceil(val / 500) * 500;
+                              setFormData({
+                                ...formData,
+                                sellPrice: fromCents(normalized),
+                                wholesalePrice: fromCents(
+                                  Math.round((normalized * 0.95) / 500) * 500
+                                ),
+                                semiWholesalePrice: fromCents(
+                                  Math.round((normalized * 0.97) / 500) * 500
+                                ),
+                              });
+                            }
+                          } catch {
+                            // ignore invalid format on blur
                           }
                         }}
                         onChange={e => {
-                          const val = Number(e.target.value);
                           setFormData({
                             ...formData,
-                            sellPrice: val,
-                            wholesalePrice: Math.round((val * 0.95) / 5) * 5,
-                            semiWholesalePrice: Math.round((val * 0.97) / 5) * 5,
+                            sellPrice: e.target.value,
                           });
                         }}
                         className="w-full px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none transition-all font-bold text-emerald-700"
@@ -652,13 +680,12 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                         سعر الجملة
                       </label>
                       <input
-                        type="number"
+                        type="text"
+                        inputMode="decimal"
                         value={formData.wholesalePrice}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
-                        onChange={e =>
-                          setFormData({ ...formData, wholesalePrice: Number(e.target.value) })
-                        }
+                        onChange={e => setFormData({ ...formData, wholesalePrice: e.target.value })}
                         className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none transition-all font-medium text-slate-700"
                       />
                     </div>
@@ -667,12 +694,13 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                         سعر نصف الجملة
                       </label>
                       <input
-                        type="number"
+                        type="text"
+                        inputMode="decimal"
                         value={formData.semiWholesalePrice}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
                         onChange={e =>
-                          setFormData({ ...formData, semiWholesalePrice: Number(e.target.value) })
+                          setFormData({ ...formData, semiWholesalePrice: e.target.value })
                         }
                         className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none transition-all font-medium text-slate-700"
                       />
