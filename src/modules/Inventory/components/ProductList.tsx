@@ -8,7 +8,6 @@ import {
   List as ListIcon,
   Box,
   Layers,
-  Plus,
   X,
   ClipboardList,
   MoreVertical,
@@ -30,15 +29,9 @@ interface ProductListProps {
   onEditProduct: (id: string | number) => void;
   onDeleteProduct: (id: string | number) => void;
   onAddBatch: (id: string | number) => void;
-  onAddProduct: () => void;
 }
 
-export function ProductList({
-  onEditProduct,
-  onDeleteProduct,
-  onAddBatch,
-  onAddProduct,
-}: ProductListProps) {
+export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: ProductListProps) {
   const { products, lang, saveCellEdit, handleUnpack } = useInventory();
 
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
@@ -323,16 +316,6 @@ export function ProductList({
               {filteredProducts.length} نتيجة
             </div>
           )}
-        </div>
-
-        <div className="flex items-center gap-3 w-full lg:w-auto">
-          <button
-            onClick={onAddProduct}
-            className="flex-1 lg:flex-none flex items-center justify-center gap-2 px-6 py-2 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-all active:scale-95"
-          >
-            <Plus className="w-5 h-5" />
-            <span className="font-bold">إضافة منتج</span>
-          </button>
         </div>
 
         <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-lg">
@@ -683,15 +666,6 @@ export function ProductList({
                 className="px-4 py-2 bg-indigo-50 text-indigo-600 font-medium rounded-xl hover:bg-indigo-100 transition-colors"
               >
                 مسح البحث
-              </button>
-            )}
-            {!search && (
-              <button
-                onClick={onAddProduct}
-                className="mt-4 px-6 py-2 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-all active:scale-95 flex items-center gap-2"
-              >
-                <Plus className="w-5 h-5" />
-                <span className="font-bold">إضافة منتج جديد</span>
               </button>
             )}
           </div>

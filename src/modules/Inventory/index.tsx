@@ -31,9 +31,8 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
   const showSmartInventoryPanel = false;
 
-  const [activeTab, setActiveTab] = useState<
-    'list' | 'operations' | 'batches' | 'reorder' | 'reports'
-  >('list');
+  type TabId = 'list' | 'operations' | 'batches' | 'reorder' | 'reports';
+  const [activeTab, setActiveTab] = useState<TabId>('list');
 
   const [isProductFormOpen, setIsProductFormOpen] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | number | null>(null);
@@ -153,32 +152,38 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
       {/* Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-px overflow-x-auto custom-scrollbar">
-        {[
-          { id: 'list', icon: Boxes, label: lang === 'ar' ? 'المنتجات' : 'Produits' },
-          {
-            id: 'operations',
-            icon: RefreshCcw,
-            label: lang === 'ar' ? 'التسويات والجرد' : 'Ajustements',
-          },
-          {
-            id: 'batches',
-            icon: Layers,
-            label: lang === 'ar' ? 'دفعات الصلاحية (FEFO)' : 'Lots (FEFO)',
-          },
-          ...(showSmartInventoryPanel
-            ? [
-                {
-                  id: 'reorder',
-                  icon: TrendingUp,
-                  label: lang === 'ar' ? 'التنبؤ الذكي' : 'Prévisions IA',
-                },
-              ]
-            : []),
-          { id: 'reports', icon: FileBarChart, label: lang === 'ar' ? 'تقارير الجرد' : 'Rapports' },
-        ].map(tab => (
+        {(
+          [
+            { id: 'list', icon: Boxes, label: lang === 'ar' ? 'المنتجات' : 'Produits' },
+            {
+              id: 'operations',
+              icon: RefreshCcw,
+              label: lang === 'ar' ? 'التسويات والجرد' : 'Ajustements',
+            },
+            {
+              id: 'batches',
+              icon: Layers,
+              label: lang === 'ar' ? 'دفعات الصلاحية (FEFO)' : 'Lots (FEFO)',
+            },
+            ...(showSmartInventoryPanel
+              ? [
+                  {
+                    id: 'reorder',
+                    icon: TrendingUp,
+                    label: lang === 'ar' ? 'التنبؤ الذكي' : 'Prévisions IA',
+                  },
+                ]
+              : []),
+            {
+              id: 'reports',
+              icon: FileBarChart,
+              label: lang === 'ar' ? 'تقارير الجرد' : 'Rapports',
+            },
+          ] as { id: TabId; icon: React.ElementType; label: string }[]
+        ).map(tab => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id as unknown)}
+            onClick={() => setActiveTab(tab.id)}
             className={`flex items-center gap-2 px-6 py-3 font-bold border-b-2 transition-colors whitespace-nowrap ${
               activeTab === tab.id
                 ? 'border-indigo-600 text-indigo-600'
@@ -220,7 +225,6 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
               }
             }}
             onAddBatch={openAddBatch}
-            onAddProduct={openAddProduct}
           />
         )}
         {activeTab === 'operations' && <StockOperations />}
