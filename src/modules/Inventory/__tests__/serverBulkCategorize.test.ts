@@ -33,7 +33,7 @@ describe('AI Bulk Categorize API', () => {
 
   it('1. should not return 500 when geminiApiKey is configured in DB but not in ENV', async () => {
     originalEnv = process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = '';
 
     // Ensure it exists in DB settings
     db.prepare(
@@ -57,7 +57,7 @@ describe('AI Bulk Categorize API', () => {
 
   it('2. should return 400 when geminiApiKey is missing in both ENV and DB', async () => {
     originalEnv = process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = '';
 
     db.prepare("DELETE FROM settings WHERE key = 'geminiApiKey'").run();
 
