@@ -70,7 +70,7 @@
     "autoprefixer": "^10.5.0",
     "bcryptjs": "^3.0.3",
     "depcheck": "^1.4.7",
-    "eslint": "9.21.0",
+    "eslint": "9.39.4",
     "eslint-plugin-jsx-a11y": "6.10.2",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.2",
