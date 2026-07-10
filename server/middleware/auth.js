@@ -16,7 +16,7 @@ function authMiddleware(req, res, next) {
     req.user = { uid: 999, username: 'test_user', role };
     return next();
   }
-  if (PUBLIC_PATHS.some(p => req.path === p || req.path.startsWith(p))) return next();
+  if (PUBLIC_PATHS.some(p => req.path.startsWith(p))) return next();
   const h = req.headers.authorization || '';
   const token = h.startsWith('Bearer ') ? h.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Login token required' });

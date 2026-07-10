@@ -275,17 +275,6 @@ function broadcastLiveTicker() {
 // بث الإحصائيات كل 5 ثواني
 setInterval(broadcastLiveTicker, 5000);
 
-wss.on('connection', ws => {
-  console.log('🟢 WebSocket client connected (Owner Dashboard)');
-  activeClients.push(ws);
-  ws.send(JSON.stringify(getLiveTickerData()));
-
-  ws.on('close', () => {
-    activeClients = activeClients.filter(client => client !== ws);
-    console.log('🔴 WebSocket client disconnected (Owner Dashboard)');
-  });
-});
-
 // POST /api/products, PUT /api/products/:id, DELETE /api/products/:id moved to inventoryRoutes.js
 
 // POST /api/inventory/pack-unpack, /api/inventory/adjust moved to inventoryRoutes.js
