@@ -30,7 +30,7 @@ const io = {
 // ==========================================
 // GET /api/products
 // ==========================================
-router.get('/products', (req, res) => {
+router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     // نرسل البيانات الخام، و React هو من سيقوم بفك التشفير (JSON.parse)
     const products = db
@@ -64,7 +64,7 @@ router.get('/ledger', requireRole('admin'), (req, res) => {
 // ==========================================
 // GET /api/customers
 // ==========================================
-router.get('/customers', (req, res) => {
+router.get('/customers', requireRole('admin', 'manager'), (req, res) => {
   try {
     const tableExists = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='customers'")
@@ -89,7 +89,7 @@ router.get('/customers', (req, res) => {
 // ==========================================
 // GET /api/documents
 // ==========================================
-router.get('/documents', (req, res) => {
+router.get('/documents', requireRole('admin', 'manager'), (req, res) => {
   try {
     const tableExists = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='documents'")
@@ -893,7 +893,7 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
 // ==========================================
 // 7. إدارة الزبائن
 // ==========================================
-router.post('/customers', (req, res) => {
+router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
   try {
     const c = req.body;
     if (c.idempotencyKey) {
@@ -961,7 +961,7 @@ router.post('/customers', (req, res) => {
   }
 });
 
-router.put('/customers/:id', (req, res) => {
+router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
     const c = req.body;
@@ -1100,7 +1100,7 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
 // ==========================================
 // 9. جلب كشف حساب زبون مفصل
 // ==========================================
-router.get('/customers/:id/ledger', (req, res) => {
+router.get('/customers/:id/ledger', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
 
@@ -1220,7 +1220,7 @@ router.get('/inventory/sessions/:id', requireRole('admin', 'manager'), (req, res
 });
 
 // GET /inventory/low-stock  -> products below minStock
-router.get('/inventory/low-stock', (req, res) => {
+router.get('/inventory/low-stock', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const rows = db
       .prepare(

@@ -5,6 +5,7 @@ const socketService = require('../services/socketService');
 const { activeClients } = socketService;
 const { genAI, getGeminiModelName } = require('../services/aiService');
 const { getLiveTickerData } = require('../services/statsService');
+const { requireRole } = require('../middleware/auth');
 
 let _io = null;
 const setIo = instance => {
@@ -18,7 +19,7 @@ const io = {
 
 let isPOSLocked = false;
 
-router.post('/phone/barcode', (req, res) => {
+router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const { barcode } = req.body;
     if (!barcode) return res.status(400).json({ success: false, error: 'No barcode' });
@@ -45,8 +46,6 @@ router.post('/phone/barcode', (req, res) => {
     res.status(500).json({ success: false, error: error.message });
   }
 });
-
-const { requireRole } = require('../middleware/auth');
 
 router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
   try {
@@ -154,7 +153,7 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
   }
 });
 
-router.post('/ghost-items', (req, res) => {
+router.post('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { barcode, imageBase64, createdAt } = req.body;
     const stmt = db.prepare(
@@ -171,7 +170,7 @@ router.post('/ghost-items', (req, res) => {
   }
 });
 
-router.get('/ghost-items', (req, res) => {
+router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
   try {
     const rows = db
       .prepare(

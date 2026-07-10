@@ -196,7 +196,7 @@ function downloadFile(fileUrl, outputPath) {
 // ==========================================
 
 // 🔒 مسار توليد نصي عام للمساعد الذكي — يستخدم مفتاح الخادم فقط (لا مفتاح في العميل).
-router.post('/ai/generate', async (req, res) => {
+router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const { prompt } = req.body;
     if (!prompt) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
@@ -582,7 +582,7 @@ router.post('/ocr/extract-date', requireRole('admin', 'manager'), async (req, re
 // ==========================================
 // 🚀 Feature 1: Voice-Activated POS (AI Cashier)
 // ==========================================
-router.post('/voice-command', async (req, res) => {
+router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const { text } = req.body;
     if (!text) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });

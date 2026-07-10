@@ -1,9 +1,10 @@
 const express = require('express');
 const { db } = require('../db');
+const { requireRole } = require('../middleware/auth');
 const router = express.Router();
 
 // GET /api/sync/products?since=<ISO or empty>&limit=500
-router.get('/sync/products', (req, res) => {
+router.get('/sync/products', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const since = (req.query.since || '').toString();
     const limit = Math.min(Number(req.query.limit) || 500, 2000);
