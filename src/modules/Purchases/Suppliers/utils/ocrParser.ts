@@ -210,7 +210,7 @@ export function parseInvoiceText(rawText: string, products: Product[], suppliers
 
       const name = line
         .replace(numberRegex, ' ')
-        .replace(/[|/\\:;-[\](){}«»""]/g, ' ')
+        .replace(/[|/\\:;\-[\](){}«»"]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 
