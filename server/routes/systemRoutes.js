@@ -456,7 +456,7 @@ router.get('/system/network', (req, res) => {
   }
 });
 
-router.post('/system/data-doctor/log', (req, res) => {
+router.post('/system/data-doctor/log', requireRole('admin'), (req, res) => {
   console.log('--- DATA DOCTOR ORPHAN LOG ---');
   console.log(JSON.stringify(req.body, null, 2));
   console.log('------------------------------');
