@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
@@ -9,7 +9,7 @@ process.env.DATABASE_DIR = tempDir;
 process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
 
 import serverModule from '../index.js';
-const { app, db, server } = serverModule;
+const { app } = serverModule;
 
 describe('Role Guard Behavioral Tests', () => {
   let testServer;
