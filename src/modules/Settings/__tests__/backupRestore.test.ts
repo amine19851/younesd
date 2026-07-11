@@ -82,7 +82,7 @@ describe('Backup and Restore Integration', () => {
     if (db) {
       try {
         db.close();
-      } catch (e) {
+      } catch {
         // ignore if already closed
       }
     }

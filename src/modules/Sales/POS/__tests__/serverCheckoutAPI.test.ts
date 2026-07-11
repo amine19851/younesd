@@ -112,6 +112,10 @@ describe('Server Authoritative Checkout API', () => {
   });
 
   it('3. Atomicity: should rollback completely if an error occurs mid-transaction', async () => {
+    const originalError = console.error;
+    const mockConsoleError = vi.fn();
+    console.error = mockConsoleError;
+
     const originalPrepare = db.prepare.bind(db);
     const mockPrepare = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
       if (sql.includes('INSERT INTO ledger')) {
@@ -142,6 +146,7 @@ describe('Server Authoritative Checkout API', () => {
     if (data.error && data.error.includes('not found')) {
       // Item 1 doesn't exist, we can't test atomicity
       mockPrepare.mockRestore();
+      console.error = originalError;
       return;
     }
 
@@ -149,11 +154,21 @@ describe('Server Authoritative Checkout API', () => {
     expect(res.status).toBe(500);
     expect(data.error).toBe('Internal Server Error');
 
+    // Assert that the error was caught and logged by the global handler
+    expect(mockConsoleError).toHaveBeenCalledWith(
+      '[UNHANDLED]',
+      'POST',
+      '/api/checkout',
+      'FAKE_LEDGER_ERROR',
+      expect.anything()
+    );
+
     // Assert that the document was NOT inserted (rollback successful)
     const finalDocsCount = db.prepare('SELECT count(*) as c FROM documents').get().c;
     expect(finalDocsCount).toBe(initialDocsCount);
 
     mockPrepare.mockRestore();
+    console.error = originalError;
   });
 
   it('4. Collision Test: Submit distinct tmp_ IDs and assert distinct clean server id allocations', async () => {
