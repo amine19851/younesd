@@ -1,9 +1,15 @@
 const path = require('path');
 const fs = require('fs');
+const os = require('node:os');
 const { db } = require('../db');
 
-const backupsDir = path.join(__dirname, '..', 'backups');
-const logsDir = path.join(__dirname, '..', 'logs');
+const isTest = process.env.NODE_ENV === 'test';
+const backupsDir = isTest
+  ? path.join(os.tmpdir(), 'superpos_test_backups')
+  : path.join(__dirname, '..', 'backups');
+const logsDir = isTest
+  ? path.join(os.tmpdir(), 'superpos_test_logs')
+  : path.join(__dirname, '..', 'logs');
 
 if (!fs.existsSync(backupsDir)) fs.mkdirSync(backupsDir, { recursive: true });
 if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir, { recursive: true });

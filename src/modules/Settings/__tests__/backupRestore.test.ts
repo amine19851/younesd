@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 
 interface ProductRow {
   barcode: string;
@@ -21,7 +22,7 @@ interface DocumentRow {
   amount: number;
 }
 
-const testDbDir = path.join(__dirname, 'temp_backup_test_dir');
+let testDbDir: string;
 
 type TestDatabase = {
   close(): void;
@@ -40,10 +41,11 @@ let runBackup: (isManual?: boolean, overrideDest?: string | null) => Promise<str
 let restoreBackup: (srcPath: string, targetDbPath: string) => void;
 
 describe('Backup and Restore Integration', () => {
-  const backupFile = path.join(testDbDir, 'test-backup.sqlite');
+  let backupFile: string;
 
   beforeAll(async () => {
-    if (!fs.existsSync(testDbDir)) fs.mkdirSync(testDbDir, { recursive: true });
+    testDbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-backup-test-'));
+    backupFile = path.join(testDbDir, 'test-backup.sqlite');
 
     vi.resetModules();
     process.env.DATABASE_DIR = testDbDir;
@@ -77,14 +79,24 @@ describe('Backup and Restore Integration', () => {
 
   afterAll(() => {
     // Cleanup everything
-    try {
-      db.close();
-      if (fs.existsSync(testDbDir)) {
-        fs.rmSync(testDbDir, { recursive: true, force: true });
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // ignore if already closed
       }
-    } catch (e) {
-      console.error('Cleanup error:', e);
     }
+
+    // Slight delay to ensure Windows releases file locks
+    setTimeout(() => {
+      try {
+        if (fs.existsSync(testDbDir)) {
+          fs.rmSync(testDbDir, { recursive: true, force: true });
+        }
+      } catch (e) {
+        console.error('Cleanup error:', e);
+      }
+    }, 100);
   });
 
   it('should backup, mutate data, and restore back to original state perfectly', async () => {

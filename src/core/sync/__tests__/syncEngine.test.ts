@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { syncEngine } from '../syncEngine';
 import { db } from '../../../db/database';
 
@@ -33,10 +33,32 @@ vi.mock('../../../db/database', () => ({
       toArray: vi.fn().mockResolvedValue([]),
       put: vi.fn().mockResolvedValue(true),
     },
+    outbox: {
+      where: vi.fn().mockReturnThis(),
+      equals: vi.fn().mockReturnThis(),
+      toArray: vi.fn().mockResolvedValue([]),
+      put: vi.fn().mockResolvedValue(true),
+      delete: vi.fn().mockResolvedValue(true),
+    },
   },
 }));
 
+vi.mock('../../../shared/utils/logger', () => ({
+  logger: {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+import { logger } from '../../../shared/utils/logger';
+
 describe('syncEngine.ts', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
   it('should start and stop successfully', () => {
     vi.useFakeTimers();
     vi.spyOn(global, 'setInterval');
@@ -45,6 +67,10 @@ describe('syncEngine.ts', () => {
     expect(setInterval).toHaveBeenCalled();
     syncEngine.stop();
     expect(clearInterval).toHaveBeenCalled();
+
+    // Assert no critical errors logged
+    expect(logger.error).not.toHaveBeenCalled();
+
     vi.useRealTimers();
   });
 

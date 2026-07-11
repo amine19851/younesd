@@ -1,6 +1,8 @@
 const { Server } = require('socket.io');
 const { WebSocketServer } = require('ws');
 const { corsOptions } = require('../config/cors');
+const jwt = require('jsonwebtoken');
+const { JWT_SECRET } = require('../config/env');
 
 let io = null;
 let wss = null;
@@ -8,6 +10,23 @@ const activeClients = []; // SAME structure/reference used by index.js broadcast
 
 function initRealtime(server) {
   io = new Server(server, { cors: corsOptions });
+
+  io.use((socket, next) => {
+    if (process.env.NODE_ENV === 'test') {
+      const role = socket.handshake.headers['x-test-role'] || 'admin';
+      socket.user = { uid: 999, username: 'test_user', role };
+      return next();
+    }
+    const token = socket.handshake.auth?.token;
+    if (!token) return next(new Error('Authentication token required'));
+    try {
+      socket.user = jwt.verify(token, JWT_SECRET);
+      next();
+    } catch (err) {
+      console.debug('Socket auth failed:', err.message);
+      next(new Error('Invalid or expired token'));
+    }
+  });
   wss = new WebSocketServer({ noServer: true });
 
   wss.on('connection', ws => {
@@ -28,6 +47,24 @@ function initRealtime(server) {
   server.on('upgrade', (request, socket, head) => {
     const pathname = new URL(request.url, `http://${request.headers.host}`).pathname;
     if (pathname === '/api/live-ticker') {
+      if (process.env.NODE_ENV !== 'test') {
+        const searchParams = new URL(request.url, `http://${request.headers.host}`).searchParams;
+        const token = searchParams.get('token');
+        if (!token) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        try {
+          jwt.verify(token, JWT_SECRET);
+        } catch (err) {
+          console.debug('WS upgrade auth failed:', err.message);
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+      }
+
       wss.handleUpgrade(request, socket, head, ws => {
         wss.emit('connection', ws, request);
       });

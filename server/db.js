@@ -205,7 +205,7 @@ function seedInitialAdmin() {
       `
     ).run('admin', pwHash);
 
-    if (!process.env.ADMIN_INITIAL_PASSWORD) {
+    if (!process.env.ADMIN_INITIAL_PASSWORD && process.env.NODE_ENV !== 'test') {
       console.log('\n===== INITIAL ADMIN (shown ONCE) =====');
       console.log('  username: admin');
       console.log('  password: ' + initialPw);
