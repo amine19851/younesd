@@ -167,7 +167,7 @@ function runExport(options = {}) {
     let forbiddenFilesFound = [];
     const exportedFilesRelative = [];
     
-    for (const [group, files] of Object.entries(groupToFiles)) {
+    for (const files of Object.values(groupToFiles)) {
         for (const f of files) {
             const relPath = path.relative(projectRoot, f).replace(/\\/g, '/');
             exportedFilesRelative.push(relPath);

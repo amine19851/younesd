@@ -16,7 +16,7 @@ process.env.DATABASE_DIR = tempDir;
 import serverModule from '../index.js';
 import env from '../config/env.js';
 
-const { app, db, server } = serverModule;
+const { server } = serverModule;
 
 describe('Realtime Channels Auth', () => {
   let testServer;
