@@ -64,40 +64,53 @@ function startBackend() {
   });
 }
 
-// App lifecycle
-app.whenReady().then(() => {
-  startBackend();
-  createWindow();
+const gotTheLock = app.requestSingleInstanceLock();
 
-  // Initialize Auto Updater
-  try {
-    const { autoUpdater } = require('electron-updater');
-    // Notify the user natively when an update is downloading/ready
-    autoUpdater.checkForUpdatesAndNotify();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (event, commandLine, workingDirectory) => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
 
-    autoUpdater.on('update-downloaded', () => {
-      // Could show a dialog here, or just let it silently install on next restart
-      // autoUpdater.quitAndInstall();
-    });
-  } catch (error) {
-    console.error('Auto updater not configured or missing', error);
-  }
-});
-
-app.on('will-quit', () => {
-  if (backendProcess) {
-    backendProcess.kill();
-  }
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
-
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
+  // App lifecycle
+  app.whenReady().then(() => {
+    startBackend();
     createWindow();
-  }
-});
+
+    // Initialize Auto Updater
+    try {
+      const { autoUpdater } = require('electron-updater');
+      // Notify the user natively when an update is downloading/ready
+      autoUpdater.checkForUpdatesAndNotify();
+
+      autoUpdater.on('update-downloaded', () => {
+        // Could show a dialog here, or just let it silently install on next restart
+        // autoUpdater.quitAndInstall();
+      });
+    } catch (error) {
+      console.error('Auto updater not configured or missing', error);
+    }
+  });
+
+  app.on('will-quit', () => {
+    if (backendProcess) {
+      backendProcess.kill();
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+}

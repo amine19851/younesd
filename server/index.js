@@ -306,6 +306,17 @@ if (process.env.NODE_ENV !== 'test') {
     console.log(`🚀 Ferrari Backend Engine running on ${HOST}:${PORT}`);
   });
 
+  server.on('error', e => {
+    if (e.code === 'EADDRINUSE') {
+      console.error(
+        `🛑 Port ${PORT} is already in use. A backend instance may already be running.`
+      );
+      process.exit(1);
+    } else {
+      console.error(`🛑 Server error: ${e.code}`, e);
+    }
+  });
+
   const shutdown = async () => {
     console.log('\n🛑 Shutting down gracefully...');
     try {
