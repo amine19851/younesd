@@ -332,7 +332,7 @@ export default function POSModule({
         }
 
         posSounds.playSuccess();
-        logger.debug('✅ Sale Confirmed & Synced!', { newDocId, total: cartLogic.total });
+        logger.debug('✅ Sale confirmed and saved locally.', { newDocId, total: cartLogic.total });
 
         if (sendWhatsApp) {
           let text = `*فاتورة سوبربوس - YounesPOS*\n\n`;
@@ -753,9 +753,9 @@ export default function POSModule({
       {showSuccessToast && (
         <div
           data-testid="sale-success"
-          className="fixed top-4 left-1/2 transform -translate-x-1/2 z-[9999] bg-green-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 animate-bounce"
+          className="fixed top-4 left-1/2 transform -translate-x-1/2 z-[9999] bg-yellow-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 animate-bounce"
         >
-          <span>تمت العملية بنجاح!</span>
+          <span>تم حفظ العملية محلياً — بانتظار المزامنة</span>
         </div>
       )}
       {/* ── الجسم الرئيسي (شبكة + سلة) ── */}
