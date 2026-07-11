@@ -1,6 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
+const os = require('node:os');
 const { db } = require('../db');
 
 const isTest = process.env.NODE_ENV === 'test';

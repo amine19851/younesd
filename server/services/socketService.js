@@ -23,6 +23,7 @@ function initRealtime(server) {
       socket.user = jwt.verify(token, JWT_SECRET);
       next();
     } catch (err) {
+      console.debug('Socket auth failed:', err.message);
       next(new Error('Invalid or expired token'));
     }
   });
@@ -57,6 +58,7 @@ function initRealtime(server) {
         try {
           jwt.verify(token, JWT_SECRET);
         } catch (err) {
+          console.debug('WS upgrade auth failed:', err.message);
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
           socket.destroy();
           return;
