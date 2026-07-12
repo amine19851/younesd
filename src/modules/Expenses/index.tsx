@@ -3,6 +3,7 @@ import { useStore, type AppState } from '../../store/useStore';
 import { Receipt, Plus, Settings2, Trash2, Tag, Wallet } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { money } from '../../shared/utils/format';
+import { toCents, fromCents } from '../../core/financial/money';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { Expense, ExpenseTemplate } from '../../shared/types/treasury';
 
@@ -95,7 +96,7 @@ export default function Expenses() {
     const newExpense: Expense = {
       id: docId,
       date: expenseForm.date,
-      amount: Math.round(amountNum * 100),
+      amount: toCents(expenseForm.amount),
       category: selectedTemplate.category,
       reference: `${selectedTemplate.name} - ${expenseForm.notes}`,
       notes: expenseForm.notes,
@@ -125,7 +126,7 @@ export default function Expenses() {
     const newTemplate: ExpenseTemplate = {
       id: `tmp_${uuid()}`,
       name: templateForm.name,
-      amount: Math.round((Number(templateForm.amount) || 0) * 100),
+      amount: toCents(templateForm.amount || 0),
       category: templateForm.category,
       frequency: templateForm.frequency as ExpenseTemplate['frequency'],
       isFixed: templateForm.isFixed || false,
@@ -335,7 +336,7 @@ export default function Expenses() {
                           setExpenseForm(
                             (prev: { amount: string; notes: string; date: string }) => ({
                               ...prev,
-                              amount: tpl.amount > 0 ? String(tpl.amount / 100) : '',
+                              amount: tpl.amount > 0 ? String(fromCents(tpl.amount)) : '',
                             })
                           );
                         }

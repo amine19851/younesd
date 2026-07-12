@@ -5,6 +5,7 @@ import { useStore, type AppState } from '../../../store/useStore';
 import { ProductsAPI, InventoryAPI } from '../../../api/client';
 import type { Product } from '../../../shared/types';
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
+import { toCents, fromCents, mulCents } from '../../../core/financial/money';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -110,18 +111,20 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     // Dynamic Pricing Linking: If buyPrice changed and linkMargin is enabled, update sellPrice
     if (field === 'buyPrice' && (globalLinkMargin || p.linkMargin)) {
       const oldProfitMargin = p.buyPrice > 0 ? (p.sellPrice - p.buyPrice) / p.buyPrice : 0.2;
-      const newSellPrice = Math.round(numericValue * (1 + oldProfitMargin));
+      const newSellCents = mulCents(toCents(numericValue), 1 + oldProfitMargin);
+      const newSellPrice = fromCents(newSellCents);
       updated.sellPrice = newSellPrice;
 
       // Proportionally scale wholesale (rounded to nearest 5 DA)
-      updated.wholesalePrice = Math.round((newSellPrice * 0.95) / 5) * 5;
-      updated.semiWholesalePrice = Math.round((newSellPrice * 0.97) / 5) * 5;
+      updated.wholesalePrice = fromCents(Math.round((newSellCents * 0.95) / 500) * 500);
+      updated.semiWholesalePrice = fromCents(Math.round((newSellCents * 0.97) / 500) * 500);
     }
 
     // Auto-update wholesale prices when sellPrice is manually changed
     if (field === 'sellPrice') {
-      updated.wholesalePrice = Math.round((numericValue * 0.95) / 5) * 5;
-      updated.semiWholesalePrice = Math.round((numericValue * 0.97) / 5) * 5;
+      const sellCents = toCents(numericValue);
+      updated.wholesalePrice = fromCents(Math.round((sellCents * 0.95) / 500) * 500);
+      updated.semiWholesalePrice = fromCents(Math.round((sellCents * 0.97) / 500) * 500);
     }
 
     // Reevaluate status
