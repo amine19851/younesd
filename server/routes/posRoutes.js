@@ -401,12 +401,7 @@ router.post(
       let resultDoc;
       let changedProducts = [];
 
-      // Policy: negative selling ALLOWED by default (goods arrive before invoice).
-      const negRow = db
-        .prepare("SELECT value FROM settings WHERE key = 'allowNegativeStock'")
-        .get();
-      const allowNegative = negRow ? negRow.value !== 'false' : true;
-      const oversoldItems = [];
+      // Policy: strictly reject negative selling to prevent partial stock mutation.
       db.transaction(() => {
         let cartTotalCents = 0;
         let totalCOGSCents = 0;
@@ -426,23 +421,12 @@ router.post(
           const qty = assertValidQty(item);
           const { before, after, isOversold } = evaluateLineStock(prod, qty);
 
-          // Hard block ONLY if this store explicitly disabled negative selling.
-          if (isOversold && !allowNegative) {
+          if (isOversold) {
             throw new InsufficientStockError({
               productId: prod.id,
               productName: prod.name,
               available: before,
               requested: qty,
-            });
-          }
-
-          if (isOversold) {
-            oversoldItems.push({
-              productId: prod.id,
-              name: prod.name,
-              before,
-              requested: qty,
-              after,
             });
           }
 
@@ -563,13 +547,6 @@ router.post(
             `amountPaid ${fromCents(amountPaidCents)} < serverTotal ${effectiveTotal}, anonymous`;
         }
 
-        if (oversoldItems.length > 0) {
-          details.oversoldItems = oversoldItems;
-          details.auditNote =
-            (details.auditNote ? details.auditNote + '; ' : '') +
-            `بيع بالسالب لـ ${oversoldItems.length} منتج (بانتظار فاتورة شراء)`;
-        }
-
         resultDoc = {
           id: docId,
           type: 'sale',
@@ -653,7 +630,6 @@ router.post(
       res.json({
         success: true,
         document: resultDoc,
-        warnings: oversoldItems.length ? { oversold: oversoldItems } : undefined,
       });
     } catch (error) {
       if (error && error.code === 'INSUFFICIENT_STOCK') {
