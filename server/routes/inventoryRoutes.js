@@ -621,6 +621,15 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
 
     res.json({ ok: true, duplicate: false, adjustment });
   } catch (e) {
+    // Race-condition guard: if two concurrent requests both pass the
+    // pre-tx duplicate check, the second INSERT hits SQLITE_CONSTRAINT
+    // on the UNIQUE idempotencyKey.  Return the stored result instead of 500.
+    if (String(e.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const existing = db
+        .prepare('SELECT * FROM inventory_adjustments WHERE idempotencyKey = ?')
+        .get(idempotencyKey);
+      if (existing) return res.json({ ok: true, duplicate: true, adjustment: existing });
+    }
     console.error('[inventory/adjust]', e);
     res.status(500).json({ error: 'adjust failed' });
   }
