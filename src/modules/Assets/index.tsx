@@ -3,6 +3,7 @@ import { useStore, type AppState } from '../../store/useStore';
 import { Briefcase, Plus, TrendingDown, ShieldCheck, Settings } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { money } from '../../shared/utils/format';
+import { toCents, fromCents } from '../../core/financial/money';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { FixedAsset } from '../../shared/types/treasury';
 
@@ -89,8 +90,8 @@ export default function Assets() {
       name: assetForm.name,
       category: assetForm.category,
       purchaseDate: assetForm.purchaseDate,
-      purchaseValue: Math.round(valueNum * 100),
-      salvageValue: Math.round((Number(assetForm.salvageValue) || 0) * 100),
+      purchaseValue: toCents(assetForm.purchaseValue),
+      salvageValue: toCents(assetForm.salvageValue || 0),
       usefulLifeMonths: Number(assetForm.usefulLifeMonths) || 60,
       accumulatedDepreciation: 0,
       lastDepreciationDate: assetForm.purchaseDate,
@@ -167,7 +168,7 @@ export default function Assets() {
     if (window.confirm(`سيتم تسجيل قسط إهلاك بقيمة ${money(totalDepreciationAmount)}. هل توافق؟`)) {
       const docId = `DEP-tmp_${uuid()}`;
       // Need float (DZD) for standard documents/ledger
-      const floatAmount = Number((totalDepreciationAmount / 100).toFixed(2));
+      const floatAmount = fromCents(totalDepreciationAmount);
       const newDoc: ErpDocument = {
         id: docId,
         type: 'depreciation',

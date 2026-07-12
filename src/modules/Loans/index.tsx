@@ -3,6 +3,7 @@ import { useStore, type AppState } from '../../store/useStore';
 import { HandCoins, Plus, ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { money } from '../../shared/utils/format';
+import { toCents, fromCents } from '../../core/financial/money';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { Loan } from '../../shared/types/treasury';
 
@@ -96,7 +97,7 @@ export default function Loans() {
       id: docId,
       employeeName: issueForm.employeeName,
       issueDate: issueForm.issueDate,
-      totalAmount: Math.round(amountNum * 100),
+      totalAmount: toCents(issueForm.amount),
       paidAmount: 0,
       status: 'active',
       notes: issueForm.notes,
@@ -123,7 +124,7 @@ export default function Loans() {
   const handlePayLoan = () => {
     if (!selectedLoan) return;
     const amountNum = Number(payForm.amount);
-    const amountCents = Math.round(amountNum * 100);
+    const amountCents = toCents(payForm.amount);
     if (amountCents <= 0 || amountCents > selectedLoan.totalAmount - selectedLoan.paidAmount) {
       notify.warning('المبلغ غير صحيح أو يتجاوز الرصيد المتبقي.');
       return;
@@ -299,7 +300,7 @@ export default function Loans() {
                           setSelectedLoan(loan);
                           setPayForm((prev: { date: string; amount: string; notes: string }) => ({
                             ...prev,
-                            amount: String(remaining),
+                            amount: String(fromCents(remaining)),
                           }));
                           setIsPayModalOpen(true);
                         }}
