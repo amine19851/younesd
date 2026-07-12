@@ -48,7 +48,6 @@ const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-
 let backendProcess = null;
 
 function startBackend() {
-  const isDev = !app.isPackaged;
   const serverDir = path.join(__dirname, 'server');
   const userDataDir = app.getPath('userData');
 
