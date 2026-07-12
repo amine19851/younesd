@@ -43,20 +43,28 @@ function createWindow() {
 const { fork } = require('child_process');
 const fs = require('fs');
 
+const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
+
 let backendProcess = null;
 
 function startBackend() {
-  const userDataPath = app.getPath('userData');
-  // Copy initial DB if it doesn't exist in userDataPath
-  const sourceDb = path.join(__dirname, 'server', 'database.sqlite');
-  const destDb = path.join(userDataPath, 'database.sqlite');
-  if (!fs.existsSync(destDb) && fs.existsSync(sourceDb)) {
-    fs.copyFileSync(sourceDb, destDb);
+  const isDev = !app.isPackaged;
+  const serverDir = path.join(__dirname, 'server');
+  const userDataDir = app.getPath('userData');
+
+  const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
+
+  // Copy initial DB if it doesn't exist in dbDir
+  const sourceDb = path.join(serverDir, 'database.sqlite');
+  const destDb = path.join(dbDir, 'database.sqlite');
+
+  if (shouldCopyInitialDatabase(sourceDb, destDb)) {
+    fs.copyFileSync(path.resolve(sourceDb), path.resolve(destDb), fs.constants.COPYFILE_EXCL);
   }
 
   const serverPath = path.join(__dirname, 'server', 'index.js');
   backendProcess = fork(serverPath, [], {
-    env: { ...process.env, DATABASE_DIR: userDataPath },
+    env: { ...process.env, DATABASE_DIR: dbDir },
   });
 
   backendProcess.on('error', err => {
