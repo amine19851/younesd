@@ -94,7 +94,7 @@ describe('Backup and Restore Integration', () => {
           fs.rmSync(testDbDir, { recursive: true, force: true });
         }
       } catch (e) {
-        console.error('Cleanup error:', e);
+        console.warn('Cleanup error:', e);
       }
     }, 100);
   });
