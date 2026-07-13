@@ -12,7 +12,7 @@ process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
 
 // Import server
 import serverModule from '../index.js';
-const { app, db, server } = serverModule;
+const { app, db } = serverModule;
 
 describe('M4 Refund Parity', () => {
   let testServer;
