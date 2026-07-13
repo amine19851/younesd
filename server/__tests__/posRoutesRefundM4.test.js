@@ -451,4 +451,101 @@ describe('M4 Refund Parity', () => {
     expect(returnRes.status).toBe(200);
     expect(returnBody.document.details.items[0].lineRefundCents).toBe(5400);
   });
+
+  it('11. Adversarial quantities (0, negative, excessive precision, fully returned)', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 10, isScale: true, subtotal: 200 }],
+        amountPaid: 200,
+        idempotencyKey: 'test-chk-11-' + Date.now(),
+      }),
+    });
+    const saleId = (await checkoutRes.json()).document.id;
+
+    // 0 or negative
+    const r1 = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: -1 }],
+        idempotencyKey: 'test-ret-11-1-' + Date.now(),
+      }),
+    });
+    expect(r1.status).toBe(400); // Invalid return item format
+
+    // excessive precision
+    const r2 = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 10.001 }],
+        idempotencyKey: 'test-ret-11-2-' + Date.now(),
+      }),
+    });
+    expect(r2.status).toBe(400);
+
+    // full return
+    const r3 = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 10 }],
+        idempotencyKey: 'test-ret-11-3-' + Date.now(),
+      }),
+    });
+    expect(r3.status).toBe(200);
+
+    // already fully returned
+    const r4 = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 1 }],
+        idempotencyKey: 'test-ret-11-4-' + Date.now(),
+      }),
+    });
+    expect(r4.status).toBe(400);
+  });
+
+  it('12. Fractional drift over 10+ small partial returns (COGS & Revenue precision)', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 3.333, isScale: true, subtotal: 66.66 }],
+        amountPaid: 66.66,
+        idempotencyKey: 'test-chk-12-' + Date.now(),
+      }),
+    });
+    const saleId = (await checkoutRes.json()).document.id;
+
+    let totalRefunded = 0;
+    let totalCogsRefunded = 0;
+    for (let i = 0; i < 10; i++) {
+      const partQty = i === 9 ? 3.333 - 0.333 * 9 : 0.333;
+      const res = await fetch(`${baseUrl}/api/returns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          originalDocId: saleId,
+          items: [{ productId, returnQty: partQty }],
+          idempotencyKey: `test-ret-12-${i}-` + Date.now(),
+        }),
+      });
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      const item = data.document.details.items[0];
+      totalRefunded += item.lineRefundCents;
+      totalCogsRefunded += item.lineCogsCents;
+    }
+    expect(totalRefunded).toBe(6666);
+    // Cost is 10. 10 * 3.333 = 33.33 -> 3333 cents
+    expect(totalCogsRefunded).toBe(3333);
+  });
 });

@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const EPS = 1e-6;
 const { db, recordStockLedgerEntry } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { idem } = require('../services/idempotencyService');
@@ -130,6 +131,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         let paidLineTotalCents = 0;
         let totalCostCents = 0;
         let firstItemName = saleLines[0].name;
+        let usedFallback = false;
 
         saleLines.forEach(line => {
           const lQty = line.qty || 1;
@@ -140,13 +142,13 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
             paidLineTotalCents += Math.round(Number(line.effectiveLineTotalCents));
           } else {
             paidLineTotalCents += mulCents(lPriceCents, lQty);
+            usedFallback = true;
           }
 
           const lCostCents = readJsonMoneyCents(line, 'costCents', 'cost');
           totalCostCents += mulCents(lCostCents, lQty);
         });
 
-        const EPS = 1e-6;
         if (returnQty > originalQty + EPS)
           throw new Error(`Cannot return more than sold for product ${productId}`);
 
@@ -188,8 +190,23 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
           Math.min(lineRefundCents, paidLineTotalCents - refundedBeforeCents)
         );
 
+        // COGS Proportional Rounding
+        const cogsRefundedBeforeCents = Math.round(
+          (totalCostCents * priorReturnedQty) / originalQty
+        );
+        let cogsRefundedAfterCents;
+        if (cumulativeQty >= originalQty - EPS) {
+          cogsRefundedAfterCents = totalCostCents; // full return exact remainder
+        } else {
+          cogsRefundedAfterCents = Math.round((totalCostCents * cumulativeQty) / originalQty);
+        }
+        let lineCogsCents = cogsRefundedAfterCents - cogsRefundedBeforeCents;
+        lineCogsCents = Math.max(
+          0,
+          Math.min(lineCogsCents, totalCostCents - cogsRefundedBeforeCents)
+        );
+
         const avgCostCents = originalQty > 0 ? Math.round(totalCostCents / originalQty) : 0;
-        const lineCogsCents = Math.round(avgCostCents * returnQty);
         const lineRefund = fromCents(lineRefundCents);
         const lineCogs = fromCents(lineCogsCents);
 
@@ -206,6 +223,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
           lineCogs,
           lineRefundCents,
           lineCogsCents,
+          ...(usedFallback && { method: 'fallback' }),
         });
 
         stockUpdates.push({ productId, returnQty, cost: fromCents(avgCostCents) });
