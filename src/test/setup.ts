@@ -1,3 +1,4 @@
+process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
 import { beforeEach, afterEach, afterAll } from 'vitest';
 
 let expectedErrorCount = 0;

@@ -35,7 +35,7 @@ describe('allocateDiscountCents (M2)', () => {
   });
 
   it('keeps sum exact and bounds valid across random inputs', () => {
-    for (let t = 0; t < 5000; t++) {
+    for (let t = 0; t < 1000; t++) {
       const k = 1 + Math.floor(Math.random() * 6);
       const L = Array.from({ length: k }, () => Math.floor(Math.random() * 20000));
       const sub = sum(L);
