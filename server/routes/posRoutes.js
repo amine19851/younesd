@@ -3,7 +3,15 @@ const router = express.Router();
 const { db, recordStockLedgerEntry } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { idem } = require('../services/idempotencyService');
-const { toCents, fromCents, mulCents, readMoneyCents, readJsonMoneyCents } = require('../money');
+const {
+  toCents,
+  fromCents,
+  mulCents,
+  subCents,
+  readMoneyCents,
+  readJsonMoneyCents,
+} = require('../money');
+const { allocateDiscountCents } = require('../discountAllocation');
 const checkoutLogic = require('../checkoutLogic');
 const { assertValidQty, evaluateLineStock, InsufficientStockError } = require('../checkoutGuards');
 const { asyncHandler } = require('../middleware/asyncHandler');
@@ -327,6 +335,7 @@ router.post(
       addChangeToCredit,
       idempotencyKey,
       clientTotal,
+      globalDiscount, // M2: order-level discount in currency units (default 0)
       blockOversell,
       newDoc,
       entries,
@@ -459,6 +468,32 @@ router.post(
           );
         });
 
+        // === M2: server-authoritative order-level discount ===
+        const subtotalCents = cartTotalCents;
+        const discountCents = toCents(globalDiscount || 0);
+        if (discountCents < 0) {
+          const err = new Error('discount cannot be negative');
+          err.code = 'NEGATIVE_DISCOUNT';
+          throw err;
+        }
+        if (discountCents > subtotalCents) {
+          const err = new Error('discount cannot exceed subtotal');
+          err.code = 'DISCOUNT_EXCEEDS_SUBTOTAL';
+          throw err; // keeps authoritative total >= 0
+        }
+        const authoritativeTotalCents = subCents(subtotalCents, discountCents);
+        const belowCogs = authoritativeTotalCents < totalCOGSCents; // allowed + logged (not blocked)
+
+        // Allocate discount across lines for return/report parity (M4/M6).
+        const lineSubtotalsCents = realCart.map(l => l.priceCents * l.qty);
+        const lineDiscountsCents = allocateDiscountCents(lineSubtotalsCents, discountCents);
+        realCart.forEach((l, i) => {
+          l.discountAllocCents = lineDiscountsCents[i];
+          l.effectiveLineTotalCents = subCents(lineSubtotalsCents[i], lineDiscountsCents[i]);
+        });
+        // NOTE: per-line `priceCents`/`price` stay = catalog price (unchanged) so
+        // current refund/report reads are not silently altered before M4/M6.
+
         let customerDebtCents = 0;
         let customerCreditBalanceCents = 0;
         if (customerId) {
@@ -469,9 +504,10 @@ router.post(
           }
         }
 
-        const allowAnonymousUnderpayment = false;
         let amountPaidCents =
-          amountPaid !== undefined && amountPaid !== null ? toCents(amountPaid) : cartTotalCents;
+          amountPaid !== undefined && amountPaid !== null
+            ? toCents(amountPaid)
+            : authoritativeTotalCents;
 
         if (amountPaidCents < 0) {
           const err = new Error('amountPaid cannot be negative');
@@ -485,16 +521,14 @@ router.post(
           throw err;
         }
 
-        if (!customerId && amountPaidCents < cartTotalCents) {
-          if (!allowAnonymousUnderpayment) {
-            const err = new Error('UNDERPAID_ANONYMOUS');
-            err.shortfall = fromCents(cartTotalCents - amountPaidCents);
-            throw err;
-          }
+        if (!customerId && amountPaidCents < authoritativeTotalCents) {
+          const err = new Error('UNDERPAID_ANONYMOUS');
+          err.shortfall = fromCents(authoritativeTotalCents - amountPaidCents);
+          throw err;
         }
 
         const calcCents = checkoutLogic.calculateCheckout({
-          cartTotal: cartTotalCents,
+          cartTotal: authoritativeTotalCents,
           amountPaid: amountPaidCents,
           hasCustomer: !!customerId,
           paymentMethod,
@@ -532,7 +566,14 @@ router.post(
           );
         }
 
-        const details = { source: 'Server-Authoritative Checkout', cart: realCart };
+        const details = {
+          source: 'Server-Authoritative Checkout',
+          cart: realCart,
+          subtotalCents,
+          discountCents,
+          effectiveTotalCents: calcCents.effectiveTotal,
+          belowCogs,
+        };
 
         if (clientTotal !== undefined && clientTotal !== null) {
           const diff = Math.abs(clientTotal - effectiveTotal);
@@ -541,10 +582,10 @@ router.post(
           }
         }
 
-        if (!customerId && amountPaidCents < cartTotalCents && allowAnonymousUnderpayment) {
+        if (belowCogs) {
           details.auditNote =
             (details.auditNote ? details.auditNote + '; ' : '') +
-            `amountPaid ${fromCents(amountPaidCents)} < serverTotal ${effectiveTotal}, anonymous`;
+            `BELOW_COGS: total ${fromCents(authoritativeTotalCents)} < COGS ${totalCOGS}`;
         }
 
         resultDoc = {
@@ -579,17 +620,6 @@ router.post(
           usedCreditBalance,
           surplusToCredit,
         });
-
-        if (!customerId && amountPaidCents < cartTotalCents && allowAnonymousUnderpayment) {
-          entries.push({
-            id: `LED-${docId}-SHORTFALL`,
-            account: 'Cash Shortfall',
-            debit: fromCents(cartTotalCents - amountPaidCents),
-            credit: 0,
-            description: 'Anonymous underpayment shortfall',
-            documentRef: docId,
-          });
-        }
 
         const insertLedger = db.prepare(
           'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
@@ -659,6 +689,14 @@ router.post(
 
       if (error && error.code === 'NEGATIVE_CART_TOTAL') {
         return res.status(400).json({ error: 'cartTotal cannot be negative' });
+      }
+
+      if (error && error.code === 'NEGATIVE_DISCOUNT') {
+        return res.status(400).json({ error: 'discount cannot be negative' });
+      }
+
+      if (error && error.code === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
+        return res.status(400).json({ error: 'discount cannot exceed subtotal' });
       }
 
       if (error.message === 'UNDERPAID_ANONYMOUS') {

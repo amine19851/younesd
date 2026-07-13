@@ -296,6 +296,7 @@ export default function POSModule({
             amountPaid: advancePayment,
             idempotencyKey,
             clientTotal: Math.abs(cartLogic.total),
+            globalDiscount: cartLogic.globalDiscount || 0,
           },
           idempotencyKey,
         });
