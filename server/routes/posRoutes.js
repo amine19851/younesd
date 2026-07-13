@@ -146,8 +146,24 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         // Recompute amounts using integer cents internally
         const saleItemPriceCents = readJsonMoneyCents(saleItem, 'priceCents', 'price');
         const saleItemCostCents = readJsonMoneyCents(saleItem, 'costCents', 'cost');
+        const originalQty = saleItem.qty || 1;
 
-        const lineRefundCents = mulCents(saleItemPriceCents, returnQty);
+        // M4: Refund actual paid price per line (with remainder allocation), legacy fallback to catalog price
+        let paidLineTotalCents;
+        if (saleItem.effectiveLineTotalCents !== undefined && saleItem.effectiveLineTotalCents !== null) {
+          paidLineTotalCents = Math.round(Number(saleItem.effectiveLineTotalCents));
+        } else {
+          paidLineTotalCents = mulCents(saleItemPriceCents, originalQty);
+        }
+
+        const baseUnitCents = Math.floor(paidLineTotalCents / originalQty);
+        const remainderCents = paidLineTotalCents % originalQty;
+        const cumulativeRefundFor = (k) => k * baseUnitCents + Math.min(k, remainderCents);
+
+        const alreadyRefundedCents = cumulativeRefundFor(priorReturnedQty);
+        const newlyRefundedCents = cumulativeRefundFor(priorReturnedQty + returnQty);
+        const lineRefundCents = newlyRefundedCents - alreadyRefundedCents;
+
         const lineCogsCents = mulCents(saleItemCostCents, returnQty);
         const lineRefund = fromCents(lineRefundCents);
         const lineCogs = fromCents(lineCogsCents);
@@ -159,7 +175,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
           productId,
           name: saleItem.name,
           returnQty,
-          refundPrice: fromCents(saleItemPriceCents),
+          refundPrice: fromCents(Math.round(lineRefundCents / returnQty)), // average unit refund
           cost: fromCents(saleItemCostCents),
           lineRefund,
           lineCogs,
