@@ -118,10 +118,36 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
           throw new Error('Invalid return item format');
         }
 
-        const saleItem = origItems.find(d => d.id === productId || d.productId === productId);
-        if (!saleItem) throw new Error(`Product ${productId} was not in original sale`);
-        if (saleItem.cost === undefined) throw new Error('Original sale line missing cost');
-        if (returnQty > saleItem.qty)
+        const saleLines = origItems.filter(
+          d => String(d.id) === String(productId) || String(d.productId) === String(productId)
+        );
+        if (saleLines.length === 0)
+          throw new Error(`Product ${productId} was not in original sale`);
+        if (saleLines.some(l => l.cost === undefined))
+          throw new Error('Original sale line missing cost');
+
+        let originalQty = 0;
+        let paidLineTotalCents = 0;
+        let totalCostCents = 0;
+        let firstItemName = saleLines[0].name;
+
+        saleLines.forEach(line => {
+          const lQty = line.qty || 1;
+          originalQty += lQty;
+
+          const lPriceCents = readJsonMoneyCents(line, 'priceCents', 'price');
+          if (line.effectiveLineTotalCents !== undefined && line.effectiveLineTotalCents !== null) {
+            paidLineTotalCents += Math.round(Number(line.effectiveLineTotalCents));
+          } else {
+            paidLineTotalCents += mulCents(lPriceCents, lQty);
+          }
+
+          const lCostCents = readJsonMoneyCents(line, 'costCents', 'cost');
+          totalCostCents += mulCents(lCostCents, lQty);
+        });
+
+        const EPS = 1e-6;
+        if (returnQty > originalQty + EPS)
           throw new Error(`Cannot return more than sold for product ${productId}`);
 
         const priorReturnDocs = db
@@ -139,32 +165,31 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
             }
           } catch (e) {}
         }
-        if (priorReturnedQty + returnQty > saleItem.qty) {
+
+        const cumulativeQty = priorReturnedQty + returnQty;
+        if (cumulativeQty > originalQty + EPS) {
           throw new Error(`Cumulative return exceeds sold qty for product ${productId}`);
         }
 
-        // Recompute amounts using integer cents internally
-        const saleItemPriceCents = readJsonMoneyCents(saleItem, 'priceCents', 'price');
-        const saleItemCostCents = readJsonMoneyCents(saleItem, 'costCents', 'cost');
-        const originalQty = saleItem.qty || 1;
-
-        // M4: Refund actual paid price per line (with remainder allocation), legacy fallback to catalog price
-        let paidLineTotalCents;
-        if (saleItem.effectiveLineTotalCents !== undefined && saleItem.effectiveLineTotalCents !== null) {
-          paidLineTotalCents = Math.round(Number(saleItem.effectiveLineTotalCents));
+        const refundedBeforeCents = Math.round(
+          (paidLineTotalCents * priorReturnedQty) / originalQty
+        );
+        let refundedAfterCents;
+        if (cumulativeQty >= originalQty - EPS) {
+          refundedAfterCents = paidLineTotalCents; // full return: exact remainder, no leak
         } else {
-          paidLineTotalCents = mulCents(saleItemPriceCents, originalQty);
+          refundedAfterCents = Math.round((paidLineTotalCents * cumulativeQty) / originalQty);
         }
 
-        const baseUnitCents = Math.floor(paidLineTotalCents / originalQty);
-        const remainderCents = paidLineTotalCents % originalQty;
-        const cumulativeRefundFor = (k) => k * baseUnitCents + Math.min(k, remainderCents);
+        let lineRefundCents = refundedAfterCents - refundedBeforeCents;
+        // safety cap
+        lineRefundCents = Math.max(
+          0,
+          Math.min(lineRefundCents, paidLineTotalCents - refundedBeforeCents)
+        );
 
-        const alreadyRefundedCents = cumulativeRefundFor(priorReturnedQty);
-        const newlyRefundedCents = cumulativeRefundFor(priorReturnedQty + returnQty);
-        const lineRefundCents = newlyRefundedCents - alreadyRefundedCents;
-
-        const lineCogsCents = mulCents(saleItemCostCents, returnQty);
+        const avgCostCents = originalQty > 0 ? Math.round(totalCostCents / originalQty) : 0;
+        const lineCogsCents = Math.round(avgCostCents * returnQty);
         const lineRefund = fromCents(lineRefundCents);
         const lineCogs = fromCents(lineCogsCents);
 
@@ -173,17 +198,17 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
 
         returnDetails.push({
           productId,
-          name: saleItem.name,
+          name: firstItemName,
           returnQty,
           refundPrice: fromCents(Math.round(lineRefundCents / returnQty)), // average unit refund
-          cost: fromCents(saleItemCostCents),
+          cost: fromCents(avgCostCents),
           lineRefund,
           lineCogs,
           lineRefundCents,
           lineCogsCents,
         });
 
-        stockUpdates.push({ productId, returnQty, cost: saleItem.cost || 0 });
+        stockUpdates.push({ productId, returnQty, cost: fromCents(avgCostCents) });
       });
 
       const refundAmount = fromCents(refundAmountCents);

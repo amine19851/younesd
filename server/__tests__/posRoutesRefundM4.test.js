@@ -33,9 +33,11 @@ describe('M4 Refund Parity', () => {
     token = jwt.sign({ uid: 1, username: 'admin', role: 'admin' }, process.env.JWT_SECRET);
 
     const uniqueBarcode = 'REF123-' + Date.now();
-    const info = db.prepare('INSERT INTO products (name, buyPrice, sellPrice, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?)').run(
-      'Test Refund Product', 10, 20, uniqueBarcode, 100, 0
-    );
+    const info = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('Test Refund Product', 10, 20, uniqueBarcode, 100, 0);
     productId = info.lastInsertRowid;
   });
 
@@ -58,13 +60,13 @@ describe('M4 Refund Parity', () => {
         cart: [{ id: productId, qty: 3, isScale: false, subtotal: 60 }],
         globalDiscount: 10,
         amountPaid: 50,
-        idempotencyKey: 'test-chk-1-' + Date.now()
-      })
+        idempotencyKey: 'test-chk-1-' + Date.now(),
+      }),
     });
     const checkoutBody = await checkoutRes.json();
     if (checkoutRes.status !== 200) console.error(checkoutBody);
     expect(checkoutRes.status).toBe(200);
-    
+
     const saleId = checkoutBody.document.id;
 
     const returnRes = await fetch(`${baseUrl}/api/returns`, {
@@ -73,16 +75,16 @@ describe('M4 Refund Parity', () => {
       body: JSON.stringify({
         originalDocId: saleId,
         items: [{ productId, returnQty: 3 }],
-        idempotencyKey: 'test-ret-1-' + Date.now()
-      })
+        idempotencyKey: 'test-ret-1-' + Date.now(),
+      }),
     });
     const returnBody = await returnRes.json();
     if (returnRes.status !== 200) console.error(returnBody);
     expect(returnRes.status).toBe(200);
-    
+
     const returnDetails = returnBody.document.details;
     const itemRefund = returnDetails.items[0];
-    
+
     expect(itemRefund.lineRefundCents).toBe(5000);
     expect(itemRefund.lineRefund).toBe(50);
   });
@@ -95,8 +97,8 @@ describe('M4 Refund Parity', () => {
         cart: [{ id: productId, qty: 3, isScale: false, subtotal: 60 }],
         globalDiscount: 1,
         amountPaid: 59,
-        idempotencyKey: 'test-chk-2-' + Date.now()
-      })
+        idempotencyKey: 'test-chk-2-' + Date.now(),
+      }),
     });
     const checkoutBody = await checkoutRes.json();
     expect(checkoutRes.status).toBe(200);
@@ -109,8 +111,8 @@ describe('M4 Refund Parity', () => {
       body: JSON.stringify({
         originalDocId: saleId,
         items: [{ productId, returnQty: 1 }],
-        idempotencyKey: 'test-ret-2-1-' + Date.now()
-      })
+        idempotencyKey: 'test-ret-2-1-' + Date.now(),
+      }),
     });
     expect(return1Res.status).toBe(200);
     const return1Body = await return1Res.json();
@@ -123,12 +125,12 @@ describe('M4 Refund Parity', () => {
       body: JSON.stringify({
         originalDocId: saleId,
         items: [{ productId, returnQty: 1 }],
-        idempotencyKey: 'test-ret-2-2-' + Date.now()
-      })
+        idempotencyKey: 'test-ret-2-2-' + Date.now(),
+      }),
     });
     expect(return2Res.status).toBe(200);
     const return2Body = await return2Res.json();
-    expect(return2Body.document.details.items[0].lineRefundCents).toBe(1967);
+    expect(return2Body.document.details.items[0].lineRefundCents).toBe(1966);
 
     // Return 3
     const return3Res = await fetch(`${baseUrl}/api/returns`, {
@@ -137,24 +139,61 @@ describe('M4 Refund Parity', () => {
       body: JSON.stringify({
         originalDocId: saleId,
         items: [{ productId, returnQty: 1 }],
-        idempotencyKey: 'test-ret-2-3-' + Date.now()
-      })
+        idempotencyKey: 'test-ret-2-3-' + Date.now(),
+      }),
     });
     expect(return3Res.status).toBe(200);
     const return3Body = await return3Res.json();
-    expect(return3Body.document.details.items[0].lineRefundCents).toBe(1966);
+    expect(return3Body.document.details.items[0].lineRefundCents).toBe(1967);
   });
 
   it('3. Legacy pre-M2 sale -> falls back to priceCents safely', async () => {
-    const legacyTx = db.prepare('INSERT INTO transactions (date, type, amount, remainingDebt, method, items) VALUES (?, ?, ?, ?, ?, ?)').run(
-      new Date().toISOString(), 'sale', 40, 0, 'cash',
-      JSON.stringify([{ id: productId, name: 'Legacy', qty: 2, price: 20, priceCents: 2000, cost: 10, costCents: 1000 }])
-    );
+    const legacyTx = db
+      .prepare(
+        'INSERT INTO transactions (date, type, amount, remainingDebt, method, items) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        new Date().toISOString(),
+        'sale',
+        40,
+        0,
+        'cash',
+        JSON.stringify([
+          {
+            id: productId,
+            name: 'Legacy',
+            qty: 2,
+            price: 20,
+            priceCents: 2000,
+            cost: 10,
+            costCents: 1000,
+          },
+        ])
+      );
     const saleId = `RCPT-${legacyTx.lastInsertRowid.toString().padStart(6, '0')}`;
-    
-    db.prepare('INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      saleId, 'sale', new Date().toISOString(), 40, 'completed', 
-      JSON.stringify({ cart: [{ id: productId, name: 'Legacy', qty: 2, price: 20, priceCents: 2000, cost: 10, costCents: 1000 }] }), '{}'
+
+    db.prepare(
+      'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      saleId,
+      'sale',
+      new Date().toISOString(),
+      40,
+      'completed',
+      JSON.stringify({
+        cart: [
+          {
+            id: productId,
+            name: 'Legacy',
+            qty: 2,
+            price: 20,
+            priceCents: 2000,
+            cost: 10,
+            costCents: 1000,
+          },
+        ],
+      }),
+      '{}'
     );
 
     const returnRes = await fetch(`${baseUrl}/api/returns`, {
@@ -163,13 +202,253 @@ describe('M4 Refund Parity', () => {
       body: JSON.stringify({
         originalDocId: saleId,
         items: [{ productId, returnQty: 1 }],
-        idempotencyKey: 'test-ret-3-' + Date.now()
-      })
+        idempotencyKey: 'test-ret-3-' + Date.now(),
+      }),
     });
     const returnBody = await returnRes.json();
     if (returnRes.status !== 200) console.error(returnBody);
     expect(returnRes.status).toBe(200);
-    
+
     expect(returnBody.document.details.items[0].lineRefundCents).toBe(2000);
+  });
+
+  it('4. Fractional isScale full return', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1.5, isScale: true, subtotal: 30 }],
+        globalDiscount: 5,
+        amountPaid: 25,
+        idempotencyKey: 'test-chk-4-' + Date.now(),
+      }),
+    });
+    const checkoutBody = await checkoutRes.json();
+    expect(checkoutRes.status).toBe(200);
+    const saleId = checkoutBody.document.id;
+
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 1.5 }],
+        idempotencyKey: 'test-ret-4-' + Date.now(),
+      }),
+    });
+    const returnBody = await returnRes.json();
+    expect(returnRes.status).toBe(200);
+    expect(returnBody.document.details.items[0].lineRefundCents).toBe(2500);
+  });
+
+  it('5. Fractional isScale partial return (0.5 of 1.5 twice)', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1.5, isScale: true, subtotal: 30 }],
+        globalDiscount: 5,
+        amountPaid: 25,
+        idempotencyKey: 'test-chk-5-' + Date.now(),
+      }),
+    });
+    const checkoutBody = await checkoutRes.json();
+    const saleId = checkoutBody.document.id;
+
+    const return1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 0.5 }],
+        idempotencyKey: 'test-ret-5-1-' + Date.now(),
+      }),
+    });
+    const return1Body = await return1Res.json();
+    expect(return1Body.document.details.items[0].lineRefundCents).toBe(833);
+
+    const return2Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 0.5 }],
+        idempotencyKey: 'test-ret-5-2-' + Date.now(),
+      }),
+    });
+    const return2Body = await return2Res.json();
+    expect(return2Body.document.details.items[0].lineRefundCents).toBe(834);
+
+    const return3Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 0.5 }],
+        idempotencyKey: 'test-ret-5-3-' + Date.now(),
+      }),
+    });
+    const return3Body = await return3Res.json();
+    expect(return3Body.document.details.items[0].lineRefundCents).toBe(833);
+  });
+
+  it('6. Single over-return', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1, isScale: false, subtotal: 20 }],
+        amountPaid: 20,
+        idempotencyKey: 'test-chk-6-' + Date.now(),
+      }),
+    });
+    const saleId = (await checkoutRes.json()).document.id;
+
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 2 }],
+        idempotencyKey: 'test-ret-6-' + Date.now(),
+      }),
+    });
+    expect(returnRes.status).toBe(400);
+  });
+
+  it('7. Cumulative over-return', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1, isScale: false, subtotal: 20 }],
+        amountPaid: 20,
+        idempotencyKey: 'test-chk-7-' + Date.now(),
+      }),
+    });
+    const saleId = (await checkoutRes.json()).document.id;
+
+    await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 1 }],
+        idempotencyKey: 'test-ret-7-1-' + Date.now(),
+      }),
+    });
+
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 0.1 }],
+        idempotencyKey: 'test-ret-7-2-' + Date.now(),
+      }),
+    });
+    expect(returnRes.status).toBe(400);
+  });
+
+  it('8. Duplicate refund replay idempotency & ledger writes', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1, isScale: false, subtotal: 20 }],
+        amountPaid: 20,
+        idempotencyKey: 'test-chk-8-' + Date.now(),
+      }),
+    });
+    const saleId = (await checkoutRes.json()).document.id;
+
+    const payload = {
+      originalDocId: saleId,
+      items: [{ productId, returnQty: 1 }],
+      refundMethod: 'cash',
+      idempotencyKey: 'test-ret-8-' + Date.now(),
+    };
+
+    const r1 = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    });
+    expect(r1.status).toBe(200);
+
+    const r2 = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    });
+    expect(r2.status).toBe(200);
+
+    const data2 = await r2.json();
+    expect(data2.duplicate).toBe(true);
+
+    const docId = data2.document.id;
+    const ledgerEntries = db.prepare('SELECT * FROM ledger WHERE documentRef = ?').all(docId);
+    expect(ledgerEntries.length).toBe(4);
+  });
+
+  it('9. Atomic rollback', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1, isScale: false, subtotal: 20 }],
+        amountPaid: 20,
+        idempotencyKey: 'test-chk-9-' + Date.now(),
+      }),
+    });
+    const saleId = (await checkoutRes.json()).document.id;
+
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [
+          { productId, returnQty: 1 },
+          { productId: 99999, returnQty: 1 },
+        ],
+        idempotencyKey: 'test-ret-9-' + Date.now(),
+      }),
+    });
+    expect(returnRes.status).toBe(400);
+
+    const returnDocs = db.prepare('SELECT * FROM documents WHERE type = ?').all('return');
+    const docForThisSale = returnDocs.find(d => JSON.parse(d.details).originalDocId === saleId);
+    expect(docForThisSale).toBeUndefined();
+  });
+
+  it('10. Duplicate product lines in one sale', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [
+          { id: productId, qty: 1, isScale: false, subtotal: 20 },
+          { id: productId, qty: 2, isScale: false, subtotal: 40 },
+        ],
+        globalDiscount: 6,
+        amountPaid: 54,
+        idempotencyKey: 'test-chk-10-' + Date.now(),
+      }),
+    });
+    const saleId = (await checkoutRes.json()).document.id;
+
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 3 }],
+        idempotencyKey: 'test-ret-10-' + Date.now(),
+      }),
+    });
+    const returnBody = await returnRes.json();
+    expect(returnRes.status).toBe(200);
+    expect(returnBody.document.details.items[0].lineRefundCents).toBe(5400);
   });
 });
