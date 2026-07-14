@@ -10,11 +10,8 @@ describe('money cents dual-write triggers', () => {
 process.env.DATABASE_DIR = ${JSON.stringify(tempDir)};
 process.env.JWT_SECRET = '12345678901234567890123456789012';
 const path = require('path');
-const {
-  db,
-  ensureMoneyCentsColumns,
-  ensureMoneyCentsTriggers
-} = require(path.join(process.cwd(), 'server', 'db.js'));
+const { initDatabase } = require(path.join(process.cwd(), 'server', 'db.js'));
+const { db, ensureMoneyCentsColumns, ensureMoneyCentsTriggers } = initDatabase(process.env.DATABASE_DIR);
 
 ensureMoneyCentsColumns();
 ensureMoneyCentsTriggers();

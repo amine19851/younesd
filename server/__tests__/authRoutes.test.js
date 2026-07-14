@@ -4,22 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 
-// 1. Set Environment Variables BEFORE importing server
-const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-auth-test-'));
-process.env.NODE_ENV = 'test';
-process.env.DATABASE_DIR = tempDir;
-process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
-
-// 2. Import server and db
-import serverModule from '../index.js';
-const { app, db, server } = serverModule;
+import { createTestApp } from '../testUtils/createTestApp.js';
 
 describe('Auth Routes (Login)', () => {
+  let app, db, cleanup;
   let testServer;
   let port;
   let baseUrl;
 
   beforeAll(async () => {
+    const testApp = createTestApp();
+    app = testApp.app;
+    db = testApp.db;
+    cleanup = testApp.cleanup;
     // Start the local test server
     await new Promise(resolve => {
       testServer = app.listen(0, '127.0.0.1', () => {
@@ -31,20 +28,11 @@ describe('Auth Routes (Login)', () => {
   });
 
   afterAll(async () => {
-    // Close the HTTP server
+    if (cleanup) cleanup();
     await new Promise(resolve => {
-      if (testServer) testServer.close(() => resolve());
+      if (typeof testServer !== 'undefined' && testServer) testServer.close(() => resolve());
       else resolve();
     });
-
-    // Clean up temporary DB directory
-    try {
-      if (fs.existsSync(tempDir)) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
-    } catch (err) {
-      // Ignore cleanup errors on Windows
-    }
   });
 
   beforeEach(() => {

@@ -11,7 +11,8 @@ if (!JWT_SECRET || JWT_SECRET.length < 24) {
 const PUBLIC_PATHS = ['/auth/login', '/health', '/ip', '/heartbeat'];
 
 function authMiddleware(req, res, next) {
-  if (process.env.NODE_ENV === 'test') {
+  const env = (req.app && req.app.get('env')) || process.env.NODE_ENV;
+  if (env === 'test') {
     const role = req.headers['x-test-role'] || 'admin';
     req.user = { uid: 999, username: 'test_user', role };
     return next();

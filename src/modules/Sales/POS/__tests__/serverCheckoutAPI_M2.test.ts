@@ -2,19 +2,20 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import 'fake-indexeddb/auto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import process from 'process';
 
-process.env.NODE_ENV = 'test';
-// @ts-expect-error // Server module lacks type definitions
-import serverModule from '../../../../../server/index.js';
-const { app, db } = serverModule;
+import { createTestApp } from '../../../../../server/testUtils/createTestApp.js';
 
 describe('M2 Checkout Discounts Behavioral Expectations', () => {
+  let app: unknown, db: unknown, cleanup: (() => void) | undefined;
   let testServer: Server;
   let port: number;
   let baseUrl: string;
 
   beforeAll(async () => {
+    const testApp = createTestApp();
+    app = testApp.app;
+    db = testApp.db;
+    cleanup = testApp.cleanup;
     await new Promise<void>(resolve => {
       testServer = app.listen(0, '127.0.0.1', () => {
         port = (testServer.address() as AddressInfo).port;
@@ -31,8 +32,10 @@ describe('M2 Checkout Discounts Behavioral Expectations', () => {
   });
 
   afterAll(async () => {
+    if (cleanup) cleanup();
     await new Promise<void>(resolve => {
-      testServer.close(() => resolve());
+      if (typeof testServer !== 'undefined' && testServer) testServer.close(() => resolve());
+      else resolve();
     });
   });
 

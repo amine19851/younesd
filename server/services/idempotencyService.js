@@ -1,3 +1,4 @@
-const { db } = require('../db');
-const idem = require('../idempotency').makeIdempotency(db);
-module.exports = { idem };
+const { makeIdempotency } = require('../idempotency');
+module.exports = function getIdempotency(db) {
+  return makeIdempotency(db);
+};

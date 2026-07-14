@@ -37,7 +37,11 @@ type TestDatabase = {
 };
 
 let db: TestDatabase;
-let runBackup: (isManual?: boolean, overrideDest?: string | null) => Promise<string>;
+let runBackup: (
+  db: TestDatabase,
+  isManual?: boolean,
+  overrideDest?: string | null
+) => Promise<string>;
 let restoreBackup: (srcPath: string, targetDbPath: string) => void;
 
 describe('Backup and Restore Integration', () => {
@@ -50,10 +54,16 @@ describe('Backup and Restore Integration', () => {
     vi.resetModules();
     process.env.DATABASE_DIR = testDbDir;
 
-    db = (await import('../../../../server/db')).db as unknown as TestDatabase;
+    const { initDatabase } = await import('../../../../server/db');
+    const dbCtx = initDatabase(testDbDir) as unknown as { db: TestDatabase };
+    db = dbCtx.db;
     const backupService =
       (await import('../../../../server/services/backupService')) as unknown as {
-        runBackup: (isManual?: boolean, overrideDest?: string | null) => Promise<string>;
+        runBackup: (
+          db: TestDatabase,
+          isManual?: boolean,
+          overrideDest?: string | null
+        ) => Promise<string>;
         restoreBackup: (srcPath: string, targetDbPath: string) => void;
       };
     runBackup = backupService.runBackup;
@@ -100,8 +110,8 @@ describe('Backup and Restore Integration', () => {
   });
 
   it('should backup, mutate data, and restore back to original state perfectly', async () => {
-    // 1. Run the backup routine to a temp location
-    const createdBackupPath = await runBackup(true, backupFile);
+    // 1. Take a manual backup of the PRE-MUTATED state
+    const createdBackupPath = await runBackup(db, true, backupFile);
     expect(fs.existsSync(createdBackupPath)).toBe(true);
 
     // 2. Wipe/mutate the DB

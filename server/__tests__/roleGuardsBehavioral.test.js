@@ -3,20 +3,19 @@ import os from 'os';
 import fs from 'fs';
 import path from 'path';
 
-const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-roleguard-test-'));
-process.env.NODE_ENV = 'test';
-process.env.DATABASE_DIR = tempDir;
-process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
-
-import serverModule from '../index.js';
-const { app } = serverModule;
+import { createTestApp } from '../testUtils/createTestApp.js';
 
 describe('Role Guard Behavioral Tests', () => {
+  let app, db, cleanup;
   let testServer;
   let port;
   let baseUrl;
 
   beforeAll(async () => {
+    const testApp = createTestApp();
+    app = testApp.app;
+    db = testApp.db;
+    cleanup = testApp.cleanup;
     await new Promise(resolve => {
       testServer = app.listen(0, '127.0.0.1', () => {
         port = testServer.address().port;
@@ -27,23 +26,27 @@ describe('Role Guard Behavioral Tests', () => {
   });
 
   afterAll(async () => {
+    if (cleanup) cleanup();
     await new Promise(resolve => {
-      if (testServer) testServer.close(() => resolve());
+      if (typeof testServer !== 'undefined' && testServer) testServer.close(() => resolve());
       else resolve();
     });
-    try {
-      if (fs.existsSync(tempDir)) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
-    } catch (err) {}
   });
-
   describe('GET /api/products (Requires admin/manager/cashier)', () => {
     it('rejects unauthenticated request', async () => {
-      process.env.NODE_ENV = 'production'; // bypass test stub
-      const res = await fetch(`${baseUrl}/api/products`);
+      const prodApp = createTestApp({ NODE_ENV: 'production' });
+      let prodServer, prodBaseUrl;
+      await new Promise(resolve => {
+        prodServer = prodApp.app.listen(0, '127.0.0.1', () => {
+          prodBaseUrl = `http://127.0.0.1:${prodServer.address().port}`;
+          resolve();
+        });
+      });
+      const res = await fetch(`${prodBaseUrl}/api/products`);
       expect(res.status).toBe(401);
-      process.env.NODE_ENV = 'test'; // restore
+
+      prodServer.close();
+      prodApp.cleanup();
     });
 
     it('rejects authenticated user without required role', async () => {
@@ -65,6 +68,7 @@ describe('Role Guard Behavioral Tests', () => {
   });
 
   describe('POST /api/customers (Requires admin/manager)', () => {
+    let app, db, cleanup;
     it('rejects cashier (insufficient role)', async () => {
       const res = await fetch(`${baseUrl}/api/customers`, {
         method: 'POST',
@@ -93,6 +97,7 @@ describe('Role Guard Behavioral Tests', () => {
   });
 
   describe('POST /api/system/data-doctor/log (Requires admin)', () => {
+    let app, db, cleanup;
     it('rejects manager (insufficient role)', async () => {
       const res = await fetch(`${baseUrl}/api/system/data-doctor/log`, {
         method: 'POST',

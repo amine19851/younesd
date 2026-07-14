@@ -1,138 +1,140 @@
 const express = require('express');
-const router = express.Router();
-const { db } = require('../db');
 const socketService = require('../services/socketService');
 const { activeClients } = socketService;
 const { genAI, getGeminiModelName } = require('../services/aiService');
 const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
+module.exports = function createRouter(dbCtx) {
+  const { db, recordStockLedgerEntry } = dbCtx;
+  const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
+  const router = express.Router();
 
-let _io = null;
-const setIo = instance => {
-  _io = instance;
-};
-const io = {
-  emit: (...args) => {
-    if (_io) _io.emit(...args);
-  },
-};
+  let _io = null;
+  const setIo = instance => {
+    _io = instance;
+  };
+  const io = {
+    emit: (...args) => {
+      if (_io) _io.emit(...args);
+    },
+  };
 
-let isPOSLocked = false;
+  let isPOSLocked = false;
 
-router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
-  try {
-    const { barcode } = req.body;
-    if (!barcode) return res.status(400).json({ success: false, error: 'No barcode' });
+  router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+    try {
+      const { barcode } = req.body;
+      if (!barcode) return res.status(400).json({ success: false, error: 'No barcode' });
 
-    // Query local DB
-    const stmt = db.prepare(
-      'SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1'
-    );
-    const product = stmt.get(barcode, barcode);
+      // Query local DB
+      const stmt = db.prepare(
+        'SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1'
+      );
+      const product = stmt.get(barcode, barcode);
 
-    if (product) {
-      // Parse JSON fields
-      product.expiryBatches = JSON.parse(product.expiryBatches || '[]');
-      product.salesHistory = JSON.parse(product.salesHistory || '[]');
-      product.metadata = JSON.parse(product.metadata || '{}');
+      if (product) {
+        // Parse JSON fields
+        product.expiryBatches = JSON.parse(product.expiryBatches || '[]');
+        product.salesHistory = JSON.parse(product.salesHistory || '[]');
+        product.metadata = JSON.parse(product.metadata || '{}');
 
-      // Emit to desktop
-      io.emit('phone_scan_barcode', product);
-      return res.json({ success: true, product });
-    } else {
-      return res.json({ success: false, error: 'Product not found' });
+        // Emit to desktop
+        io.emit('phone_scan_barcode', product);
+        return res.json({ success: true, product });
+      } else {
+        return res.json({ success: false, error: 'Product not found' });
+      }
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
     }
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
+  });
 
-router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
-  try {
-    const { text } = req.body;
-    if (!text) return res.status(400).json({ success: false, error: 'No text' });
+  router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
+    try {
+      const { text } = req.body;
+      if (!text) return res.status(400).json({ success: false, error: 'No text' });
 
-    const geminiModelName = getGeminiModelName ? getGeminiModelName() : 'gemini-1.5-flash';
+      const geminiModelName = getGeminiModelName ? getGeminiModelName(db) : 'gemini-1.5-flash';
 
-    const model = genAI.getGenerativeModel({
-      model: geminiModelName,
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'object',
-          properties: {
-            meta: {
-              type: 'object',
-              properties: {
-                supplierName: { type: 'string' },
-                invoiceNumber: { type: 'string' },
-                date: { type: 'string' },
-                subtotal: { type: 'number' },
-                discount: { type: 'number' },
-                totalTTC: { type: 'number' },
-              },
-            },
-            products: {
-              type: 'array',
-              items: {
+      const model = genAI.getGenerativeModel({
+        model: geminiModelName,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'object',
+            properties: {
+              meta: {
                 type: 'object',
                 properties: {
-                  productName: { type: 'string' },
-                  qty: { type: 'number' },
-                  buyPrice: { type: 'number' },
-                  total: { type: 'number' },
+                  supplierName: { type: 'string' },
+                  invoiceNumber: { type: 'string' },
+                  date: { type: 'string' },
+                  subtotal: { type: 'number' },
+                  discount: { type: 'number' },
+                  totalTTC: { type: 'number' },
+                },
+              },
+              products: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    productName: { type: 'string' },
+                    qty: { type: 'number' },
+                    buyPrice: { type: 'number' },
+                    total: { type: 'number' },
+                  },
                 },
               },
             },
           },
         },
-      },
-    });
-    const prompt = `Extract wholesale invoice items from the following raw text scanned via OCR. 
+      });
+      const prompt = `Extract wholesale invoice items from the following raw text scanned via OCR. 
     Format the output as a clean JSON array containing objects with: { productName, barcode, buyingPrice, quantity }.
     Context: Algerian retail market (DZD). Raw Text: ${text}`;
 
-    const result = await model.generateContent(prompt);
-    const jsonStr = result.response
-      .text()
-      .replace(/```json/g, '')
-      .replace(/```/g, '')
-      .trim();
-    const invoiceDraft = JSON.parse(jsonStr);
+      const result = await model.generateContent(prompt);
+      const jsonStr = result.response
+        .text()
+        .replace(/```json/g, '')
+        .replace(/```/g, '')
+        .trim();
+      const invoiceDraft = JSON.parse(jsonStr);
 
-    io.emit('phone_scan_ocr_invoice', invoiceDraft);
-    res.json({ success: true, items: invoiceDraft });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
+      io.emit('phone_scan_ocr_invoice', invoiceDraft);
+      res.json({ success: true, items: invoiceDraft });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
 
-// 🚀 قفل الكاشير عن بعد
-router.post('/phone/remote-lock', requireRole('admin'), (req, res) => {
-  isPOSLocked = !isPOSLocked;
-  io.emit('remote_lock', { locked: isPOSLocked });
-  res.json({ success: true, locked: isPOSLocked });
-});
+  // 🚀 قفل الكاشير عن بعد
+  router.post('/phone/remote-lock', requireRole('admin'), (req, res) => {
+    isPOSLocked = !isPOSLocked;
+    io.emit('remote_lock', { locked: isPOSLocked });
+    res.json({ success: true, locked: isPOSLocked });
+  });
 
-// 🚀 جلب حالة قفل الكاشير الحالية
-router.get('/phone/remote-status', (req, res) => {
-  res.json({ locked: isPOSLocked });
-});
+  // 🚀 جلب حالة قفل الكاشير الحالية
+  router.get('/phone/remote-status', (req, res) => {
+    res.json({ locked: isPOSLocked });
+  });
 
-//  محادثة الذكاء الاصطناعي الإدارية (تحليل بيانات المحل للمالك)
-router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res) => {
-  try {
-    const { query } = req.body;
-    if (!query) return res.status(400).json({ success: false, error: 'لا يوجد سؤال.' });
+  //  محادثة الذكاء الاصطناعي الإدارية (تحليل بيانات المحل للمالك)
+  router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res) => {
+    try {
+      const { query } = req.body;
+      if (!query) return res.status(400).json({ success: false, error: 'لا يوجد سؤال.' });
 
-    const products = db
-      .prepare('SELECT name, shopStock, warehouseStock, buyPrice, sellPrice FROM products')
-      .all();
-    const lowStock = products.filter(p => p.shopStock + p.warehouseStock <= 10).slice(0, 10);
-    const stats = getLiveTickerData();
+      const products = db
+        .prepare('SELECT name, shopStock, warehouseStock, buyPrice, sellPrice FROM products')
+        .all();
+      const lowStock = products.filter(p => p.shopStock + p.warehouseStock <= 10).slice(0, 10);
+      const stats = getLiveTickerData(db);
 
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
-    const prompt = `أنت الخبير المالي ومساعد المدير الذكي لمتجر YounesPOS. 
+      const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+      const prompt = `أنت الخبير المالي ومساعد المدير الذكي لمتجر YounesPOS. 
     قم بالإجابة على سؤال المدير التالي باللغة العربية بذكاء واختصار وبطريقة مهنية بناءً على بيانات المتجر الحالية:
     
     البيانات الحالية للمحل:
@@ -145,42 +147,43 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
     سؤال المدير: "${query}"
     الإجابة:`;
 
-    const result = await model.generateContent(prompt);
-    res.json({ success: true, answer: result.response.text().trim() });
-  } catch (error) {
-    console.error('Analytics Error:', error);
-    res.status(500).json({ success: false, error: 'فشل مساعد الذكاء الاصطناعي.' });
-  }
-});
+      const result = await model.generateContent(prompt);
+      res.json({ success: true, answer: result.response.text().trim() });
+    } catch (error) {
+      console.error('Analytics Error:', error);
+      res.status(500).json({ success: false, error: 'فشل مساعد الذكاء الاصطناعي.' });
+    }
+  });
 
-router.post('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
-  try {
-    const { barcode, imageBase64, createdAt } = req.body;
-    const stmt = db.prepare(
-      `INSERT INTO ghost_items (barcode, imageBase64, createdAt) VALUES (?, ?, ?)`
-    );
-    const info = stmt.run(
-      barcode || '',
-      imageBase64 || null,
-      createdAt || new Date().toISOString()
-    );
-    res.json({ id: info.lastInsertRowid, barcode, status: 'pending' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  router.post('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
+    try {
+      const { barcode, imageBase64, createdAt } = req.body;
+      const stmt = db.prepare(
+        `INSERT INTO ghost_items (barcode, imageBase64, createdAt) VALUES (?, ?, ?)`
+      );
+      const info = stmt.run(
+        barcode || '',
+        imageBase64 || null,
+        createdAt || new Date().toISOString()
+      );
+      res.json({ id: info.lastInsertRowid, barcode, status: 'pending' });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
-router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
-  try {
-    const rows = db
-      .prepare(
-        `SELECT id, barcode, createdAt, status FROM ghost_items WHERE status = 'pending' ORDER BY createdAt DESC`
-      )
-      .all();
-    res.json(rows);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
+    try {
+      const rows = db
+        .prepare(
+          `SELECT id, barcode, createdAt, status FROM ghost_items WHERE status = 'pending' ORDER BY createdAt DESC`
+        )
+        .all();
+      res.json(rows);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
-module.exports = { router, setIo };
+  return { router, setIo };
+};

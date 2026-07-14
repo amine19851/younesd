@@ -32,9 +32,12 @@ function errorHandler(err, req, res, next) {
   console.error(JSON.stringify(errorLog, null, 2));
   console.error('======================\n');
 
-  const payload = { success: false, error: err.message || 'Internal Server Error' };
+  const isServerError = status >= 500;
+  const clientErrorMessage = isServerError ? 'Internal Server Error' : err.message || 'Error';
+
+  const payload = { success: false, error: clientErrorMessage };
   if (!IS_PROD) payload.stack = err.stack;
-  else payload.errorId = Date.now().toString(36);
+  else if (isServerError) payload.errorId = Date.now().toString(36);
 
   res.status(status).json(payload);
 }

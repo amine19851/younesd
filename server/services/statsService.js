@@ -1,7 +1,6 @@
-const { db } = require('../db');
 const { fromCents } = require('../money');
 
-function getLiveTickerData() {
+function getLiveTickerData(db) {
   try {
     const today = new Date().toISOString().split('T')[0];
 

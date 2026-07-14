@@ -8,11 +8,12 @@ let io = null;
 let wss = null;
 const activeClients = []; // SAME structure/reference used by index.js broadcasts
 
-function initRealtime(server) {
+function initRealtime(server, config = {}) {
+  const env = config.NODE_ENV || process.env.NODE_ENV;
   io = new Server(server, { cors: corsOptions });
 
   io.use((socket, next) => {
-    if (process.env.NODE_ENV === 'test') {
+    if (env === 'test' && process.env.VITEST) {
       const role = socket.handshake.headers['x-test-role'] || 'admin';
       socket.user = { uid: 999, username: 'test_user', role };
       return next();
@@ -47,7 +48,7 @@ function initRealtime(server) {
   server.on('upgrade', (request, socket, head) => {
     const pathname = new URL(request.url, `http://${request.headers.host}`).pathname;
     if (pathname === '/api/live-ticker') {
-      if (process.env.NODE_ENV !== 'test') {
+      if (env !== 'test') {
         const searchParams = new URL(request.url, `http://${request.headers.host}`).searchParams;
         const token = searchParams.get('token');
         if (!token) {

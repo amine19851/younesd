@@ -4,23 +4,20 @@ import fs from 'fs';
 import path from 'path';
 import jwt from 'jsonwebtoken';
 
-// Set isolated DB environment BEFORE importing server
-const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-refund-test-'));
-process.env.NODE_ENV = 'test';
-process.env.DATABASE_DIR = tempDir;
-process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
-
-// Import server
-import serverModule from '../index.js';
-const { app, db } = serverModule;
+import { createTestApp } from '../testUtils/createTestApp.js';
 
 describe('M4 Refund Parity', () => {
+  let app, db, cleanup;
   let testServer;
   let baseUrl;
   let token;
   let productId;
 
   beforeAll(async () => {
+    const testApp = createTestApp();
+    app = testApp.app;
+    db = testApp.db;
+    cleanup = testApp.cleanup;
     // Start local HTTP server
     await new Promise(resolve => {
       testServer = app.listen(0, '127.0.0.1', () => {
@@ -42,16 +39,12 @@ describe('M4 Refund Parity', () => {
   });
 
   afterAll(async () => {
+    if (cleanup) cleanup();
     await new Promise(resolve => {
-      if (testServer) testServer.close(() => resolve());
+      if (typeof testServer !== 'undefined' && testServer) testServer.close(() => resolve());
       else resolve();
     });
-    db.close();
-    if (fs.existsSync(tempDir)) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
   });
-
   it('1. New sale with global discount -> full return refunds exactly effectiveLineTotalCents', async () => {
     const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
       method: 'POST',

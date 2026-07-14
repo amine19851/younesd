@@ -1,22 +1,22 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
-import process from 'process';
 
 import type { Server } from 'http';
 import type { AddressInfo } from 'net';
 
-process.env.NODE_ENV = 'test';
-
-// @ts-expect-error // node types
-import serverModule from '../../../../server/index.js';
-const { app, db } = serverModule;
+import { createTestApp } from '../../../../server/testUtils/createTestApp.js';
 
 describe('Server Settings API - Least Privilege', () => {
+  let app: unknown, db: unknown;
   let testServer: Server;
   let port: number;
   let baseUrl: string;
 
   beforeAll(async () => {
+    const testApp = createTestApp();
+    app = testApp.app;
+    db = testApp.db;
+
     await new Promise<void>(resolve => {
       testServer = app.listen(0, '127.0.0.1', () => {
         port = (testServer.address() as AddressInfo).port;

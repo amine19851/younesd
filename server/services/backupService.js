@@ -1,7 +1,6 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('node:os');
-const { db } = require('../db');
 
 const isTest = process.env.NODE_ENV === 'test';
 const backupsDir = isTest
@@ -21,7 +20,7 @@ function logError(context, error) {
   console.error(`❌ [${context}] ${error.message}`);
 }
 
-function runBackup(isManual = false, overrideDest = null) {
+function runBackup(db, isManual = false, overrideDest = null) {
   try {
     // Before each backup: checkpoint WAL
     db.pragma('wal_checkpoint(TRUNCATE)');
@@ -63,11 +62,11 @@ function rotateBackups(keepLastN = 30) {
   }
 }
 
-function startBackupSchedule(intervalMs = 21600000) {
+function startBackupSchedule(db, intervalMs = 21600000) {
   // 6 hours
   // Run one immediately on boot
-  runBackup(false).catch(() => {});
-  return setInterval(() => runBackup(false).catch(() => {}), intervalMs);
+  runBackup(db, false).catch(() => {});
+  return setInterval(() => runBackup(db, false).catch(() => {}), intervalMs);
 }
 
 function restoreBackup(srcPath, targetDbPath) {

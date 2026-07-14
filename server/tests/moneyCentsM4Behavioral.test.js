@@ -14,7 +14,8 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
       process.env.DATABASE_DIR = ${JSON.stringify(tempDir)};
       process.env.JWT_SECRET = '12345678901234567890123456789012';
       const path = require('path');
-      const { db, ensureMoneyCentsColumns, ensureMoneyCentsTriggers } = require(path.join(process.cwd(), 'server', 'db.js'));
+      const { initDatabase } = require(path.join(process.cwd(), 'server', 'db.js'));
+const { db, ensureMoneyCentsColumns, ensureMoneyCentsTriggers } = initDatabase(process.env.DATABASE_DIR);
       const { readMoneyCents, fromCents, toCents, mulCents } = require(path.join(process.cwd(), 'server', 'money.js'));
       ensureMoneyCentsColumns();
       ensureMoneyCentsTriggers();
@@ -136,7 +137,7 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
         .get('SL Test Product').id;
 
       // Insert stock ledger entry via the function (writes valuation_rate as REAL)
-      const { recordStockLedgerEntry } = require(path.join(process.cwd(), 'server', 'db.js'));
+      const { recordStockLedgerEntry } = initDatabase(process.env.DATABASE_DIR);
       recordStockLedgerEntry(productId, 'shop', 5, 10.00, 'Purchase Receipt', 'DOC-SL-M4');
 
       // Override valuationRateCents to disagree

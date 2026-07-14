@@ -13,12 +13,13 @@ process.env.DATABASE_DIR = tempDir;
 process.env.DATABASE_DIR = tempDir;
 
 // 2. Import server and db
-import serverModule from '../index.js';
+import { createTestApp } from '../testUtils/createTestApp.js';
+import http from 'http';
+import socketService from '../services/socketService.js';
 import env from '../config/env.js';
 
-const { server } = serverModule;
-
 describe('Realtime Channels Auth', () => {
+  let app, db, cleanup;
   let testServer;
   let port;
   let baseUrl;
@@ -28,7 +29,13 @@ describe('Realtime Channels Auth', () => {
   beforeAll(async () => {
     // Start the local test server
     await new Promise(resolve => {
-      testServer = server.listen(0, '127.0.0.1', () => {
+      const testApp = createTestApp();
+      app = testApp.app;
+      db = testApp.db;
+      cleanup = testApp.cleanup;
+      testServer = http.createServer(app);
+      socketService.initRealtime(testServer, { NODE_ENV: 'production' });
+      testServer.listen(0, '127.0.0.1', () => {
         port = testServer.address().port;
         baseUrl = `http://127.0.0.1:${port}`;
         resolve();
@@ -51,21 +58,11 @@ describe('Realtime Channels Auth', () => {
 
     // Clean up temporary DB directory
     try {
-      if (fs.existsSync(tempDir)) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
-    } catch (err) {
-      // Ignore cleanup errors on Windows
+      if (cleanup) cleanup();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch (e) {
+      console.error('Test cleanup failed:', e);
     }
-  });
-
-  beforeEach(() => {
-    // Force NODE_ENV to production to test strict verification
-    process.env.NODE_ENV = 'production';
-  });
-
-  afterEach(() => {
-    process.env.NODE_ENV = 'test';
   });
 
   describe('Socket.io Auth', () => {
