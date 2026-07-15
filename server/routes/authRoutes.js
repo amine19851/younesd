@@ -1,16 +1,14 @@
-const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 const { JWT_SECRET } = require('../config/env');
 const { runBackup } = require('../services/backupService');
 const fs = require('fs');
-
 const { authMiddleware } = require('../middleware/auth');
+const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 
 module.exports = function createRouter(dbCtx) {
-  const { db } = dbCtx;
-  const router = express.Router();
+  const { db, router } = extractRouteBoilerplate(dbCtx);
   const JWT_EXPIRES_IN = '12h';
 
   const loginLimiter = rateLimit({

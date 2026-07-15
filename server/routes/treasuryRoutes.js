@@ -1,11 +1,14 @@
-const express = require('express');
-const getIdempotency = require('../services/idempotencyService');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
+const {
+  insertDocument,
+  insertLedgerEntries,
+  emitTreasuryUpdates,
+} = require('../utils/financialWrites');
 
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry, idem, router } = extractRouteBoilerplate(dbCtx);
+  const { db, idem, router } = extractRouteBoilerplate(dbCtx);
 
   let io;
   function setIo(socketIo) {
@@ -39,186 +42,114 @@ module.exports = function createRouter(dbCtx) {
     return { valid: true };
   }
 
+  // --- Generic list helper (table names are FIXED literals only) ---
+  function list(table, key, mapRow) {
+    return asyncHandler(async (req, res) => {
+      const rows = db.prepare(`SELECT * FROM ${table}`).all();
+      res.json({ success: true, [key]: mapRow ? rows.map(mapRow) : rows });
+    });
+  }
+
+  // --- Generic financial-write factory ---
+  function financialWrite({ emitType, responseKey, getAmount, persist }) {
+    return [
+      requireRole('admin', 'manager'),
+      asyncHandler(async (req, res) => {
+        const { idempotencyKey, newDoc, entries, ...rest } = req.body;
+        if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+
+        const seen = idem.find(idempotencyKey);
+        if (seen) {
+          const dupResp = { success: true, duplicate: true };
+          if (responseKey) dupResp[responseKey] = null;
+          return res.json(dupResp);
+        }
+
+        const amount = getAmount(rest, req);
+        const val = validateFinancials(amount, newDoc, entries);
+        if (!val.valid) return res.status(400).json({ error: val.error });
+
+        const { data, idemValue, emitData } = persist(db, rest, req);
+
+        db.transaction(() => {
+          data(); // execute the domain insert
+          insertDocument(db, newDoc);
+          insertLedgerEntries(db, entries);
+          idem.record(idempotencyKey, idemValue);
+        })();
+
+        const finalData = emitData ? emitData() : rest;
+        emitTreasuryUpdates(io, db, { emitType, data: finalData, newDoc, entries });
+
+        const resp = { success: true, duplicate: false };
+        if (responseKey) resp[responseKey] = finalData;
+        res.json(resp);
+      }),
+    ];
+  }
+
   // Fixed Assets
-  router.get(
-    '/assets',
-    asyncHandler(async (req, res) => {
-      const assets = db.prepare('SELECT * FROM fixed_assets').all();
-      res.json({ success: true, assets });
-    })
-  );
+  router.get('/assets', list('fixed_assets', 'assets'));
 
   router.post(
     '/assets',
-    requireRole('admin', 'manager'),
-    asyncHandler(async (req, res) => {
-      const { idempotencyKey, newDoc, entries, ...asset } = req.body;
-      if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
-
-      const seen = idem.find(idempotencyKey);
-      if (seen) return res.json({ success: true, duplicate: true, asset: null });
-
-      const val = validateFinancials(asset.purchaseValue, newDoc, entries);
-      if (!val.valid) return res.status(400).json({ error: val.error });
-
-      db.transaction(() => {
-        // 1. Insert/Update Asset
-        db.prepare(
-          `
-        INSERT OR REPLACE INTO fixed_assets (id, name, category, purchaseDate, purchaseValue, salvageValue, usefulLifeMonths, accumulatedDepreciation, lastDepreciationDate, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `
-        ).run(
-          asset.id,
-          asset.name,
-          asset.category,
-          asset.purchaseDate,
-          asset.purchaseValue,
-          asset.salvageValue,
-          asset.usefulLifeMonths,
-          asset.accumulatedDepreciation,
-          asset.lastDepreciationDate,
-          asset.status
-        );
-
-        // 2. Insert Document if provided
-        if (newDoc) {
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            newDoc.status,
-            typeof newDoc.reference === 'string' ? newDoc.reference : '',
-            '{}'
-          );
-        }
-
-        // 3. Insert Ledger if provided
-        if (entries && entries.length > 0) {
-          const insertLedger = db.prepare(
-            'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          );
-          entries.forEach(e =>
-            insertLedger.run(
-              e.id,
-              e.date,
-              e.account,
-              e.debit,
-              e.credit,
-              e.description,
-              e.documentRef
+    ...financialWrite({
+      emitType: 'asset',
+      responseKey: 'asset',
+      getAmount: asset => asset.purchaseValue,
+      persist: (db, asset) => ({
+        data: () =>
+          db
+            .prepare(
+              `INSERT OR REPLACE INTO fixed_assets (id, name, category, purchaseDate, purchaseValue, salvageValue, usefulLifeMonths, accumulatedDepreciation, lastDepreciationDate, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
-          );
-        }
-
-        idem.record(idempotencyKey, asset.id);
-      })();
-
-      if (io) {
-        io.emit('treasury_delta', { type: 'asset', data: asset });
-        if (newDoc || (entries && entries.length > 0)) {
-          io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-          io.emit(
-            'ledger_updated',
-            db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-          );
-        }
-      }
-
-      res.json({ success: true, duplicate: false, asset });
+            .run(
+              asset.id,
+              asset.name,
+              asset.category,
+              asset.purchaseDate,
+              asset.purchaseValue,
+              asset.salvageValue,
+              asset.usefulLifeMonths,
+              asset.accumulatedDepreciation,
+              asset.lastDepreciationDate,
+              asset.status
+            ),
+        idemValue: asset.id,
+      }),
     })
   );
 
   // Loans
-  router.get(
-    '/loans',
-    asyncHandler(async (req, res) => {
-      const loans = db.prepare('SELECT * FROM loans').all();
-      res.json({ success: true, loans });
-    })
-  );
+  router.get('/loans', list('loans', 'loans'));
 
   router.post(
     '/loans',
-    requireRole('admin', 'manager'),
-    asyncHandler(async (req, res) => {
-      const { idempotencyKey, newDoc, entries, ...loan } = req.body;
-      if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
-
-      const seen = idem.find(idempotencyKey);
-      if (seen) return res.json({ success: true, duplicate: true, loan: null });
-
-      const val = validateFinancials(loan.totalAmount, newDoc, entries);
-      if (!val.valid) return res.status(400).json({ error: val.error });
-
-      db.transaction(() => {
-        db.prepare(
-          `
-        INSERT OR REPLACE INTO loans (id, employeeName, issueDate, totalAmount, paidAmount, status, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `
-        ).run(
-          loan.id,
-          loan.employeeName,
-          loan.issueDate,
-          loan.totalAmount,
-          loan.paidAmount,
-          loan.status,
-          loan.notes || ''
-        );
-
-        if (newDoc) {
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            newDoc.status,
-            newDoc.reference || '',
-            '{}'
-          );
-        }
-
-        if (entries && entries.length > 0) {
-          const insertLedger = db.prepare(
-            'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          );
-          entries.forEach(e =>
-            insertLedger.run(
-              e.id,
-              e.date,
-              e.account,
-              e.debit,
-              e.credit,
-              e.description,
-              e.documentRef
+    ...financialWrite({
+      emitType: 'loan',
+      responseKey: 'loan',
+      getAmount: loan => loan.totalAmount,
+      persist: (db, loan) => ({
+        data: () =>
+          db
+            .prepare(
+              `INSERT OR REPLACE INTO loans (id, employeeName, issueDate, totalAmount, paidAmount, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?)`
             )
-          );
-        }
-
-        idem.record(idempotencyKey, loan.id);
-      })();
-
-      if (io) {
-        io.emit('treasury_delta', { type: 'loan', data: loan });
-        if (newDoc || entries) {
-          io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-          io.emit(
-            'ledger_updated',
-            db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-          );
-        }
-      }
-
-      res.json({ success: true, duplicate: false, loan });
+            .run(
+              loan.id,
+              loan.employeeName,
+              loan.issueDate,
+              loan.totalAmount,
+              loan.paidAmount,
+              loan.status,
+              loan.notes || ''
+            ),
+        idemValue: loan.id,
+      }),
     })
   );
 
+  // Loan Payment — uses custom handler because of unique persist logic (UPDATE + SELECT)
   router.post(
     '/loans/:id/payment',
     requireRole('admin', 'manager'),
@@ -228,6 +159,7 @@ module.exports = function createRouter(dbCtx) {
       if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
 
       const seen = idem.find(idempotencyKey);
+      // CONTRACT: loan-payment duplicate response has NO entity key
       if (seen) return res.json({ success: true, duplicate: true });
 
       const val = validateFinancials(payment?.amount, newDoc, entries);
@@ -236,171 +168,67 @@ module.exports = function createRouter(dbCtx) {
       let updatedLoan = null;
       db.transaction(() => {
         db.prepare(
-          `
-        INSERT OR IGNORE INTO loan_payments (id, loan_id, date, amount, notes)
-        VALUES (?, ?, ?, ?, ?)
-      `
+          `INSERT OR IGNORE INTO loan_payments (id, loan_id, date, amount, notes) VALUES (?, ?, ?, ?, ?)`
         ).run(payment.id, id, payment.date, payment.amount, payment.notes || '');
 
-        db.prepare(
-          `
-        UPDATE loans SET paidAmount = paidAmount + ? WHERE id = ?
-      `
-        ).run(payment.amount, id);
+        db.prepare(`UPDATE loans SET paidAmount = paidAmount + ? WHERE id = ?`).run(
+          payment.amount,
+          id
+        );
 
         // If paid amount >= totalAmount, mark as paid
         db.prepare(
-          `
-        UPDATE loans SET status = 'paid' WHERE id = ? AND paidAmount >= totalAmount
-      `
+          `UPDATE loans SET status = 'paid' WHERE id = ? AND paidAmount >= totalAmount`
         ).run(id);
 
         updatedLoan = db.prepare('SELECT * FROM loans WHERE id = ?').get(id);
 
-        if (newDoc) {
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            newDoc.status,
-            newDoc.reference || '',
-            '{}'
-          );
-        }
-
-        if (entries && entries.length > 0) {
-          const insertLedger = db.prepare(
-            'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          );
-          entries.forEach(e =>
-            insertLedger.run(
-              e.id,
-              e.date,
-              e.account,
-              e.debit,
-              e.credit,
-              e.description,
-              e.documentRef
-            )
-          );
-        }
-
+        insertDocument(db, newDoc);
+        insertLedgerEntries(db, entries);
         idem.record(idempotencyKey, payment.id);
       })();
 
-      if (io) {
-        if (updatedLoan) io.emit('treasury_delta', { type: 'loan', data: updatedLoan });
-        if (newDoc || entries) {
-          io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-          io.emit(
-            'ledger_updated',
-            db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-          );
-        }
+      if (io && updatedLoan) {
+        io.emit('treasury_delta', { type: 'loan', data: updatedLoan });
       }
+      emitTreasuryUpdates(io, db, { newDoc, entries });
 
       res.json({ success: true, duplicate: false, loan: updatedLoan });
     })
   );
 
   // Expenses
-  router.get(
-    '/expenses',
-    asyncHandler(async (req, res) => {
-      const expenses = db.prepare('SELECT * FROM expenses').all();
-      res.json({ success: true, expenses });
-    })
-  );
+  router.get('/expenses', list('expenses', 'expenses'));
 
   router.post(
     '/expenses',
-    requireRole('admin', 'manager'),
-    asyncHandler(async (req, res) => {
-      const { idempotencyKey, newDoc, entries, ...expense } = req.body;
-      if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
-
-      const seen = idem.find(idempotencyKey);
-      if (seen) return res.json({ success: true, duplicate: true, expense: null });
-
-      const val = validateFinancials(expense.amount, newDoc, entries);
-      if (!val.valid) return res.status(400).json({ error: val.error });
-
-      db.transaction(() => {
-        db.prepare(
-          `
-        INSERT OR REPLACE INTO expenses (id, amount, date, notes, category, reference)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `
-        ).run(
-          expense.id,
-          expense.amount,
-          expense.date,
-          expense.notes || '',
-          expense.category || '',
-          expense.reference || ''
-        );
-
-        if (newDoc) {
-          db.prepare(
-            'INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            newDoc.status,
-            newDoc.reference || '',
-            '{}'
-          );
-        }
-
-        if (entries && entries.length > 0) {
-          const insertLedger = db.prepare(
-            'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          );
-          entries.forEach(e =>
-            insertLedger.run(
-              e.id,
-              e.date,
-              e.account,
-              e.debit,
-              e.credit,
-              e.description,
-              e.documentRef
+    ...financialWrite({
+      emitType: 'expense',
+      responseKey: 'expense',
+      getAmount: expense => expense.amount,
+      persist: (db, expense) => ({
+        data: () =>
+          db
+            .prepare(
+              `INSERT OR REPLACE INTO expenses (id, amount, date, notes, category, reference) VALUES (?, ?, ?, ?, ?, ?)`
             )
-          );
-        }
-
-        idem.record(idempotencyKey, expense.id);
-      })();
-
-      if (io) {
-        io.emit('treasury_delta', { type: 'expense', data: expense });
-        if (newDoc || entries) {
-          io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-          io.emit(
-            'ledger_updated',
-            db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-          );
-        }
-      }
-
-      res.json({ success: true, duplicate: false, expense });
+            .run(
+              expense.id,
+              expense.amount,
+              expense.date,
+              expense.notes || '',
+              expense.category || '',
+              expense.reference || ''
+            ),
+        idemValue: expense.id,
+      }),
     })
   );
 
   // Expense Templates
   router.get(
     '/expense-templates',
-    asyncHandler(async (req, res) => {
-      const templates = db.prepare('SELECT * FROM expense_templates').all();
-      // SQLite returns 0/1 for booleans.
-      const mapped = templates.map(t => ({ ...t, isFixed: t.isFixed === 1 }));
-      res.json({ success: true, templates: mapped });
-    })
+    list('expense_templates', 'templates', t => ({ ...t, isFixed: t.isFixed === 1 }))
   );
 
   router.post(
@@ -415,10 +243,7 @@ module.exports = function createRouter(dbCtx) {
 
       db.transaction(() => {
         db.prepare(
-          `
-        INSERT OR REPLACE INTO expense_templates (id, name, amount, category, frequency, isFixed)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `
+          `INSERT OR REPLACE INTO expense_templates (id, name, amount, category, frequency, isFixed) VALUES (?, ?, ?, ?, ?, ?)`
         ).run(
           template.id,
           template.name,

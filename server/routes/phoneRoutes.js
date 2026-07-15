@@ -1,12 +1,10 @@
-const express = require('express');
-const socketService = require('../services/socketService');
-const { activeClients } = socketService;
 const { genAI, getGeminiModelName } = require('../services/aiService');
 const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
+const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
+
 module.exports = function createRouter(dbCtx) {
-  const { db } = dbCtx;
-  const router = express.Router();
+  const { db, router } = extractRouteBoilerplate(dbCtx);
 
   let _io = null;
   const setIo = instance => {

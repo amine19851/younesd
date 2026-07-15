@@ -1,9 +1,7 @@
-const express = require('express');
 const { requireRole } = require('../middleware/auth');
+const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry } = dbCtx;
-  const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
-  const router = express.Router();
+  const { db, router } = extractRouteBoilerplate(dbCtx);
 
   // GET /api/sync/products?since=<ISO or empty>&limit=500
   router.get('/sync/products', requireRole('admin', 'manager', 'cashier'), (req, res) => {

@@ -1,10 +1,10 @@
-const express = require('express');
 const { requireRole } = require('../middleware/auth');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const http = require('http');
 const url = require('url');
+const dns = require('dns');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const { genAI, getGeminiModelName } = require('../services/aiService');
@@ -12,8 +12,14 @@ const { upload } = require('../middleware/upload');
 const { processImage } = require('../services/imageService');
 const { stringSimilarity } = require('../utils/stringSimilarity');
 const { GEMINI_API_KEY } = require('../config/env');
-const socketService = require('../services/socketService');
-const { activeClients, broadcastWs } = socketService;
+
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36';
+
+// SSRF: block internal/private IP ranges
+const PRIVATE_IP_RE =
+  /^(127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|0\.0\.0\.0|::1|localhost)$/i;
+const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 
 // io shim so moved handlers keep calling io.emit(...) verbatim
 let _io = null;
@@ -69,38 +75,13 @@ module.exports = function createRouter(dbCtx) {
 
   // --- AUTO FETCH IMAGES SYSTEM FROM THE WEB ---
 
-  function getHtml(targetUrl, userAgent) {
+  function httpGetText(targetUrl, extraHeaders = {}) {
     return new Promise((resolve, reject) => {
       const options = {
         headers: {
-          'User-Agent': userAgent,
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+          'User-Agent': CHROME_UA,
           'Accept-Language': 'en-US,en;q=0.9',
-        },
-      };
-      https
-        .get(targetUrl, options, res => {
-          let data = '';
-          res.on('data', chunk => (data += chunk));
-          res.on('end', () => resolve(data));
-        })
-        .on('error', reject);
-    });
-  }
-
-  function getJson(targetUrl, userAgent) {
-    return new Promise((resolve, reject) => {
-      const options = {
-        headers: {
-          'User-Agent': userAgent,
-          Accept: 'application/json, text/javascript, */*; q=0.01',
-          'Accept-Language': 'en-US,en;q=0.9',
-          Referer: 'https://duckduckgo.com/',
-          'Sec-Fetch-Dest': 'empty',
-          'Sec-Fetch-Mode': 'cors',
-          'Sec-Fetch-Site': 'same-origin',
-          'X-Requested-With': 'XMLHttpRequest',
+          ...extraHeaders,
         },
       };
       https
@@ -115,16 +96,17 @@ module.exports = function createRouter(dbCtx) {
 
   async function searchDuckDuckGoImage(query) {
     const enhancedQuery = query + ' product isolated white background';
-    const userAgent =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36';
     const startUrl = `https://duckduckgo.com/?q=${encodeURIComponent(enhancedQuery)}`;
 
-    const html = await getHtml(startUrl, userAgent);
-    const regex = /vqd=['\"]?([^'\"&]+)['\"]?/;
+    const html = await httpGetText(startUrl, {
+      Accept:
+        'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+    });
+    const regex = /vqd=['\\"]?([^'\\"&]+)['\\"]?/;
     let match = html.match(regex);
     let vqd;
     if (!match) {
-      const regex2 = /vqd\s*[:=]\s*['\"]([^'\"]+)['\"]/;
+      const regex2 = /vqd\s*[:=]\s*['\\"]([^'\\"]+)['\\"]?/;
       let match2 = html.match(regex2);
       if (!match2) {
         throw new Error('Could not extract VQD token from DuckDuckGo');
@@ -135,61 +117,108 @@ module.exports = function createRouter(dbCtx) {
     }
 
     const searchUrl = `https://duckduckgo.com/i.js?q=${encodeURIComponent(enhancedQuery)}&vqd=${vqd}&f=,,,&o=json`;
-    const jsonText = await getJson(searchUrl, userAgent);
+    const jsonText = await httpGetText(searchUrl, {
+      Accept: 'application/json, text/javascript, */*; q=0.01',
+      Referer: 'https://duckduckgo.com/',
+      'Sec-Fetch-Dest': 'empty',
+      'Sec-Fetch-Mode': 'cors',
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Requested-With': 'XMLHttpRequest',
+    });
     const json = JSON.parse(jsonText);
     return json.results || [];
   }
 
-  function downloadFile(fileUrl, outputPath) {
+  // SSRF-hardened DNS check: resolve hostname and validate resolved IP
+  function assertNotInternal(hostname) {
+    return new Promise((resolve, reject) => {
+      if (PRIVATE_IP_RE.test(hostname)) {
+        return reject(new Error(`SSRF blocked: internal host "${hostname}"`));
+      }
+      dns.lookup(hostname, (err, address) => {
+        if (err) return reject(err);
+        if (PRIVATE_IP_RE.test(address)) {
+          return reject(
+            new Error(`SSRF blocked: "${hostname}" resolved to internal IP ${address}`)
+          );
+        }
+        resolve(address);
+      });
+    });
+  }
+
+  function downloadFile(fileUrl, outputPath, _redirectCount) {
+    const redirectCount = _redirectCount || 0;
+    if (redirectCount > 3) return Promise.reject(new Error('Too many redirects'));
+
     return new Promise((resolve, reject) => {
       const parsedUrl = url.parse(fileUrl);
-      const requester = parsedUrl.protocol === 'https:' ? https : http;
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+        return reject(new Error(`Blocked protocol: ${parsedUrl.protocol}`));
+      }
 
-      const options = {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36',
-          Referer: parsedUrl.protocol + '//' + parsedUrl.host,
-        },
-        timeout: 10000,
-      };
+      assertNotInternal(parsedUrl.hostname)
+        .then(() => {
+          const requester = parsedUrl.protocol === 'https:' ? https : http;
+          const options = {
+            headers: {
+              'User-Agent': CHROME_UA,
+              Referer: parsedUrl.protocol + '//' + parsedUrl.host,
+            },
+            timeout: 10000,
+          };
 
-      requester
-        .get(fileUrl, options, res => {
-          if (res.statusCode === 301 || res.statusCode === 302) {
-            let redirectUrl = res.headers.location;
-            if (!redirectUrl.startsWith('http')) {
-              redirectUrl = `${parsedUrl.protocol}//${parsedUrl.host}${redirectUrl}`;
-            }
-            downloadFile(redirectUrl, outputPath).then(resolve).catch(reject);
-            return;
-          }
+          requester
+            .get(fileUrl, options, res => {
+              if (res.statusCode === 301 || res.statusCode === 302) {
+                let redirectUrl = res.headers.location;
+                if (!redirectUrl.startsWith('http')) {
+                  redirectUrl = `${parsedUrl.protocol}//${parsedUrl.host}${redirectUrl}`;
+                }
+                downloadFile(redirectUrl, outputPath, redirectCount + 1)
+                  .then(resolve)
+                  .catch(reject);
+                return;
+              }
 
-          if (res.statusCode !== 200) {
-            reject(new Error(`Failed to download image. Status code: ${res.statusCode}`));
-            return;
-          }
+              if (res.statusCode !== 200) {
+                reject(new Error(`Failed to download image. Status code: ${res.statusCode}`));
+                return;
+              }
 
-          const contentType = res.headers['content-type'] || '';
-          if (!contentType.startsWith('image/')) {
-            reject(new Error(`Invalid content-type: ${contentType}`));
-            return;
-          }
+              const contentType = res.headers['content-type'] || '';
+              if (!contentType.startsWith('image/')) {
+                reject(new Error(`Invalid content-type: ${contentType}`));
+                return;
+              }
 
-          const fileStream = fs.createWriteStream(outputPath);
-          res.pipe(fileStream);
+              // Enforce max download size
+              let bytesReceived = 0;
+              const fileStream = fs.createWriteStream(outputPath);
+              res.on('data', chunk => {
+                bytesReceived += chunk.length;
+                if (bytesReceived > MAX_DOWNLOAD_BYTES) {
+                  res.destroy();
+                  fileStream.destroy();
+                  fs.unlink(outputPath, () => {});
+                  reject(new Error(`Download exceeds ${MAX_DOWNLOAD_BYTES} bytes limit`));
+                }
+              });
+              res.pipe(fileStream);
 
-          fileStream.on('finish', () => {
-            fileStream.close();
-            resolve();
-          });
+              fileStream.on('finish', () => {
+                fileStream.close();
+                resolve();
+              });
 
-          fileStream.on('error', err => {
-            fs.unlink(outputPath, () => {});
-            reject(err);
-          });
+              fileStream.on('error', err => {
+                fs.unlink(outputPath, () => {});
+                reject(err);
+              });
+            })
+            .on('error', reject);
         })
-        .on('error', reject);
+        .catch(reject);
     });
   }
 
@@ -702,7 +731,7 @@ Return ONLY valid JSON. Nothing else.`;
               });
             }
           } else {
-            const fs = require('fs');
+            // fs already imported at module scope
             if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
 
             results.push({

@@ -1,11 +1,9 @@
-const express = require('express');
 const os = require('os');
 const { requireRole } = require('../middleware/auth');
 
 const { createBackup, logError } = require('../services/backupService');
 // For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
 const { GoogleGenerativeAI } = require('@google/generative-ai');
-const socketService = require('../services/socketService');
 
 let _io = null;
 const setIo = instance => {
@@ -19,10 +17,9 @@ const io = {
 
 const fs = require('fs');
 const path = require('path');
+const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry } = dbCtx;
-  const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
-  const router = express.Router();
+  const { db, router } = extractRouteBoilerplate(dbCtx);
 
   // 🚀 فحص التشخيص (Layer 3)
   router.get('/diagnostics', requireRole('admin'), (req, res) => {

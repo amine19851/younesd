@@ -1,10 +1,8 @@
-const express = require('express');
 const { requireRole } = require('../middleware/auth');
 const { readMoneyCents, fromCents, readJsonMoneyCents, mulCents } = require('../money');
+const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 module.exports = function createRouter(dbCtx) {
-  const { db } = dbCtx;
-  const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
-  const router = express.Router();
+  const { db, router } = extractRouteBoilerplate(dbCtx);
 
   function getRange(req) {
     const today = new Date().toISOString().split('T')[0];

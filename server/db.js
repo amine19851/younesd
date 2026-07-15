@@ -306,22 +306,27 @@ function initDatabase(dbDirParam) {
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_products_idem ON products(idempotencyKey) WHERE idempotencyKey IS NOT NULL'
   );
 
-  db.exec(`
-    CREATE TRIGGER IF NOT EXISTS products_set_updated_at
-    AFTER UPDATE ON products FOR EACH ROW
-    WHEN NEW.updated_at = OLD.updated_at
-    BEGIN
-      UPDATE products SET updated_at = datetime('now') WHERE id = NEW.id;
-    END;
-  `);
-  db.exec(`
-    CREATE TRIGGER IF NOT EXISTS products_set_updated_at_insert
-    AFTER INSERT ON products FOR EACH ROW
-    WHEN NEW.updated_at IS NULL
-    BEGIN
-      UPDATE products SET updated_at = datetime('now') WHERE id = NEW.id;
-    END;
-  `);
+  // Generate updated_at triggers via helper to avoid duplication
+  function ensureUpdatedAtTrigger(name, event, whenClause) {
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS ${name}
+      ${event} ON products FOR EACH ROW
+      WHEN ${whenClause}
+      BEGIN
+        UPDATE products SET updated_at = datetime('now') WHERE id = NEW.id;
+      END;
+    `);
+  }
+  ensureUpdatedAtTrigger(
+    'products_set_updated_at',
+    'AFTER UPDATE',
+    'NEW.updated_at = OLD.updated_at'
+  );
+  ensureUpdatedAtTrigger(
+    'products_set_updated_at_insert',
+    'AFTER INSERT',
+    'NEW.updated_at IS NULL'
+  );
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS inventory_adjustments (
@@ -365,6 +370,13 @@ function initDatabase(dbDirParam) {
       .get(tableName);
     return !!row;
   }
+  // Canonical money-cents SQL expression (used in backfill UPDATE and triggers).
+  // NOTE: CREATE TRIGGER IF NOT EXISTS will NOT recreate an existing trigger.
+  // Any future change to centsExpr requires DROP TRIGGER first.
+  function centsExpr(sourceRef) {
+    return `CASE WHEN ${sourceRef} IS NULL THEN NULL ELSE CAST(ROUND(${sourceRef} * 100) AS INTEGER) END`;
+  }
+
   function ensureMoneyCentsColumns() {
     for (const { table, source, target } of MONEY_CENTS_COLUMNS) {
       if (!tableExists(table)) continue;
@@ -372,11 +384,7 @@ function initDatabase(dbDirParam) {
       addColumnIfMissing(table, target, 'INTEGER');
       db.exec(`
         UPDATE ${quoteIdent(table)}
-        SET ${quoteIdent(target)} =
-          CASE
-            WHEN ${quoteIdent(source)} IS NULL THEN NULL
-            ELSE CAST(ROUND(${quoteIdent(source)} * 100) AS INTEGER)
-          END
+        SET ${quoteIdent(target)} = ${centsExpr(quoteIdent(source))}
         WHERE ${quoteIdent(target)} IS NULL
           AND ${quoteIdent(source)} IS NOT NULL
       `);
@@ -388,43 +396,31 @@ function initDatabase(dbDirParam) {
   }
 
   function ensureMoneyCentsTriggers() {
+    const triggerDefs = [
+      { suffix: 'ai', event: table => `AFTER INSERT ON ${quoteIdent(table)}` },
+      {
+        suffix: 'au',
+        event: (table, source) => `AFTER UPDATE OF ${quoteIdent(source)} ON ${quoteIdent(table)}`,
+      },
+    ];
     for (const { table, source, target } of MONEY_CENTS_COLUMNS) {
       if (!tableExists(table)) continue;
       if (!columnExists(table, source)) continue;
       if (!columnExists(table, target)) continue;
 
-      const insertTrigger = triggerName(table, source, 'ai');
-      const updateTrigger = triggerName(table, source, 'au');
-
-      db.exec(`
-        CREATE TRIGGER IF NOT EXISTS ${quoteIdent(insertTrigger)}
-        AFTER INSERT ON ${quoteIdent(table)}
-        FOR EACH ROW
-        BEGIN
-          UPDATE ${quoteIdent(table)}
-          SET ${quoteIdent(target)} =
-            CASE
-              WHEN NEW.${quoteIdent(source)} IS NULL THEN NULL
-              ELSE CAST(ROUND(NEW.${quoteIdent(source)} * 100) AS INTEGER)
-            END
-          WHERE rowid = NEW.rowid;
-        END;
-      `);
-
-      db.exec(`
-        CREATE TRIGGER IF NOT EXISTS ${quoteIdent(updateTrigger)}
-        AFTER UPDATE OF ${quoteIdent(source)} ON ${quoteIdent(table)}
-        FOR EACH ROW
-        BEGIN
-          UPDATE ${quoteIdent(table)}
-          SET ${quoteIdent(target)} =
-            CASE
-              WHEN NEW.${quoteIdent(source)} IS NULL THEN NULL
-              ELSE CAST(ROUND(NEW.${quoteIdent(source)} * 100) AS INTEGER)
-            END
-          WHERE rowid = NEW.rowid;
-        END;
-      `);
+      for (const { suffix, event } of triggerDefs) {
+        const tName = triggerName(table, source, suffix);
+        db.exec(`
+          CREATE TRIGGER IF NOT EXISTS ${quoteIdent(tName)}
+          ${event(table, source)}
+          FOR EACH ROW
+          BEGIN
+            UPDATE ${quoteIdent(table)}
+            SET ${quoteIdent(target)} = ${centsExpr('NEW.' + quoteIdent(source))}
+            WHERE rowid = NEW.rowid;
+          END;
+        `);
+      }
     }
   }
 

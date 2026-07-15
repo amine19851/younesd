@@ -1,44 +1,98 @@
-const { IS_PROD } = require('../config/env');
+const crypto = require('crypto');
+
+const HIDDEN_FIELDS = [
+  'password',
+  'token',
+  'secret',
+  'pin',
+  'authorization',
+  'cookie',
+  'apikey',
+  'api_key',
+  'jwt',
+  'refresh',
+  'otp',
+  'card',
+  'cvv',
+  'iban',
+  'ssn',
+];
 
 // Cleanse secrets/passwords before logging
-function sanitizePayload(body) {
-  if (!body) return body;
-  const sanitized = { ...body };
-  const hiddenFields = ['password', 'token', 'secret', 'pin'];
-  for (const key of Object.keys(sanitized)) {
-    if (hiddenFields.some(h => key.toLowerCase().includes(h))) {
-      sanitized[key] = '***';
-    } else if (typeof sanitized[key] === 'object') {
-      sanitized[key] = sanitizePayload(sanitized[key]);
+function sanitizePayload(body, _seen, _depth) {
+  const depth = _depth || 0;
+  if (depth > 6) return '[Truncated]';
+  if (body === null || body === undefined) return body;
+  if (typeof body !== 'object') return body;
+
+  const seen = _seen || new WeakSet();
+  if (seen.has(body)) return '[Circular]';
+  seen.add(body);
+
+  try {
+    if (Array.isArray(body)) {
+      return body.map(item => sanitizePayload(item, seen, depth + 1));
     }
+
+    const sanitized = {};
+    for (const key of Object.keys(body)) {
+      if (HIDDEN_FIELDS.some(h => key.toLowerCase().includes(h))) {
+        sanitized[key] = '***';
+      } else if (typeof body[key] === 'object' && body[key] !== null) {
+        sanitized[key] = sanitizePayload(body[key], seen, depth + 1);
+      } else {
+        sanitized[key] = body[key];
+      }
+    }
+    return sanitized;
+  } catch {
+    return '[SanitizeError]';
   }
-  return sanitized;
 }
 
 // 4-arg error handler ONLY (safe: runs only when next(err) is called).
 function errorHandler(err, req, res, next) {
-  const status = err.status || 500;
+  if (res.headersSent) return next(err);
+
+  // Coerce/clamp status to integer in 400–599
+  let status = parseInt(err.status, 10);
+  if (Number.isNaN(status) || status < 400 || status > 599) status = 500;
+
+  const isServerError = status >= 500;
+  const errorId = crypto.randomUUID();
 
   const errorLog = {
     timestamp: new Date().toISOString(),
+    errorId,
     method: req.method,
     route: req.originalUrl,
     payload: sanitizePayload(req.body),
     error: err.message || 'Internal Server Error',
-    stack: err.stack,
+    ...(isServerError ? { stack: err.stack } : {}),
   };
 
+  let logOutput;
+  try {
+    logOutput = JSON.stringify(errorLog, null, 2);
+  } catch {
+    logOutput = `errorId=${errorId} error=${err.message}`;
+  }
+
   console.error('\n=== [SERVER ERROR] ===');
-  console.error(JSON.stringify(errorLog, null, 2));
+  console.error(logOutput);
   console.error('======================\n');
 
-  const isServerError = status >= 500;
-  const clientErrorMessage = isServerError ? 'Internal Server Error' : err.message || 'Error';
+  // For 4xx: only expose err.message when err.expose === true (http-errors pattern)
+  // For 5xx: always generic message to client
+  const clientErrorMessage = isServerError
+    ? 'Internal Server Error'
+    : err.expose
+      ? err.message || 'Error'
+      : 'Error';
 
-  const payload = { success: false, error: clientErrorMessage };
-  if (isServerError) payload.errorId = Date.now().toString(36);
+  const payload = { success: false, error: clientErrorMessage, errorId };
 
   res.status(status).json(payload);
 }
 
-module.exports = { errorHandler };
+module.exports = { errorHandler, sanitizePayload };

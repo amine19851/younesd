@@ -1,6 +1,4 @@
-const express = require('express');
 const { requireRole } = require('../middleware/auth');
-const getIdempotency = require('../services/idempotencyService');
 const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
 const {
@@ -11,7 +9,6 @@ const {
   normalizeSalePriceDinars,
   validatePricing,
 } = require('../money');
-const socketService = require('../services/socketService');
 const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 module.exports = function createRouter(dbCtx) {
   const { db, recordStockLedgerEntry, idem, router } = extractRouteBoilerplate(dbCtx);
