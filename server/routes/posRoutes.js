@@ -723,7 +723,7 @@ module.exports = function createRouter(dbCtx) {
         })();
 
         io.emit('products_delta', changedProducts);
-        broadcastLiveTicker && broadcastLiveTicker();
+        broadcastLiveTicker();
         io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
         io.emit(
           'ledger_updated',

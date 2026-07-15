@@ -5,8 +5,7 @@ const { genAI, getGeminiModelName } = require('../services/aiService');
 const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry } = dbCtx;
-  const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
+  const { db } = dbCtx;
   const router = express.Router();
 
   let _io = null;

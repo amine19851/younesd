@@ -10,8 +10,6 @@ process.env.NODE_ENV = 'test';
 
 const { createTestApp } = require('../../../../../server/testUtils/createTestApp.js');
 
-let testApp;
-let app;
 let db;
 
 describe('Server Authoritative Checkout API', () => {
@@ -31,7 +29,6 @@ describe('Server Authoritative Checkout API', () => {
     port = started.port;
     baseUrl = started.baseUrl;
     cleanup = started.cleanup;
-    app = started.app;
     db = started.db;
 
     // Ensure test product and customer exist
@@ -47,8 +44,8 @@ describe('Server Authoritative Checkout API', () => {
     await new Promise<void>(resolve => {
       testServer.close(() => resolve());
     });
-    if (testApp) {
-      testApp.cleanup();
+    if (cleanup) {
+      await cleanup();
     }
   });
 

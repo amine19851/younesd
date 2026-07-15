@@ -16,7 +16,6 @@ module.exports = function createRouter(dbCtx) {
   const { db, recordStockLedgerEntry } = dbCtx;
   const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
   const router = express.Router();
-  const { activeClients, broadcastWs } = socketService;
 
   // io shim so moved handlers keep calling io.emit(...) verbatim
   let _io = null;
@@ -790,7 +789,7 @@ module.exports = function createRouter(dbCtx) {
   // 6. تسجيل فاتورة توريد من مورد (Purchase Invoice)
   // ==========================================
   router.post('/purchase', requireRole('admin'), (req, res) => {
-    const { products: items, invoiceAmount, idempotencyKey } = req.body;
+    const { products: items, idempotencyKey } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
     const seenOp = idem.findOp(idempotencyKey);
     if (seenOp)

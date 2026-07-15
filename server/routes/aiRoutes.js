@@ -27,8 +27,7 @@ const io = {
 };
 
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry } = dbCtx;
-  const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
+  const { db } = dbCtx;
   const router = express.Router();
   // ==========================================
   // AI Usage Tracking (Free Plan: 1500/day)

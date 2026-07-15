@@ -2,7 +2,7 @@ const express = require('express');
 const { requireRole } = require('../middleware/auth');
 const { readMoneyCents, fromCents, readJsonMoneyCents, mulCents } = require('../money');
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry } = dbCtx;
+  const { db } = dbCtx;
   const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
   const router = express.Router();
 
