@@ -12,7 +12,7 @@ const PUBLIC_PATHS = ['/auth/login', '/health', '/ip', '/heartbeat'];
 
 function authMiddleware(req, res, next) {
   const env = (req.app && req.app.get('env')) || process.env.NODE_ENV;
-  if (env === 'test') {
+  if (env === 'test' && process.env.VITEST) {
     const role = req.headers['x-test-role'] || 'admin';
     req.user = { uid: 999, username: 'test_user', role };
     return next();
