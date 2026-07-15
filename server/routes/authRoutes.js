@@ -9,8 +9,7 @@ const fs = require('fs');
 const { authMiddleware } = require('../middleware/auth');
 
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry } = dbCtx;
-  const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
+  const { db } = dbCtx;
   const router = express.Router();
   const JWT_EXPIRES_IN = '12h';
 

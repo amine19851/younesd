@@ -38,7 +38,7 @@ db.transaction(() => {
 const { app, routers } = buildApp(dbCtx);
 const server = http.createServer(app);
 
-const { io, wss } = socketService.initRealtime(server);
+const { io } = socketService.initRealtime(server);
 const { activeClients } = socketService;
 
 for (const key in routers) {

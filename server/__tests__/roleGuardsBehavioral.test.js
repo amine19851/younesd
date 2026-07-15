@@ -68,7 +68,6 @@ describe('Role Guard Behavioral Tests', () => {
   });
 
   describe('POST /api/customers (Requires admin/manager)', () => {
-    let app, db, cleanup;
     it('rejects cashier (insufficient role)', async () => {
       const res = await fetch(`${baseUrl}/api/customers`, {
         method: 'POST',
@@ -97,7 +96,6 @@ describe('Role Guard Behavioral Tests', () => {
   });
 
   describe('POST /api/system/data-doctor/log (Requires admin)', () => {
-    let app, db, cleanup;
     it('rejects manager (insufficient role)', async () => {
       const res = await fetch(`${baseUrl}/api/system/data-doctor/log`, {
         method: 'POST',
