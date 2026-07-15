@@ -1,0 +1,9 @@
+{
+  "threshold": 3,
+  "reporters": ["console", "html"],
+  "ignore": ["**/__tests__/**", "**/*.test.*", "**/node_modules/**", "**/dist/**", "**/.vite/**", "**/coverage/**"],
+  "format": ["javascript", "typescript"],
+  "gitignore": true,
+  "minTokens": 50,
+  "absolute": false
+}

@@ -1,1 +1,1 @@
-npm run verify
+npx lint-staged

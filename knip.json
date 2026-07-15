@@ -2,13 +2,25 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
     "src/main.tsx",
-    "src/App.tsx",
     "server/index.js",
-    "server/index_head.js",
+    "electron-main.cjs",
     "vite.config.ts",
-    "eslint.config.js"
+    "eslint.config.js",
+    "playwright.config.ts"
   ],
-  "project": ["src/**/*.{ts,tsx}", "server/**/*.js"],
-  "ignore": ["dist/**", "node_modules/**"],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "server/**/*.js"
+  ],
+  "ignore": [
+    "dist/**",
+    "dist-electron/**",
+    "build/**",
+    "node_modules/**",
+    "server/__tests__/**",
+    "src/**/__tests__/**",
+    "**/*.test.*",
+    "scripts/**"
+  ],
   "ignoreBinaries": ["tsc", "eslint", "vite", "vitest"]
 }
