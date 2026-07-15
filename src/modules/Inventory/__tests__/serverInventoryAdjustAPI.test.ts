@@ -1,9 +1,6 @@
+/* eslint-disable unused-imports/no-unused-vars */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import 'fake-indexeddb/auto';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
-import { createTestApp } from '../../../../server/testUtils/createTestApp.js';
 
 describe('Inventory Adjust API (Phase 7)', () => {
   let app: unknown, db: unknown, cleanup: (() => void) | undefined;
@@ -12,17 +9,14 @@ describe('Inventory Adjust API (Phase 7)', () => {
   let baseUrl: string;
 
   beforeAll(async () => {
-    const testApp = createTestApp();
-    app = testApp.app;
-    db = testApp.db;
-    cleanup = testApp.cleanup;
-    await new Promise<void>(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = (testServer.address() as AddressInfo).port;
-        baseUrl = `http://127.0.0.1:${port}`;
-        resolve();
-      });
-    });
+    const started =
+      await require('../../../../server/testUtils/createTestApp.js').startTestServer();
+    testServer = started.testServer;
+    port = started.port;
+    baseUrl = started.baseUrl;
+    cleanup = started.cleanup;
+    app = started.app;
+    db = started.db;
 
     // Insert a test product
     db.prepare(
@@ -32,11 +26,7 @@ describe('Inventory Adjust API (Phase 7)', () => {
   });
 
   afterAll(async () => {
-    if (cleanup) cleanup();
-    await new Promise<void>(resolve => {
-      if (typeof testServer !== 'undefined' && testServer) testServer.close(() => resolve());
-      else resolve();
-    });
+    if (cleanup) await cleanup();
   });
 
   it('1. should process valid inventory adjustment, update stock, and write to inventory_adjustments with sessionId', async () => {

@@ -25,4 +25,22 @@ function createTestApp(envOverrides = {}) {
   return { app, db: dbCtx.db, cleanup, tempDir };
 }
 
-module.exports = { createTestApp };
+async function startTestServer(envOverrides = {}) {
+  const testApp = createTestApp(envOverrides);
+  return new Promise(resolve => {
+    const testServer = testApp.app.listen(0, '127.0.0.1', () => {
+      const port = testServer.address().port;
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const enhancedCleanup = () => {
+        if (testApp.cleanup) testApp.cleanup();
+        return new Promise(res => {
+          if (testServer) testServer.close(() => res());
+          else res();
+        });
+      };
+      resolve({ ...testApp, testServer, port, baseUrl, cleanup: enhancedCleanup });
+    });
+  });
+}
+
+module.exports = { createTestApp, startTestServer };

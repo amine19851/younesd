@@ -1,7 +1,6 @@
+/* eslint-disable unused-imports/no-unused-vars */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import 'fake-indexeddb/auto';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { db as dexieDb } from '../../../../db/database';
 import { syncEngine } from '../../../../core/sync/syncEngine';
 import process from 'process';
@@ -19,33 +18,29 @@ describe('Server Authoritative Checkout API', () => {
   let testServer: Server;
   let port: number;
   let baseUrl: string;
+  let cleanup: () => Promise<void>;
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   beforeAll(async () => {
-    testApp = createTestApp();
-    app = testApp.app;
-    db = testApp.db;
+    const started =
+      await require('../../../../../server/testUtils/createTestApp.js').startTestServer();
+    testServer = started.testServer;
+    port = started.port;
+    baseUrl = started.baseUrl;
+    cleanup = started.cleanup;
+    app = started.app;
+    db = started.db;
 
-    // Start the server on a random available port
-    await new Promise<void>(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = (testServer.address() as AddressInfo).port;
-        baseUrl = `http://127.0.0.1:${port}`;
-
-        // Ensure test product and customer exist
-        db.prepare(
-          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (1, 'TEST-1', 'Product 1', 1000, 50, 'good')`
-        ).run();
-        db.prepare(
-          `INSERT OR IGNORE INTO customers (id, name, currentDebt, creditBalance) VALUES (1, 'Customer 1', 0, 0)`
-        ).run();
-
-        resolve();
-      });
-    });
+    // Ensure test product and customer exist
+    db.prepare(
+      `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (1, 'TEST-1', 'Product 1', 1000, 50, 'good')`
+    ).run();
+    db.prepare(
+      `INSERT OR IGNORE INTO customers (id, name, currentDebt, creditBalance) VALUES (1, 'Customer 1', 0, 0)`
+    ).run();
   });
 
   afterAll(async () => {

@@ -373,7 +373,7 @@ module.exports = function createRouter(dbCtx) {
             .prepare("SELECT id FROM products WHERE barcode IS NULL OR barcode = ''")
             .all();
           for (const prod of missing) {
-            const genBarcode = `GEN-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+            const genBarcode = `GEN-${Date.now()}-${require('crypto').randomBytes(4).toString('hex')}`;
             updateBarcodeStmt.run(genBarcode, prod.id);
           }
         } else if (type === 'zeroPrice') {

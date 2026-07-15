@@ -752,8 +752,9 @@ Return ONLY valid JSON. Nothing else.`;
           ext = '.jpg';
         }
 
-        const fileName = `temp-${Date.now()}-${Math.floor(Math.random() * 1000)}${ext}`;
+        const fileName = `temp-${Date.now()}-${require('crypto').randomBytes(4).toString('hex')}${ext}`;
         const filePath = path.join(uploadDir, fileName);
+        if (!filePath.startsWith(path.resolve(uploadDir))) throw new Error('Invalid path');
 
         try {
           await downloadFile(imgUrl, filePath);
@@ -841,6 +842,8 @@ Return ONLY valid JSON. Nothing else.`;
                     }
                     const fileName = `product-${prod.id}-${Date.now()}${ext}`;
                     const filePath = path.join(uploadDir, fileName);
+                    if (!filePath.startsWith(path.resolve(uploadDir)))
+                      throw new Error('Invalid path');
 
                     try {
                       await downloadFile(imgUrl, filePath);

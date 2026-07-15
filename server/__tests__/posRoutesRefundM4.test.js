@@ -4,8 +4,6 @@ import fs from 'fs';
 import path from 'path';
 import jwt from 'jsonwebtoken';
 
-import { createTestApp } from '../testUtils/createTestApp.js';
-
 describe('M4 Refund Parity', () => {
   let app, db, cleanup;
   let testServer;
@@ -14,18 +12,13 @@ describe('M4 Refund Parity', () => {
   let productId;
 
   beforeAll(async () => {
-    const testApp = createTestApp();
-    app = testApp.app;
-    db = testApp.db;
-    cleanup = testApp.cleanup;
-    // Start local HTTP server
-    await new Promise(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        const port = testServer.address().port;
-        baseUrl = `http://127.0.0.1:${port}`;
-        resolve();
-      });
-    });
+    const started = await require('../../server/testUtils/createTestApp.js').startTestServer();
+    testServer = started.testServer;
+
+    baseUrl = started.baseUrl;
+    cleanup = started.cleanup;
+    app = started.app;
+    db = started.db;
 
     token = jwt.sign({ uid: 1, username: 'admin', role: 'admin' }, process.env.JWT_SECRET);
 
@@ -39,11 +32,7 @@ describe('M4 Refund Parity', () => {
   });
 
   afterAll(async () => {
-    if (cleanup) cleanup();
-    await new Promise(resolve => {
-      if (typeof testServer !== 'undefined' && testServer) testServer.close(() => resolve());
-      else resolve();
-    });
+    if (cleanup) await cleanup();
   });
   it('1. New sale with global discount -> full return refunds exactly effectiveLineTotalCents', async () => {
     const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {

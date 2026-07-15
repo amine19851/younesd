@@ -348,7 +348,7 @@ function initDatabase(dbDirParam) {
   }
   function columnExists(tableName, columnName) {
     return db
-      .prepare(`PRAGMA table_info(${quoteIdent(tableName)})`)
+      .prepare(`PRAGMA table_info("${String(tableName).replace(/[^a-zA-Z0-9_]/g, '')}")`)
       .all()
       .some(col => col.name === columnName);
   }

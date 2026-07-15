@@ -4,8 +4,6 @@ import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 
-import { createTestApp } from '../testUtils/createTestApp.js';
-
 describe('Auth Routes (Login)', () => {
   let app, db, cleanup;
   let testServer;
@@ -13,26 +11,17 @@ describe('Auth Routes (Login)', () => {
   let baseUrl;
 
   beforeAll(async () => {
-    const testApp = createTestApp();
-    app = testApp.app;
-    db = testApp.db;
-    cleanup = testApp.cleanup;
-    // Start the local test server
-    await new Promise(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = testServer.address().port;
-        baseUrl = `http://127.0.0.1:${port}`;
-        resolve();
-      });
-    });
+    const started = await require('../../server/testUtils/createTestApp.js').startTestServer();
+    testServer = started.testServer;
+    port = started.port;
+    baseUrl = started.baseUrl;
+    cleanup = started.cleanup;
+    app = started.app;
+    db = started.db;
   });
 
   afterAll(async () => {
-    if (cleanup) cleanup();
-    await new Promise(resolve => {
-      if (typeof testServer !== 'undefined' && testServer) testServer.close(() => resolve());
-      else resolve();
-    });
+    if (cleanup) await cleanup();
   });
 
   beforeEach(() => {
