@@ -4,6 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "sonar:pr": "sonar-scanner -Dsonar.pullrequest.key=30 -Dsonar.pullrequest.branch=feat/isolation-foundation -Dsonar.pullrequest.base=main",
+    "sonar:branch": "sonar-scanner",
     "postinstall": "cd server && npm ci",
     "dev": "vite --host --port 5173 --strictPort",
     "build": "tsc && vite build",
@@ -83,6 +85,7 @@
     "lint-staged": "^17.0.8",
     "postcss": "^8.5.15",
     "prettier": "^3.9.4",
+    "sonarqube-scanner": "^4.3.8",
     "tailwindcss": "^4.3.0",
     "typescript": "~6.0.2",
     "typescript-eslint": "8.59.2",
