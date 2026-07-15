@@ -4,17 +4,7 @@ const { requireRole } = require('../middleware/auth');
 const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 
 module.exports = function createRouter(dbCtx) {
-  const { db, router } = extractRouteBoilerplate(dbCtx);
-
-  let _io = null;
-  const setIo = instance => {
-    _io = instance;
-  };
-  const io = {
-    emit: (...args) => {
-      if (_io) _io.emit(...args);
-    },
-  };
+  const { db, router, io, setIo } = extractRouteBoilerplate(dbCtx);
 
   let isPOSLocked = false;
 

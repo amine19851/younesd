@@ -8,7 +8,17 @@ function extractRouteBoilerplate(dbCtx) {
   const router = express.Router();
   const { activeClients, broadcastWs } = socketService;
 
-  return { db, recordStockLedgerEntry, idem, router, activeClients, broadcastWs };
+  let _io = null;
+  const setIo = instance => {
+    _io = instance;
+  };
+  const io = {
+    emit: (...args) => {
+      if (_io) _io.emit(...args);
+    },
+  };
+
+  return { db, recordStockLedgerEntry, idem, router, activeClients, broadcastWs, io, setIo };
 }
 
 module.exports = { extractRouteBoilerplate };

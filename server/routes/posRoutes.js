@@ -17,18 +17,7 @@ const { activeClients } = socketService;
 const { getLiveTickerData } = require('../services/statsService');
 const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry, idem, router } = extractRouteBoilerplate(dbCtx);
-
-  // io shim so moved handlers keep calling io.emit(...) verbatim
-  let _io = null;
-  const setIo = instance => {
-    _io = instance;
-  };
-  const io = {
-    emit: (...args) => {
-      if (_io) _io.emit(...args);
-    },
-  };
+  const { db, recordStockLedgerEntry, idem, router, io, setIo } = extractRouteBoilerplate(dbCtx);
 
   // Local copy of broadcastLiveTicker (used by /checkout — same logic as index.js)
   function broadcastLiveTicker() {
@@ -397,7 +386,6 @@ module.exports = function createRouter(dbCtx) {
         idempotencyKey,
         clientTotal,
         globalDiscount, // M2: order-level discount in currency units (default 0)
-        blockOversell,
         newDoc,
         entries,
       } = req.body;

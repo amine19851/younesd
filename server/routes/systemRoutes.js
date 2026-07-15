@@ -5,21 +5,11 @@ const { createBackup, logError } = require('../services/backupService');
 // For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-let _io = null;
-const setIo = instance => {
-  _io = instance;
-};
-const io = {
-  emit: (...args) => {
-    if (_io) _io.emit(...args);
-  },
-};
-
 const fs = require('fs');
 const path = require('path');
 const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 module.exports = function createRouter(dbCtx) {
-  const { db, router } = extractRouteBoilerplate(dbCtx);
+  const { db, router, io, setIo } = extractRouteBoilerplate(dbCtx);
 
   // 🚀 فحص التشخيص (Layer 3)
   router.get('/diagnostics', requireRole('admin'), (req, res) => {
