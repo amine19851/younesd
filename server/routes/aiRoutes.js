@@ -26,9 +26,10 @@ const io = {
   },
 };
 
+const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
+
 module.exports = function createRouter(dbCtx) {
-  const { db } = dbCtx;
-  const router = express.Router();
+  const { db, router } = extractRouteBoilerplate(dbCtx);
   // ==========================================
   // AI Usage Tracking (Free Plan: 1500/day)
   // ==========================================

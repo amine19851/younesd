@@ -12,10 +12,9 @@ const {
   validatePricing,
 } = require('../money');
 const socketService = require('../services/socketService');
+const { extractRouteBoilerplate } = require('../utils/routeBoilerplate');
 module.exports = function createRouter(dbCtx) {
-  const { db, recordStockLedgerEntry } = dbCtx;
-  const idem = typeof getIdempotency !== 'undefined' ? getIdempotency(db) : null;
-  const router = express.Router();
+  const { db, recordStockLedgerEntry, idem, router } = extractRouteBoilerplate(dbCtx);
 
   // io shim so moved handlers keep calling io.emit(...) verbatim
   let _io = null;

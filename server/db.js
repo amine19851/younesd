@@ -218,14 +218,25 @@ function initDatabase(dbDirParam) {
     }
   })();
 
-  // 1) Ensure must_change_password column exists
-  const cols = db
-    .prepare(`PRAGMA table_info(app_users)`)
-    .all()
-    .map(c => c.name);
-  if (!cols.includes('must_change_password')) {
-    db.exec(`ALTER TABLE app_users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`);
+  function quoteIdent(name) {
+    return `"${String(name).replace(/"/g, '""')}"`;
   }
+  function columnExists(tableName, columnName) {
+    return db
+      .prepare(`PRAGMA table_info("${String(tableName).replace(/[^a-zA-Z0-9_]/g, '')}")`)
+      .all()
+      .some(col => col.name === columnName);
+  }
+  function addColumnIfMissing(tableName, columnName, definition) {
+    if (!columnExists(tableName, columnName)) {
+      db.exec(
+        `ALTER TABLE ${quoteIdent(tableName)} ADD COLUMN ${quoteIdent(columnName)} ${definition}`
+      );
+    }
+  }
+
+  // 1) Ensure must_change_password column exists
+  addColumnIfMissing('app_users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
 
   // 2) Seed Initial Admin
   function seedInitialAdmin() {
@@ -287,20 +298,10 @@ function initDatabase(dbDirParam) {
     }
   }
 
-  const tableInfo = db.pragma('table_info(customers)');
-  const hasCreditBalance = tableInfo.some(col => col.name === 'creditBalance');
-  if (!hasCreditBalance) {
-    db.exec('ALTER TABLE customers ADD COLUMN creditBalance REAL DEFAULT 0;');
-  }
-
-  const pcols = db.prepare('PRAGMA table_info(products)').all();
-  if (!pcols.some(c => c.name === 'updated_at')) {
-    db.exec('ALTER TABLE products ADD COLUMN updated_at TEXT');
-    db.exec("UPDATE products SET updated_at = datetime('now') WHERE updated_at IS NULL");
-  }
-  if (!pcols.some(c => c.name === 'idempotencyKey')) {
-    db.exec('ALTER TABLE products ADD COLUMN idempotencyKey TEXT');
-  }
+  addColumnIfMissing('customers', 'creditBalance', 'REAL DEFAULT 0');
+  addColumnIfMissing('products', 'updated_at', 'TEXT');
+  db.exec("UPDATE products SET updated_at = datetime('now') WHERE updated_at IS NULL");
+  addColumnIfMissing('products', 'idempotencyKey', 'TEXT');
   db.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_products_idem ON products(idempotencyKey) WHERE idempotencyKey IS NOT NULL'
   );
@@ -336,29 +337,10 @@ function initDatabase(dbDirParam) {
       created_at TEXT DEFAULT (datetime('now'))
     );
   `);
-  const acols = db.prepare('PRAGMA table_info(inventory_adjustments)').all();
-  if (!acols.some(c => c.name === 'sessionId')) {
-    db.exec('ALTER TABLE inventory_adjustments ADD COLUMN sessionId TEXT');
-  }
+  addColumnIfMissing('inventory_adjustments', 'sessionId', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_adj_session ON inventory_adjustments(sessionId)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_adj_created_at ON inventory_adjustments(created_at)');
 
-  function quoteIdent(name) {
-    return `"${String(name).replace(/"/g, '""')}"`;
-  }
-  function columnExists(tableName, columnName) {
-    return db
-      .prepare(`PRAGMA table_info("${String(tableName).replace(/[^a-zA-Z0-9_]/g, '')}")`)
-      .all()
-      .some(col => col.name === columnName);
-  }
-  function addColumnIfMissing(tableName, columnName, definition) {
-    if (!columnExists(tableName, columnName)) {
-      db.exec(
-        `ALTER TABLE ${quoteIdent(tableName)} ADD COLUMN ${quoteIdent(columnName)} ${definition}`
-      );
-    }
-  }
   const MONEY_CENTS_COLUMNS = [
     { table: 'products', source: 'buyPrice', target: 'buyPriceCents' },
     { table: 'products', source: 'sellPrice', target: 'sellPriceCents' },

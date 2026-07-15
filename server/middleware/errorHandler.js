@@ -36,8 +36,7 @@ function errorHandler(err, req, res, next) {
   const clientErrorMessage = isServerError ? 'Internal Server Error' : err.message || 'Error';
 
   const payload = { success: false, error: clientErrorMessage };
-  if (!IS_PROD) payload.stack = err.stack;
-  else if (isServerError) payload.errorId = Date.now().toString(36);
+  if (isServerError) payload.errorId = Date.now().toString(36);
 
   res.status(status).json(payload);
 }
