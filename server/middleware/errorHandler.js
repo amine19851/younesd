@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 
+const sanitizeForLog = v => (typeof v === 'string' ? v.replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ') : v);
+
 const HIDDEN_FIELDS = [
   'password',
   'token',
@@ -64,18 +66,18 @@ function errorHandler(err, req, res, next) {
   const errorLog = {
     timestamp: new Date().toISOString(),
     errorId,
-    method: req.method,
-    route: req.originalUrl,
+    method: sanitizeForLog(req.method),
+    route: sanitizeForLog(req.originalUrl),
     payload: sanitizePayload(req.body),
-    error: err.message || 'Internal Server Error',
-    ...(isServerError ? { stack: err.stack } : {}),
+    error: sanitizeForLog(err.message) || 'Internal Server Error',
+    ...(isServerError ? { stack: sanitizeForLog(err.stack) } : {}),
   };
 
   let logOutput;
   try {
     logOutput = JSON.stringify(errorLog, null, 2);
   } catch {
-    logOutput = `errorId=${errorId} error=${err.message}`;
+    logOutput = `errorId=${errorId} error=${sanitizeForLog(err.message)}`;
   }
 
   console.error('\n=== [SERVER ERROR] ===');
