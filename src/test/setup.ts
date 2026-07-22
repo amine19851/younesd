@@ -1,3 +1,12 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { createRequire } from 'module';
+
+const previousDatabaseDir = process.env.DATABASE_DIR;
+const testDatabaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-test-db-'));
+process.env.DATABASE_DIR = testDatabaseDir;
+
 process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
 import { beforeEach, afterEach, afterAll } from 'vitest';
 
@@ -86,4 +95,23 @@ afterAll(() => {
       `Uncaught Exception leaked from final test: ${err instanceof Error ? err.stack || err.message : JSON.stringify(err)}`
     );
   }
+
+  const customRequire = createRequire(import.meta.url);
+  const dbModulePath = customRequire.resolve('../../server/db.js');
+  if (customRequire.cache[dbModulePath]) {
+    const dbModule = customRequire(dbModulePath);
+    if (dbModule && dbModule.db && typeof dbModule.db.close === 'function') {
+      if (dbModule.db.open) {
+        dbModule.db.close();
+      }
+    }
+  }
+
+  if (previousDatabaseDir !== undefined) {
+    process.env.DATABASE_DIR = previousDatabaseDir;
+  } else {
+    delete process.env.DATABASE_DIR;
+  }
+
+  fs.rmSync(testDatabaseDir, { recursive: true, force: true });
 });
