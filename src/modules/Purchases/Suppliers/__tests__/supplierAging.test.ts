@@ -25,21 +25,22 @@ describe('supplier ledger & aging', () => {
   });
 
   it('دفعة جزئية توزَّع FIFO على الأقدم', () => {
-    const a = computeAging([inv('i1', 1000, 75), inv('i2', 1000, 10)], [cr('p1', 1000)], []);
+    const a = computeAging([inv('i1', 1000, 75), inv('i2', 1000, 10)], [cr('p1', 1000)], [], asOf);
     expect(a.d90_plus).toBe(0);
     expect(a.d61_90).toBe(0);
     expect(a.d0_30).toBe(1000);
   });
 
   it('مرتجع يخصم قبل التقادم', () => {
-    expect(computeAging([inv('i1', 500, 95)], [], [cr('r1', 200)]).d90_plus).toBe(300);
+    expect(computeAging([inv('i1', 500, 95)], [], [cr('r1', 200)], asOf).d90_plus).toBe(300);
   });
 
   it('فواتير عبر buckets مختلفة', () => {
     const a = computeAging(
       [inv('i1', 100, 5), inv('i2', 100, 45), inv('i3', 100, 75), inv('i4', 100, 120)],
       [],
-      []
+      [],
+      asOf
     );
     expect(a).toEqual({ d0_30: 100, d31_60: 100, d61_90: 100, d90_plus: 100 });
   });
@@ -53,7 +54,7 @@ describe('supplier ledger & aging', () => {
 
   it('تسوية: Σ buckets === إجمالي المفتوح', () => {
     const invs = [inv('i1', 333.33, 10), inv('i2', 666.67, 70)];
-    const a = computeAging(invs, [cr('p1', 100)], []);
+    const a = computeAging(invs, [cr('p1', 100)], [], asOf);
     const total = computeSupplierBalance(invs, [cr('p1', 100)], []);
     expect(sumMoney([a.d0_30, a.d31_60, a.d61_90, a.d90_plus])).toBe(total);
   });
@@ -61,7 +62,7 @@ describe('supplier ledger & aging', () => {
   it('awkward rounding values proving no float drift', () => {
     // 3 invoices of 33.33 -> 99.99 exactly. Float math might yield 99.98999999999999
     const invs = [inv('i1', 33.33, 5), inv('i2', 33.33, 40), inv('i3', 33.33, 70)];
-    const a = computeAging(invs, [], []);
+    const a = computeAging(invs, [], [], asOf);
     const total = computeSupplierBalance(invs, [], []);
     expect(sumMoney([a.d0_30, a.d31_60, a.d61_90, a.d90_plus])).toBe(total);
     expect(total).toBe(99.99);
@@ -71,7 +72,7 @@ describe('supplier ledger & aging', () => {
   });
 
   it('حالات الحافة: overpayment ودين صفر', () => {
-    expect(computeAging([inv('i1', 100, 40)], [cr('p1', 500)], [])).toEqual({
+    expect(computeAging([inv('i1', 100, 40)], [cr('p1', 500)], [], asOf)).toEqual({
       d0_30: 0,
       d31_60: 0,
       d61_90: 0,
