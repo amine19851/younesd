@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import 'fake-indexeddb/auto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { AddressInfo } from 'node:net';
 
 // @ts-expect-error // Server module lacks type definitions
 import serverModule from '../../../../../server/index.js';
