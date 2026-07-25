@@ -4,10 +4,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db as dexieDb } from '../../../../db/database';
 import { syncEngine } from '../../../../core/sync/syncEngine';
-import process from 'process';
-
-// Set NODE_ENV to test before requiring the server
-process.env.NODE_ENV = 'test';
+import { syncEngine } from '../../../../core/sync/syncEngine';
 
 // @ts-expect-error // Server module lacks type definitions
 import serverModule from '../../../../../server/index.js';

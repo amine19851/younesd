@@ -16,7 +16,9 @@ const { io } = socketService.initRealtime(server);
 const { activeClients } = socketService;
 
 const { runBackup, startBackupSchedule } = require('./services/backupService');
-startBackupSchedule();
+if (process.env.NODE_ENV !== 'test') {
+  startBackupSchedule();
+}
 
 // 🔒 إعداد مفتاح Gemini من ملف .env
 
@@ -253,7 +255,9 @@ function broadcastLiveTicker() {
 }
 
 // بث الإحصائيات كل 5 ثواني
-setInterval(broadcastLiveTicker, 5000);
+if (process.env.NODE_ENV !== 'test') {
+  setInterval(broadcastLiveTicker, 5000);
+}
 
 // POST /api/products, PUT /api/products/:id, DELETE /api/products/:id moved to inventoryRoutes.js
 

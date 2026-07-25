@@ -1,11 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
-import process from 'process';
+import 'fake-indexeddb/auto';
 
 import type { Server } from 'http';
 import type { AddressInfo } from 'net';
-
-process.env.NODE_ENV = 'test';
 
 // @ts-expect-error // node types
 import serverModule from '../../../../server/index.js';

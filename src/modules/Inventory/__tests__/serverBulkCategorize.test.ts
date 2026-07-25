@@ -3,8 +3,6 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import process from 'process';
 
-process.env.NODE_ENV = 'test';
-
 // @ts-expect-error // node types
 import serverModule from '../../../../server/index.js';
 const { app, db } = serverModule;

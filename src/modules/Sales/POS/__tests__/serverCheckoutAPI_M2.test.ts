@@ -2,9 +2,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import 'fake-indexeddb/auto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import process from 'process';
+import type { AddressInfo } from 'node:net';
 
-process.env.NODE_ENV = 'test';
 // @ts-expect-error // Server module lacks type definitions
 import serverModule from '../../../../../server/index.js';
 const { app, db } = serverModule;
