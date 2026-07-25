@@ -45,5 +45,36 @@ export default tseslint.config(
       '@typescript-eslint/no-require-imports': 'off',
       'react-hooks/exhaustive-deps': 'warn',
     },
+  },
+  {
+    files: ['server/**/*.{ts,tsx,js,jsx,cjs,mjs}'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
+  {
+    files: [
+      'server/**/*.test.js',
+      'server/**/*.spec.js',
+      'src/**/*.test.ts',
+      'src/**/*.spec.ts',
+      'src/**/*.test.tsx',
+      'src/**/*.spec.tsx'
+    ],
+    languageOptions: {
+      globals: {
+        describe: 'readonly',
+        it: 'readonly',
+        test: 'readonly',
+        expect: 'readonly',
+        beforeAll: 'readonly',
+        afterAll: 'readonly',
+        beforeEach: 'readonly',
+        afterEach: 'readonly',
+        vi: 'readonly',
+      },
+    },
   }
 );

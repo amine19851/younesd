@@ -1,0 +1,21 @@
+* text=auto eol=lf
+*.png -text
+*.jpg -text
+*.jpeg -text
+*.gif -text
+*.ico -text
+*.svg -text
+*.webp -text
+*.woff -text
+*.woff2 -text
+*.ttf -text
+*.eot -text
+*.pdf -text
+*.zip -text
+*.gz -text
+*.db -text
+*.sqlite -text
+*.sqlite3 -text
+*.node -text
+*.exe -text
+*.dll -text

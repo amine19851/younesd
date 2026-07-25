@@ -112,3 +112,8 @@ server/setup_test_db.cjs
 server/seed_after_start.cjs
 superpos-audit-report.json
 test.json
+
+# W0/W0.5 receipts
+w0_receipt.ps1
+w05_receipt.ps1
+/review-runs/
