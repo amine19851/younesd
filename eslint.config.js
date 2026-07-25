@@ -10,7 +10,6 @@ export default tseslint.config(
     ignores: [
       'dist/**',
       'coverage/**',
-      'server/**',
       'scripts/**',
       'scratch/**',
       '*.cjs',
