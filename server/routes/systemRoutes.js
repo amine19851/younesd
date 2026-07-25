@@ -7,7 +7,6 @@ const { requireRole } = require('../middleware/auth');
 const { createBackup, logError } = require('../services/backupService');
 // For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
 const { GoogleGenerativeAI } = require('@google/generative-ai');
-const socketService = require('../services/socketService');
 
 let _io = null;
 const setIo = instance => {
@@ -43,7 +42,9 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
           lastBackupFile = files[0];
         }
       }
-    } catch (e) {}
+    } catch {
+      /* ignored */
+    }
 
     let unguardedCount = 0;
     try {
@@ -55,7 +56,9 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
         const guarded = /requireRole\s*\(/.test(text) || /authMiddleware/.test(text);
         if (mutating && !guarded) unguardedCount++;
       }
-    } catch (e) {}
+    } catch {
+      /* ignored */
+    }
 
     const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
     const integrity = db.pragma('integrity_check', { simple: true });
@@ -124,7 +127,7 @@ router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => 
       count = parseInt(countRow?.value || '0', 10);
     }
     res.json({ success: true, count, limit: 1500 });
-  } catch (e) {
+  } catch {
     res.json({ success: false, count: 0, limit: 1500 });
   }
 });

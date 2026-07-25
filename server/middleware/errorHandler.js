@@ -16,7 +16,7 @@ function sanitizePayload(body) {
 }
 
 // 4-arg error handler ONLY (safe: runs only when next(err) is called).
-function errorHandler(err, req, res, next) {
+function errorHandler(err, req, res, _next) {
   const status = err.status || 500;
 
   const errorLog = {

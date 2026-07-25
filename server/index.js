@@ -1,40 +1,21 @@
 require('dotenv').config({ path: __dirname + '/.env' }); // 🔒 حماية المفاتيح السرية
 const express = require('express');
-const cors = require('cors');
-const Database = require('better-sqlite3');
 const path = require('path');
-const os = require('os');
 const http = require('http');
-const { processImage } = require('./services/imageService');
-const { stringSimilarity } = require('./utils/stringSimilarity');
-const { genAI } = require('./services/aiService');
-const { upload } = require('./middleware/upload');
 const { getLiveTickerData } = require('./services/statsService');
-const checkoutLogic = require('./checkoutLogic');
-const { toCents, fromCents, addCents, subCents, mulCents } = require('./money');
 
-const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('./constants');
-
-const {
-  NODE_ENV,
-  IS_PROD,
-  PORT,
-  API_TOKEN,
-  GEMINI_API_KEY,
-  ALLOWED_ORIGINS,
-} = require('./config/env');
+const { PORT } = require('./config/env');
 const { corsMiddleware } = require('./config/cors');
 const { authMiddleware } = require('./middleware/auth');
-const { errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
 const server = http.createServer(app);
 
 const socketService = require('./services/socketService');
-const { io, wss } = socketService.initRealtime(server);
+const { io } = socketService.initRealtime(server);
 const { activeClients } = socketService;
 
-const { runBackup, startBackupSchedule, logError } = require('./services/backupService');
+const { runBackup, startBackupSchedule } = require('./services/backupService');
 startBackupSchedule();
 
 // 🔒 إعداد مفتاح Gemini من ملف .env
@@ -132,7 +113,7 @@ app.use('/api', syncRoutes);
 // ==========================================
 // 1. قاعدة البيانات (SQLite) - أداء صاروخي
 // ==========================================
-const { db, recordStockLedgerEntry } = require('./db');
+const { db } = require('./db');
 db.pragma('journal_mode = WAL'); // تسريع القراءة/الكتابة المتزامنة
 db.pragma('synchronous = NORMAL'); // تحسين سرعة الكتابة على القرص
 
@@ -143,7 +124,7 @@ db.exec(`
   );
 `);
 
-const { idem } = require('./services/idempotencyService');
+require('./services/idempotencyService');
 
 // 🚀 إنشاء فهارس (Indexes) مركبة لتسريع البحث إلى 0.001 ثانية
 db.exec(`
@@ -225,7 +206,6 @@ db.transaction(() => {
   }
 })();
 
-const fs = require('fs');
 // ==========================================
 // 🚀 نظام الحماية: المجلدات، السجلات، والنسخ الاحتياطي
 // ==========================================
@@ -292,7 +272,7 @@ setInterval(broadcastLiveTicker, 5000);
 // system doctor APIs, settings, network, and ghost-items moved to systemRoutes.js and phoneRoutes.js
 
 // central error handler — logs, never crashes silently, returns clean 500
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
   console.error('[UNHANDLED]', req.method, req.originalUrl, err?.message, err?.stack);
   if (!res.headersSent) res.status(500).json({ error: 'Internal Server Error' });
 });

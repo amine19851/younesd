@@ -12,7 +12,7 @@ process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
 
 // 2. Import server and db
 import serverModule from '../index.js';
-const { app, db, server } = serverModule;
+const { app, db } = serverModule;
 
 describe('Auth Routes (Login)', () => {
   let testServer;
@@ -42,7 +42,7 @@ describe('Auth Routes (Login)', () => {
       if (fs.existsSync(tempDir)) {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
-    } catch (err) {
+    } catch {
       // Ignore cleanup errors on Windows
     }
   });

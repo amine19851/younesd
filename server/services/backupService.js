@@ -74,10 +74,14 @@ function restoreBackup(srcPath, targetDbPath) {
   fs.copyFileSync(srcPath, targetDbPath);
   try {
     if (fs.existsSync(`${targetDbPath}-wal`)) fs.unlinkSync(`${targetDbPath}-wal`);
-  } catch (e) {}
+  } catch {
+    /* ignored */
+  }
   try {
     if (fs.existsSync(`${targetDbPath}-shm`)) fs.unlinkSync(`${targetDbPath}-shm`);
-  } catch (e) {}
+  } catch {
+    /* ignored */
+  }
 }
 
 module.exports = { runBackup, startBackupSchedule, logError, restoreBackup };

@@ -8,13 +8,11 @@ const checkoutLogic = require('../checkoutLogic');
 const {
   readMoneyCents,
   fromCents,
-  toCents,
+
   mulCents,
   normalizeSalePriceDinars,
   validatePricing,
 } = require('../money');
-const socketService = require('../services/socketService');
-const { activeClients, broadcastWs } = socketService;
 
 // io shim so moved handlers keep calling io.emit(...) verbatim
 let _io = null;
@@ -469,7 +467,7 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
     // Server-authoritative audit field: the actor comes from the authenticated
     // session (requireRole guarantees req.user), never from the client payload.
     const created_by = req.user?.username || 'unknown';
-    
+
     if (!productId || !idempotencyKey)
       return res.status(400).json({ error: 'productId and idempotencyKey are required' });
 
@@ -783,7 +781,7 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
 // 6. تسجيل فاتورة توريد من مورد (Purchase Invoice)
 // ==========================================
 router.post('/purchase', requireRole('admin'), (req, res) => {
-  const { products: items, invoiceAmount, idempotencyKey } = req.body;
+  const { products: items, idempotencyKey } = req.body;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
   const seenOp = idem.findOp(idempotencyKey);
   if (seenOp)
@@ -1043,7 +1041,9 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
     if (doc && typeof doc.details === 'string') {
       try {
         doc.details = JSON.parse(doc.details);
-      } catch (e) {}
+      } catch {
+        /* ignored */
+      }
     }
     return res.json({ success: true, duplicate: true, document: doc });
   };
@@ -1144,7 +1144,9 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager'), (req, res) 
         let parsedDetails = [];
         try {
           parsedDetails = JSON.parse(row.docDetails || '[]');
-        } catch (e) {}
+        } catch {
+          /* ignored */
+        }
 
         return {
           id: row.id,

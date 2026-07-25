@@ -2,7 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-let testDbPath;
 let tempDir;
 
 beforeAll(() => {
@@ -13,7 +12,9 @@ beforeAll(() => {
 afterAll(() => {
   try {
     fs.rmSync(tempDir, { recursive: true, force: true });
-  } catch (err) {}
+  } catch {
+    /* ignored */
+  }
 });
 
 test('normalizeSalePriceDinars helper works correctly', () => {

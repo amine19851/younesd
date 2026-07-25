@@ -35,7 +35,9 @@ describe('Role Guard Behavioral Tests', () => {
       if (fs.existsSync(tempDir)) {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
-    } catch (err) {}
+    } catch {
+      /* ignored */
+    }
   });
 
   describe('GET /api/products (Requires admin/manager/cashier)', () => {

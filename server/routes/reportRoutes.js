@@ -23,7 +23,9 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
       let d = {};
       try {
         d = JSON.parse(row.details || '{}');
-      } catch {}
+      } catch {
+        /* ignored */
+      }
       const cart = Array.isArray(d) ? d : d.cart || [];
       if (cart.length) salesCount++;
       for (const it of cart) {
@@ -42,7 +44,9 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
       let d = {};
       try {
         d = JSON.parse(row.details || '{}');
-      } catch {}
+      } catch {
+        /* ignored */
+      }
       for (const it of d.items || []) {
         const lineRefundCents = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
         const lineCogsCents = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
@@ -155,7 +159,9 @@ router.get('/reports/top-products', requireRole('admin'), (req, res) => {
       let d = {};
       try {
         d = JSON.parse(row.details || '{}');
-      } catch {}
+      } catch {
+        /* ignored */
+      }
       const cart = Array.isArray(d) ? d : d.cart || [];
       for (const it of cart) {
         const key = String(it.id != null ? it.id : it.name);

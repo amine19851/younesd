@@ -7,15 +7,7 @@ import unusedImports from 'eslint-plugin-unused-imports';
 
 export default tseslint.config(
   {
-    ignores: [
-      'dist/**',
-      'coverage/**',
-      'scripts/**',
-      'scratch/**',
-      '*.cjs',
-      '*.mjs',
-      '*.js',
-    ],
+    ignores: ['dist/**', 'coverage/**', 'scripts/**', 'scratch/**', '*.cjs', '*.mjs', '*.js'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -61,7 +53,7 @@ export default tseslint.config(
       'src/**/*.test.ts',
       'src/**/*.spec.ts',
       'src/**/*.test.tsx',
-      'src/**/*.spec.tsx'
+      'src/**/*.spec.tsx',
     ],
     languageOptions: {
       globals: {

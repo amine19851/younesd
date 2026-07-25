@@ -54,7 +54,7 @@ describe('Realtime Channels Auth', () => {
       if (fs.existsSync(tempDir)) {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
-    } catch (err) {
+    } catch {
       // Ignore cleanup errors on Windows
     }
   });

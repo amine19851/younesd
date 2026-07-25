@@ -87,7 +87,7 @@ router.post('/auth/backup', authMiddleware, async (req, res) => {
     const file = await runBackup(true);
     const stat = fs.statSync(file);
     res.json({ file, sizeBytes: stat.size });
-  } catch (err) {
+  } catch {
     res.status(500).json({ error: 'backup failed' });
   }
 });

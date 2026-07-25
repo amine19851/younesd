@@ -89,7 +89,9 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
     if (doc && typeof doc.details === 'string') {
       try {
         doc.details = JSON.parse(doc.details);
-      } catch (e) {}
+      } catch {
+        /* ignored */
+      }
     }
     return res.json({ success: true, duplicate: true, document: doc });
   }
@@ -165,7 +167,9 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
                   priorReturnedQty += it.returnQty || 0;
               });
             }
-          } catch (e) {}
+          } catch {
+            /* ignored */
+          }
         }
 
         const cumulativeQty = priorReturnedQty + returnQty;
@@ -395,7 +399,7 @@ router.post(
       idempotencyKey,
       clientTotal,
       globalDiscount, // M2: order-level discount in currency units (default 0)
-      blockOversell,
+
       newDoc,
       entries,
     } = req.body;
@@ -405,12 +409,16 @@ router.post(
       if (doc && typeof doc.details === 'string') {
         try {
           doc.details = JSON.parse(doc.details);
-        } catch (e) {}
+        } catch {
+          /* ignored */
+        }
       }
       if (doc && typeof doc.metadata === 'string') {
         try {
           doc.metadata = JSON.parse(doc.metadata);
-        } catch (e) {}
+        } catch {
+          /* ignored */
+        }
       }
       return res.json({ success: true, duplicate: true, document: doc });
     };
@@ -710,7 +718,7 @@ router.post(
       })();
 
       io.emit('products_delta', changedProducts);
-      broadcastLiveTicker && broadcastLiveTicker();
+      if (broadcastLiveTicker) broadcastLiveTicker();
       io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
       io.emit(
         'ledger_updated',

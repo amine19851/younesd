@@ -10,15 +10,6 @@ describe('P0.2-B Checkout Money Invariants', () => {
     source = fs.readFileSync(routePath, 'utf8');
   });
 
-  function routeWindow(routeLiteral, size = 500) {
-    const singleQuoteIndex = source.indexOf(`'${routeLiteral}'`);
-    const doubleQuoteIndex = source.indexOf(`"${routeLiteral}"`);
-    const index = singleQuoteIndex >= 0 ? singleQuoteIndex : doubleQuoteIndex;
-
-    expect(index).toBeGreaterThanOrEqual(0);
-    return source.slice(index, index + size);
-  }
-
   it('1. POST /checkout rejects negative amountPaid with 400', () => {
     // Assert that the negative check is present in the source code
     expect(source).toContain('if (amountPaidCents < 0) {');

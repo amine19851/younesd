@@ -1,7 +1,6 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execFileSync } = require('child_process');
 
 let tempDir;
 
@@ -13,7 +12,9 @@ beforeAll(() => {
 afterAll(() => {
   try {
     fs.rmSync(tempDir, { recursive: true, force: true });
-  } catch (err) {}
+  } catch {
+    /* ignored */
+  }
 });
 
 function simulateRouteLogic(p) {
@@ -53,7 +54,7 @@ describe('Pricing Safety Validation', () => {
   });
 
   test('Create invalid: buyPrice = 60, sellPrice = 60, expect 400', () => {
-    const { priceCheck, payload } = simulateRouteLogic({
+    const { priceCheck } = simulateRouteLogic({
       buyPrice: 60,
       sellPrice: 60,
     });
@@ -65,7 +66,7 @@ describe('Pricing Safety Validation', () => {
   });
 
   test('Create invalid after normalization: buyPrice = 60.5, sellPrice = 60, normalized sellPrice = 60, expect 400', () => {
-    const { priceCheck, payload } = simulateRouteLogic({
+    const { priceCheck } = simulateRouteLogic({
       buyPrice: 60.5,
       sellPrice: 60,
     });

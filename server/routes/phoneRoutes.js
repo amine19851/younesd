@@ -1,8 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
-const socketService = require('../services/socketService');
-const { activeClients } = socketService;
+
 const { genAI, getGeminiModelName } = require('../services/aiService');
 const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');

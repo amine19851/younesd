@@ -14,8 +14,6 @@ const { upload } = require('../middleware/upload');
 const { processImage } = require('../services/imageService');
 const { stringSimilarity } = require('../utils/stringSimilarity');
 const { GEMINI_API_KEY } = require('../config/env');
-const socketService = require('../services/socketService');
-const { activeClients, broadcastWs } = socketService;
 
 // io shim so moved handlers keep calling io.emit(...) verbatim
 let _io = null;
@@ -118,11 +116,11 @@ async function searchDuckDuckGoImage(query) {
   const startUrl = `https://duckduckgo.com/?q=${encodeURIComponent(enhancedQuery)}`;
 
   const html = await getHtml(startUrl, userAgent);
-  const regex = /vqd=['\"]?([^'\"&]+)['\"]?/;
+  const regex = /vqd=['"]?([^'"&]+)['"]?/;
   let match = html.match(regex);
   let vqd;
   if (!match) {
-    const regex2 = /vqd\s*[:=]\s*['\"]([^'\"]+)['\"]/;
+    const regex2 = /vqd\s*[:=]\s*['"]([^'"]+)['"]/;
     let match2 = html.match(regex2);
     if (!match2) {
       throw new Error('Could not extract VQD token from DuckDuckGo');
@@ -298,7 +296,7 @@ Return ONLY valid JSON. Nothing else.`;
     let parsedData;
     try {
       parsedData = JSON.parse(responseText);
-    } catch (parseError) {
+    } catch {
       return res.json({ success: false, needsManualReview: true, rawText: responseText });
     }
 
