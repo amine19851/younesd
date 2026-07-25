@@ -117,3 +117,4 @@ test.json
 w0_receipt.ps1
 w05_receipt.ps1
 /review-runs/
+*.msi

@@ -89,8 +89,8 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
     if (doc && typeof doc.details === 'string') {
       try {
         doc.details = JSON.parse(doc.details);
-      } catch {
-        /* ignored */
+      } catch (error) {
+        console.warn('respondDuplicate JSON parse error (details):', error);
       }
     }
     return res.json({ success: true, duplicate: true, document: doc });
@@ -167,8 +167,8 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
                   priorReturnedQty += it.returnQty || 0;
               });
             }
-          } catch {
-            /* ignored */
+          } catch (error) {
+            console.warn('priorReturns JSON parse error (details):', error);
           }
         }
 
@@ -409,15 +409,15 @@ router.post(
       if (doc && typeof doc.details === 'string') {
         try {
           doc.details = JSON.parse(doc.details);
-        } catch {
-          /* ignored */
+        } catch (error) {
+          console.warn('checkout respondDuplicate JSON parse error (details):', error);
         }
       }
       if (doc && typeof doc.metadata === 'string') {
         try {
           doc.metadata = JSON.parse(doc.metadata);
-        } catch {
-          /* ignored */
+        } catch (error) {
+          console.warn('checkout respondDuplicate JSON parse error (metadata):', error);
         }
       }
       return res.json({ success: true, duplicate: true, document: doc });
