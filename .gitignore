@@ -20,7 +20,7 @@ android/.gradle/
 .DS_Store
 *.log
 
-scripts/
+scripts/*
 *.txt
 *.py
 server/test*.cjs
@@ -67,7 +67,8 @@ android/.gradle/
 .DS_Store
 *.log
 
-scripts/
+scripts/*
+!scripts/typecheck-ratchet.mjs
 *.txt
 *.py
 server/test*.cjs
