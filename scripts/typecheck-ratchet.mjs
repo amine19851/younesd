@@ -1,16 +1,25 @@
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
+const BASELINE_FILE = 'quality-baseline.json';
+
+function unmeasurable(reason, detail) {
+  console.log(`RATCHET_UNMEASURABLE: ${reason}`);
+  if (detail) console.log(detail);
+  process.exit(1);
+}
+
 let baseline;
 try {
-  const content = readFileSync('quality-baseline.json', 'utf-8');
-  const parsed = JSON.parse(content);
-  baseline = parsed.tscErrors;
-  if (typeof baseline !== 'number' || Number.isNaN(baseline)) {
-    process.exit(1);
-  }
+  baseline = JSON.parse(readFileSync(BASELINE_FILE, 'utf-8')).tscErrors;
 } catch (e) {
-  process.exit(1);
+  unmeasurable(`cannot read or parse ${BASELINE_FILE}`, e && e.message ? e.message : String(e));
+}
+
+if (!Number.isInteger(baseline) || baseline < 0) {
+  unmeasurable(
+    `${BASELINE_FILE} has no valid integer "tscErrors" field (got: ${JSON.stringify(baseline)})`
+  );
 }
 
 let output = '';
@@ -29,9 +38,10 @@ try {
 const n = output.split('\n').filter(line => line.includes(': error TS')).length;
 
 if (failed && n === 0) {
-  console.log('RATCHET_UNMEASURABLE: tsc failed without emitting any ": error TS" line');
-  console.log(output.split('\n').slice(0, 40).join('\n'));
-  process.exit(1);
+  unmeasurable(
+    'tsc failed without emitting any ": error TS" line',
+    output.split('\n').slice(0, 40).join('\n')
+  );
 }
 
 if (!failed && n > 0) {
@@ -42,8 +52,11 @@ if (!failed && n > 0) {
 console.log(`TSC_ERRORS=${n} BASELINE=${baseline}`);
 
 if (n > baseline) {
+  console.log(`RATCHET_REGRESSION: ${n} > ${baseline}`);
   process.exit(1);
 } else if (n < baseline) {
-  console.log(`RATCHET_TIGHTEN_REQUIRED: update quality-baseline.json to ${n}`);
+  console.log(`RATCHET_TIGHTEN_REQUIRED: update ${BASELINE_FILE} to ${n}`);
+  process.exit(1);
 }
+
 process.exit(0);

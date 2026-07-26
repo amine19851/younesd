@@ -10,6 +10,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "verify": "npm run typecheck && npm run lint && npm run format:check && npm run test",
+    "verify:ci": "npm run typecheck:ratchet && npm run lint && npm run format:check && npm run test:cov",
     "typecheck:ratchet": "node scripts/typecheck-ratchet.mjs",
     "verify:hook": "npm run typecheck:ratchet && npm run lint && npm run format:check && npm run test",
     "typecheck": "tsc -b --force",
@@ -94,7 +95,7 @@
   },
   "lint-staged": {
     "*.{ts,tsx}": [
-      "eslint --fix"
+      "eslint --max-warnings=0"
     ]
   },
   "engines": {
