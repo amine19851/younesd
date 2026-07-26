@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { Product, Customer, Transaction, LedgerEntry, ErpDocument } from '../shared/types';
+import type { OutboxItem } from './outbox';
 
 type DiagnosticsLogRow = {
   id?: number;
@@ -53,7 +54,7 @@ export class YounesPOSDatabase extends Dexie {
   diagnostics_log!: Table<DiagnosticsLogRow, number>;
 
   // Outbox Offline Queue (الجديد في v6)
-  outbox!: Table<unknown, number>;
+  outbox!: Table<OutboxItem, number>;
 
   constructor() {
     super('YounesPOS_DB'); // اسم قاعدة بيانات المحل

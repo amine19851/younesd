@@ -55,6 +55,7 @@ export const CountTable: React.FC = () => {
 
   const Row = ({ index, style }: { index: number; style: React.CSSProperties }) => {
     const row = draft.rows[index];
+    if (!row) return null;
     const diffTotal = row.diffShop + row.diffWarehouse;
     const isDeficit = diffTotal < 0;
 
