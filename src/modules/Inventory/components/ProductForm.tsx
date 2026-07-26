@@ -209,20 +209,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
 
     setFormData({ ...formData, category, imageUrl });
   };
-  const _handleAutoFetchImage = async () => {
-    if (!formData.name) return;
-    setIsFetchingImage(true);
-    try {
-      const res = await ProductsAPI.fetchTempImage(formData.name);
-      if (res && res.url) {
-        setFormData((prev: ProductFormData) => ({ ...prev, imageUrl: res.url }));
-      }
-    } catch {
-      logger.error(err);
-    } finally {
-      setIsFetchingImage(false);
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

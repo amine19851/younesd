@@ -59,7 +59,7 @@ ${JSON.stringify(
       const insights = await this.gemini.generateJSON<SalesInsights>(prompt);
       logger.debug('🤖 SalesAgent: تحليل اليوم جاهز');
       return insights;
-    } catch {
+    } catch (error) {
       logger.warn('🤖 SalesAgent: فشل تحليل الذكاء الاصطناعي، يتم استخدام التحليل المحلي.', error);
 
       // Fallback: Local Calculation
