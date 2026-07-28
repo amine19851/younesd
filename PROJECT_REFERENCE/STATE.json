@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-07-28T22:15:00+01:00",
+  "updatedAt": "2026-07-29T00:55:00+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "notion",
@@ -10,7 +10,7 @@
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "c73d457e143cdbbea240291e24e679a8ba425f39",
+    "mainSha": "0af659335599ae0632e8a1fb3ed592b911540b12",
     "mainProtected": false,
     "openPullRequests": 0
   },
@@ -36,7 +36,7 @@
     "coverageStmts": 48.61,
     "coverageLines": 49.48,
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-07-28T22:15:00+01:00",
+    "lastMeasuredAt": "2026-07-28T22:40:00+01:00",
     "lastMeasuredOn": "home-D"
   },
   "rules": {
@@ -44,17 +44,36 @@
     "neverBypass": ["--no-verify", "--force", "--amend", "rebase"],
     "globalFormattersForbidden": true,
     "agentMayEditThisFile": false,
-    "noDirectMainCommit": true
+    "noDirectMainCommit": true,
+    "noJqInPowershell": true
   },
   "blockers": [
     {
       "id": "DEPENDABOT-01",
-      "detail": "1 open alert on main after merge rescan (was 6); identity not measured",
+      "detail": "alert 7: brace-expansion <= 5.0.7 DoS/OOM, high, package-lock.json, patched in 5.0.8; reached only via depcheck, eslint, eslint-plugin-jsx-a11y through minimatch 3.1.5, so development scope only and npm audit --omit=dev reports 0 vulnerabilities",
+      "decision": "ACCEPTED_RISK",
+      "acceptedAt": "2026-07-28T23:44:00+01:00",
+      "reason": "measured on 2026-07-28: brace-expansion 5.0.8 exports an object with an expand function while minimatch 3.1.5 calls the module itself as a function, so an overrides pin would throw TypeError during lint and break the verify:ci gate; 6 of 9 installed copies are affected and the lockfile pins them through ^1.1.7, ^2.0.1 and ^2.0.2 ranges",
+      "reviewTrigger": "eslint or @eslint/eslintrc stops depending on minimatch 3, or depcheck is removed; then the vulnerable paths disappear without any overrides"
+    },
+    {
+      "id": "GH-AUTH-STALE-02",
+      "detail": "gh auth status reports the token in keyring is invalid, exit 1, while git push succeeds because git uses Credential Manager; the two credential stores are separate",
+      "decision": "PENDING_OWNER"
+    },
+    {
+      "id": "BRANCH-SPRAWL-01",
+      "detail": "12 local branches remain after cleanup and several are checked out in separate worktrees",
       "decision": "MEASURE_NEXT"
     },
     {
+      "id": "NET-DNS-FLAP-01",
+      "detail": "one branch push failed with curl 6 could not resolve host github.com at 22:36 while the main push minutes later succeeded; transient name resolution failure, not a blocked network",
+      "decision": "TRANSIENT_NO_ACTION"
+    },
+    {
       "id": "TEST-FLAKY-EPERM-01",
-      "detail": "EPERM rmSync on temp backup dir in backupRestore.test.ts:97; appeared in 1 of 2 identical runs",
+      "detail": "EPERM rmSync on temp backup dir in backupRestore.test.ts:97; appeared in 2 of 4 identical runs; test still passes",
       "decision": "HYPOTHESIS"
     },
     {
@@ -74,9 +93,9 @@
     }
   ],
   "unmeasured": [
-    "identity of the single remaining dependabot alert",
+    "whether an overrides pin actually breaks eslint at runtime, deliberately not attempted",
     "CI run status on main",
     "reproducibility of the EPERM cleanup race",
-    "why coverage read 49.46 at 16:37 and 49.48 at 21:29, 22:11 and 22:15"
+    "why coverage read 49.46 at 16:37 and 49.48 in all later runs"
   ]
 }
