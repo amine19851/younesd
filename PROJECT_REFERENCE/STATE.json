@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-07-28T16:37:00+01:00",
+  "sourceOfTruth": {
+    "codeState": "github",
+    "decisions": "notion",
+    "authority": "owner",
+    "agentClaims": "none"
+  },
+  "remote": {
+    "repo": "phonebip17-hash/younesd",
+    "defaultBranch": "main",
+    "mainSha": "10a5a53e97ec98d2b2009fcfe1f8be22c807506a",
+    "mainProtected": false,
+    "openPullRequests": 0
+  },
+  "gate": {
+    "command": "npm run verify:ci",
+    "preCommitHook": "npm run verify:hook",
+    "prePushHook": "npm run verify:ci",
+    "hooksPath": ".husky/_",
+    "prePushShimPresent": true,
+    "gitInvocationProven": false,
+    "baselineTscErrors": 39,
+    "measuredTscErrors": 39,
+    "testFiles": 69,
+    "tests": 284,
+    "coverageStmts": 48.6,
+    "coverageLines": 49.46,
+    "lastVerifyCiExit": 0,
+    "lastMeasuredAt": "2026-07-28T16:37:00+01:00",
+    "lastMeasuredOn": "home-D"
+  },
+  "rules": {
+    "file": "AGENTS.md",
+    "neverBypass": ["--no-verify", "--force", "--amend", "rebase"],
+    "globalFormattersForbidden": true,
+    "agentMayEditThisFile": false
+  },
+  "blockers": [
+    {
+      "id": "NET-HOME-01",
+      "detail": "connectex timeout to api.github.com 140.82.121.6:443",
+      "blocks": ["push", "token", "dependabot"]
+    },
+    {
+      "id": "PROT-MAIN-01",
+      "detail": "main protected=false; 403 requires GitHub Pro or public repo",
+      "decision": "PENDING_OWNER"
+    },
+    {
+      "id": "TOKEN-SCOPE-01",
+      "detail": "single shared token scopes: gist, read:org, repo, workflow",
+      "decision": "PENDING"
+    }
+  ],
+  "unmeasured": [
+    "git invocation of pre-push (requires network)",
+    "dependabot alert state",
+    "CI run status on main",
+    "cause of coverage drift 49.48 to 49.46"
+  ]
+}
