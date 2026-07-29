@@ -20,6 +20,16 @@ const socketService = require('../services/socketService');
 const { activeClients } = socketService;
 const { getLiveTickerData } = require('../services/statsService');
 
+const safeJsonParse = (value, fallback) => {
+  if (value === null || value === undefined || value === '') return fallback;
+  if (typeof value === 'object') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+};
+
 // io shim so moved handlers keep calling io.emit(...) verbatim
 let _io = null;
 const setIo = instance => {
@@ -106,7 +116,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         .prepare('SELECT * FROM documents WHERE id = ? AND type = ?')
         .get(originalDocId, 'sale');
       if (!origDoc) throw new Error('Original sale document not found or invalid');
-      const _parsed = JSON.parse(origDoc.details || '{}');
+      const _parsed = safeJsonParse(origDoc.details, {});
       const origItems = Array.isArray(_parsed) ? _parsed : _parsed.cart || [];
 
       let refundAmountCents = 0;
@@ -323,7 +333,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         amount: refundAmount,
         status: 'completed',
         details: docDetails,
-        metadata: origDoc.metadata ? JSON.parse(origDoc.metadata) : {},
+        metadata: safeJsonParse(origDoc.metadata, {}),
       };
 
       db.prepare(
@@ -340,7 +350,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
 
       // 7) Adjust Customer Balances if AR
       if (refundMethod === 'credit') {
-        const metadata = origDoc.metadata ? JSON.parse(origDoc.metadata) : {};
+        const metadata = safeJsonParse(origDoc.metadata, {});
         if (metadata.customerId) {
           // If refund is credited, currentDebt decreases OR creditBalance increases
           db.prepare(
