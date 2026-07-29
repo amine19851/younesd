@@ -437,9 +437,9 @@ router.post(
             newDoc.date,
             newDoc.amount,
             newDoc.status,
-            typeof newDoc.details === 'string'
-              ? newDoc.details
-              : JSON.stringify(newDoc.details || {}),
+            JSON.stringify(
+              typeof newDoc.details === 'string' ? { note: newDoc.details } : newDoc.details || {}
+            ),
             newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}'
           );
 
