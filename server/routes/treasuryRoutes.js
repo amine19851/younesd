@@ -4,11 +4,59 @@ const { db } = require('../db');
 const { idem } = require('../services/idempotencyService');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
-const { toCents, addCents } = require('../money');
+const { toCents, addCents, isWholeDinars } = require('../money');
 
 let io;
 function setIo(socketIo) {
   io = socketIo;
+}
+
+// MONEY-REJECT-CENTIMES-01 (owner decision, 2026-07-30, scope: treasury only).
+// The dinar has no usable subunit in this shop, so every treasury amount that
+// arrives from a client MUST be a whole number of dinars. We reject with HTTP
+// 400 instead of silently rounding: silent rounding is exactly how the 525
+// stray-centime rows measured on 2026-07-30 (MONEY-STRAY-DEDUP-01) appeared.
+// Server-derived amounts are deliberately NOT validated here. They are made
+// whole at the point of division (splitCents), not at the request boundary.
+function findNonWholeDinarField(fields) {
+  for (const [field, value] of Object.entries(fields)) {
+    if (value === undefined || value === null || value === '') continue;
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+      return { field, value: null };
+    }
+    if (!isWholeDinars(toCents(num))) {
+      return { field, value: num };
+    }
+  }
+  return null;
+}
+
+function rejectNonWholeDinars(res, fields) {
+  const bad = findNonWholeDinarField(fields);
+  if (!bad) return false;
+  res.status(400).json({
+    code: 'NON_WHOLE_DINARS',
+    field: bad.field,
+    value: bad.value,
+    error: `Amount must be a whole number of dinars: ${bad.field}`,
+  });
+  return true;
+}
+
+// Amounts carried by the optional document / ledger payload of every treasury POST.
+function ledgerAmountFields(newDoc, entries) {
+  const fields = {};
+  if (newDoc) {
+    fields['newDoc.amount'] = newDoc.amount;
+  }
+  if (Array.isArray(entries)) {
+    entries.forEach((entry, index) => {
+      fields[`entries[${index}].debit`] = entry.debit;
+      fields[`entries[${index}].credit`] = entry.credit;
+    });
+  }
+  return fields;
 }
 
 // MONEY-FLOAT-EQ-01: every comparison below is done on integer cents.
@@ -59,6 +107,14 @@ router.post(
 
     const seen = idem.find(idempotencyKey);
     if (seen) return res.json({ success: true, duplicate: true, asset: null });
+
+    const rejected = rejectNonWholeDinars(res, {
+      purchaseValue: asset.purchaseValue,
+      salvageValue: asset.salvageValue,
+      accumulatedDepreciation: asset.accumulatedDepreciation,
+      ...ledgerAmountFields(newDoc, entries),
+    });
+    if (rejected) return;
 
     const val = validateFinancials(asset.purchaseValue, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
@@ -146,6 +202,13 @@ router.post(
     const seen = idem.find(idempotencyKey);
     if (seen) return res.json({ success: true, duplicate: true, loan: null });
 
+    const rejected = rejectNonWholeDinars(res, {
+      totalAmount: loan.totalAmount,
+      paidAmount: loan.paidAmount,
+      ...ledgerAmountFields(newDoc, entries),
+    });
+    if (rejected) return;
+
     const val = validateFinancials(loan.totalAmount, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
 
@@ -216,6 +279,12 @@ router.post(
 
     const seen = idem.find(idempotencyKey);
     if (seen) return res.json({ success: true, duplicate: true });
+
+    const rejected = rejectNonWholeDinars(res, {
+      'payment.amount': payment?.amount,
+      ...ledgerAmountFields(newDoc, entries),
+    });
+    if (rejected) return;
 
     const val = validateFinancials(payment?.amount, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
@@ -315,6 +384,12 @@ router.post(
     const seen = idem.find(idempotencyKey);
     if (seen) return res.json({ success: true, duplicate: true, expense: null });
 
+    const rejected = rejectNonWholeDinars(res, {
+      amount: expense.amount,
+      ...ledgerAmountFields(newDoc, entries),
+    });
+    if (rejected) return;
+
     const val = validateFinancials(expense.amount, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
 
@@ -396,6 +471,11 @@ router.post(
     const seen = idem.find(idempotencyKey);
     if (seen) return res.json({ success: true, duplicate: true, template: null });
 
+    const rejected = rejectNonWholeDinars(res, {
+      amount: template.amount,
+    });
+    if (rejected) return;
+
     db.transaction(() => {
       db.prepare(
         `
@@ -422,4 +502,4 @@ router.post(
   })
 );
 
-module.exports = { router, setIo };
+module.exports = { router, setIo, findNonWholeDinarField };
