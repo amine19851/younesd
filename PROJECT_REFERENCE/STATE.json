@@ -167,7 +167,7 @@
     },
     {
       "id": "POS-JSON-PARSE-01",
-      "detail": "posRoutes.js document JSON readers at lines 119, 336, 353 are now guarded by safeJsonParse (commit 445a285); line 421 (respondDuplicate path) still calls JSON.parse without a guard, so the class is partially mitigated, not closed. Live runtime evidence exists: Unexpected token 'إ' when parsing free Arabic text such as 'إيداع نقدي: test' at posRoutes.js:411",
+      "detail": "posRoutes.js document JSON readers at lines 119, 336, 353 are now guarded by safeJsonParse (commit 445a285); line 421 (respondDuplicate path) still calls JSON.parse without a guard, so the class is partially mitigated, not closed. Live runtime evidence exists: an Unexpected token error when parsing free Arabic text at posRoutes.js:411",
       "decision": "PARTIALLY_MITIGATED"
     },
     {
@@ -239,7 +239,7 @@
     },
     {
       "id": "SCHEMA-BASELINE-PHANTOM-01",
-      "detail": "AGENTS.md asserted a SQLite baseline at server/schema/0001_baseline.sql with TABLES=17, INDEXES=13, TRIGGERS=2, REAL_COLUMNS=0, USER_VERSION=1. Measured on main at c2c367be on 2026-07-30: server/schema/ does not exist. The live database measured locally reports USER_VERSION=0, 12 indexes, 34 triggers and 7 tables carrying REAL columns, so the claim was false in both存在 and content",
+      "detail": "AGENTS.md asserted a SQLite baseline at server/schema/0001_baseline.sql with TABLES=17, INDEXES=13, TRIGGERS=2, REAL_COLUMNS=0, USER_VERSION=1. Measured on main at c2c367be on 2026-07-30: server/schema/ does not exist. The live database measured locally reports USER_VERSION=0, 12 indexes, 34 triggers and 7 tables carrying REAL columns, so the claim was false in both existence and content",
       "decision": "OPEN",
       "measuredAt": "2026-07-30T10:18:00+01:00"
     },
@@ -269,7 +269,7 @@
     },
     {
       "id": "REGISTER-ACCESS-01",
-      "detail": "the Notion decision registers (waves, debts, risks, ADRs, closures, measurements) return 'insufficient permissions' to the agent, so the declared decision source of truth cannot be read or written. Measured again at 2026-07-30T10:17. Either reader access is granted or the registers are retired and their contents move into STATE.json",
+      "detail": "the Notion decision registers (waves, debts, risks, ADRs, closures, measurements) return insufficient permissions to the agent, so the declared decision source of truth cannot be read or written. Measured again at 2026-07-30T10:17. Either reader access is granted or the registers are retired and their contents move into STATE.json",
       "decision": "PENDING_OWNER",
       "measuredAt": "2026-07-30T10:17:00+01:00"
     },
