@@ -40,6 +40,7 @@ function validateFinancials(domainAmount, newDoc, entries) {
 // Fixed Assets
 router.get(
   '/assets',
+  requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const assets = db.prepare('SELECT * FROM fixed_assets').all();
     res.json({ success: true, assets });
@@ -125,6 +126,7 @@ router.post(
 // Loans
 router.get(
   '/loans',
+  requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const loans = db.prepare('SELECT * FROM loans').all();
     res.json({ success: true, loans });
@@ -283,6 +285,7 @@ router.post(
 // Expenses
 router.get(
   '/expenses',
+  requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const expenses = db.prepare('SELECT * FROM expenses').all();
     res.json({ success: true, expenses });
@@ -361,6 +364,7 @@ router.post(
 // Expense Templates
 router.get(
   '/expense-templates',
+  requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const templates = db.prepare('SELECT * FROM expense_templates').all();
     // SQLite returns 0/1 for booleans.

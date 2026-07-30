@@ -97,21 +97,29 @@ router.get('/reports/valuation', requireRole('admin'), (req, res) => {
     const products = db
       .prepare('SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products')
       .all();
-    let totalValue = 0,
+    let totalValueCents = 0,
       totalQty = 0;
-    const byCategory = {};
+    const byCategoryCents = {};
     for (const p of products) {
       const qty = (p.shopStock || 0) + (p.warehouseStock || 0);
       const valCents = qty * readMoneyCents(p, 'buyPriceCents', 'buyPrice');
-      const val = fromCents(valCents);
-      totalValue += val;
+      totalValueCents += valCents;
       totalQty += qty;
       const c = p.category || 'غير مصنف';
-      byCategory[c] = byCategory[c] || { qty: 0, value: 0 };
-      byCategory[c].qty += qty;
-      byCategory[c].value += val;
+      byCategoryCents[c] = byCategoryCents[c] || { qty: 0, valueCents: 0 };
+      byCategoryCents[c].qty += qty;
+      byCategoryCents[c].valueCents += valCents;
     }
-    res.json({ totalValue, totalQty, categoryCount: Object.keys(byCategory).length, byCategory });
+    const byCategory = {};
+    for (const [c, v] of Object.entries(byCategoryCents)) {
+      byCategory[c] = { qty: v.qty, value: fromCents(v.valueCents) };
+    }
+    res.json({
+      totalValue: fromCents(totalValueCents),
+      totalQty,
+      categoryCount: Object.keys(byCategory).length,
+      byCategory,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
