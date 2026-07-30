@@ -176,7 +176,20 @@ function buildLedgerEntries(input) {
   } else {
     let cashAmount = advancePayment;
 
-    if (paymentMethod === 'cash' && !addChangeToCredit && cashAmount > effectiveTotal) {
+    // Money handed back to the buyer as change is not a ledger event: the
+    // drawer only keeps the settled total. The surplus may only stay on the
+    // cash leg when it has an accounting destination (new debt, used credit
+    // balance, or surplus credited to the customer). Without one it must be
+    // capped, otherwise the debit side exceeds the credit side and the balance
+    // guard below rejects an otherwise legitimate sale.
+    const surplusHasDestination =
+      newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0;
+
+    if (
+      cashAmount > effectiveTotal &&
+      !addChangeToCredit &&
+      (paymentMethod === 'cash' || !surplusHasDestination)
+    ) {
       cashAmount = effectiveTotal;
     }
 

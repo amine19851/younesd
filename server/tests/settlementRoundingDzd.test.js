@@ -1,5 +1,3 @@
-const { describe, it, expect } = require('vitest');
-
 const {
   DINAR_CENTS,
   SETTLEMENT_STEP_CENTS,
