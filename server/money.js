@@ -50,6 +50,48 @@ function mulCents(cents, qty) {
   return roundHalfAwayFromZero(safeCents * safeQty);
 }
 
+/**
+ * D2-SPLIT-REMAINDER-01 (owner decision, 2026-07-30).
+ * Splits an amount into `parts` shares. Every share is a multiple of `step`
+ * (default MINOR = one whole dinar, because the dinar has no usable subunit).
+ * The remainder is handed out one `step` at a time to the EARLIEST shares, so
+ * no share ever deviates from the ideal by more than a single `step`.
+ * Any sub-step leftover (an amount that is not a whole number of steps) is
+ * added to the first share so the sum invariant always holds.
+ * Invariant: the returned shares sum back to `totalCents` exactly.
+ */
+function splitCents(totalCents, parts, step) {
+  const total = Number.isFinite(totalCents) ? roundHalfAwayFromZero(totalCents) : 0;
+  const count = Math.trunc(Number(parts) || 0);
+  const unit = Math.max(1, Math.trunc(Number(step) || MINOR));
+  if (count <= 0) return [];
+  const sign = total < 0 ? -1 : 1;
+  const abs = Math.abs(total);
+  const units = Math.floor(abs / unit);
+  const leftover = abs - units * unit;
+  const baseUnits = Math.floor(units / count);
+  const extraUnits = units - baseUnits * count;
+  const shares = [];
+  for (let i = 0; i < count; i += 1) {
+    shares.push(sign * (baseUnits + (i < extraUnits ? 1 : 0)) * unit);
+  }
+  if (leftover !== 0) {
+    const first = shares[0] ?? 0;
+    shares[0] = first + sign * leftover;
+  }
+  return shares;
+}
+
+/**
+ * True when an integer cents value is a whole number of dinars.
+ * NOTE: this is a predicate only. Rejecting non-whole amounts at the API
+ * boundary is intentionally NOT wired up yet: 525 existing rows would be
+ * frozen out of editability (MONEY-STRAY-DEDUP-01, measured 2026-07-30).
+ */
+function isWholeDinars(cents) {
+  return Number.isInteger(cents) && cents % MINOR === 0;
+}
+
 function formatMoney(cents, lang) {
   const amount = fromCents(cents);
   const formatter = new Intl.NumberFormat(lang === 'ar' ? 'ar-DZ' : 'fr-DZ', {
@@ -103,6 +145,8 @@ module.exports = {
   addCents,
   subCents,
   mulCents,
+  splitCents,
+  isWholeDinars,
   formatMoney,
   readMoneyCents,
   readJsonMoneyCents,
