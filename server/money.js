@@ -75,7 +75,10 @@ function splitCents(totalCents, parts, step) {
   for (let i = 0; i < count; i += 1) {
     shares.push(sign * (baseUnits + (i < extraUnits ? 1 : 0)) * unit);
   }
-  shares[0] += sign * leftover;
+  if (leftover !== 0) {
+    const first = shares[0] ?? 0;
+    shares[0] = first + sign * leftover;
+  }
   return shares;
 }
 
