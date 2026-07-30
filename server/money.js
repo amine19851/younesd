@@ -84,9 +84,15 @@ function splitCents(totalCents, parts, step) {
 
 /**
  * True when an integer cents value is a whole number of dinars.
- * NOTE: this is a predicate only. Rejecting non-whole amounts at the API
- * boundary is intentionally NOT wired up yet: 525 existing rows would be
- * frozen out of editability (MONEY-STRAY-DEDUP-01, measured 2026-07-30).
+ * Enforcement status (measured 2026-07-30): this predicate IS wired up at the
+ * treasury request boundary. server/routes/treasuryRoutes.js rejects a
+ * non-whole client amount with HTTP 400 and code NON_WHOLE_DINARS
+ * (MONEY-REJECT-CENTIMES-01, pull request 42). The earlier note that said
+ * rejection was deferred to protect 525 legacy rows is obsolete: those rows
+ * were removed when the test database was regenerated (DB-REGEN-01).
+ * Still NOT wired up: posRoutes.js and inventoryRoutes.js, and every
+ * server-derived amount, which is made whole by splitCents at the point of
+ * division rather than rejected at the boundary.
  */
 function isWholeDinars(cents) {
   return Number.isInteger(cents) && cents % MINOR === 0;

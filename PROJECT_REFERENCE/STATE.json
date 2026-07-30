@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-07-30T17:20:00+01:00",
+  "updatedAt": "2026-07-30T18:45:00+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -19,24 +19,40 @@
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "6aba0c167d1c49bbb4db59d74e40d9934ebe02d9",
-    "mainShaMeasuredAt": "2026-07-30T17:12:00+01:00",
+    "mainSha": "9e0e81cd818ac6295a3f804018be7312d30b43eb",
+    "mainShaMeasuredAt": "2026-07-30T18:37:00+01:00",
     "mainProtected": false,
     "openPullRequests": 0,
-    "remoteBranchCount": 11,
-    "localBranchCount": 13,
+    "remoteBranchCount": 9,
     "lastMerge": {
-      "pr": 40,
-      "mergeCommit": "6aba0c167d1c49bbb4db59d74e40d9934ebe02d9",
-      "base": "a40bd079e0f85232e00d0ac3f53f1d87840f0e1d",
-      "head": "fb7c080f07edd46bb1ad09c5f39eea3a75386127",
-      "mergedAt": "2026-07-30T16:11:03Z",
+      "pr": 42,
+      "mergeCommit": "9e0e81cd818ac6295a3f804018be7312d30b43eb",
+      "base": "6f0766e98d18e9b6ec94bbbeb5c67e729abfaee3",
+      "head": "71049f75e57ceac6c5e21032d75b9025129b33c7",
+      "mergedAt": "2026-07-30T17:33:07Z",
       "mergedBy": "phonebip17-hash",
-      "ciRun": "30559064480",
-      "ciConclusion": "success",
-      "ciDetail": "measured on the pull request head fb7c080f: job server 90927050169 success at 15:55:57Z, job desktop 90927050344 success at 15:58:05Z; this was the first run on the branch where typecheck:ratchet, lint, format:check and test:cov all executed, because run 30558042876 on head a994d67f died at step one with RATCHET_REGRESSION 40 > 39"
+      "ciConclusion": "UNMEASURED",
+      "ciDetail": "the pull request was merged four minutes after it was opened and its head branch was deleted immediately, so no check-run state was ever read for head 71049f75. The agent tool set cannot read workflow runs at all (CI-MAIN-UNREADABLE-01). The change is therefore merged but UNVERIFIED by any gate, local or remote, at the time of writing: see MERGE-RACE-01",
+      "size": "2 files, +150 -2: server/routes/treasuryRoutes.js +82 -2 and server/tests/moneyRejectCentimesTreasury.test.js +68"
     },
     "previousMerges": [
+      {
+        "pr": 41,
+        "mergeCommit": "6f0766e98d18e9b6ec94bbbeb5c67e729abfaee3",
+        "head": "448a228a",
+        "mergedAt": "2026-07-30T16:24:00Z",
+        "mergedBy": "phonebip17-hash",
+        "note": "STATE.json sync PR; merge time taken from the local fast-forward a40bd07..6f0766e, 8 files changed, 787 insertions, 71 deletions"
+      },
+      {
+        "pr": 40,
+        "mergeCommit": "6aba0c167d1c49bbb4db59d74e40d9934ebe02d9",
+        "head": "fb7c080f07edd46bb1ad09c5f39eea3a75386127",
+        "mergedAt": "2026-07-30T16:11:03Z",
+        "mergedBy": "phonebip17-hash",
+        "ciRun": "30559064480",
+        "ciConclusion": "success"
+      },
       {
         "pr": 39,
         "mergeCommit": "a40bd079e0f85232e00d0ac3f53f1d87840f0e1d",
@@ -79,14 +95,9 @@
         "ciConclusion": "success"
       }
     ],
-    "mergedButUndeletedBranches": [
-      "chore/truth-source-01",
-      "chore/truth-sync-03",
-      "fix/money-p0-01",
-      "fix/money-cents-authority-01"
-    ],
-    "branchListMeasuredAt": "2026-07-30T17:12:00+01:00",
-    "branchListNote": "fix/money-cents-authority-01 survived the merge of pull request 40 and joins the merged-but-undeleted set, raising remote branches from 10 to 11; the count excludes chore/state-sync-05, which carries this revision and is expected to disappear on merge"
+    "mergedButUndeletedBranches": ["chore/truth-source-01", "fix/money-p0-01"],
+    "branchListMeasuredAt": "2026-07-30T18:37:00+01:00",
+    "branchListNote": "list_branches at 18:37 returned 9 remote branches: main, 2 merged-but-undeleted (chore/truth-source-01, fix/money-p0-01), 4 rescue/*, 2 w1g/*. Between 17:12 and 18:37 the owner pruned chore/truth-sync-03, fix/money-cents-authority-01, chore/state-sync-05 and fix/money-reject-centimes-01, which is why a git fetch of the pull request 42 head failed with couldn't find remote ref"
   },
   "identity": {
     "scope": "local",
@@ -95,16 +106,20 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-07-30T10:18:00+01:00",
-    "measuredFrom": "[REMOTE@c2c367be]",
+    "measuredAt": "2026-07-30T18:10:00+01:00",
+    "measuredFrom": "[REMOTE@6f0766e]",
     "routesDir": "server/routes/",
     "routeFiles": {
       "reportRoutes": "server/routes/reportRoutes.js",
       "treasuryRoutes": "server/routes/treasuryRoutes.js",
-      "posRoutes": "server/routes/posRoutes.js"
+      "posRoutes": "server/routes/posRoutes.js",
+      "inventoryRoutes": "server/routes/inventoryRoutes.js"
     },
+    "serverTestDirs": ["server/tests/", "server/__tests__/"],
+    "serverPackageScripts": ["test (exits 1)", "check"],
+    "serverEntryPoint": "server/index.js",
     "schemaDirExists": false,
-    "note": "AGENTS.md used to imply server/<file>.js; the real location is server/routes/<file>.js. server/schema/ does not exist on main: get_file_contents at c2c367be returned path-not-found."
+    "note": "AGENTS.md used to imply server/<file>.js; the real location is server/routes/<file>.js. server/schema/ does not exist on main. server/package.json has NO start script: the database is regenerated with node -e \"require('./db.js')\" from inside server/, after removing database.sqlite-wal and database.sqlite-shm"
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -121,7 +136,8 @@
       "never touch ci.yml, .husky, or quality-baseline.json without a separate explicit order",
       "verify every fact against GitHub before writing it into a Notion page",
       "never state that a pull request is awaiting merge without reading its merged field in the same turn; check runs report CI only",
-      "never emit an edit-reference card for a Notion page before the write itself has returned successfully"
+      "never emit an edit-reference card for a Notion page before the write itself has returned successfully",
+      "re-read the pull request state in the same turn that a measurement order naming its branch is issued; the branch may already be merged and deleted (MERGE-RACE-01)"
     ]
   },
   "gate": {
@@ -134,18 +150,20 @@
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 39,
     "measuredTscErrors": 39,
-    "testFiles": 69,
-    "tests": 284,
+    "testFiles": 70,
+    "tests": 291,
     "testsSkipped": 1,
-    "coverageStmts": 48.58,
-    "coverageBranches": 35.98,
-    "coverageFuncs": 44.34,
-    "coverageLines": 49.4,
-    "gateDurationSeconds": 124.57,
+    "coverageStmts": 48.49,
+    "coverageBranches": 36.02,
+    "coverageFuncs": 44.85,
+    "coverageLines": 49.21,
+    "gateDurationSeconds": 137.25,
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-07-29T16:38:00+01:00",
-    "lastMeasuredOn": "shop-C",
-    "note": "a local run on home-D at 2026-07-30T16:49+01:00 on branch fix/money-cents-authority-01 at a994d67f returned TSC_ERRORS=40 BASELINE=39, RATCHET_REGRESSION and VERIFY_CI_EXIT=1; the single offending line was src/core/financial/money.ts(76,3) TS2532 under noUncheckedIndexedAccess and it was fixed in the code, not in the baseline, at fb7c080f. quality-baseline.json stays frozen at 39"
+    "lastMeasuredAt": "2026-07-30T18:39:00+01:00",
+    "lastMeasuredOn": "home-D",
+    "lastMeasuredSha": "6f0766e98d18e9b6ec94bbbeb5c67e729abfaee3",
+    "note": "this green run was taken on main at 6f0766e, one merge BEFORE pull request 42 landed. It does not cover the treasury rejection code. The 18:39 run printed TSC_ERRORS=39 BASELINE=39, All matched files use Prettier code style, Test Files 70 passed and Tests 291 passed with 1 skipped, VERIFY_CI_EXIT=0. The ratchet line was captured only because the run was tee'd to a file and grepped afterwards; direct PowerShell stream reading had swallowed it twice earlier the same day (RATCHET-BLIND-01)",
+    "pendingMeasurement": "npm run verify:ci on main at 9e0e81cd; expected Test Files 71 and Tests 298 if server/tests/moneyRejectCentimesTreasury.test.js is picked up"
   },
   "rules": {
     "file": "AGENTS.md",
@@ -161,82 +179,98 @@
   },
   "blockers": [
     {
-      "id": "MONEY-FLOAT-EQ-01",
-      "detail": "treasuryRoutes.js validateFinancials compared money with strict inequality on floating-point sums (debitSum !== creditSum, debitSum !== amount, Number(newDoc.amount) !== amount); because 0.1 + 0.2 !== 0.3 a balanced journal entry could be rejected and an unbalanced one accepted",
+      "id": "MONEY-REJECT-CENTIMES-01",
+      "detail": "enforcement of D1 rule 2 at the request boundary: a client-supplied treasury amount that is not a whole number of dinars must be refused, never silently rounded",
       "decision": "FIXED_ON_MAIN",
-      "measuredAt": "2026-07-29T01:05:00+01:00",
-      "fixedInPr": 40,
-      "fixedCommit": "6aba0c167d1c49bbb4db59d74e40d9934ebe02d9",
-      "fixedAt": "2026-07-30T16:11:03Z",
-      "fixDetail": "validateFinancials now converts every side to integer cents with toCents and compares integers; no float equality remains on the treasury write path"
+      "fixedInPr": 42,
+      "fixedCommit": "9e0e81cd818ac6295a3f804018be7312d30b43eb",
+      "fixedAt": "2026-07-30T17:33:07Z",
+      "scope": "treasury only, chosen by the owner on 2026-07-30 as the narrowest safe scope",
+      "fixDetail": "server/routes/treasuryRoutes.js now imports isWholeDinars and adds three helpers: findNonWholeDinarField (pure, exported, returns the first offending field or null, skips undefined/null/empty string, refuses non-finite input instead of coercing it to zero), rejectNonWholeDinars (HTTP 400 with code NON_WHOLE_DINARS and the offending field name) and ledgerAmountFields (folds newDoc.amount and every entries[i].debit/credit into the same check). The guard runs in all five POST handlers (/assets, /loans, /loans/:id/payment, /expenses, /expense-templates), placed after the idempotency short-circuit so replays still return duplicate true",
+      "caveat": "the accompanying test file server/tests/moneyRejectCentimesTreasury.test.js has never been executed: no local gate run and no readable CI run covers 9e0e81cd",
+      "doesNotCover": "server-generated fractions; see RETURNS-SPLIT-REMAINDER-01"
     },
     {
-      "id": "LOAN-PAYMENT-DOUBLE-01",
-      "detail": "treasuryRoutes.js loan payment path ran INSERT OR IGNORE INTO loan_payments then an unconditional UPDATE loans SET paidAmount = paidAmount + ?; if the insert was ignored the balance still increased, moving money with no matching record",
-      "decision": "FIXED_ON_MAIN",
-      "measuredAt": "2026-07-29T01:05:00+01:00",
-      "fixedInPr": 40,
-      "fixedCommit": "6aba0c167d1c49bbb4db59d74e40d9934ebe02d9",
-      "fixedAt": "2026-07-30T16:11:03Z",
-      "fixDetail": "the balance update is gated on inserted.changes > 0 and the response now carries an applied flag, so an ignored duplicate moves no money"
-    },
-    {
-      "id": "MONEY-ALLOC-01",
-      "detail": "there was no single allocation function, so splitting an amount across lines was open-coded and could lose or invent centimes",
-      "decision": "FIXED_ON_MAIN",
-      "fixedInPr": 40,
-      "fixedCommit": "6aba0c167d1c49bbb4db59d74e40d9934ebe02d9",
-      "fixedAt": "2026-07-30T16:11:03Z",
-      "fixDetail": "splitCents added to both twins (server/money.js and src/core/financial/money.ts) with isWholeDinars, plus src/core/financial/money.split.test.ts: seven vitest cases covering earliest-share allocation, a 0 to 500 dinar by 1 to 7 parts sum-invariance sweep, whole-dinar shares with spread at most one dinar, determinism, negative symmetry and non-positive parts returning an empty array"
-    },
-    {
-      "id": "D2-SPLIT-REMAINDER-01",
-      "detail": "D1 forbids fractional dinars, so dividing an amount across parts needs a written remainder policy before any cleanup touches a row",
-      "decision": "RESOLVED",
-      "resolvedAt": "2026-07-30T16:33:00+01:00",
-      "resolvedBy": "owner delegated the choice to the agent",
-      "policy": "largest-remainder: the leftover is distributed one whole dinar at a time to the earliest lines, so 59 divided by 3 gives 20, 20, 19; a division is computed once and mirrored onto both ledger legs; the sum is invariant in cents and no line deviates by more than one dinar"
-    },
-    {
-      "id": "TREASURY-NO-CENTS-01",
-      "detail": "treasuryRoutes.js did not import money.js; assets, loans, expenses and the debit/credit ledger were written and compared as raw decimals. Pull request 40 closed the comparison boundary only; the write boundary for loans, loan_payments, expenses and fixed_assets is still decimal",
+      "id": "RETURNS-SPLIT-REMAINDER-01",
+      "detail": "POST /returns in server/routes/posRoutes.js computes a proportional refund as Math.round((paidLineTotalCents * cumulativeQty) / originalQty) and then writes fromCents(...) into documents.amount and both ledger legs. The server itself is the divider, so the client sends nothing fractional and boundary rejection can never help. This exactly reproduces the measured 19.67 / 19.67 / 19.66 family from MONEY-STRAY-CENTIMES-01",
       "decision": "OPEN_P0",
-      "measuredAt": "2026-07-29T01:05:00+01:00",
-      "deferredFromPr": 40,
-      "deferredReason": "the column shapes of loans, loan_payments, expenses and fixed_assets are UNMEASURED and schema is never guessed",
-      "nextAction": "read-only schema measurement of those four tables, then a separate pull request"
+      "measuredAt": "2026-07-30T18:15:00+01:00",
+      "measuredFrom": "[REMOTE@6f0766e]",
+      "fix": "route the refund split through splitCents(totalCents, parts, MINOR) so every share is a whole dinar and the shares still sum back exactly; mirror the same split onto both ledger legs",
+      "note": "this is the actual writer of the 525 stray rows; until it is fixed the same rows will be regenerated by ordinary use"
+    },
+    {
+      "id": "INVENTORY-PURCHASE-FLOAT-01",
+      "detail": "POST /purchase in server/routes/inventoryRoutes.js accumulates totalAmount += qtyAdded * (p.buyPrice || 0) in raw floating point, with no cents conversion anywhere, and posts that number to both ledger legs",
+      "decision": "OPEN_P1",
+      "measuredAt": "2026-07-30T18:15:00+01:00",
+      "measuredFrom": "[REMOTE@6f0766e]"
+    },
+    {
+      "id": "MERGE-RACE-01",
+      "detail": "pull request 42 was merged and its branch deleted at 17:33:07Z, three minutes before the owner ran the agent's local measurement order that named that branch. git fetch returned couldn't find remote ref, the checkout failed, and the gate silently ran on the previous main at 6f0766e instead. VERIFY_CI_EXIT=0 was reported for code that the run never contained",
+      "decision": "OPEN",
+      "measuredAt": "2026-07-30T18:40:00+01:00",
+      "mitigation": "every measurement order must print HEAD_SHA and a diff against origin/main so a wrong-branch run is visible in the output contract, and the agent must read the pull request state in the same turn it issues the order"
+    },
+    {
+      "id": "ADMIN-PW-ROTATE-01",
+      "detail": "the admin password generated by the database regeneration on 2026-07-30 was printed to the console and pasted into a chat transcript, so it is exposed. must_change_password is set to 1 and the database is a test database under NO-PROD-DATA-01",
+      "decision": "OPEN",
+      "filedAt": "2026-07-30T17:47:00+01:00",
+      "nextAction": "rotate at first login"
+    },
+    {
+      "id": "DB-REGEN-01",
+      "detail": "the 525 legacy non-whole-dinar rows had to disappear before the cents % 100 !== 0 rejection was switched on, otherwise every one of them would have become unsaveable",
+      "decision": "CLOSED",
+      "closedAt": "2026-07-30T17:36:00+01:00",
+      "closedOn": "home-D, D:/SuperPOS_repo/server",
+      "closeDetail": "database.sqlite was removed together with its -wal and -shm sidecars (db.js sets journal_mode = WAL, so deleting the main file alone could have let pages resurrect), then regenerated with node -e \"require('./db.js')\". The new file measured 176128 bytes and is empty of rows",
+      "caveats": [
+        "the regenerated database is stray-free because it is empty, not because the code prevents remainders; RETURNS-SPLIT-REMAINDER-01 will start producing them again",
+        "regeneration did not remove the REAL columns: 16 Cents columns and the trg_money_cents_* triggers still shadow them"
+      ]
     },
     {
       "id": "MONEY-STRAY-CENTIMES-01",
-      "detail": "consequence of ADR-D1-DINAR-DECIMALS-01: rows written before the decision hold amounts that are not whole dinars, so once the boundary rejects cents % 100 !== 0 those rows can no longer be saved back",
-      "decision": "MEASURED",
+      "detail": "consequence of ADR-D1-DINAR-DECIMALS-01: rows written before the decision held amounts that are not whole dinars",
+      "decision": "RESOLVED_BY_REGEN",
       "measuredAt": "2026-07-30T16:29:00+01:00",
       "measuredOn": "home-D, D:/SuperPOS_repo/server/database.sqlite, read-only, NODE_EXIT=0",
       "measurement": "STRAY_TOTAL=1209 counted over columns, which resolves to 525 distinct money rows: 516 in ledger and 9 in documents. ledger.debit, ledger.credit and their Cents mirrors each report 258 of 1682 rows, documents.amount and amountCents 9 of 183, and stock_ledger.qty_change 159 of 460. products, customers, transactions and inventory_adjustments report zero strays",
-      "rootCause": "division remainder, not float corruption: 19.67 + 19.67 + 19.66 = 59.00 exactly, and 66.66 repeats nine times in documents. All seven REAL/Cents mirror pairs returned zero mismatching rows, so the 34 triggers mirror correctly and the two representations never diverge",
+      "rootCause": "division remainder, not float corruption: 19.67 + 19.67 + 19.66 = 59.00 exactly, and 66.66 repeats nine times in documents. All seven REAL/Cents mirror pairs returned zero mismatching rows, so the triggers mirror correctly and the two representations never diverge. The writer was later identified: see RETURNS-SPLIT-REMAINDER-01",
       "caveats": [
         "stock_ledger.qty_change is a quantity, not money; fractions there are legitimate and outside D1",
         "the measurement was taken on a test database under NO-PROD-DATA-01, so it judges code behaviour and not real money"
       ],
-      "blocks": "enforcement of D1 rule 2; enforcement waits for DB-REGEN-01"
+      "resolution": "all 525 rows were destroyed with the database at 17:36 (DB-REGEN-01), which unblocked the enforcement merged in pull request 42"
     },
     {
-      "id": "DB-REGEN-01",
-      "detail": "the 525 legacy non-whole-dinar rows must disappear before the cents % 100 !== 0 rejection is switched on, otherwise every one of them becomes unsaveable. Under NO-PROD-DATA-01 the test database has no value, so it is deleted and regenerated rather than migrated",
-      "decision": "OPEN",
-      "order": "strict: delete and regenerate server/database.sqlite first, enable the rejection second; reversing the order freezes the legacy rows",
-      "filedAt": "2026-07-30T17:20:00+01:00"
+      "id": "TREASURY-NO-CENTS-01",
+      "detail": "treasuryRoutes.js imported money.js for comparison only, inside validateFinancials; every INSERT still writes the raw client decimal into fixed_assets.purchaseValue and salvageValue, loans.totalAmount and paidAmount, loan_payments.amount, expenses.amount, expense_templates.amount, documents.amount and ledger.debit/credit. Pull request 40 closed the comparison boundary and pull request 42 closed the intake boundary; the storage boundary is still decimal",
+      "decision": "OPEN_P0",
+      "measuredAt": "2026-07-30T18:15:00+01:00",
+      "measuredFrom": "[REMOTE@6f0766e], line-level read of every INSERT in the file",
+      "deferredReason": "the column shapes of loans, loan_payments, expenses and fixed_assets are UNMEASURED and schema is never guessed",
+      "nextAction": "read-only schema measurement of those four tables, then a separate pull request"
+    },
+    {
+      "id": "COALESCE-SITES-01",
+      "detail": "the archived AGENTS.md claimed six COALESCE(cents, ROUND(decimal*100)) sites. A line-level read of posRoutes.js, treasuryRoutes.js and inventoryRoutes.js at 6f0766e found exactly two, both read-only and both harmless: the /sales/today valuation read in posRoutes.js and the /inventory/sessions aggregate in inventoryRoutes.js",
+      "decision": "REFUTED",
+      "measuredAt": "2026-07-30T18:15:00+01:00"
     },
     {
       "id": "RATCHET-BLIND-01",
-      "detail": "scripts/typecheck-ratchet.mjs counts lines matching ': error TS' and prints only the count, never the offending lines, so every regression costs a full extra order cycle to locate. Measured live on 2026-07-30: the gate said TSC_ERRORS=40 BASELINE=39 and a second local run was required to learn the line was money.ts(76,3)",
+      "detail": "scripts/typecheck-ratchet.mjs counts lines matching ': error TS' and prints only the count, never the offending lines, so every regression costs a full extra order cycle to locate. Measured live twice on 2026-07-30, and on a third run the TSC_ERRORS line did not reach the transcript at all because of PowerShell stream interleaving; the workaround is to tee the whole gate to a file and grep the file afterwards",
       "decision": "OPEN",
       "fix": "print the new error lines on regression; touching the ratchet needs a separate explicit order",
       "filedAt": "2026-07-30T17:20:00+01:00"
     },
     {
       "id": "CI-MAIN-UNREADABLE-01",
-      "detail": "the agent's GitHub tool set exposes no workflow-run and no job-log tool: pull_request_read get_check_runs is scoped to a pull request head, and get_commit returns no check data. Therefore the CI run triggered by the push to main after every merge is structurally unreadable by the agent, which is why that line has been UNMEASURED for eight merges. It can only be closed from the owner's browser or a local command",
+      "detail": "the agent's GitHub tool set exposes no workflow-run and no job-log tool: pull_request_read get_check_runs is scoped to a pull request head, and get_commit returns no check data. Therefore the CI run triggered by the push to main after every merge is structurally unreadable by the agent. It can only be closed from the owner's browser or a local command",
       "decision": "STRUCTURAL_LIMIT",
       "measuredAt": "2026-07-30T17:18:00+01:00"
     },
@@ -244,11 +278,9 @@
       "id": "TREASURY-READ-NO-ROLE-01",
       "detail": "GET /assets, /loans, /expenses and /expense-templates in treasuryRoutes.js had no requireRole guard; writes were guarded but financial reads were open to any authenticated user",
       "decision": "FIXED_ON_MAIN",
-      "measuredAt": "2026-07-29T01:05:00+01:00",
       "fixedInPr": 34,
       "fixedCommit": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
-      "fixedAt": "2026-07-30T08:16:34Z",
-      "fixDetail": "added requireRole('admin', 'manager') to the four GET routes, matching the existing POST guards"
+      "fixedAt": "2026-07-30T08:16:34Z"
     },
     {
       "id": "REPORT-SILENT-ZERO-01",
@@ -258,17 +290,21 @@
     },
     {
       "id": "VALUATION-FLOAT-SUM-01",
-      "detail": "reportRoutes.js /reports/valuation accumulated totalValue += fromCents(...) inside a loop, summing fractions instead of summing cents then converting once",
+      "detail": "reportRoutes.js /reports/valuation accumulated totalValue += fromCents(...) inside a loop",
       "decision": "FIXED_ON_MAIN",
-      "measuredAt": "2026-07-29T01:05:00+01:00",
       "fixedInPr": 34,
       "fixedCommit": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
-      "fixedAt": "2026-07-30T08:16:34Z",
-      "fixDetail": "accumulate integer cents (totalValueCents, byCategoryCents) and convert once via fromCents; response shape unchanged"
+      "fixedAt": "2026-07-30T08:16:34Z"
+    },
+    {
+      "id": "VALIDATE-PRICING-FLOAT-01",
+      "detail": "validatePricing in server/money.js compares sale price against buy price with sPrice <= bPrice on raw Number() values instead of integer cents, which is the same float-comparison class that MONEY-FLOAT-EQ-01 closed on the treasury path",
+      "decision": "OPEN_P2",
+      "measuredAt": "2026-07-30T18:15:00+01:00"
     },
     {
       "id": "DATA-CONTRACT-DETAILS-01",
-      "detail": "the details JSON column is still written as raw text in three treasuryRoutes.js sites (loans, loan payment, assets); the posRoutes safeJsonParse fix did not close this class",
+      "detail": "the details JSON column is still written as raw text in three treasuryRoutes.js sites (loans, loan payment, assets)",
       "decision": "OPEN",
       "measuredAt": "2026-07-29T01:05:00+01:00"
     },
@@ -280,32 +316,31 @@
     },
     {
       "id": "POS-JSON-PARSE-01",
-      "detail": "posRoutes.js document JSON readers at lines 119, 336, 353 are now guarded by safeJsonParse (commit 445a285); line 421 (respondDuplicate path) still calls JSON.parse without a guard, so the class is partially mitigated, not closed. Live runtime evidence exists: an Unexpected token error when parsing free Arabic text at posRoutes.js:411",
+      "detail": "posRoutes.js document JSON readers are guarded by safeJsonParse, but the respondDuplicate and priorReturns paths still call JSON.parse directly. Live runtime evidence exists: an Unexpected token error when parsing free Arabic text around posRoutes.js:411",
       "decision": "PARTIALLY_MITIGATED"
     },
     {
       "id": "DEPENDABOT-01",
-      "detail": "alert 7: brace-expansion <= 5.0.7 DoS/OOM, high, package-lock.json, patched in 5.0.8; reached only via depcheck, eslint, eslint-plugin-jsx-a11y through minimatch 3.1.5, so development scope only and npm audit --omit=dev reports 0 vulnerabilities",
+      "detail": "alert 7: brace-expansion <= 5.0.7 DoS/OOM, high, reached only via depcheck and eslint through minimatch 3.1.5, so development scope only and npm audit --omit=dev reports 0 vulnerabilities",
       "decision": "ACCEPTED_RISK",
       "acceptedAt": "2026-07-28T23:44:00+01:00",
-      "reason": "measured on 2026-07-28: brace-expansion 5.0.8 exports an object with an expand function while minimatch 3.1.5 calls the module itself as a function, so an overrides pin would throw TypeError during lint and break the verify:ci gate; 6 of 9 installed copies are affected and the lockfile pins them through ^1.1.7, ^2.0.1 and ^2.0.2 ranges",
-      "reviewTrigger": "eslint or @eslint/eslintrc stops depending on minimatch 3, or depcheck is removed; then the vulnerable paths disappear without any overrides"
+      "reviewTrigger": "eslint or @eslint/eslintrc stops depending on minimatch 3, or depcheck is removed"
     },
     {
       "id": "W-SEC-01",
-      "detail": "fast-uri must be raised to 3.1.4 for CVE-2026-16221 / GHSA-v2hh-gcrm-f6hx (high); this item was carried in the Notion wave register and was dropped from the working order when the money track started",
+      "detail": "fast-uri must be raised to 3.1.4 for CVE-2026-16221 / GHSA-v2hh-gcrm-f6hx (high)",
       "decision": "OPEN",
       "restoredAt": "2026-07-30T10:20:00+01:00"
     },
     {
       "id": "GH-AUTH-STALE-02",
-      "detail": "gh auth status reports the token in keyring is invalid, exit 1, while git push succeeds because git uses Credential Manager; the two credential stores are separate",
+      "detail": "gh auth status reports the token in keyring is invalid, exit 1, while git push succeeds because git uses Credential Manager",
       "decision": "PENDING_OWNER"
     },
     {
       "id": "BRANCH-SPRAWL-01",
-      "detail": "11 remote branches measured at 2026-07-30T17:12 (main, 4 merged-but-undeleted: chore/truth-source-01, chore/truth-sync-03, fix/money-p0-01, fix/money-cents-authority-01; 4 rescue/*; 2 w1g/*) versus 13 local; none protected. The local sprawl is pinned in separate worktrees, so only a local block can list and prune it",
-      "decision": "MEASURE_NEXT"
+      "detail": "9 remote branches measured at 2026-07-30T18:37 (main, 2 merged-but-undeleted: chore/truth-source-01 and fix/money-p0-01; 4 rescue/*; 2 w1g/*), down from 11 after the owner pruned four merged branches. None protected. The local sprawl is pinned in separate worktrees, so only a local block can list and prune it",
+      "decision": "PARTIALLY_RESOLVED"
     },
     {
       "id": "TEST-FLAKY-EPERM-01",
@@ -314,73 +349,72 @@
     },
     {
       "id": "PROT-MAIN-01",
-      "detail": "main protected=false; requires GitHub Pro or public repo; until then the agent write discipline is a promise, not a machine-enforced guard",
+      "detail": "main protected=false; until then the agent write discipline is a promise, not a machine-enforced guard. Demonstrated by MERGE-RACE-01: an untested commit reached main with nothing to stop it",
       "decision": "PENDING_OWNER"
     },
     {
       "id": "TOKEN-SCOPE-01",
-      "detail": "notion github connection token now carries contents:write and pull_requests:write on younesd; workflows permission deliberately withheld so the agent cannot edit ci.yml",
+      "detail": "notion github connection token carries contents:write and pull_requests:write on younesd; workflows permission deliberately withheld so the agent cannot edit ci.yml",
       "decision": "PENDING"
     },
     {
       "id": "ORDER-SUBSTITUTION-01",
-      "detail": "commit 445a285 was created by an ad-hoc verification block with no output contract, so scope proof and COMMIT_HOOK_RAN for that commit are permanently unmeasured; the pre-push gate compensated by luck, not design",
+      "detail": "commit 445a285 was created by an ad-hoc verification block with no output contract, so scope proof and COMMIT_HOOK_RAN for that commit are permanently unmeasured",
       "decision": "STRUCTURAL_DEBT"
     },
     {
       "id": "STATE-STALE-02",
-      "detail": "this STATE.json previously carried mainSha 0af6593 while truth was 445a285; it drifted because it was edited by hand; it must be written from measured output only",
+      "detail": "this STATE.json previously drifted because it was edited by hand; it must be written from measured output only",
       "decision": "MITIGATING",
-      "mitigation": "as of TRUTH-SOURCE-01, STATE.json is updated only from measured GitHub reads via a PR (never by hand); mainSha, branch counts and merge records in this revision were measured with list_commits, pull_request_read and get_file_contents at 2026-07-30T17:12:00+01:00"
+      "mitigation": "STATE.json is updated only from measured GitHub reads via a pull request; mainSha, branch counts and merge records in this revision were measured with list_branches, pull_request_read, get_commit and get_file_contents at 2026-07-30T18:37:00+01:00"
     },
     {
       "id": "STATE-SELF-LAG-01",
       "detail": "structural limit: a STATE.json revision travelling inside a pull request cannot contain the sha of the merge commit that lands it, so remote.mainSha is always one merge behind immediately after any merge",
       "decision": "MITIGATED_BY_SYNC_PR",
-      "mitigation": "a post-merge sync pull request is the standing pattern; this revision is one. The bound was breached once: the previous revision carried 081cd35f while main had already moved through a40bd079 to 6aba0c16, so the lag reached two merges before this sync closed it. The pattern only holds if the sync PR is opened immediately after each merge",
-      "measuredAt": "2026-07-30T17:12:00+01:00"
+      "mitigation": "a post-merge sync pull request is the standing pattern; this revision is one. The lag reached two merges twice today, because pull request 42 was written and merged before the sync for 41 was opened",
+      "measuredAt": "2026-07-30T18:37:00+01:00"
     },
     {
       "id": "FIX02-UNTESTED-01",
-      "detail": "no test feeds free Arabic text into the details column to prove a document read returns successfully after the safeJsonParse guard; the guard is unproven by an automated test",
+      "detail": "no test feeds free Arabic text into the details column to prove a document read returns successfully after the safeJsonParse guard",
       "decision": "OPEN"
     },
     {
       "id": "TRUTH-SOURCE-01",
-      "detail": "consolidate a single machine source of truth: STATE.json holds durable repo facts, paths, rules and the blocker registry; AGENTS.md and CODE_AUDIT.md must stop duplicating volatile facts/paths and reference STATE.json instead. AGENTS.md was corrected and merged in pull request 36; docs/CODE_AUDIT.md is still untrimmed",
+      "detail": "consolidate a single machine source of truth: STATE.json holds durable repo facts, paths, rules and the blocker registry; AGENTS.md and CODE_AUDIT.md must stop duplicating volatile facts/paths. AGENTS.md was corrected and merged in pull request 36 and verified clean by a full read at 6f0766e; docs/CODE_AUDIT.md is still untrimmed",
       "decision": "IN_PROGRESS",
-      "measuredAt": "2026-07-30T13:05:00+01:00"
+      "measuredAt": "2026-07-30T17:25:00+01:00"
     },
     {
       "id": "SCHEMA-BASELINE-PHANTOM-01",
-      "detail": "AGENTS.md asserted a SQLite baseline at server/schema/0001_baseline.sql with TABLES=17, INDEXES=13, TRIGGERS=2, REAL_COLUMNS=0, USER_VERSION=1. Measured on main at c2c367be: server/schema/ does not exist, and the live database reports USER_VERSION=0, 12 indexes, 34 triggers and 7 tables carrying REAL columns. The false claim was deleted in pull request 36; the missing baseline itself is tracked by SCHEMA-DRIFT-01",
+      "detail": "AGENTS.md asserted a SQLite baseline at server/schema/0001_baseline.sql. Measured: server/schema/ does not exist, and the live database reports USER_VERSION=0, 12 indexes, 34 triggers and 7 tables carrying REAL columns. The false claim was deleted in pull request 36",
       "decision": "DOC_FIXED_ROOT_OPEN",
       "measuredAt": "2026-07-30T10:18:00+01:00"
     },
     {
       "id": "SCHEMA-DRIFT-01",
-      "detail": "there is no committed schema baseline and no migration runner, so the shape of the live database is not reproducible from the repository; this is the risk the Notion register carried as RISK-SCHEMA-DRIFT-MEASURED and it was dropped from the working order",
+      "detail": "there is no committed schema baseline and no migration runner, so the shape of the live database is not reproducible from the repository",
       "decision": "OPEN",
-      "restoredAt": "2026-07-30T10:20:00+01:00",
-      "note": "DB-REGEN-01 will delete and regenerate the test database; without a committed baseline the regenerated shape is whatever the code happens to create, which is exactly this risk"
+      "note": "DB-REGEN-01 regenerated the test database on 2026-07-30; without a committed baseline the regenerated shape is whatever the code happens to create, which is exactly this risk"
     },
     {
       "id": "BACKUP-ZERO-BYTE-01",
-      "detail": "the backup path can produce a zero-byte archive; carried in the Notion register as RISK-BACKUP-ZERO-BYTE and scheduled to be closed by wave U4, which was dropped from the working order when the money track started",
+      "detail": "the backup path can produce a zero-byte archive",
       "decision": "OPEN",
       "restoredAt": "2026-07-30T10:20:00+01:00"
     },
     {
       "id": "D1-DINAR-DECIMALS-01",
-      "detail": "decided by ADR-D1-DINAR-DECIMALS-01, recorded in PROJECT_REFERENCE/11_DECISIONS.md and merged in pull request 38. Storage and arithmetic keep MINOR = 100 with no column, trigger or data migration; every entry point rejects amounts where cents % 100 !== 0 with a 400 and a named error code, and silent rounding is forbidden; sale prices keep the stricter upward snap to 5 dinars; internal remainders round once with roundHalfAwayFromZero at the point of storage; display drops to zero fraction digits in both money twins",
+      "detail": "decided by ADR-D1-DINAR-DECIMALS-01, recorded in PROJECT_REFERENCE/11_DECISIONS.md and merged in pull request 38",
       "decision": "RESOLVED",
       "resolvedAt": "2026-07-30T11:43:26Z",
       "consequence": "MONEY-STRAY-CENTIMES-01",
-      "enforcementStatus": "rule 2 (rejection of cents % 100 !== 0) is written but deliberately NOT enabled; it waits on DB-REGEN-01"
+      "enforcementStatus": "rule 2 is ENABLED on the treasury intake boundary since pull request 42; it is not enabled on the sales or inventory routes, and server-derived amounts are governed by splitCents instead of rejection"
     },
     {
       "id": "ADR-RESET-01",
-      "detail": "governance debt: the working order moved from ADR-W1G-FIRST to the money-and-truth track over three days with no superseding ADR. One written decision now supersedes ADR-W1G-FIRST, fixes the binding order and lists the restored items",
+      "detail": "one written decision supersedes ADR-W1G-FIRST, fixes the binding order and lists the restored items",
       "decision": "RECORDED",
       "recordedIn": "PROJECT_REFERENCE/11_DECISIONS.md",
       "recordedInPr": 37,
@@ -388,43 +422,41 @@
     },
     {
       "id": "REGISTER-ACCESS-01",
-      "detail": "the Notion decision registers returned insufficient permissions to the agent on three measured attempts on 2026-07-30, so the declared decision source of truth could not be read or written. ADR-RESET-01 retired them: they are frozen, not deleted, and their live content moved into PROJECT_REFERENCE/11_DECISIONS.md and this file",
+      "detail": "the Notion decision registers returned insufficient permissions to the agent on three measured attempts; ADR-RESET-01 retired them",
       "decision": "RETIRED",
-      "retiredIn": "ADR-RESET-01, pull request 37",
       "retiredAt": "2026-07-30T09:57:08Z"
     },
     {
       "id": "REGISTER-DUPLICATION-01",
-      "detail": "several Notion registers exist twice under different collection ids (risks 401b8edd and 6b7b8edd, decisions 657b8edd and 1e6b8edd), so even a reader with access could have been reading the wrong copy",
+      "detail": "several Notion registers exist twice under different collection ids",
       "decision": "RECORDED_HISTORICAL",
       "measuredAt": "2026-07-30T10:38:00+01:00"
     },
     {
       "id": "AUTO-MERGE-TIER-01",
-      "detail": "tiered merge policy: owner keeps manual merge for money and security PRs (P0/P1), while docs, STATE.json-sync and dependency PRs may auto-merge on green CI to raise throughput without losing the human veto where it matters",
+      "detail": "tiered merge policy: owner keeps manual merge for money and security pull requests, while docs, STATE.json-sync and dependency pull requests may auto-merge on green CI",
       "decision": "PROPOSED",
       "measuredAt": "2026-07-30T09:25:00+01:00"
     },
     {
       "id": "CI-TEETH-01",
-      "detail": "strengthen CI so green means more: wire the existing Playwright e2e (sell-path.spec.ts) into CI, replace the server package test script that exits 1, and add a coverage ratchet so coverage can only rise; touching ci.yml needs a separate explicit order and the withheld workflows token scope",
+      "detail": "strengthen CI so green means more: wire the existing Playwright e2e into CI, replace the server package test script that exits 1, and add a coverage ratchet",
       "decision": "PLANNED",
       "measuredAt": "2026-07-30T09:25:00+01:00"
     },
     {
       "id": "REFERENCE-MACHINE-01",
-      "detail": "declare one canonical reference machine or a devcontainer to end the shop-C vs home-D vs review-worktree ambiguity about where a measurement was taken",
+      "detail": "declare one canonical reference machine or a devcontainer to end the shop-C vs home-D vs review-worktree ambiguity",
       "decision": "PENDING_OWNER",
       "measuredAt": "2026-07-30T09:25:00+01:00"
     }
   ],
   "unmeasured": [
-    "CI run on the main push of merge commits 6aba0c16 and a40bd079, and of 0ed3f87f, 6425523, 081cd35f, c2c367be and 669cf383 before them; only the pull-request head runs were ever measured. This is structural, not neglect: see CI-MAIN-UNREADABLE-01",
-    "the exact dividing code path that produced the 525 remainder rows; the pattern is measured but the writer is not identified",
+    "any gate result covering main at 9e0e81cd: pull request 42 was merged with no readable CI and no local run, so the treasury rejection code and its test file have never been executed anywhere",
+    "CI run on the main push of every merge commit; only pull-request head runs were ever measured. This is structural: see CI-MAIN-UNREADABLE-01",
     "column shapes of loans, loan_payments, expenses and fixed_assets, which block TREASURY-NO-CENTS-01",
     "whether e2e (Playwright sell-path.spec.ts) passes; it is never run in CI or the gate",
-    "count of poisoned details rows in the live database.sqlite",
-    "how far the home (D) and shop (C) local clones have drifted from origin/main; home-D was last measured clean on fix/money-cents-authority-01 at 2026-07-30T16:24 and is now behind main by the merge commit, shop-C is still pinned at 86581c8",
+    "how far the shop (C) clone has drifted; it is still pinned at 86581c8. home-D was measured on main at 6f0766e at 18:39 and is now one merge behind",
     "reproducibility of the EPERM cleanup race",
     "whether an overrides pin actually breaks eslint at runtime, deliberately not attempted"
   ]

@@ -82,8 +82,15 @@ export function splitCents(totalCents: number, parts: number, step: number = MIN
 
 /**
  * True when an integer cents value is a whole number of dinars.
- * Predicate only: rejection at the API boundary is intentionally not wired up
- * yet (MONEY-STRAY-DEDUP-01 measured 525 existing non-whole money rows).
+ * Enforcement status (measured 2026-07-30): the server twin of this predicate
+ * IS wired up at the treasury request boundary, where a non-whole client
+ * amount is rejected with HTTP 400 and code NON_WHOLE_DINARS
+ * (MONEY-REJECT-CENTIMES-01, pull request 42). The earlier note that said
+ * rejection was deferred to protect 525 legacy rows is obsolete: those rows
+ * were removed when the test database was regenerated (DB-REGEN-01).
+ * Still NOT wired up: the sales and inventory routes, and every
+ * server-derived amount, which is made whole by splitCents at the point of
+ * division rather than rejected at the boundary.
  */
 export function isWholeDinars(cents: number): boolean {
   return Number.isInteger(cents) && cents % MINOR === 0;
