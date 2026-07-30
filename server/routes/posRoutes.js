@@ -13,6 +13,7 @@ const {
   readJsonMoneyCents,
 } = require('../money');
 const { allocateDiscountCents } = require('../discountAllocation');
+const { settleTotalCents, allocateAdjustmentCents } = require('../settlementRounding');
 const checkoutLogic = require('../checkoutLogic');
 const { assertValidQty, evaluateLineStock, InsufficientStockError } = require('../checkoutGuards');
 const { asyncHandler } = require('../middleware/asyncHandler');
@@ -559,14 +560,34 @@ router.post(
           throw err; // keeps authoritative total >= 0
         }
         const authoritativeTotalCents = subCents(subtotalCents, discountCents);
-        const belowCogs = authoritativeTotalCents < totalCOGSCents; // allowed + logged (not blocked)
+
+        // === PR-F: Algerian settlement rounding (DZD) ===
+        // A total that is already a whole number of dinars is left exactly as
+        // announced (59 DA stays 59 DA). A total carrying centimes — which can
+        // only come from weighed goods — is rounded to the nearest 5 DA,
+        // because no till in Algeria can settle 335.65 DA. The signed
+        // difference is recorded, never hidden.
+        const settlement = settleTotalCents(authoritativeTotalCents);
+        const settledTotalCents = settlement.settledTotalCents;
+        const roundingAdjustmentCents = settlement.roundingAdjustmentCents;
+
+        const belowCogs = settledTotalCents < totalCOGSCents; // allowed + logged (not blocked)
 
         // Allocate discount across lines for return/report parity (M4/M6).
         const lineSubtotalsCents = realCart.map(l => l.priceCents * l.qty);
         const lineDiscountsCents = allocateDiscountCents(lineSubtotalsCents, discountCents);
+        // The rounding difference is allocated too, otherwise the line totals
+        // would sum to the unrounded amount and a full return would refund
+        // more (or less) than the cash actually taken.
+        const lineRoundingCents = allocateAdjustmentCents(
+          lineSubtotalsCents,
+          roundingAdjustmentCents
+        );
         realCart.forEach((l, i) => {
           l.discountAllocCents = lineDiscountsCents[i];
-          l.effectiveLineTotalCents = subCents(lineSubtotalsCents[i], lineDiscountsCents[i]);
+          l.roundingAllocCents = lineRoundingCents[i];
+          l.effectiveLineTotalCents =
+            subCents(lineSubtotalsCents[i], lineDiscountsCents[i]) + lineRoundingCents[i];
         });
         // NOTE: per-line `priceCents`/`price` stay = catalog price (unchanged) so
         // current refund/report reads are not silently altered before M4/M6.
@@ -582,9 +603,7 @@ router.post(
         }
 
         let amountPaidCents =
-          amountPaid !== undefined && amountPaid !== null
-            ? toCents(amountPaid)
-            : authoritativeTotalCents;
+          amountPaid !== undefined && amountPaid !== null ? toCents(amountPaid) : settledTotalCents;
 
         if (amountPaidCents < 0) {
           const err = new Error('amountPaid cannot be negative');
@@ -598,14 +617,14 @@ router.post(
           throw err;
         }
 
-        if (!customerId && amountPaidCents < authoritativeTotalCents) {
+        if (!customerId && amountPaidCents < settledTotalCents) {
           const err = new Error('UNDERPAID_ANONYMOUS');
-          err.shortfall = fromCents(authoritativeTotalCents - amountPaidCents);
+          err.shortfall = fromCents(settledTotalCents - amountPaidCents);
           throw err;
         }
 
         const calcCents = checkoutLogic.calculateCheckout({
-          cartTotal: authoritativeTotalCents,
+          cartTotal: settledTotalCents,
           amountPaid: amountPaidCents,
           hasCustomer: !!customerId,
           paymentMethod,
@@ -648,6 +667,10 @@ router.post(
           cart: realCart,
           subtotalCents,
           discountCents,
+          authoritativeTotalCents,
+          settledTotalCents,
+          roundingAdjustmentCents,
+          settlementRounded: settlement.rounded,
           effectiveTotalCents: calcCents.effectiveTotal,
           belowCogs,
         };
@@ -659,10 +682,16 @@ router.post(
           }
         }
 
+        if (settlement.rounded) {
+          details.auditNote =
+            (details.auditNote ? details.auditNote + '; ' : '') +
+            `ROUNDED_TO_5DA: ${fromCents(authoritativeTotalCents)} -> ${fromCents(settledTotalCents)}`;
+        }
+
         if (belowCogs) {
           details.auditNote =
             (details.auditNote ? details.auditNote + '; ' : '') +
-            `BELOW_COGS: total ${fromCents(authoritativeTotalCents)} < COGS ${totalCOGS}`;
+            `BELOW_COGS: total ${fromCents(settledTotalCents)} < COGS ${totalCOGS}`;
         }
 
         resultDoc = {
