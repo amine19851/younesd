@@ -1,18 +1,27 @@
 # AGENTS.md — SuperPOS (pos_system)
 
-## Ground truth (measured, do not re-derive)
+## Source of truth
+
+- `PROJECT_REFERENCE/STATE.json` is the single machine source of truth for repo facts,
+  paths, gate numbers and the blocker registry. This file must NOT duplicate them.
+- This file holds only durable rules: things that stay true when a commit lands.
+- Precedence: `[REMOTE@sha]` > `[LOCAL-RAW]` > `[NOTION-DECISION]`. `[AGENT-CLAIM]` carries
+  no weight. Anything not measured must be written as `[UNMEASURED]`, never estimated.
+- Never re-derive a number here. Read it from STATE.json, or measure it and say where.
+
+## Gate
 
 - Node: >=24.16.0 <25 (`.nvmrc`), npm >=11, packageManager npm@11.13.0.
 - The ONLY gate is: `npm run verify:ci`
   = typecheck:ratchet && lint && format:check && test:cov
-- Ratchet: `scripts/typecheck-ratchet.mjs` + `quality-baseline.json` (tscErrors = 39).
+- Ratchet: `scripts/typecheck-ratchet.mjs` + `quality-baseline.json`.
   It is fail-closed and symmetric: regression fails, silent improvement fails
   (RATCHET_TIGHTEN_REQUIRED), unmeasurable fails (RATCHET_UNMEASURABLE).
-- Known-good numbers on main @ 10a5a53:
-  TSC_ERRORS=39 BASELINE=39 · Test Files 69 passed · Tests 284 passed | 1 skipped (285)
-  Coverage: 48.61 Stmts | 35.97 Branch | 44.68 Funcs | 49.48 Lines · VERIFY_CI_EXIT=0
+  The baseline value itself lives in STATE.json (`gate.baselineTscErrors`).
+- Last measured gate output (test files, tests, coverage, duration, machine, timestamp)
+  lives in STATE.json under `gate`. Do not copy it here; it goes stale within one merge.
 - `npm run verify` (non-ci) is structurally unsatisfiable today: it calls `tsc -b --force`
-  which emits 39 errors by design. Never use it as a pass/fail signal.
+  which emits the baseline errors by design. Never use it as a pass/fail signal.
 
 ## Hard rules
 
@@ -26,11 +35,18 @@
 6. Report numbers only from raw command output. If a command did not run, say
    "UNMEASURED" — never estimate, never infer, never round.
 7. If a gate fails, stop and report the raw failing lines. Do not "work around" a gate.
+8. This file and `docs/CODE_AUDIT.md` may be changed only when
+   `rules.agentMayEditThisFile` in STATE.json permits it. When it is `pull_request_only`,
+   the change goes through a pull request the owner merges — never a direct commit to main.
+9. Write an ADR before changing the order of work, not after. An order that changed with no
+   ADR is governance debt and must be recorded as a blocker.
 
 ## Repository map
 
 - `src/` React 19 + Vite 8 + TypeScript ~6 frontend (Tailwind 4, Zustand, Dexie offline).
-- `server/` Express 5 + better-sqlite3 backend (CommonJS). Money is stored in CENTS.
+- `server/` Express 5 + better-sqlite3 backend (CommonJS).
+  Route modules live in `server/routes/`, NOT directly under `server/`.
+  Exact paths are recorded in STATE.json under `repoLayout`.
 - `scripts/` gate tooling (ratchet). `__tests__/`, `e2e/` (Playwright).
 - Root contains legacy one-off codemods (`batch*.cjs`, `fix_*.cjs`, `replace_any.cjs`, ...)
   and tracked generated artifacts (`lint-results.json` 3.2 MB, `lint-clean.json` 1.3 MB,
@@ -38,24 +54,37 @@
 
 ## Financial invariants (highest risk area)
 
-- All money is integer cents. Never introduce floats for money.
-- Never write `COALESCE(cents, ROUND(decimal*100))`-style fallbacks; they are a known
-  runtime-breaking pattern present at: server/posRoutes.js:56, server/reportRoutes.js:128,
-  server/db.js:234, server/inventoryRoutes.js:511, :522, :1177. Do not copy that pattern.
-- Any change touching sales, returns, refunds, or ledger REQUIRES a regression test
-  proving idempotency (same idempotency key ⇒ zero duplicate rows) before it is proposed.
+- The integer-cents migration is INCOMPLETE. Sales and reporting paths convert through
+  `server/money.js`; treasury, loans, assets, expenses and the debit/credit ledger still
+  hold raw decimals. Never assume a money value is already cents — check the module you
+  are editing. Tracked as `TREASURY-NO-CENTS-01` in STATE.json.
+- Never introduce a new float money path. New code converts at the boundary and computes
+  in integer cents.
+- Never compare money with `===` or `!==` on floating-point sums; a balanced entry can be
+  rejected and an unbalanced one accepted. Tracked as `MONEY-FLOAT-EQ-01`.
+- Never write `COALESCE(cents, ROUND(decimal*100))`-style fallbacks; that pattern is known
+  to break at runtime. Locate live occurrences by searching the tree — do not trust a
+  stored line number, line numbers drift with every commit.
+- Any change touching sales, returns, refunds, loans or the ledger REQUIRES a regression
+  test proving idempotency (same idempotency key ⇒ zero duplicate rows) before it is
+  proposed. An INSERT OR IGNORE followed by an unconditional balance UPDATE is a defect,
+  not a pattern.
 
 ## Database rules
 
-- SQLite schema baseline: `server/schema/0001_baseline.sql` (TABLES=17, INDEXES=13,
-  TRIGGERS=2, REAL_COLUMNS=0, USER_VERSION=1, integrity_check=ok).
+- There is no `server/schema/` directory in this repository. Measured on `main` at
+  c2c367be on 2026-07-30: the path does not exist. Any reference to a numbered baseline
+  schema file is aspirational until such a file is actually committed.
 - Never modify a schema file that has already been applied. New change = new numbered file.
 - Any DB operation must run `PRAGMA integrity_check` before and after, close the handle,
   replace atomically (temp + rename), and keep a rollback snapshot. No silent catch.
+- Measured facts about the live database (byte size, user_version, table/index/trigger
+  counts, columns typed REAL) belong in STATE.json and the measurements register, not here.
 
 ## Definition of done for ANY change
 
 - `npm run verify:ci` exits 0, with TSC_ERRORS equal to BASELINE.
-- Test file count did not decrease (69 baseline) and no test became skipped.
+- Test file count did not decrease and no test became skipped.
 - `git status --short` shows only the files you intended to touch.
 - You reported the raw last lines of each command, not a summary.
+- STATE.json was updated from measured reads if the change moved any fact it records.

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-07-30T09:25:00+01:00",
+  "updatedAt": "2026-07-30T10:20:00+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "notion",
@@ -14,26 +14,31 @@
       "[AGENT-CLAIM] weightless",
       "[UNMEASURED] declared"
     ],
-    "note": "STATE.json is the single machine source of truth for repo facts and paths; AGENTS.md and CODE_AUDIT.md must not duplicate volatile repo facts or paths but reference this file. Trimming AGENTS.md is blocked until the owner sets rules.agentMayEditThisFile to pull_request_only."
+    "note": "STATE.json is the single machine source of truth for repo facts and paths; AGENTS.md and CODE_AUDIT.md must not duplicate volatile repo facts or paths but reference this file. The owner granted edit authority on 2026-07-30T10:15+01:00 and rules.agentMayEditThisFile is now pull_request_only; AGENTS.md was trimmed in the same pull request. docs/CODE_AUDIT.md is not yet trimmed."
   },
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
-    "mainShaMeasuredAt": "2026-07-30T09:24:00+01:00",
+    "mainSha": "c2c367bece73a264ec077eb1fe4998a1c4397fc4",
+    "mainShaMeasuredAt": "2026-07-30T10:00:00+01:00",
     "mainProtected": false,
     "openPullRequests": 0,
-    "remoteBranchCount": 9,
+    "remoteBranchCount": 10,
     "localBranchCount": 13,
     "lastMerge": {
-      "pr": 34,
-      "mergeCommit": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
-      "base": "551f3bc7782c47c0f36704c7b9191314bfde5c5d",
-      "head": "3e66434881b202de613b144f2045370ce5119a3a",
-      "mergedAt": "2026-07-30T08:16:34Z",
+      "pr": 35,
+      "mergeCommit": "c2c367bece73a264ec077eb1fe4998a1c4397fc4",
+      "base": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
+      "head": "35b9afadf6347db9254f3dc6b5159010570aa8ac",
+      "mergedAt": "2026-07-30T08:40:50Z",
       "mergedBy": "phonebip17-hash",
       "ciConclusion": "success"
-    }
+    },
+    "mergedButUndeletedBranches": [
+      "chore/truth-source-01",
+      "chore/truth-sync-03",
+      "fix/money-p0-01"
+    ]
   },
   "identity": {
     "scope": "local",
@@ -42,15 +47,16 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-07-30T09:24:00+01:00",
-    "measuredFrom": "[REMOTE@669cf383]",
+    "measuredAt": "2026-07-30T10:18:00+01:00",
+    "measuredFrom": "[REMOTE@c2c367be]",
     "routesDir": "server/routes/",
     "routeFiles": {
       "reportRoutes": "server/routes/reportRoutes.js",
       "treasuryRoutes": "server/routes/treasuryRoutes.js",
       "posRoutes": "server/routes/posRoutes.js"
     },
-    "note": "AGENTS.md implies server/<file>.js; the real location is server/routes/<file>.js. Confirmed by directory listing and merged commit 669cf383."
+    "schemaDirExists": false,
+    "note": "AGENTS.md used to imply server/<file>.js; the real location is server/routes/<file>.js. server/schema/ does not exist on main: get_file_contents at c2c367be returned path-not-found."
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -64,7 +70,8 @@
       "human presses merge; agent never merges without explicit owner word",
       "declared file/line/ETA/CONFIDENCE budget before each PR",
       "on failure: relay raw failing lines and stop; zero self-fix retries",
-      "never touch ci.yml, .husky, or quality-baseline.json without a separate explicit order"
+      "never touch ci.yml, .husky, or quality-baseline.json without a separate explicit order",
+      "verify every fact against GitHub before writing it into a Notion page"
     ]
   },
   "gate": {
@@ -93,9 +100,12 @@
     "file": "AGENTS.md",
     "neverBypass": ["--no-verify", "--force", "--amend", "rebase"],
     "globalFormattersForbidden": true,
-    "agentMayEditThisFile": false,
+    "agentMayEditThisFile": "pull_request_only",
+    "agentMayEditThisFileGrantedAt": "2026-07-30T10:15:00+01:00",
+    "agentMayEditThisFileGrantedBy": "owner",
     "noDirectMainCommit": true,
-    "noJqInPowershell": true
+    "noJqInPowershell": true,
+    "adrBeforeOrderChange": true
   },
   "blockers": [
     {
@@ -108,7 +118,8 @@
       "id": "TREASURY-NO-CENTS-01",
       "detail": "treasuryRoutes.js does not import money.js; assets, loans, expenses and the debit/credit ledger are stored and compared as raw decimals, so the integer-cents migration stops at the treasury boundary",
       "decision": "OPEN_P0",
-      "measuredAt": "2026-07-29T01:05:00+01:00"
+      "measuredAt": "2026-07-29T01:05:00+01:00",
+      "blockedBy": "D1-DINAR-DECIMALS-01"
     },
     {
       "id": "LOAN-PAYMENT-DOUBLE-01",
@@ -156,7 +167,7 @@
     },
     {
       "id": "POS-JSON-PARSE-01",
-      "detail": "posRoutes.js document JSON readers at lines 119, 336, 353 are now guarded by safeJsonParse (commit 445a285); line 421 (respondDuplicate path) still calls JSON.parse without a guard, so the class is partially mitigated, not closed",
+      "detail": "posRoutes.js document JSON readers at lines 119, 336, 353 are now guarded by safeJsonParse (commit 445a285); line 421 (respondDuplicate path) still calls JSON.parse without a guard, so the class is partially mitigated, not closed. Live runtime evidence exists: Unexpected token 'إ' when parsing free Arabic text such as 'إيداع نقدي: test' at posRoutes.js:411",
       "decision": "PARTIALLY_MITIGATED"
     },
     {
@@ -168,13 +179,19 @@
       "reviewTrigger": "eslint or @eslint/eslintrc stops depending on minimatch 3, or depcheck is removed; then the vulnerable paths disappear without any overrides"
     },
     {
+      "id": "W-SEC-01",
+      "detail": "fast-uri must be raised to 3.1.4 for CVE-2026-16221 / GHSA-v2hh-gcrm-f6hx (high); this item was carried in the Notion wave register and was dropped from the working order when the money track started",
+      "decision": "OPEN",
+      "restoredAt": "2026-07-30T10:20:00+01:00"
+    },
+    {
       "id": "GH-AUTH-STALE-02",
       "detail": "gh auth status reports the token in keyring is invalid, exit 1, while git push succeeds because git uses Credential Manager; the two credential stores are separate",
       "decision": "PENDING_OWNER"
     },
     {
       "id": "BRANCH-SPRAWL-01",
-      "detail": "13 local branches versus 9 remote (main, chore/truth-sync-03 and fix/money-p0-01 merged-but-undeleted, 4 rescue/*, 2 w1g/*); the local sprawl is pinned in separate worktrees, so only a local block can list and prune it",
+      "detail": "10 remote branches measured at 2026-07-30T10:00 (main, 3 merged-but-undeleted: chore/truth-source-01, chore/truth-sync-03, fix/money-p0-01; 4 rescue/*; 2 w1g/*) versus 13 local; none protected. The local sprawl is pinned in separate worktrees, so only a local block can list and prune it",
       "decision": "MEASURE_NEXT"
     },
     {
@@ -201,7 +218,13 @@
       "id": "STATE-STALE-02",
       "detail": "this STATE.json previously carried mainSha 0af6593 while truth was 445a285; it drifted because it was edited by hand; it must be written from measured output only",
       "decision": "MITIGATING",
-      "mitigation": "as of TRUTH-SOURCE-01, STATE.json is updated only from measured GitHub reads via a PR (never by hand); mainSha and counts in this revision were measured from list_branches, list_pull_requests and get_commit at 2026-07-30T09:24:00+01:00"
+      "mitigation": "as of TRUTH-SOURCE-01, STATE.json is updated only from measured GitHub reads via a PR (never by hand); mainSha and counts in this revision were measured from list_branches, list_pull_requests and get_file_contents at 2026-07-30T10:00:00+01:00"
+    },
+    {
+      "id": "STATE-SELF-LAG-01",
+      "detail": "structural limit: a STATE.json revision travelling inside a pull request cannot contain the sha of the merge commit that lands it, so remote.mainSha is always one merge behind immediately after any merge. Either a post-merge sync PR is mandated or the one-merge lag is accepted explicitly",
+      "decision": "PENDING_OWNER",
+      "measuredAt": "2026-07-30T10:20:00+01:00"
     },
     {
       "id": "FIX02-UNTESTED-01",
@@ -210,10 +233,45 @@
     },
     {
       "id": "TRUTH-SOURCE-01",
-      "detail": "consolidate a single machine source of truth: STATE.json holds durable repo facts, paths, rules and the blocker registry; AGENTS.md and CODE_AUDIT.md must stop duplicating volatile facts/paths and reference STATE.json instead; the stale server/<file>.js paths in AGENTS.md are the concrete drift this closes (real paths recorded under repoLayout)",
+      "detail": "consolidate a single machine source of truth: STATE.json holds durable repo facts, paths, rules and the blocker registry; AGENTS.md and CODE_AUDIT.md must stop duplicating volatile facts/paths and reference STATE.json instead. AGENTS.md is corrected in this revision: the 10a5a53 ground-truth block, the stale server/<file>.js paths, the blanket money-is-cents claim and the phantom server/schema/0001_baseline.sql claim are all removed. docs/CODE_AUDIT.md is still untrimmed",
       "decision": "IN_PROGRESS",
-      "measuredAt": "2026-07-30T09:25:00+01:00",
-      "blockedBy": "rules.agentMayEditThisFile is false; trimming AGENTS.md and CODE_AUDIT.md needs the owner to set it to pull_request_only"
+      "measuredAt": "2026-07-30T10:20:00+01:00"
+    },
+    {
+      "id": "SCHEMA-BASELINE-PHANTOM-01",
+      "detail": "AGENTS.md asserted a SQLite baseline at server/schema/0001_baseline.sql with TABLES=17, INDEXES=13, TRIGGERS=2, REAL_COLUMNS=0, USER_VERSION=1. Measured on main at c2c367be on 2026-07-30: server/schema/ does not exist. The live database measured locally reports USER_VERSION=0, 12 indexes, 34 triggers and 7 tables carrying REAL columns, so the claim was false in both存在 and content",
+      "decision": "OPEN",
+      "measuredAt": "2026-07-30T10:18:00+01:00"
+    },
+    {
+      "id": "SCHEMA-DRIFT-01",
+      "detail": "there is no committed schema baseline and no migration runner, so the shape of the live database is not reproducible from the repository; this is the risk the Notion register carried as RISK-SCHEMA-DRIFT-MEASURED and it was dropped from the working order",
+      "decision": "OPEN",
+      "restoredAt": "2026-07-30T10:20:00+01:00"
+    },
+    {
+      "id": "BACKUP-ZERO-BYTE-01",
+      "detail": "the backup path can produce a zero-byte archive; carried in the Notion register as RISK-BACKUP-ZERO-BYTE and scheduled to be closed by wave U4, which was dropped from the working order when the money track started",
+      "decision": "OPEN",
+      "restoredAt": "2026-07-30T10:20:00+01:00"
+    },
+    {
+      "id": "D1-DINAR-DECIMALS-01",
+      "detail": "undecided: how many decimal places the dinar uses in this deployment, which fixes the integer scaling factor for the cents migration. This is a hard prerequisite for the treasury cents work; starting that work before the decision is made risks a second migration",
+      "decision": "PENDING_OWNER",
+      "measuredAt": "2026-07-30T10:20:00+01:00"
+    },
+    {
+      "id": "ADR-RESET-01",
+      "detail": "governance debt: the working order moved from ADR-W1G-FIRST to the money-and-truth track over three days with no superseding ADR. The waves were not forgotten, they were changed without being recorded. One written decision must supersede ADR-W1G-FIRST, fix the new order and list the restored items",
+      "decision": "OPEN",
+      "measuredAt": "2026-07-30T10:20:00+01:00"
+    },
+    {
+      "id": "REGISTER-ACCESS-01",
+      "detail": "the Notion decision registers (waves, debts, risks, ADRs, closures, measurements) return 'insufficient permissions' to the agent, so the declared decision source of truth cannot be read or written. Measured again at 2026-07-30T10:17. Either reader access is granted or the registers are retired and their contents move into STATE.json",
+      "decision": "PENDING_OWNER",
+      "measuredAt": "2026-07-30T10:17:00+01:00"
     },
     {
       "id": "AUTO-MERGE-TIER-01",
@@ -235,12 +293,14 @@
     }
   ],
   "unmeasured": [
-    "CI run on the main push of merge commit 669cf383 (only the PR-head run 30525423573 was measured: desktop and server both success before the 08:16:34Z merge)",
+    "CI run on the main push of merge commit c2c367be (only the PR-head run 30527285663 was measured: success before the 08:40:50Z merge)",
+    "CI run on the main push of merge commit 669cf383 (only the PR-head run 30525423573 was measured)",
     "whether e2e (Playwright sell-path.spec.ts) passes; it is never run in CI or the gate",
     "count of poisoned details rows in the live database.sqlite",
     "PRAGMA integrity_check on the live database",
     "how far the home (D) and shop (C) local clones have drifted from origin/main",
     "reproducibility of the EPERM cleanup race",
-    "whether an overrides pin actually breaks eslint at runtime, deliberately not attempted"
+    "whether an overrides pin actually breaks eslint at runtime, deliberately not attempted",
+    "local working tree state on either machine since 2026-07-27"
   ]
 }
