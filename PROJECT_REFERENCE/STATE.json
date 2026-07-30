@@ -1,26 +1,56 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-07-30T08:20:00+01:00",
+  "updatedAt": "2026-07-30T09:25:00+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "notion",
     "authority": "owner",
-    "agentClaims": "none"
+    "agentClaims": "none",
+    "machineTruthFile": "PROJECT_REFERENCE/STATE.json",
+    "precedence": [
+      "[REMOTE@sha]",
+      "[LOCAL-RAW]",
+      "[NOTION-DECISION]",
+      "[AGENT-CLAIM] weightless",
+      "[UNMEASURED] declared"
+    ],
+    "note": "STATE.json is the single machine source of truth for repo facts and paths; AGENTS.md and CODE_AUDIT.md must not duplicate volatile repo facts or paths but reference this file. Trimming AGENTS.md is blocked until the owner sets rules.agentMayEditThisFile to pull_request_only."
   },
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "445a285bd1b06867194c1d81c7aa08760ffe6f67",
+    "mainSha": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
+    "mainShaMeasuredAt": "2026-07-30T09:24:00+01:00",
     "mainProtected": false,
     "openPullRequests": 0,
-    "remoteBranchCount": 7,
-    "localBranchCount": 13
+    "remoteBranchCount": 9,
+    "localBranchCount": 13,
+    "lastMerge": {
+      "pr": 34,
+      "mergeCommit": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
+      "base": "551f3bc7782c47c0f36704c7b9191314bfde5c5d",
+      "head": "3e66434881b202de613b144f2045370ce5119a3a",
+      "mergedAt": "2026-07-30T08:16:34Z",
+      "mergedBy": "phonebip17-hash",
+      "ciConclusion": "success"
+    }
   },
   "identity": {
     "scope": "local",
     "userName": "phonebip17-hash",
     "userEmail": "297226945+phonebip17-hash@users.noreply.github.com",
     "setAt": "2026-07-28T22:09:00+01:00"
+  },
+  "repoLayout": {
+    "measuredAt": "2026-07-30T09:24:00+01:00",
+    "measuredFrom": "[REMOTE@669cf383]",
+    "routesDir": "server/routes/",
+    "routeFiles": {
+      "reportRoutes": "server/routes/reportRoutes.js",
+      "treasuryRoutes": "server/routes/treasuryRoutes.js",
+      "posRoutes": "server/routes/posRoutes.js"
+    },
+    "note": "AGENTS.md implies server/<file>.js; the real location is server/routes/<file>.js. Confirmed by directory listing and merged commit 669cf383."
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -89,8 +119,12 @@
     {
       "id": "TREASURY-READ-NO-ROLE-01",
       "detail": "GET /assets, /loans, /expenses and /expense-templates in treasuryRoutes.js have no requireRole guard; writes are guarded but financial reads are open to any authenticated user",
-      "decision": "OPEN_P1",
-      "measuredAt": "2026-07-29T01:05:00+01:00"
+      "decision": "FIXED_ON_MAIN",
+      "measuredAt": "2026-07-29T01:05:00+01:00",
+      "fixedInPr": 34,
+      "fixedCommit": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
+      "fixedAt": "2026-07-30T08:16:34Z",
+      "fixDetail": "added requireRole('admin', 'manager') to the four GET routes, matching the existing POST guards"
     },
     {
       "id": "REPORT-SILENT-ZERO-01",
@@ -101,8 +135,12 @@
     {
       "id": "VALUATION-FLOAT-SUM-01",
       "detail": "reportRoutes.js /reports/valuation accumulates totalValue += fromCents(...) inside a loop, summing fractions instead of summing cents then converting once; violates the integer-cents invariant",
-      "decision": "OPEN_P1",
-      "measuredAt": "2026-07-29T01:05:00+01:00"
+      "decision": "FIXED_ON_MAIN",
+      "measuredAt": "2026-07-29T01:05:00+01:00",
+      "fixedInPr": 34,
+      "fixedCommit": "669cf3836b9716603c843e9a3c9ab892738bcd2d",
+      "fixedAt": "2026-07-30T08:16:34Z",
+      "fixDetail": "accumulate integer cents (totalValueCents, byCategoryCents) and convert once via fromCents; response shape unchanged"
     },
     {
       "id": "DATA-CONTRACT-DETAILS-01",
@@ -136,7 +174,7 @@
     },
     {
       "id": "BRANCH-SPRAWL-01",
-      "detail": "13 local branches versus 7 remote; the sprawl is local-only and several local branches are pinned in separate worktrees, so only a local block can list and prune them",
+      "detail": "13 local branches versus 9 remote (main, chore/truth-sync-03 and fix/money-p0-01 merged-but-undeleted, 4 rescue/*, 2 w1g/*); the local sprawl is pinned in separate worktrees, so only a local block can list and prune it",
       "decision": "MEASURE_NEXT"
     },
     {
@@ -162,17 +200,42 @@
     {
       "id": "STATE-STALE-02",
       "detail": "this STATE.json previously carried mainSha 0af6593 while truth was 445a285; it drifted because it was edited by hand; it must be written from measured output only",
-      "decision": "OPEN"
+      "decision": "MITIGATING",
+      "mitigation": "as of TRUTH-SOURCE-01, STATE.json is updated only from measured GitHub reads via a PR (never by hand); mainSha and counts in this revision were measured from list_branches, list_pull_requests and get_commit at 2026-07-30T09:24:00+01:00"
     },
     {
       "id": "FIX02-UNTESTED-01",
       "detail": "no test feeds free Arabic text into the details column to prove a document read returns successfully after the safeJsonParse guard; the guard is unproven by an automated test",
       "decision": "OPEN"
+    },
+    {
+      "id": "TRUTH-SOURCE-01",
+      "detail": "consolidate a single machine source of truth: STATE.json holds durable repo facts, paths, rules and the blocker registry; AGENTS.md and CODE_AUDIT.md must stop duplicating volatile facts/paths and reference STATE.json instead; the stale server/<file>.js paths in AGENTS.md are the concrete drift this closes (real paths recorded under repoLayout)",
+      "decision": "IN_PROGRESS",
+      "measuredAt": "2026-07-30T09:25:00+01:00",
+      "blockedBy": "rules.agentMayEditThisFile is false; trimming AGENTS.md and CODE_AUDIT.md needs the owner to set it to pull_request_only"
+    },
+    {
+      "id": "AUTO-MERGE-TIER-01",
+      "detail": "tiered merge policy: owner keeps manual merge for money and security PRs (P0/P1), while docs, STATE.json-sync and dependency PRs may auto-merge on green CI to raise throughput without losing the human veto where it matters",
+      "decision": "PROPOSED",
+      "measuredAt": "2026-07-30T09:25:00+01:00"
+    },
+    {
+      "id": "CI-TEETH-01",
+      "detail": "strengthen CI so green means more: wire the existing Playwright e2e (sell-path.spec.ts) into CI, replace the server package test script that exits 1, and add a coverage ratchet so coverage can only rise; touching ci.yml needs a separate explicit order and the withheld workflows token scope",
+      "decision": "PLANNED",
+      "measuredAt": "2026-07-30T09:25:00+01:00"
+    },
+    {
+      "id": "REFERENCE-MACHINE-01",
+      "detail": "declare one canonical reference machine or a devcontainer to end the shop-C vs home-D vs review-worktree ambiguity about where a measurement was taken",
+      "decision": "PENDING_OWNER",
+      "measuredAt": "2026-07-30T09:25:00+01:00"
     }
   ],
   "unmeasured": [
-    "verify:ci has never been measured on Linux; all 39 tsc errors and the EPERM flake were measured on Windows only",
-    "CI run status on main",
+    "CI run on the main push of merge commit 669cf383 (only the PR-head run 30525423573 was measured: desktop and server both success before the 08:16:34Z merge)",
     "whether e2e (Playwright sell-path.spec.ts) passes; it is never run in CI or the gate",
     "count of poisoned details rows in the live database.sqlite",
     "PRAGMA integrity_check on the live database",
