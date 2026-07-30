@@ -5,6 +5,7 @@ const {
   isWholeDinarCents,
   settleTotalCents,
   allocateAdjustmentCents,
+  ceilToDinarCents,
 } = require('../settlementRounding');
 
 describe('DZD settlement rounding', () => {
@@ -108,5 +109,24 @@ describe('DZD settlement rounding', () => {
       const { settledTotalCents } = settleTotalCents(cents);
       expect(settledTotalCents % SETTLEMENT_STEP_CENTS).toBe(0);
     }
+  });
+});
+
+describe('ceilToDinarCents (whole-dinar refund rounding)', () => {
+  it('rounds any centime amount up to the next whole dinar', () => {
+    expect(ceilToDinarCents(1)).toBe(100);
+    expect(ceilToDinarCents(1966)).toBe(2000);
+    expect(ceilToDinarCents(1967)).toBe(2000);
+  });
+
+  it('leaves whole-dinar amounts untouched', () => {
+    for (const dinars of [0, 1, 19, 20, 59]) {
+      expect(ceilToDinarCents(dinars * 100)).toBe(dinars * 100);
+    }
+  });
+
+  it('tolerates floating dust just above a whole dinar', () => {
+    expect(ceilToDinarCents(1300.0000000001)).toBe(1300);
+    expect(ceilToDinarCents(1300)).toBe(1300);
   });
 });

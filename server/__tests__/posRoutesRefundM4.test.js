@@ -121,7 +121,7 @@ describe('M4 Refund Parity', () => {
     });
     expect(return1Res.status).toBe(200);
     const return1Body = await return1Res.json();
-    expect(return1Body.document.details.items[0].lineRefundCents).toBe(1967);
+    expect(return1Body.document.details.items[0].lineRefundCents).toBe(2000);
 
     // Return 2
     const return2Res = await fetch(`${baseUrl}/api/returns`, {
@@ -135,7 +135,7 @@ describe('M4 Refund Parity', () => {
     });
     expect(return2Res.status).toBe(200);
     const return2Body = await return2Res.json();
-    expect(return2Body.document.details.items[0].lineRefundCents).toBe(1966);
+    expect(return2Body.document.details.items[0].lineRefundCents).toBe(2000);
 
     // Return 3
     const return3Res = await fetch(`${baseUrl}/api/returns`, {
@@ -149,7 +149,7 @@ describe('M4 Refund Parity', () => {
     });
     expect(return3Res.status).toBe(200);
     const return3Body = await return3Res.json();
-    expect(return3Body.document.details.items[0].lineRefundCents).toBe(1967);
+    expect(return3Body.document.details.items[0].lineRefundCents).toBe(1900);
   });
 
   it('3. Legacy pre-M2 sale -> falls back to priceCents safely', async () => {
@@ -270,7 +270,7 @@ describe('M4 Refund Parity', () => {
       }),
     });
     const return1Body = await return1Res.json();
-    expect(return1Body.document.details.items[0].lineRefundCents).toBe(833);
+    expect(return1Body.document.details.items[0].lineRefundCents).toBe(900);
 
     const return2Res = await fetch(`${baseUrl}/api/returns`, {
       method: 'POST',
@@ -282,7 +282,7 @@ describe('M4 Refund Parity', () => {
       }),
     });
     const return2Body = await return2Res.json();
-    expect(return2Body.document.details.items[0].lineRefundCents).toBe(834);
+    expect(return2Body.document.details.items[0].lineRefundCents).toBe(800);
 
     const return3Res = await fetch(`${baseUrl}/api/returns`, {
       method: 'POST',
@@ -294,7 +294,7 @@ describe('M4 Refund Parity', () => {
       }),
     });
     const return3Body = await return3Res.json();
-    expect(return3Body.document.details.items[0].lineRefundCents).toBe(833);
+    expect(return3Body.document.details.items[0].lineRefundCents).toBe(800);
   });
 
   it('6. Single over-return', async () => {
@@ -562,5 +562,37 @@ describe('M4 Refund Parity', () => {
     // Cost is 10. 10 * 3.333 = 33.33 -> 3333 cents. COGS is not a customer
     // payment, so it is not settlement-rounded.
     expect(totalCogsRefunded).toBe(3333);
+  });
+
+  it('13. Every whole-unit partial refund is a whole number of dinars', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 3, isScale: false, subtotal: 60 }],
+        globalDiscount: 1,
+        amountPaid: 59,
+        idempotencyKey: 'test-chk-13-' + Date.now(),
+      }),
+    });
+    const saleId = (await checkoutRes.json()).document.id;
+
+    let sum = 0;
+    for (let i = 0; i < 3; i++) {
+      const res = await fetch(`${baseUrl}/api/returns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          originalDocId: saleId,
+          items: [{ productId, returnQty: 1 }],
+          idempotencyKey: `test-ret-13-${i}-` + Date.now(),
+        }),
+      });
+      expect(res.status).toBe(200);
+      const cents = (await res.json()).document.details.items[0].lineRefundCents;
+      expect(cents % 100).toBe(0);
+      sum += cents;
+    }
+    expect(sum).toBe(5900);
   });
 });
