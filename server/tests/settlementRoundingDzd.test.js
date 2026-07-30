@@ -1,0 +1,112 @@
+const {
+  DINAR_CENTS,
+  SETTLEMENT_STEP_CENTS,
+  roundToStepCents,
+  isWholeDinarCents,
+  settleTotalCents,
+  allocateAdjustmentCents,
+} = require('../settlementRounding');
+
+describe('DZD settlement rounding', () => {
+  it('exposes the Algerian constants', () => {
+    expect(DINAR_CENTS).toBe(100);
+    expect(SETTLEMENT_STEP_CENTS).toBe(500);
+  });
+
+  it('leaves whole-dinar totals completely untouched', () => {
+    // 59 DA is an announced price and a legal tender amount: it must survive.
+    for (const dinars of [0, 1, 2, 20, 45, 54, 59, 120, 235, 5000]) {
+      const cents = dinars * 100;
+      const out = settleTotalCents(cents);
+      expect(out.settledTotalCents).toBe(cents);
+      expect(out.roundingAdjustmentCents).toBe(0);
+      expect(out.rounded).toBe(false);
+    }
+  });
+
+  it('rounds a fractional total to the nearest 5 DA', () => {
+    // 335.65 -> 335.00 (nearer 335 than 340)
+    expect(settleTotalCents(33565).settledTotalCents).toBe(33500);
+    // 66.66 -> 65.00
+    expect(settleTotalCents(6666).settledTotalCents).toBe(6500);
+    // 68.20 -> 70.00 (rounds up)
+    expect(settleTotalCents(6820).settledTotalCents).toBe(7000);
+    // 19.67 -> 20.00
+    expect(settleTotalCents(1967).settledTotalCents).toBe(2000);
+  });
+
+  it('reports a signed adjustment never larger than half a step', () => {
+    const down = settleTotalCents(6666);
+    expect(down.roundingAdjustmentCents).toBe(-166);
+    expect(down.rounded).toBe(true);
+
+    const up = settleTotalCents(6820);
+    expect(up.roundingAdjustmentCents).toBe(180);
+    expect(up.rounded).toBe(true);
+
+    for (const cents of [1, 99, 1967, 6666, 6820, 33565, 999999]) {
+      const { roundingAdjustmentCents } = settleTotalCents(cents);
+      expect(Math.abs(roundingAdjustmentCents)).toBeLessThanOrEqual(SETTLEMENT_STEP_CENTS / 2);
+    }
+  });
+
+  it('rounds halves away from zero', () => {
+    // 2.50 DA sits exactly between 0 and 5 -> away from zero.
+    expect(roundToStepCents(250, 500)).toBe(500);
+    expect(roundToStepCents(-250, 500)).toBe(-500);
+    expect(roundToStepCents(249, 500)).toBe(0);
+    expect(roundToStepCents(751, 500)).toBe(1000);
+  });
+
+  it('always returns a multiple of the step', () => {
+    for (let cents = 0; cents <= 3000; cents += 7) {
+      expect(roundToStepCents(cents, 500) % 500).toBe(0);
+    }
+  });
+
+  it('recognises whole dinars', () => {
+    expect(isWholeDinarCents(0)).toBe(true);
+    expect(isWholeDinarCents(5900)).toBe(true);
+    expect(isWholeDinarCents(-7500)).toBe(true);
+    expect(isWholeDinarCents(1967)).toBe(false);
+    expect(isWholeDinarCents(6666)).toBe(false);
+  });
+
+  it('allocates a signed adjustment that sums back exactly', () => {
+    const lines = [3000, 2000, 1666];
+
+    const down = allocateAdjustmentCents(lines, -166);
+    expect(down.reduce((s, c) => s + c, 0)).toBe(-166);
+    expect(down.every(c => c <= 0)).toBe(true);
+
+    const up = allocateAdjustmentCents(lines, 180);
+    expect(up.reduce((s, c) => s + c, 0)).toBe(180);
+    expect(up.every(c => c >= 0)).toBe(true);
+  });
+
+  it('is sign symmetric', () => {
+    const lines = [1234, 5678, 91011];
+    const positive = allocateAdjustmentCents(lines, 233);
+    const negative = allocateAdjustmentCents(lines, -233);
+    expect(negative).toEqual(positive.map(c => -c));
+  });
+
+  it('is a no-op for a zero adjustment or an empty cart', () => {
+    expect(allocateAdjustmentCents([1000, 2000], 0)).toEqual([0, 0]);
+    expect(allocateAdjustmentCents([], -166)).toEqual([]);
+  });
+
+  it('never throws inside a sale when the cart subtotal is degenerate', () => {
+    // Defensive branch: adjustment larger than the subtotal lands on line 0
+    // instead of throwing and rolling back a real transaction.
+    expect(allocateAdjustmentCents([0, 0], -166)).toEqual([-166, 0]);
+    expect(allocateAdjustmentCents([10], 250)).toEqual([250]);
+  });
+
+  it('keeps settled totals payable with 5 DA coins', () => {
+    for (const cents of [1967, 6666, 33565, 12345, 99]) {
+      const { settledTotalCents } = settleTotalCents(cents);
+      expect(settledTotalCents % SETTLEMENT_STEP_CENTS).toBe(0);
+    }
+  });
+});

@@ -104,6 +104,11 @@ describe('M4 Refund Parity', () => {
     expect(checkoutRes.status).toBe(200);
     const saleId = checkoutBody.document.id;
 
+    // 59.00 DA is a whole number of dinars, so settlement rounding must NOT
+    // touch it: the operator's 1 DA discount survives intact.
+    expect(checkoutBody.document.details.settledTotalCents).toBe(5900);
+    expect(checkoutBody.document.details.roundingAdjustmentCents).toBe(0);
+
     // Return 1
     const return1Res = await fetch(`${baseUrl}/api/returns`, {
       method: 'POST',
@@ -523,7 +528,14 @@ describe('M4 Refund Parity', () => {
         idempotencyKey: 'test-chk-12-' + Date.now(),
       }),
     });
-    const saleId = (await checkoutRes.json()).document.id;
+    const checkoutBody = await checkoutRes.json();
+    const saleId = checkoutBody.document.id;
+
+    // 66.66 DA cannot be settled at an Algerian till, so the sale is settled
+    // at the nearest 5 DA: 65.00. The customer paid 6500 cents, therefore the
+    // returns must give back exactly 6500 cents — no more, no less.
+    expect(checkoutBody.document.details.settledTotalCents).toBe(6500);
+    expect(checkoutBody.document.details.roundingAdjustmentCents).toBe(-166);
 
     let totalRefunded = 0;
     let totalCogsRefunded = 0;
@@ -544,8 +556,11 @@ describe('M4 Refund Parity', () => {
       totalRefunded += item.lineRefundCents;
       totalCogsRefunded += item.lineCogsCents;
     }
-    expect(totalRefunded).toBe(6666);
-    // Cost is 10. 10 * 3.333 = 33.33 -> 3333 cents
+    // Zero drift across ten partial returns: the invariant under test is
+    // unchanged, only the settled amount moved from 6666 to 6500.
+    expect(totalRefunded).toBe(6500);
+    // Cost is 10. 10 * 3.333 = 33.33 -> 3333 cents. COGS is not a customer
+    // payment, so it is not settlement-rounded.
     expect(totalCogsRefunded).toBe(3333);
   });
 });
