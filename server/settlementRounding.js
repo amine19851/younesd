@@ -119,11 +119,18 @@ function allocateAdjustmentCents(lineSubtotalsCents, adjustmentCents) {
   return amount < 0 ? parts.map(p => -p) : parts;
 }
 
+function ceilToDinarCents(cents) {
+  const v = Number(cents) || 0;
+  const result = Math.ceil(v / DINAR_CENTS - 1e-9) * DINAR_CENTS;
+  return result === 0 ? 0 : result;
+}
+
 module.exports = {
   DINAR_CENTS,
   SETTLEMENT_STEP_CENTS,
   roundToStepCents,
   isWholeDinarCents,
+  ceilToDinarCents,
   settleTotalCents,
   allocateAdjustmentCents,
 };

@@ -13,7 +13,11 @@ const {
   readJsonMoneyCents,
 } = require('../money');
 const { allocateDiscountCents } = require('../discountAllocation');
-const { settleTotalCents, allocateAdjustmentCents } = require('../settlementRounding');
+const {
+  settleTotalCents,
+  allocateAdjustmentCents,
+  ceilToDinarCents,
+} = require('../settlementRounding');
 const checkoutLogic = require('../checkoutLogic');
 const { assertValidQty, evaluateLineStock, InsufficientStockError } = require('../checkoutGuards');
 const { asyncHandler } = require('../middleware/asyncHandler');
@@ -188,14 +192,18 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
           throw new Error(`Cumulative return exceeds sold qty for product ${productId}`);
         }
 
-        const refundedBeforeCents = Math.round(
-          (paidLineTotalCents * priorReturnedQty) / originalQty
+        const refundedBeforeCents = Math.min(
+          paidLineTotalCents,
+          ceilToDinarCents((paidLineTotalCents * priorReturnedQty) / originalQty)
         );
         let refundedAfterCents;
         if (cumulativeQty >= originalQty - EPS) {
           refundedAfterCents = paidLineTotalCents; // full return: exact remainder, no leak
         } else {
-          refundedAfterCents = Math.round((paidLineTotalCents * cumulativeQty) / originalQty);
+          refundedAfterCents = Math.min(
+            paidLineTotalCents,
+            ceilToDinarCents((paidLineTotalCents * cumulativeQty) / originalQty)
+          );
         }
 
         let lineRefundCents = refundedAfterCents - refundedBeforeCents;
