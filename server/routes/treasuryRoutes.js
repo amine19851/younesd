@@ -4,32 +4,35 @@ const { db } = require('../db');
 const { idem } = require('../services/idempotencyService');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
+const { toCents, addCents } = require('../money');
 
 let io;
 function setIo(socketIo) {
   io = socketIo;
 }
 
+// MONEY-FLOAT-EQ-01: every comparison below is done on integer cents.
+// Comparing floats with !== made balanced entries look unbalanced.
 function validateFinancials(domainAmount, newDoc, entries) {
-  const amount = Number(domainAmount) || 0;
+  const amountCents = toCents(Number(domainAmount) || 0);
 
   if (entries && Array.isArray(entries) && entries.length > 0) {
-    let debitSum = 0;
-    let creditSum = 0;
+    let debitCents = 0;
+    let creditCents = 0;
     for (const e of entries) {
-      debitSum += Number(e.debit) || 0;
-      creditSum += Number(e.credit) || 0;
+      debitCents = addCents(debitCents, toCents(Number(e.debit) || 0));
+      creditCents = addCents(creditCents, toCents(Number(e.credit) || 0));
     }
-    if (debitSum !== creditSum) {
+    if (debitCents !== creditCents) {
       return { valid: false, error: 'Unbalanced ledger entries: debits do not equal credits' };
     }
-    if (debitSum !== amount) {
+    if (debitCents !== amountCents) {
       return { valid: false, error: 'Ledger entries sum does not match the record amount' };
     }
   }
 
   if (newDoc) {
-    if (Number(newDoc.amount) !== amount) {
+    if (toCents(Number(newDoc.amount) || 0) !== amountCents) {
       return { valid: false, error: 'Document amount does not match the record amount' };
     }
   }
@@ -218,26 +221,36 @@ router.post(
     if (!val.valid) return res.status(400).json({ error: val.error });
 
     let updatedLoan = null;
+    let paymentApplied = false;
     db.transaction(() => {
-      db.prepare(
-        `
+      // LOAN-PAYMENT-DOUBLE-01: the payment row is inserted with OR IGNORE, so a
+      // replayed payment id inserts nothing. The balance must move ONLY when the
+      // row was actually written, otherwise the same payment is counted twice.
+      const inserted = db
+        .prepare(
+          `
         INSERT OR IGNORE INTO loan_payments (id, loan_id, date, amount, notes)
         VALUES (?, ?, ?, ?, ?)
       `
-      ).run(payment.id, id, payment.date, payment.amount, payment.notes || '');
+        )
+        .run(payment.id, id, payment.date, payment.amount, payment.notes || '');
 
-      db.prepare(
-        `
+      paymentApplied = inserted.changes > 0;
+
+      if (paymentApplied) {
+        db.prepare(
+          `
         UPDATE loans SET paidAmount = paidAmount + ? WHERE id = ?
       `
-      ).run(payment.amount, id);
+        ).run(payment.amount, id);
 
-      // If paid amount >= totalAmount, mark as paid
-      db.prepare(
-        `
+        // If paid amount >= totalAmount, mark as paid
+        db.prepare(
+          `
         UPDATE loans SET status = 'paid' WHERE id = ? AND paidAmount >= totalAmount
       `
-      ).run(id);
+        ).run(id);
+      }
 
       updatedLoan = db.prepare('SELECT * FROM loans WHERE id = ?').get(id);
 
@@ -278,7 +291,7 @@ router.post(
       }
     }
 
-    res.json({ success: true, duplicate: false, loan: updatedLoan });
+    res.json({ success: true, duplicate: false, applied: paymentApplied, loan: updatedLoan });
   })
 );
 

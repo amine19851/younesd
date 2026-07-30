@@ -49,6 +49,43 @@ export function mulCents(cents: number, qty: number): number {
   return roundHalfAwayFromZero(safeCents * safeQty);
 }
 
+/**
+ * D2-SPLIT-REMAINDER-01 (owner decision, 2026-07-30).
+ * Splits an amount into `parts` shares. Every share is a multiple of `step`
+ * (default MINOR = one whole dinar, because the dinar has no usable subunit).
+ * The remainder is handed out one `step` at a time to the EARLIEST shares, so
+ * no share ever deviates from the ideal by more than a single `step`.
+ * Any sub-step leftover is added to the first share so the sum invariant holds.
+ * Invariant: the returned shares sum back to `totalCents` exactly.
+ */
+export function splitCents(totalCents: number, parts: number, step: number = MINOR): number[] {
+  const total = Number.isFinite(totalCents) ? roundHalfAwayFromZero(totalCents) : 0;
+  const count = Math.trunc(Number(parts) || 0);
+  const unit = Math.max(1, Math.trunc(Number(step) || MINOR));
+  if (count <= 0) return [];
+  const sign = total < 0 ? -1 : 1;
+  const abs = Math.abs(total);
+  const units = Math.floor(abs / unit);
+  const leftover = abs - units * unit;
+  const baseUnits = Math.floor(units / count);
+  const extraUnits = units - baseUnits * count;
+  const shares: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    shares.push(sign * (baseUnits + (i < extraUnits ? 1 : 0)) * unit);
+  }
+  shares[0] += sign * leftover;
+  return shares;
+}
+
+/**
+ * True when an integer cents value is a whole number of dinars.
+ * Predicate only: rejection at the API boundary is intentionally not wired up
+ * yet (MONEY-STRAY-DEDUP-01 measured 525 existing non-whole money rows).
+ */
+export function isWholeDinars(cents: number): boolean {
+  return Number.isInteger(cents) && cents % MINOR === 0;
+}
+
 export function formatMoney(cents: number, lang: 'ar' | 'fr'): string {
   const amount = fromCents(cents);
   const formatter = new Intl.NumberFormat(lang === 'ar' ? 'ar-DZ' : 'fr-DZ', {
