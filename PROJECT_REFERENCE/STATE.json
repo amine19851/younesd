@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-07-29T00:55:00+01:00",
+  "updatedAt": "2026-07-30T08:20:00+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "notion",
@@ -10,15 +10,32 @@
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "0af659335599ae0632e8a1fb3ed592b911540b12",
+    "mainSha": "445a285bd1b06867194c1d81c7aa08760ffe6f67",
     "mainProtected": false,
-    "openPullRequests": 0
+    "openPullRequests": 0,
+    "remoteBranchCount": 7,
+    "localBranchCount": 13
   },
   "identity": {
     "scope": "local",
     "userName": "phonebip17-hash",
     "userEmail": "297226945+phonebip17-hash@users.noreply.github.com",
     "setAt": "2026-07-28T22:09:00+01:00"
+  },
+  "agentWriteChannel": {
+    "provider": "notion-github-mcp",
+    "unlockedAt": "2026-07-30T07:09:00+01:00",
+    "tokenScope": "contents:write, pull_requests:write, metadata:read",
+    "workflowsPermission": "none",
+    "gateRunsLocally": false,
+    "gateRunsInCiOnPr": true,
+    "limits": [
+      "one branch per fix; zero direct commits to main",
+      "human presses merge; agent never merges without explicit owner word",
+      "declared file/line/ETA/CONFIDENCE budget before each PR",
+      "on failure: relay raw failing lines and stop; zero self-fix retries",
+      "never touch ci.yml, .husky, or quality-baseline.json without a separate explicit order"
+    ]
   },
   "gate": {
     "command": "npm run verify:ci",
@@ -33,11 +50,14 @@
     "testFiles": 69,
     "tests": 284,
     "testsSkipped": 1,
-    "coverageStmts": 48.61,
-    "coverageLines": 49.48,
+    "coverageStmts": 48.58,
+    "coverageBranches": 35.98,
+    "coverageFuncs": 44.34,
+    "coverageLines": 49.4,
+    "gateDurationSeconds": 124.57,
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-07-28T22:40:00+01:00",
-    "lastMeasuredOn": "home-D"
+    "lastMeasuredAt": "2026-07-29T16:38:00+01:00",
+    "lastMeasuredOn": "shop-C"
   },
   "rules": {
     "file": "AGENTS.md",
@@ -48,6 +68,59 @@
     "noJqInPowershell": true
   },
   "blockers": [
+    {
+      "id": "MONEY-FLOAT-EQ-01",
+      "detail": "treasuryRoutes.js validateFinancials compares money with strict inequality on floating-point sums (debitSum !== creditSum, debitSum !== amount, Number(newDoc.amount) !== amount); because 0.1 + 0.2 !== 0.3 a balanced journal entry can be rejected and an unbalanced one accepted",
+      "decision": "OPEN_P0",
+      "measuredAt": "2026-07-29T01:05:00+01:00"
+    },
+    {
+      "id": "TREASURY-NO-CENTS-01",
+      "detail": "treasuryRoutes.js does not import money.js; assets, loans, expenses and the debit/credit ledger are stored and compared as raw decimals, so the integer-cents migration stops at the treasury boundary",
+      "decision": "OPEN_P0",
+      "measuredAt": "2026-07-29T01:05:00+01:00"
+    },
+    {
+      "id": "LOAN-PAYMENT-DOUBLE-01",
+      "detail": "treasuryRoutes.js loan payment path runs INSERT OR IGNORE INTO loan_payments then an unconditional UPDATE loans SET paidAmount = paidAmount + ?; if the insert is ignored the balance still increases, moving money with no matching record",
+      "decision": "OPEN_P0",
+      "measuredAt": "2026-07-29T01:05:00+01:00"
+    },
+    {
+      "id": "TREASURY-READ-NO-ROLE-01",
+      "detail": "GET /assets, /loans, /expenses and /expense-templates in treasuryRoutes.js have no requireRole guard; writes are guarded but financial reads are open to any authenticated user",
+      "decision": "OPEN_P1",
+      "measuredAt": "2026-07-29T01:05:00+01:00"
+    },
+    {
+      "id": "REPORT-SILENT-ZERO-01",
+      "detail": "reportRoutes.js parses row.details in three try/catch blocks that swallow the error; a poisoned details row becomes a silent zero, so a full sale can vanish from revenue, profit and top-products with no warning line",
+      "decision": "OPEN_P1",
+      "measuredAt": "2026-07-29T01:05:00+01:00"
+    },
+    {
+      "id": "VALUATION-FLOAT-SUM-01",
+      "detail": "reportRoutes.js /reports/valuation accumulates totalValue += fromCents(...) inside a loop, summing fractions instead of summing cents then converting once; violates the integer-cents invariant",
+      "decision": "OPEN_P1",
+      "measuredAt": "2026-07-29T01:05:00+01:00"
+    },
+    {
+      "id": "DATA-CONTRACT-DETAILS-01",
+      "detail": "the details JSON column is still written as raw text in three treasuryRoutes.js sites (loans, loan payment, assets); the posRoutes safeJsonParse fix did not close this class",
+      "decision": "OPEN",
+      "measuredAt": "2026-07-29T01:05:00+01:00"
+    },
+    {
+      "id": "METADATA-ASYMMETRY-01",
+      "detail": "metadata column is written as the literal '{}' in four sites; confirmed by reading treasuryRoutes.js, not hypothesised",
+      "decision": "CONFIRMED",
+      "measuredAt": "2026-07-29T01:05:00+01:00"
+    },
+    {
+      "id": "POS-JSON-PARSE-01",
+      "detail": "posRoutes.js document JSON readers at lines 119, 336, 353 are now guarded by safeJsonParse (commit 445a285); line 421 (respondDuplicate path) still calls JSON.parse without a guard, so the class is partially mitigated, not closed",
+      "decision": "PARTIALLY_MITIGATED"
+    },
     {
       "id": "DEPENDABOT-01",
       "detail": "alert 7: brace-expansion <= 5.0.7 DoS/OOM, high, package-lock.json, patched in 5.0.8; reached only via depcheck, eslint, eslint-plugin-jsx-a11y through minimatch 3.1.5, so development scope only and npm audit --omit=dev reports 0 vulnerabilities",
@@ -63,39 +136,48 @@
     },
     {
       "id": "BRANCH-SPRAWL-01",
-      "detail": "12 local branches remain after cleanup and several are checked out in separate worktrees",
+      "detail": "13 local branches versus 7 remote; the sprawl is local-only and several local branches are pinned in separate worktrees, so only a local block can list and prune them",
       "decision": "MEASURE_NEXT"
     },
     {
-      "id": "NET-DNS-FLAP-01",
-      "detail": "one branch push failed with curl 6 could not resolve host github.com at 22:36 while the main push minutes later succeeded; transient name resolution failure, not a blocked network",
-      "decision": "TRANSIENT_NO_ACTION"
-    },
-    {
       "id": "TEST-FLAKY-EPERM-01",
-      "detail": "EPERM rmSync on temp backup dir in backupRestore.test.ts:97; appeared in 2 of 4 identical runs; test still passes",
-      "decision": "HYPOTHESIS"
-    },
-    {
-      "id": "POS-JSON-PARSE-01",
-      "detail": "respondDuplicate JSON.parse on free Arabic text at server/routes/posRoutes.js:411; test passes",
+      "detail": "EPERM rmSync on temp backup dir in backupRestore.test.ts:97; appeared in 3 of 9 identical runs; test still passes; only ever observed on Windows",
       "decision": "HYPOTHESIS"
     },
     {
       "id": "PROT-MAIN-01",
-      "detail": "main protected=false; requires GitHub Pro or public repo",
+      "detail": "main protected=false; requires GitHub Pro or public repo; until then the agent write discipline is a promise, not a machine-enforced guard",
       "decision": "PENDING_OWNER"
     },
     {
       "id": "TOKEN-SCOPE-01",
-      "detail": "OAuth token scopes: gist, read:org, repo, workflow; repo scope broader than needed",
+      "detail": "notion github connection token now carries contents:write and pull_requests:write on younesd; workflows permission deliberately withheld so the agent cannot edit ci.yml",
       "decision": "PENDING"
+    },
+    {
+      "id": "ORDER-SUBSTITUTION-01",
+      "detail": "commit 445a285 was created by an ad-hoc verification block with no output contract, so scope proof and COMMIT_HOOK_RAN for that commit are permanently unmeasured; the pre-push gate compensated by luck, not design",
+      "decision": "STRUCTURAL_DEBT"
+    },
+    {
+      "id": "STATE-STALE-02",
+      "detail": "this STATE.json previously carried mainSha 0af6593 while truth was 445a285; it drifted because it was edited by hand; it must be written from measured output only",
+      "decision": "OPEN"
+    },
+    {
+      "id": "FIX02-UNTESTED-01",
+      "detail": "no test feeds free Arabic text into the details column to prove a document read returns successfully after the safeJsonParse guard; the guard is unproven by an automated test",
+      "decision": "OPEN"
     }
   ],
   "unmeasured": [
-    "whether an overrides pin actually breaks eslint at runtime, deliberately not attempted",
+    "verify:ci has never been measured on Linux; all 39 tsc errors and the EPERM flake were measured on Windows only",
     "CI run status on main",
+    "whether e2e (Playwright sell-path.spec.ts) passes; it is never run in CI or the gate",
+    "count of poisoned details rows in the live database.sqlite",
+    "PRAGMA integrity_check on the live database",
+    "how far the home (D) and shop (C) local clones have drifted from origin/main",
     "reproducibility of the EPERM cleanup race",
-    "why coverage read 49.46 at 16:37 and 49.48 in all later runs"
+    "whether an overrides pin actually breaks eslint at runtime, deliberately not attempted"
   ]
 }
