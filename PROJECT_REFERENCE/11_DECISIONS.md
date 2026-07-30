@@ -110,3 +110,81 @@ owner, so the loss is recoverable by hand — but it is real until someone does 
 - Risk accepted: this file can rot exactly as `AGENTS.md` did. The guard is rule 9 in
   `AGENTS.md` — an order change with no entry here is governance debt and must be filed as a
   blocker.
+
+---
+
+## ADR-D1-DINAR-DECIMALS-01 — Whole dinars at the boundary, minor units in storage
+
+- Date: 2026-07-30
+- Status: **Accepted**
+- Accepted by: owner (BEL AMINE), 2026-07-30 12:34 +01:00. The owner delegated the choice to
+  the agent's recommendation; the recommendation and its evidence are recorded below so the
+  delegation is auditable.
+- Resolves: `D1-DINAR-DECIMALS-01` (step 3 of the binding order in `ADR-RESET-01`)
+- Unblocks: `PR-B` (step 4)
+
+### Context (measured on main @ 0ed3f87f)
+
+1. `server/money.js` defines `const MINOR = 100`. All arithmetic helpers (`toCents`,
+   `fromCents`, `addCents`, `subCents`, `mulCents`, `roundHalfAwayFromZero`) are built on
+   that constant, and the file header requires it to stay logically identical to its twin
+   `src/core/financial/money.ts`.
+2. `formatMoney(cents, lang)` prints through `Intl.NumberFormat` with
+   `minimumFractionDigits: 2` and `maximumFractionDigits: 2`, in `ar-DZ` or `fr-DZ`, with the
+   symbol `د.ج` or `DZD`. Two decimal places are therefore user-visible today.
+3. `normalizeSalePriceDinars` is `Math.ceil(num / 5) * 5`. Sale prices are already snapped
+   upward to the nearest 5 dinars, so on the selling side the sub-dinar range is unused by
+   business rule, not by accident.
+4. `docs/money-cents-migration-audit.md` declares migration stages M1 through M6 complete
+   under "Option A (Legacy REAL Deprecated)": nullable INTEGER `*Cents` columns added beside
+   the existing REAL columns, an idempotent backfill, SQLite triggers mirroring every REAL
+   write into its cents column, and cents-preferred reads in `posRoutes`, `inventoryRoutes`,
+   `reportRoutes` and `statsService`. The live database measurement agrees on shape: 34
+   triggers present, 7 tables still carrying REAL money columns.
+5. Two earlier claims are therefore both wrong as written, and are corrected here. The old
+   `AGENTS.md` line "Money is stored in CENTS" was incomplete, and the PR 36 wording that
+   treasury and friends "still hold raw decimals" was also incomplete. The measured state is
+   a deliberate hybrid: integer cents in the core, REAL columns retained and trigger-mirrored,
+   decimal floats at the HTTP boundary, and treasury write paths still on the legacy side.
+
+### Decision
+
+1. **Storage and computation keep `MINOR = 100`.** No storage migration, no column rewrite,
+   no trigger rewrite. Every existing `*Cents` column, the backfill and the mirroring triggers
+   stay exactly as they are.
+2. **The dinar has no centimes at the boundary.** Every money value entering the system —
+   HTTP request body, form field, import — must resolve to a whole number of dinars. The
+   validation rule is exact and cheap: after `toCents`, reject when `cents % 100 !== 0`, with
+   a 400 and a named error code. Silent rounding of user input is forbidden.
+3. **Sale prices keep the stricter rule.** `normalizeSalePriceDinars` stays: upward to the
+   nearest 5 dinars, and still required to exceed `buyPrice`. Rule 2 is the floor, this is the
+   ceiling on top of it.
+4. **Internal remainders round once, at the point of storage.** Percentage discounts, splits
+   and proration may compute in minor units, but any value that becomes a stored amount is
+   rounded to a whole dinar with `roundHalfAwayFromZero` at that boundary and nowhere else.
+5. **Display drops to zero fraction digits.** `formatMoney` moves to
+   `minimumFractionDigits: 0` and `maximumFractionDigits: 0`, in `server/money.js` and its
+   twin `src/core/financial/money.ts`, in the same commit. A price shown as `1 250,00 د.ج`
+   becomes `1 250 د.ج`. This is a visible change to every screen and receipt and is stated
+   here rather than discovered later.
+
+### Alternative rejected
+
+Integer dinars (`MINOR = 1`) was rejected. It would require dividing every `*Cents` column by
+100, rewriting all mirroring triggers, changing the meaning of every JSON cents key already in
+flight (`priceCents`, `costCents`, `lineRefundCents`, `lineCogsCents`), and re-testing the
+whole money path — a large breaking migration whose only gain is deleting two zeroes that the
+user never sees once rule 5 is applied. The functional outcome of rules 2 to 5 is identical,
+at a fraction of the risk.
+
+### Consequences
+
+- `PR-B` is unblocked and stays a code change, not a data migration.
+- New blocker to file: `MONEY-STRAY-CENTIMES-01`. Rows written before this decision may hold
+  non-whole dinar amounts. The count is `[UNMEASURED]`; it must be measured with a read-only
+  query before rule 2 is enforced, because enforcement without a cleanup plan would make such
+  rows uneditable.
+- The two money files must change together in one commit, or they drift and the header
+  contract in `money.js` becomes false.
+- Anyone later needing sub-dinar precision must supersede this entry; the storage layer can
+  already carry it, so that reversal is cheap by construction.
