@@ -102,5 +102,9 @@
     "node": ">=24.16.0 <25",
     "npm": ">=11"
   },
-  "packageManager": "npm@11.13.0"
+  "packageManager": "npm@11.13.0",
+  "overrides": {
+    "brace-expansion": "^5.0.9",
+    "minimatch": "^10.2.5"
+  }
 }
