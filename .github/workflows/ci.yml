@@ -13,8 +13,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# CI-TEETH-01 — ما تحرسه كل وظيفة، مقيسًا لا مفترضًا:
+#   desktop → الحارس الحقيقي: typecheck:ratchet + lint + format:check + test:cov ثم build.
+#   server  → حارس ضيّق جدًا: فحص نحوي لـ index.js وحده + npm audit على قفل الخادم الإنتاجي.
+#             لا يشغّل أي اختبار إطلاقًا. خضرته ليست دليلًا على سلامة المنطق.
+# main غير محمي حتى الآن ⇒ لا وظيفة إلزامية. جعل desktop إلزاميًا يتم من إعدادات جيتهب لا من هذا الملف.
+
 jobs:
   desktop:
+    name: desktop (real gate - typecheck, lint, format, tests, coverage, build)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -31,6 +38,7 @@ jobs:
       - run: npm run build
 
   server:
+    name: server (narrow - syntax of index.js + prod audit, runs no tests)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
