@@ -5,6 +5,7 @@ const { db, recordStockLedgerEntry } = require('../db');
 const { idem } = require('../services/idempotencyService');
 const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
+const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const {
   readMoneyCents,
   fromCents,
@@ -126,6 +127,8 @@ router.get('/transactions', requireRole('admin', 'manager'), (req, res) => {
 router.post('/products', requireRole('admin'), (req, res) => {
   try {
     const p = req.body;
+    const rejected = rejectNonWholeDinars(res, { buyPrice: p.buyPrice });
+    if (rejected) return;
     if (p.sellPrice !== undefined) p.sellPrice = normalizeSalePriceDinars(p.sellPrice);
     if (p.creditPrice !== undefined) p.creditPrice = normalizeSalePriceDinars(p.creditPrice);
     if (p.wholesalePrice !== undefined)
@@ -283,6 +286,8 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
   try {
     const { id } = req.params;
     const p = req.body;
+    const rejected = rejectNonWholeDinars(res, { buyPrice: p.buyPrice });
+    if (rejected) return;
     if (p.sellPrice !== undefined) p.sellPrice = normalizeSalePriceDinars(p.sellPrice);
     if (p.creditPrice !== undefined) p.creditPrice = normalizeSalePriceDinars(p.creditPrice);
     if (p.wholesalePrice !== undefined)
@@ -782,6 +787,14 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
 // ==========================================
 router.post('/purchase', requireRole('admin'), (req, res) => {
   const { products: items, idempotencyKey } = req.body;
+  const rejectObj = {};
+  if (Array.isArray(items)) {
+    items.forEach((item, index) => {
+      rejectObj[`products[${index}].buyPrice`] = item.buyPrice;
+    });
+  }
+  const rejected = rejectNonWholeDinars(res, rejectObj);
+  if (rejected) return;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
   const seenOp = idem.findOp(idempotencyKey);
   if (seenOp)
@@ -904,6 +917,12 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
 router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
   try {
     const c = req.body;
+    const rejected = rejectNonWholeDinars(res, {
+      creditLimit: c.creditLimit,
+      debt: c.debt,
+      lifetimeValue: c.lifetimeValue,
+    });
+    if (rejected) return;
     if (c.idempotencyKey) {
       const seen = idem.findOp(c.idempotencyKey);
       if (seen)
@@ -973,6 +992,12 @@ router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
     const c = req.body;
+    const rejected = rejectNonWholeDinars(res, {
+      creditLimit: c.creditLimit,
+      debt: c.debt,
+      lifetimeValue: c.lifetimeValue,
+    });
+    if (rejected) return;
     db.prepare(
       `
       UPDATE customers SET
@@ -1033,6 +1058,8 @@ router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
 router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res) => {
   const { id } = req.params;
   const { amount, idempotencyKey } = req.body;
+  const rejected = rejectNonWholeDinars(res, { amount });
+  if (rejected) return;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
   if (typeof amount !== 'number' || amount <= 0)
     return res.status(400).json({ error: 'amount must be a positive number' });
