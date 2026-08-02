@@ -104,8 +104,6 @@ describe('PR-C2 checkout ledger dinar guard', () => {
       headers: adminHeaders,
       body: JSON.stringify(payload),
     });
-    const body = await res.json();
-    console.log(res.status, body);
     expect([200, 201]).toContain(res.status);
   });
 
