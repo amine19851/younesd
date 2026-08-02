@@ -502,4 +502,10 @@ router.post(
   })
 );
 
-module.exports = { router, setIo, findNonWholeDinarField, rejectNonWholeDinars };
+module.exports = {
+  router,
+  setIo,
+  findNonWholeDinarField,
+  rejectNonWholeDinars,
+  ledgerAmountFields,
+};
