@@ -24,6 +24,7 @@ const { asyncHandler } = require('../middleware/asyncHandler');
 const socketService = require('../services/socketService');
 const { activeClients } = socketService;
 const { getLiveTickerData } = require('../services/statsService');
+const { rejectNonWholeDinars, ledgerAmountFields } = require('./treasuryRoutes');
 
 const safeJsonParse = (value, fallback) => {
   if (value === null || value === undefined || value === '') return fallback;
@@ -443,6 +444,9 @@ router.post(
     };
     const seen = idem.find(idempotencyKey);
     if (seen) return respondDuplicate(seen.document_id);
+
+    const rejected = rejectNonWholeDinars(res, ledgerAmountFields(newDoc, entries));
+    if (rejected) return;
 
     // CASHFLOW INTERCEPT
     if (cart && cart.length === 0 && newDoc && entries) {
