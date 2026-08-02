@@ -63,7 +63,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
         headers: adminHeaders,
         body: JSON.stringify({ name: 'Product A', buyPrice: 20 }),
       });
-      expect(res.status).toBeGreaterThanOrEqual(200);
+      expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
       const data = await res.json();
       product = data.product;
@@ -96,7 +96,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
         headers: adminHeaders,
         body: JSON.stringify(updatedProd),
       });
-      expect(res.status).toBeGreaterThanOrEqual(200);
+      expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
     });
     it('rejects fractional dinar', async () => {
@@ -123,7 +123,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
           products: [{ buyPrice: 20, qtyAdded: 1, productId: product?.id || 1 }],
         }),
       });
-      expect(res.status).toBeGreaterThanOrEqual(200);
+      expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
     });
     it('rejects fractional dinar in array and names offending element (T15)', async () => {
@@ -151,7 +151,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
           products: [{ buyPrice: 20, qtyAdded: 1, productId: product?.id || 1 }],
         }),
       });
-      expect(verifyRes.status).toBeGreaterThanOrEqual(200);
+      expect([200, 201]).toContain(verifyRes.status);
       expect(verifyRes.status).toBeLessThan(300);
       const verifyData = await verifyRes.json();
       expect(verifyData.duplicate).toBeFalsy();
@@ -165,7 +165,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
         headers: adminHeaders,
         body: JSON.stringify({ name: 'Test Customer', creditLimit: 5000, debt: 100 }),
       });
-      expect(res.status).toBeGreaterThanOrEqual(200);
+      expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
       const data = await res.json();
       customer = data.customer;
@@ -191,7 +191,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
         headers: adminHeaders,
         body: JSON.stringify(updatedCust),
       });
-      expect(res.status).toBeGreaterThanOrEqual(200);
+      expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
     });
     it('rejects fractional dinar', async () => {
@@ -215,7 +215,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
         headers: adminHeaders,
         body: JSON.stringify({ amount: 50, idempotencyKey: 'payment-1' }),
       });
-      expect(res.status).toBeGreaterThanOrEqual(200);
+      expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
     });
     it('rejects fractional dinar', async () => {
@@ -240,7 +240,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
           reconciliationItems: [{ productId: product?.id || 1, shopStock: 1.5, warehouseStock: 0 }],
         }),
       });
-      expect(res.status).toBeGreaterThanOrEqual(200);
+      expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
       const data = await res.json();
       expect(data.success).toBe(true);
