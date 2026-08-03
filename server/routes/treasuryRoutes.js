@@ -508,4 +508,5 @@ module.exports = {
   findNonWholeDinarField,
   rejectNonWholeDinars,
   ledgerAmountFields,
+  validateFinancials,
 };

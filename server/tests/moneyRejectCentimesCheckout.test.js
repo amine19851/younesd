@@ -164,8 +164,9 @@ describe('PR-C2 checkout ledger dinar guard', () => {
   it('T5: accepts newDoc.amount = -20', async () => {
     const payload = makePayload();
     payload.newDoc.amount = -20;
-    payload.entries[0].debit = 20;
-    payload.entries[1].credit = 20;
+    // Ledger now must balance
+    payload.entries[0].debit = -20;
+    payload.entries[1].credit = -20;
     payload.idempotencyKey = nextKey('idem');
     const res = await fetch(`${baseUrl}/api/checkout`, {
       method: 'POST',
@@ -215,6 +216,9 @@ describe('PR-C2 checkout ledger dinar guard', () => {
   it('T8: accepts newDoc.amount = undefined (ignored, not rejected)', async () => {
     const payload = makePayload();
     delete payload.newDoc.amount;
+    // Ledger now must balance
+    payload.entries[0].debit = 0;
+    payload.entries[1].credit = 0;
     payload.idempotencyKey = nextKey('idem');
     const res = await fetch(`${baseUrl}/api/checkout`, {
       method: 'POST',
@@ -231,6 +235,9 @@ describe('PR-C2 checkout ledger dinar guard', () => {
   it('T9: accepts newDoc.amount = null (ignored, not rejected)', async () => {
     const payload = makePayload();
     payload.newDoc.amount = null;
+    // Ledger now must balance
+    payload.entries[0].debit = 0;
+    payload.entries[1].credit = 0;
     payload.idempotencyKey = nextKey('idem');
     const res = await fetch(`${baseUrl}/api/checkout`, {
       method: 'POST',
@@ -244,6 +251,9 @@ describe('PR-C2 checkout ledger dinar guard', () => {
   it('T10: accepts newDoc.amount = "" (ignored, not rejected)', async () => {
     const payload = makePayload();
     payload.newDoc.amount = '';
+    // Ledger now must balance
+    payload.entries[0].debit = 0;
+    payload.entries[1].credit = 0;
     payload.idempotencyKey = nextKey('idem');
     const res = await fetch(`${baseUrl}/api/checkout`, {
       method: 'POST',

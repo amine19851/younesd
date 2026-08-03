@@ -24,7 +24,11 @@ const { asyncHandler } = require('../middleware/asyncHandler');
 const socketService = require('../services/socketService');
 const { activeClients } = socketService;
 const { getLiveTickerData } = require('../services/statsService');
-const { rejectNonWholeDinars, ledgerAmountFields } = require('./treasuryRoutes');
+const {
+  rejectNonWholeDinars,
+  ledgerAmountFields,
+  validateFinancials,
+} = require('./treasuryRoutes');
 
 const safeJsonParse = (value, fallback) => {
   if (value === null || value === undefined || value === '') return fallback;
@@ -450,6 +454,8 @@ router.post(
 
     // CASHFLOW INTERCEPT
     if (cart && cart.length === 0 && newDoc && entries) {
+      const val = validateFinancials(newDoc.amount, newDoc, entries);
+      if (!val.valid) return res.status(400).json({ error: val.error });
       try {
         db.transaction(() => {
           db.prepare(
