@@ -656,7 +656,7 @@ router.post(
         const usedCreditBalance = fromCents(calcCents.usedCreditBalance);
         const surplusToCredit = fromCents(calcCents.surplusToCredit);
         const newDebtFromSale = fromCents(calcCents.newDebtFromSale);
-        const totalCOGS = fromCents(totalCOGSCents);
+        const totalCOGS = fromCents(ceilToDinarCents(totalCOGSCents));
 
         if (
           customerId &&
