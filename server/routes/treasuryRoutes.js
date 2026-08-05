@@ -20,7 +20,11 @@ function setIo(socketIo) {
 // whole at the point of division (splitCents), not at the request boundary.
 function findNonWholeDinarField(fields) {
   for (const [field, value] of Object.entries(fields)) {
-    if (value === undefined || value === null || value === '') continue;
+    if (value === undefined || value === null) continue;
+    if (value === '') {
+      // S-2 CHECK — empty string must not reach SQLite uncaught
+      return { field, value: '' };
+    }
     const num = Number(value);
     if (!Number.isFinite(num)) {
       return { field, value: null };

@@ -37,7 +37,10 @@ describe('MONEY-REJECT-CENTIMES-01 treasury boundary', () => {
   it('ignores absent fields instead of rejecting them', () => {
     expect(findNonWholeDinarField({ salvageValue: undefined })).toBeNull();
     expect(findNonWholeDinarField({ salvageValue: null })).toBeNull();
-    expect(findNonWholeDinarField({ salvageValue: '' })).toBeNull();
+    expect(findNonWholeDinarField({ salvageValue: '' })).toEqual({
+      field: 'salvageValue',
+      value: '',
+    });
   });
 
   it('rejects non-numeric amounts rather than coercing them to zero', () => {

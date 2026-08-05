@@ -258,7 +258,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
       });
 
       const refundAmount = fromCents(refundAmountCents);
-      const cogsAmount = fromCents(cogsAmountCents);
+      const cogsAmount = fromCents(ceilToDinarCents(cogsAmountCents));
 
       const docId = 'DOC-RET-' + crypto.randomUUID();
       const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);

@@ -55,7 +55,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     type TEXT,
     date TEXT,
-    amount REAL,
+    amount REAL CHECK (amount IS NULL OR amount = CAST(amount AS INTEGER)),
     status TEXT,
     details TEXT,
     metadata TEXT DEFAULT '{}'
@@ -65,8 +65,8 @@ db.exec(`
     id TEXT PRIMARY KEY,
     date TEXT,
     account TEXT,
-    debit REAL DEFAULT 0,
-    credit REAL DEFAULT 0,
+    debit REAL DEFAULT 0 CHECK (debit IS NULL OR debit = CAST(debit AS INTEGER)),
+    credit REAL DEFAULT 0 CHECK (credit IS NULL OR credit = CAST(credit AS INTEGER)),
     description TEXT,
     documentRef TEXT
   );
@@ -407,9 +407,113 @@ function ensureMoneyCentsTriggers() {
   }
 }
 
+function ensureWholeDinarConstraints() {
+  const checkTable = tableName => {
+    const row = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?")
+      .get(tableName);
+    if (!row || row.sql.includes('CAST(')) return false;
+    return true;
+  };
+
+  const needsDocuments = checkTable('documents');
+  const needsLedger = checkTable('ledger');
+
+  if (!needsDocuments && !needsLedger) return;
+
+  // FAIL-CLOSED: Count fractional rows
+  if (needsDocuments) {
+    const fractionalDocs = db
+      .prepare(
+        'SELECT COUNT(*) as c FROM documents WHERE amount IS NOT NULL AND amount <> CAST(amount AS INTEGER)'
+      )
+      .get().c;
+    if (fractionalDocs > 0) {
+      console.error(`[DB] WHOLE_DINAR_BLOCKED table=documents fractional_rows=${fractionalDocs}`);
+      throw new Error(`[DB] WHOLE_DINAR_BLOCKED table=documents fractional_rows=${fractionalDocs}`);
+    }
+  }
+
+  if (needsLedger) {
+    const fractionalLedger = db
+      .prepare(
+        'SELECT COUNT(*) as c FROM ledger WHERE (debit IS NOT NULL AND debit <> CAST(debit AS INTEGER)) OR (credit IS NOT NULL AND credit <> CAST(credit AS INTEGER))'
+      )
+      .get().c;
+    if (fractionalLedger > 0) {
+      console.error(`[DB] WHOLE_DINAR_BLOCKED table=ledger fractional_rows=${fractionalLedger}`);
+      throw new Error(`[DB] WHOLE_DINAR_BLOCKED table=ledger fractional_rows=${fractionalLedger}`);
+    }
+  }
+
+  db.pragma('foreign_keys=OFF');
+  db.exec('BEGIN;');
+  try {
+    if (needsDocuments) {
+      db.exec(`
+        CREATE TABLE documents_new (
+          id TEXT PRIMARY KEY,
+          type TEXT,
+          date TEXT,
+          amount REAL CHECK (amount IS NULL OR amount = CAST(amount AS INTEGER)),
+          status TEXT,
+          details TEXT,
+          metadata TEXT DEFAULT '{}'
+        );
+      `);
+      db.exec(`
+        INSERT INTO documents_new (id, type, date, amount, status, details, metadata)
+        SELECT id, type, date, amount, status, details, metadata FROM documents;
+      `);
+      db.exec('DROP TABLE documents;');
+      db.exec('ALTER TABLE documents_new RENAME TO documents;');
+      db.exec('CREATE INDEX idx_docs_date ON documents(date);');
+    }
+
+    if (needsLedger) {
+      db.exec(`
+        CREATE TABLE ledger_new (
+          id TEXT PRIMARY KEY,
+          date TEXT,
+          account TEXT,
+          debit REAL DEFAULT 0 CHECK (debit IS NULL OR debit = CAST(debit AS INTEGER)),
+          credit REAL DEFAULT 0 CHECK (credit IS NULL OR credit = CAST(credit AS INTEGER)),
+          description TEXT,
+          documentRef TEXT
+        );
+      `);
+      db.exec(`
+        INSERT INTO ledger_new (id, date, account, debit, credit, description, documentRef)
+        SELECT id, date, account, debit, credit, description, documentRef FROM ledger;
+      `);
+      db.exec('DROP TABLE ledger;');
+      db.exec('ALTER TABLE ledger_new RENAME TO ledger;');
+      db.exec('CREATE INDEX idx_ledger_ref ON ledger(documentRef);');
+    }
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    db.pragma('foreign_keys=ON');
+    throw err;
+  }
+  db.pragma('foreign_keys=ON');
+  const fkCheck = db.pragma('foreign_key_check');
+  if (fkCheck.length > 0) {
+    console.error('Foreign key check failed after rebuild', fkCheck);
+  }
+}
+
+ensureWholeDinarConstraints();
 ensureMoneyCentsColumns();
 ensureMoneyCentsTriggers();
 
 console.log('✅ Database Engine Ready.');
 
-module.exports = { db, recordStockLedgerEntry, ensureMoneyCentsColumns, ensureMoneyCentsTriggers };
+module.exports = {
+  db,
+  recordStockLedgerEntry,
+  ensureMoneyCentsColumns,
+  ensureMoneyCentsTriggers,
+  ensureWholeDinarConstraints,
+};
