@@ -6,10 +6,12 @@ const { idem } = require('../services/idempotencyService');
 const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
+const { ceilToDinarCents } = require('../settlementRounding');
 const {
   readMoneyCents,
   fromCents,
-
+  toCents,
+  addCents,
   mulCents,
   normalizeSalePriceDinars,
   validatePricing,
@@ -806,7 +808,7 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
     db.transaction(() => {
       const docId = 'DOC-PUR-' + crypto.randomUUID();
       const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-      let totalAmount = 0;
+      let totalAmountCents = 0;
 
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
       const updateProductStmt = db.prepare(
@@ -815,7 +817,7 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
 
       items.forEach(p => {
         const qtyAdded = p.qtyAdded || 0;
-        totalAmount += qtyAdded * (p.buyPrice || 0);
+        totalAmountCents = addCents(totalAmountCents, mulCents(toCents(p.buyPrice || 0), qtyAdded));
         const existing = getProductStmt.get(p.productId || p.id);
         if (!existing) throw new Error(`Product ${p.productId || p.id} not found`);
 
@@ -853,6 +855,8 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
           idMap[p.id] = existing.id;
         }
       });
+
+      const totalAmount = fromCents(ceilToDinarCents(totalAmountCents));
 
       const details = { source: 'Server-Authoritative Purchase', itemsCount: items.length };
       resultDoc = {
