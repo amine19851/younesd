@@ -27,6 +27,22 @@ describe('checkoutGuards', () => {
     }
   });
 
+  it('rejects qty 0.333 without isScale', () => {
+    expect(() => assertValidQty({ id: 9, qty: 0.333 })).toThrowError(/INVALID_QTY/);
+  });
+
+  it('accepts qty 0.333 with isScale: true', () => {
+    expect(assertValidQty({ id: 9, qty: 0.333, isScale: true })).toBe(0.333);
+  });
+
+  it('accepts qty 0.333 with barcode 999999999', () => {
+    expect(assertValidQty({ id: 9, qty: 0.333, barcode: '999999999' })).toBe(0.333);
+  });
+
+  it('accepts integer qty 3 without isScale', () => {
+    expect(assertValidQty({ id: 9, qty: 3 })).toBe(3);
+  });
+
   it('typed error shape for opt-in block mode', () => {
     const e = new InsufficientStockError({
       productId: 2,

@@ -21,7 +21,27 @@ function assertValidQty(item) {
     e.productId = item && item.id;
     throw e;
   }
+  const allowFractional =
+    item &&
+    (item.isScale === true || item.barcode === '999999999' || item.productBarcode === '999999999');
+  if (!Number.isInteger(qty) && !allowFractional) {
+    const e = new Error('INVALID_QTY');
+    e.code = 'INVALID_QTY';
+    e.productId = item && (item.id || item.productId);
+    e.reason = 'FRACTIONAL_QTY_REQUIRES_SCALE';
+    throw e;
+  }
   return qty;
+}
+
+function assertValidQuantityValue(qtyRaw, meta = {}) {
+  return assertValidQty({
+    qty: qtyRaw,
+    id: meta.productId,
+    isScale: meta.isScale === true,
+    barcode: meta.barcode,
+    productBarcode: meta.productBarcode,
+  });
 }
 
 /**
@@ -34,4 +54,9 @@ function evaluateLineStock(product, requested) {
   return { before, after, isOversold: after < 0 };
 }
 
-module.exports = { InsufficientStockError, assertValidQty, evaluateLineStock };
+module.exports = {
+  InsufficientStockError,
+  assertValidQty,
+  assertValidQuantityValue,
+  evaluateLineStock,
+};
