@@ -64,7 +64,7 @@ describe('PR-D2 Purchase Whole Dinar', () => {
     const idem = `purchase-test-${Date.now()}`;
     const payload = {
       idempotencyKey: idem,
-      products: [{ productId, qtyAdded: 0.333, buyPrice: 100 }],
+      products: [{ productId, qtyAdded: 0.333, buyPrice: 100, isScale: true }],
     };
 
     const resCheck = await fetch(`${baseUrl}/api/purchase`, {

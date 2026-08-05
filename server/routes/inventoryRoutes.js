@@ -7,6 +7,7 @@ const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { ceilToDinarCents } = require('../settlementRounding');
+const { assertValidQuantityValue } = require('../checkoutGuards');
 const {
   readMoneyCents,
   fromCents,
@@ -489,12 +490,35 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
 
     const oldShop = product.shopStock || 0;
     const oldWarehouse = product.warehouseStock || 0;
-    const newShop =
-      countedShop === undefined || countedShop === null ? oldShop : Number(countedShop);
-    const newWarehouse =
-      countedWarehouse === undefined || countedWarehouse === null
-        ? oldWarehouse
-        : Number(countedWarehouse);
+    let newShop = oldShop;
+    if (countedShop !== undefined && countedShop !== null) {
+      const v = Number(countedShop);
+      if (v === 0) {
+        newShop = 0;
+      } else {
+        newShop = assertValidQuantityValue(v, {
+          productId,
+          isScale: req.body.isScale === true,
+          barcode: product.barcode,
+          productBarcode: product.barcode,
+        });
+      }
+    }
+
+    let newWarehouse = oldWarehouse;
+    if (countedWarehouse !== undefined && countedWarehouse !== null) {
+      const v = Number(countedWarehouse);
+      if (v === 0) {
+        newWarehouse = 0;
+      } else {
+        newWarehouse = assertValidQuantityValue(v, {
+          productId,
+          isScale: req.body.isScale === true,
+          barcode: product.barcode,
+          productBarcode: product.barcode,
+        });
+      }
+    }
     const diffShop = newShop - oldShop;
     const diffWarehouse = newWarehouse - oldWarehouse;
     const unitCost = readMoneyCents(product, 'buyPriceCents', 'buyPrice');
@@ -627,6 +651,9 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
 
     res.json({ ok: true, duplicate: false, adjustment });
   } catch (e) {
+    if (e && e.code === 'INVALID_QTY') {
+      return res.status(400).json({ success: false, code: 'INVALID_QTY', error: 'كمية غير صالحة' });
+    }
     // Race-condition guard: if two concurrent requests both pass the
     // pre-tx duplicate check, the second INSERT hits SQLITE_CONSTRAINT
     // on the UNIQUE idempotencyKey.  Return the stored result instead of 500.
@@ -816,7 +843,11 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       );
 
       items.forEach(p => {
-        const qtyAdded = p.qtyAdded || 0;
+        const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
+          productId: p.productId || p.id,
+          isScale: p.isScale === true,
+          barcode: p.barcode,
+        });
         totalAmountCents = addCents(totalAmountCents, mulCents(toCents(p.buyPrice || 0), qtyAdded));
         const existing = getProductStmt.get(p.productId || p.id);
         if (!existing) throw new Error(`Product ${p.productId || p.id} not found`);
@@ -906,6 +937,9 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
     );
     res.json({ success: true, document: resultDoc, idMap });
   } catch (error) {
+    if (error && error.code === 'INVALID_QTY') {
+      return res.status(400).json({ success: false, code: 'INVALID_QTY', error: 'كمية غير صالحة' });
+    }
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
       const again = idem.findOp(idempotencyKey);
       if (again)

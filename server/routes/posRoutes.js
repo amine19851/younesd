@@ -523,7 +523,7 @@ router.post(
           const prod = getProduct.get(item.id);
           if (!prod) throw new Error(`Product ${item.id} not found`);
 
-          const qty = assertValidQty(item);
+          const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
           const { before, isOversold } = evaluateLineStock(prod, qty);
 
           if (isOversold) {
