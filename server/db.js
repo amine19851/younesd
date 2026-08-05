@@ -55,7 +55,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     type TEXT,
     date TEXT,
-    amount REAL,
+    amount REAL CHECK (amount IS NULL OR amount = CAST(amount AS INTEGER)),
     status TEXT,
     details TEXT,
     metadata TEXT DEFAULT '{}'
@@ -65,8 +65,8 @@ db.exec(`
     id TEXT PRIMARY KEY,
     date TEXT,
     account TEXT,
-    debit REAL DEFAULT 0,
-    credit REAL DEFAULT 0,
+    debit REAL DEFAULT 0 CHECK (debit IS NULL OR debit = CAST(debit AS INTEGER)),
+    credit REAL DEFAULT 0 CHECK (credit IS NULL OR credit = CAST(credit AS INTEGER)),
     description TEXT,
     documentRef TEXT
   );
@@ -407,9 +407,100 @@ function ensureMoneyCentsTriggers() {
   }
 }
 
+function ensureWholeDinarChecks() {
+  const getSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?");
+
+  function rebuildTable(tableName) {
+    db.exec('BEGIN TRANSACTION;');
+    try {
+      const cols = db.pragma(`table_info(${tableName})`);
+
+      let baseSql = '';
+      let baseNames = [];
+      if (tableName === 'documents') {
+        baseSql = `
+          id TEXT PRIMARY KEY,
+          type TEXT,
+          date TEXT,
+          amount REAL CHECK (amount IS NULL OR amount = CAST(amount AS INTEGER)),
+          status TEXT,
+          details TEXT,
+          metadata TEXT DEFAULT '{}'
+        `;
+        baseNames = ['id', 'type', 'date', 'amount', 'status', 'details', 'metadata'];
+      } else if (tableName === 'ledger') {
+        baseSql = `
+          id TEXT PRIMARY KEY,
+          date TEXT,
+          account TEXT,
+          debit REAL DEFAULT 0 CHECK (debit IS NULL OR debit = CAST(debit AS INTEGER)),
+          credit REAL DEFAULT 0 CHECK (credit IS NULL OR credit = CAST(credit AS INTEGER)),
+          description TEXT,
+          documentRef TEXT
+        `;
+        baseNames = ['id', 'date', 'account', 'debit', 'credit', 'description', 'documentRef'];
+      }
+
+      const extraCols = cols.filter(c => !baseNames.includes(c.name));
+      for (const c of extraCols) {
+        let def = `"${c.name}" ${c.type}`;
+        if (c.notnull) def += ' NOT NULL';
+        if (c.dflt_value !== null) def += ` DEFAULT ${c.dflt_value}`;
+        baseSql += `, ${def}`;
+      }
+
+      const allColNames = cols.map(c => `"${c.name}"`).join(', ');
+
+      db.exec(`CREATE TABLE ${tableName}__wdc_new (${baseSql});`);
+      db.exec(
+        `INSERT INTO ${tableName}__wdc_new (${allColNames}) SELECT ${allColNames} FROM ${tableName};`
+      );
+      db.exec(`DROP TABLE ${tableName};`);
+      db.exec(`ALTER TABLE ${tableName}__wdc_new RENAME TO ${tableName};`);
+
+      if (tableName === 'documents') {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_docs_date ON documents(date);');
+      } else if (tableName === 'ledger') {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_ledger_ref ON ledger(documentRef);');
+      }
+
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      console.error(
+        `[DB] Failed to rebuild table ${tableName} for whole dinar checks:`,
+        err.message
+      );
+      throw err;
+    }
+  }
+
+  const docRow = getSql.get('documents');
+  if (docRow && !/amount IS NULL OR amount = CAST\(amount AS INTEGER\)/i.test(docRow.sql)) {
+    rebuildTable('documents');
+  }
+
+  const ledgerRow = getSql.get('ledger');
+  if (
+    ledgerRow &&
+    (!/debit IS NULL OR debit = CAST\(debit AS INTEGER\)/i.test(ledgerRow.sql) ||
+      !/credit IS NULL OR credit = CAST\(credit AS INTEGER\)/i.test(ledgerRow.sql))
+  ) {
+    rebuildTable('ledger');
+  }
+}
+
+// ensureWholeDinarChecks must run BEFORE ensureMoneyCentsColumns so that dropped triggers are recreated.
+ensureWholeDinarChecks();
 ensureMoneyCentsColumns();
 ensureMoneyCentsTriggers();
 
 console.log('✅ Database Engine Ready.');
 
-module.exports = { db, recordStockLedgerEntry, ensureMoneyCentsColumns, ensureMoneyCentsTriggers };
+module.exports = {
+  db,
+  recordStockLedgerEntry,
+  ensureMoneyCentsColumns,
+  ensureMoneyCentsTriggers,
+  ensureWholeDinarChecks,
+};
