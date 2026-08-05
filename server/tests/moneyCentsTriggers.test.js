@@ -72,7 +72,7 @@ db.prepare(\`
   'DOC-M2-TEST',
   'sale',
   '2026-07-06 09:00',
-  99.99,
+  100,
   'posted',
   '{}',
   '{}'
@@ -89,7 +89,7 @@ db.prepare(\`
   'LED-M2-TEST',
   '2026-07-06 09:00',
   'Cash',
-  15.25,
+  15,
   0,
   'M2 trigger test',
   'DOC-M2-TEST'
@@ -127,10 +127,10 @@ console.log(JSON.stringify(result));
       creditPriceCents: 5,
     });
     expect(parsed.documentRow).toEqual({
-      amountCents: 9999,
+      amountCents: 10000,
     });
     expect(parsed.ledgerRow).toEqual({
-      debitCents: 1525,
+      debitCents: 1500,
       creditCents: 0,
     });
     expect(parsed.hasQtyChangeCents).toBe(false);

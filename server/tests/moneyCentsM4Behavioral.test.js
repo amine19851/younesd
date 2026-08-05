@@ -65,19 +65,18 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
       db.prepare(\`
         INSERT INTO documents (id, type, date, amount, status, details, metadata)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      \`).run('DOC-M4-BEH', 'sale', '2026-07-06 10:00', 99.99, 'posted', '{}', '{}');
+      \`).run('DOC-M4-TEST2', 'sale', '2026-07-06 10:00', 100, 'posted', '{}', '{}');
 
-      // Insert a ledger entry
       db.prepare(\`
         INSERT INTO ledger (id, date, account, debit, credit, description, documentRef)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      \`).run('LED-M4-BEH', '2026-07-06 10:00', 'Cash', 50.00, 0, 'test', 'DOC-M4-BEH');
+      \`).run('LED-M4-TEST2', '2026-07-06 10:00', 'Cash', 50, 0, 'test', 'DOC-M4-TEST2');
 
       // Manually override cents to a DIFFERENT value
       db.prepare('UPDATE ledger SET debitCents = ?, creditCents = ? WHERE id = ?')
-        .run(7777, 3333, 'LED-M4-BEH');
+        .run(7777, 3333, 'LED-M4-TEST2');
 
-      const row = db.prepare('SELECT * FROM ledger WHERE id = ?').get('LED-M4-BEH');
+      const row = db.prepare('SELECT * FROM ledger WHERE id = ?').get('LED-M4-TEST2');
 
       const debitResult = readMoneyCents(row, 'debitCents', 'debit');
       const creditResult = readMoneyCents(row, 'creditCents', 'credit');
@@ -104,7 +103,7 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
       db.prepare(\`
         INSERT INTO documents (id, type, date, amount, status, details, metadata)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      \`).run('DOC-M4-AMT', 'sale', '2026-07-06 10:00', 99.99, 'posted', '{}', '{}');
+      \`).run('DOC-M4-AMT', 'sale', '2026-07-06 10:00', 100, 'posted', '{}', '{}');
 
       // Override amountCents to disagree
       db.prepare('UPDATE documents SET amountCents = ? WHERE id = ?')

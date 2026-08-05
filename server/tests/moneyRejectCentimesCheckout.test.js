@@ -247,8 +247,8 @@ describe('PR-C2 checkout ledger dinar guard', () => {
     expect([200, 201]).toContain(res.status);
   });
 
-  // T10: newDoc.amount = '' → skipped by findNonWholeDinarField:23
-  it('T10: accepts newDoc.amount = "" (ignored, not rejected)', async () => {
+  // T10: newDoc.amount = '' → rejected by findNonWholeDinarField
+  it('T10: rejects newDoc.amount = ""', async () => {
     const payload = makePayload();
     payload.newDoc.amount = '';
     // Ledger now must balance
@@ -260,7 +260,9 @@ describe('PR-C2 checkout ledger dinar guard', () => {
       headers: adminHeaders,
       body: JSON.stringify(payload),
     });
-    expect([200, 201]).toContain(res.status);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe('NON_WHOLE_DINARS');
   });
 
   // T11: newDoc.amount = "abc"
