@@ -525,7 +525,14 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
 
     // STEP 2: احسب الفارق والقيمة
     const qtyDiff = diffShop + diffWarehouse;
-    const valueDiff = fromCents(mulCents(unitCost, qtyDiff));
+    // D2PLUS-FIX-01: rounds fromCents(mulCents(unitCost, qtyDiff)) to whole dinars
+    // (signed-magnitude ceiling) so the ledger INSERT satisfies the S-2 CHECK constraints.
+    const rawValueDiffCents = mulCents(unitCost, qtyDiff);
+    const wholeDinarValueDiffCents =
+      rawValueDiffCents === 0
+        ? 0
+        : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
+    const valueDiff = fromCents(wholeDinarValueDiffCents);
 
     // STEP 1: الذرّية (Transaction)
     const tx = db.transaction(() => {
