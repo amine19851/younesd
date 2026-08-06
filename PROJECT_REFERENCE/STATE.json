@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-08-06T01:37:00+01:00",
+  "updatedAt": "2026-08-06T13:06:00+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -19,25 +19,58 @@
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "e97d7a6635ed55e61eca9cd57158519e12b6007d",
-    "mainShaMeasuredAt": "2026-08-06T01:33:06+01:00",
+    "mainSha": "d7a768f4921353ec06c625085e5fd3511fbea82a",
+    "mainShaMeasuredAt": "2026-08-06T13:06:00+01:00",
     "mainProtected": false,
     "openPullRequests": 0,
     "remoteBranchCount": 7,
     "lastMerge": {
-      "pr": 58,
-      "mergeCommit": "e97d7a6635ed55e61eca9cd57158519e12b6007d",
-      "base": "7d01917a8ef0a97b6f16733819c3d4810476ee18",
-      "head": "6b30637079dd07d393199f0b9d11f66fc1f28162",
-      "mergedAt": "2026-08-05T22:24:46Z",
+      "pr": 62,
+      "mergeCommit": "d7a768f4921353ec06c625085e5fd3511fbea82a",
+      "base": "d7698442683a5f6ea46f9cfc80b51fe01ed0fb4d",
+      "head": "fa5df19a043e32391102b94ee3e5aa729b569381",
+      "mergedAt": "2026-08-06T11:23:32Z",
       "mergedBy": "phonebip17-hash",
-      "changedFiles": 8,
-      "additions": 317,
-      "deletions": 20,
+      "changedFiles": 2,
+      "additions": 8,
+      "deletions": 8,
       "desktopCiConclusion": "success",
       "serverCiConclusion": "success"
     },
     "previousMerges": [
+      {
+        "pr": 61,
+        "mergeCommit": "d7698442683a5f6ea46f9cfc80b51fe01ed0fb4d",
+        "head": "e07bc1cca35d87b6d566ec05a291f9594cd409e1",
+        "mergedAt": "2026-08-06T10:16:00Z",
+        "mergedBy": "phonebip17-hash",
+        "size": "4 files, +206 -2"
+      },
+      {
+        "pr": 60,
+        "mergeCommit": "bb629e5dd6264cf7713451d9e6fe347bafbba050",
+        "head": "b865e1742ad8ad279a6d1c8e76c4976377ebd75e",
+        "mergedAt": "2026-08-06T09:00:44Z",
+        "mergedBy": "phonebip17-hash",
+        "size": "2 files, +274 -1"
+      },
+      {
+        "pr": 59,
+        "mergeCommit": "0be7b0cc918590fe7771e2a56dfa3d405e45eeb4",
+        "head": "00a60cbce0b3a728d9f4a086fb774243a9b79049",
+        "mergedAt": "2026-08-06T06:28:55Z",
+        "mergedBy": "phonebip17-hash",
+        "size": "1 file, +208 -58"
+      },
+      {
+        "pr": 58,
+        "mergeCommit": "e97d7a6635ed55e61eca9cd57158519e12b6007d",
+        "base": "7d01917a8ef0a97b6f16733819c3d4810476ee18",
+        "head": "6b30637079dd07d393199f0b9d11f66fc1f28162",
+        "mergedAt": "2026-08-05T22:24:46Z",
+        "mergedBy": "phonebip17-hash",
+        "size": "8 files, +317 -20"
+      },
       {
         "pr": 57,
         "mergeCommit": "7d01917a8ef0a97b6f16733819c3d4810476ee18",
@@ -220,17 +253,17 @@
       }
     ],
     "remoteBranches": {
-      "main": "e97d7a6635ed55e61eca9cd57158519e12b6007d",
-      "fix/db-whole-dinar-check-s2": "ebc840ce06ce6fbc118ffcddf3d2e7b0e454b222",
+      "main": "d7a768f4921353ec06c625085e5fd3511fbea82a",
+      "rescue/467de9d-app-factory": "467de9dfdaff6b64e27b996131b1551ac9bbc2b6",
+      "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4",
       "rescue/ad42bb80-audited-baseline": "ad42bb80d63d8345f1279a4216d73531c16e06db",
       "rescue/c66287b-a1-plus-test-isolation": "c66287b6357e2e2407de87f584dc992e992aaaff",
-      "rescue/shop-good-inventory-2026-07-09": "91aebfe73ddc2d27ddf48a8734e56f859b72a689",
-      "rescue/467de9d-app-factory": "467de9dfdaff6b64e27b996131b1551ac9bbc2b6",
-      "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4"
+      "rescue/db-whole-dinar-check-s2": "ebc840ce06ce6fbc118ffcddf3d2e7b0e454b222",
+      "rescue/shop-good-inventory-2026-07-09": "91aebfe73ddc2d27ddf48a8734e56f859b72a689"
     },
     "mergedButUndeletedBranches": [],
-    "branchListMeasuredAt": "2026-08-06T01:36:34+01:00",
-    "branchListNote": "git branch -r after git fetch origin returned 7 remote branches: main, 1 unmerged feature branch (fix/db-whole-dinar-check-s2), and 5 rescue/* branches. The previously listed merged-but-undeleted branches (chore/truth-source-01, fix/money-p0-01) and w1g/* branches have been deleted since the last sync."
+    "branchListMeasuredAt": "2026-08-06T13:06:00+01:00",
+    "branchListNote": "git branch -r after git fetch origin returned 7 remote branches: main, and 6 rescue/* branches including db-whole-dinar-check-s2."
   },
   "identity": {
     "scope": "local",
@@ -283,20 +316,20 @@
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 39,
     "measuredTscErrors": 39,
-    "testFiles": 79,
-    "testsPassed": 367,
+    "testFiles": 81,
+    "testsPassed": 379,
     "testsSkipped": 1,
-    "testsTotal": 368,
-    "coverageStmts": 51.73,
-    "coverageBranches": 39.55,
+    "testsTotal": 380,
+    "coverageStmts": 51.71,
+    "coverageBranches": 39.74,
     "coverageFuncs": 47.27,
-    "coverageLines": 52.57,
-    "gateDurationSeconds": 160.36,
+    "coverageLines": 52.55,
+    "gateDurationSeconds": 124.78,
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-08-06T01:09:42+01:00",
+    "lastMeasuredAt": "2026-08-06T13:12:00+01:00",
     "lastMeasuredOn": "home-D",
-    "lastMeasuredSha": "e97d7a6635ed55e61eca9cd57158519e12b6007d",
-    "note": "this green run was taken on main at e97d7a6 (PR #58). TSC_ERRORS=39 BASELINE=39, Test Files 79 passed, Tests 367 passed with 1 skipped (368 total), coverage stmts 51.73 / branches 39.55 / funcs 47.27 / lines 52.57, VERIFY_CI_EXIT=0. Duration 160.36s."
+    "lastMeasuredSha": "d7a768f4921353ec06c625085e5fd3511fbea82a",
+    "note": "this green run was taken on main at d7a768f. TSC_ERRORS=39 BASELINE=39, Test Files 81 passed, Tests 379 passed with 1 skipped (380 total), coverage stmts 51.71 / branches 39.74 / funcs 47.27 / lines 52.55, VERIFY_CI_EXIT=0. Duration 124.78s."
   },
   "rules": {
     "file": "AGENTS.md",
@@ -478,7 +511,7 @@
     },
     {
       "id": "BRANCH-SPRAWL-01",
-      "detail": "7 remote branches measured at 2026-08-06T01:36:34+01:00 (main, 1 unmerged feature branch fix/db-whole-dinar-check-s2, 5 rescue/*), down from 9 at last sync. The previously merged-but-undeleted branches (chore/truth-source-01, fix/money-p0-01) and w1g/* branches have been cleaned up.",
+      "detail": "7 remote branches measured at 2026-08-06T13:06:00+01:00 (main and 6 rescue/*).",
       "decision": "PARTIALLY_RESOLVED"
     },
     {
@@ -514,7 +547,7 @@
       "detail": "structural limit: a STATE.json revision travelling inside a pull request cannot contain the sha of the merge commit that lands it, so remote.mainSha is always one merge behind immediately after any merge",
       "decision": "MITIGATED_BY_SYNC_PR",
       "mitigation": "a post-merge sync pull request is the standing pattern; this revision is one. This synchronization PR cannot contain its own future merge commit SHA and will therefore be one merge behind immediately after merge.",
-      "measuredAt": "2026-08-06T01:37:00+01:00"
+      "measuredAt": "2026-08-06T13:06:00+01:00"
     },
     {
       "id": "FIX02-UNTESTED-01",
@@ -594,12 +627,9 @@
     },
     {
       "id": "BRANCH-S2-ALT-01",
-      "detail": "fix/db-whole-dinar-check-s2 is an alternative S-2 implementation that was NOT the implementation merged through PR #58. It changes 2 files (+272/-4): server/db.js and server/tests/moneyWholeDinarCheck.test.js. It has no open pull request.",
-      "decision": "MEASURE_BEFORE_DELETE",
-      "branch": "fix/db-whole-dinar-check-s2",
-      "sha": "ebc840ce06ce6fbc118ffcddf3d2e7b0e454b222",
-      "measuredAt": "2026-08-06T01:36:28+01:00",
-      "note": "do not delete this branch until the diff has been reviewed against the merged PR #58 implementation"
+      "detail": "rescue/db-whole-dinar-check-s2 @ ebc840ce; fix branch deleted",
+      "decision": "ARCHIVED_TO_RESCUE",
+      "measuredAt": "2026-08-06T13:06:00+01:00"
     }
   ],
   "unmeasured": [
