@@ -57,10 +57,10 @@ describe('checkoutLogic.js', () => {
         newDocId: 'DOC-1',
         isDebtSettlement: false,
         isNetReturn: false,
-        advancePayment: toCents(100),
+        advancePayment: 100,
         paymentMethod: 'cash',
         addChangeToCredit: false,
-        effectiveTotal: toCents(100),
+        effectiveTotal: 100,
         newDebtFromSale: 0,
         usedCreditBalance: 0,
         surplusToCredit: 0,
@@ -71,8 +71,8 @@ describe('checkoutLogic.js', () => {
 
       expect(totalDebit).toBe(totalCredit);
       expect(entries.length).toBe(2);
-      expect(entries.find(e => e.account === 'Cash').debit).toBe(10000);
-      expect(entries.find(e => e.account === 'SalesRevenue').credit).toBe(10000);
+      expect(entries.find(e => e.account === 'Cash').debit).toBe(100);
+      expect(entries.find(e => e.account === 'SalesRevenue').credit).toBe(100);
     });
   });
 });

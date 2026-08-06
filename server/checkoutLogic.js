@@ -120,7 +120,7 @@ function buildLedgerEntries(input) {
 
   if (!isNetReturn && !isDebtSettlement && paymentMethod === 'cash') {
     if (advancePayment > effectiveTotal && addChangeToCredit) {
-      surplusToCredit = subCents(advancePayment, effectiveTotal);
+      surplusToCredit = advancePayment - effectiveTotal;
     }
   }
 
@@ -252,9 +252,9 @@ function buildLedgerEntries(input) {
     }
   }
 
-  const totalDebit = entries.reduce((sum, e) => addCents(sum, e.debit), 0);
-  const totalCredit = entries.reduce((sum, e) => addCents(sum, e.credit), 0);
-  if (totalDebit !== totalCredit) {
+  const totalDebit = entries.reduce((sum, e) => sum + e.debit, 0);
+  const totalCredit = entries.reduce((sum, e) => sum + e.credit, 0);
+  if (Math.abs(totalDebit - totalCredit) > 1e-6) {
     throw new Error(`القيد غير متوازن: المدين ${totalDebit} والدائن ${totalCredit}`);
   }
 
