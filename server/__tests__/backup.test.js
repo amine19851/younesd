@@ -2,61 +2,109 @@ import fs from 'fs';
 import path from 'path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Database from 'better-sqlite3';
-import { runBackup } from '../services/backupService.js';
+import {
+  runBackup,
+  createBackup,
+  verifyBackupFile,
+  restoreBackup,
+} from '../services/backupService.js';
 import { fileURLToPath } from 'url';
 
-// Hack for __dirname in ESM if needed, though Vitest transpiles so we might not need it.
-// But wait, the server code is CJS (require is used).
-// If we use ESM syntax, vitest transpiles it, but we can't use `__dirname` directly in true ESM.
-// Let's use `__dirname` assuming vitest provides it, or just use path.resolve.
 const currentDir =
   typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
 
 describe('Backup and Restore (Server)', () => {
   const backupDest = path.join(currentDir, 'test_backup.db');
+  const tempRestoreDbPath = path.join(currentDir, 'test_restored.sqlite');
+  let db;
 
-  beforeAll(() => {});
+  beforeAll(() => {
+    // Dynamically require db to avoid issues with ESM/CJS interop
+    const dbModule = require('../db');
+    db = dbModule.db;
+  });
 
   afterAll(() => {
     if (fs.existsSync(backupDest)) fs.unlinkSync(backupDest);
-    const tempRestores = fs
-      .readdirSync(path.join(currentDir, '..'))
-      .filter(f => f.startsWith('safety_copy_') || f.startsWith('temp_restore_'));
-    tempRestores.forEach(f => fs.unlinkSync(path.join(currentDir, '..', f)));
+    if (fs.existsSync(backupDest + '.manifest.json')) fs.unlinkSync(backupDest + '.manifest.json');
+    if (fs.existsSync(tempRestoreDbPath)) fs.unlinkSync(tempRestoreDbPath);
+    try {
+      db.exec(`DROP TABLE IF EXISTS test_backup_tbl`);
+    } catch {
+      // ignore
+    }
   });
 
-  it('should backup, wipe/corrupt, restore, and pass integrity check', async () => {
-    // Dynamically require db to avoid issues with ESM/CJS interop
-    const { db } = require('../db');
-
-    // Insert known row
+  it('T1: Happy path backup creates verified file and manifest', async () => {
     db.exec(`CREATE TABLE IF NOT EXISTS test_backup_tbl (msg TEXT)`);
-    db.exec(`INSERT INTO test_backup_tbl (msg) VALUES ('hello_backup')`);
-
-    // 1. Run backup
-    await runBackup(true, backupDest);
-    expect(fs.existsSync(backupDest)).toBe(true);
-
-    // 2. Corrupt live DB (for test purposes we just change the data)
     db.exec(`DELETE FROM test_backup_tbl`);
-    const countBefore = db.prepare(`SELECT count(*) as c FROM test_backup_tbl`).get().c;
-    expect(countBefore).toBe(0);
+    db.exec(`INSERT INTO test_backup_tbl (msg) VALUES ('hello_backup_t1')`);
 
-    const tempRestoreDbPath = path.join(currentDir, 'test_restored.sqlite');
-    fs.copyFileSync(backupDest, tempRestoreDbPath);
+    // Use a small minBytes because the test db might be tiny
+    const dest = await runBackup(true, backupDest, { minBytes: 1024 });
+
+    expect(fs.existsSync(dest)).toBe(true);
+    const stat = fs.statSync(dest);
+    expect(stat.size).toBeGreaterThanOrEqual(1024);
+
+    const manifestPath = dest + '.manifest.json';
+    expect(fs.existsSync(manifestPath)).toBe(true);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    expect(manifest.integrity).toBe('ok');
+    expect(manifest.rowCounts.test_backup_tbl).toBe(1);
+
+    const tempDb = new Database(dest, { readonly: true });
+    const row = tempDb.prepare(`SELECT msg FROM test_backup_tbl`).get();
+    expect(row.msg).toBe('hello_backup_t1');
+    tempDb.close();
+  });
+
+  it('T2: Reject too-small backup via verifyBackupFile', () => {
+    const tinyPath = path.join(currentDir, 'tiny_backup.db');
+    fs.writeFileSync(tinyPath, 'tiny');
+
+    expect(() => {
+      verifyBackupFile(tinyPath, db, 1024);
+    }).toThrow(/BACKUP_TOO_SMALL/);
+
+    if (fs.existsSync(tinyPath)) fs.unlinkSync(tinyPath);
+  });
+
+  it('T3: Corrupt byte throws in verify', async () => {
+    const corruptPath = path.join(currentDir, 'corrupt_backup.db');
+    fs.copyFileSync(backupDest, corruptPath);
+
+    // Flip a byte in the middle of the SQLite file
+    const buffer = fs.readFileSync(corruptPath);
+    buffer[Math.floor(buffer.length / 2)] ^= 0xff; // XOR to flip bits
+    fs.writeFileSync(corruptPath, buffer);
+
+    expect(() => {
+      verifyBackupFile(corruptPath, db, 0);
+    }).toThrow(/BACKUP_VERIFY_FAILED|file is not a database|database disk image is malformed/);
+
+    if (fs.existsSync(corruptPath)) fs.unlinkSync(corruptPath);
+  });
+
+  it('T4: restoreBackup verified source and integrity', () => {
+    // Wipe live marker
+    db.exec(`DELETE FROM test_backup_tbl`);
+
+    restoreBackup(backupDest, tempRestoreDbPath);
 
     const tempDb = new Database(tempRestoreDbPath);
     const check = tempDb.pragma('integrity_check', { simple: true });
     expect(check).toBe('ok');
 
-    const row = tempDb.prepare(`SELECT msg FROM test_backup_tbl WHERE msg = 'hello_backup'`).get();
+    const row = tempDb
+      .prepare(`SELECT msg FROM test_backup_tbl WHERE msg = 'hello_backup_t1'`)
+      .get();
     expect(row).toBeDefined();
-    expect(row.msg).toBe('hello_backup');
-
+    expect(row.msg).toBe('hello_backup_t1');
     tempDb.close();
-    fs.unlinkSync(tempRestoreDbPath);
+  });
 
-    // Clean up real DB
-    db.exec(`DROP TABLE test_backup_tbl`);
+  it('T5: createBackup acts same as runBackup', () => {
+    expect(createBackup).toBe(runBackup);
   });
 });

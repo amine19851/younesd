@@ -1,6 +1,8 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('node:os');
+const crypto = require('crypto');
+const Database = require('better-sqlite3');
 const { db } = require('../db');
 
 const isTest = process.env.NODE_ENV === 'test';
@@ -21,7 +23,63 @@ function logError(context, error) {
   console.error(`❌ [${context}] ${error.message}`);
 }
 
-function runBackup(isManual = false, overrideDest = null) {
+function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
+  const stats = fs.statSync(destPath);
+  if (stats.size < minBytes) {
+    throw new Error(
+      `BACKUP_TOO_SMALL: Backup file size ${stats.size} is less than ${minBytes} bytes`
+    );
+  }
+
+  const backupDb = new Database(destPath, { readonly: true });
+  try {
+    const integrity = backupDb.pragma('integrity_check', { simple: true });
+    if (integrity !== 'ok') {
+      throw new Error(`BACKUP_VERIFY_FAILED: integrity_check returned ${integrity}`);
+    }
+
+    const backupVersion = backupDb.pragma('user_version', { simple: true });
+    let rowCounts = {};
+
+    if (sourceDb) {
+      const srcVersion = sourceDb.pragma('user_version', { simple: true });
+      if (srcVersion !== backupVersion) {
+        throw new Error(
+          `BACKUP_VERIFY_FAILED: user_version mismatch ${srcVersion} vs ${backupVersion}`
+        );
+      }
+
+      const tables = sourceDb
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+        .all();
+      for (const { name } of tables) {
+        const srcCount = sourceDb.prepare(`SELECT COUNT(*) as c FROM "${name}"`).get().c;
+        const backupCount = backupDb.prepare(`SELECT COUNT(*) as c FROM "${name}"`).get().c;
+        if (srcCount !== backupCount) {
+          throw new Error(
+            `BACKUP_VERIFY_FAILED: row count mismatch for table ${name}: ${srcCount} vs ${backupCount}`
+          );
+        }
+        rowCounts[name] = srcCount;
+      }
+    }
+
+    const fileBuffer = fs.readFileSync(destPath);
+    const sha256 = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+
+    return {
+      sizeBytes: stats.size,
+      sha256,
+      user_version: backupVersion,
+      rowCounts,
+      integrity,
+    };
+  } finally {
+    backupDb.close();
+  }
+}
+
+function runBackup(isManual = false, overrideDest = null, options = { minBytes: 10240 }) {
   try {
     // Before each backup: checkpoint WAL
     db.pragma('wal_checkpoint(TRUNCATE)');
@@ -32,6 +90,25 @@ function runBackup(isManual = false, overrideDest = null) {
     return db
       .backup(destPath)
       .then(() => {
+        let verifyResult;
+        try {
+          verifyResult = verifyBackupFile(destPath, db, options.minBytes);
+        } catch (verifyErr) {
+          if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+          throw verifyErr;
+        }
+
+        const manifest = {
+          createdAt: now.toISOString(),
+          destPath,
+          sizeBytes: verifyResult.sizeBytes,
+          sha256: verifyResult.sha256,
+          user_version: verifyResult.user_version,
+          rowCounts: verifyResult.rowCounts,
+          integrity: verifyResult.integrity,
+        };
+        fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
+
         console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
         rotateBackups(30); // Keep last 30 backups
         return destPath;
@@ -66,11 +143,16 @@ function rotateBackups(keepLastN = 30) {
 function startBackupSchedule(intervalMs = 21600000) {
   // 6 hours
   // Run one immediately on boot
-  runBackup(false).catch(() => {});
-  return setInterval(() => runBackup(false).catch(() => {}), intervalMs);
+  runBackup(false).catch(err => logError('BackupSchedule', err));
+  return setInterval(
+    () => runBackup(false).catch(err => logError('BackupSchedule', err)),
+    intervalMs
+  );
 }
 
 function restoreBackup(srcPath, targetDbPath) {
+  verifyBackupFile(srcPath, null, 0);
+
   fs.copyFileSync(srcPath, targetDbPath);
   try {
     if (fs.existsSync(`${targetDbPath}-wal`)) fs.unlinkSync(`${targetDbPath}-wal`);
@@ -82,6 +164,23 @@ function restoreBackup(srcPath, targetDbPath) {
   } catch {
     /* ignored */
   }
+
+  const destDb = new Database(targetDbPath, { readonly: true });
+  try {
+    const integrity = destDb.pragma('integrity_check', { simple: true });
+    if (integrity !== 'ok') {
+      throw new Error(`RESTORE_VERIFY_FAILED: integrity_check returned ${integrity}`);
+    }
+  } finally {
+    destDb.close();
+  }
 }
 
-module.exports = { runBackup, startBackupSchedule, logError, restoreBackup };
+module.exports = {
+  runBackup,
+  createBackup: runBackup,
+  startBackupSchedule,
+  logError,
+  restoreBackup,
+  verifyBackupFile,
+};
