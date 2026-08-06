@@ -452,6 +452,9 @@ router.post(
     const rejected = rejectNonWholeDinars(res, ledgerAmountFields(newDoc, entries));
     if (rejected) return;
 
+    const cartRejected = rejectNonWholeDinars(res, { amountPaid, globalDiscount });
+    if (cartRejected) return;
+
     // CASHFLOW INTERCEPT
     if (cart && cart.length === 0 && newDoc && entries) {
       const val = validateFinancials(newDoc.amount, newDoc, entries);

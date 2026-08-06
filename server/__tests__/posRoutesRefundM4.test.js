@@ -524,7 +524,7 @@ describe('M4 Refund Parity', () => {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({
         cart: [{ id: productId, qty: 3.333, isScale: true, subtotal: 66.66 }],
-        amountPaid: 66.66,
+        amountPaid: 65,
         idempotencyKey: 'test-chk-12-' + Date.now(),
       }),
     });

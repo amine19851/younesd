@@ -83,7 +83,7 @@ describe('Server Authoritative Checkout API', () => {
       cart: [{ id: 1, qty: 1, isWholesale: false, unitType: 'pcs' }],
       paymentMethod: 'cash',
       customerId: null, // anonymous
-      amountPaid: 0.01, // highly likely to be underpaid for item 1
+      amountPaid: 0, // highly likely to be underpaid for item 1
       idempotencyKey: 'TEST-UNDERPAY-' + Date.now(),
     };
 
