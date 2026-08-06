@@ -31,7 +31,11 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
       if (fs.existsSync(backupsDir)) {
         const files = fs
           .readdirSync(backupsDir)
-          .filter(f => f.startsWith('backup-') && f.endsWith('.sqlite'));
+          .filter(
+            f =>
+              (f.startsWith('backup-') && f.endsWith('.sqlite')) ||
+              (f.startsWith('superpos-') && f.endsWith('.db'))
+          );
         backupCount = files.length;
         if (files.length > 0) {
           files.sort(
@@ -106,10 +110,10 @@ router.get('/tunnel', (req, res) => {
 });
 
 // 🚀 مسار جديد لأخذ نسخة احتياطية يدوياً من الواجهة
-router.post('/backup', requireRole('admin'), (req, res) => {
+router.post('/backup', requireRole('admin'), async (req, res) => {
   try {
-    createBackup(true); // Is manual
-    res.json({ success: true, message: 'Backup created successfully in server/backups' });
+    const file = await createBackup(true); // Is manual
+    res.json({ success: true, message: 'Backup created successfully in server/backups', file });
   } catch (error) {
     logError('ManualBackup', error);
     res.status(500).json({ success: false, message: error.message });
