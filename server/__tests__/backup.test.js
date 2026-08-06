@@ -40,6 +40,14 @@ describe('Backup and Restore (Server)', () => {
     db.exec(`DELETE FROM test_backup_tbl`);
     db.exec(`INSERT INTO test_backup_tbl (msg) VALUES ('hello_backup_t1')`);
 
+    // Create bulk data to ensure the database spans multiple pages.
+    // This is required for T3 (corrupt byte test) to reliably trigger an integrity failure.
+    db.exec(`
+      WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<10000)
+      INSERT INTO test_backup_tbl (msg)
+      SELECT 'padding-' || hex(randomblob(16)) FROM cnt;
+    `);
+
     // Use a small minBytes because the test db might be tiny
     const dest = await runBackup(true, backupDest, { minBytes: 1024 });
 
@@ -51,7 +59,7 @@ describe('Backup and Restore (Server)', () => {
     expect(fs.existsSync(manifestPath)).toBe(true);
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     expect(manifest.integrity).toBe('ok');
-    expect(manifest.rowCounts.test_backup_tbl).toBe(1);
+    expect(manifest.rowCounts.test_backup_tbl).toBe(10001);
 
     const tempDb = new Database(dest, { readonly: true });
     const row = tempDb.prepare(`SELECT msg FROM test_backup_tbl`).get();
