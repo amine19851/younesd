@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "tscErrors": 39,
-  "testFiles": 81,
-  "tests": 383,
+  "testFiles": 82,
+  "tests": 387,
   "coverage": {
-    "lines": 52.63,
-    "statements": 51.79,
-    "functions": 47.22,
-    "branches": 39.82
+    "lines": 52.9,
+    "statements": 52.05,
+    "functions": 47.32,
+    "branches": 39.85
   },
   "coverageTolerance": 0.05,
   "note": "H2-U1 GATE1 on main@efa56e9; tests=passed count (excludes skipped=1); coverage abs delta <= coverageTolerance"
