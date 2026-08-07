@@ -2,13 +2,13 @@
   "schemaVersion": 2,
   "tscErrors": 39,
   "testFiles": 82,
-  "tests": 387,
+  "tests": 388,
   "coverage": {
     "lines": 52.9,
     "statements": 52.05,
     "functions": 47.32,
     "branches": 39.85
   },
-  "coverageTolerance": 0.05,
-  "note": "H2-U1 GATE1 on main@efa56e9; tests=passed count (excludes skipped=1); coverage abs delta <= coverageTolerance"
+  "coverageTolerance": 0.15,
+  "note": "tests=numTotalTests platform-stable; functions floor=min(47.42 home,47.32 shop); tol=0.15 after measured cross-machine drift 0.10 on 2026-08-07"
 }

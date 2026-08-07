@@ -11,6 +11,8 @@ server/database.sqlite-wal
 *.sqlite
 *.sqlite-*
 *.db
+*.db-wal
+*.db-shm
 *.bak-*
 server/python_ocr/.venv/
 .venv/
