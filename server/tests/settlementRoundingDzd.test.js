@@ -6,6 +6,7 @@ const {
   settleTotalCents,
   allocateAdjustmentCents,
   ceilToDinarCents,
+  allocateWholeDinarLineTotals,
 } = require('../settlementRounding');
 
 describe('DZD settlement rounding', () => {
@@ -128,5 +129,69 @@ describe('ceilToDinarCents (whole-dinar refund rounding)', () => {
   it('tolerates floating dust just above a whole dinar', () => {
     expect(ceilToDinarCents(1300.0000000001)).toBe(1300);
     expect(ceilToDinarCents(1300)).toBe(1300);
+  });
+});
+
+describe('allocateWholeDinarLineTotals', () => {
+  it('deterministically allocates whole dinars exactly', () => {
+    // T1: Deterministic helper example
+    const weights = [1966, 1000];
+    const settledTotal = 3000;
+    const expected = [2000, 1000];
+
+    const out = allocateWholeDinarLineTotals(weights, settledTotal);
+    expect(out).toEqual(expected);
+
+    const sum = out.reduce((a, b) => a + b, 0);
+    expect(sum).toBe(settledTotal);
+
+    out.forEach(val => {
+      expect(Number.isInteger(val)).toBe(true);
+      expect(val % 100).toBe(0);
+    });
+
+    expect(allocateWholeDinarLineTotals([1, 3], 200)).toEqual([100, 100]);
+  });
+
+  it('maintains properties over 1000 generated cases (LCG)', () => {
+    // T2: Deterministic property loop
+    // Simple LCG: next = (prev * 1103515245 + 12345) % 2^31
+    let seed = 123456789;
+    function lcg() {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed;
+    }
+    function randInt(min, max) {
+      return min + (lcg() % (max - min + 1));
+    }
+
+    // Explicit zero-weight coverage
+    expect(allocateWholeDinarLineTotals([0, 0], 0)).toEqual([0, 0]);
+    expect(() => allocateWholeDinarLineTotals([0, 0], 100)).toThrow();
+
+    // Explicit empty coverage
+    expect(() => allocateWholeDinarLineTotals([], 100)).toThrow();
+
+    for (let i = 0; i < 1000; i++) {
+      const len = randInt(1, 6);
+      const weights = Array.from({ length: len }, () => randInt(0, 10000));
+      const weightsSum = weights.reduce((a, b) => a + b, 0);
+
+      if (weightsSum === 0) continue;
+
+      const { settledTotalCents } = settleTotalCents(weightsSum);
+
+      const out = allocateWholeDinarLineTotals(weights, settledTotalCents);
+      expect(out.length).toBe(len);
+
+      const outSum = out.reduce((a, b) => a + b, 0);
+      expect(outSum).toBe(settledTotalCents);
+
+      out.forEach(val => {
+        expect(Number.isInteger(val)).toBe(true);
+        expect(val).toBeGreaterThanOrEqual(0);
+        expect(val % 100).toBe(0);
+      });
+    }
   });
 });

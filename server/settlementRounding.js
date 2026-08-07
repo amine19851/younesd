@@ -125,6 +125,69 @@ function ceilToDinarCents(cents) {
   return result === 0 ? 0 : result;
 }
 
+function allocateWholeDinarLineTotals(lineWeightsCents, settledTotalCents) {
+  if (!Array.isArray(lineWeightsCents) || lineWeightsCents.length === 0) {
+    if (settledTotalCents === 0) return [];
+    throw new Error('Empty weights');
+  }
+
+  let totalWeight = 0;
+  for (let i = 0; i < lineWeightsCents.length; i++) {
+    const w = lineWeightsCents[i];
+    if (typeof w !== 'number' || !isFinite(w) || w < 0 || w % 1 !== 0) {
+      throw new Error('Invalid weight');
+    }
+    totalWeight += w;
+  }
+
+  if (
+    typeof settledTotalCents !== 'number' ||
+    !isFinite(settledTotalCents) ||
+    settledTotalCents < 0 ||
+    settledTotalCents % 1 !== 0
+  ) {
+    throw new Error('Invalid settledTotalCents');
+  }
+
+  if (settledTotalCents % DINAR_CENTS !== 0) {
+    throw new Error('settledTotalCents not divisible by 100');
+  }
+
+  if (totalWeight === 0) {
+    if (settledTotalCents === 0) return new Array(lineWeightsCents.length).fill(0);
+    throw new Error('Zero weight');
+  }
+
+  const targetDinars = settledTotalCents / DINAR_CENTS;
+  const allocated = new Array(lineWeightsCents.length).fill(0);
+  const remainders = new Array(lineWeightsCents.length);
+
+  let currentSum = 0;
+  for (let i = 0; i < lineWeightsCents.length; i++) {
+    const w = lineWeightsCents[i];
+    const full = w * targetDinars;
+    const base = Math.floor(full / totalWeight);
+    const rem = full % totalWeight;
+    allocated[i] = base;
+    currentSum += base;
+    remainders[i] = { rem, index: i };
+  }
+
+  const remainderDinars = targetDinars - currentSum;
+  remainders.sort((a, b) => {
+    if (a.rem !== b.rem) {
+      return b.rem - a.rem;
+    }
+    return a.index - b.index;
+  });
+
+  for (let i = 0; i < remainderDinars; i++) {
+    allocated[remainders[i].index] += 1;
+  }
+
+  return allocated.map(d => d * DINAR_CENTS);
+}
+
 module.exports = {
   DINAR_CENTS,
   SETTLEMENT_STEP_CENTS,
@@ -133,4 +196,5 @@ module.exports = {
   ceilToDinarCents,
   settleTotalCents,
   allocateAdjustmentCents,
+  allocateWholeDinarLineTotals,
 };

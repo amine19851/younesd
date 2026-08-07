@@ -15,7 +15,7 @@ const {
 const { allocateDiscountCents } = require('../discountAllocation');
 const {
   settleTotalCents,
-  allocateAdjustmentCents,
+  allocateWholeDinarLineTotals,
   ceilToDinarCents,
 } = require('../settlementRounding');
 const checkoutLogic = require('../checkoutLogic');
@@ -541,8 +541,8 @@ router.post(
           const lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
           const lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
 
-          cartTotalCents += lineSellCents * qty;
-          totalCOGSCents += lineBuyCents * qty;
+          cartTotalCents += mulCents(lineSellCents, qty);
+          totalCOGSCents += mulCents(lineBuyCents, qty);
 
           updateStock.run(qty, item.id); // may go negative on purpose
           const updated = getProduct.get(item.id);
@@ -595,20 +595,19 @@ router.post(
         const belowCogs = settledTotalCents < totalCOGSCents; // allowed + logged (not blocked)
 
         // Allocate discount across lines for return/report parity (M4/M6).
-        const lineSubtotalsCents = realCart.map(l => l.priceCents * l.qty);
+        const lineSubtotalsCents = realCart.map(l => mulCents(l.priceCents, l.qty));
         const lineDiscountsCents = allocateDiscountCents(lineSubtotalsCents, discountCents);
-        // The rounding difference is allocated too, otherwise the line totals
-        // would sum to the unrounded amount and a full return would refund
-        // more (or less) than the cash actually taken.
-        const lineRoundingCents = allocateAdjustmentCents(
-          lineSubtotalsCents,
-          roundingAdjustmentCents
+        const discountedLineTotalsCents = lineSubtotalsCents.map((sub, i) =>
+          subCents(sub, lineDiscountsCents[i])
+        );
+        const allocatedWholeDinarTotals = allocateWholeDinarLineTotals(
+          discountedLineTotalsCents,
+          settledTotalCents
         );
         realCart.forEach((l, i) => {
           l.discountAllocCents = lineDiscountsCents[i];
-          l.roundingAllocCents = lineRoundingCents[i];
-          l.effectiveLineTotalCents =
-            subCents(lineSubtotalsCents[i], lineDiscountsCents[i]) + lineRoundingCents[i];
+          l.effectiveLineTotalCents = allocatedWholeDinarTotals[i];
+          l.roundingAllocCents = l.effectiveLineTotalCents - discountedLineTotalsCents[i];
         });
         // NOTE: per-line `priceCents`/`price` stay = catalog price (unchanged) so
         // current refund/report reads are not silently altered before M4/M6.
