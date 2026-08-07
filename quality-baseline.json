@@ -6,9 +6,9 @@
   "coverage": {
     "lines": 52.9,
     "statements": 52.05,
-    "functions": 47.32,
+    "functions": 47.42,
     "branches": 39.85
   },
   "coverageTolerance": 0.05,
-  "note": "H2-U1 GATE1 on main@efa56e9; tests=passed count (excludes skipped=1); coverage abs delta <= coverageTolerance"
+  "note": "baseline was tightened on main@c142fbc after H2-U2"
 }
