@@ -595,4 +595,115 @@ describe('M4 Refund Parity', () => {
     }
     expect(sum).toBe(5900);
   });
+
+  it('14. T3: Whole-dinar sale-line allocation prevents fractional returns', async () => {
+    // 1. Use existing product (productId) with sellPrice 20
+    // 2. Insert second product with sellPrice 10
+    const info2 = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('Product 2', 5, 10, 'T3-REF-' + Date.now(), 100, 0);
+    const prod2 = info2.lastInsertRowid;
+
+    // 3. Checkout
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [
+          { id: productId, qty: 0.983, isScale: true, subtotal: 19.66 },
+          { id: prod2, qty: 1, isScale: false, subtotal: 10 },
+        ],
+        paymentMethod: 'cash',
+        amountPaid: 30,
+        globalDiscount: 0,
+        idempotencyKey: 'test-chk-t3-' + Date.now(),
+      }),
+    });
+
+    // 4. Prove checkout returns 200
+    const checkoutBody = await checkoutRes.json();
+    expect(checkoutRes.status).toBe(200);
+
+    // 5. Prove
+    const details = checkoutBody.document.details;
+    expect(details.settledTotalCents).toBe(3000);
+
+    let sumLineTotals = 0;
+    const allocs = [];
+    details.cart.forEach(item => {
+      const lineTotal = item.effectiveLineTotalCents;
+      expect(Number.isInteger(lineTotal)).toBe(true);
+      expect(lineTotal % 100).toBe(0);
+      sumLineTotals += lineTotal;
+      allocs.push(lineTotal);
+    });
+    expect(sumLineTotals).toBe(3000);
+    expect(allocs).toEqual([2000, 1000]);
+
+    const saleId = checkoutBody.document.id;
+    const stableIdemKey = 'test-ret-t3-' + Date.now();
+    const returnPayload = {
+      originalDocId: saleId,
+      items: [{ productId, returnQty: 0.983 }],
+      idempotencyKey: stableIdemKey,
+    };
+
+    // 6. Fully return product 1
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(returnPayload),
+    });
+
+    // 7. Prove
+    const returnBody = await returnRes.json();
+    expect(returnRes.status).toBe(200);
+    expect(returnBody.document.amount).toBe(20);
+
+    const retItem = returnBody.document.details.items[0];
+    expect(retItem.lineRefundCents).toBe(2000);
+
+    const docId = returnBody.document.id;
+    const entries = db.prepare('SELECT debit, credit FROM ledger WHERE documentRef = ?').all(docId);
+    expect(entries.length).toBe(4);
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+    entries.forEach(e => {
+      expect(Number.isInteger(e.debit)).toBe(true);
+      expect(Number.isInteger(e.credit)).toBe(true);
+      totalDebit += e.debit;
+      totalCredit += e.credit;
+    });
+    expect(totalDebit).toBe(30);
+    expect(totalCredit).toBe(30);
+
+    const stockAfterFirstReturn = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(productId).shopStock;
+
+    // 8. Replay the exact same return payload
+    const replayRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(returnPayload),
+    });
+
+    const replayBody = await replayRes.json();
+    expect(replayRes.status).toBe(200);
+    expect(replayBody.duplicate).toBe(true);
+    expect(replayBody.document.id).toBe(docId);
+
+    const entriesAfterReplay = db
+      .prepare('SELECT debit, credit FROM ledger WHERE documentRef = ?')
+      .all(docId);
+    expect(entriesAfterReplay.length).toBe(4);
+
+    const stockAfterReplay = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(productId).shopStock;
+    expect(stockAfterReplay).toBe(stockAfterFirstReturn);
+  });
 });
