@@ -86,7 +86,7 @@ if (n > baselineTsc) {
 }
 
 let testFiles = 'NOT_CHECKED';
-let testsPassed = 'NOT_CHECKED';
+let testsTotal = 'NOT_CHECKED';
 let covLines = 'NOT_CHECKED';
 let covStmts = 'NOT_CHECKED';
 let covFuncs = 'NOT_CHECKED';
@@ -104,11 +104,11 @@ if (mode === 'full') {
     unmeasurable('cannot parse coverage/vitest-report.json');
   }
 
-  testsPassed = vitestReport.numPassedTests;
+  testsTotal = vitestReport.numTotalTests;
   testFiles = Array.isArray(vitestReport.testResults) ? vitestReport.testResults.length : null;
 
-  if (!Number.isInteger(testsPassed) || !Number.isInteger(testFiles)) {
-    unmeasurable('vitest-report.json missing valid numPassedTests or testResults array');
+  if (!Number.isInteger(testsTotal) || !Number.isInteger(testFiles)) {
+    unmeasurable('vitest-report.json missing valid numTotalTests or testResults array');
   }
 
   if (testFiles !== baselineFull.testFiles) {
@@ -121,12 +121,12 @@ if (mode === 'full') {
     }
   }
 
-  if (testsPassed !== baselineFull.tests) {
-    if (testsPassed > baselineFull.tests) {
-      console.log(`RATCHET_TIGHTEN_REQUIRED: tests ${testsPassed} > ${baselineFull.tests}`);
+  if (testsTotal !== baselineFull.tests) {
+    if (testsTotal > baselineFull.tests) {
+      console.log(`RATCHET_TIGHTEN_REQUIRED: tests ${testsTotal} > ${baselineFull.tests}`);
       exitCode = 1;
     } else {
-      console.log(`RATCHET_REGRESSION: tests ${testsPassed} < ${baselineFull.tests}`);
+      console.log(`RATCHET_REGRESSION: tests ${testsTotal} < ${baselineFull.tests}`);
       exitCode = 1;
     }
   }
@@ -177,14 +177,14 @@ if (mode === 'full') {
 console.log(`TSC_ERRORS=${n} BASELINE=${baselineTsc}`);
 if (mode === 'full') {
   console.log(`TEST_FILES=${testFiles} BASELINE_TEST_FILES=${baselineFull.testFiles}`);
-  console.log(`TESTS=${testsPassed} BASELINE_TESTS=${baselineFull.tests}`);
+  console.log(`TESTS=${testsTotal} BASELINE_TESTS=${baselineFull.tests}`);
   console.log(`COV_LINES=${covLines} BASELINE_LINES=${baselineFull.coverage.lines}`);
   console.log(`COV_STMTS=${covStmts} BASELINE_STMTS=${baselineFull.coverage.statements}`);
   console.log(`COV_FUNCS=${covFuncs} BASELINE_FUNCS=${baselineFull.coverage.functions}`);
   console.log(`COV_BRANCH=${covBranches} BASELINE_BRANCH=${baselineFull.coverage.branches}`);
 } else {
   console.log(`TEST_FILES=${testFiles} BASELINE_TEST_FILES=NOT_CHECKED`);
-  console.log(`TESTS=${testsPassed} BASELINE_TESTS=NOT_CHECKED`);
+  console.log(`TESTS=${testsTotal} BASELINE_TESTS=NOT_CHECKED`);
   console.log(`COV_LINES=${covLines} BASELINE_LINES=NOT_CHECKED`);
   console.log(`COV_STMTS=${covStmts} BASELINE_STMTS=NOT_CHECKED`);
   console.log(`COV_FUNCS=${covFuncs} BASELINE_FUNCS=NOT_CHECKED`);
