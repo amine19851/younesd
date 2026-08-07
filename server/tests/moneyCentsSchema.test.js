@@ -99,5 +99,52 @@ console.log(JSON.stringify(result));
       wholesalePriceCents: 789,
       semiWholesalePriceCents: 1001,
     });
+
+    const auditScriptPath = path.join(process.cwd(), 'scripts', 'w3a0-effective-schema-audit.mjs');
+    const auditOutput = execFileSync(process.execPath, [auditScriptPath, process.cwd()], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    const audit = JSON.parse(auditOutput);
+
+    expect(audit.mode).toBe('isolated_fresh_database_audit');
+    expect(audit.source).toBe('server/index.js');
+    expect(audit.baselineKind).toBe('marker_plus_legacy_bootstrap');
+    expect(audit.cleanup.temporaryDatabaseRemoved).toBe(true);
+    expect(audit.pragmas.integrityCheck).toBe('ok');
+    expect(audit.pragmas.foreignKeyViolations).toEqual([]);
+    expect(audit.migrations.map(migration => migration.name)).toEqual(['0001_baseline.sql']);
+    expect(audit.tables.map(table => table.name)).toEqual([
+      '_migrations',
+      '_schema_baseline_marker',
+      'app_users',
+      'customers',
+      'documents',
+      'expense_templates',
+      'expenses',
+      'fixed_assets',
+      'idempotency_keys',
+      'inventory_adjustments',
+      'item_aliases',
+      'ledger',
+      'loan_payments',
+      'loans',
+      'processed_ops',
+      'products',
+      'settings',
+      'stock_ledger',
+      'transactions',
+    ]);
+    expect(audit.objectCounts).toEqual({
+      table: 19,
+      index: 12,
+      trigger: 34,
+      view: 0,
+    });
+    expect(audit.money.centsColumns).toHaveLength(16);
+    expect(audit.money.moneyTriggerNames).toHaveLength(32);
+    expect(audit.money.realColumns).toHaveLength(17);
+    expect(audit.schemaSha256).toMatch(/^[a-f0-9]{64}$/);
   });
 });
