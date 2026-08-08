@@ -114,6 +114,8 @@ console.log(JSON.stringify(result));
     expect(audit.pragmas.integrityCheck).toBe('ok');
     expect(audit.pragmas.foreignKeyViolations).toBe(0);
     expect(audit.structuralParity).toBe(true);
+    expect(audit.bPre.userVersion).toBe(1);
+    expect(audit.bPre.migrations).toEqual(['0001_baseline.sql']);
     expect(audit.legacyUpgrade.dataPreserved).toBe(true);
     expect(audit.legacyUpgrade.sentinelPreserved).toBe(true);
     expect(audit.legacyUpgrade.secondRunNoOp).toBe(true);

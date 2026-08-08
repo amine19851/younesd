@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-const root = path.resolve(process.argv[2] || process.cwd());
+const root = process.cwd();
 const serverEntry = path.join(root, "server", "index.js");
 const migratePath = path.join(root, "server", "migrate.js");
 const migrationsDir = path.join(root, "server", "migrations");
@@ -77,7 +76,7 @@ function auditDatabase(database) {
   });
 
   const migrations = tables.some(t => t.name === '_migrations')
-    ? database.prepare('SELECT id, name FROM _migrations ORDER BY id').all()
+    ? database.prepare('SELECT id, name, sha256 FROM _migrations ORDER BY id').all()
     : [];
 
   const objectCounts = Object.fromEntries(['table', 'index', 'trigger', 'view'].map(type => [
@@ -104,6 +103,42 @@ function getRowCounts(db) {
   return counts;
 }
 
+function deepEqualAndDiff(a, b, pathStr = 'root') {
+  if (a === b) return null;
+  if (typeof a !== typeof b) return { path: pathStr, valA: a, valB: b };
+  if (a === null || b === null) return { path: pathStr, valA: a, valB: b };
+  if (typeof a !== 'object') return { path: pathStr, valA: a, valB: b };
+
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return { path: pathStr + '.length', valA: a.length, valB: b.length };
+    for (let i = 0; i < a.length; i++) {
+      const diff = deepEqualAndDiff(a[i], b[i], `${pathStr}[${i}]`);
+      if (diff) return diff;
+    }
+    return null;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return { path: pathStr, valA: a, valB: b };
+
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) {
+    const diffKeys = keysA.filter(k => !keysB.includes(k)).concat(keysB.filter(k => !keysA.includes(k)));
+    return { path: `${pathStr}.keys`, valA: keysA, valB: keysB, diff: diffKeys };
+  }
+
+  for (const key of keysA) {
+    const diff = deepEqualAndDiff(a[key], b[key], `${pathStr}.${key}`);
+    if (diff) return diff;
+  }
+  return null;
+}
+
+function checkDiff(a, b, pathStr, ignoreFilter) {
+  const filteredA = a.filter(ignoreFilter);
+  const filteredB = b.filter(ignoreFilter);
+  return deepEqualAndDiff(filteredA, filteredB, pathStr);
+}
+
 let result;
 let failure;
 let dbA;
@@ -111,9 +146,11 @@ let dbB;
 
 try {
   // A. MIGRATION DATABASE
-  const { runMigrations } = require(migratePath);
+  const migrateModule = require(migratePath);
+  const originalRunMigrations = migrateModule.runMigrations;
+  
   dbA = new Database(path.join(tempDirectoryA, 'database.sqlite'));
-  runMigrations(dbA, migrationsDir);
+  originalRunMigrations(dbA, { migrationsDir });
   const auditA = auditDatabase(dbA);
   if (auditA.pragmas.userVersion !== 2) throw new Error('A.userVersion !== 2');
 
@@ -121,93 +158,120 @@ try {
   process.env.DATABASE_DIR = tempDirectoryB;
   process.env.NODE_ENV = 'test';
   process.env.JWT_SECRET = 'w3a0-effective-schema-audit-secret';
-  const originalMigrationsDir = process.env.MIGRATIONS_DIR;
-  process.env.MIGRATIONS_DIR = tempDirectoryB_migrations; // Only 0001
+  
+  // Wrap runMigrations to force it to use tempDirectoryB_migrations
+  let wasTestInjectionUsed = false;
+  migrateModule.runMigrations = (db, opts) => {
+    // Note: The mutation proof disables this injection to verify failure.
+    // If we're instructed to skip injection (by an env var for example), we bypass this wrapper.
+    if (process.env.W3A0_SKIP_RUNNER_INJECTION === 'true') {
+      return originalRunMigrations(db, opts);
+    }
+    wasTestInjectionUsed = true;
+    return originalRunMigrations(db, { migrationsDir: tempDirectoryB_migrations });
+  };
 
   console.log = (...values) => bootMessages.push({ level: 'log', text: formatMessage(values) });
   console.error = (...values) => bootMessages.push({ level: 'error', text: formatMessage(values) });
 
-  const { db: loadedDb } = require(serverEntry);
+  let loadedDb;
+  try {
+    const serverIndex = require(serverEntry);
+    loadedDb = serverIndex.db;
+  } finally {
+    // Restore runMigrations immediately after boot
+    migrateModule.runMigrations = originalRunMigrations;
+  }
+  
   dbB = loadedDb;
 
   // 12. Audit B before applying 0002.
   const auditB_pre = auditDatabase(dbB);
+  
+  // 13. Fail closed before applying 0002 unless B-pre proves independent legacy baseline
+  if (
+    auditB_pre.pragmas.userVersion !== 1 ||
+    auditB_pre.migrations.length !== 1 ||
+    auditB_pre.migrations[0].name !== '0001_baseline.sql' ||
+    auditB_pre.migrations.some(m => m.name === '0002_full_schema.sql') ||
+    !auditB_pre.tables.some(t => t.name === '_schema_baseline_marker')
+  ) {
+    throw new Error(`W3A0_LEGACY_BASELINE_NOT_INDEPENDENT: B-pre state is incorrect (userVersion=${auditB_pre.pragmas.userVersion}, migrations=${auditB_pre.migrations.length})`);
+  }
 
-  // 13. Insert sentinel & record row counts
+  // 14. Compare migration database A against B-pre
+  const ignoreFilter = (o) => o.name !== '_migrations' && o.name !== '_schema_baseline_marker' && o.tableName !== '_migrations' && o.tableName !== '_schema_baseline_marker';
+  const diffPreObjects = checkDiff(auditA.objects, auditB_pre.objects, 'objects', ignoreFilter);
+  const diffPreTables = checkDiff(auditA.tables, auditB_pre.tables, 'tables', ignoreFilter);
+  
+  if (diffPreObjects || diffPreTables) {
+    const diff = diffPreObjects || diffPreTables;
+    console.error(`Schema parity mismatch at: ${diff.path}`);
+    console.error(`A: ${JSON.stringify(diff.valA)}`);
+    console.error(`B: ${JSON.stringify(diff.valB)}`);
+    throw new Error('W3A0_SCHEMA_PARITY_FAILED');
+  }
+
+  // 15. Insert sentinel & record row counts
   dbB.exec(`INSERT INTO settings (key, value) VALUES ('w3a0_audit_sentinel', '{"proof": "immutable"}')`);
   const rowCounts_pre = getRowCounts(dbB);
 
-  // 14. Apply REAL migrations directory to B
-  process.env.MIGRATIONS_DIR = migrationsDir;
-  runMigrations(dbB, migrationsDir);
+  // 16. Apply REAL migrations directory to B
+  originalRunMigrations(dbB, { migrationsDir });
 
   const auditB_post = auditDatabase(dbB);
   const rowCounts_post = getRowCounts(dbB);
 
   const sentinel = dbB.prepare(`SELECT value FROM settings WHERE key='w3a0_audit_sentinel'`).get();
 
-  const legacyUpgrade = {
-    dataPreserved: true,
-    sentinelPreserved: sentinel && sentinel.value === '{"proof": "immutable"}',
-    secondRunNoOp: false
-  };
+  // Prove B-post:
+  if (
+    auditB_post.pragmas.userVersion !== 2 ||
+    auditB_post.migrations.length !== 2 ||
+    auditB_post.migrations[0].name !== '0001_baseline.sql' ||
+    auditB_post.migrations[1].name !== '0002_full_schema.sql' ||
+    !sentinel || sentinel.value !== '{"proof": "immutable"}' ||
+    auditB_post.pragmas.integrityCheck !== 'ok' ||
+    auditB_post.pragmas.foreignKeyViolations !== 0
+  ) {
+    throw new Error('B-post state is incorrect');
+  }
 
   for (const t of Object.keys(rowCounts_pre)) {
     if (t === '_migrations') continue;
     if (rowCounts_pre[t] !== rowCounts_post[t]) {
-      legacyUpgrade.dataPreserved = false;
-      break;
+       throw new Error(`Data preservation failed for table ${t}: pre=${rowCounts_pre[t]}, post=${rowCounts_post[t]}`);
     }
   }
 
-  if (auditB_post.pragmas.integrityCheck !== 'ok') legacyUpgrade.dataPreserved = false;
-  if (auditB_post.pragmas.foreignKeyViolations !== 0) legacyUpgrade.dataPreserved = false;
+  const diffPostObjects = checkDiff(auditB_pre.objects, auditB_post.objects, 'objects', ignoreFilter);
+  const diffPostTables = checkDiff(auditB_pre.tables, auditB_post.tables, 'tables', ignoreFilter);
+  if (diffPostObjects || diffPostTables) {
+     throw new Error('Schema projection mutated after 0002');
+  }
 
-  // 15. Run migrations on B a second time
-  const preSecondRunVersion = dbB.pragma('user_version', { simple: true });
-  runMigrations(dbB, migrationsDir);
-  const postSecondRunVersion = dbB.pragma('user_version', { simple: true });
-  legacyUpgrade.secondRunNoOp = preSecondRunVersion === postSecondRunVersion;
+  // 17. Run migrations on B a second time
+  const snapshotBeforeSecondRun = {
+    userVersion: dbB.pragma('user_version', { simple: true }),
+    migrations: dbB.prepare('SELECT id, name, sha256 FROM _migrations ORDER BY id').all(),
+    sentinel: dbB.prepare(`SELECT value FROM settings WHERE key='w3a0_audit_sentinel'`).get(),
+    schemaProjection: auditDatabase(dbB),
+    rowCounts: getRowCounts(dbB)
+  };
 
-  // 16. Compare A against independently built legacy schema B
-  const ignoreFilter = (o) => o.name !== '_migrations' && o.name !== '_schema_baseline_marker' && o.tableName !== '_migrations' && o.tableName !== '_schema_baseline_marker';
-  const aObjects = auditA.objects.filter(ignoreFilter);
-  const bObjects = auditB_post.objects.filter(ignoreFilter);
-  const aTables = auditA.tables.filter(ignoreFilter);
-  const bTables = auditB_post.tables.filter(ignoreFilter);
+  originalRunMigrations(dbB, { migrationsDir });
+  
+  const snapshotAfterSecondRun = {
+    userVersion: dbB.pragma('user_version', { simple: true }),
+    migrations: dbB.prepare('SELECT id, name, sha256 FROM _migrations ORDER BY id').all(),
+    sentinel: dbB.prepare(`SELECT value FROM settings WHERE key='w3a0_audit_sentinel'`).get(),
+    schemaProjection: auditDatabase(dbB),
+    rowCounts: getRowCounts(dbB)
+  };
 
-  const filterForComparison = (obj) => JSON.parse(JSON.stringify(obj, (k, v) => (k === 'migrations' || k === 'applied_at') ? undefined : v));
-
-  const strA = JSON.stringify(filterForComparison({ objects: aObjects, tables: aTables }));
-  const strB = JSON.stringify(filterForComparison({ objects: bObjects, tables: bTables }));
-
-  if (strA !== strB) {
-    const jsonA = JSON.parse(strA);
-    const jsonB = JSON.parse(strB);
-    let firstDiff = null;
-
-    // Find first diff objects
-    for(let i=0; i<jsonA.objects.length; i++) {
-        if(JSON.stringify(jsonA.objects[i]) !== JSON.stringify(jsonB.objects[i])) {
-            firstDiff = { path: `objects[${i}] (${jsonA.objects[i].name})`, valA: jsonA.objects[i], valB: jsonB.objects[i] };
-            break;
-        }
-    }
-    if(!firstDiff) {
-      for(let i=0; i<jsonA.tables.length; i++) {
-          if(JSON.stringify(jsonA.tables[i]) !== JSON.stringify(jsonB.tables[i])) {
-              firstDiff = { path: `tables[${i}] (${jsonA.tables[i].name})`, valA: jsonA.tables[i], valB: jsonB.tables[i] };
-              break;
-          }
-      }
-    }
-
-    console.error(`Schema parity mismatch at: ${firstDiff ? firstDiff.path : 'unknown'}`);
-    if(firstDiff) {
-       console.error(`A: ${JSON.stringify(firstDiff.valA)}`);
-       console.error(`B: ${JSON.stringify(firstDiff.valB)}`);
-    }
-    throw new Error('W3A0_SCHEMA_PARITY_FAILED');
+  const diffSecondRun = deepEqualAndDiff(snapshotBeforeSecondRun, snapshotAfterSecondRun, 'secondRun');
+  if (diffSecondRun) {
+    throw new Error(`Second run no-op failed at ${diffSecondRun.path}`);
   }
 
   // 18. Derive baselineKind
@@ -224,8 +288,16 @@ try {
     schemaVersion: 1,
     mode: 'structural_parity_audit',
     baselineKind,
-    structuralParity: strA === strB,
-    legacyUpgrade,
+    structuralParity: true,
+    bPre: {
+      userVersion: auditB_pre.pragmas.userVersion,
+      migrations: auditB_pre.migrations.map(m => m.name)
+    },
+    legacyUpgrade: {
+      dataPreserved: true,
+      sentinelPreserved: true,
+      secondRunNoOp: true
+    },
     userVersion: auditA.pragmas.userVersion,
     userVersionB: auditB_post.pragmas.userVersion,
     migrations: auditB_post.migrations,
