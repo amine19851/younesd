@@ -58,12 +58,16 @@ describe('SQLite Migration Runner', () => {
       path.join(realMigrationsDir, '0001_baseline.sql'),
       path.join(fakeMigrationsDir, '0001_baseline.sql')
     );
+    fs.copyFileSync(
+      path.join(realMigrationsDir, '0002_full_schema.sql'),
+      path.join(fakeMigrationsDir, '0002_full_schema.sql')
+    );
 
     // apply it once
     runMigrations(db2, { migrationsDir: fakeMigrationsDir });
 
     // tamper the file
-    fs.appendFileSync(path.join(fakeMigrationsDir, '0001_baseline.sql'), '\n-- tampered\n');
+    fs.appendFileSync(path.join(fakeMigrationsDir, '0002_full_schema.sql'), '\n-- tampered\n');
 
     // run again
     expect(() => {
@@ -79,10 +83,10 @@ describe('SQLite Migration Runner', () => {
     const appDb = dbModule.db;
 
     const version = appDb.pragma('user_version', { simple: true });
-    expect(version).toBeGreaterThanOrEqual(1);
+    expect(version).toBe(2);
 
     const count = appDb.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBeGreaterThanOrEqual(1);
+    expect(count).toBe(2);
   });
 
   it('T4: integrity_check ok on fresh migrated DB', () => {

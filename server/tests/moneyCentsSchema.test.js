@@ -112,9 +112,18 @@ console.log(JSON.stringify(result));
     expect(audit.baselineKind).toBe('full_schema_migration');
     expect(audit.cleanup.temporaryDatabaseRemoved).toBe(true);
     expect(audit.pragmas.integrityCheck).toBe('ok');
-    expect(audit.pragmas.foreignKeyViolations).toEqual([]);
+    expect(audit.pragmas.foreignKeyViolations).toBe(0);
     expect(audit.structuralParity).toBe(true);
+    expect(audit.legacyUpgrade.dataPreserved).toBe(true);
+    expect(audit.legacyUpgrade.sentinelPreserved).toBe(true);
+    expect(audit.legacyUpgrade.secondRunNoOp).toBe(true);
+    expect(audit.userVersion).toBe(2);
+    expect(audit.userVersionB).toBe(2);
     expect(audit.migrations.map(migration => migration.name)).toEqual([
+      '0001_baseline.sql',
+      '0002_full_schema.sql',
+    ]);
+    expect(audit.migrationsA.map(migration => migration.name)).toEqual([
       '0001_baseline.sql',
       '0002_full_schema.sql',
     ]);

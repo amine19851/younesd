@@ -82,9 +82,19 @@ describe('Backup and Restore (Server)', () => {
     const corruptPath = path.join(currentDir, 'corrupt_backup.db');
     fs.copyFileSync(backupDest, corruptPath);
 
-    // Flip a byte in the middle of the SQLite file
+    const tempDb = new Database(corruptPath, { readonly: true });
+    const pageSize = tempDb.pragma('page_size', { simple: true });
+    const rootpage = tempDb
+      .prepare(`SELECT rootpage FROM sqlite_master WHERE type='table' AND name='test_backup_tbl'`)
+      .get().rootpage;
+    tempDb.close();
+
+    expect(rootpage).toBeGreaterThan(1);
+    const offset = (rootpage - 1) * pageSize;
+
     const buffer = fs.readFileSync(corruptPath);
-    buffer[Math.floor(buffer.length / 2)] ^= 0xff; // XOR to flip bits
+    expect(offset).toBeLessThan(buffer.length);
+    buffer[offset] = 0xff; // Invalid B-tree page type byte
     fs.writeFileSync(corruptPath, buffer);
 
     expect(() => {
