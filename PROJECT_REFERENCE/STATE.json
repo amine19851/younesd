@@ -23,7 +23,7 @@
     "mainShaMeasuredAt": "2026-08-08T11:29:04+01:00",
     "mainProtected": false,
     "openPullRequests": 0,
-    "remoteBranchCount": 7,
+    "remoteBranchCount": 8,
     "lastMerge": {
       "pr": 74,
       "mergeCommit": "1942537127e05c8df1372c171efdf682e29e75ff",
@@ -204,11 +204,12 @@
       "rescue/db-whole-dinar-check-s2": "ebc840ce06ce6fbc118ffcddf3d2e7b0e454b222",
       "rescue/shop-good-inventory-2026-07-09": "91aebfe73ddc2d27ddf48a8734e56f859b72a689",
       "rescue/467de9d-app-factory": "467de9dfdaff6b64e27b996131b1551ac9bbc2b6",
-      "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4"
+      "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4",
+      "chore/state-sync-pr74": "c1fbc3280ff33811a78cddf1e4b776d5b7b5929c"
     },
     "mergedButUndeletedBranches": [],
     "branchListMeasuredAt": "2026-08-08T11:29:04+01:00",
-    "branchListNote": "Seven remote branches were measured: main at 1942537 plus six rescue branches; zero open pull requests. The sync branch advances when this file is committed; see STATE-SELF-LAG-01."
+    "branchListNote": "Eight remote branches were measured: main at 1942537, chore/state-sync-pr74 at c1fbc32, plus six rescue branches; zero open pull requests. The sync branch entry intentionally lags its future corrective commit and future merge SHA."
   },
   "identity": {
     "scope": "local",
@@ -230,7 +231,7 @@
     "serverPackageScripts": ["check"],
     "serverEntryPoint": "server/index.js",
     "schemaDirExists": false,
-    "note": "AGENTS.md used to imply server/<file>.js; the real location is server/routes/<file>.js. server/schema/ does not exist on main. 0001 is marker-only and PR #72 measured marker_plus_legacy_bootstrap.",
+    "note": "0001 is the historical marker migration. 0002_full_schema.sql is the full-schema freeze merged through PR #74. PR #72 measured the pre-freeze marker_plus_legacy_bootstrap state.",
     "migrationsDir": "server/migrations/",
     "migrationFiles": [
       "server/migrations/0001_baseline.sql",
@@ -278,19 +279,19 @@
     "coverageBranches": 39.96,
     "coverageFuncs": 47.43,
     "coverageLines": 53.12,
-    "coverageMeasuredAtSha": "1942537127e05c8df1372c171efdf682e29e75ff",
-    "coverageNote": "Coverage drifted slightly from PR #70 baseline, but within 0.15 tolerance.",
+    "coverageMeasuredAtSha": "c1fbc3280ff33811a78cddf1e4b776d5b7b5929c",
+    "coverageNote": "Coverage drifted slightly from PR #70 baseline, but is within 0.15 tolerance, not an exact baseline match.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-08-08T11:29:04+01:00",
+    "lastMeasuredAt": "2026-08-08T11:53:33+01:00",
     "lastMeasuredOn": "chore/state-sync-pr74",
-    "lastMeasuredSha": "1942537127e05c8df1372c171efdf682e29e75ff",
-    "note": "chore/state-sync-pr74 preserved 82 files / 391 tests and both checks succeeded",
+    "lastMeasuredSha": "c1fbc3280ff33811a78cddf1e4b776d5b7b5929c",
+    "note": "local verify:ci/pre-push measurement on chore/state-sync-pr74 preserved 82 files / 391 tests and verify:ci passed",
     "coverageTolerance": 0.15
   },
   "horizon2": {
     "active": "STATE-SYNC-PR74-01",
     "status": "READY",
-    "base": "main@9fc2ec1",
+    "base": "main@1942537",
     "done": [
       "H2-U1",
       "H2-U2",
@@ -357,15 +358,15 @@
       "id": "STATE-SELF-LAG-01",
       "detail": "a STATE.json revision inside a PR cannot contain its own future merge commit SHA",
       "decision": "MITIGATED_BY_SYNC_PR",
-      "mitigation": "this sync records measured base main@1942537 and cannot contain its own future merge commit SHA.",
-      "measuredAt": "2026-08-08T02:02:18+01:00"
+      "mitigation": "this sync mentions both the advancing sync branch and the unknown future merge SHA.",
+      "measuredAt": "2026-08-08T11:53:33+01:00"
     },
     {
       "id": "STATE-STALE-02",
       "detail": "STATE.json must be written from measured GitHub/local output only",
       "decision": "MITIGATING",
-      "mitigation": "this revision measured main, branches, open PRs, PRs #67-#72, current repository files and PR #72 checks.",
-      "measuredAt": "2026-08-08T02:02:18+01:00"
+      "mitigation": "this revision measured main@1942537, branches, open PRs, PRs #67-#74, current repository files and PR #74 checks.",
+      "measuredAt": "2026-08-08T11:53:33+01:00"
     },
     {
       "id": "MERGE-RACE-01",
@@ -387,13 +388,13 @@
       "id": "SCHEMA-DRIFT-01",
       "detail": "The checksum-protected runner exists, but 0001_baseline.sql is marker-only and production schema is still emitted by server/db.js and server/index.js.",
       "decision": "PARTIALLY_FIXED_ON_MAIN",
-      "note": "runner and audits exist, full freeze remains",
+      "note": "runner and audits exist, full-schema freeze merged through PR #74; duplicate legacy writers remain.",
       "evidence": "PR #74 and merge commit 1942537127e05c8df1372c171efdf682e29e75ff",
       "remaining": "remove duplicate legacy schema writers in a separate PR while preserving 0002, *Cents columns, and mirror triggers."
     },
     {
       "id": "W-SEC-01",
-      "detail": "fast-uri CVE-2026-16221; PR #55 lockfile touch remains UNMEASURED for resolution",
+      "detail": "GitHub push warning reported 10 vulnerabilities on default branch (high=6, moderate=4); package-level mapping and resolution remain UNMEASURED. PR #55 lockfile touch remains UNMEASURED for resolution",
       "decision": "OPEN"
     },
     {
@@ -433,7 +434,7 @@
     }
   ],
   "unmeasured": [
-    "CI conclusions on the main push after merge #72",
+    "CI conclusions on the main push after merge #74",
     "exact pass/skip split within the current 391 total tests",
     "whether Playwright e2e passes and runs in CI",
     "whether PR #55 resolved fast-uri in the server dependency tree",
@@ -443,7 +444,7 @@
   "schema": {
     "migrationRunner": "server/migrate.js",
     "migrationsDir": "server/migrations/",
-    "appliedMigrationFile": "server/migrations/0001_baseline.sql",
+    "appliedMigrationFile": "server/migrations/0002_full_schema.sql",
     "staticAudit": "scripts/w3a0-schema-audit.mjs",
     "effectiveAudit": "scripts/w3a0-effective-schema-audit.mjs",
     "pr72Measured": {
