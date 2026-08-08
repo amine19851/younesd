@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-08-08T11:29:04+01:00",
+  "updatedAt": "2026-08-08T12:49:05Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -20,7 +20,7 @@
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
     "mainSha": "1942537127e05c8df1372c171efdf682e29e75ff",
-    "mainShaMeasuredAt": "2026-08-08T11:29:04+01:00",
+    "mainShaMeasuredAt": "2026-08-08T12:49:05Z",
     "mainProtected": false,
     "openPullRequests": 0,
     "remoteBranchCount": 8,
@@ -205,11 +205,11 @@
       "rescue/shop-good-inventory-2026-07-09": "91aebfe73ddc2d27ddf48a8734e56f859b72a689",
       "rescue/467de9d-app-factory": "467de9dfdaff6b64e27b996131b1551ac9bbc2b6",
       "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4",
-      "chore/state-sync-pr74": "c1fbc3280ff33811a78cddf1e4b776d5b7b5929c"
+      "chore/state-sync-pr74": "ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c"
     },
     "mergedButUndeletedBranches": [],
-    "branchListMeasuredAt": "2026-08-08T11:29:04+01:00",
-    "branchListNote": "Eight remote branches were measured: main at 1942537, chore/state-sync-pr74 at c1fbc32, plus six rescue branches; zero open pull requests. The sync branch entry intentionally lags its future corrective commit and future merge SHA."
+    "branchListMeasuredAt": "2026-08-08T12:49:05Z",
+    "branchListNote": "Eight remote branches and zero open PRs were measured at ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c. The entry intentionally cannot contain the future R2 commit or merge SHA."
   },
   "identity": {
     "scope": "local",
@@ -279,13 +279,13 @@
     "coverageBranches": 39.96,
     "coverageFuncs": 47.43,
     "coverageLines": 53.12,
-    "coverageMeasuredAtSha": "c1fbc3280ff33811a78cddf1e4b776d5b7b5929c",
+    "coverageMeasuredAtSha": "ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c",
     "coverageNote": "Coverage drifted slightly from PR #70 baseline, but is within 0.15 tolerance, not an exact baseline match.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-08-08T11:53:33+01:00",
-    "lastMeasuredOn": "chore/state-sync-pr74",
-    "lastMeasuredSha": "c1fbc3280ff33811a78cddf1e4b776d5b7b5929c",
-    "note": "local verify:ci/pre-push measurement on chore/state-sync-pr74 preserved 82 files / 391 tests and verify:ci passed",
+    "lastMeasuredAt": "2026-08-08T12:49:05Z",
+    "lastMeasuredOn": "chore/state-sync-pr74@ebe8906 clean-head pre-R2",
+    "lastMeasuredSha": "ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c",
+    "note": "local verify:ci passed on clean ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c.",
     "coverageTolerance": 0.15
   },
   "horizon2": {
@@ -359,14 +359,14 @@
       "detail": "a STATE.json revision inside a PR cannot contain its own future merge commit SHA",
       "decision": "MITIGATED_BY_SYNC_PR",
       "mitigation": "this sync mentions both the advancing sync branch and the unknown future merge SHA.",
-      "measuredAt": "2026-08-08T11:53:33+01:00"
+      "measuredAt": "2026-08-08T12:49:05Z"
     },
     {
       "id": "STATE-STALE-02",
       "detail": "STATE.json must be written from measured GitHub/local output only",
       "decision": "MITIGATING",
       "mitigation": "this revision measured main@1942537, branches, open PRs, PRs #67-#74, current repository files and PR #74 checks.",
-      "measuredAt": "2026-08-08T11:53:33+01:00"
+      "measuredAt": "2026-08-08T12:49:05Z"
     },
     {
       "id": "MERGE-RACE-01",
