@@ -35,37 +35,38 @@
       "additions": 287,
       "deletions": 0,
       "desktopCiConclusion": "success",
-      "serverCiConclusion": "success"
+      "serverCiConclusion": "success",
+      "mergedBy": "phonebip17-hash"
     },
     "previousMerges": [
       {
         "pr": 71,
-        "mergeCommit": "85e96b9",
+        "mergeCommit": "85e96b9dc5fec38700184649875384eccedfba97",
         "size": "W3-A0 static schema audit"
       },
       {
         "pr": 70,
-        "mergeCommit": "92e6a2c",
+        "mergeCommit": "92e6a2c49e2360a0f8a838d85641177041873908",
         "size": "whole-dinar settled return lines"
       },
       {
         "pr": 69,
-        "mergeCommit": "b07ec14",
+        "mergeCommit": "b07ec149c931abb978e479ac8b58be07d16fed9e",
         "size": "platform-stable test ratchet"
       },
       {
         "pr": 68,
-        "mergeCommit": "c142fbc",
+        "mergeCommit": "c142fbc0608e4b51f3eac3302bc298d922f24087",
         "size": "versioned SQLite migration runner"
       },
       {
         "pr": 67,
-        "mergeCommit": "731031ec",
+        "mergeCommit": "731031ec6d236ca202463d7b9e957f76fa7a3ed0",
         "size": "multidimensional quality ratchet"
       },
       {
         "pr": 66,
-        "mergeCommit": "d141b7b0",
+        "mergeCommit": "d141b7b0d9ed53f7a61ec783e8e1efe814e2c251",
         "size": "STATE sync through #65"
       },
       {
@@ -188,8 +189,8 @@
       "rescue/shop-good-inventory-2026-07-09": "91aebfe73ddc2d27ddf48a8734e56f859b72a689"
     },
     "mergedButUndeletedBranches": [],
-    "branchListMeasuredAt": "2026-08-06T20:35:00+01:00",
-    "branchListNote": "list_branches 2026-08-06: 7 remotes \u2014 main@efa56e9 and 6 rescue/* including db-whole-dinar-check-s2@ebc840ce. PR #63 closed unmerged. Zero open pull requests."
+    "branchListMeasuredAt": "2026-08-08T02:02:18+01:00",
+    "branchListNote": "Eight remote branches were measured before commit 046e452: chore/state-sync-pr72 and main at 9fc2ec1 plus six rescue branches; zero open pull requests. The sync branch advances when this file is committed; see STATE-SELF-LAG-01."
   },
   "identity": {
     "scope": "local",
@@ -198,8 +199,8 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-07-30T18:10:00+01:00",
-    "measuredFrom": "[REMOTE@6f0766e]",
+    "measuredAt": "2026-08-08T02:02:18+01:00",
+    "measuredFrom": "[REMOTE@9fc2ec1]",
     "routesDir": "server/routes/",
     "routeFiles": {
       "reportRoutes": "server/routes/reportRoutes.js",
@@ -211,7 +212,14 @@
     "serverPackageScripts": ["check"],
     "serverEntryPoint": "server/index.js",
     "schemaDirExists": false,
-    "note": "AGENTS.md used to imply server/<file>.js; the real location is server/routes/<file>.js. server/schema/ does not exist on main."
+    "note": "AGENTS.md used to imply server/<file>.js; the real location is server/routes/<file>.js. server/schema/ does not exist on main. 0001 is marker-only and PR #72 measured marker_plus_legacy_bootstrap.",
+    "migrationsDir": "server/migrations/",
+    "migrationFiles": ["server/migrations/0001_baseline.sql"],
+    "migrationRunner": "server/migrate.js",
+    "schemaAuditScripts": [
+      "scripts/w3a0-schema-audit.mjs",
+      "scripts/w3a0-effective-schema-audit.mjs"
+    ]
   },
   "agentWriteChannel": {
     "provider": "notion-github-mcp",
@@ -249,10 +257,10 @@
     "coverageBranches": 40.04,
     "coverageFuncs": 47.52,
     "coverageLines": 53.17,
-    "coverageMeasuredAtSha": "a82e2580",
+    "coverageMeasuredAtSha": "a82e2580e7517cbe1f21758e02e04c17d514eb1f",
     "coverageNote": "Coverage source = PR #70 head a82e2580",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-08-08T02:02:18+01:00",
+    "lastMeasuredAt": "2026-08-07T22:07:53Z",
     "lastMeasuredOn": "PR #72",
     "lastMeasuredSha": "8994b0408c68909c1fc2dda53c8c2fe8fd1be0fa",
     "note": "PR #72 preserved 82 files / 391 tests and both checks succeeded",
@@ -260,10 +268,10 @@
   },
   "horizon2": {
     "active": "SCHEMA-DRIFT-01 / W3-A0",
-    "status": "IN_PROGRESS",
+    "status": "READY",
     "base": "main@9fc2ec1",
     "done": ["H2-U1", "H2-U2", "PR #69", "PR #70", "PR #71", "PR #72"],
-    "next": [],
+    "next": ["W3-A0 full-schema freeze"],
     "closedWaveD": true,
     "w3a0Requirements": [
       "a NEW numbered full-schema migration",
@@ -293,7 +301,7 @@
       "fixedCommit": "efa56e9193e1fab6570690a2701951f86cc513d3",
       "fixedAt": "2026-08-06T18:22:50Z",
       "head": "c2d7cd987df351e1a476508c9b1b16f1a6288f81",
-      "fixDetail": "PR #65: verifyBackupFile after backup (size, integrity_check, row counts, user_version, manifest .manifest.json); createBackup alias repaired for system routes; await on POST /backup; T1\u2013T5 tests (happy, too-small, corrupt, restore, alias). 4 files +202/-39."
+      "fixDetail": "PR #65: verifyBackupFile after backup (size, integrity_check, row counts, user_version, manifest .manifest.json); createBackup alias repaired for system routes; await on POST /backup; T1-T5 tests (happy, too-small, corrupt, restore, alias). 4 files +202/-39."
     },
     {
       "id": "RATCHET-BLIND-01",
@@ -320,14 +328,15 @@
       "id": "STATE-SELF-LAG-01",
       "detail": "a STATE.json revision inside a PR cannot contain its own future merge commit SHA",
       "decision": "MITIGATED_BY_SYNC_PR",
-      "mitigation": "post-merge sync PR pattern; this revision syncs through #65 and will lag its own merge SHA",
-      "measuredAt": "2026-08-06T20:35:00+01:00"
+      "mitigation": "this revision is measured through PR #72 and will intentionally lag its own future merge SHA.",
+      "measuredAt": "2026-08-08T02:02:18+01:00"
     },
     {
       "id": "STATE-STALE-02",
       "detail": "STATE.json must be written from measured GitHub/local output only",
       "decision": "MITIGATING",
-      "mitigation": "this revision measured via GitHub list_commits, list_branches, list_pull_requests, pull_request_read #65, get_file_contents on 2026-08-06"
+      "mitigation": "this revision measured main, branches, open PRs, PRs #67-#72, current repository files and PR #72 checks.",
+      "measuredAt": "2026-08-08T02:02:18+01:00"
     },
     {
       "id": "MERGE-RACE-01",
@@ -347,13 +356,15 @@
     },
     {
       "id": "SCHEMA-DRIFT-01",
-      "detail": "no committed schema baseline and no migration runner",
+      "detail": "The checksum-protected runner exists, but 0001_baseline.sql is marker-only and production schema is still emitted by server/db.js and server/index.js.",
       "decision": "IN_PROGRESS",
-      "note": "runner and audits exist, full freeze remains"
+      "note": "runner and audits exist, full freeze remains",
+      "evidence": "PR #71 static audit; PR #72 isolated effective audit",
+      "remaining": "new numbered full-schema migration plus parity proof, then removal of duplicate legacy schema writers"
     },
     {
       "id": "W-SEC-01",
-      "detail": "remains OPEN/UNMEASURED",
+      "detail": "fast-uri CVE-2026-16221; PR #55 lockfile touch remains UNMEASURED for resolution",
       "decision": "OPEN"
     },
     {
@@ -374,7 +385,7 @@
     {
       "id": "RETURNS-SPLIT-REMAINDER-01",
       "decision": "FIXED_ON_MAIN",
-      "fixedInPr": [46, 58]
+      "fixedInPr": [46, 58, 70]
     },
     {
       "id": "INVENTORY-PURCHASE-FLOAT-01",
@@ -393,11 +404,12 @@
     }
   ],
   "unmeasured": [
-    "CI conclusions on main push after merge #65 (CI-MAIN-UNREADABLE-01)",
-    "full coverage percentages on main@efa56e9 (last coverage at d7a768f)",
-    "column shapes of loans, loan_payments, expenses, fixed_assets (TREASURY-NO-CENTS remainder)",
-    "whether e2e Playwright passes",
-    "whether PR #55 resolved fast-uri in server tree (W-SEC-01)"
+    "CI conclusions on the main push after merge #72",
+    "exact pass/skip split within the current 391 total tests",
+    "whether Playwright e2e passes and runs in CI",
+    "whether PR #55 resolved fast-uri in the server dependency tree",
+    "remaining TREASURY-NO-CENTS column/write-path completeness",
+    "future merge SHA of this STATE sync PR"
   ],
   "schema": {
     "migrationRunner": "server/migrate.js",
