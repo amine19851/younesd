@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-const root = process.cwd();
+const root = path.resolve(process.argv[2] || process.cwd());
 const serverEntry = path.join(root, "server", "index.js");
 const migratePath = path.join(root, "server", "migrate.js");
 const migrationsDir = path.join(root, "server", "migrations");
@@ -76,7 +76,7 @@ function auditDatabase(database) {
   });
 
   const migrations = tables.some(t => t.name === '_migrations')
-    ? database.prepare('SELECT id, name, sha256 FROM _migrations ORDER BY id').all()
+    ? database.prepare('SELECT id, name, sha256, applied_at FROM _migrations ORDER BY id').all()
     : [];
 
   const objectCounts = Object.fromEntries(['table', 'index', 'trigger', 'view'].map(type => [
@@ -194,9 +194,10 @@ try {
     auditB_pre.migrations.length !== 1 ||
     auditB_pre.migrations[0].name !== '0001_baseline.sql' ||
     auditB_pre.migrations.some(m => m.name === '0002_full_schema.sql') ||
-    !auditB_pre.tables.some(t => t.name === '_schema_baseline_marker')
+    !auditB_pre.tables.some(t => t.name === '_schema_baseline_marker') ||
+    !wasTestInjectionUsed
   ) {
-    throw new Error(`W3A0_LEGACY_BASELINE_NOT_INDEPENDENT: B-pre state is incorrect (userVersion=${auditB_pre.pragmas.userVersion}, migrations=${auditB_pre.migrations.length})`);
+    throw new Error(`W3A0_LEGACY_BASELINE_NOT_INDEPENDENT: B-pre state is incorrect (userVersion=${auditB_pre.pragmas.userVersion}, migrations=${auditB_pre.migrations.length}, injected=${wasTestInjectionUsed})`);
   }
 
   // 14. Compare migration database A against B-pre
@@ -237,23 +238,34 @@ try {
     throw new Error('B-post state is incorrect');
   }
 
-  for (const t of Object.keys(rowCounts_pre)) {
-    if (t === '_migrations') continue;
-    if (rowCounts_pre[t] !== rowCounts_post[t]) {
-       throw new Error(`Data preservation failed for table ${t}: pre=${rowCounts_pre[t]}, post=${rowCounts_post[t]}`);
-    }
+  const filteredRowCounts_pre = Object.fromEntries(
+    Object.entries(rowCounts_pre).filter(([t]) => t !== '_migrations' && t !== '_schema_baseline_marker')
+  );
+  const filteredRowCounts_post = Object.fromEntries(
+    Object.entries(rowCounts_post).filter(([t]) => t !== '_migrations' && t !== '_schema_baseline_marker')
+  );
+  const diffRowCounts = deepEqualAndDiff(filteredRowCounts_pre, filteredRowCounts_post, 'rowCounts');
+  if (diffRowCounts) {
+    console.error(`Row count mismatch at: ${diffRowCounts.path}`);
+    console.error(`Pre: ${JSON.stringify(diffRowCounts.valA)}`);
+    console.error(`Post: ${JSON.stringify(diffRowCounts.valB)}`);
+    throw new Error('W3A0_ROW_COUNT_MUTATED');
   }
 
   const diffPostObjects = checkDiff(auditB_pre.objects, auditB_post.objects, 'objects', ignoreFilter);
   const diffPostTables = checkDiff(auditB_pre.tables, auditB_post.tables, 'tables', ignoreFilter);
   if (diffPostObjects || diffPostTables) {
-     throw new Error('Schema projection mutated after 0002');
+    const diff = diffPostObjects || diffPostTables;
+    console.error(`Schema post-mutation mismatch at: ${diff.path}`);
+    console.error(`Pre: ${JSON.stringify(diff.valA)}`);
+    console.error(`Post: ${JSON.stringify(diff.valB)}`);
+    throw new Error('W3A0_SCHEMA_PROJECTION_MUTATED');
   }
 
   // 17. Run migrations on B a second time
   const snapshotBeforeSecondRun = {
     userVersion: dbB.pragma('user_version', { simple: true }),
-    migrations: dbB.prepare('SELECT id, name, sha256 FROM _migrations ORDER BY id').all(),
+    migrations: dbB.prepare('SELECT id, name, sha256, applied_at FROM _migrations ORDER BY id').all(),
     sentinel: dbB.prepare(`SELECT value FROM settings WHERE key='w3a0_audit_sentinel'`).get(),
     schemaProjection: auditDatabase(dbB),
     rowCounts: getRowCounts(dbB)
@@ -263,7 +275,7 @@ try {
   
   const snapshotAfterSecondRun = {
     userVersion: dbB.pragma('user_version', { simple: true }),
-    migrations: dbB.prepare('SELECT id, name, sha256 FROM _migrations ORDER BY id').all(),
+    migrations: dbB.prepare('SELECT id, name, sha256, applied_at FROM _migrations ORDER BY id').all(),
     sentinel: dbB.prepare(`SELECT value FROM settings WHERE key='w3a0_audit_sentinel'`).get(),
     schemaProjection: auditDatabase(dbB),
     rowCounts: getRowCounts(dbB)
@@ -294,6 +306,9 @@ try {
       migrations: auditB_pre.migrations.map(m => m.name)
     },
     legacyUpgrade: {
+      injectionUsed: wasTestInjectionUsed,
+      schemaUnchanged: true,
+      rowCountsUnchanged: true,
       dataPreserved: true,
       sentinelPreserved: true,
       secondRunNoOp: true
