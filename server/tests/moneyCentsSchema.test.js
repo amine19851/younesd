@@ -101,20 +101,43 @@ console.log(JSON.stringify(result));
     });
 
     const auditScriptPath = path.join(process.cwd(), 'scripts', 'w3a0-effective-schema-audit.mjs');
+    const dummyCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-dummy-cwd-'));
     const auditOutput = execFileSync(process.execPath, [auditScriptPath, process.cwd()], {
-      cwd: process.cwd(),
+      cwd: dummyCwd,
       encoding: 'utf8',
       maxBuffer: 10 * 1024 * 1024,
     });
+    try {
+      fs.rmSync(dummyCwd, { recursive: true, force: true });
+    } catch {
+      // Error ignored intentionally
+    }
     const audit = JSON.parse(auditOutput);
 
-    expect(audit.mode).toBe('isolated_fresh_database_audit');
-    expect(audit.source).toBe('server/index.js');
-    expect(audit.baselineKind).toBe('marker_plus_legacy_bootstrap');
+    expect(audit.mode).toBe('structural_parity_audit');
+    expect(audit.baselineKind).toBe('full_schema_migration');
     expect(audit.cleanup.temporaryDatabaseRemoved).toBe(true);
     expect(audit.pragmas.integrityCheck).toBe('ok');
-    expect(audit.pragmas.foreignKeyViolations).toEqual([]);
-    expect(audit.migrations.map(migration => migration.name)).toEqual(['0001_baseline.sql']);
+    expect(audit.pragmas.foreignKeyViolations).toBe(0);
+    expect(audit.structuralParity).toBe(true);
+    expect(audit.bPre.userVersion).toBe(1);
+    expect(audit.bPre.migrations).toEqual(['0001_baseline.sql']);
+    expect(audit.legacyUpgrade.injectionUsed).toBe(true);
+    expect(audit.legacyUpgrade.schemaUnchanged).toBe(true);
+    expect(audit.legacyUpgrade.rowCountsUnchanged).toBe(true);
+    expect(audit.legacyUpgrade.dataPreserved).toBe(true);
+    expect(audit.legacyUpgrade.sentinelPreserved).toBe(true);
+    expect(audit.legacyUpgrade.secondRunNoOp).toBe(true);
+    expect(audit.userVersion).toBe(2);
+    expect(audit.userVersionB).toBe(2);
+    expect(audit.migrations.map(migration => migration.name)).toEqual([
+      '0001_baseline.sql',
+      '0002_full_schema.sql',
+    ]);
+    expect(audit.migrationsA.map(migration => migration.name)).toEqual([
+      '0001_baseline.sql',
+      '0002_full_schema.sql',
+    ]);
     expect(audit.tables.map(table => table.name)).toEqual([
       '_migrations',
       '_schema_baseline_marker',
@@ -145,6 +168,5 @@ console.log(JSON.stringify(result));
     expect(audit.money.centsColumns).toHaveLength(16);
     expect(audit.money.moneyTriggerNames).toHaveLength(32);
     expect(audit.money.realColumns).toHaveLength(17);
-    expect(audit.schemaSha256).toMatch(/^[a-f0-9]{64}$/);
   });
 });
