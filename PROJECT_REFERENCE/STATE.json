@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-08-06T20:35:00+01:00",
+  "updatedAt": "2026-08-08T02:02:18+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -19,27 +19,55 @@
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "efa56e9193e1fab6570690a2701951f86cc513d3",
-    "mainShaMeasuredAt": "2026-08-06T20:35:00+01:00",
+    "mainSha": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
+    "mainShaMeasuredAt": "2026-08-08T02:02:18+01:00",
     "mainProtected": false,
     "openPullRequests": 0,
-    "remoteBranchCount": 7,
+    "remoteBranchCount": 8,
     "lastMerge": {
-      "pr": 65,
-      "mergeCommit": "efa56e9193e1fab6570690a2701951f86cc513d3",
-      "base": "4d67bb5b6f306d298874e33908ec9c2ad9e72a65",
-      "head": "c2d7cd987df351e1a476508c9b1b16f1a6288f81",
-      "mergedAt": "2026-08-06T18:22:50Z",
-      "mergedBy": "phonebip17-hash",
-      "changedFiles": 4,
-      "additions": 202,
-      "deletions": 39,
-      "title": "fix(backup): verify backups and repair createBackup wiring",
-      "desktopCiConclusion": "UNMEASURED",
-      "serverCiConclusion": "UNMEASURED",
-      "note": "CI conclusions on the PR head were not readable after merge (check_runs empty at read time); local gate claimed in PR body: TSC 39/39, 81 test files, 384 tests, verify:ci exit 0"
+      "pr": 72,
+      "mergeCommit": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
+      "base": "85e96b9dc5fec38700184649875384eccedfba97",
+      "head": "8994b0408c68909c1fc2dda53c8c2fe8fd1be0fa",
+      "mergedAt": "2026-08-07T22:09:00Z",
+      "title": "test(db): measure effective fresh schema",
+      "changedFiles": 2,
+      "additions": 287,
+      "deletions": 0,
+      "desktopCiConclusion": "success",
+      "serverCiConclusion": "success"
     },
     "previousMerges": [
+      {
+        "pr": 71,
+        "mergeCommit": "85e96b9",
+        "size": "W3-A0 static schema audit"
+      },
+      {
+        "pr": 70,
+        "mergeCommit": "92e6a2c",
+        "size": "whole-dinar settled return lines"
+      },
+      {
+        "pr": 69,
+        "mergeCommit": "b07ec14",
+        "size": "platform-stable test ratchet"
+      },
+      {
+        "pr": 68,
+        "mergeCommit": "c142fbc",
+        "size": "versioned SQLite migration runner"
+      },
+      {
+        "pr": 67,
+        "mergeCommit": "731031ec",
+        "size": "multidimensional quality ratchet"
+      },
+      {
+        "pr": 66,
+        "mergeCommit": "d141b7b0",
+        "size": "STATE sync through #65"
+      },
       {
         "pr": 64,
         "mergeCommit": "4d67bb5b6f306d298874e33908ec9c2ad9e72a65",
@@ -150,7 +178,8 @@
       }
     ],
     "remoteBranches": {
-      "main": "efa56e9193e1fab6570690a2701951f86cc513d3",
+      "main": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
+      "chore/state-sync-pr72": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
       "rescue/467de9d-app-factory": "467de9dfdaff6b64e27b996131b1551ac9bbc2b6",
       "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4",
       "rescue/ad42bb80-audited-baseline": "ad42bb80d63d8345f1279a4216d73531c16e06db",
@@ -160,7 +189,7 @@
     },
     "mergedButUndeletedBranches": [],
     "branchListMeasuredAt": "2026-08-06T20:35:00+01:00",
-    "branchListNote": "list_branches 2026-08-06: 7 remotes — main@efa56e9 and 6 rescue/* including db-whole-dinar-check-s2@ebc840ce. PR #63 closed unmerged. Zero open pull requests."
+    "branchListNote": "list_branches 2026-08-06: 7 remotes \u2014 main@efa56e9 and 6 rescue/* including db-whole-dinar-check-s2@ebc840ce. PR #63 closed unmerged. Zero open pull requests."
   },
   "identity": {
     "scope": "local",
@@ -212,29 +241,36 @@
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 39,
     "measuredTscErrors": 39,
-    "testFiles": 81,
-    "testsPassed": 384,
-    "testsSkipped": 1,
-    "testsTotal": 385,
-    "coverageStmts": 51.71,
-    "coverageBranches": 39.74,
-    "coverageFuncs": 47.27,
-    "coverageLines": 52.55,
-    "coverageMeasuredAtSha": "d7a768f4921353ec06c625085e5fd3511fbea82a",
-    "coverageNote": "coverage percentages last fully measured on home-D at d7a768f; not re-measured on efa56e9 after U4. U4 PR body reported test file/count only.",
+    "testFiles": 82,
+    "testsPassed": null,
+    "testsSkipped": null,
+    "testsTotal": 391,
+    "coverageStmts": 52.32,
+    "coverageBranches": 40.04,
+    "coverageFuncs": 47.52,
+    "coverageLines": 53.17,
+    "coverageMeasuredAtSha": "a82e2580",
+    "coverageNote": "Coverage source = PR #70 head a82e2580",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-08-06T18:09:59Z",
-    "lastMeasuredOn": "U4-PR-body-c2d7cd9",
-    "lastMeasuredSha": "c2d7cd987df351e1a476508c9b1b16f1a6288f81",
-    "note": "U4 local gate from PR #65 body at c2d7cd9: TSC_ERRORS=39 BASELINE=39, Test Files 81, Tests 384, VERIFY_CI_EXIT=0. Coverage still the d7a768f measurement unless re-run. quality-baseline.json remains tsc-only (schemaVersion absent) until H2-U1."
+    "lastMeasuredAt": "2026-08-08T02:02:18+01:00",
+    "lastMeasuredOn": "PR #72",
+    "lastMeasuredSha": "8994b0408c68909c1fc2dda53c8c2fe8fd1be0fa",
+    "note": "PR #72 preserved 82 files / 391 tests and both checks succeeded",
+    "coverageTolerance": 0.15
   },
   "horizon2": {
-    "active": "H2-U1-RATCHET-01",
-    "status": "READY",
-    "base": "main@efa56e9",
-    "done": ["U4-MEASURE", "U4-IMPL-#65"],
-    "next": ["H2-U1 multi-dimension ratchet", "H2-U2 migrations after U1"],
-    "closedWaveD": true
+    "active": "SCHEMA-DRIFT-01 / W3-A0",
+    "status": "IN_PROGRESS",
+    "base": "main@9fc2ec1",
+    "done": ["H2-U1", "H2-U2", "PR #69", "PR #70", "PR #71", "PR #72"],
+    "next": [],
+    "closedWaveD": true,
+    "w3a0Requirements": [
+      "a NEW numbered full-schema migration",
+      "no modification of applied 0001_baseline.sql",
+      "preservation of MINOR=100, *Cents columns and required mirror triggers",
+      "deletion of legacy schema writers only after fresh-schema parity proof"
+    ]
   },
   "rules": {
     "file": "AGENTS.md",
@@ -257,21 +293,22 @@
       "fixedCommit": "efa56e9193e1fab6570690a2701951f86cc513d3",
       "fixedAt": "2026-08-06T18:22:50Z",
       "head": "c2d7cd987df351e1a476508c9b1b16f1a6288f81",
-      "fixDetail": "PR #65: verifyBackupFile after backup (size, integrity_check, row counts, user_version, manifest .manifest.json); createBackup alias repaired for system routes; await on POST /backup; T1–T5 tests (happy, too-small, corrupt, restore, alias). 4 files +202/-39."
+      "fixDetail": "PR #65: verifyBackupFile after backup (size, integrity_check, row counts, user_version, manifest .manifest.json); createBackup alias repaired for system routes; await on POST /backup; T1\u2013T5 tests (happy, too-small, corrupt, restore, alias). 4 files +202/-39."
     },
     {
       "id": "RATCHET-BLIND-01",
       "detail": "scripts/typecheck-ratchet.mjs counts ': error TS' lines and prints only the count; quality-baseline.json is tsc-only so tests/coverage can collapse without gate failure",
-      "decision": "OPEN",
+      "decision": "FIXED_ON_MAIN",
       "fix": "H2-U1-RATCHET-01 multi-dimension ratchet + print offending tsc lines on regression",
-      "filedAt": "2026-07-30T17:20:00+01:00"
+      "filedAt": "2026-07-30T17:20:00+01:00",
+      "fixDetail": "via #67 and #69"
     },
     {
       "id": "CI-TEETH-01",
       "detail": "strengthen CI: e2e in CI, coverage ratchet, meaningful green",
       "decision": "PARTIALLY_FIXED",
       "measuredAt": "2026-08-06T20:35:00+01:00",
-      "fixDetail": "PR #47 removed broken server test script. Coverage multi-dimension ratchet still OPEN as H2-U1. Playwright e2e still not in CI."
+      "fixDetail": "Playwright e2e remains UNMEASURED"
     },
     {
       "id": "BRANCH-S2-ALT-01",
@@ -311,12 +348,12 @@
     {
       "id": "SCHEMA-DRIFT-01",
       "detail": "no committed schema baseline and no migration runner",
-      "decision": "OPEN",
-      "note": "blocked behind H2-U1 then H2-U2 migrations"
+      "decision": "IN_PROGRESS",
+      "note": "runner and audits exist, full freeze remains"
     },
     {
       "id": "W-SEC-01",
-      "detail": "fast-uri CVE-2026-16221; PR #55 lockfile touch UNMEASURED for resolution",
+      "detail": "remains OPEN/UNMEASURED",
       "decision": "OPEN"
     },
     {
@@ -361,5 +398,29 @@
     "column shapes of loans, loan_payments, expenses, fixed_assets (TREASURY-NO-CENTS remainder)",
     "whether e2e Playwright passes",
     "whether PR #55 resolved fast-uri in server tree (W-SEC-01)"
-  ]
+  ],
+  "schema": {
+    "migrationRunner": "server/migrate.js",
+    "migrationsDir": "server/migrations/",
+    "appliedMigrationFile": "server/migrations/0001_baseline.sql",
+    "staticAudit": "scripts/w3a0-schema-audit.mjs",
+    "effectiveAudit": "scripts/w3a0-effective-schema-audit.mjs",
+    "pr72Measured": {
+      "baselineKind": "marker_plus_legacy_bootstrap",
+      "tables": 19,
+      "explicitIndexes": 12,
+      "triggers": 34,
+      "moneyMirrorTriggers": 32,
+      "centsColumns": 16,
+      "realColumns": 17,
+      "integrityCheck": "ok",
+      "foreignKeyViolations": 0
+    },
+    "decisions": [
+      "ADR-D1 keeps MINOR=100 for storage and computation.",
+      "Whole dinars are enforced at user boundaries.",
+      "Integer-dinar storage (MINOR=1) was rejected.",
+      "Do NOT say that *Cents columns or mirror triggers should be deleted."
+    ]
+  }
 }
