@@ -108,13 +108,16 @@ console.log(JSON.stringify(result));
     });
     const audit = JSON.parse(auditOutput);
 
-    expect(audit.mode).toBe('isolated_fresh_database_audit');
-    expect(audit.source).toBe('server/index.js');
-    expect(audit.baselineKind).toBe('marker_plus_legacy_bootstrap');
+    expect(audit.mode).toBe('structural_parity_audit');
+    expect(audit.baselineKind).toBe('full_schema_migration');
     expect(audit.cleanup.temporaryDatabaseRemoved).toBe(true);
     expect(audit.pragmas.integrityCheck).toBe('ok');
     expect(audit.pragmas.foreignKeyViolations).toEqual([]);
-    expect(audit.migrations.map(migration => migration.name)).toEqual(['0001_baseline.sql']);
+    expect(audit.structuralParity).toBe(true);
+    expect(audit.migrations.map(migration => migration.name)).toEqual([
+      '0001_baseline.sql',
+      '0002_full_schema.sql',
+    ]);
     expect(audit.tables.map(table => table.name)).toEqual([
       '_migrations',
       '_schema_baseline_marker',
@@ -145,6 +148,5 @@ console.log(JSON.stringify(result));
     expect(audit.money.centsColumns).toHaveLength(16);
     expect(audit.money.moneyTriggerNames).toHaveLength(32);
     expect(audit.money.realColumns).toHaveLength(17);
-    expect(audit.schemaSha256).toMatch(/^[a-f0-9]{64}$/);
   });
 });

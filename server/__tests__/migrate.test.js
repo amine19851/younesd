@@ -20,7 +20,7 @@ describe('SQLite Migration Runner', () => {
     }
   });
 
-  it('T1: fresh temp DB file + runMigrations -> user_version === 1, idempotent', () => {
+  it('T1: fresh temp DB file + runMigrations -> user_version === 2, idempotent', () => {
     const dbPath = path.join(tempDir, 't1.sqlite');
     const db = new Database(dbPath);
 
@@ -30,15 +30,18 @@ describe('SQLite Migration Runner', () => {
     runMigrations(db, { migrationsDir });
 
     const version = db.pragma('user_version', { simple: true });
-    expect(version).toBe(1);
+    expect(version).toBe(2);
 
     const row = db.prepare('SELECT * FROM _migrations WHERE name = ?').get('0001_baseline.sql');
     expect(row).toBeDefined();
 
+    const row2 = db.prepare('SELECT * FROM _migrations WHERE name = ?').get('0002_full_schema.sql');
+    expect(row2).toBeDefined();
+
     // Second run should be idempotent
     runMigrations(db, { migrationsDir });
     const count = db.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(1);
+    expect(count).toBe(2);
     db.close();
   });
 

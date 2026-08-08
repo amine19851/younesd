@@ -8,10 +8,12 @@ import { createRequire } from "node:module";
 
 const root = path.resolve(process.argv[2] || process.cwd());
 const serverEntry = path.join(root, "server", "index.js");
-const tempDirectory = fs.mkdtempSync(
-  path.join(os.tmpdir(), "superpos-w3a0-effective-schema-"),
-);
+const migratePath = path.join(root, "server", "migrate.js");
+
+const tempDirectoryA = fs.mkdtempSync(path.join(os.tmpdir(), "superpos-w3a0-audit-a-"));
+const tempDirectoryB = fs.mkdtempSync(path.join(os.tmpdir(), "superpos-w3a0-audit-b-"));
 const require = createRequire(import.meta.url);
+const Database = require(path.join(root, "server", "node_modules", "better-sqlite3"));
 const originalConsoleLog = console.log;
 const originalConsoleError = console.error;
 const bootMessages = [];
@@ -37,12 +39,12 @@ function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
-function removeTemporaryDirectory() {
+function removeTemporaryDirectory(dir) {
   let lastError;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
-      fs.rmSync(tempDirectory, { recursive: true, force: true });
-      return !fs.existsSync(tempDirectory);
+      fs.rmSync(dir, { recursive: true, force: true });
+      return !fs.existsSync(dir);
     } catch (error) {
       lastError = error;
     }
@@ -50,29 +52,12 @@ function removeTemporaryDirectory() {
   throw lastError;
 }
 
-let database;
-let result;
-let failure;
+function normalizeSql(sql) {
+  if (!sql) return sql;
+  return sql.replace(/\s+/g, ' ').trim();
+}
 
-try {
-  if (!fs.existsSync(serverEntry)) {
-    throw new Error(`Required path is missing: ${serverEntry}`);
-  }
-
-  process.env.DATABASE_DIR = tempDirectory;
-  process.env.NODE_ENV = "test";
-  process.env.JWT_SECRET =
-    process.env.JWT_SECRET || "w3a0-effective-schema-audit-secret";
-
-  console.log = (...values) => {
-    bootMessages.push({ level: "log", text: formatMessage(values) });
-  };
-  console.error = (...values) => {
-    bootMessages.push({ level: "error", text: formatMessage(values) });
-  };
-
-  ({ db: database } = require(serverEntry));
-
+function auditDatabase(database) {
   const objects = database
     .prepare(
       `
@@ -88,7 +73,7 @@ try {
       type: row.type,
       name: row.name,
       tableName: row.tableName,
-      sql: row.sql,
+      sql: normalizeSql(row.sql),
     }));
 
   const tableNames = objects
@@ -114,7 +99,6 @@ try {
       .prepare(`PRAGMA foreign_key_list(${quotedTable})`)
       .all()
       .map((foreignKey) => ({
-        id: foreignKey.id,
         sequence: foreignKey.seq,
         referencedTable: foreignKey.table,
         from: foreignKey.from,
@@ -139,7 +123,7 @@ try {
 
   const migrations = tableNames.includes("_migrations")
     ? database
-        .prepare("SELECT id, name, sha256 FROM _migrations ORDER BY id")
+        .prepare("SELECT name FROM _migrations ORDER BY id")
         .all()
     : [];
 
@@ -184,35 +168,87 @@ try {
     .map((object) => object.name)
     .sort();
 
-  const schemaPayload = { objects, tables, migrations };
-  const hasBaselineMarker = tableNames.includes("_schema_baseline_marker");
-  const hasApplicationTables = tableNames.includes("products");
+  const pragmas = {
+    integrityCheck: database.pragma("integrity_check", { simple: true }),
+    foreignKeyViolations: database.pragma("foreign_key_check"),
+    userVersion: database.pragma("user_version", { simple: true }),
+  };
+
+  return {
+    objects,
+    tables,
+    migrations,
+    objectCounts,
+    moneyCentsColumns,
+    realColumns,
+    moneyTriggerNames,
+    pragmas
+  };
+}
+
+let result;
+let failure;
+let dbA;
+let dbB;
+
+try {
+  if (!fs.existsSync(serverEntry) || !fs.existsSync(migratePath)) {
+    throw new Error(`Required path is missing`);
+  }
+
+  // --- Database A: migration-only ---
+  const { runMigrations } = require(migratePath);
+  dbA = new Database(path.join(tempDirectoryA, "database.sqlite"));
+  runMigrations(dbA);
+  const auditA = auditDatabase(dbA);
+
+  // --- Database B: normal-boot ---
+  process.env.DATABASE_DIR = tempDirectoryB;
+  process.env.NODE_ENV = "test";
+  process.env.JWT_SECRET = "w3a0-effective-schema-audit-secret";
+
+  console.log = (...values) => {
+    bootMessages.push({ level: "log", text: formatMessage(values) });
+  };
+  console.error = (...values) => {
+    bootMessages.push({ level: "error", text: formatMessage(values) });
+  };
+
+  const { db: loadedDb } = require(serverEntry);
+  dbB = loadedDb;
+  const auditB = auditDatabase(dbB);
+
+  // Compare structural parity
+  const ignoreMigrationsFilter = o => o.tableName !== '_migrations' && o.tableName !== '_schema_baseline_marker';
+  const objectsA = auditA.objects.filter(ignoreMigrationsFilter);
+  const objectsB = auditB.objects.filter(ignoreMigrationsFilter);
+  
+  const tablesA = auditA.tables.filter(t => t.name !== '_migrations' && t.name !== '_schema_baseline_marker');
+  const tablesB = auditB.tables.filter(t => t.name !== '_migrations' && t.name !== '_schema_baseline_marker');
+
+  const shaA = sha256(JSON.stringify({ objects: objectsA, tables: tablesA }));
+  const shaB = sha256(JSON.stringify({ objects: objectsB, tables: tablesB }));
+
+  const structuralParity = shaA === shaB;
 
   result = {
     schemaVersion: 1,
-    mode: "isolated_fresh_database_audit",
-    source: "server/index.js",
-    baselineKind:
-      hasBaselineMarker && hasApplicationTables
-        ? "marker_plus_legacy_bootstrap"
-        : hasBaselineMarker
-          ? "marker_only"
-          : "unknown",
-    schemaSha256: sha256(JSON.stringify(schemaPayload)),
-    pragmas: {
-      integrityCheck: database.pragma("integrity_check", { simple: true }),
-      foreignKeyViolations: database.pragma("foreign_key_check"),
-      userVersion: database.pragma("user_version", { simple: true }),
-    },
-    migrations,
-    objectCounts,
-    objects,
-    tables,
+    mode: "structural_parity_audit",
+    baselineKind: "full_schema_migration",
+    structuralParity,
+    userVersion: auditA.pragmas.userVersion,
+    userVersionB: auditB.pragmas.userVersion,
+    migrations: auditB.migrations,
+    objectCounts: auditB.objectCounts,
+    objects: auditB.objects,
+    tables: auditB.tables,
     money: {
-      centsColumns: moneyCentsColumns,
-      moneyTriggerNames,
-      realColumns,
+      centsColumns: auditB.moneyCentsColumns,
+      moneyTriggerNames: auditB.moneyTriggerNames,
+      realColumns: auditB.realColumns,
     },
+    pragmas: auditB.pragmas,
+    pragmasA: auditA.pragmas,
     bootMessageCount: bootMessages.length,
   };
 } catch (error) {
@@ -222,9 +258,11 @@ try {
   console.error = originalConsoleError;
 
   try {
-    if (database) database.close();
-    const removed = removeTemporaryDirectory();
-    if (result) result.cleanup = { temporaryDatabaseRemoved: removed };
+    if (dbA) dbA.close();
+    if (dbB) dbB.close();
+    const removedA = removeTemporaryDirectory(tempDirectoryA);
+    const removedB = removeTemporaryDirectory(tempDirectoryB);
+    if (result) result.cleanup = { temporaryDatabaseRemoved: removedA && removedB };
   } catch (cleanupError) {
     failure ||= cleanupError;
   }
@@ -232,7 +270,7 @@ try {
 
 if (failure) {
   process.stderr.write(
-    `W3A0_EFFECTIVE_SCHEMA_AUDIT_FAILED: ${failure.message}\n`,
+    `W3A0_EFFECTIVE_SCHEMA_AUDIT_FAILED: ${failure.message}\n${failure.stack}\n`,
   );
   process.exitCode = 1;
 } else {
