@@ -69,10 +69,10 @@ describe('client.ts', () => {
       text: async () => JSON.stringify([{ id: 1 }]),
     });
 
-    const products = await ProductsAPI.getAll({ retries: 0 });
+    const products = await ProductsAPI.getAll();
     expect(products).toEqual([{ id: 1 }]);
 
-    const customers = await CustomersAPI.getAll({ retries: 0 });
+    const customers = await CustomersAPI.getAll();
     expect(customers).toEqual([{ id: 1 }]);
   });
 });

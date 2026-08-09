@@ -55,9 +55,23 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
         returnsTotalCents += lineRefundCents;
       }
     }
+    // Purchases from Supplier Invoices
+    const purchases = db
+      .prepare(
+        "SELECT totalAmountCents FROM supplier_invoices WHERE status != 'cancelled' AND date(date) BETWEEN ? AND ?"
+      )
+      .all(from, to);
+    let totalPurchasesCents = 0;
+    for (const row of purchases) {
+      totalPurchasesCents += row.totalAmountCents || 0;
+    }
+
     const profitCents = revenueCents - cogsCents;
+    const cashFlowCents = revenueCents - returnsTotalCents - totalPurchasesCents;
     const revenue = fromCents(revenueCents);
     const profit = fromCents(profitCents);
+    const totalPurchases = fromCents(totalPurchasesCents);
+    const cashFlow = fromCents(cashFlowCents);
     res.json({
       from,
       to,
@@ -67,6 +81,8 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
       margin: revenue > 0 ? profit / revenue : 0,
       salesCount,
       returnsTotal: fromCents(returnsTotalCents),
+      totalPurchases,
+      cashFlow,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
