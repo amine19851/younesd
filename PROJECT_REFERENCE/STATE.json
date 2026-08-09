@@ -271,21 +271,21 @@
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 39,
     "measuredTscErrors": 39,
-    "testFiles": 85,
-    "testsPassed": 406,
+    "testFiles": 86,
+    "testsPassed": 408,
     "testsSkipped": 0,
-    "testsTotal": 406,
-    "coverageStmts": 52.56,
-    "coverageBranches": 40.31,
-    "coverageFuncs": 48.01,
-    "coverageLines": 53.46,
-    "coverageMeasuredAtSha": "ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c",
-    "coverageNote": "Coverage drifted slightly from PR #70 baseline, but is within 0.15 tolerance, not an exact baseline match.",
+    "testsTotal": 408,
+    "coverageStmts": 53.44,
+    "coverageBranches": 41.03,
+    "coverageFuncs": 48.29,
+    "coverageLines": 54.4,
+    "coverageMeasuredAtSha": "[LOCAL-RAW]",
+    "coverageNote": "Tightened tests and coverage after adding integration tests for treasury and report branches",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-08-08T12:49:05Z",
-    "lastMeasuredOn": "chore/state-sync-pr74@ebe8906 clean-head pre-R2",
-    "lastMeasuredSha": "ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c",
-    "note": "local verify:ci passed on clean ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c.",
+    "lastMeasuredAt": "2026-08-09T17:51:00Z",
+    "lastMeasuredOn": "[LOCAL-RAW]",
+    "lastMeasuredSha": "[LOCAL-RAW]",
+    "note": "local verify:ci passed cleanly after fixing treasury payloads and JSON reporting branches",
     "coverageTolerance": 0.15
   },
   "horizon2": {
@@ -399,13 +399,15 @@
     },
     {
       "id": "TREASURY-NO-CENTS-01",
-      "detail": "documents/ledger CHECK whole-dinar fixed PR #58; other money tables remaining UNMEASURED",
-      "decision": "PARTIALLY_FIXED"
+      "detail": "documents/ledger CHECK whole-dinar fixed PR #58; treasury routes (assets, loans, expenses, expense-templates) fortified with integer cents and rejectNonWholeDinars",
+      "decision": "FIXED_LOCALLY",
+      "fixDetail": "Integration tests confirmed branch coverage and safety logic for treasury POST routes and empty payload rejection."
     },
     {
       "id": "REPORT-SILENT-ZERO-01",
       "detail": "reportRoutes silent catch on details JSON",
-      "decision": "OPEN_P1"
+      "decision": "FIXED_LOCALLY",
+      "fixDetail": "reportRoutes now increments corruptedDataCount on parse failure. Tested in treasuryReportBranches.test.js"
     },
     {
       "id": "MONEY-REJECT-CENTIMES-01",

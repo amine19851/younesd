@@ -1,0 +1,104 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { ProductForm } from '../ProductForm';
+import type { Product } from '../../../../shared/types';
+
+const mockProducts: Product[] = [];
+const mockUpsert = vi.fn();
+
+// Mock the store hook
+vi.mock('../../../../store/useStore', () => ({
+  useStore: vi.fn(selector => {
+    const state = {
+      products: mockProducts,
+      upsertProduct: mockUpsert,
+    };
+    return selector(state);
+  }),
+}));
+
+vi.mock('../../../../api/client', () => ({
+  ProductsAPI: {
+    create: vi.fn().mockResolvedValue({ product: { id: 'new-123' } }),
+    update: vi.fn().mockResolvedValue({ product: { id: 'prod-1' } }),
+  },
+}));
+
+describe('ProductForm Smoke Test', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders nothing when isOpen is false', () => {
+    const { container } = render(<ProductForm isOpen={false} onClose={() => {}} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('renders correctly when isOpen is true', () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+    expect(screen.getByText(/المعلومات الأساسية/i)).toBeDefined();
+    expect(screen.getByText(/التسعير/i)).toBeDefined();
+    expect(screen.getAllByText(/المخزون/i).length).toBeGreaterThan(0);
+  });
+
+  it('handles input changes', async () => {
+    const onClose = vi.fn();
+    render(<ProductForm isOpen={true} onClose={onClose} />);
+
+    // Name
+    const nameInput = screen.getByPlaceholderText(/عصير برتقال/i);
+    fireEvent.change(nameInput, { target: { value: 'Test Product' } });
+    expect((nameInput as HTMLInputElement).value).toBe('Test Product');
+
+    // Buy Price
+    const buyPriceLabel = screen.getByText(/سعر الشراء \(التكلفة للوحدة\)/i);
+    const buyPriceInput = buyPriceLabel.nextElementSibling?.querySelector('input');
+    if (buyPriceInput) {
+      fireEvent.change(buyPriceInput, { target: { value: '10' } });
+    }
+
+    // Units per pack
+    const unitsLabel = screen.getByText(/الوحدات في الكرتون/i);
+    const unitsInput = unitsLabel.nextElementSibling;
+    if (unitsInput) {
+      fireEvent.change(unitsInput, { target: { value: '24' } });
+    }
+
+    // Carton Buy Price
+    const cartonLabel = screen.getByText(/سعر شراء الكرتونة/i);
+    const cartonInput = cartonLabel.nextElementSibling?.querySelector('input');
+    if (cartonInput) {
+      fireEvent.change(cartonInput, { target: { value: '240' } });
+    }
+
+    // Sell Price
+    const sellLabel = screen.getByText(/سعر البيع \(تجزئة\)/i);
+    const sellInput = sellLabel.nextElementSibling?.querySelector('input');
+    if (sellInput) {
+      fireEvent.change(sellInput, { target: { value: '15' } });
+      fireEvent.blur(sellInput);
+    }
+
+    // Stock
+    const shopStockLabel = screen.getByText(/مخزون المحل/i);
+    const shopStockInput = shopStockLabel.nextElementSibling?.querySelector('input');
+    if (shopStockInput) {
+      fireEvent.change(shopStockInput, { target: { value: '100' } });
+    }
+
+    // AI Fill
+    const aiButton = document.querySelector('button[title="إكمال تلقائي ذكي للتصنيف"]');
+    if (aiButton) {
+      fireEvent.click(aiButton);
+    }
+
+    // Close button
+    const closeButton =
+      document.querySelector('button.lucide-x') || document.querySelector('button[type="button"]');
+    if (closeButton) {
+      fireEvent.click(closeButton);
+      expect(onClose).toHaveBeenCalled();
+    }
+  });
+});

@@ -5,7 +5,7 @@ import { useStore, type AppState } from '../../../store/useStore';
 import { ProductsAPI, InventoryAPI } from '../../../api/client';
 import type { Product } from '../../../shared/types';
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
-import { toCents, fromCents, mulCents } from '../../../core/financial/money';
+import { toCents, mulCents } from '../../../core/financial/money';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -87,18 +87,19 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
   // 2. Cell Edits (Prices & Stock limits)
   const saveCellEdit = async (id: string | number, field: string, value: string) => {
     let parsedValue: string | number = value;
-    if (
-      [
-        'buyPrice',
-        'sellPrice',
-        'creditPrice',
-        'wholesalePrice',
-        'semiWholesalePrice',
-        'shopStock',
-        'warehouseStock',
-        'minStock',
-      ].includes(field)
-    ) {
+    const isPriceField = [
+      'buyPrice',
+      'sellPrice',
+      'creditPrice',
+      'wholesalePrice',
+      'semiWholesalePrice',
+    ].includes(field);
+    const isStockField = ['shopStock', 'warehouseStock', 'minStock'].includes(field);
+
+    if (isPriceField) {
+      // The user types in Dinars, but we store/send in Cents
+      parsedValue = toCents(parseFloat(value) || 0);
+    } else if (isStockField) {
       parsedValue = parseFloat(value) || 0;
     }
 
@@ -106,25 +107,25 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     if (!p) return false;
 
     const updated = { ...p, [field]: parsedValue } as Product;
+    // numericValue is already in Cents if it's a price field, or raw number if stock
     const numericValue = Number(parsedValue) || 0;
 
     // Dynamic Pricing Linking: If buyPrice changed and linkMargin is enabled, update sellPrice
     if (field === 'buyPrice' && (globalLinkMargin || p.linkMargin)) {
       const oldProfitMargin = p.buyPrice > 0 ? (p.sellPrice - p.buyPrice) / p.buyPrice : 0.2;
-      const newSellCents = mulCents(toCents(numericValue), 1 + oldProfitMargin);
-      const newSellPrice = fromCents(newSellCents);
-      updated.sellPrice = newSellPrice;
+      const newSellCents = mulCents(numericValue, 1 + oldProfitMargin);
+      updated.sellPrice = newSellCents;
 
-      // Proportionally scale wholesale (rounded to nearest 5 DA)
-      updated.wholesalePrice = fromCents(Math.round((newSellCents * 0.95) / 500) * 500);
-      updated.semiWholesalePrice = fromCents(Math.round((newSellCents * 0.97) / 500) * 500);
+      // Proportionally scale wholesale (rounded to nearest 5 DA = 500 cents)
+      updated.wholesalePrice = Math.round((newSellCents * 0.95) / 500) * 500;
+      updated.semiWholesalePrice = Math.round((newSellCents * 0.97) / 500) * 500;
     }
 
     // Auto-update wholesale prices when sellPrice is manually changed
     if (field === 'sellPrice') {
-      const sellCents = toCents(numericValue);
-      updated.wholesalePrice = fromCents(Math.round((sellCents * 0.95) / 500) * 500);
-      updated.semiWholesalePrice = fromCents(Math.round((sellCents * 0.97) / 500) * 500);
+      const sellCents = numericValue;
+      updated.wholesalePrice = Math.round((sellCents * 0.95) / 500) * 500;
+      updated.semiWholesalePrice = Math.round((sellCents * 0.97) / 500) * 500;
     }
 
     // Reevaluate status
