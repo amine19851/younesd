@@ -188,6 +188,18 @@ const MONEY_CENTS_COLUMNS = [
   { table: 'transactions', source: 'remainingDebt', target: 'remainingDebtCents' },
   { table: 'stock_ledger', source: 'valuation_rate', target: 'valuationRateCents' },
   { table: 'inventory_adjustments', source: 'valueDiff', target: 'valueDiffCents' },
+  { table: 'loans', source: 'totalAmount', target: 'totalAmountCents' },
+  { table: 'loans', source: 'paidAmount', target: 'paidAmountCents' },
+  { table: 'loan_payments', source: 'amount', target: 'amountCents' },
+  { table: 'expenses', source: 'amount', target: 'amountCents' },
+  { table: 'expense_templates', source: 'amount', target: 'amountCents' },
+  { table: 'fixed_assets', source: 'purchaseValue', target: 'purchaseValueCents' },
+  { table: 'fixed_assets', source: 'salvageValue', target: 'salvageValueCents' },
+  {
+    table: 'fixed_assets',
+    source: 'accumulatedDepreciation',
+    target: 'accumulatedDepreciationCents',
+  },
 ];
 function tableExists(tableName) {
   const row = db

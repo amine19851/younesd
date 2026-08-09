@@ -127,8 +127,15 @@ router.post(
       // 1. Insert/Update Asset
       db.prepare(
         `
-        INSERT OR REPLACE INTO fixed_assets (id, name, category, purchaseDate, purchaseValue, salvageValue, usefulLifeMonths, accumulatedDepreciation, lastDepreciationDate, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO fixed_assets (
+          id, name, category, purchaseDate,
+          purchaseValue, purchaseValueCents,
+          salvageValue, salvageValueCents,
+          usefulLifeMonths,
+          accumulatedDepreciation, accumulatedDepreciationCents,
+          lastDepreciationDate, status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         asset.id,
@@ -136,9 +143,12 @@ router.post(
         asset.category,
         asset.purchaseDate,
         asset.purchaseValue,
+        toCents(Number(asset.purchaseValue) || 0),
         asset.salvageValue,
+        toCents(Number(asset.salvageValue) || 0),
         asset.usefulLifeMonths,
         asset.accumulatedDepreciation,
+        toCents(Number(asset.accumulatedDepreciation) || 0),
         asset.lastDepreciationDate,
         asset.status
       );
@@ -219,15 +229,22 @@ router.post(
     db.transaction(() => {
       db.prepare(
         `
-        INSERT OR REPLACE INTO loans (id, employeeName, issueDate, totalAmount, paidAmount, status, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO loans (
+          id, employeeName, issueDate,
+          totalAmount, totalAmountCents,
+          paidAmount, paidAmountCents,
+          status, notes
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         loan.id,
         loan.employeeName,
         loan.issueDate,
         loan.totalAmount,
+        toCents(Number(loan.totalAmount) || 0),
         loan.paidAmount,
+        toCents(Number(loan.paidAmount) || 0),
         loan.status,
         loan.notes || ''
       );
@@ -302,20 +319,34 @@ router.post(
       const inserted = db
         .prepare(
           `
-        INSERT OR IGNORE INTO loan_payments (id, loan_id, date, amount, notes)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT OR IGNORE INTO loan_payments (
+          id, loan_id, date,
+          amount, amountCents,
+          notes
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
       `
         )
-        .run(payment.id, id, payment.date, payment.amount, payment.notes || '');
+        .run(
+          payment.id,
+          id,
+          payment.date,
+          payment.amount,
+          toCents(Number(payment.amount) || 0),
+          payment.notes || ''
+        );
 
       paymentApplied = inserted.changes > 0;
 
       if (paymentApplied) {
         db.prepare(
           `
-        UPDATE loans SET paidAmount = paidAmount + ? WHERE id = ?
+        UPDATE loans SET
+          paidAmount = paidAmount + ?,
+          paidAmountCents = paidAmountCents + ?
+        WHERE id = ?
       `
-        ).run(payment.amount, id);
+        ).run(payment.amount, toCents(Number(payment.amount) || 0), id);
 
         // If paid amount >= totalAmount, mark as paid
         db.prepare(
@@ -400,12 +431,16 @@ router.post(
     db.transaction(() => {
       db.prepare(
         `
-        INSERT OR REPLACE INTO expenses (id, amount, date, notes, category, reference)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO expenses (
+          id, amount, amountCents,
+          date, notes, category, reference
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         expense.id,
         expense.amount,
+        toCents(Number(expense.amount) || 0),
         expense.date,
         expense.notes || '',
         expense.category || '',
@@ -483,13 +518,17 @@ router.post(
     db.transaction(() => {
       db.prepare(
         `
-        INSERT OR REPLACE INTO expense_templates (id, name, amount, category, frequency, isFixed)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO expense_templates (
+          id, name, amount, amountCents,
+          category, frequency, isFixed
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         template.id,
         template.name,
         template.amount,
+        toCents(Number(template.amount) || 0),
         template.category || '',
         template.frequency || 'adhoc',
         template.isFixed ? 1 : 0

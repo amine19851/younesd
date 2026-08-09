@@ -14,17 +14,22 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
   try {
     const { from, to } = getRange(req);
     const sales = db
-      .prepare("SELECT details FROM documents WHERE type='sale' AND date(date) BETWEEN ? AND ?")
+      .prepare("SELECT id, details FROM documents WHERE type='sale' AND date(date) BETWEEN ? AND ?")
       .all(from, to);
     let revenueCents = 0,
       cogsCents = 0,
-      salesCount = 0;
+      salesCount = 0,
+      corruptedDataCount = 0;
     for (const row of sales) {
       let d = {};
       try {
         d = JSON.parse(row.details || '{}');
-      } catch {
-        /* ignored */
+      } catch (err) {
+        console.error(
+          `[REPORT] JSON parse error in sale document ${row.id || 'unknown'}:`,
+          err.message
+        );
+        corruptedDataCount++;
       }
       const cart = Array.isArray(d) ? d : d.cart || [];
       if (cart.length) salesCount++;
@@ -37,15 +42,21 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
       }
     }
     const returns = db
-      .prepare("SELECT details FROM documents WHERE type='return' AND date(date) BETWEEN ? AND ?")
+      .prepare(
+        "SELECT id, details FROM documents WHERE type='return' AND date(date) BETWEEN ? AND ?"
+      )
       .all(from, to);
     let returnsTotalCents = 0;
     for (const row of returns) {
       let d = {};
       try {
         d = JSON.parse(row.details || '{}');
-      } catch {
-        /* ignored */
+      } catch (err) {
+        console.error(
+          `[REPORT] JSON parse error in return document ${row.id || 'unknown'}:`,
+          err.message
+        );
+        corruptedDataCount++;
       }
       for (const it of d.items || []) {
         const lineRefundCents = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
@@ -83,6 +94,7 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
       returnsTotal: fromCents(returnsTotalCents),
       totalPurchases,
       cashFlow,
+      corruptedDataCount,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -176,15 +188,20 @@ router.get('/reports/top-products', requireRole('admin'), (req, res) => {
     const { from, to } = getRange(req);
     const limit = Math.min(Number(req.query.limit) || 10, 50);
     const sales = db
-      .prepare("SELECT details FROM documents WHERE type='sale' AND date(date) BETWEEN ? AND ?")
+      .prepare("SELECT id, details FROM documents WHERE type='sale' AND date(date) BETWEEN ? AND ?")
       .all(from, to);
     const map = {};
+    let corruptedDataCount = 0;
     for (const row of sales) {
       let d = {};
       try {
         d = JSON.parse(row.details || '{}');
-      } catch {
-        /* ignored */
+      } catch (err) {
+        console.error(
+          `[REPORT] JSON parse error in sale document ${row.id || 'unknown'}:`,
+          err.message
+        );
+        corruptedDataCount++;
       }
       const cart = Array.isArray(d) ? d : d.cart || [];
       for (const it of cart) {
@@ -219,7 +236,7 @@ router.get('/reports/top-products', requireRole('admin'), (req, res) => {
       delete i.revenueCents;
       delete i.profitCents;
     });
-    res.json({ from, to, items });
+    res.json({ from, to, items, corruptedDataCount });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

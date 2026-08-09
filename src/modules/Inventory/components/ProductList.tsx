@@ -23,6 +23,7 @@ import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
 import { warehouseEnabled } from '../../../shared/config/features';
 import type { Product } from '../../../shared/types';
+import { fromCents } from '../../../core/financial/money';
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
 interface ProductListProps {
@@ -227,7 +228,9 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
   };
 
   const renderPriceCell = (p: Product, field: 'buyPrice' | 'sellPrice' | 'wholesalePrice') => {
+    const isPriceField = ['buyPrice', 'sellPrice', 'wholesalePrice'].includes(field);
     const isEditing = editingCell?.id === p.id && editingCell?.field === field;
+
     if (isEditing) {
       return (
         <input
@@ -246,15 +249,19 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
         />
       );
     }
+
+    const displayValue = isPriceField ? fromCents(Number(p[field]) || 0) : (p[field] ?? 0);
+
     return (
       <div
         onClick={() => {
           setEditingCell({ id: p.id, field });
-          setEditValue(String(p[field] ?? ''));
+          setEditValue(String(displayValue ?? ''));
         }}
         className="cursor-text px-2 py-1 rounded font-bold hover:bg-slate-100 text-slate-700"
       >
-        {(p[field] ?? 0).toLocaleString('en-US')}
+        {displayValue.toLocaleString('en-US')}
+        {isPriceField ? 'دج' : ''}
       </div>
     );
   };
@@ -549,7 +556,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
                   )}
                   <div className="absolute top-2 right-2 flex flex-col gap-1">
                     <span className="px-2 py-1 bg-white/90 backdrop-blur text-indigo-700 text-xs font-bold rounded-lg shadow-sm border border-indigo-100">
-                      {p.sellPrice.toLocaleString('en-US')} دج
+                      {fromCents(p.sellPrice || 0).toLocaleString('en-US')}دج
                     </span>
                   </div>
                   {p.status === 'low' && (
