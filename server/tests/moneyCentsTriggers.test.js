@@ -134,8 +134,8 @@ console.log(JSON.stringify(result));
       creditCents: 0,
     });
     expect(parsed.hasQtyChangeCents).toBe(false);
-    // 16 money column pairs * 2 triggers each = 32 triggers.
-    // If future schema changes add/remove money pairs, update this expectation intentionally.
-    expect(parsed.moneyTriggerCount).toBe(32);
+    // 24 money column pairs * 2 triggers each = 48 triggers.
+    // If future schema changes add/remove money pairs, update this expected value.
+    expect(parsed.moneyTriggerCount).toBe(48);
   });
 });

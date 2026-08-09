@@ -106,113 +106,43 @@ const reportRoutes = require('./routes/reportRoutes');
 reportRoutes.setIo(io);
 app.use('/api', reportRoutes.router);
 
+const supplierRoutes = require('./routes/supplierRoutes');
+app.use('/api/suppliers', supplierRoutes);
+
 const authRoutes = require('./routes/authRoutes');
 app.use('/api', authRoutes);
 
 const syncRoutes = require('./routes/syncRoutes');
 app.use('/api', syncRoutes);
 
-// ==========================================
-// 1. قاعدة البيانات (SQLite) - أداء صاروخي
-// ==========================================
+// db.js initialises the database, runs migrations, and seeds pragmas.
+// Routes above pull it via require('../db') — this line gets the same cached instance.
 const { db } = require('./db');
-db.pragma('journal_mode = WAL'); // تسريع القراءة/الكتابة المتزامنة
-db.pragma('synchronous = NORMAL'); // تحسين سرعة الكتابة على القرص
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS idempotency_keys (
-    key TEXT PRIMARY KEY,
-    document_id TEXT
-  );
-`);
-
-require('./services/idempotencyService');
-
-// 🚀 إنشاء فهارس (Indexes) مركبة لتسريع البحث إلى 0.001 ثانية
-db.exec(`
-  CREATE TABLE IF NOT EXISTS products (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    barcode TEXT,
-    wholesaleBarcode TEXT,
-    name TEXT NOT NULL,
-    category TEXT,
-    unitType TEXT,
-    unitsPerPack INTEGER,
-    buyPrice REAL, sellPrice REAL, creditPrice REAL, wholesalePrice REAL, semiWholesalePrice REAL,
-    shopStock INTEGER DEFAULT 0, warehouseStock INTEGER DEFAULT 0, minStock INTEGER DEFAULT 10,
-    expiryBatches TEXT DEFAULT '[]', salesHistory TEXT DEFAULT '[]', metadata TEXT DEFAULT '{}',
-    status TEXT, imageUrl TEXT
-  );
-  
-  -- 🚀 فهارس السرعة القصوى
-  CREATE INDEX IF NOT EXISTS idx_products_search ON products(barcode, name);
-  CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
-  CREATE INDEX IF NOT EXISTS idx_products_status ON products(status);
-  -- افترضنا أن جداول ledger وباقي الجداول تم إنشاؤها مسبقاً في كود قديم
-
-  CREATE TABLE IF NOT EXISTS stock_ledger (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    product_id INTEGER NOT NULL,
-    location TEXT NOT NULL, -- 'shop' or 'warehouse'
-    qty_change REAL NOT NULL,
-    valuation_rate REAL NOT NULL,
-    posting_date TEXT DEFAULT (datetime('now', 'localtime')),
-    voucher_type TEXT NOT NULL, -- (Sales Invoice, Purchase Receipt, Stock Reconciliation, Manual Adjustment)
-    voucher_ref TEXT,
-    created_by TEXT,
-    FOREIGN KEY (product_id) REFERENCES products(id)
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_stock_ledger_prod ON stock_ledger(product_id);
-  CREATE INDEX IF NOT EXISTS idx_stock_ledger_date ON stock_ledger(posting_date);
-
-  -- 🚀 Aliases Table (ERPNext style learning)
-  CREATE TABLE IF NOT EXISTS item_aliases (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    supplier_item_name TEXT NOT NULL UNIQUE,
-    internal_product_id INTEGER NOT NULL,
-    confidence_score INTEGER DEFAULT 100,
-    created_at TEXT DEFAULT (datetime('now', 'localtime')),
-    FOREIGN KEY (internal_product_id) REFERENCES products(id)
-  );
-  CREATE INDEX IF NOT EXISTS idx_item_aliases_name ON item_aliases(supplier_item_name);
-
-  -- 🚀 Settings Table (Key-Value Store)
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-`);
-
-// 🛠️ Insert default settings if they don't exist
-const defaultSettings = [
-  { key: 'geminiApiKey', value: process.env.GEMINI_API_KEY || '' },
-  { key: 'geminiModel', value: 'gemini-flash-latest' },
-  { key: 'geminiTemperature', value: '0.2' },
-  {
-    key: 'geminiPrompt',
-    value: 'قم بقراءة هذه الفاتورة واستخراج المنتجات والأسعار في شكل مصفوفة JSON.',
-  },
-  { key: 'storeName', value: 'سوبرماركت يونس (YOUNES SUPERMARKET)' },
-  { key: 'storePhone', value: '0550112233' },
-  { key: 'storeAddress', value: 'حي 5 جويلية، باب الزوار، الجزائر' },
-  { key: 'storeNif', value: '198735120045612' },
-  { key: 'storeRc', value: '16/00-0987451B12' },
-  { key: 'storeNis', value: '0001234567891234' },
-  { key: 'storeFooter', value: 'شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.' },
-];
-const insertSettingStmt = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
-db.transaction(() => {
-  for (const s of defaultSettings) {
-    insertSettingStmt.run(s.key, s.value);
-  }
-})();
-
-// ==========================================
-// 🚀 نظام الحماية: المجلدات، السجلات، والنسخ الاحتياطي
-// ==========================================
-
-// Helper to record stock ledger entry (deleted, using db.js version)
+// 🛠️ Seed default settings (INSERT OR IGNORE — safe to run every boot).
+// Migrations create the settings table; this populates it with store defaults.
+{
+  const defaults = [
+    { key: 'geminiApiKey', value: process.env.GEMINI_API_KEY || '' },
+    { key: 'geminiModel', value: 'gemini-flash-latest' },
+    { key: 'geminiTemperature', value: '0.2' },
+    {
+      key: 'geminiPrompt',
+      value: 'قم بقراءة هذه الفاتورة واستخراج المنتجات والأسعار في شكل مصفوفة JSON.',
+    },
+    { key: 'storeName', value: 'سوبرماركت يونس (YOUNES SUPERMARKET)' },
+    { key: 'storePhone', value: '0550112233' },
+    { key: 'storeAddress', value: 'حي 5 جويلية، باب الزوار، الجزائر' },
+    { key: 'storeNif', value: '198735120045612' },
+    { key: 'storeRc', value: '16/00-0987451B12' },
+    { key: 'storeNis', value: '0001234567891234' },
+    { key: 'storeFooter', value: 'شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.' },
+  ];
+  const stmt = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  db.transaction(() => {
+    for (const s of defaults) stmt.run(s.key, s.value);
+  })();
+}
 
 console.log('✅ Database Engine & Backup System Ready.');
 

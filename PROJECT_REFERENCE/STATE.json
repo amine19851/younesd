@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-08-08T02:02:18+01:00",
+  "updatedAt": "2026-08-08T12:49:05Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -19,26 +19,45 @@
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
-    "mainShaMeasuredAt": "2026-08-08T02:02:18+01:00",
+    "mainSha": "1942537127e05c8df1372c171efdf682e29e75ff",
+    "mainShaMeasuredAt": "2026-08-08T12:49:05Z",
     "mainProtected": false,
     "openPullRequests": 0,
     "remoteBranchCount": 8,
     "lastMerge": {
-      "pr": 72,
-      "mergeCommit": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
-      "base": "85e96b9dc5fec38700184649875384eccedfba97",
-      "head": "8994b0408c68909c1fc2dda53c8c2fe8fd1be0fa",
-      "mergedAt": "2026-08-07T22:09:00Z",
-      "title": "test(db): measure effective fresh schema",
-      "changedFiles": 2,
-      "additions": 287,
-      "deletions": 0,
+      "pr": 74,
+      "mergeCommit": "1942537127e05c8df1372c171efdf682e29e75ff",
+      "base": "559899759c1aa63f73035eac13f055075cfdf34f",
+      "head": "0846f5d78db40ec233266a39a9e4b405388a4e6b",
+      "mergedAt": "2026-08-08T10:15:21Z",
+      "title": "feat(db): freeze effective schema with independent parity proof",
+      "changedFiles": 5,
+      "additions": 907,
+      "deletions": 192,
       "desktopCiConclusion": "success",
       "serverCiConclusion": "success",
       "mergedBy": "phonebip17-hash"
     },
     "previousMerges": [
+      {
+        "pr": 73,
+        "mergeCommit": "559899759c1aa63f73035eac13f055075cfdf34f",
+        "size": "PR #73 merge commit"
+      },
+      {
+        "pr": 72,
+        "mergeCommit": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
+        "base": "85e96b9dc5fec38700184649875384eccedfba97",
+        "head": "8994b0408c68909c1fc2dda53c8c2fe8fd1be0fa",
+        "mergedAt": "2026-08-07T22:09:00Z",
+        "title": "test(db): measure effective fresh schema",
+        "changedFiles": 2,
+        "additions": 287,
+        "deletions": 0,
+        "desktopCiConclusion": "success",
+        "serverCiConclusion": "success",
+        "mergedBy": "phonebip17-hash"
+      },
       {
         "pr": 71,
         "mergeCommit": "85e96b9dc5fec38700184649875384eccedfba97",
@@ -179,18 +198,18 @@
       }
     ],
     "remoteBranches": {
-      "main": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
-      "chore/state-sync-pr72": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
-      "rescue/467de9d-app-factory": "467de9dfdaff6b64e27b996131b1551ac9bbc2b6",
-      "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4",
+      "main": "1942537127e05c8df1372c171efdf682e29e75ff",
       "rescue/ad42bb80-audited-baseline": "ad42bb80d63d8345f1279a4216d73531c16e06db",
       "rescue/c66287b-a1-plus-test-isolation": "c66287b6357e2e2407de87f584dc992e992aaaff",
       "rescue/db-whole-dinar-check-s2": "ebc840ce06ce6fbc118ffcddf3d2e7b0e454b222",
-      "rescue/shop-good-inventory-2026-07-09": "91aebfe73ddc2d27ddf48a8734e56f859b72a689"
+      "rescue/shop-good-inventory-2026-07-09": "91aebfe73ddc2d27ddf48a8734e56f859b72a689",
+      "rescue/467de9d-app-factory": "467de9dfdaff6b64e27b996131b1551ac9bbc2b6",
+      "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4",
+      "chore/state-sync-pr74": "ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c"
     },
     "mergedButUndeletedBranches": [],
-    "branchListMeasuredAt": "2026-08-08T02:02:18+01:00",
-    "branchListNote": "Eight remote branches were measured before commit 046e452: chore/state-sync-pr72 and main at 9fc2ec1 plus six rescue branches; zero open pull requests. The sync branch advances when this file is committed; see STATE-SELF-LAG-01."
+    "branchListMeasuredAt": "2026-08-08T12:49:05Z",
+    "branchListNote": "Eight remote branches and zero open PRs were measured at ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c. The entry intentionally cannot contain the future R2 commit or merge SHA."
   },
   "identity": {
     "scope": "local",
@@ -199,8 +218,8 @@
     "setAt": "2026-07-28T22:09:00+01:00"
   },
   "repoLayout": {
-    "measuredAt": "2026-08-08T02:02:18+01:00",
-    "measuredFrom": "[REMOTE@9fc2ec1]",
+    "measuredAt": "2026-08-08T11:29:04+01:00",
+    "measuredFrom": "[REMOTE@1942537]",
     "routesDir": "server/routes/",
     "routeFiles": {
       "reportRoutes": "server/routes/reportRoutes.js",
@@ -212,9 +231,12 @@
     "serverPackageScripts": ["check"],
     "serverEntryPoint": "server/index.js",
     "schemaDirExists": false,
-    "note": "AGENTS.md used to imply server/<file>.js; the real location is server/routes/<file>.js. server/schema/ does not exist on main. 0001 is marker-only and PR #72 measured marker_plus_legacy_bootstrap.",
+    "note": "0001 is the historical marker migration. 0002_full_schema.sql is the full-schema freeze merged through PR #74. PR #72 measured the pre-freeze marker_plus_legacy_bootstrap state.",
     "migrationsDir": "server/migrations/",
-    "migrationFiles": ["server/migrations/0001_baseline.sql"],
+    "migrationFiles": [
+      "server/migrations/0001_baseline.sql",
+      "server/migrations/0002_full_schema.sql"
+    ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
       "scripts/w3a0-schema-audit.mjs",
@@ -249,29 +271,37 @@
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 39,
     "measuredTscErrors": 39,
-    "testFiles": 82,
-    "testsPassed": null,
-    "testsSkipped": null,
-    "testsTotal": 391,
-    "coverageStmts": 52.32,
-    "coverageBranches": 40.04,
-    "coverageFuncs": 47.52,
-    "coverageLines": 53.17,
-    "coverageMeasuredAtSha": "a82e2580e7517cbe1f21758e02e04c17d514eb1f",
-    "coverageNote": "Coverage source = PR #70 head a82e2580",
+    "testFiles": 85,
+    "testsPassed": 406,
+    "testsSkipped": 0,
+    "testsTotal": 406,
+    "coverageStmts": 52.56,
+    "coverageBranches": 40.31,
+    "coverageFuncs": 48.01,
+    "coverageLines": 53.46,
+    "coverageMeasuredAtSha": "ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c",
+    "coverageNote": "Coverage drifted slightly from PR #70 baseline, but is within 0.15 tolerance, not an exact baseline match.",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-08-07T22:07:53Z",
-    "lastMeasuredOn": "PR #72",
-    "lastMeasuredSha": "8994b0408c68909c1fc2dda53c8c2fe8fd1be0fa",
-    "note": "PR #72 preserved 82 files / 391 tests and both checks succeeded",
+    "lastMeasuredAt": "2026-08-08T12:49:05Z",
+    "lastMeasuredOn": "chore/state-sync-pr74@ebe8906 clean-head pre-R2",
+    "lastMeasuredSha": "ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c",
+    "note": "local verify:ci passed on clean ebe89060be8fd9f3ef6d5b4fbf8077dd56775e0c.",
     "coverageTolerance": 0.15
   },
   "horizon2": {
-    "active": "SCHEMA-DRIFT-01 / W3-A0",
+    "active": "STATE-SYNC-PR74-01",
     "status": "READY",
-    "base": "main@9fc2ec1",
-    "done": ["H2-U1", "H2-U2", "PR #69", "PR #70", "PR #71", "PR #72"],
-    "next": ["W3-A0 full-schema freeze"],
+    "base": "main@1942537",
+    "done": [
+      "H2-U1",
+      "H2-U2",
+      "PR #69",
+      "PR #70",
+      "PR #71",
+      "PR #72",
+      "W3-A0 full-schema freeze / PR #74"
+    ],
+    "next": ["separate legacy-writer removal slice"],
     "closedWaveD": true,
     "w3a0Requirements": [
       "a NEW numbered full-schema migration",
@@ -328,15 +358,15 @@
       "id": "STATE-SELF-LAG-01",
       "detail": "a STATE.json revision inside a PR cannot contain its own future merge commit SHA",
       "decision": "MITIGATED_BY_SYNC_PR",
-      "mitigation": "this revision is measured through PR #72 and will intentionally lag its own future merge SHA.",
-      "measuredAt": "2026-08-08T02:02:18+01:00"
+      "mitigation": "this sync mentions both the advancing sync branch and the unknown future merge SHA.",
+      "measuredAt": "2026-08-08T12:49:05Z"
     },
     {
       "id": "STATE-STALE-02",
       "detail": "STATE.json must be written from measured GitHub/local output only",
       "decision": "MITIGATING",
-      "mitigation": "this revision measured main, branches, open PRs, PRs #67-#72, current repository files and PR #72 checks.",
-      "measuredAt": "2026-08-08T02:02:18+01:00"
+      "mitigation": "this revision measured main@1942537, branches, open PRs, PRs #67-#74, current repository files and PR #74 checks.",
+      "measuredAt": "2026-08-08T12:49:05Z"
     },
     {
       "id": "MERGE-RACE-01",
@@ -357,14 +387,14 @@
     {
       "id": "SCHEMA-DRIFT-01",
       "detail": "The checksum-protected runner exists, but 0001_baseline.sql is marker-only and production schema is still emitted by server/db.js and server/index.js.",
-      "decision": "IN_PROGRESS",
-      "note": "runner and audits exist, full freeze remains",
-      "evidence": "PR #71 static audit; PR #72 isolated effective audit",
-      "remaining": "new numbered full-schema migration plus parity proof, then removal of duplicate legacy schema writers"
+      "decision": "PARTIALLY_FIXED_ON_MAIN",
+      "note": "runner and audits exist, full-schema freeze merged through PR #74; duplicate legacy writers remain.",
+      "evidence": "PR #74 and merge commit 1942537127e05c8df1372c171efdf682e29e75ff",
+      "remaining": "remove duplicate legacy schema writers in a separate PR while preserving 0002, *Cents columns, and mirror triggers."
     },
     {
       "id": "W-SEC-01",
-      "detail": "fast-uri CVE-2026-16221; PR #55 lockfile touch remains UNMEASURED for resolution",
+      "detail": "GitHub push warning reported 10 vulnerabilities on default branch (high=6, moderate=4); package-level mapping and resolution remain UNMEASURED. PR #55 lockfile touch remains UNMEASURED for resolution",
       "decision": "OPEN"
     },
     {
@@ -404,7 +434,7 @@
     }
   ],
   "unmeasured": [
-    "CI conclusions on the main push after merge #72",
+    "CI conclusions on the main push after merge #74",
     "exact pass/skip split within the current 391 total tests",
     "whether Playwright e2e passes and runs in CI",
     "whether PR #55 resolved fast-uri in the server dependency tree",
@@ -414,7 +444,7 @@
   "schema": {
     "migrationRunner": "server/migrate.js",
     "migrationsDir": "server/migrations/",
-    "appliedMigrationFile": "server/migrations/0001_baseline.sql",
+    "appliedMigrationFile": "server/migrations/0002_full_schema.sql",
     "staticAudit": "scripts/w3a0-schema-audit.mjs",
     "effectiveAudit": "scripts/w3a0-effective-schema-audit.mjs",
     "pr72Measured": {
@@ -433,6 +463,24 @@
       "Whole dinars are enforced at user boundaries.",
       "Integer-dinar storage (MINOR=1) was rejected.",
       "Do NOT say that *Cents columns or mirror triggers should be deleted."
-    ]
+    ],
+    "migrationFiles": [
+      "server/migrations/0001_baseline.sql",
+      "server/migrations/0002_full_schema.sql"
+    ],
+    "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
+    "userVersion": 2,
+    "pr74Measured": {
+      "baselineKind": "full_schema_migration",
+      "tables": 19,
+      "explicitIndexes": 12,
+      "triggers": 34,
+      "moneyMirrorTriggers": 32,
+      "centsColumns": 16,
+      "realColumns": 17,
+      "integrityCheck": "ok",
+      "foreignKeyViolations": 0,
+      "independentLegacyParity": true
+    }
   }
 }

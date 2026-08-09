@@ -82,7 +82,14 @@ class SyncEngine {
     try {
       await db.transaction(
         'rw',
-        [db.products, db.customers, db.documents, db.purchase_orders, db.supplier_invoices],
+        [
+          db.products,
+          db.customers,
+          db.suppliers,
+          db.documents,
+          db.purchase_orders,
+          db.supplier_invoices,
+        ],
         async () => {
           for (const [tmpId, finalId] of Object.entries(idMap)) {
             const numericTmpId = Number(tmpId);
@@ -101,17 +108,28 @@ class SyncEngine {
               c.id = Number(finalId);
               await db.customers.put(c);
             }
+
+            // Suppliers could be string or number IDs depending on generation
+            const supplierKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
+            const s = await db.suppliers.get(supplierKey);
+            if (s) {
+              await db.suppliers.delete(supplierKey);
+              (s as { id?: string | number }).id = finalId;
+              await db.suppliers.put(s);
+            }
           }
-          const [docs, pos, invs] = await Promise.all([
+          const [docs, pos, invs, sups] = await Promise.all([
             db.documents.toArray(),
             db.purchase_orders.toArray(),
             db.supplier_invoices.toArray(),
+            db.suppliers.toArray(),
           ]);
           for (const d of docs) if (touches(d)) await db.documents.put(deepRewrite(d) as typeof d);
           for (const p of pos)
             if (touches(p)) await db.purchase_orders.put(deepRewrite(p) as typeof p);
           for (const i of invs)
             if (touches(i)) await db.supplier_invoices.put(deepRewrite(i) as typeof i);
+          for (const s of sups) if (touches(s)) await db.suppliers.put(deepRewrite(s) as typeof s);
         }
       );
     } catch (err) {

@@ -318,7 +318,7 @@ Return ONLY valid JSON. Nothing else.`;
         const qty = Number(item.qty) || 0;
         const buyPrice = Number(item.buyPrice) || 0;
         const calculatedTotal = Number((qty * buyPrice).toFixed(2));
-        const isMathCorrected = item.total !== calculatedTotal;
+        const isMathCorrected = Math.abs(Number(item.total || 0) - calculatedTotal) > 0.001;
         item.total = calculatedTotal;
 
         totalCalculatedItems += calculatedTotal;

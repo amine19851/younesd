@@ -21,6 +21,14 @@ vi.mock('../../../db/database', () => ({
       delete: vi.fn().mockResolvedValue(true),
       put: vi.fn().mockResolvedValue(true),
     },
+    suppliers: {
+      get: vi
+        .fn()
+        .mockImplementation(async id => (id === 'tmp-3' ? { id, name: 'Supplier' } : undefined)),
+      delete: vi.fn().mockResolvedValue(true),
+      put: vi.fn().mockResolvedValue(true),
+      toArray: vi.fn().mockResolvedValue([]),
+    },
     documents: {
       toArray: vi.fn().mockResolvedValue([{ id: 1, items: [{ productId: 'tmp-1' }] }]),
       put: vi.fn().mockResolvedValue(true),

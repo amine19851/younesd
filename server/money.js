@@ -129,16 +129,23 @@ function normalizeSalePriceDinars(value) {
   const num = Number(value);
   if (!Number.isFinite(num) || num < 0) return 0;
   if (num === 0) return 0;
-  return Math.ceil(num / 5) * 5;
+  const cents = toCents(num);
+  const normalizedCents = Math.ceil(cents / 500) * 500;
+  return fromCents(normalizedCents);
 }
 
 function validatePricing(buyPrice, salePrices) {
-  const bPrice = Number(buyPrice) || 0;
+  const bPriceCents = toCents(Number(buyPrice) || 0);
   for (const [field, value] of Object.entries(salePrices)) {
     if (value !== undefined && value !== null && value !== '') {
-      const sPrice = Number(value);
-      if (sPrice <= bPrice) {
-        return { valid: false, field, salePrice: sPrice, buyPrice: bPrice };
+      const sPriceCents = toCents(Number(value) || 0);
+      if (sPriceCents <= bPriceCents) {
+        return {
+          valid: false,
+          field,
+          salePrice: fromCents(sPriceCents),
+          buyPrice: fromCents(bPriceCents),
+        };
       }
     }
   }

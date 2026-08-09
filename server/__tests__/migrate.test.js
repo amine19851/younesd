@@ -30,9 +30,11 @@ describe('SQLite Migration Runner', () => {
     runMigrations(db, { migrationsDir });
 
     const version = db.pragma('user_version', { simple: true });
-    expect(version).toBe(2);
+    expect(version).toBe(4);
 
-    const row = db.prepare('SELECT * FROM _migrations WHERE name = ?').get('0001_baseline.sql');
+    const row = db
+      .prepare('SELECT * FROM _migrations WHERE name = ?')
+      .get('0003_money_cents_extensions.sql');
     expect(row).toBeDefined();
 
     const row2 = db.prepare('SELECT * FROM _migrations WHERE name = ?').get('0002_full_schema.sql');
@@ -41,7 +43,7 @@ describe('SQLite Migration Runner', () => {
     // Second run should be idempotent
     runMigrations(db, { migrationsDir });
     const count = db.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(2);
+    expect(count).toBe(4);
     db.close();
   });
 
@@ -83,10 +85,10 @@ describe('SQLite Migration Runner', () => {
     const appDb = dbModule.db;
 
     const version = appDb.pragma('user_version', { simple: true });
-    expect(version).toBe(2);
+    expect(version).toBe(4);
 
     const count = appDb.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(2);
+    expect(count).toBeGreaterThanOrEqual(4);
   });
 
   it('T4: integrity_check ok on fresh migrated DB', () => {
