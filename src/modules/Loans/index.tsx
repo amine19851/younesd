@@ -108,7 +108,14 @@ export default function Loans() {
     enqueue({
       endpoint: '/api/loans',
       method: 'POST',
-      payload: { ...newLoan, idempotencyKey: docId, newDoc, entries: newLedgerEntries },
+      payload: {
+        ...newLoan,
+        totalAmount: amountNum,
+        paidAmount: 0,
+        idempotencyKey: docId,
+        newDoc,
+        entries: newLedgerEntries,
+      },
     });
 
     setIsIssueModalOpen(false);
@@ -191,7 +198,7 @@ export default function Loans() {
         payment: {
           id: docId,
           date: payForm.date,
-          amount: amountCents,
+          amount: amountNum,
           notes: payForm.notes,
         },
         idempotencyKey: docId,
