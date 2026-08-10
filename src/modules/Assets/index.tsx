@@ -103,7 +103,15 @@ export default function Assets() {
     enqueue({
       endpoint: '/api/assets',
       method: 'POST',
-      payload: { ...newAsset, idempotencyKey: docId, newDoc, entries: newLedgerEntries },
+      payload: {
+        ...newAsset,
+        purchaseValue: valueNum,
+        salvageValue: Number(assetForm.salvageValue) || 0,
+        accumulatedDepreciation: 0,
+        idempotencyKey: docId,
+        newDoc,
+        entries: newLedgerEntries,
+      },
     });
 
     setIsRecordModalOpen(false);
@@ -212,6 +220,9 @@ export default function Assets() {
             method: 'POST',
             payload: {
               ...a,
+              purchaseValue: fromCents(a.purchaseValue),
+              salvageValue: fromCents(a.salvageValue),
+              accumulatedDepreciation: fromCents(a.accumulatedDepreciation),
               idempotencyKey: `DEP-${a.id}-${today}`,
               newDoc,
               entries: newLedgerEntries,

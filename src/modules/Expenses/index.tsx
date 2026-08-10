@@ -107,7 +107,13 @@ export default function Expenses() {
     enqueue({
       endpoint: '/api/expenses',
       method: 'POST',
-      payload: { ...newExpense, idempotencyKey: docId, newDoc, entries: newLedgerEntries },
+      payload: {
+        ...newExpense,
+        amount: amountNum,
+        idempotencyKey: docId,
+        newDoc,
+        entries: newLedgerEntries,
+      },
     });
 
     setIsRecordModalOpen(false);
@@ -137,7 +143,7 @@ export default function Expenses() {
     enqueue({
       endpoint: '/api/expense-templates',
       method: 'POST',
-      payload: { ...newTemplate, idempotencyKey: newTemplate.id },
+      payload: { ...newTemplate, amount: templateForm.amount || 0, idempotencyKey: newTemplate.id },
     });
 
     setIsTemplateModalOpen(false);

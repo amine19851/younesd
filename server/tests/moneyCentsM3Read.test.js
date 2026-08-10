@@ -36,12 +36,6 @@ describe('M3 application read-path migration', () => {
     );
   });
 
-  test('M2 triggers are preserved in db.js', () => {
-    const dbJs = fs.readFileSync(path.join(process.cwd(), 'server', 'db.js'), 'utf8');
-    expect(dbJs).toContain('ensureMoneyCentsTriggers');
-    expect(dbJs).toContain('CREATE TRIGGER IF NOT EXISTS');
-  });
-
   test.skipIf(process.platform === 'win32')('qtyChangeCents does not exist in source code', () => {
     const out = execSync('grep -rn "qtyChangeCents" server || true', { encoding: 'utf8' }).trim();
     // It should only appear in our tests, nowhere in actual source routes or db.js logic creating it

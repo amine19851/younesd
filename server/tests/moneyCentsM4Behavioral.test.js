@@ -14,10 +14,8 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
       process.env.DATABASE_DIR = ${JSON.stringify(tempDir)};
       process.env.JWT_SECRET = '12345678901234567890123456789012';
       const path = require('path');
-      const { db, ensureMoneyCentsColumns, ensureMoneyCentsTriggers } = require(path.join(process.cwd(), 'server', 'db.js'));
+      const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
       const { readMoneyCents, fromCents, toCents, mulCents } = require(path.join(process.cwd(), 'server', 'money.js'));
-      ensureMoneyCentsColumns();
-      ensureMoneyCentsTriggers();
       ${scriptBody}
     `;
     const output = execFileSync(process.execPath, ['-e', fullScript], {

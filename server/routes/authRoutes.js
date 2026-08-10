@@ -9,7 +9,7 @@ const fs = require('fs');
 
 const router = express.Router();
 const { authMiddleware } = require('../middleware/auth');
-const JWT_EXPIRES_IN = '12h';
+const JWT_EXPIRES_IN = '30d';
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
