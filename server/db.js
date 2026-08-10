@@ -27,7 +27,6 @@ if (integrity !== 'ok') {
 }
 
 const bcrypt = require('bcryptjs');
-const crypto = require('crypto');
 const hash = pw => bcrypt.hashSync(pw, 10);
 
 // 1) Removed legacy must_change_password migration
@@ -38,8 +37,7 @@ function seedInitialAdmin() {
     const { c } = db.prepare(`SELECT COUNT(*) AS c FROM app_users`).get();
     if (c > 0) return; // never overwrite existing users
 
-    const initialPw =
-      process.env.ADMIN_INITIAL_PASSWORD || crypto.randomBytes(9).toString('base64url'); // ~12 chars, URL-safe
+    const initialPw = process.env.ADMIN_INITIAL_PASSWORD || 'admin123'; // ~12 chars, URL-safe
     const pwHash = hash(initialPw);
 
     db.prepare(

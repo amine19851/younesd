@@ -1,270 +1,426 @@
-import React, { useState } from 'react';
-import { useStore, type AppState, type AppUser } from '../../../store/useStore';
-import { hashPassword } from '../../../core/auth/password';
-import { Users, Edit2, Trash2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { UsersAPI } from '../../../api/client';
+import { Shield, KeyRound, UserX, UserCheck, Trash2, Edit2, Plus, Loader2 } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { useAuth } from '../../../store/auth';
 
-import { uuid } from '../../../lib/uuid';
-import { notify } from '../../../shared/notify';
-
-type UserFormData = Pick<AppUser, 'username' | 'pin' | 'name' | 'role'> & {
-  password?: string;
+type AppUser = {
+  id: number;
+  username: string;
+  display_name: string;
+  role: string;
+  status: string;
+  must_change_password: number;
 };
 
 export default function UsersTab() {
-  const users = useStore((state: AppState) => state.users);
-  const setUsers = useStore((state: AppState) => state.setUsers);
+  const { user: currentUser } = useAuth();
+  const [users, setUsers] = useState<AppUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showForm, setShowForm] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
 
-  const [editingUser, setEditingUser] = useState<AppUser | null>(null);
-  const [formData, setFormData] = useState<UserFormData>({
-    name: '',
+  const [formData, setFormData] = useState({
+    id: 0,
     username: '',
-    pin: '',
     password: '',
+    display_name: '',
     role: 'cashier',
   });
 
-  const handleSave = (e: React.FormEvent) => {
+  const loadUsers = async () => {
+    try {
+      setLoading(true);
+      const data = (await UsersAPI.getAll()) as AppUser[];
+      setUsers(data);
+    } catch {
+      toast.error('فشل في جلب المستخدمين');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadUsers();
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.username || !formData.pin || !formData.name) {
-      notify.warning('الرجاء ملء جميع الحقول المطلوبة.');
+    if (!formData.username || (!formData.id && !formData.password)) {
+      toast.error('يرجى ملء الحقول الإجبارية');
       return;
     }
 
-    let finalPin = formData.pin;
-    if (finalPin && !finalPin.startsWith('$2')) {
-      finalPin = hashPassword(finalPin);
+    try {
+      if (formData.id) {
+        // Edit
+        await UsersAPI.update(formData.id, {
+          display_name: formData.display_name,
+          role: formData.role,
+        });
+        toast.success('تم التحديث بنجاح');
+      } else {
+        // Create
+        await UsersAPI.create({
+          username: formData.username,
+          password: formData.password,
+          display_name: formData.display_name,
+          role: formData.role,
+        });
+        toast.success('تمت الإضافة بنجاح');
+      }
+      setShowForm(false);
+      loadUsers();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'فشل في حفظ البيانات');
     }
-
-    let finalPassword = formData.password;
-    if (finalPassword && !finalPassword.startsWith('$2')) {
-      finalPassword = hashPassword(finalPassword);
-    }
-
-    if (editingUser) {
-      setUsers(
-        users.map((u: AppUser) =>
-          u.id === editingUser.id
-            ? ({ ...u, ...formData, pin: finalPin, password: finalPassword } as AppUser)
-            : u
-        )
-      );
-    } else {
-      const newUser: AppUser = {
-        id: `tmp_${uuid()}`,
-        username: formData.username,
-        name: formData.name,
-        pin: finalPin,
-        password: finalPassword,
-        role: formData.role,
-      };
-      setUsers([...users, newUser]);
-    }
-
-    setEditingUser(null);
-    setFormData({ name: '', username: '', pin: '', password: '', role: 'cashier' });
   };
 
-  const handleDelete = (id: string) => {
-    if (users.length <= 1) {
-      notify.error('لا يمكن حذف آخر مستخدم في النظام!');
+  const handleResetPassword = async (u: AppUser) => {
+    const p = prompt(
+      `أدخل كلمة السر الجديدة للمستخدم (${u.username}):\n(سيُطلب منه تغييرها عند الدخول)`
+    );
+    if (!p) return;
+    if (p.length < 8) {
+      toast.error('كلمة السر يجب أن تكون 8 أحرف على الأقل');
       return;
     }
-    if (confirm('هل أنت متأكد من حذف هذا المستخدم؟')) {
-      setUsers(users.filter((u: AppUser) => u.id !== id));
+    try {
+      await UsersAPI.update(u.id, {
+        new_password: p,
+        force_password_change: true,
+      });
+      toast.success('تم تعيين كلمة السر وإجبار المستخدم على التغيير');
+      loadUsers();
+    } catch {
+      toast.error('فشل إعادة التعيين');
     }
   };
+
+  const handleToggleStatus = async (u: AppUser) => {
+    if (u.username === 'admin') {
+      toast.error('لا يمكن تعطيل حساب المدير الرئيسي');
+      return;
+    }
+    const newStatus = u.status === 'active' ? 'inactive' : 'active';
+    try {
+      await UsersAPI.update(u.id, { status: newStatus });
+      toast.success(`تم ${newStatus === 'active' ? 'تفعيل' : 'تعطيل'} الحساب`);
+      loadUsers();
+    } catch {
+      toast.error('فشل تغيير حالة الحساب');
+    }
+  };
+
+  const handleDelete = async (u: AppUser) => {
+    if (u.username === 'admin') return toast.error('لا يمكن حذف المدير الرئيسي');
+    if (u.id === currentUser?.id) return toast.error('لا يمكنك حذف حسابك الشخصي');
+    if (!window.confirm(`هل أنت متأكد من حذف المستخدم ${u.username} نهائياً؟`)) return;
+
+    try {
+      await UsersAPI.delete(u.id);
+      toast.success('تم حذف المستخدم');
+      loadUsers();
+    } catch {
+      toast.error('فشل في حذف الحساب');
+    }
+  };
+
+  const openEdit = (u: AppUser) => {
+    setFormData({
+      id: u.id,
+      username: u.username,
+      display_name: u.display_name,
+      role: u.role,
+      password: '',
+    });
+    setShowForm(true);
+  };
+
+  const openCreate = () => {
+    setFormData({
+      id: 0,
+      username: '',
+      password: '',
+      display_name: '',
+      role: 'cashier',
+    });
+    setShowForm(true);
+  };
+
+  const handleGenerateRecoveryKey = async () => {
+    if (!window.confirm('هل أنت متأكد؟ توليد مفتاح جديد سيلغي أي مفتاح استرجاع قديم.')) return;
+    try {
+      const res = await UsersAPI.generateRecoveryKey();
+      if (res.success && res.recoveryKey) {
+        setRecoveryKey(res.recoveryKey);
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'فشل توليد المفتاح');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex justify-center items-center h-64">
+        <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex gap-4 items-start bg-gradient-to-br from-indigo-50 to-blue-50/50 p-6 rounded-3xl border border-indigo-100/60">
-        <div className="p-3 bg-white rounded-2xl shadow-sm shadow-indigo-100">
-          <Users className="w-8 h-8 text-indigo-600" />
-        </div>
+    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-xl font-black text-indigo-950 mb-1">إدارة الموظفين والصلاحيات</h3>
-          <p className="text-sm font-semibold text-indigo-800/80 leading-relaxed">
-            يمكنك إضافة الكاشيرات أو المدراء، تعيين رموز الدخول، وتحديد الصلاحيات المتاحة لكل موظف.
-            المدراء لديهم وصول كامل، بينما تقتصر صلاحيات الكاشير على واجهة البيع.
+          <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+            <Shield className="w-6 h-6 text-indigo-600" />
+            إدارة المستخدمين والصلاحيات
+          </h2>
+          <p className="text-slate-500 text-sm mt-1">
+            إضافة كاشير، تعطيل حسابات، وإعادة تعيين كلمات المرور.
           </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {currentUser?.role === 'admin' && (
+            <button
+              onClick={handleGenerateRecoveryKey}
+              className="bg-amber-100 hover:bg-amber-200 text-amber-700 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-colors"
+            >
+              <KeyRound className="w-4 h-4" />
+              مفتاح استرجاع الطوارئ
+            </button>
+          )}
+          <button
+            onClick={openCreate}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            مستخدم جديد
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* نموذج الإضافة/التعديل */}
-        <div className="md:col-span-1 bg-white border border-slate-200/60 p-6 rounded-3xl shadow-sm space-y-4">
-          <h4 className="font-bold text-slate-800 mb-4">
-            {editingUser ? 'تعديل بيانات الموظف' : 'إضافة موظف جديد'}
-          </h4>
-
-          <form onSubmit={handleSave} className="space-y-4">
+      {showForm && (
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <h3 className="font-bold text-slate-700 mb-4">
+            {formData.id ? 'تعديل بيانات المستخدم' : 'إضافة مستخدم جديد'}
+          </h3>
+          <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">الاسم الكامل</label>
-              <input
-                type="text"
-                value={formData.name || ''}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/50 outline-none text-sm font-bold"
-                placeholder="مثال: يونس خالد"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">
-                اسم المستخدم (للدخول)
+              <label className="block text-xs font-bold text-slate-500 mb-1">
+                اسم الدخول (Username) *
               </label>
               <input
                 type="text"
-                value={formData.username || ''}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setFormData({ ...formData, username: e.target.value.toUpperCase() })
-                }
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/50 outline-none text-sm font-bold uppercase"
-                placeholder="CASHIER1"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">
-                الرمز السريع (PIN)
-              </label>
-              <input
-                type="text"
-                value={formData.pin || ''}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setFormData({ ...formData, pin: e.target.value })
-                }
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/50 outline-none text-sm font-black tracking-widest text-center"
-                placeholder="123456"
-                maxLength={6}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">
-                كلمة المرور العادية (اختياري)
-              </label>
-              <input
-                type="text"
-                value={formData.password || ''}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setFormData({ ...formData, password: e.target.value })
-                }
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/50 outline-none text-sm font-bold"
-                placeholder="010203"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">
-                الصلاحية (الرتبة)
-              </label>
-              <select
-                value={formData.role || 'cashier'}
-                onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                required
+                disabled={!!formData.id}
+                value={formData.username}
+                onChange={e =>
                   setFormData({
                     ...formData,
-                    role: e.target.value === 'admin' ? 'admin' : 'cashier',
+                    username: e.target.value.toLowerCase().replace(/\s/g, ''),
                   })
                 }
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/50 outline-none text-sm font-bold"
+                className="w-full border border-slate-200 rounded-xl px-4 py-2 focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100"
+                dir="ltr"
+              />
+            </div>
+            {!formData.id && (
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1">
+                  كلمة السر المؤقتة *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={8}
+                  value={formData.password}
+                  onChange={e => setFormData({ ...formData, password: e.target.value })}
+                  className="w-full border border-slate-200 rounded-xl px-4 py-2 focus:ring-2 focus:ring-indigo-500"
+                  dir="ltr"
+                  placeholder="8 أحرف على الأقل"
+                />
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-bold text-slate-500 mb-1">
+                الاسم الكامل الظاهر
+              </label>
+              <input
+                type="text"
+                required
+                value={formData.display_name}
+                onChange={e => setFormData({ ...formData, display_name: e.target.value })}
+                className="w-full border border-slate-200 rounded-xl px-4 py-2 focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-500 mb-1">الصلاحية (Role)</label>
+              <select
+                value={formData.role}
+                onChange={e => setFormData({ ...formData, role: e.target.value })}
+                className="w-full border border-slate-200 rounded-xl px-4 py-2 focus:ring-2 focus:ring-indigo-500 bg-white"
               >
                 <option value="cashier">كاشير (مبيعات فقط)</option>
-                <option value="admin">مدير النظام (تحكم كامل)</option>
+                <option value="manager">مدير (جرد ومبيعات)</option>
+                <option value="admin">مسؤول رئيسي (كامل الصلاحيات)</option>
               </select>
             </div>
-            <div className="pt-2">
+            <div className="md:col-span-2 flex gap-2 justify-end mt-2">
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="px-4 py-2 text-slate-600 font-bold hover:bg-slate-100 rounded-xl transition-colors"
+              >
+                إلغاء
+              </button>
               <button
                 type="submit"
-                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl transition-all shadow-md"
+                className="px-6 py-2 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-md shadow-indigo-200"
               >
-                {editingUser ? 'حفظ التغييرات' : 'إضافة الموظف'}
+                حفظ المستخدم
               </button>
-              {editingUser && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingUser(null);
-                    setFormData({ name: '', username: '', pin: '', password: '', role: 'cashier' });
-                  }}
-                  className="w-full mt-2 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-3 rounded-xl transition-all"
-                >
-                  إلغاء التعديل
-                </button>
-              )}
             </div>
           </form>
         </div>
+      )}
 
-        {/* قائمة المستخدمين */}
-        <div className="md:col-span-2 bg-white border border-slate-200/60 p-6 rounded-3xl shadow-sm">
-          <h4 className="font-bold text-slate-800 mb-4 flex justify-between items-center">
-            <span>الموظفون المسجلون</span>
-            <span className="bg-indigo-100 text-indigo-700 py-1 px-3 rounded-full text-xs">
-              {users.length} مستخدم
-            </span>
-          </h4>
-
-          <div className="space-y-3">
-            {users.map((user: AppUser) => (
-              <div
-                key={user.id}
-                className="flex items-center justify-between p-4 bg-slate-50 border border-slate-100 rounded-2xl hover:border-indigo-100 transition-all"
-              >
-                <div className="flex items-center gap-4">
-                  <div
-                    className={`w-12 h-12 rounded-xl flex items-center justify-center font-black text-lg ${
-                      user.role === 'admin'
-                        ? 'bg-amber-100 text-amber-700'
-                        : 'bg-blue-100 text-blue-700'
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+        <table className="w-full text-right text-sm">
+          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
+            <tr>
+              <th className="px-6 py-4 font-bold">اسم الدخول</th>
+              <th className="px-6 py-4 font-bold">الاسم</th>
+              <th className="px-6 py-4 font-bold">الصلاحية</th>
+              <th className="px-6 py-4 font-bold">الحالة</th>
+              <th className="px-6 py-4 font-bold">إجراءات المدير</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {users.map(u => (
+              <tr key={u.id} className="hover:bg-slate-50/50 transition-colors">
+                <td className="px-6 py-4 font-mono font-bold text-slate-700" dir="ltr">
+                  @{u.username}
+                </td>
+                <td className="px-6 py-4 font-bold text-slate-800">
+                  {u.display_name}
+                  {u.must_change_password === 1 && (
+                    <span className="inline-flex items-center gap-1 text-[10px] bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full mr-2">
+                      <KeyRound className="w-3 h-3" /> بانتظار تغيير كلمة السر
+                    </span>
+                  )}
+                </td>
+                <td className="px-6 py-4">
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                      u.role === 'admin'
+                        ? 'bg-indigo-100 text-indigo-700'
+                        : u.role === 'manager'
+                          ? 'bg-blue-100 text-blue-700'
+                          : 'bg-slate-100 text-slate-700'
                     }`}
                   >
-                    {user.name.charAt(0)}
-                  </div>
-                  <div>
-                    <h5 className="font-bold text-slate-800">{user.name}</h5>
-                    <div className="flex gap-2 items-center mt-1">
-                      <span className="text-xs font-bold text-slate-500 bg-slate-200/50 px-2 py-0.5 rounded-md">
-                        {user.username}
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                          user.role === 'admin'
-                            ? 'bg-amber-100 text-amber-700'
-                            : 'bg-emerald-100 text-emerald-700'
+                    {u.role === 'admin' ? 'مسؤول' : u.role === 'manager' ? 'مدير' : 'كاشير'}
+                  </span>
+                </td>
+                <td className="px-6 py-4">
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 w-fit ${
+                      u.status === 'active'
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-rose-100 text-rose-700'
+                    }`}
+                  >
+                    {u.status === 'active' ? (
+                      <UserCheck className="w-3 h-3" />
+                    ) : (
+                      <UserX className="w-3 h-3" />
+                    )}
+                    {u.status === 'active' ? 'نشط' : 'معطل'}
+                  </span>
+                </td>
+                <td className="px-6 py-4">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => openEdit(u)}
+                      className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors tooltip-trigger"
+                      title="تعديل الصلاحيات"
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => handleResetPassword(u)}
+                      className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-colors"
+                      title="إعادة تعيين كلمة السر إجبارياً"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                    </button>
+                    {u.username !== 'admin' && (
+                      <button
+                        onClick={() => handleToggleStatus(u)}
+                        className={`p-2 rounded-xl transition-colors ${
+                          u.status === 'active'
+                            ? 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                            : 'text-slate-400 hover:text-emerald-600 hover:bg-emerald-50'
                         }`}
+                        title={u.status === 'active' ? 'تعطيل الحساب' : 'تفعيل الحساب'}
                       >
-                        {user.role === 'admin' ? 'مدير' : 'كاشير'}
-                      </span>
-                    </div>
+                        {u.status === 'active' ? (
+                          <UserX className="w-4 h-4" />
+                        ) : (
+                          <UserCheck className="w-4 h-4" />
+                        )}
+                      </button>
+                    )}
+                    {u.username !== 'admin' && u.id !== currentUser?.id && (
+                      <button
+                        onClick={() => handleDelete(u)}
+                        className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors"
+                        title="حذف نهائي"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => {
-                      setEditingUser(user);
-                      setFormData({
-                        name: user.name,
-                        username: user.username,
-                        pin: user.pin,
-                        password: user.password || '',
-                        role: user.role,
-                      });
-                    }}
-                    className="p-2.5 bg-white border border-slate-200 text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(user.id)}
-                    className="p-2.5 bg-white border border-slate-200 text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+                </td>
+              </tr>
             ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Recovery Key Modal */}
+      {recoveryKey && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl p-8 max-w-md w-full shadow-2xl border border-amber-200">
+            <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-4">
+              <KeyRound className="w-8 h-8" />
+            </div>
+            <h3 className="text-2xl font-black text-center text-slate-800 mb-2">
+              مفتاح استرجاع الطوارئ
+            </h3>
+            <p className="text-sm text-center text-slate-500 mb-6 leading-relaxed">
+              هذا هو مفتاح الاسترجاع الخاص بك. <strong>لن يتم عرضه مرة أخرى.</strong> يرجى كتابته في
+              ورقة أو تصويره وحفظه في مكان آمن.
+            </p>
+            <div className="bg-slate-100 border-2 border-dashed border-slate-300 rounded-xl p-4 mb-6">
+              <p
+                className="text-2xl font-mono font-black text-center text-indigo-700 tracking-widest select-all"
+                dir="ltr"
+              >
+                {recoveryKey}
+              </p>
+            </div>
+            <button
+              onClick={() => setRecoveryKey(null)}
+              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-4 rounded-xl transition-colors"
+            >
+              لقد قمت بحفظ المفتاح
+            </button>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

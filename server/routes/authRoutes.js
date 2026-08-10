@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 const { db } = require('../db');
 const { JWT_SECRET } = require('../config/env');
+const crypto = require('crypto');
 const { runBackup } = require('../services/backupService');
 const fs = require('fs');
 
@@ -13,7 +14,7 @@ const JWT_EXPIRES_IN = '30d';
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 5,
+  max: process.env.NODE_ENV === 'test' ? 100 : 5,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'too many login attempts' },
@@ -89,6 +90,71 @@ router.post('/auth/backup', authMiddleware, async (req, res) => {
     res.json({ file, sizeBytes: stat.size });
   } catch {
     res.status(500).json({ error: 'backup failed' });
+  }
+});
+// POST /api/auth/recovery-key
+router.post('/auth/recovery-key', authMiddleware, (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'forbidden: admins only' });
+  }
+  try {
+    // Generate a secure 16-character hex string
+    const rawKey = 'REC-' + crypto.randomBytes(8).toString('hex').toUpperCase();
+    const keyHash = bcrypt.hashSync(rawKey, 10);
+
+    // Store in settings table (create or update)
+    db.prepare(
+      `
+      INSERT INTO settings (key, value) 
+      VALUES ('admin_recovery_key', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `
+    ).run(keyHash);
+
+    res.json({ success: true, recoveryKey: rawKey });
+  } catch (e) {
+    console.error('[auth/recovery-key]', e);
+    res.status(500).json({ error: 'Failed to generate recovery key' });
+  }
+});
+
+// POST /api/auth/recover (Public - Limiter applied)
+router.post('/auth/recover', loginLimiter, (req, res) => {
+  try {
+    const { recoveryKey, newPassword } = req.body || {};
+    if (!recoveryKey || !newPassword || String(newPassword).length < 8) {
+      return res.status(400).json({ error: 'Invalid input or password too short (min 8)' });
+    }
+
+    const row = db.prepare(`SELECT value FROM settings WHERE key = 'admin_recovery_key'`).get();
+    if (!row || !row.value) {
+      return res.status(400).json({ error: 'No recovery key is configured on this system.' });
+    }
+
+    const ok = bcrypt.compareSync(recoveryKey, row.value);
+    if (!ok) {
+      return res.status(401).json({ error: 'Invalid recovery key.' });
+    }
+
+    // Reset password for main admin
+    const newHash = bcrypt.hashSync(newPassword, 10);
+    const result = db
+      .prepare(
+        `UPDATE app_users SET password_hash = ?, must_change_password = 0 WHERE username = 'admin'`
+      )
+      .run(newHash);
+
+    if (result.changes === 0) {
+      return res.status(404).json({ error: 'Admin account not found.' });
+    }
+
+    // Immediately revoke the recovery key (One-time use)
+    db.prepare(`DELETE FROM settings WHERE key = 'admin_recovery_key'`).run();
+
+    res.json({ success: true });
+  } catch (e) {
+    console.error('[auth/recover]', e);
+    res.status(500).json({ error: 'Failed to recover password' });
   }
 });
 

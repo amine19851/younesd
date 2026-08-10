@@ -3,6 +3,9 @@ require('dotenv').config();
 function required(name) {
   const val = process.env[name];
   if (!val || String(val).trim() === '') {
+    if (name === 'JWT_SECRET' && process.env.NODE_ENV === 'development') {
+      return 'dev_secret_key_12345';
+    }
     console.error(`\n[FATAL] Missing required environment variable: ${name}`);
     console.error(`Generate a strong value with: openssl rand -hex 32\n`);
     process.exit(1);

@@ -7,6 +7,7 @@ import {
   getApiToken,
   setApiToken,
   clearApiToken,
+  UsersAPI,
 } from '../client';
 
 describe('client.ts', () => {
@@ -74,5 +75,23 @@ describe('client.ts', () => {
 
     const customers = await CustomersAPI.getAll();
     expect(customers).toEqual([{ id: 1 }]);
+  });
+
+  it('UsersAPI wrappers call apiFetch correctly', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ success: true }),
+    });
+
+    await UsersAPI.getAll();
+    await UsersAPI.create({ username: 'test' });
+    await UsersAPI.update(1, { password: 'new' });
+    await UsersAPI.delete(1);
+    await UsersAPI.generateRecoveryKey();
+    await UsersAPI.recoverPassword({ recoveryKey: '123', newPassword: 'abc' });
+
+    expect(global.fetch).toHaveBeenCalledTimes(6);
   });
 });
