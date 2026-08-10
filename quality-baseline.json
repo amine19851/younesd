@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "tscErrors": 39,
-  "testFiles": 89,
-  "tests": 420,
+  "testFiles": 92,
+  "tests": 432,
   "coverage": {
-    "lines": 54.87,
-    "statements": 53.92,
-    "functions": 48.88,
-    "branches": 42.94
+    "lines": 55.44,
+    "statements": 54.46,
+    "functions": 48.82,
+    "branches": 43.72
   },
   "coverageTolerance": 0.15,
   "note": "tests use numTotalTests; tolerance 0.15 comes from measured cross-machine drift 0.10; tests/coverage were tightened from this shop measurement for RETURN-WHOLE-DINAR-LINES-01"

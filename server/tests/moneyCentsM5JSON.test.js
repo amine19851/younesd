@@ -10,10 +10,8 @@ describe('M5 JSON Payload cents migration behavioral tests', () => {
       process.env.DATABASE_DIR = ${JSON.stringify(tempDir)};
       process.env.JWT_SECRET = '12345678901234567890123456789012';
       const path = require('path');
-      const { db, ensureMoneyCentsColumns, ensureMoneyCentsTriggers } = require(path.join(process.cwd(), 'server', 'db.js'));
+      const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
       const { readJsonMoneyCents, toCents, fromCents, mulCents } = require(path.join(process.cwd(), 'server', 'money.js'));
-      ensureMoneyCentsColumns();
-      ensureMoneyCentsTriggers();
       ${scriptBody}
     `;
     const output = execFileSync(process.execPath, ['-e', fullScript], {

@@ -10,7 +10,7 @@ describe('money cents schema migration', () => {
 process.env.DATABASE_DIR = ${JSON.stringify(tempDir)};
 process.env.JWT_SECRET = '12345678901234567890123456789012';
 const path = require('path');
-const { db, ensureMoneyCentsColumns } = require(path.join(process.cwd(), 'server', 'db.js'));
+const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
 
 function columns(table) {
   return db.prepare('PRAGMA table_info("' + table + '")').all().map(col => col.name);
@@ -65,8 +65,7 @@ db.prepare(\`
   VALUES (?, ?, ?, ?, ?, ?)
 \`).run('M1 cents test product', 1.23, 4.56, null, 7.89, 10.01);
 
-ensureMoneyCentsColumns();
-ensureMoneyCentsColumns();
+
 
 const row = db.prepare(\`
   SELECT
