@@ -112,6 +112,9 @@ app.use('/api/suppliers', supplierRoutes);
 const authRoutes = require('./routes/authRoutes');
 app.use('/api', authRoutes);
 
+const usersRoutes = require('./routes/usersRoutes');
+app.use('/api', usersRoutes);
+
 const syncRoutes = require('./routes/syncRoutes');
 app.use('/api', syncRoutes);
 

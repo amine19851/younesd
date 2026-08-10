@@ -198,6 +198,34 @@ export const DocumentsAPI = {
   },
 };
 
+export const UsersAPI = {
+  getAll: () => apiFetch<unknown[]>('/api/users'),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  create: (body: any) =>
+    apiFetch<{ success: boolean; id: number }>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  update: (id: string | number, body: any) =>
+    apiFetch<{ success: boolean }>(`/api/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  delete: (id: string | number) =>
+    apiFetch<{ success: boolean }>(`/api/users/${id}`, { method: 'DELETE' }),
+  generateRecoveryKey: () =>
+    apiFetch<{ success: boolean; recoveryKey: string }>('/api/auth/recovery-key', {
+      method: 'POST',
+    }),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  recoverPassword: (body: any) =>
+    apiFetch<{ success: boolean }>('/api/auth/recover', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+};
+
 export const AiAPI = {
   scanInvoice: (image: string, mimeType: string) =>
     apiFetch<unknown>('/api/ocr/scan-invoice', {

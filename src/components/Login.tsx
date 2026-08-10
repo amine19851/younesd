@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { ShoppingCart, KeyRound, User, Eye, EyeOff, Loader2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../store/auth';
+import { UsersAPI } from '../api/client';
 import toast from 'react-hot-toast';
 import { resumeBlockedItems } from '../db/outbox';
 
@@ -19,6 +20,13 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [lockUntil, setLockUntil] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const usernameRef = useRef<HTMLInputElement>(null);
+
+  // Recovery State
+  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
+  const [recoveryKey, setRecoveryKey] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [isRecovering, setIsRecovering] = useState(false);
 
   // Auto-focus the first field on mount (UX).
   useEffect(() => {
@@ -87,6 +95,33 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     setFormError('');
     await resumeBlockedItems();
     onLogin();
+  }
+
+  async function handleRecover(e: React.FormEvent) {
+    e.preventDefault();
+    setFormError('');
+    if (newPassword.length < 8) {
+      return setFormError('كلمة السر يجب أن تكون 8 أحرف على الأقل');
+    }
+    if (newPassword !== confirmPassword) {
+      return setFormError('كلمتا السر غير متطابقتين');
+    }
+
+    setIsRecovering(true);
+    try {
+      const res = await UsersAPI.recoverPassword({ recoveryKey, newPassword });
+      if (res.success) {
+        toast.success('تم تغيير كلمة السر بنجاح! يرجى تسجيل الدخول.');
+        setIsRecoveryMode(false);
+        setRecoveryKey('');
+        setNewPassword('');
+        setConfirmPassword('');
+      }
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : 'فشل الاسترجاع');
+    } finally {
+      setIsRecovering(false);
+    }
   }
 
   return (
@@ -241,8 +276,123 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
               </div>
             </fieldset>
           </form>
+          {!isLocked && !loading && (
+            <div className="mt-6 text-center">
+              <button
+                type="button"
+                onClick={() => setIsRecoveryMode(true)}
+                className="text-xs font-bold text-indigo-600 hover:text-indigo-500 transition-colors"
+              >
+                نسيت كلمة السر؟
+              </button>
+            </div>
+          )}
         </div>
       </motion.div>
+
+      {/* Recovery Modal / Overlay */}
+      <AnimatePresence>
+        {isRecoveryMode && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm"
+            dir="rtl"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white dark:bg-slate-900 rounded-3xl p-8 max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800"
+            >
+              <div className="flex flex-col items-center mb-6">
+                <div className="w-16 h-16 rounded-full bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-4">
+                  <KeyRound className="w-8 h-8" />
+                </div>
+                <h3 className="text-2xl font-black text-slate-800 dark:text-white">
+                  استرجاع حساب المدير
+                </h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 text-center">
+                  أدخل مفتاح الطوارئ وكلمة السر الجديدة.
+                </p>
+              </div>
+
+              <form onSubmit={handleRecover} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    مفتاح الطوارئ (Recovery Key)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={recoveryKey}
+                    onChange={e => setRecoveryKey(e.target.value.toUpperCase())}
+                    placeholder="REC-XXXX-XXXX"
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 font-mono text-center tracking-widest focus:ring-2 focus:ring-indigo-500"
+                    dir="ltr"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    كلمة السر الجديدة
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={e => setNewPassword(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500"
+                    dir="ltr"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    تأكيد كلمة السر
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={confirmPassword}
+                    onChange={e => setConfirmPassword(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500"
+                    dir="ltr"
+                  />
+                </div>
+
+                {formError && (
+                  <div className="text-xs font-bold text-red-600 bg-red-50 p-3 rounded-lg text-center">
+                    {formError}
+                  </div>
+                )}
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRecoveryMode(false);
+                      setFormError('');
+                    }}
+                    className="w-1/3 py-3 rounded-xl font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isRecovering}
+                    className="w-2/3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl transition-colors flex items-center justify-center gap-2"
+                  >
+                    {isRecovering && <Loader2 className="w-4 h-4 animate-spin" />}
+                    استرجاع الحساب
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

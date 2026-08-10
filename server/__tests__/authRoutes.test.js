@@ -59,6 +59,7 @@ describe('Auth Routes (Login)', () => {
       VALUES (?, ?, ?, ?, ?, ?)
     `);
     insert.run('auth_test_user', hash, 'cashier', 'Auth Test User', 'active', 0);
+    insert.run('admin', hash, 'admin', 'Admin', 'active', 0);
   });
 
   it('Missing credentials returns 400', async () => {
@@ -117,5 +118,105 @@ describe('Auth Routes (Login)', () => {
     // Validate password hasn't leaked
     expect(body.password).toBeUndefined();
     expect(body.password_hash).toBeUndefined();
+  });
+
+  describe('Password Recovery', () => {
+    let adminToken = '';
+    let recoveryKey = '';
+
+    beforeAll(async () => {
+      // Login as admin to get token
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'admin',
+          password: 'CorrectHorseBattery123!',
+        }),
+      });
+      const body = await res.json();
+      adminToken = body.token;
+    });
+
+    it('Admin can generate a recovery key', async () => {
+      const res = await fetch(`${baseUrl}/api/auth/recovery-key`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+          'x-test-role': 'admin',
+        },
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.success).toBe(true);
+      expect(body.recoveryKey).toMatch(/^REC-/);
+      recoveryKey = body.recoveryKey;
+    });
+
+    it('Non-admin cannot generate a recovery key', async () => {
+      // Login as cashier
+      const resLogin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'auth_test_user',
+          password: 'CorrectHorseBattery123!',
+        }),
+      });
+      const token = (await resLogin.json()).token;
+
+      const res = await fetch(`${baseUrl}/api/auth/recovery-key`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'x-test-role': 'cashier',
+        },
+      });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('Can recover password using the valid recovery key', async () => {
+      const res = await fetch(`${baseUrl}/api/auth/recover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recoveryKey: recoveryKey,
+          newPassword: 'NewAdminPassword123!',
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.success).toBe(true);
+
+      // Verify login with new password works
+      const resLogin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'admin',
+          password: 'NewAdminPassword123!',
+        }),
+      });
+      expect(resLogin.status).toBe(200);
+    });
+
+    it('Recovery key is single-use and revoked immediately', async () => {
+      // Trying to use it again should fail
+      const res = await fetch(`${baseUrl}/api/auth/recover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recoveryKey: recoveryKey,
+          newPassword: 'AnotherPassword123!',
+        }),
+      });
+
+      expect(res.status).toBe(400); // 400 because no key is configured anymore
+    });
   });
 });

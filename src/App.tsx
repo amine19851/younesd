@@ -34,7 +34,7 @@ import { useStore, type AppState, type AppUser } from './store/useStore';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import { migrateFromLocalStorage } from './db/migration';
 import { migrateTreasuryFromLocalStorage } from './core/sync/treasuryMigration';
-import { migratePasswords } from './core/auth/migratePasswords';
+
 import { db } from './db/database';
 import { syncEngine } from './core/sync/syncEngine';
 import { migrateLegacyQueue, flushOutbox } from './db/outbox';
@@ -275,7 +275,6 @@ function App() {
   // تشغيل ترحيل البيانات مرة واحدة، ثم تحميل البيانات من القاعدة
   useEffect(() => {
     const initDB = async () => {
-      migratePasswords(); // تأمين كلمات السر
       await migrateFromLocalStorage(); // تأمين البيانات القديمة
       migrateTreasuryFromLocalStorage(); // ترحيل بيانات الخزينة
       await migrateLegacyQueue();
