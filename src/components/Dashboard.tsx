@@ -1,5 +1,6 @@
 import { logger } from '../shared/utils/logger';
 import React, { useState, useMemo } from 'react';
+import { motion } from 'framer-motion';
 import {
   Sparkles,
   Bot,
@@ -207,11 +208,11 @@ export default function Dashboard({
             d.status !== 'ملغاة'
         )
         .map((d: SalesDocument) => ({
-          id: d.id,
+          id: d.id as unknown as number,
           date: d.date,
           items: d.items?.map(i => ({ name: i.name, qty: i.qty, price: i.price })) || [],
           total: d.total || 0,
-          customerId: d.customerId,
+          customerId: d.customerId as unknown as number,
         }));
 
       const insights = await agent.analyzeDaily(transactions);
@@ -268,9 +269,11 @@ export default function Dashboard({
       {/* Main KPI Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {/* WIDGET 1: FINANCIAL HEALTH */}
-        <div
+        <motion.div
+          whileHover={{ y: -4, scale: 1.01 }}
+          transition={{ type: 'spring', stiffness: 400, damping: 25 }}
           onClick={() => setActiveTab && setActiveTab('reports', 'invoices')}
-          className="bg-white border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-3xl p-7 flex flex-col justify-between hover:shadow-[0_8px_30px_rgb(99,102,241,0.08)] hover:border-indigo-100 cursor-pointer transition-all duration-300"
+          className="bg-white border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-3xl p-7 flex flex-col justify-between hover:shadow-[0_8px_30px_rgb(99,102,241,0.08)] hover:border-indigo-100 cursor-pointer transition-colors duration-300"
         >
           <div className="space-y-5">
             <div className="flex justify-between items-center pb-4 border-b border-slate-50">
@@ -314,10 +317,15 @@ export default function Dashboard({
               </div>
             </div>
           </div>
-        </div>
+        </motion.div>
 
         {/* WIDGET 2: INVENTORY ALERT */}
-        <div className="bg-white border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-3xl p-7 flex flex-col justify-between hover:shadow-[0_8px_30px_rgb(244,63,94,0.08)] hover:border-rose-100 transition-all duration-300">
+        <motion.div
+          whileHover={{ y: -4, scale: 1.01 }}
+          transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+          onClick={() => setActiveTab && setActiveTab('inventory')}
+          className="bg-white border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-3xl p-7 flex flex-col justify-between hover:shadow-[0_8px_30px_rgb(245,158,11,0.08)] hover:border-amber-200 cursor-pointer transition-colors duration-300"
+        >
           <div className="space-y-5">
             <div className="flex justify-between items-center pb-4 border-b border-slate-50">
               <span className="text-xs font-black text-slate-500 uppercase flex items-center gap-2 tracking-wider">
@@ -363,10 +371,14 @@ export default function Dashboard({
               )}
             </div>
           </div>
-        </div>
+        </motion.div>
 
         {/* WIDGET 3: AI INSIGHTS */}
-        <div className="bg-gradient-to-br from-indigo-900 via-slate-900 to-slate-900 text-white shadow-xl rounded-3xl p-7 flex flex-col justify-between relative overflow-hidden">
+        <motion.div
+          whileHover={{ y: -4, scale: 1.01 }}
+          transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+          className="bg-gradient-to-br from-indigo-900 via-slate-900 to-slate-900 text-white shadow-xl rounded-3xl p-7 flex flex-col justify-between relative overflow-hidden"
+        >
           <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-3xl"></div>
 
           <div className="space-y-5 relative z-10">
@@ -420,7 +432,7 @@ export default function Dashboard({
               {lang === 'ar' ? 'إغلاق التقرير' : 'Fermer le rapport'}
             </button>
           )}
-        </div>
+        </motion.div>
       </div>
 
       {/* CHARTS ROW: Interactive Area & Pie Charts */}

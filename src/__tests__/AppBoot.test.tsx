@@ -4,7 +4,6 @@ import React from 'react';
 import { render, act } from '@testing-library/react';
 import App from '../App';
 import * as apiClient from '../api/client';
-import { useStore } from '../store/useStore';
 import { io } from 'socket.io-client';
 
 // Mock dependencies
@@ -31,11 +30,8 @@ vi.mock('../components/Login', () => ({ default: () => <div>Login</div> }));
 describe('App Boot Auth Gate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useStore.setState({
-      isAuthenticated: false,
-      serverIp: 'http://localhost:3000', // ensure serverIp is set to trigger realtime sync if unguarded
-      effectiveIp: 'http://localhost:3000',
-    });
+    localStorage.setItem('younes_auth', JSON.stringify(false));
+    localStorage.setItem('younes_server_ip', JSON.stringify('http://localhost:3000'));
   });
 
   afterEach(() => {

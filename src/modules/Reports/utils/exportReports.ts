@@ -1,0 +1,133 @@
+import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import 'jspdf-autotable';
+import { formatDZD } from '../../../shared/utils/format';
+import type { TopProducts, Valuation, Movements } from '../../../schemas/reports';
+
+interface ReportData {
+  summary?: { revenue: number; transactions: number };
+  topProducts?: TopProducts['items'];
+  movements?: Movements['movements'];
+  valuation?: Valuation;
+}
+
+export const exportToExcel = (data: ReportData, dateRange: string) => {
+  const wb = XLSX.utils.book_new();
+
+  const summaryData = [
+    ['تقرير المبيعات', `الفترة: ${dateRange}`],
+    [],
+    ['إجمالي الإيرادات', data.summary ? formatDZD(data.summary.revenue) : '0'],
+    ['عدد المعاملات', data.summary ? data.summary.transactions : '0'],
+    [],
+    ['المنتجات الأكثر مبيعا'],
+    ['الترتيب', 'المنتج', 'الكمية المباعة', 'الإيرادات', 'الربح'],
+  ];
+
+  if (data.topProducts) {
+    data.topProducts.forEach((p, i) => {
+      summaryData.push([
+        (i + 1).toString(),
+        p.name,
+        p.qty.toString(),
+        p.revenue.toString(),
+        p.profit.toString(),
+      ]);
+    });
+  }
+
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryData);
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'ملخص المبيعات');
+
+  if (data.movements && data.movements.length > 0) {
+    const movementsData = [['حركة المخزون'], ['التاريخ', 'المنتج', 'التغير']];
+    data.movements.forEach(m => {
+      movementsData.push([
+        m.posting_date,
+        m.productName || 'غير معروف',
+        m.qty_change > 0 ? `+${m.qty_change}` : m.qty_change.toString(),
+      ]);
+    });
+    const wsMovements = XLSX.utils.aoa_to_sheet(movementsData);
+    XLSX.utils.book_append_sheet(wb, wsMovements, 'حركة المخزون');
+  }
+
+  if (data.valuation && data.valuation.byCategory) {
+    const valuationData = [
+      ['تقييم المخزون'],
+      ['إجمالي قيمة المخزون', formatDZD(data.valuation.totalValue)],
+      [],
+      ['حسب التصنيف'],
+      ['التصنيف', 'الكمية', 'القيمة'],
+    ];
+    Object.entries(data.valuation.byCategory).forEach(([cat, stats]) => {
+      valuationData.push([cat, stats.qty.toString(), stats.value.toString()]);
+    });
+    const wsValuation = XLSX.utils.aoa_to_sheet(valuationData);
+    XLSX.utils.book_append_sheet(wb, wsValuation, 'تقييم المخزون');
+  }
+
+  XLSX.writeFile(wb, `SuperPOS_Report_${dateRange}.xlsx`);
+};
+
+export const exportToPDF = (data: ReportData, dateRange: string) => {
+  const doc = new jsPDF({ orientation: 'portrait' });
+
+  doc.setFontSize(18);
+  doc.text(`SuperPOS Analytical Report`, 14, 20);
+
+  doc.setFontSize(12);
+  doc.text(`Date Range: ${dateRange}`, 14, 30);
+
+  let yPos = 40;
+
+  if (data.summary) {
+    doc.text(`Total Revenue: ${formatDZD(data.summary.revenue)}`, 14, yPos);
+    yPos += 10;
+    doc.text(`Total Transactions: ${data.summary.transactions}`, 14, yPos);
+    yPos += 15;
+  }
+
+  if (data.topProducts && data.topProducts.length > 0) {
+    doc.text(`Top Selling Products:`, 14, yPos);
+    yPos += 5;
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (doc as any).autoTable({
+      startY: yPos,
+      head: [['Product', 'Qty', 'Revenue', 'Profit']],
+      body: data.topProducts.map(p => [p.name, p.qty, p.revenue, p.profit]),
+      theme: 'grid',
+      headStyles: { fillColor: [79, 70, 229] },
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    yPos = (doc as any).lastAutoTable.finalY + 15;
+  }
+
+  if (data.valuation && data.valuation.byCategory) {
+    if (yPos > 250) {
+      doc.addPage();
+      yPos = 20;
+    }
+    doc.text(`Inventory Valuation: ${formatDZD(data.valuation.totalValue)}`, 14, yPos);
+    yPos += 5;
+
+    const catBody = Object.entries(data.valuation.byCategory).map(([cat, stats]) => [
+      cat,
+      stats.qty,
+      stats.value,
+    ]);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (doc as any).autoTable({
+      startY: yPos,
+      head: [['Category', 'Qty', 'Value']],
+      body: catBody,
+      theme: 'grid',
+      headStyles: { fillColor: [79, 70, 229] },
+    });
+  }
+
+  doc.save(`SuperPOS_Report_${dateRange}.pdf`);
+};

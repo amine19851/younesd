@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseInvoiceText } from '../ocrParser';
-import type { Product, Supplier } from '../../../../data/procurementTypes';
-
+import type { Supplier } from '../../../../../data/procurementTypes';
+import type { Product } from '../../../../../shared/types';
 describe('ocrParser', () => {
   const products = [
     {
@@ -45,7 +45,7 @@ describe('ocrParser', () => {
 
     const result = parseInvoiceText(rawText, products as Product[], suppliers as Supplier[]);
 
-    expect(result.supplier?.name).toBe('Supplier A');
+    expect((result.supplier as unknown as { name?: string })?.name).toBe('Supplier A');
     expect(result.meta.invoiceNumber).toBe('INV-1001');
     expect(result.meta.invoiceDate).toBe('2026-07-05');
     expect(result.meta.subtotal).toBe(49);

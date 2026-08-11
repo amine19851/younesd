@@ -27,6 +27,7 @@ import { money, num } from '../../shared/utils/format';
 import { useReport } from '../../hooks/useReport';
 import { fetchSummary, fetchValuation, fetchMovements, fetchTopProducts } from '../../api/reports';
 import type { TopProducts, Valuation } from '../../schemas/reports';
+import { exportToExcel, exportToPDF } from './utils/exportReports';
 
 // --- SHARED UI PRIMITIVES ---
 
@@ -115,6 +116,22 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         description="نظرة عامة ومفصلة من الخادم"
         dateRange={datePreset}
         setDateRange={setDatePreset}
+        onExport={(type: 'excel' | 'pdf') => {
+          const data = {
+            summary: sum.data
+              ? { revenue: sum.data.revenue, transactions: sum.data.salesCount }
+              : undefined,
+            topProducts: top.data?.items,
+            movements: mov.data?.movements,
+            valuation: val.data || undefined,
+          };
+
+          if (type === 'excel') {
+            exportToExcel(data, datePreset);
+          } else {
+            exportToPDF(data, datePreset);
+          }
+        }}
       />
 
       <div className="p-6 flex-1 overflow-auto space-y-6">

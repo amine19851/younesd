@@ -8,7 +8,7 @@ interface ReportFilterBarProps {
   setDateRange: (range: string) => void;
   searchQuery?: string;
   setSearchQuery?: (q: string) => void;
-  onExport?: () => void;
+  onExport?: (type: 'excel' | 'pdf') => void;
   onPrint?: () => void;
   extraFilters?: React.ReactNode;
 }
@@ -43,13 +43,22 @@ export const ReportFilterBar = ({
             </button>
           )}
           {onExport && (
-            <button
-              onClick={onExport}
-              className="px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-700 font-bold flex items-center gap-2 hover:bg-slate-50 transition-colors shadow-sm"
-            >
-              <Download className="w-5 h-5" />
-              تصدير
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => onExport('pdf')}
+                className="px-4 py-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 font-bold flex items-center gap-2 hover:bg-rose-100 transition-colors shadow-sm"
+              >
+                <Download className="w-5 h-5" />
+                PDF
+              </button>
+              <button
+                onClick={() => onExport('excel')}
+                className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 font-bold flex items-center gap-2 hover:bg-emerald-100 transition-colors shadow-sm"
+              >
+                <Download className="w-5 h-5" />
+                Excel
+              </button>
+            </div>
           )}
         </div>
       </div>

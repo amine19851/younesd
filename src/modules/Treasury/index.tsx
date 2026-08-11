@@ -45,6 +45,10 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       notify.warning('يرجى إدخال مبلغ صحيح');
       return;
     }
+    if (!Number.isInteger(amount)) {
+      notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
+      return;
+    }
     if (depositType === 'cash_deposit' && amount > cashBalance) {
       if (!window.confirm('المبلغ أكبر من الرصيد المتوفر في الصندوق. هل تريد المتابعة؟')) return;
     }
@@ -226,7 +230,7 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                     setDepositAmount(e.target.value)
                   }
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all font-mono text-lg"
-                  placeholder="0.00"
+                  placeholder="0"
                 />
               </div>
 

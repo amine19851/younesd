@@ -49,6 +49,10 @@ export default function Expenses() {
   const handleRecordExpense = () => {
     if (!selectedTemplate || !expenseForm.amount) return;
     const amountNum = Number(expenseForm.amount);
+    if (!Number.isInteger(amountNum)) {
+      notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
+      return;
+    }
 
     if (isDateLocked(expenseForm.date)) {
       notify.warning('لا يمكن تسجيل مصروف في تاريخ مقفل محاسبياً.');
@@ -128,6 +132,10 @@ export default function Expenses() {
 
   const handleSaveTemplate = () => {
     if (!templateForm.name || !templateForm.category) return;
+    if (!Number.isInteger(Number(templateForm.amount))) {
+      notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
+      return;
+    }
 
     const newTemplate: ExpenseTemplate = {
       id: `tmp_${uuid()}`,
@@ -384,6 +392,7 @@ export default function Expenses() {
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                       setExpenseForm({ ...expenseForm, amount: e.target.value })
                     }
+                    placeholder="0"
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-lg font-bold"
                   />
                 </div>
@@ -488,6 +497,7 @@ export default function Expenses() {
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setTemplateForm({ ...templateForm, amount: Number(e.target.value) })
                       }
+                      placeholder="0"
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
                     />
                   </div>

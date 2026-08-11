@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { InvoiceMeta } from '../../utils/ocrParser';
 
-import type { Supplier } from '../../../../data/procurementTypes';
+import type { Supplier } from '../../../../../data/procurementTypes';
 
 interface OCRMetadataPanelProps {
   invoiceMeta: InvoiceMeta;
@@ -68,7 +68,7 @@ export function OCRMetadataPanel({
                 <button
                   key={s.id}
                   onClick={() => {
-                    handleSelectSupplier(s.id);
+                    handleSelectSupplier(Number(s.id));
                     setShowSupplierPicker(false);
                   }}
                   className="w-full text-right px-4 py-2.5 hover:bg-indigo-50 text-xs font-bold text-slate-700 border-b border-slate-50 transition-colors flex justify-between items-center"

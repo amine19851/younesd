@@ -4,6 +4,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db as dexieDb } from '../../../../db/database';
 import { syncEngine } from '../../../../core/sync/syncEngine';
+import type { ErpDocument } from '../../../../shared/types';
 
 // @ts-expect-error // Server module lacks type definitions
 import serverModule from '../../../../../server/index.js';
@@ -237,13 +238,15 @@ describe('Server Authoritative Checkout API', () => {
         cart: [{ productId: 'tmp_A', qty: 1, nested: { ref: 'tmp_A' } }],
       }),
       metadata: JSON.stringify({ customerId: 'tmp_C' }),
-    } as unknown);
+    } as unknown as ErpDocument);
 
     const idMap = { tmp_A: 1001, tmp_C: 2002 };
 
     await syncEngine.reconcileIds(idMap);
 
-    const doc = await dexieDb.documents.get('doc-1' as unknown);
+    const doc = await (
+      dexieDb.documents as unknown as { get: (id: string) => Promise<unknown> }
+    ).get('doc-1');
     const storedDoc = doc as
       | (typeof doc & {
           customerId?: number | string;

@@ -27,13 +27,13 @@ export default function Loans() {
 
   const [issueForm, setIssueForm] = useState({
     employeeName: '',
-    issueDate: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
+    issueDate: new Date().toISOString().split('T')[0] as string,
     amount: '',
     notes: '',
   });
 
   const [payForm, setPayForm] = useState({
-    date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
+    date: new Date().toISOString().split('T')[0] as string,
     amount: '',
     notes: '',
   });
@@ -52,6 +52,10 @@ export default function Loans() {
   const handleIssueLoan = () => {
     const amountNum = Number(issueForm.amount);
     if (!issueForm.employeeName || amountNum <= 0) return;
+    if (!Number.isInteger(amountNum)) {
+      notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
+      return;
+    }
 
     if (isDateLocked(issueForm.issueDate)) {
       notify.warning('لا يمكن منح سلفة في تاريخ مقفل محاسبياً.');
@@ -136,6 +140,10 @@ export default function Loans() {
       notify.warning('المبلغ غير صحيح أو يتجاوز الرصيد المتبقي.');
       return;
     }
+    if (!Number.isInteger(amountNum)) {
+      notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
+      return;
+    }
 
     if (isDateLocked(payForm.date)) {
       notify.warning('لا يمكن تسجيل سداد سلفة في تاريخ مقفل محاسبياً.');
@@ -209,7 +217,7 @@ export default function Loans() {
 
     setIsPayModalOpen(false);
     setSelectedLoan(null);
-    setPayForm({ date: new Date().toISOString().split('T')[0], amount: '', notes: '' });
+    setPayForm({ date: new Date().toISOString().split('T')[0] as string, amount: '', notes: '' });
     notify.success('تم تسجيل السداد وإضافة المبلغ للصندوق بنجاح.');
   };
 
@@ -352,7 +360,7 @@ export default function Loans() {
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                       setIssueForm({ ...issueForm, employeeName: e.target.value })
                     }
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
+                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500 transition-all"
                     placeholder="مثال: أحمد محمد"
                   />
                 </div>

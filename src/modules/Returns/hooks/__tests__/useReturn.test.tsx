@@ -54,8 +54,8 @@ describe('useReturn', () => {
 
     expect(result.current.status).toBe('idle');
     expect(result.current.lines).toHaveLength(2);
-    expect(result.current.lines[0].remaining).toBe(3); // 5 - 2
-    expect(result.current.lines[1].remaining).toBe(2); // 2 - 0
+    expect(result.current.lines[0]!.remaining).toBe(3); // 5 - 2
+    expect(result.current.lines[1]!.remaining).toBe(2); // 2 - 0
   });
 
   it('handles load error', async () => {

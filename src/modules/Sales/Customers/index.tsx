@@ -21,7 +21,7 @@ import { uuid } from '../../../lib/uuid';
  * يربط بين: قائمة الزبائن، بطاقات KPI، نافذة الدفع، نافذة الإضافة/التعديل، وسجل الحركات.
  */
 export default function CustomersModule({
-  _lang = 'ar',
+  lang: _lang = 'ar',
   setActiveTab,
 }: {
   lang?: 'ar' | 'fr';
@@ -125,7 +125,7 @@ export default function CustomersModule({
             if (selectedCustomerId === id) {
               setSelectedCustomerId(null);
             }
-            await db.customers.delete(id as unknown);
+            await db.customers.delete(Number(id));
           })
           .catch(err => logger.error('Error deleting customer:', err));
       }

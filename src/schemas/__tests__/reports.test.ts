@@ -55,14 +55,14 @@ describe('Report Schemas', () => {
       movements: [{ id: 1, qty_change: 5, posting_date: '2023-01-01', bad_field: true }],
     });
     expect(parsed.totalIn).toBe(5);
-    expect(parsed.movements[0].productName).toBe('—');
+    expect(parsed.movements[0]!.productName).toBe('—');
   });
 
   it('parses TopProductsSchema safely', () => {
     const parsed = TopProductsSchema.parse({
       items: [{ qty: '10', revenue: 5000, profit: 1000 }],
     });
-    expect(parsed.items[0].qty).toBe(10);
-    expect(parsed.items[0].name).toBe('—');
+    expect(parsed.items[0]!.qty).toBe(10);
+    expect(parsed.items[0]!.name).toBe('—');
   });
 });
