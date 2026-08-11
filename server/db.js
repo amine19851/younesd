@@ -40,12 +40,13 @@ function seedInitialAdmin() {
     const initialPw = process.env.ADMIN_INITIAL_PASSWORD || 'admin123'; // ~12 chars, URL-safe
     const pwHash = hash(initialPw);
 
+    const mustChange = process.env.E2E_TEST === '1' ? 0 : 1;
     db.prepare(
       `
         INSERT INTO app_users (username, password_hash, role, display_name, must_change_password)
-        VALUES (?, ?, 'admin', 'Admin', 1)
+        VALUES (?, ?, 'admin', 'Admin', ?)
       `
-    ).run('admin', pwHash);
+    ).run('admin', pwHash, mustChange);
 
     if (!process.env.ADMIN_INITIAL_PASSWORD && process.env.NODE_ENV !== 'test') {
       console.log('\n===== INITIAL ADMIN (shown ONCE) =====');
