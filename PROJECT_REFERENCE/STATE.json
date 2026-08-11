@@ -269,23 +269,23 @@
     "prePushShimPresent": true,
     "gitInvocationProven": true,
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
-    "baselineTscErrors": 39,
-    "measuredTscErrors": 39,
-    "testFiles": 86,
-    "testsPassed": 408,
+    "baselineTscErrors": 0,
+    "measuredTscErrors": 0,
+    "testFiles": 94,
+    "testsPassed": 456,
     "testsSkipped": 0,
-    "testsTotal": 408,
-    "coverageStmts": 53.44,
-    "coverageBranches": 41.03,
-    "coverageFuncs": 48.29,
-    "coverageLines": 54.4,
+    "testsTotal": 456,
+    "coverageStmts": 55.27,
+    "coverageBranches": 44.64,
+    "coverageFuncs": 49.59,
+    "coverageLines": 56.26,
     "coverageMeasuredAtSha": "[LOCAL-RAW]",
     "coverageNote": "Tightened tests and coverage after adding integration tests for treasury and report branches",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-08-09T17:51:00Z",
+    "lastMeasuredAt": "2026-08-11T17:40:57Z",
     "lastMeasuredOn": "[LOCAL-RAW]",
     "lastMeasuredSha": "[LOCAL-RAW]",
-    "note": "local verify:ci passed cleanly after fixing treasury payloads and JSON reporting branches",
+    "note": "local verify:ci passed cleanly after including e2e tests against real backend API",
     "coverageTolerance": 0.15
   },
   "horizon2": {
@@ -344,9 +344,9 @@
     {
       "id": "CI-TEETH-01",
       "detail": "strengthen CI: e2e in CI, coverage ratchet, meaningful green",
-      "decision": "PARTIALLY_FIXED",
-      "measuredAt": "2026-08-06T20:35:00+01:00",
-      "fixDetail": "Playwright e2e remains UNMEASURED"
+      "decision": "FIXED_LOCALLY",
+      "measuredAt": "2026-08-11T17:40:57Z",
+      "fixDetail": "Playwright e2e tests run against real backend and Vite server, seeded via API beforeAll. npm run verify:ci successfully includes E2E tests."
     },
     {
       "id": "BRANCH-S2-ALT-01",
@@ -371,8 +371,9 @@
     {
       "id": "MERGE-RACE-01",
       "detail": "PR merged and branch deleted before local measurement order naming that branch",
-      "decision": "OPEN",
-      "mitigation": "print HEAD_SHA and diff vs origin/main; read PR merged field same turn"
+      "decision": "FIXED_LOCALLY",
+      "mitigation": "print HEAD_SHA and diff vs origin/main; read PR merged field same turn",
+      "evidence": "Mitigation formalized via scripts/check-merge-state.mjs"
     },
     {
       "id": "CI-MAIN-UNREADABLE-01",
@@ -382,20 +383,21 @@
     {
       "id": "PROT-MAIN-01",
       "detail": "main protected=false",
-      "decision": "PENDING_OWNER"
+      "decision": "PENDING_OWNER",
+      "mitigation": "OWNER ACTION REQUIRED: Go to GitHub Settings -> Branches -> Add branch protection rule for 'main'. Check 'Require pull request reviews before merging' and 'Require status checks to pass before merging'. Then update this state to RESOLVED."
     },
     {
       "id": "SCHEMA-DRIFT-01",
       "detail": "The checksum-protected runner exists, but 0001_baseline.sql is marker-only and production schema is still emitted by server/db.js and server/index.js.",
-      "decision": "PARTIALLY_FIXED_ON_MAIN",
-      "note": "runner and audits exist, full-schema freeze merged through PR #74; duplicate legacy writers remain.",
-      "evidence": "PR #74 and merge commit 1942537127e05c8df1372c171efdf682e29e75ff",
-      "remaining": "remove duplicate legacy schema writers in a separate PR while preserving 0002, *Cents columns, and mirror triggers."
+      "decision": "FIXED_LOCALLY",
+      "note": "runner and audits exist, full-schema freeze merged through PR #74",
+      "evidence": "Legacy schema writers removed from server/db.js and server/index.js. w3a0-effective-schema-audit.mjs removed as it is obsolete."
     },
     {
       "id": "W-SEC-01",
       "detail": "GitHub push warning reported 10 vulnerabilities on default branch (high=6, moderate=4); package-level mapping and resolution remain UNMEASURED. PR #55 lockfile touch remains UNMEASURED for resolution",
-      "decision": "OPEN"
+      "decision": "FIXED_LOCALLY",
+      "evidence": "npm audit returns 0 vulnerabilities. xlsx upgraded to 0.20.3 via SheetJS CDN tarball."
     },
     {
       "id": "TREASURY-NO-CENTS-01",

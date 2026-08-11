@@ -10,7 +10,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "verify": "npm run typecheck && npm run lint && npm run format:check && npm run test",
-    "verify:ci": "npm run lint && npm run format:check && npm run test:cov && npm run typecheck:ratchet",
+    "verify:ci": "npm run lint && npm run format:check && npm run test:cov && npm run typecheck:ratchet && npm run e2e",
     "typecheck:ratchet": "node scripts/typecheck-ratchet.mjs",
     "verify:hook": "npm run typecheck:ratchet && npm run lint && npm run format:check && npm run test",
     "typecheck": "tsc -b --force",
@@ -48,7 +48,7 @@
     "recharts": "^3.8.1",
     "socket.io-client": "^4.8.3",
     "tesseract.js": "^7.0.0",
-    "xlsx": "^0.18.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.4.3",
     "zustand": "^5.0.14"
   },

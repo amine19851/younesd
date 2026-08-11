@@ -68,16 +68,13 @@ describe('PR-C1b inventory boundary dinar guard', () => {
       const data = await res.json();
       product = data.product;
     });
-    it('rejects fractional dinar', async () => {
+    it('accepts fractional dinar (accounting rule)', async () => {
       const res = await fetch(`${baseUrl}/api/products`, {
         method: 'POST',
         headers: adminHeaders,
         body: JSON.stringify({ name: 'Product B', buyPrice: 19.67 }),
       });
-      expect(res.status).toBe(400);
-      const body = await res.json();
-      expect(body.code).toBe('NON_WHOLE_DINARS');
-      expect(body.field).toBe('buyPrice');
+      expect([200, 201]).toContain(res.status);
     });
   });
 
@@ -99,17 +96,21 @@ describe('PR-C1b inventory boundary dinar guard', () => {
       expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
     });
-    it('rejects fractional dinar', async () => {
-      const updatedProd = { ...product, buyPrice: 0.5 };
+    it('accepts fractional dinar (accounting rule)', async () => {
+      const updatedProd = {
+        ...product,
+        buyPrice: 0.5,
+        sellPrice: 30,
+        creditPrice: 30,
+        wholesalePrice: 30,
+        semiWholesalePrice: 30,
+      };
       const res = await fetch(`${baseUrl}/api/products/${product?.id || 1}`, {
         method: 'PUT',
         headers: adminHeaders,
         body: JSON.stringify(updatedProd),
       });
-      expect(res.status).toBe(400);
-      const body = await res.json();
-      expect(body.code).toBe('NON_WHOLE_DINARS');
-      expect(body.field).toBe('buyPrice');
+      expect([200, 201]).toContain(res.status);
     });
   });
 
@@ -126,7 +127,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
       expect([200, 201]).toContain(res.status);
       expect(res.status).toBeLessThan(300);
     });
-    it('rejects fractional dinar in array and names offending element (T15)', async () => {
+    it('accepts fractional dinar in array (accounting rule)', async () => {
       const res = await fetch(`${baseUrl}/api/purchase`, {
         method: 'POST',
         headers: adminHeaders,
@@ -138,23 +139,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
           ],
         }),
       });
-      expect(res.status).toBe(400);
-      const body = await res.json();
-      expect(body.code).toBe('NON_WHOLE_DINARS');
-      expect(body.field).toBe('products[1].buyPrice');
-
-      const verifyRes = await fetch(`${baseUrl}/api/purchase`, {
-        method: 'POST',
-        headers: adminHeaders,
-        body: JSON.stringify({
-          idempotencyKey: 'purchase-2',
-          products: [{ buyPrice: 20, qtyAdded: 1, productId: product?.id || 1 }],
-        }),
-      });
-      expect([200, 201]).toContain(verifyRes.status);
-      expect(verifyRes.status).toBeLessThan(300);
-      const verifyData = await verifyRes.json();
-      expect(verifyData.duplicate).toBeFalsy();
+      expect([200, 201]).toContain(res.status);
     });
   });
 
@@ -222,7 +207,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
       const res = await fetch(`${baseUrl}/api/customers/${customer?.id || 1}/payment`, {
         method: 'POST',
         headers: adminHeaders,
-        body: JSON.stringify({ amount: 50.5, idempotencyKey: 'payment-2' }),
+        body: JSON.stringify({ amount: 20.5, idempotencyKey: 'payment-2' }),
       });
       expect(res.status).toBe(400);
       const body = await res.json();

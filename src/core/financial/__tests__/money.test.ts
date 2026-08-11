@@ -15,9 +15,27 @@ import {
   moneyGte,
   moneyEq,
   pctOf,
+  isWholeDinars,
+  splitCents,
 } from '../money';
 
 describe('money.ts - Integer Cent Math', () => {
+  it('isWholeDinars works', () => {
+    expect(isWholeDinars(1000)).toBe(true);
+    expect(isWholeDinars(100)).toBe(true);
+    expect(isWholeDinars(150)).toBe(false);
+    expect(isWholeDinars(100.5)).toBe(false);
+  });
+
+  it('splitCents works', () => {
+    // 1000 cents split into 3 parts
+    const res = splitCents(1000, 3, 100);
+    expect(res).toEqual([400, 300, 300]);
+    // zero parts
+    expect(splitCents(1000, 0, 100)).toEqual([]);
+    // negative
+    expect(splitCents(-1000, 3, 100)).toEqual([-400, -300, -300]);
+  });
   it('prevents float precision loss across add and multiply chains', () => {
     // 0.1 + 0.2 normally equals 0.30000000000000004
     const a = toCents(0.1);
