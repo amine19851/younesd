@@ -71,6 +71,7 @@ android/.gradle/
 
 scripts/*
 !scripts/typecheck-ratchet.mjs
+!scripts/check-merge-state.mjs
 *.txt
 *.py
 server/test*.cjs

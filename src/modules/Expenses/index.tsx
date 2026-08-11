@@ -392,7 +392,8 @@ export default function Expenses() {
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                       setExpenseForm({ ...expenseForm, amount: e.target.value })
                     }
-                    placeholder="0"
+                    min="0"
+                    placeholder="0.00"
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-lg font-bold"
                   />
                 </div>
@@ -497,7 +498,8 @@ export default function Expenses() {
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setTemplateForm({ ...templateForm, amount: Number(e.target.value) })
                       }
-                      placeholder="0"
+                      step="any"
+                      placeholder="0.00"
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
                     />
                   </div>
