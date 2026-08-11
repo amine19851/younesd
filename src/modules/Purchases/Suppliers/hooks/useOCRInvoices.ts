@@ -205,7 +205,7 @@ export function useOCRInvoices() {
 
         setInvoiceMeta({
           invoiceNumber: data.meta.invoiceNumber || '',
-          invoiceDate: data.meta.date || new Date().toISOString().split('T')[0],
+          invoiceDate: data.meta.date || (new Date().toISOString().split('T')[0] as string),
           subtotal: data.meta.subtotal || 0,
           tva: 0,
           totalTTC:

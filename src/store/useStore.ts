@@ -138,14 +138,9 @@ export interface AppState {
     invoiceNumber?: string
   ) => Promise<void>;
 }
+import type { StateCreator } from 'zustand';
 
-type StoreSet = (
-  partial: AppState | Partial<AppState> | ((state: AppState) => AppState | Partial<AppState>),
-  replace?: boolean
-) => void;
-type StoreGet = () => AppState;
-
-const createAppState = (set: StoreSet, get: StoreGet): AppState => ({
+const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
   products: [],
   customers: [],
   ledger: [],

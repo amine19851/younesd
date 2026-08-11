@@ -28,17 +28,7 @@ export interface NewSessionState {
   clearDraft: () => Promise<void>;
 }
 
-type NewSessionSet = (
-  partial: Partial<NewSessionState> | ((state: NewSessionState) => Partial<NewSessionState>),
-  replace?: boolean
-) => void;
-
-type NewSessionGet = () => NewSessionState;
-
-const createNewSessionState: StateCreator<NewSessionState> = (
-  set: NewSessionSet,
-  get: NewSessionGet
-) => ({
+const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
   draft: null,
   searchTerm: '',
   submitProgress: null,

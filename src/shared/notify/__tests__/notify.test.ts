@@ -4,8 +4,8 @@ import toast from 'react-hot-toast';
 
 vi.mock('react-hot-toast', () => {
   const mockToast = vi.fn();
-  mockToast.success = vi.fn();
-  mockToast.error = vi.fn();
+  (mockToast as unknown as Record<string, ReturnType<typeof vi.fn>>).success = vi.fn();
+  (mockToast as unknown as Record<string, ReturnType<typeof vi.fn>>).error = vi.fn();
   return {
     default: mockToast,
   };

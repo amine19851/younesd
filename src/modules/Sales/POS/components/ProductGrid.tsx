@@ -376,7 +376,7 @@ export const ProductGrid = ({
         setDebouncedQuery('');
         setFocusedIndex(-1);
       } else if (visibleProducts.length === 1) {
-        onProductSelect(visibleProducts[0], 1, false);
+        onProductSelect(visibleProducts[0]!, 1, false);
         if (searchInputRef.current) searchInputRef.current.value = '';
         setDebouncedQuery('');
         setFocusedIndex(-1);

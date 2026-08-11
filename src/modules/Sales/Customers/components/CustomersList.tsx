@@ -36,8 +36,8 @@ export const CustomersList = ({
   onEditCustomer,
   onToggleBlacklist,
   onDeleteCustomer,
-  _onViewDetails,
-  _onPayment,
+  onViewDetails: _onViewDetails,
+  onPayment: _onPayment,
 }: CustomersListProps) => {
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('الكل');

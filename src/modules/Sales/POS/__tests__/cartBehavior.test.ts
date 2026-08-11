@@ -31,15 +31,15 @@ describe('useCartLogic - Core Cart Behavior Regression', () => {
     });
 
     expect(result.current.cart).toHaveLength(1);
-    expect(result.current.cart[0].qty).toBe(1);
+    expect(result.current.cart[0]!.qty).toBe(1);
     expect(result.current.total).toBe(100);
 
     // 2. Change qty
     act(() => {
-      result.current.updateQty(result.current.cart[0].cartItemId, 5);
+      result.current.updateQty(result.current.cart[0]!.cartItemId, 5);
     });
 
-    expect(result.current.cart[0].qty).toBe(5);
+    expect(result.current.cart[0]!.qty).toBe(5);
     expect(result.current.total).toBe(500);
 
     // 3. Clear cart (simulate reset/hold)
@@ -59,12 +59,12 @@ describe('useCartLogic - Core Cart Behavior Regression', () => {
     });
 
     expect(result.current.cart).toHaveLength(1);
-    expect(result.current.cart[0].qty).toBe(2);
+    expect(result.current.cart[0]!.qty).toBe(2);
     expect(result.current.total).toBe(200);
 
     // Simulate stock guard by updating to an invalid amount and then zero to remove
     act(() => {
-      result.current.updateQty(result.current.cart[0].cartItemId, 0);
+      result.current.updateQty(result.current.cart[0]!.cartItemId, 0);
     });
 
     expect(result.current.cart).toHaveLength(0);

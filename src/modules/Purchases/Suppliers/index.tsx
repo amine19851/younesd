@@ -18,6 +18,7 @@ import {
   type LedgerDocument,
 } from './utils/supplierLedger';
 import { formatDZD } from '../../../shared/utils/format';
+import { notify } from '../../../shared/notify';
 import type { ErpDocument } from '../../../shared/types';
 
 import { uuid } from '../../../lib/uuid';
@@ -211,8 +212,8 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         )}
       </div>
 
-      {tab === 'purchaseOrders' && <PurchaseOrdersTab lang={lang} />}
-      {tab === 'ocr' && canIngestPurchase && <OCRInvoicesTab lang={lang} />}
+      {tab === 'purchaseOrders' && <PurchaseOrdersTab _lang={lang} />}
+      {tab === 'ocr' && canIngestPurchase && <OCRInvoicesTab _lang={lang} />}
 
       {tab === 'suppliers' && (
         <>
@@ -453,7 +454,7 @@ function PaymentModal({
           type="number"
           value={val}
           onChange={(e: React.ChangeEvent<HTMLInputElement>) => setVal(e.target.value)}
-          placeholder="0.00"
+          placeholder="0"
           className="mb-6 w-full rounded-xl border-slate-200 p-3 text-lg font-mono focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
         />
 
@@ -466,7 +467,13 @@ function PaymentModal({
           </button>
           <button
             disabled={!(amount > 0)}
-            onClick={() => onSubmit(amount)}
+            onClick={() => {
+              if (!Number.isInteger(amount)) {
+                notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
+                return;
+              }
+              onSubmit(amount);
+            }}
             className="rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
           >
             حفظ وتأكيد

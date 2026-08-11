@@ -59,9 +59,10 @@ function DataDoctor() {
         const s_invs = await db.supplier_invoices.toArray();
         // @ts-expect-error - legacy table
         const d_invs = db.draft_invoices ? await db.draft_invoices.toArray() : [];
-        const suppliers = await db.suppliers.toArray();
 
         type SupplierLike = { id: string | number; name?: string };
+        const suppliers = (await db.suppliers.toArray()) as SupplierLike[];
+
         type OrphanSourceDoc = {
           id: string;
           supplierId?: string | number;

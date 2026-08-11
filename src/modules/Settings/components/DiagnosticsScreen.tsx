@@ -1,11 +1,8 @@
 import React, { useState } from 'react';
-import { db } from '../../../db/database';
+import { db, type SyncFailureRow, type ErrorLogRow } from '../../../db/database';
 import { ServerCrash, Trash2, Download } from 'lucide-react';
 import { exportDiagnostics } from '../../../utils/diagnostics';
 import { useLiveQuery } from 'dexie-react-hooks';
-
-type SyncFailureRow = Awaited<ReturnType<typeof db.syncFailures.toArray>>[number];
-type ErrorLogRow = Awaited<ReturnType<typeof db.errorLog.toArray>>[number];
 
 export const DiagnosticsScreen: React.FC = () => {
   const syncFailures = (useLiveQuery(() => db.syncFailures.toArray()) || []) as SyncFailureRow[];

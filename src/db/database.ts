@@ -10,7 +10,7 @@ type DiagnosticsLogRow = {
   meta?: string;
 };
 
-type SyncFailureRow = {
+export type SyncFailureRow = {
   id?: string | number;
   endpoint: string;
   timestamp: number;
@@ -18,18 +18,13 @@ type SyncFailureRow = {
   payload?: string;
 };
 
-type ErrorLogRow = {
+export type ErrorLogRow = {
   id?: number;
   timestamp: number;
   message: string;
 };
 
 export class YounesPOSDatabase extends Dexie {
-  declare table: Dexie['table'];
-  declare version: Dexie['version'];
-  declare transaction: Dexie['transaction'];
-  declare delete: Dexie['delete'];
-
   // تعريف جداول النظام
   products!: Table<Product, number>;
   customers!: Table<Customer, number>;
