@@ -339,19 +339,22 @@ router.post(
       paymentApplied = inserted.changes > 0;
 
       if (paymentApplied) {
+        // MONEY-FLOAT-EQ-01: cents is the source of truth; derive legacy float from cents.
+        const paymentCents = toCents(Number(payment.amount) || 0);
         db.prepare(
           `
         UPDATE loans SET
-          paidAmount = paidAmount + ?,
-          paidAmountCents = paidAmountCents + ?
+          paidAmountCents = COALESCE(paidAmountCents, 0) + ?,
+          paidAmount = ROUND((COALESCE(paidAmountCents, 0) + ?) / 100.0, 2)
         WHERE id = ?
       `
-        ).run(payment.amount, toCents(Number(payment.amount) || 0), id);
+        ).run(paymentCents, paymentCents, id);
 
-        // If paid amount >= totalAmount, mark as paid
+        // MONEY-FLOAT-EQ-01: compare integer cents, never floats.
         db.prepare(
           `
-        UPDATE loans SET status = 'paid' WHERE id = ? AND paidAmount >= totalAmount
+        UPDATE loans SET status = 'paid'
+        WHERE id = ? AND COALESCE(paidAmountCents, 0) >= COALESCE(totalAmountCents, 0)
       `
         ).run(id);
       }
