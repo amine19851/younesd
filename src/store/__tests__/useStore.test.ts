@@ -5,7 +5,11 @@ import { Product } from '../../shared/types';
 
 vi.mock('../../db/database', () => ({
   db: {
-    products: { toArray: vi.fn().mockResolvedValue([]), put: vi.fn().mockResolvedValue(true), delete: vi.fn().mockResolvedValue(true) },
+    products: {
+      toArray: vi.fn().mockResolvedValue([]),
+      put: vi.fn().mockResolvedValue(true),
+      delete: vi.fn().mockResolvedValue(true),
+    },
     customers: { toArray: vi.fn().mockResolvedValue([]) },
     transactions: { toArray: vi.fn().mockResolvedValue([]) },
     ledger: { toArray: vi.fn().mockResolvedValue([]) },
@@ -228,7 +232,7 @@ describe('useStore', () => {
       price: 100,
       stock: 50,
       category: 'General',
-      barcode: '123'
+      barcode: '123',
     } as unknown as Product);
 
     let products = useStore.getState().products;
@@ -242,7 +246,7 @@ describe('useStore', () => {
       price: 150,
       stock: 40,
       category: 'General',
-      barcode: '123'
+      barcode: '123',
     } as unknown as Product);
 
     products = useStore.getState().products;
