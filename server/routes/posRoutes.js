@@ -3,6 +3,7 @@ const router = express.Router();
 const EPS = 1e-6;
 const { db, recordStockLedgerEntry } = require('../db');
 const { requireRole } = require('../middleware/auth');
+const { validateCheckout } = require('../middleware/validate');
 const { idem } = require('../services/idempotencyService');
 const {
   toCents,
@@ -413,6 +414,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
 router.post(
   '/checkout',
   requireRole('admin', 'manager', 'cashier'),
+  validateCheckout,
   asyncHandler(async (req, res) => {
     const {
       cart,

@@ -1,10 +1,24 @@
 require('dotenv').config();
+const crypto = require('crypto');
 
 function required(name) {
   const val = process.env[name];
   if (!val || String(val).trim() === '') {
-    if (name === 'JWT_SECRET' && process.env.NODE_ENV === 'development') {
-      return 'dev_secret_key_12345';
+    if (
+      name === 'JWT_SECRET' &&
+      (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test')
+    ) {
+      const generated = crypto.randomBytes(32).toString('hex');
+      if (process.env.NODE_ENV !== 'test') {
+        console.warn(
+          '\n⚠️  [SECURITY] JWT_SECRET not set — auto-generated a random secret for this session.'
+        );
+        console.warn(
+          '   This secret changes on every restart. Set JWT_SECRET in .env for persistent sessions.'
+        );
+        console.warn('   Generate one with: openssl rand -hex 32\n');
+      }
+      return generated;
     }
     console.error(`\n[FATAL] Missing required environment variable: ${name}`);
     console.error(`Generate a strong value with: openssl rand -hex 32\n`);

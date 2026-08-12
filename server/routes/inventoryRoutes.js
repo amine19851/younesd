@@ -1,5 +1,6 @@
 const express = require('express');
 const { requireRole } = require('../middleware/auth');
+const { validateProduct, validateCustomer } = require('../middleware/validate');
 const router = express.Router();
 const { db, recordStockLedgerEntry } = require('../db');
 const { idem } = require('../services/idempotencyService');
@@ -127,7 +128,7 @@ router.get('/transactions', requireRole('admin', 'manager'), (req, res) => {
 // ==========================================
 // 1. إضافة منتج جديد
 // ==========================================
-router.post('/products', requireRole('admin'), (req, res) => {
+router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
   try {
     const p = req.body;
 
@@ -949,7 +950,7 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
 // ==========================================
 // 7. إدارة الزبائن
 // ==========================================
-router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
+router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (req, res) => {
   try {
     const c = req.body;
     const rejected = rejectNonWholeDinars(res, {

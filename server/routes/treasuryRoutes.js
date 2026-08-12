@@ -5,6 +5,7 @@ const { idem } = require('../services/idempotencyService');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { toCents, addCents, isWholeDinars } = require('../money');
+const { validateExpense, validateLoan } = require('../middleware/validate');
 
 let io;
 function setIo(socketIo) {
@@ -209,6 +210,7 @@ router.get(
 router.post(
   '/loans',
   requireRole('admin', 'manager'),
+  validateLoan,
   asyncHandler(async (req, res) => {
     const { idempotencyKey, newDoc, entries, ...loan } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
@@ -415,6 +417,7 @@ router.get(
 router.post(
   '/expenses',
   requireRole('admin', 'manager'),
+  validateExpense,
   asyncHandler(async (req, res) => {
     const { idempotencyKey, newDoc, entries, ...expense } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
