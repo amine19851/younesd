@@ -137,8 +137,9 @@ export default function Layout({
               const isActive = activeTab === item.id;
               const label = t.menu[item.id as keyof typeof t.menu];
               return (
-                <button
+                <a
                   key={item.id}
+                  href={`#/${item.id}`}
                   onClick={() => setActiveTab(item.id)}
                   className={`relative flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all duration-200 group ${
                     isActive
@@ -160,7 +161,7 @@ export default function Layout({
                     color={isActive ? item.color : 'currentColor'}
                   />
                   <span className="relative z-10 text-[13px]">{label}</span>
-                </button>
+                </a>
               );
             })}
           </nav>

@@ -1,6 +1,6 @@
 import { logger } from './shared/utils/logger';
 import type { LedgerEntry, ErpDocument } from './shared/types';
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { parseProduct } from './shared/utils/parseProduct';
 import { Wifi, RefreshCw, Lock } from 'lucide-react';
 import { ErrorBoundary } from './core/errors/ErrorBoundary';
@@ -193,13 +193,64 @@ function App() {
   const { user } = useAuth();
 
   const [forceCrash, setForceCrash] = useState(window.location.hash === '#/__crashtest');
+
+  // الحالات العامة للنظام
+  const [isAuthenticated, setIsAuthenticated] = usePersistedState<boolean>('younes_auth', false);
+  const [currentUserId] = usePersistedState<string | null>('younes_user_id', null);
+
+  // Tab Routing Logic (Wave 10)
+  const [activeTab, setActiveTabState] = useState<string>(() => {
+    const hash = window.location.hash.replace('#/', '');
+    if (hash && hash !== '__crashtest') return hash;
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const tabParam = urlParams.get('tab');
+    if (tabParam) return tabParam;
+
+    try {
+      const stored = localStorage.getItem('younes_activeTab');
+      if (stored) return JSON.parse(stored);
+    } catch {
+      // ignore parse errors
+    }
+    return 'pos';
+  });
+
+  const setActiveTab = useCallback((tab: string) => {
+    setActiveTabState(tab);
+    window.location.hash = `/${tab}`;
+    localStorage.setItem('younes_activeTab', JSON.stringify(tab));
+  }, []);
+
+  useEffect(() => {
+    // 1. Clean up query param if present
+    const currentUrlParams = new URLSearchParams(window.location.search);
+    if (currentUrlParams.get('tab')) {
+      window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+    }
+    // 2. Set initial hash if missing
+    if (!window.location.hash || window.location.hash === '#/') {
+      window.history.replaceState({}, '', `${window.location.pathname}#/${activeTab}`);
+    }
+  }, [activeTab]);
+
   useEffect(() => {
     const handleHash = () => {
-      if (window.location.hash === '#/__crashtest') setForceCrash(true);
+      const currentHash = window.location.hash;
+      if (currentHash === '#/__crashtest') {
+        setForceCrash(true);
+        return;
+      }
+
+      const newTab = currentHash.replace('#/', '');
+      if (newTab && newTab !== activeTab) {
+        setActiveTabState(newTab);
+        localStorage.setItem('younes_activeTab', JSON.stringify(newTab));
+      }
     };
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
-  }, []);
+  }, [activeTab]);
 
   if (import.meta.env.DEV && forceCrash) {
     throw new Error('Test Crash');
@@ -213,21 +264,6 @@ function App() {
     window.addEventListener('force-logout', handleForceLogout);
     return () => window.removeEventListener('force-logout', handleForceLogout);
   }, []);
-
-  // الحالات العامة للنظام
-  const [isAuthenticated, setIsAuthenticated] = usePersistedState<boolean>('younes_auth', false);
-  const [currentUserId] = usePersistedState<string | null>('younes_user_id', null);
-  const urlParams = new URLSearchParams(window.location.search);
-  const initialTab = urlParams.get('tab') || 'pos';
-  const [activeTab, setActiveTab] = usePersistedState<string>('younes_activeTab', initialTab);
-
-  useEffect(() => {
-    const currentUrlParams = new URLSearchParams(window.location.search);
-    if (currentUrlParams.get('tab')) {
-      setActiveTab(currentUrlParams.get('tab') as string);
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-  }, [setActiveTab]);
 
   const [lang, setLang] = usePersistedState<'ar' | 'fr'>('younes_lang', 'ar');
   const [allowNegativeStock, setAllowNegativeStock] = usePersistedState<boolean>(
