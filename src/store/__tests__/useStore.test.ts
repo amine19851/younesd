@@ -1,9 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { useStore } from '../useStore';
+import { Supplier } from '../../data/procurementTypes';
+import { Product } from '../../shared/types';
 
 vi.mock('../../db/database', () => ({
   db: {
-    products: { toArray: vi.fn().mockResolvedValue([]), put: vi.fn().mockResolvedValue(true) },
+    products: { toArray: vi.fn().mockResolvedValue([]), put: vi.fn().mockResolvedValue(true), delete: vi.fn().mockResolvedValue(true) },
     customers: { toArray: vi.fn().mockResolvedValue([]) },
     transactions: { toArray: vi.fn().mockResolvedValue([]) },
     ledger: { toArray: vi.fn().mockResolvedValue([]) },
@@ -26,14 +28,8 @@ vi.mock('../../db/outbox', () => ({
 
 describe('useStore', () => {
   it('updates simple states correctly', () => {
-    const {
-      setHideNumbers,
-      toggleHideNumbers,
-      toggleTrainingMode,
-      setUsers,
-      setCurrentUser,
-      updateSettings,
-    } = useStore.getState();
+    const { setHideNumbers, toggleHideNumbers, toggleTrainingMode, setUsers, updateSettings } =
+      useStore.getState();
 
     setHideNumbers(true);
     expect(useStore.getState().hideNumbers).toBe(true);
@@ -47,9 +43,6 @@ describe('useStore', () => {
 
     setUsers([{ id: '1', username: 'admin', pin: '0000', role: 'admin', name: 'Admin' }]);
     expect(useStore.getState().users.length).toBe(1);
-
-    setCurrentUser({ id: '1', username: 'admin', pin: '0000', role: 'admin', name: 'Admin' });
-    expect(useStore.getState().currentUser?.username).toBe('admin');
 
     updateSettings({ allowNegativeStock: false, creditMarkupPct: 10 });
     expect(useStore.getState().settings.allowNegativeStock).toBe(false);
@@ -191,5 +184,74 @@ describe('useStore', () => {
     const state = useStore.getState();
     expect(state.purchaseOrders.length).toBeGreaterThan(0);
     expect(state.supplierInvoices.length).toBeGreaterThan(0);
+
+    // Test missing supplier error
+    await expect(ingestOcrInvoice([], 'unknown-supplier', 100, 'INV-2')).rejects.toThrow();
+  });
+
+  it('handles setSuppliers correctly', async () => {
+    const { setSuppliers } = useStore.getState();
+    await setSuppliers([
+      {
+        id: 's2',
+        name: 'Supplier 2',
+        phone: '123',
+        address: '',
+        nif: '',
+        nis: '',
+        rc: '',
+        articleNo: '',
+        debt: 0,
+        creditLimit: 0,
+        company: '',
+        category: '',
+        phoneSecondary: '',
+        marketRegion: '',
+        ccp: '',
+        rib: '',
+        lastSupply: '',
+        regDate: '',
+      } as Supplier,
+    ]);
+
+    expect(useStore.getState().suppliers.find(s => s.id === 's2')).toBeDefined();
+  });
+
+  it('upserts and removes products correctly', async () => {
+    useStore.setState({ products: [] });
+    const { upsertProduct, removeProduct } = useStore.getState();
+
+    // 1. upsert a new product
+    await upsertProduct({
+      id: 'prod1',
+      name: 'Test Product',
+      price: 100,
+      stock: 50,
+      category: 'General',
+      barcode: '123'
+    } as unknown as Product);
+
+    let products = useStore.getState().products;
+    expect(products.length).toBe(1);
+    expect(products[0]?.name).toBe('Test Product');
+
+    // 2. update existing product
+    await upsertProduct({
+      id: 'prod1',
+      name: 'Updated Product',
+      price: 150,
+      stock: 40,
+      category: 'General',
+      barcode: '123'
+    } as unknown as Product);
+
+    products = useStore.getState().products;
+    expect(products.length).toBe(1);
+    expect(products[0]?.name).toBe('Updated Product');
+
+    // 3. remove product
+    await removeProduct('prod1');
+    products = useStore.getState().products;
+    expect(products.length).toBe(0);
   });
 });

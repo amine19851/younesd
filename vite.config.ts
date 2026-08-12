@@ -53,6 +53,20 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('react') || id.includes('zustand') || id.includes('framer') || id.includes('lucide')) {
+              return 'vendor';
+            }
+            if (id.includes('dexie')) return 'db';
+            if (id.includes('pdf')) return 'pdf';
+            if (id.includes('zod') || id.includes('recharts') || id.includes('qrcode')) return 'utils';
+          }
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

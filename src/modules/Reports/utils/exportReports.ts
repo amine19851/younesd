@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import * as XLSX from '@e965/xlsx';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import { formatDZD } from '../../../shared/utils/format';

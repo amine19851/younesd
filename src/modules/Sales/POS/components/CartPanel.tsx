@@ -4,7 +4,6 @@ import {
   Trash2,
   Plus,
   Minus,
-  Pause,
   ShoppingCart,
   UserX,
   Tag,
@@ -18,6 +17,8 @@ import {
   ChevronDown,
   Maximize2,
   Minimize2,
+  Clock,
+  Wallet,
 } from 'lucide-react';
 import { posSounds } from '../../../../utils/audioUtils';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
@@ -176,6 +177,7 @@ export const CartPanel = ({
   activeCartItemId,
   setActiveCartItemId,
   reorderCart,
+  onOpenCashflow,
 }: CartPanelProps) => {
   const [numpadConfig, setNumpadConfig] = useState<{
     isOpen: boolean;
@@ -191,7 +193,7 @@ export const CartPanel = ({
 
   return (
     <div
-      className="flex flex-col h-full bg-white/40 backdrop-blur-3xl border-r border-white/60 shadow-[8px_0_30px_rgba(0,0,0,0.03)] relative overflow-hidden"
+      className="flex flex-col h-full bg-white/40 dark:bg-slate-900/40 backdrop-blur-3xl border-r border-white/60 dark:border-slate-800/60 shadow-[8px_0_30px_rgba(0,0,0,0.03)] dark:shadow-[8px_0_30px_rgba(0,0,0,0.5)] relative overflow-hidden transition-colors duration-300"
       dir="rtl"
     >
       {/* ── Top: Total + Customer ── */}
@@ -249,19 +251,19 @@ export const CartPanel = ({
         <div className="flex gap-1.5 flex-wrap">
           {/* Customer chip */}
           {selectedCustomer ? (
-            <div className="flex-[2] flex items-center justify-between px-2 py-1.5 bg-white/70 rounded-xl border border-white/80 shadow-sm min-w-0">
+            <div className="flex-[2] flex items-center justify-between px-3 py-1.5 bg-white/70 dark:bg-slate-800/70 rounded-xl border border-white/80 dark:border-slate-700/80 shadow-sm min-w-0 backdrop-blur-md">
               <div className="flex flex-col min-w-0 flex-1">
-                <div className="flex items-center gap-1 text-blue-700 font-bold text-[11px]">
+                <div className="flex items-center gap-1.5 text-blue-700 dark:text-blue-400 font-bold text-[11px]">
                   <UserX size={12} className="shrink-0" />
-                  <span className="truncate max-w-[70px]">{selectedCustomer.name}</span>
+                  <span className="truncate max-w-[80px]">{selectedCustomer.name}</span>
                 </div>
-                <div className="text-[10px] text-rose-600 font-bold flex items-center gap-1 mt-0.5 flex-wrap">
+                <div className="text-[10px] text-rose-600 dark:text-rose-400 font-bold flex items-center gap-1 mt-0.5 flex-wrap">
                   <span>{formatDZD(selectedCustomer.debt || 0)}</span>
                 </div>
               </div>
               <button
                 onClick={onClearCustomer}
-                className="text-red-400 hover:text-red-600 shrink-0 mr-1"
+                className="text-red-400 dark:text-red-500 hover:text-red-600 dark:hover:text-red-400 shrink-0 mr-1 p-1 rounded-full hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
               >
                 <XCircle size={14} />
               </button>
@@ -269,7 +271,7 @@ export const CartPanel = ({
           ) : (
             <button
               onClick={onOpenCustomerSelect}
-              className="flex-[2] flex items-center justify-center gap-1 py-1.5 bg-white/60 hover:bg-white text-blue-600 text-[11px] font-bold rounded-xl border border-white/80 shadow-sm transition-all truncate"
+              className="flex-[2] flex items-center justify-center gap-1.5 py-1.5 bg-white/60 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-700 text-blue-600 dark:text-blue-400 text-[11px] font-bold rounded-xl border border-white/80 dark:border-slate-600/80 shadow-sm transition-all truncate backdrop-blur-md"
             >
               <UserX size={13} /> زبون عادي
             </button>
@@ -282,9 +284,9 @@ export const CartPanel = ({
 
           <button
             onClick={onOpenHold}
-            className="flex-1 flex items-center justify-center gap-1 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-600 hover:text-amber-700 text-[11px] font-bold rounded-xl border border-amber-200 shadow-sm transition-all"
+            className="flex-1 flex items-center justify-center gap-1 py-1.5 bg-amber-50/80 dark:bg-amber-500/10 hover:bg-amber-100/90 dark:hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[11px] font-bold rounded-xl border border-amber-200/60 dark:border-amber-500/30 shadow-sm transition-all backdrop-blur-sm"
           >
-            <Pause size={13} /> تعليق
+            <Clock size={13} /> تعليق
           </button>
 
           <button
@@ -293,9 +295,16 @@ export const CartPanel = ({
               clearCart();
               posSounds.playRemove();
             }}
-            className="flex-1 flex items-center justify-center gap-1 py-1.5 bg-white/60 hover:bg-red-50 text-gray-500 hover:text-red-500 text-[11px] font-bold rounded-xl border border-white/80 shadow-sm transition-all"
+            className="flex-1 flex items-center justify-center gap-1 py-1.5 bg-white/60 dark:bg-slate-800/60 hover:bg-red-50 dark:hover:bg-red-500/10 text-gray-500 dark:text-slate-400 hover:text-red-500 dark:hover:text-red-400 text-[11px] font-bold rounded-xl border border-white/80 dark:border-slate-700/80 shadow-sm transition-all backdrop-blur-sm"
           >
             <XCircle size={13} /> تفريغ
+          </button>
+
+          <button
+            onClick={onOpenCashflow}
+            className="flex-1 flex items-center justify-center gap-1 py-1.5 bg-indigo-50/80 dark:bg-indigo-500/10 hover:bg-indigo-100/90 dark:hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 text-[11px] font-bold rounded-xl border border-indigo-200/60 dark:border-indigo-500/30 shadow-sm transition-all backdrop-blur-sm"
+          >
+            <Wallet size={13} /> الصندوق
           </button>
         </div>
       </div>
@@ -475,7 +484,7 @@ export const CartPanel = ({
       </div>
 
       {/* ── Footer ── */}
-      <div className="px-3 py-2.5 bg-white/50 border-t border-white/60 space-y-2">
+      <div className="px-3 py-2.5 bg-white/50 dark:bg-slate-900/50 backdrop-blur-3xl border-t border-white/60 dark:border-slate-800/60 space-y-2 transition-colors duration-300">
         {/* Summary row */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 text-slate-500 text-[11px] font-bold">
@@ -502,12 +511,12 @@ export const CartPanel = ({
           onClick={!selectedCustomer && cart.length > 0 ? onConfirmSale : onOpenCheckout}
           data-testid="checkout-btn"
           disabled={!isReadyToPay || (paymentMethod === 'credit' && !selectedCustomer)}
-          className={`w-full text-white font-black py-3.5 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none text-base ${
+          className={`w-full text-white font-black py-4 rounded-xl shadow-lg transition-all flex items-center justify-center gap-3 active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none text-base border-t border-white/20 dark:border-white/10 ${
             isReturnMode
-              ? 'bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 shadow-rose-500/30'
+              ? 'bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 shadow-rose-500/30 dark:shadow-rose-500/20'
               : !selectedCustomer
-                ? 'bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 shadow-emerald-500/30'
-                : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 shadow-blue-500/30'
+                ? 'bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 shadow-emerald-500/30 dark:shadow-emerald-500/20'
+                : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 shadow-blue-500/30 dark:shadow-blue-500/20'
           }`}
         >
           {isReturnMode ? (

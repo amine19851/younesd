@@ -122,3 +122,10 @@ w0_receipt.ps1
 w05_receipt.ps1
 /review-runs/
 *.msi
+
+# Wave 14 Legacy Cleanups
+lint-results.json
+lint-clean.json
+SuperPOS_Claude_Export.md
+*.cjs
+gate*.txt

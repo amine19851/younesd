@@ -4,6 +4,7 @@ import { apiFetch, setApiToken, clearApiToken } from '../api/client';
 
 type AuthLoginResponse = {
   token: string;
+  id: number;
   username: string;
   displayName?: string;
   role?: string;
@@ -41,7 +42,7 @@ export const useAuth = create<AuthState>()(
           });
           setApiToken(res.token);
           const userObj: AuthUser = {
-            id: 0,
+            id: res.id,
             username: res.username,
             display_name: res.displayName,
             role: res.role,

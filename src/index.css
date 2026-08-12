@@ -398,22 +398,9 @@ html.dark .glass {
 }
 
 /* ── Theme smooth transition ────────────────────────────────────────────────── */
-body,
-aside,
-header,
-main,
-section,
-div,
-button,
-input,
-textarea,
-select,
-table,
-td,
-th {
+body {
   transition:
     background-color 0.22s ease,
-    border-color 0.22s ease,
     color 0.18s ease;
 }
 
@@ -423,77 +410,6 @@ th {
 }
 .pt-safe {
   padding-top: max(env(safe-area-inset-top), 16px) !important;
-}
-
-/* ════════════════════════════════════════════════════════════════════════════
-   HIGH-DENSITY OVERRIDES
-   Applies compact sizing to all non-POS pages for maximum data density
-   ════════════════════════════════════════════════════════════════════════════ */
-
-/* Tighter page spacing */
-.space-y-6 {
-  --tw-space-y-reverse: 0;
-  margin-top: calc(1rem * (1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(1rem * var(--tw-space-y-reverse));
-}
-.space-y-4 {
-  --tw-space-y-reverse: 0;
-  margin-top: calc(0.65rem * (1 - var(--tw-space-y-reverse)));
-  margin-bottom: calc(0.65rem * var(--tw-space-y-reverse));
-}
-
-/* Stat cards — more compact */
-.rounded-2xl {
-  border-radius: 10px;
-}
-.rounded-3xl {
-  border-radius: 14px;
-}
-.rounded-xl {
-  border-radius: 8px;
-}
-
-/* Dense table rows */
-table th,
-table td {
-  padding-top: 8px !important;
-  padding-bottom: 8px !important;
-}
-table th {
-  font-size: 10.5px !important;
-}
-table td {
-  font-size: 11.5px !important;
-}
-
-/* Tighter cards */
-.p-6 {
-  padding: 14px !important;
-}
-.p-5 {
-  padding: 12px !important;
-}
-.p-4 {
-  padding: 10px !important;
-}
-
-/* Compact headings */
-.text-3xl {
-  font-size: 20px !important;
-}
-.text-2xl {
-  font-size: 17px !important;
-}
-.text-xl {
-  font-size: 15px !important;
-}
-
-/* Dense badge labels */
-.text-xs {
-  font-size: 10.5px !important;
-}
-.text-sm {
-  font-size: 11.5px !important;
 }
 
 /* Sidebar scrollbar hidden */
@@ -521,11 +437,6 @@ aside {
   }
   button {
     display: none !important;
-  }
-}
-@keyframes shimmer {
-  100% {
-    transform: translateX(200%);
   }
 }
 @keyframes gradient {

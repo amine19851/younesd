@@ -180,7 +180,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                       setUsername(e.target.value);
                       if (fieldError.username) setFieldError(p => ({ ...p, username: undefined }));
                     }}
-                    className="w-full min-h-[48px] text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl pr-10 pl-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all font-bold shadow-sm disabled:opacity-50"
+                    className="w-full min-h-[52px] text-[15px] bg-slate-50/50 dark:bg-slate-900/50 backdrop-blur-sm border border-slate-200/50 dark:border-slate-700/50 text-slate-800 dark:text-slate-100 rounded-xl pr-11 pl-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all font-bold shadow-sm hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-50"
                     placeholder="أدخل اسم المستخدم"
                   />
                 </div>
@@ -219,7 +219,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                       setPassword(e.target.value);
                       if (fieldError.password) setFieldError(p => ({ ...p, password: undefined }));
                     }}
-                    className="w-full min-h-[48px] text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl pr-10 pl-11 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all font-bold shadow-sm disabled:opacity-50"
+                    className="w-full min-h-[52px] text-[15px] bg-slate-50/50 dark:bg-slate-900/50 backdrop-blur-sm border border-slate-200/50 dark:border-slate-700/50 text-slate-800 dark:text-slate-100 rounded-xl pr-11 pl-11 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all font-bold shadow-sm hover:border-slate-300 dark:hover:border-slate-600 disabled:opacity-50"
                     placeholder="أدخل كلمة السر"
                   />
                   <button
@@ -227,9 +227,9 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                     onClick={() => setShowPassword(s => !s)}
                     aria-label={showPassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
                     aria-pressed={showPassword}
-                    className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors focus:outline-none"
+                    className="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors focus:outline-none"
                   >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
                   </button>
                 </div>
                 {fieldError.password && (
@@ -268,9 +268,9 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                   type="submit"
                   data-testid="login-btn"
                   disabled={submitDisabled}
-                  className="w-full min-h-[48px] text-sm bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white font-black py-3.5 px-4 rounded-xl shadow-md flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
+                  className="w-full min-h-[52px] bg-gradient-to-l from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 dark:from-indigo-500 dark:to-indigo-400 dark:hover:from-indigo-400 dark:hover:to-indigo-300 text-white font-black text-[15px] py-3.5 px-4 rounded-xl shadow-lg shadow-indigo-500/25 hover:shadow-indigo-500/40 dark:shadow-indigo-500/20 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
                 >
-                  {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {loading && <Loader2 className="h-5 w-5 animate-spin" />}
                   {loading ? 'جارٍ الدخول...' : isLocked ? `انتظر ${secondsLeft}ث` : 'تسجيل الدخول'}
                 </button>
               </div>

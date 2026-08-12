@@ -1,0 +1,127 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import os from 'os';
+import fs from 'fs';
+import path from 'path';
+
+// 1. Mock aiService BEFORE importing server
+vi.mock('@google/generative-ai', () => {
+  return {
+    GoogleGenerativeAI: vi.fn().mockImplementation(() => ({
+      getGenerativeModel: vi.fn().mockReturnValue({
+        generateContent: vi.fn().mockResolvedValue({
+          response: {
+            text: () => '{"mocked": true}',
+          },
+        }),
+      }),
+    })),
+  };
+});
+
+vi.mock('../services/aiService.js', () => ({
+  getGeminiModelName: vi.fn(() => 'gemini-1.5-flash'),
+  genAI: {
+    getGenerativeModel: vi.fn(() => ({
+      generateContent: vi.fn().mockResolvedValue({
+        response: {
+          text: () => '{"mocked": true}',
+        },
+      }),
+    })),
+  },
+}));
+
+vi.mock('../config/env.js', async importOriginal => {
+  const mod = await importOriginal();
+  return { ...mod, GEMINI_API_KEY: 'fake-test-key' };
+});
+
+// 2. Set Environment Variables
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-ai-test-'));
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_DIR = tempDir;
+process.env.GEMINI_API_KEY = 'fake-gemini-test-key-for-admin-routes';
+
+// 3. Import server and db dynamically
+let app;
+
+describe('AI Routes Hardening & Auth', () => {
+  let testServer;
+  let port;
+  let baseUrl;
+
+  beforeAll(async () => {
+    const serverModule = await import('../index.js');
+    app = serverModule.default.app;
+
+    await new Promise(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = testServer.address().port;
+        baseUrl = `http://127.0.0.1:${port}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise(resolve => {
+      if (testServer) testServer.close(() => resolve());
+      else resolve();
+    });
+
+    try {
+      if (fs.existsSync(tempDir)) {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    } catch {
+      // Ignore cleanup errors on Windows
+    }
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const endpoints = [
+    { method: 'POST', path: '/api/ai/generate', body: { prompt: 'test' } },
+    { method: 'POST', path: '/api/ocr/scan-invoice', body: { image: 'test' } }, // fixed body to image
+    { method: 'GET', path: '/api/predictive-restock' },
+    { method: 'POST', path: '/api/ocr/extract-date', body: { text: 'test' } },
+    { method: 'POST', path: '/api/voice-command', body: { audioBase64: 'test' } },
+    { method: 'POST', path: '/api/products/bulk-auto-categorize', body: { products: [] } },
+  ];
+
+  it.each(endpoints)(
+    'rejects unauthorized (cashier) requests to $method $path',
+    async ({ method, path, body }) => {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-role': 'cashier', // Vitest test role injection
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+
+      expect(res.status).toBe(403);
+    }
+  );
+
+  it.each(endpoints)(
+    'allows authorized (admin) requests to $method $path',
+    async ({ method, path, body }) => {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-role': 'admin',
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+
+      // As long as it's not 401 or 403, auth worked
+      expect(res.status).not.toBe(401);
+      expect(res.status).not.toBe(403);
+    }
+  );
+});

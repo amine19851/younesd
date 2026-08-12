@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Plus, User } from 'lucide-react';
 import { useStore, type AppState } from '../../../store/useStore';
-import { useSeedSuppliersDev } from './hooks/useSeedSuppliersDev';
+import { useAuth } from '../../../store/auth';
 import { useMigrateSupplierRefs } from './hooks/useMigrateSupplierRefs';
 import OCRInvoicesTab from './OCRInvoicesTab';
 import PurchaseOrdersTab from './PurchaseOrdersTab';
@@ -35,14 +35,13 @@ type SupplierRow = {
 };
 
 export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
-  useSeedSuppliersDev();
   useMigrateSupplierRefs();
 
   const suppliers = useStore((s: AppState) => s.suppliers) as Supplier[];
   const rawDocuments = useStore((s: AppState) => s.documents) as ErpDocument[];
   const globalSupplierInvoices = useStore((s: AppState) => s.supplierInvoices) as SupplierInvoice[];
   const supplierReturns = useStore((s: AppState) => s.supplierReturns) as ErpDocument[];
-  const currentUser = useStore((s: AppState) => s.currentUser);
+  const currentUser = useAuth(state => state.user);
 
   const canIngestPurchase = currentUser?.role === 'admin';
 

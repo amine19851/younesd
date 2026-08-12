@@ -93,19 +93,19 @@ const MemoizedProductCard = React.memo(
           else posSounds.playError();
         }}
         onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => e.preventDefault()}
-        className={`rounded-2xl shadow-sm border flex flex-col h-[155px] cursor-pointer select-none relative group transition-all active:scale-95 hover:shadow-md
+        className={`rounded-3xl shadow-[0_4px_15px_rgb(0,0,0,0.02)] dark:shadow-[0_4px_15px_rgb(0,0,0,0.3)] border flex flex-col h-[155px] cursor-pointer select-none relative group transition-all duration-300 active:scale-[0.97] hover:shadow-[0_8px_25px_rgb(0,0,0,0.06)] dark:hover:shadow-[0_8px_25px_rgb(0,0,0,0.5)]
         ${
           isFocused
-            ? 'border-indigo-600 ring-2 ring-indigo-200 scale-95 shadow-md bg-indigo-50'
+            ? 'border-indigo-500/80 ring-4 ring-indigo-500/20 scale-95 shadow-md bg-indigo-50/90 dark:bg-indigo-900/30 backdrop-blur-xl'
             : inCartQty > 0
-              ? 'border-indigo-400 ring-2 ring-indigo-100 bg-white'
+              ? 'border-indigo-400/80 ring-2 ring-indigo-500/10 bg-white/90 dark:bg-slate-800/90 backdrop-blur-xl'
               : isDisabled
-                ? 'border-rose-200 bg-rose-50/60 opacity-60 grayscale cursor-not-allowed'
+                ? 'border-rose-200/50 dark:border-rose-900/30 bg-rose-50/40 dark:bg-rose-950/20 opacity-50 grayscale cursor-not-allowed backdrop-blur-sm'
                 : isOut
-                  ? 'border-rose-300 bg-rose-50 hover:border-rose-400'
+                  ? 'border-rose-300/50 dark:border-rose-800/50 bg-rose-50/60 dark:bg-rose-950/40 hover:border-rose-400/80 backdrop-blur-md'
                   : isLow
-                    ? 'border-amber-300 bg-amber-50/40 hover:border-amber-400'
-                    : 'border-slate-200 bg-white'
+                    ? 'border-amber-300/50 dark:border-amber-700/50 bg-amber-50/40 dark:bg-amber-950/30 hover:border-amber-400/80 backdrop-blur-md'
+                    : 'border-slate-200/60 dark:border-slate-700/50 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl'
         }`}
       >
         {/* Edit Quick Button */}
@@ -116,7 +116,7 @@ const MemoizedProductCard = React.memo(
               onEdit(product);
             }}
             onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.stopPropagation()}
-            className="absolute top-1.5 left-1.5 z-10 bg-white/80 backdrop-blur-md border shadow-sm p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors opacity-0 group-hover:opacity-100"
+            className="absolute top-2 left-2 z-10 bg-white/60 dark:bg-slate-800/60 backdrop-blur-xl border border-white/50 dark:border-slate-700/50 shadow-sm p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white dark:hover:bg-slate-800 transition-all duration-300 opacity-0 group-hover:opacity-100 hover:shadow-md hover:scale-105"
           >
             <Edit3 className="w-3.5 h-3.5" />
           </button>
@@ -139,13 +139,13 @@ const MemoizedProductCard = React.memo(
 
           {/* Stock badge */}
           <span
-            className={`absolute top-1.5 right-1.5 text-[8px] font-black px-1.5 py-0.5 rounded-lg border shadow-sm
+            className={`absolute top-2 right-2 text-[10px] font-black px-2 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
           ${
             isOut
-              ? 'bg-rose-600 text-white border-rose-700'
+              ? 'bg-rose-600/90 dark:bg-rose-600/80 text-white border-rose-500/50'
               : isLow
-                ? 'bg-amber-400 text-white border-amber-500'
-                : 'bg-white/90 text-slate-500 border-slate-100'
+                ? 'bg-amber-400/90 dark:bg-amber-500/80 text-amber-950 dark:text-white border-amber-300/50'
+                : 'bg-white/70 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-white/50 dark:border-slate-700/50'
           }`}
           >
             {isOut ? 'نفد' : product.shopStock}
@@ -153,22 +153,26 @@ const MemoizedProductCard = React.memo(
 
           {/* Cart qty badge */}
           {inCartQty > 0 && (
-            <span className="absolute top-8 left-1.5 bg-indigo-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded-lg shadow-sm">
+            <span className="absolute top-9 left-2 bg-indigo-600/90 dark:bg-indigo-500/90 backdrop-blur-md text-white text-[11px] font-black px-2 py-0.5 rounded-lg border border-indigo-400/50 shadow-sm animate-[bounce_0.5s_cubic-bezier(0.175,0.885,0.32,1.275)]">
               ×{inCartQty}
             </span>
           )}
         </div>
 
-        <div className="px-2.5 pt-1.5 pb-2 flex flex-col flex-1 text-right">
-          <h3 className="font-bold text-slate-700 text-[11px] line-clamp-2 leading-tight">
+        <div className="px-3 pt-2 pb-2.5 flex flex-col flex-1 text-right bg-white/40 dark:bg-slate-900/40 backdrop-blur-md rounded-b-3xl">
+          <h3 className="font-bold text-slate-700 dark:text-slate-200 text-[11px] line-clamp-2 leading-tight">
             {product.name}
           </h3>
           <div className="flex items-center justify-between mt-auto">
-            <p className={`font-black text-[13px] ${isOut ? 'text-rose-400' : 'text-emerald-600'}`}>
+            <p
+              className={`font-black text-[13px] tracking-tight ${isOut ? 'text-rose-500 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}
+            >
               {formatDZD(price)}
             </p>
             {isLow && !isOut && (
-              <span className="text-[8px] font-black text-amber-600">⚠️ قليل</span>
+              <span className="text-[9px] font-black text-amber-600 dark:text-amber-500 bg-amber-50 dark:bg-amber-500/10 px-1.5 py-0.5 rounded-md">
+                ⚠️ قليل
+              </span>
             )}
           </div>
         </div>
