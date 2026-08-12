@@ -52,24 +52,28 @@ function initRealtime(server) {
         const token = searchParams.get('token');
         if (!token) {
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-          socket.destroy();
-          return;
+          return socket.destroy();
         }
         try {
           jwt.verify(token, JWT_SECRET);
-        } catch (err) {
-          console.debug('WS upgrade auth failed:', err.message);
+        } catch {
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-          socket.destroy();
-          return;
+          return socket.destroy();
         }
       }
-
-      wss.handleUpgrade(request, socket, head, ws => {
-        wss.emit('connection', ws, request);
-      });
+      wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws, request));
     }
   });
+
+  if (process.env.NODE_ENV !== 'test') {
+    const { getLiveTickerData } = require('./statsService');
+    setInterval(() => {
+      const data = JSON.stringify(getLiveTickerData());
+      activeClients.forEach(client => {
+        if (client.readyState === 1) client.send(data);
+      });
+    }, 5000);
+  }
 
   return { io, wss };
 }

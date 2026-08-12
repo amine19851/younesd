@@ -2,8 +2,6 @@ require('dotenv').config({ path: __dirname + '/.env' }); // 🔒 حماية ال
 const express = require('express');
 const path = require('path');
 const http = require('http');
-const { getLiveTickerData } = require('./services/statsService');
-
 const { PORT } = require('./config/env');
 const { corsMiddleware } = require('./config/cors');
 const { authMiddleware } = require('./middleware/auth');
@@ -13,7 +11,6 @@ const server = http.createServer(app);
 
 const socketService = require('./services/socketService');
 const { io } = socketService.initRealtime(server);
-const { activeClients } = socketService;
 
 const { runBackup, startBackupSchedule } = require('./services/backupService');
 if (process.env.NODE_ENV !== 'test') {
@@ -177,20 +174,7 @@ app.get('/download-app', (req, res) => {
 // phone endpoints (barcode, ocr) moved to phoneRoutes.js
 // getLiveTickerData moved to statsService.js
 
-function broadcastLiveTicker() {
-  const data = JSON.stringify(getLiveTickerData());
-  activeClients.forEach(client => {
-    if (client.readyState === 1) {
-      // OPEN
-      client.send(data);
-    }
-  });
-}
-
-// بث الإحصائيات كل 5 ثواني
-if (process.env.NODE_ENV !== 'test') {
-  setInterval(broadcastLiveTicker, 5000);
-}
+// broadcastLiveTicker moved to socketService.js
 
 // POST /api/products, PUT /api/products/:id, DELETE /api/products/:id moved to inventoryRoutes.js
 
