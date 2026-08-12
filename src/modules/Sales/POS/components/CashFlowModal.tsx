@@ -56,7 +56,6 @@ export const CashFlowModal = ({ isOpen, onClose, onConfirm }: CashFlowModalProps
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.94, opacity: 0, y: 15 }}
             className="bg-white rounded-3xl p-6 w-full max-w-md text-right border border-slate-100 shadow-2xl relative overflow-hidden"
-            style={{ fontFamily: "'Tajawal','Cairo',sans-serif" }}
           >
             {/* Header */}
             <div className="flex justify-between items-center mb-6">

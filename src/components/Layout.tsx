@@ -103,11 +103,7 @@ export default function Layout({
   });
 
   return (
-    <div
-      className="flex flex-col h-screen overflow-hidden bg-slate-50"
-      dir={t.dir}
-      style={{ fontFamily: "'Tajawal','Inter',system-ui,sans-serif" }}
-    >
+    <div className="flex flex-col h-screen overflow-hidden bg-slate-50" dir={t.dir}>
       {/* ── UNIFIED TOP NAVIGATION BAR ──────────────────────────────────────── */}
       <header
         className="flex items-center justify-between px-4 shrink-0 shadow-sm z-50 border-b border-white/40"

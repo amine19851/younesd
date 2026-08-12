@@ -730,7 +730,6 @@ export default function POSModule({
       data-testid="pos-screen"
       className={`flex flex-col h-full w-full ${isDragging ? 'select-none cursor-col-resize' : ''}`}
       dir="rtl"
-      style={{ fontFamily: "'Tajawal','Cairo','Inter',system-ui,sans-serif" }}
     >
       <div className="fixed top-4 left-4 z-[9999]">
         <span

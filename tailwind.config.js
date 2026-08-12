@@ -4,7 +4,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        primary: '#14b8a6', // Teal-500
+        primary: '#6366f1', // Indigo-500 — matches @theme in index.css
         secondary: '#0f172a', // Slate-900
         accent: '#f59e0b', // Amber-500
       },

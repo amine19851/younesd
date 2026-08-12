@@ -198,11 +198,7 @@ export default function CustomersModule({
   );
 
   return (
-    <div
-      className="flex flex-col gap-5 p-1 pb-12"
-      dir="rtl"
-      style={{ fontFamily: "'Tajawal','Cairo','Inter',system-ui,sans-serif" }}
-    >
+    <div className="flex flex-col gap-5 p-1 pb-12" dir="rtl">
       {!selectedCustomer ? (
         <motion.div
           initial={{ opacity: 0, scale: 0.98 }}
