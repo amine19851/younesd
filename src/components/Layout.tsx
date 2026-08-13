@@ -22,6 +22,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 import { translations } from '../data/translations';
 import { useStore, type AppState } from '../store/useStore';
+import { useAuth } from '../store/auth';
 import { useServerConnection } from '../hooks/useServerConnection';
 import { ChatWidget } from '../ai/components/ChatWidget';
 import { SyncIndicator } from './SyncIndicator';
@@ -58,7 +59,7 @@ export default function Layout({
   const now = new Date();
   const mobileAppUrl = getMobileAppUrl();
 
-  const currentUser = useStore((state: AppState) => state.currentUser);
+  const currentUser = useAuth(state => state.user);
   const hideNumbers = useStore((state: AppState) => state.hideNumbers);
   const toggleHideNumbers = useStore((state: AppState) => state.toggleHideNumbers);
 
@@ -218,14 +219,14 @@ export default function Layout({
           <div className="flex items-center gap-2 pl-2">
             <div className="hidden sm:flex flex-col items-end">
               <span className="text-xs font-bold text-slate-800 leading-tight">
-                {currentUser?.name || t.admin}
+                {currentUser?.display_name || currentUser?.username || t.admin}
               </span>
               <span className="text-[10px] font-bold text-slate-400 capitalize">
                 {currentUser?.role || t.adminRole}
               </span>
             </div>
             <div className="w-9 h-9 bg-slate-100 rounded-xl border border-slate-200/60 flex items-center justify-center text-slate-600 font-black text-sm uppercase shadow-sm">
-              {(currentUser?.name || 'A').charAt(0)}
+              {(currentUser?.display_name || currentUser?.username || 'A').charAt(0)}
             </div>
             <button
               onClick={onLogout}

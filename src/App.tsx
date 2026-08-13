@@ -2,7 +2,7 @@ import { logger } from './shared/utils/logger';
 import type { LedgerEntry, ErpDocument } from './shared/types';
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { parseProduct } from './shared/utils/parseProduct';
-import { Wifi, RefreshCw, Lock } from 'lucide-react';
+import { Wifi, RefreshCw, Lock, ShoppingCart } from 'lucide-react';
 import { ErrorBoundary } from './core/errors/ErrorBoundary';
 import toast from 'react-hot-toast';
 import { CustomersAPI, ProductsAPI, getApiBase, apiFetch } from './api/client';
@@ -30,7 +30,7 @@ const CustomerDisplay = lazy(() => import('./components/CustomerDisplay'));
 
 // إدارة الحالة والمخزن
 import { usePersistedState } from './hooks/usePersistedState';
-import { useStore, type AppState, type AppUser } from './store/useStore';
+import { useStore, type AppState } from './store/useStore';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import { migrateFromLocalStorage } from './db/migration';
 import { migrateTreasuryFromLocalStorage } from './core/sync/treasuryMigration';
@@ -194,10 +194,6 @@ function App() {
 
   const [forceCrash, setForceCrash] = useState(window.location.hash === '#/__crashtest');
 
-  // الحالات العامة للنظام
-  const [isAuthenticated, setIsAuthenticated] = usePersistedState<boolean>('younes_auth', false);
-  const [currentUserId] = usePersistedState<string | null>('younes_user_id', null);
-
   // Tab Routing Logic (Wave 10)
   const [activeTab, setActiveTabState] = useState<string>(() => {
     const hash = window.location.hash.replace('#/', '');
@@ -250,7 +246,7 @@ function App() {
     };
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
-  }, [activeTab]);
+  }, [activeTab, setForceCrash]);
 
   if (import.meta.env.DEV && forceCrash) {
     throw new Error('Test Crash');
@@ -285,29 +281,18 @@ function App() {
   const { setProducts, setCustomers, setLedger, setDocuments, setTransactions } = useStore();
   const updateSettings = useStore((state: AppState) => state.updateSettings);
   const loadData = useStore((state: AppState) => state.loadData);
-  const users = useStore((state: AppState) => state.users);
-  const currentUserState = useStore((state: AppState) => state.currentUser);
-  const setCurrentUser = useStore((state: AppState) => state.setCurrentUser);
-
-  // Re-hydrate currentUser from persisted ID
-  useEffect(() => {
-    if (currentUserId && !currentUserState && users.length > 0) {
-      const u = users.find((x: AppUser) => x.id === currentUserId);
-      if (u) setCurrentUser(u);
-    }
-  }, [currentUserId, currentUserState, users, setCurrentUser]);
 
   // تشغيل المزامنة اللحظية
-  useRealtimeSync(effectiveIp, isAuthenticated);
+  useRealtimeSync(effectiveIp, !!user);
 
   // تشغيل محرك المزامنة الخلفي
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!user) return;
 
     void flushOutbox();
     syncEngine.start(10000); // كل 10 ثواني
     return () => syncEngine.stop();
-  }, [isAuthenticated]);
+  }, [user]);
 
   // تشغيل ترحيل البيانات مرة واحدة، ثم تحميل البيانات من القاعدة
   useEffect(() => {
@@ -359,7 +344,7 @@ function App() {
   // تحميل البيانات الأولية من الخادم
   useEffect(() => {
     const initAndLoadData = async () => {
-      if (!isAuthenticated) {
+      if (!user) {
         setIsLoading(false);
         return;
       }
@@ -406,15 +391,14 @@ function App() {
     };
     initAndLoadData();
   }, [
-    serverIp,
     setProducts,
     setCustomers,
     setLedger,
     setDocuments,
     setTransactions,
     effectiveIp,
-    isAuthenticated,
     updateSettings,
+    user,
   ]);
 
   // دالة التنقل بين الصفحات
@@ -433,7 +417,7 @@ function App() {
     window.addEventListener('remote_lock', handleRemoteLock);
 
     const fetchLockStatus = async () => {
-      if (!isAuthenticated) return;
+      if (!user) return;
       try {
         const data = await apiFetch<unknown>('/api/phone/remote-status').catch(() => null);
         if (data) setIsLocked((data as { locked: boolean }).locked);
@@ -444,7 +428,7 @@ function App() {
     fetchLockStatus();
 
     return () => window.removeEventListener('remote_lock', handleRemoteLock);
-  }, [effectiveIp, isAuthenticated]);
+  }, [user]);
 
   // ─── واجهات النظام الأساسية والمنبثقة ───
 
@@ -468,33 +452,36 @@ function App() {
 
   if (connectionError) {
     return (
-      <div
-        className="h-[100dvh] bg-slate-50 flex flex-col items-center justify-center p-6 text-slate-800 text-center"
-        dir={lang === 'ar' ? 'rtl' : 'ltr'}
-      >
-        <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mb-6 shadow-sm border border-rose-200">
-          <Wifi className="w-8 h-8" />
-        </div>
-        <h2 className="font-black text-2xl mb-2">فشل الاتصال بالخادم</h2>
-        <p className="text-sm text-slate-500 mb-8 max-w-xs leading-relaxed">
-          تأكد أن الخادم يعمل وأنه يمكن الوصول إليه من هذا المتصفح.
-        </p>
-        <div className="w-full max-w-xs space-y-4">
-          <div className="text-right">
-            <label className="text-xs font-bold text-slate-500 mb-1.5 block">
-              عنوان IP لحاسوب الكاشير:
+      <div className="h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center relative overflow-hidden">
+        {/* Liquid orbs background */}
+        <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-red-500/10 blur-[120px] pointer-events-none transform-gpu" />
+
+        <div className="relative z-10 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-red-100 dark:border-red-900/30 p-10 rounded-[2rem] shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.4)] flex flex-col items-center max-w-md w-full">
+          <div className="w-20 h-20 bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 text-red-500 dark:text-red-400 rounded-3xl flex items-center justify-center mb-6">
+            <Wifi className="w-10 h-10" />
+          </div>
+          <h2 className="font-black text-2xl mb-3 text-slate-800 dark:text-slate-100">
+            فشل الاتصال بالخادم
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mb-8 leading-relaxed">
+            النظام لا يمكنه الاتصال بالخادم المحلي. يرجى التحقق من اتصال الشبكة (Wi-Fi) والتأكد من
+            تطابق الـ IP.
+          </p>
+          <div className="w-full text-right mb-6 space-y-2">
+            <label className="text-xs font-bold text-slate-600 dark:text-slate-300 px-1">
+              عنوان IP الخاص بالخادم
             </label>
             <input
               type="text"
               value={serverIp}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => setServerIp(e.target.value)}
-              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-center font-mono font-black text-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm"
+              className="w-full px-4 py-3.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-center font-mono font-black text-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm text-slate-800 dark:text-slate-100 transition-all"
               placeholder="192.168.1.x"
             />
           </div>
           <button
             onClick={() => window.location.reload()}
-            className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md flex items-center justify-center gap-2 transition-all active:scale-95"
+            className="w-full py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-lg shadow-indigo-500/30 flex items-center justify-center gap-3 transition-all active:scale-95"
           >
             <RefreshCw className="w-5 h-5" /> إعادة المحاولة
           </button>
@@ -505,10 +492,27 @@ function App() {
 
   if (isLoading) {
     return (
-      <div className="h-[100dvh] bg-slate-50 flex flex-col items-center justify-center p-6 text-slate-800 text-center">
-        <div className="w-16 h-16 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-6" />
-        <h2 className="font-black text-xl mb-2 text-slate-700">جاري الاتصال بالنظام...</h2>
-        <p className="text-xs text-slate-500 font-mono">{getApiBase()}</p>
+      <div className="h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center relative overflow-hidden">
+        {/* Liquid orbs background */}
+        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-indigo-500/20 dark:bg-indigo-500/10 blur-[100px] pointer-events-none transform-gpu animate-pulse" />
+        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-emerald-500/20 dark:bg-emerald-500/10 blur-[100px] pointer-events-none transform-gpu animate-pulse" />
+
+        <div className="relative flex flex-col items-center z-10">
+          <div className="w-20 h-20 rounded-2xl bg-gradient-to-tr from-indigo-500 to-emerald-400 p-0.5 shadow-xl shadow-indigo-500/20 mb-8 animate-pulse">
+            <div className="w-full h-full bg-white dark:bg-slate-900 rounded-[14px] flex items-center justify-center">
+              <ShoppingCart className="w-10 h-10 text-indigo-600 dark:text-indigo-400" />
+            </div>
+          </div>
+          <h2 className="font-black text-xl mb-2 text-slate-800 dark:text-slate-100 animate-pulse tracking-tight">
+            جاري تهيئة النظام...
+          </h2>
+          <div className="h-1 w-32 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden mt-2">
+            <div className="h-full bg-indigo-500 w-1/2 animate-[ping_1.5s_cubic-bezier(0,0,0.2,1)_infinite]" />
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-6 animate-pulse opacity-70">
+            {getApiBase()}
+          </p>
+        </div>
       </div>
     );
   }
@@ -516,23 +520,28 @@ function App() {
   if (isLocked) {
     return (
       <div
-        className="h-[100dvh] bg-slate-50 flex flex-col items-center justify-center p-6 text-slate-800 text-center"
+        className="h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center relative overflow-hidden"
         dir={lang === 'ar' ? 'rtl' : 'ltr'}
       >
-        <div className="w-20 h-20 bg-rose-50 border border-rose-200 text-rose-500 rounded-3xl flex items-center justify-center mb-6 animate-pulse">
-          <Lock className="w-10 h-10" />
+        <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] rounded-full bg-rose-500/20 dark:bg-rose-500/10 blur-[120px] pointer-events-none transform-gpu" />
+        <div className="relative z-10 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-rose-100 dark:border-rose-900/30 p-10 rounded-[2rem] shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.4)] flex flex-col items-center max-w-sm w-full">
+          <div className="w-20 h-20 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-rose-500 dark:text-rose-400 rounded-3xl flex items-center justify-center mb-6 animate-[pulse_2s_cubic-bezier(0.4,0,0.6,1)_infinite]">
+            <Lock className="w-10 h-10" />
+          </div>
+          <h2 className="font-black text-2xl mb-3 text-slate-800 dark:text-slate-100">
+            تم قفل شاشة الكاشير عن بُعد
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+            لقد تم قفل هذه المحطة من طرف المالك لأسباب تنظيمية. يرجى مراجعة المسؤول لإعادة تفعيل
+            الجهاز.
+          </p>
         </div>
-        <h2 className="font-black text-2xl mb-2">تم قفل شاشة الكاشير عن بُعد</h2>
-        <p className="text-sm text-slate-500 max-w-sm leading-relaxed">
-          لقد تم قفل هذه المحطة من طرف المالك لأسباب تنظيمية. يرجى مراجعة المسؤول لإعادة تفعيل
-          الجهاز.
-        </p>
       </div>
     );
   }
 
-  if (!isAuthenticated) {
-    return <Login onLogin={() => setIsAuthenticated(true)} />;
+  if (!user) {
+    return <Login onLogin={() => {}} />;
   }
 
   if (user?.mustChangePassword) {
@@ -544,7 +553,7 @@ function App() {
       <DataDoctor />
       <div className="relative min-h-screen bg-slate-50 text-slate-800">
         <Layout
-          onLogout={() => setIsAuthenticated(false)}
+          onLogout={() => useAuth.getState().logout()}
           activeTab={activeTab}
           setActiveTab={handleNavigate}
           lang={lang}

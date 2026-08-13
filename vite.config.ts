@@ -7,7 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: ['favicon.svg'],
       manifest: {
         name: 'Younes POS & ERP',
         short_name: 'Younes POS',
@@ -18,12 +18,12 @@ export default defineConfig({
         start_url: '/mobile',
         icons: [
           {
-            src: 'https://cdn-icons-png.flaticon.com/512/7582/7582084.png',
+            src: '/icons/icon-192.png',
             sizes: '192x192',
             type: 'image/png',
           },
           {
-            src: 'https://cdn-icons-png.flaticon.com/512/7582/7582084.png',
+            src: '/icons/icon-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any maskable',
@@ -53,6 +53,26 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (
+              id.includes('react') ||
+              id.includes('zustand') ||
+              id.includes('framer') ||
+              id.includes('lucide')
+            ) {
+              return 'vendor';
+            }
+            if (id.includes('dexie')) return 'db';
+            if (id.includes('pdf')) return 'pdf';
+            if (id.includes('zod') || id.includes('recharts') || id.includes('qrcode'))
+              return 'utils';
+          }
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

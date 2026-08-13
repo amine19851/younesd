@@ -22,6 +22,7 @@ import { CustomerSelectModal } from './components/CustomerSelectModal';
 import { HoldCartModal } from './components/HoldCartModal';
 import { CashFlowModal } from './components/CashFlowModal';
 import { useStore, type AppState } from '../../../store/useStore';
+import { useAuth } from '../../../store/auth';
 import { posSounds } from '../../../utils/audioUtils';
 import { buildLedgerEntries } from '../../../core/financial/ledgerBuilder';
 import { lineTotal as calcLine, roundMoney, subMoney } from '../../../core/financial/money';
@@ -53,7 +54,7 @@ export default function POSModule({
   const setHeldCarts = useStore((state: AppState) => state.setHeldCarts);
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
-  const currentUser = useStore((state: AppState) => state.currentUser);
+  const currentUser = useAuth(state => state.user);
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
 
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | number | null>(null);
@@ -168,6 +169,8 @@ export default function POSModule({
     setHeldCarts((prev: HeldCart[]) => prev.filter((_, i) => i !== index));
   };
 
+  const cashierName = currentUser?.display_name || currentUser?.username || 'System';
+
   const handleConfirmSale = useCallback(
     async ({
       sendWhatsApp,
@@ -236,7 +239,7 @@ export default function POSModule({
         type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
         date: new Date(now).toISOString(),
         amount: isDebtSettlement ? advancePayment : finalAmount,
-        cashier: currentUser?.name || 'System',
+        cashier: cashierName,
         details: isDebtSettlement
           ? []
           : cartLogic.cart.map((item: CartItem, index: number, arr: CartItem[]) => {
@@ -388,8 +391,8 @@ export default function POSModule({
       selectedCustomer,
       upsertProduct,
       setCustomers,
+      cashierName,
       isTrainingMode,
-      currentUser?.name,
       products,
       setDocuments,
       setLedger,

@@ -4,6 +4,7 @@ import React from 'react';
 import { render, act } from '@testing-library/react';
 import App from '../App';
 import * as apiClient from '../api/client';
+import { useAuth } from '../store/auth';
 import { io } from 'socket.io-client';
 
 // Mock dependencies
@@ -30,7 +31,7 @@ vi.mock('../components/Login', () => ({ default: () => <div>Login</div> }));
 describe('App Boot Auth Gate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    localStorage.setItem('younes_auth', JSON.stringify(false));
+    useAuth.setState({ user: null });
     localStorage.setItem('younes_server_ip', JSON.stringify('http://localhost:3000'));
   });
 

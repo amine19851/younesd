@@ -115,33 +115,28 @@ export const ProductsAPI = {
     apiFetch<{ success: boolean }>(`/api/products/${id}`, { method: 'DELETE' }),
   fetchTempImage: (query: string) =>
     apiFetch<{ url: string }>(`/api/fetch-temp-image?q=${encodeURIComponent(query)}`),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  bulkAutoCategorize: () => apiFetch<any>('/api/products/bulk-auto-categorize', { method: 'POST' }),
+  bulkAutoCategorize: () =>
+    apiFetch<unknown>('/api/products/bulk-auto-categorize', { method: 'POST' }),
   getImage: (id: string | number) =>
     apiFetch<{ success: boolean; imageUrl: string }>(`/api/products/${id}/image`),
 };
 
 export const InventoryAPI = {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  adjust: (body: any) =>
+  adjust: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/inventory/adjust', { method: 'POST', body: JSON.stringify(body) }),
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  packUnpack: (body: any) =>
+  packUnpack: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/inventory/pack-unpack', { method: 'POST', body: JSON.stringify(body) }),
 
   diagnose: () => apiFetch<unknown>('/api/system/doctor/diagnose'),
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  fix: (body: any) =>
+  fix: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/system/doctor/fix', { method: 'POST', body: JSON.stringify(body) }),
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  merge: (body: any) =>
+  merge: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/system/doctor/merge', { method: 'POST', body: JSON.stringify(body) }),
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  purchase: (body: any) =>
+  purchase: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/purchase', { method: 'POST', body: JSON.stringify(body) }),
 };
 
@@ -162,8 +157,7 @@ export const CustomersAPI = {
   remove: (id: string | number) =>
     apiFetch<{ success: boolean }>(`/api/customers/${id}`, { method: 'DELETE' }),
   getLedger: (id: string | number) => apiFetch<unknown[]>(`/api/customers/${id}/ledger`),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  pay: (id: string | number, body: any) =>
+  pay: (id: string | number, body: Record<string, unknown>) =>
     apiFetch<{ success: boolean }>(`/api/customers/${id}/payment`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -171,8 +165,7 @@ export const CustomersAPI = {
 };
 
 export const PosAPI = {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  checkout: (body: any) =>
+  checkout: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/checkout', { method: 'POST', body: JSON.stringify(body) }),
 
   heartbeat: () => apiFetch<unknown>('/api/heartbeat'),
@@ -183,8 +176,7 @@ export const PosAPI = {
 };
 
 export const ReturnsAPI = {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  submitReturn: (payload: any) =>
+  submitReturn: (payload: Record<string, unknown>) =>
     apiFetch<unknown>('/api/returns', { method: 'POST', body: JSON.stringify(payload) }),
 };
 
@@ -200,14 +192,12 @@ export const DocumentsAPI = {
 
 export const UsersAPI = {
   getAll: () => apiFetch<unknown[]>('/api/users'),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  create: (body: any) =>
+  create: (body: Record<string, unknown>) =>
     apiFetch<{ success: boolean; id: number }>('/api/users', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  update: (id: string | number, body: any) =>
+  update: (id: string | number, body: Record<string, unknown>) =>
     apiFetch<{ success: boolean }>(`/api/users/${id}`, {
       method: 'PUT',
       body: JSON.stringify(body),
@@ -218,8 +208,7 @@ export const UsersAPI = {
     apiFetch<{ success: boolean; recoveryKey: string }>('/api/auth/recovery-key', {
       method: 'POST',
     }),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  recoverPassword: (body: any) =>
+  recoverPassword: (body: Record<string, unknown>) =>
     apiFetch<{ success: boolean }>('/api/auth/recover', {
       method: 'POST',
       body: JSON.stringify(body),

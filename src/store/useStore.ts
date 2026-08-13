@@ -15,7 +15,7 @@ import type {
   PurchaseOrderItem,
 } from '../data/procurementTypes';
 import { db } from '../db/database';
-import { safeClearAndBulkPut, safeBulkPut } from '../core/db/repository';
+import { safeBulkPut } from '../core/db/repository';
 import {
   parseProduct,
   parseCustomer,
@@ -71,7 +71,6 @@ export interface AppState {
   hideNumbers: boolean;
 
   users: AppUser[];
-  currentUser: AppUser | null;
 
   draftInvoices: ErpDocument[];
 
@@ -128,7 +127,6 @@ export interface AppState {
   toggleTrainingMode: () => void;
 
   setUsers: (users: AppUser[]) => void;
-  setCurrentUser: (user: AppUser | null) => void;
 
   // 🚀 الإدخال الجذري للمخزون (Radical Ingestion Engine)
   ingestOcrInvoice: (
@@ -164,7 +162,6 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
   isTrainingMode: false,
   isHydrated: false,
   users: [],
-  currentUser: null,
 
   // 1. سحب البيانات من القاعدة السريعة
   loadData: async () => {
@@ -228,11 +225,10 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
   },
 
   removeProduct: async (id: string | number) => {
-    const numericId = Number(id);
     set((state: AppState) => ({
-      products: state.products.filter((p: Product) => p.id !== id && p.id !== numericId),
+      products: state.products.filter((p: Product) => p.id !== id && p.id !== Number(id)),
     }));
-    await db.products.delete(numericId);
+    await db.products.delete(id as never);
   },
 
   setCustomers: async (updater: ArrayUpdater<Customer>) => {
@@ -244,26 +240,26 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
     const nextLedger = typeof updater === 'function' ? updater(get().ledger) : updater;
     const parsedLedger = nextLedger.map(parseLedgerEntry);
     set({ ledger: parsedLedger });
-    await safeClearAndBulkPut(db.ledger, parsedLedger, 'writing ledger to Dexie');
+    await safeBulkPut(db.ledger, parsedLedger, 'writing ledger to Dexie');
   },
 
   setDocuments: async (updater: ArrayUpdater<ErpDocument>) => {
     const nextDocs = typeof updater === 'function' ? updater(get().documents) : updater;
     const parsedDocs = nextDocs.map(parseDocument);
     set({ documents: parsedDocs });
-    await safeClearAndBulkPut(db.documents, parsedDocs, 'writing documents to Dexie');
+    await safeBulkPut(db.documents, parsedDocs, 'writing documents to Dexie');
   },
 
   setTransactions: async (updater: ArrayUpdater<Transaction>) => {
     const nextTransactions = typeof updater === 'function' ? updater(get().transactions) : updater;
     set({ transactions: nextTransactions });
-    await safeClearAndBulkPut(db.transactions, nextTransactions, 'writing transactions to Dexie');
+    await safeBulkPut(db.transactions, nextTransactions, 'writing transactions to Dexie');
   },
 
   setSuppliers: async (updater: ArrayUpdater<Supplier>) => {
     const nextSuppliers = typeof updater === 'function' ? updater(get().suppliers) : updater;
     set({ suppliers: nextSuppliers });
-    await safeClearAndBulkPut(db.suppliers, nextSuppliers, 'writing suppliers to Dexie');
+    await safeBulkPut(db.suppliers, nextSuppliers, 'writing suppliers to Dexie');
   },
 
   setDraftInvoices: async (updater: ArrayUpdater<ErpDocument>) => {
@@ -272,20 +268,20 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
     // @ts-expect-error // draft_invoices may be absent in some db versions
     if (db.draft_invoices) {
       // @ts-expect-error // draft_invoices may be absent in some db versions
-      await safeClearAndBulkPut(db.draft_invoices, nextDrafts, 'writing draft_invoices to Dexie');
+      await safeBulkPut(db.draft_invoices, nextDrafts, 'writing draft_invoices to Dexie');
     }
   },
 
   setPurchaseOrders: async (updater: ArrayUpdater<PurchaseOrder>) => {
     const next = typeof updater === 'function' ? updater(get().purchaseOrders) : updater;
     set({ purchaseOrders: next });
-    await safeClearAndBulkPut(db.purchase_orders, next, 'writing POs to Dexie');
+    await safeBulkPut(db.purchase_orders, next, 'writing POs to Dexie');
   },
 
   setSupplierInvoices: async (updater: ArrayUpdater<SupplierInvoice>) => {
     const next = typeof updater === 'function' ? updater(get().supplierInvoices) : updater;
     set({ supplierInvoices: next });
-    await safeClearAndBulkPut(db.supplier_invoices, next, 'writing supplier invoices to Dexie');
+    await safeBulkPut(db.supplier_invoices, next, 'writing supplier invoices to Dexie');
   },
 
   setSupplierReturns: (updater: ArrayUpdater<ErpDocument>) =>
@@ -363,7 +359,6 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
   toggleHideNumbers: () => set((state: AppState) => ({ hideNumbers: !state.hideNumbers })),
   toggleTrainingMode: () => set((state: AppState) => ({ isTrainingMode: !state.isTrainingMode })),
   setUsers: (users: AppUser[]) => set({ users }),
-  setCurrentUser: (user: AppUser | null) => set({ currentUser: user }),
 
   // 🚀 الإدخال الجذري للمخزون
   ingestOcrInvoice: async (
@@ -405,7 +400,7 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
 
       if (existingProduct) {
         // WAC Calculation (Weighted Average Cost)
-        const oldQty = existingProduct.warehouseStock;
+        const oldQty = existingProduct.warehouseStock || 0;
         const oldPrice = existingProduct.buyPrice;
         let newBuyPrice = p.buyPrice;
 
@@ -415,10 +410,9 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
 
         // Batch Management
         const newBatches = [...(existingProduct.expiryBatches || [])];
-        if (p.expiryDate) {
-          const batchPrefix = uuid().split('-')[0] ?? 'TMP';
+        if (p.expiryDate && qty > 0) {
           newBatches.push({
-            batchNo: `B-tmp_${batchPrefix.toUpperCase()}`,
+            batchNo: `B-tmp_${(uuid().split('-')[0] || '').toUpperCase()}`,
             qty: qty,
             expiryDate: p.expiryDate,
           });
@@ -426,7 +420,7 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
 
         const updatedProduct: Product = {
           ...existingProduct,
-          barcode: existingProduct.barcode || finalBarcode,
+          barcode: existingProduct.barcode || finalBarcode || '',
           buyPrice: Math.round(newBuyPrice * 100) / 100,
           sellPrice: p.sellPrice, // Take the newly approved sellPrice
           warehouseStock: oldQty + qty,
