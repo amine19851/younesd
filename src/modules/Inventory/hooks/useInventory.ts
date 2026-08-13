@@ -140,7 +140,30 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         await upsertProduct(res.product);
       }
       return true;
-    } catch (err) {
+    } catch (err: unknown) {
+      if (
+        err instanceof Error &&
+        err.name === 'AppError' &&
+        (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
+      ) {
+        const confirmed = window.confirm(
+          'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
+        );
+        if (confirmed) {
+          try {
+            const resForce = await ProductsAPI.update(id, { ...updated, forcePrice: true });
+            if (resForce && resForce.product) {
+              await upsertProduct(resForce.product);
+            }
+            return true;
+          } catch (forceErr) {
+            logger.error('Error updating product (forced):', forceErr);
+            return false;
+          }
+        } else {
+          return false;
+        }
+      }
       logger.error('Error updating product:', err);
       return false;
     }

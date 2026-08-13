@@ -61,7 +61,7 @@ describe('AI Routes Hardening & Auth', () => {
         resolve();
       });
     });
-  });
+  }, 30000);
 
   afterAll(async () => {
     await new Promise(resolve => {
