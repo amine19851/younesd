@@ -410,13 +410,38 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
           await upsertProduct(res.product); // Cache server truth!
         }
         onClose();
-      } catch (err) {
-        logger.error('Error updating product:', err);
-        notify.error(
-          lang === 'ar'
-            ? 'فشل تحديث المنتج. تحقق من البيانات أو الاتصال بالخادم.'
-            : 'Échec de la mise à jour du produit.'
-        );
+      } catch (err: unknown) {
+        if (
+          err instanceof Error &&
+          err.name === 'AppError' &&
+          (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
+        ) {
+          const confirmed = window.confirm(
+            'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
+          );
+          if (confirmed) {
+            try {
+              const resForce = await ProductsAPI.update(productId, {
+                ...updated,
+                forcePrice: true,
+              });
+              if (resForce && resForce.product) {
+                await upsertProduct(resForce.product);
+              }
+              onClose();
+            } catch (forceErr) {
+              logger.error('Error updating product (forced):', forceErr);
+              notify.error(lang === 'ar' ? 'فشل التحديث.' : 'Échec de la mise à jour.');
+            }
+          }
+        } else {
+          logger.error('Error updating product:', err);
+          notify.error(
+            lang === 'ar'
+              ? 'فشل تحديث المنتج. تحقق من البيانات أو الاتصال بالخادم.'
+              : 'Échec de la mise à jour du produit.'
+          );
+        }
       } finally {
         setIsSubmitting(false);
       }
@@ -470,13 +495,35 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
           await upsertProduct(res.product); // Cache server truth!
         }
         onClose();
-      } catch (err) {
-        logger.error('Error saving new product:', err);
-        notify.error(
-          lang === 'ar'
-            ? 'فشل حفظ المنتج. تحقق من البيانات أو الاتصال بالخادم.'
-            : "Échec de l'enregistrement du produit."
-        );
+      } catch (err: unknown) {
+        if (
+          err instanceof Error &&
+          err.name === 'AppError' &&
+          (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
+        ) {
+          const confirmed = window.confirm(
+            'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
+          );
+          if (confirmed) {
+            try {
+              const resForce = await ProductsAPI.create({ ...item, forcePrice: true });
+              if (resForce && resForce.product) {
+                await upsertProduct(resForce.product);
+              }
+              onClose();
+            } catch (forceErr) {
+              logger.error('Error saving new product (forced):', forceErr);
+              notify.error(lang === 'ar' ? 'فشل الحفظ.' : "Échec de l'enregistrement.");
+            }
+          }
+        } else {
+          logger.error('Error saving new product:', err);
+          notify.error(
+            lang === 'ar'
+              ? 'فشل حفظ المنتج. تحقق من البيانات أو الاتصال بالخادم.'
+              : "Échec de l'enregistrement du produit."
+          );
+        }
       } finally {
         setIsSubmitting(false);
       }

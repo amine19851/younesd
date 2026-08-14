@@ -53,16 +53,13 @@ describe('Pricing Safety Validation', () => {
     expect(payload.sellPrice).toBe(60);
   });
 
-  test('Create invalid: buyPrice = 60, sellPrice = 60, expect 400', () => {
+  test('Create valid: buyPrice = 60, sellPrice = 60, expect success (selling at cost is allowed)', () => {
     const { priceCheck } = simulateRouteLogic({
       buyPrice: 60,
       sellPrice: 60,
     });
 
-    expect(priceCheck.valid).toBe(false);
-    expect(priceCheck.field).toBe('sellPrice');
-    expect(priceCheck.salePrice).toBe(60);
-    expect(priceCheck.buyPrice).toBe(60);
+    expect(priceCheck.valid).toBe(true);
   });
 
   test('Create invalid after normalization: buyPrice = 60.5, sellPrice = 60, normalized sellPrice = 60, expect 400', () => {
@@ -89,7 +86,7 @@ describe('Pricing Safety Validation', () => {
     expect(payload.sellPrice).toBe(60);
   });
 
-  test('Update invalid: existing or updated buyPrice = 60, sellPrice = 60, expect 400', () => {
+  test('Update valid: existing or updated buyPrice = 60, sellPrice = 60, expect success', () => {
     // Simulated existing product with buyPrice = 60
     const existingBuyPrice = 60;
     const { priceCheck } = simulateRouteLogic({
@@ -97,7 +94,7 @@ describe('Pricing Safety Validation', () => {
       sellPrice: 60,
     });
 
-    expect(priceCheck.valid).toBe(false);
+    expect(priceCheck.valid).toBe(true);
   });
 
   test('buyPrice decimals preserved: buyPrice = 55.23 remains 55.23', () => {
@@ -116,12 +113,12 @@ describe('Pricing Safety Validation', () => {
       buyPrice: 60,
       sellPrice: 65, // valid
       creditPrice: 70, // valid
-      wholesalePrice: 60, // invalid! 60 <= 60
-      semiWholesalePrice: 55, // invalid (but function returns first invalid)
+      wholesalePrice: 60, // valid now
+      semiWholesalePrice: 55, // invalid
     });
 
     expect(priceCheck.valid).toBe(false);
-    expect(priceCheck.field).toBe('wholesalePrice');
-    expect(priceCheck.salePrice).toBe(60);
+    expect(priceCheck.field).toBe('semiWholesalePrice');
+    expect(priceCheck.salePrice).toBe(55);
   });
 });

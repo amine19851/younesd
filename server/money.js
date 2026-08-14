@@ -139,12 +139,13 @@ function validatePricing(buyPrice, salePrices) {
   for (const [field, value] of Object.entries(salePrices)) {
     if (value !== undefined && value !== null && value !== '') {
       const sPriceCents = toCents(Number(value) || 0);
-      if (sPriceCents <= bPriceCents) {
+      if (sPriceCents > 0 && sPriceCents < bPriceCents) {
         return {
           valid: false,
           field,
           salePrice: fromCents(sPriceCents),
           buyPrice: fromCents(bPriceCents),
+          code: 'PRICE_BELOW_COST',
         };
       }
     }

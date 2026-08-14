@@ -158,12 +158,13 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
       wholesalePrice: p.wholesalePrice,
       semiWholesalePrice: p.semiWholesalePrice,
     });
-    if (!priceCheck.valid) {
+    if (!priceCheck.valid && !p.forcePrice) {
       return res.status(400).json({
         error: 'Sale price must be greater than purchase price',
         field: priceCheck.field,
         salePrice: priceCheck.salePrice,
         buyPrice: priceCheck.buyPrice,
+        code: priceCheck.code,
       });
     }
 
@@ -311,12 +312,13 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
       semiWholesalePrice: p.semiWholesalePrice,
     });
 
-    if (!priceCheck.valid) {
+    if (!priceCheck.valid && !p.forcePrice) {
       return res.status(400).json({
         error: 'Sale price must be greater than purchase price',
         field: priceCheck.field,
         salePrice: priceCheck.salePrice,
         buyPrice: priceCheck.buyPrice,
+        code: priceCheck.code,
       });
     }
     let updatedProduct;
