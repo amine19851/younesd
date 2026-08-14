@@ -17,10 +17,9 @@ describe('P0.2-B Checkout Money Invariants', () => {
     expect(source).toContain("error: 'amountPaid cannot be negative'");
   });
 
-  it('2. POST /checkout rejects any payload causing a negative cartTotal with 400', () => {
-    expect(source).toContain('if (cartTotalCents < 0) {');
-    expect(source).toContain("err.code = 'NEGATIVE_CART_TOTAL';");
-    expect(source).toContain("error: 'cartTotal cannot be negative'");
+  it('2. POST /checkout ALLOWS negative cartTotal (Returns Feature)', () => {
+    // We explicitly allow negative totals for returns
+    expect(source).not.toContain("err.code = 'NEGATIVE_CART_TOTAL';");
   });
 
   it('3. POST /checkout does NOT reject zero just because it is zero', () => {

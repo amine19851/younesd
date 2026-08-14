@@ -197,14 +197,12 @@ export const CustomerSelectModal = ({
                           key={customer.id}
                           onClick={() => {
                             if (isOverLimit) {
-                              posSounds.playError();
-                              notify.warning('هذا الزبون تجاوز سقف الكريدي المسموح به!');
-                              return;
+                              notify.warning('تنبيه: هذا الزبون تجاوز سقف الكريدي المسموح به!');
                             }
                             posSounds.playSuccess();
                             onSelectCustomer(customer);
                           }}
-                          className={`w-full text-right p-4 rounded-2xl border transition-all flex items-center justify-between ${isOverLimit ? 'bg-red-50 border-red-100 opacity-60' : 'bg-white border-gray-100 hover:border-blue-300 hover:shadow-md'}`}
+                          className={`w-full text-right p-4 rounded-2xl border transition-all flex items-center justify-between ${isOverLimit ? 'bg-red-50/50 border-red-200 hover:border-red-400 hover:shadow-md' : 'bg-white border-gray-100 hover:border-blue-300 hover:shadow-md'}`}
                         >
                           <div>
                             <div className="font-bold text-gray-800 text-lg">{customer.name}</div>

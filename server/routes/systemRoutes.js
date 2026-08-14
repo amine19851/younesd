@@ -470,4 +470,19 @@ router.post('/system/data-doctor/log', requireRole('admin'), (req, res) => {
   res.json({ success: true });
 });
 
+router.get('/system/audit-logs', requireRole('admin'), (req, res) => {
+  try {
+    const limit = Number(req.query.limit) || 100;
+    const logs = db.prepare('SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT ?').all(limit);
+    // Parse JSON details to return structured objects
+    const formatted = logs.map(l => ({
+      ...l,
+      details: l.details ? JSON.parse(l.details) : {},
+    }));
+    res.json(formatted);
+  } catch {
+    res.status(500).json({ error: 'Failed to fetch audit logs' });
+  }
+});
+
 module.exports = { router, setIo };

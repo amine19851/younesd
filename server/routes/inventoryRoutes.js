@@ -4,6 +4,7 @@ const { validateProduct, validateCustomer } = require('../middleware/validate');
 const router = express.Router();
 const { db, recordStockLedgerEntry } = require('../db');
 const { idem } = require('../services/idempotencyService');
+const { logAudit } = require('../services/auditService');
 const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
@@ -643,6 +644,21 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
           );
         }
       }
+
+      logAudit(
+        req.user ? req.user.username : created_by,
+        'STOCK_ADJUSTMENT',
+        'product',
+        productId,
+        {
+          oldShop,
+          newShop,
+          oldWarehouse,
+          newWarehouse,
+          reason,
+        },
+        req.ip
+      );
 
       return adjId;
     });

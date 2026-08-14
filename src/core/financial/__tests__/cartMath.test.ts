@@ -87,13 +87,13 @@ describe('cartMath', () => {
   it('305.96999 case: 101.99 × 3 = 305.97 exactly', () => {
     const r = calculateCartTotals([{ price: 101.99, buyPrice: 50, qty: 3 }], 0, false, 0, 'cash');
     expect(r.subtotal).toBe(305.97);
-    expect(r.total).toBe(305.97);
+    expect(r.total).toBe(305);
   });
 
   it('Fractional qty: price 305.97, qty 1.5 => stable 2-decimal result', () => {
     const r = calculateCartTotals([{ price: 305.97, buyPrice: 50, qty: 1.5 }], 0, false, 0, 'cash');
     expect(r.subtotal).toBe(458.96);
-    expect(r.total).toBe(458.96);
+    expect(r.total).toBe(460);
   });
 
   it('line with undefined price -> finite totals, no throw, line treated as 0 + warning', () => {

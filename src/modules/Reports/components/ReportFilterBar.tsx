@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, Calendar, Download, Printer } from 'lucide-react';
+import { Search, Calendar, Download, Printer, RefreshCw } from 'lucide-react';
 
 interface ReportFilterBarProps {
   title: string;
@@ -10,6 +10,8 @@ interface ReportFilterBarProps {
   setSearchQuery?: (q: string) => void;
   onExport?: (type: 'excel' | 'pdf') => void;
   onPrint?: () => void;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
   extraFilters?: React.ReactNode;
 }
 
@@ -22,6 +24,8 @@ export const ReportFilterBar = ({
   setSearchQuery,
   onExport,
   onPrint,
+  onRefresh,
+  isRefreshing,
   extraFilters,
 }: ReportFilterBarProps) => {
   return (
@@ -40,6 +44,16 @@ export const ReportFilterBar = ({
               title="طباعة التقرير"
             >
               <Printer className="w-5 h-5" />
+            </button>
+          )}
+          {onRefresh && (
+            <button
+              onClick={onRefresh}
+              disabled={isRefreshing}
+              className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-600 hover:bg-indigo-100 transition-colors shadow-sm disabled:opacity-50"
+              title="تحديث البيانات"
+            >
+              <RefreshCw className={`w-5 h-5 ${isRefreshing ? 'animate-spin' : ''}`} />
             </button>
           )}
           {onExport && (

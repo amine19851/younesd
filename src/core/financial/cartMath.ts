@@ -1,4 +1,4 @@
-import { toCents, fromCents, addCents, subCents, mulCents } from './money';
+import { toCents, fromCents, addCents, subCents, mulCents, settleTotalCents } from './money';
 import { CartLineSchema } from '../../schemas/zodSchemas';
 import { logDiagnostic } from '../../utils/diagnostics';
 
@@ -63,7 +63,11 @@ export function calculateCartTotals(
   }
 
   // Rule 2: Returns (now handled natively via negative qty)
-  const finalTotalCents = currentTotalCents;
+  let finalTotalCents = currentTotalCents;
+
+  // Apply Algerian Settlement Rounding (5 DZD)
+  const settlement = settleTotalCents(finalTotalCents);
+  finalTotalCents = settlement.settledTotalCents;
 
   // Rule 3: Change Due
   const cashReceivedCents = toCents(cashReceived);

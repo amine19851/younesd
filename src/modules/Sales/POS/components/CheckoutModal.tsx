@@ -12,9 +12,8 @@ import {
   ArrowLeftRight,
   Check,
   CornerDownLeft,
-  MessageCircle,
-  PiggyBank,
   Wallet,
+  ShieldAlert,
 } from 'lucide-react';
 import { Customer, CartItem } from '../../../../shared/types';
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
@@ -65,6 +64,7 @@ export interface CheckoutModalProps {
   customers: Customer[];
   setSelectedCustomerId?: (id: string | number | null) => void;
   creditMarkupPct: number;
+  isSubmitting?: boolean;
 }
 
 export const CheckoutModal = ({
@@ -81,11 +81,10 @@ export const CheckoutModal = ({
   customers,
   setSelectedCustomerId,
   creditMarkupPct = 0.05,
+  isSubmitting = false,
 }: CheckoutModalProps) => {
-  const [sendWhatsApp, setSendWhatsApp] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
-  const [addChangeToCredit, setAddChangeToCredit] = useState(true);
 
   const isNetReturn = total < 0;
   const isCredit = paymentMethod === 'credit';
@@ -106,6 +105,7 @@ export const CheckoutModal = ({
     creditMarkupPct: creditMarkupPct * 100,
     customerDebt: selectedCustomer?.debt || 0,
     customerCreditBalance: selectedCustomer?.creditBalance || 0,
+    isReturn: isNetReturn,
   });
 
   const effectiveTotal = isNetReturn ? -mathResult.effectiveTotal : mathResult.effectiveTotal;
@@ -115,13 +115,8 @@ export const CheckoutModal = ({
 
   if (hasCustomer && selectedCustomer && !isNetReturn && total > 0 && paymentMethod === 'cash') {
     if (cash > mathResult.effectiveTotal) {
-      if (addChangeToCredit) {
-        addedSurplus = cash - mathResult.effectiveTotal;
-        changeDue = 0;
-      } else {
-        changeDue = cash - mathResult.effectiveTotal;
-        addedSurplus = 0;
-      }
+      addedSurplus = cash - mathResult.effectiveTotal;
+      changeDue = 0;
     }
   }
 
@@ -140,28 +135,32 @@ export const CheckoutModal = ({
   }
 
   const isCreditDisabled = isCredit && !hasCustomer;
+  const limit = selectedCustomer?.creditLimit || 0;
+  const isOverLimitPurchase =
+    !isNetReturn && isCredit && hasCustomer && limit > 0 && finalDebt > limit;
   const isCashShort = !isCredit && total > 0 && cash < mathResult.effectiveTotal;
   const isDebtSettlementEmpty = total === 0 && cash <= 0;
-  const isConfirmDisabled = isCreditDisabled || isCashShort || confirming || isDebtSettlementEmpty;
+  const isConfirmDisabled =
+    isCreditDisabled || isCashShort || confirming || isDebtSettlementEmpty || isOverLimitPurchase;
 
   const handleConfirm = useCallback(async () => {
     setConfirming(true);
     try {
-      await onConfirmSale({ sendWhatsApp, addChangeToCredit });
+      await onConfirmSale({ sendWhatsApp: false, addChangeToCredit: true });
     } finally {
       setConfirming(false);
     }
-  }, [onConfirmSale, sendWhatsApp, addChangeToCredit]);
+  }, [onConfirmSale]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && !isConfirmDisabled) handleConfirm();
+      if (e.key === 'Enter' && !isConfirmDisabled && !isSubmitting && !confirming) handleConfirm();
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [isOpen, isConfirmDisabled, handleConfirm, onClose]);
+  }, [isOpen, isConfirmDisabled, handleConfirm, onClose, confirming, isSubmitting]);
 
   if (!isOpen) return null;
 
@@ -303,42 +302,50 @@ export const CheckoutModal = ({
 
               {/* Payment Methods */}
               {total > 0 && (
-                <div className="grid grid-cols-2 gap-4 mb-8">
-                  {METHODS.map(m => {
-                    const isSelected = paymentMethod === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        onClick={() => setPaymentMethod(m.id as 'cash' | 'credit')}
-                        className={`relative flex flex-col items-center justify-center p-6 rounded-[1.5rem] border-2 transition-all duration-300 ${
-                          isSelected
-                            ? `${m.colors.border} ${m.colors.bg} shadow-lg ${m.colors.shadow} scale-[1.02]`
-                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 hover:scale-[1.01]'
-                        }`}
-                      >
-                        <div
-                          className={`p-4 rounded-2xl mb-3 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
+                <div className="flex flex-col gap-2 mb-8">
+                  <div className="grid grid-cols-2 gap-4">
+                    {METHODS.map(m => {
+                      const isSelected = paymentMethod === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          onClick={() => setPaymentMethod(m.id as 'cash' | 'credit')}
+                          className={`relative flex flex-col items-center justify-center p-6 rounded-[1.5rem] border-2 transition-all duration-300 ${
+                            isSelected
+                              ? `${m.colors.border} ${m.colors.bg} shadow-lg ${m.colors.shadow} scale-[1.02]`
+                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 hover:scale-[1.01]'
+                          }`}
                         >
-                          <m.icon size={32} strokeWidth={2.5} />
-                        </div>
-                        <span
-                          className={`font-black text-xl ${isSelected ? m.colors.text : 'text-slate-600'}`}
-                        >
-                          {m.label}
-                        </span>
-
-                        {isSelected && (
-                          <motion.div
-                            initial={{ scale: 0 }}
-                            animate={{ scale: 1 }}
-                            className={`absolute top-4 left-4 w-6 h-6 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-md`}
+                          <div
+                            className={`p-4 rounded-2xl mb-3 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
                           >
-                            <Check size={14} color="white" strokeWidth={4} />
-                          </motion.div>
-                        )}
-                      </button>
-                    );
-                  })}
+                            <m.icon size={32} strokeWidth={2.5} />
+                          </div>
+                          <span
+                            className={`font-black text-xl ${isSelected ? m.colors.text : 'text-slate-600'}`}
+                          >
+                            {m.label}
+                          </span>
+
+                          {isSelected && (
+                            <motion.div
+                              initial={{ scale: 0 }}
+                              animate={{ scale: 1 }}
+                              className={`absolute top-4 left-4 w-6 h-6 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-md`}
+                            >
+                              <Check size={14} color="white" strokeWidth={4} />
+                            </motion.div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {isOverLimitPurchase && (
+                    <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-500 text-sm font-bold flex items-center gap-2">
+                      <ShieldAlert size={18} />
+                      <span>تجاوز الزبون سقف الكريدي المسموح به! الدفع الآجل غير ممكن.</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -446,11 +453,6 @@ export const CheckoutModal = ({
                         <span className="font-bold text-slate-300 text-lg">
                           مشتريات الفاتورة الحالية:
                         </span>
-                        {isCredit && mathResult.markupAmount > 0 && (
-                          <span className="text-sm text-amber-400 font-bold mt-1 bg-amber-400/10 inline-block px-2 py-1 rounded-lg w-max">
-                            زيادة الدفع الآجل {formatDZD(mathResult.markupAmount)}
-                          </span>
-                        )}
                       </div>
                       <span className="font-black text-rose-400 text-3xl tracking-tight" dir="ltr">
                         -{formatDZD(mathResult.effectiveTotal)}
@@ -548,63 +550,16 @@ export const CheckoutModal = ({
                       </motion.div>
                     )}
                   </AnimatePresence>
-
-                  {/* Toggles */}
-                  <div className="mt-2 flex flex-col gap-3">
-                    {hasCustomer && addedSurplus > 0 && cash > mathResult.effectiveTotal && (
-                      <label className="flex items-center gap-4 bg-white/5 hover:bg-white/10 p-4 rounded-2xl cursor-pointer transition-colors border border-white/5 hover:border-white/10">
-                        <input
-                          type="checkbox"
-                          checked={addChangeToCredit}
-                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                            setAddChangeToCredit(e.target.checked)
-                          }
-                          className="w-6 h-6 rounded-md border-white/20 bg-black/40 text-indigo-500 focus:ring-0 focus:ring-offset-0 transition-all"
-                        />
-                        <div className="flex flex-col">
-                          <span className="text-sm font-black text-slate-200">
-                            الاحتفاظ بالفائض في رصيد الزبون
-                          </span>
-                          <span className="text-xs font-bold text-slate-500">
-                            تخفيض الديون أو زيادة التسبيق المسبق
-                          </span>
-                        </div>
-                        <PiggyBank className="mr-auto text-indigo-400 opacity-50" size={24} />
-                      </label>
-                    )}
-
-                    {hasCustomer && (
-                      <label className="flex items-center gap-4 bg-white/5 hover:bg-white/10 p-4 rounded-2xl cursor-pointer transition-colors border border-white/5 hover:border-white/10">
-                        <input
-                          type="checkbox"
-                          checked={sendWhatsApp}
-                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                            setSendWhatsApp(e.target.checked)
-                          }
-                          className="w-6 h-6 rounded-md border-white/20 bg-black/40 text-emerald-500 focus:ring-0 focus:ring-offset-0 transition-all"
-                        />
-                        <div className="flex flex-col">
-                          <span className="text-sm font-black text-slate-200">
-                            إرسال إشعار فوري عبر WhatsApp
-                          </span>
-                          <span className="text-xs font-bold text-slate-500">
-                            إعلام الزبون بتفاصيل الفاتورة والرصيد
-                          </span>
-                        </div>
-                        <MessageCircle className="mr-auto text-emerald-400 opacity-50" size={24} />
-                      </label>
-                    )}
-                  </div>
                 </div>
 
                 {/* Giant Confirm Button */}
                 <button
-                  disabled={isConfirmDisabled}
+                  disabled={isConfirmDisabled || isSubmitting || confirming}
                   onClick={handleConfirm}
                   className={`mt-auto w-full py-6 rounded-[1.5rem] font-black text-2xl flex items-center justify-center gap-4 transition-all duration-300 shadow-2xl relative overflow-hidden group
-                      ${isConfirmDisabled ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_40px_rgba(99,102,241,0.4)] active:scale-[0.98] border border-indigo-400/30'}`}
+                      ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_40px_rgba(99,102,241,0.4)] active:scale-[0.98] border border-indigo-400/30'}`}
                 >
-                  {confirming ? (
+                  {confirming || isSubmitting ? (
                     <span className="animate-pulse">جاري التسجيل...</span>
                   ) : (
                     <>

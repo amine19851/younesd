@@ -155,4 +155,16 @@ describe('Validation middleware guards', () => {
       expect(called).toBe(true);
     });
   });
+
+  describe('Missing body edge cases', () => {
+    it('rejects missing body across all guards', () => {
+      [validateCheckout, validateProduct, validateCustomer, validateExpense, validateLoan].forEach(
+        guard => {
+          const res = mockRes();
+          guard(mockReq(undefined), res, () => {});
+          expect(res._status).toBe(400);
+        }
+      );
+    });
+  });
 });

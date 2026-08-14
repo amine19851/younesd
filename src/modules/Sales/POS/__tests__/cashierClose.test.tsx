@@ -13,6 +13,13 @@ vi.mock('../../../../api/client', () => ({
   apiFetch: vi.fn(),
   CustomersAPI: { fetchAll: vi.fn().mockResolvedValue([]) },
 }));
+vi.mock('../../../../db/database', () => ({
+  db: {
+    outbox: {
+      toArray: vi.fn().mockResolvedValue([]),
+    },
+  },
+}));
 
 describe('Cashier Close Report (F10)', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

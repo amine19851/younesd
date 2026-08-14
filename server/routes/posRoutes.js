@@ -5,6 +5,7 @@ const { db, recordStockLedgerEntry } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { validateCheckout } = require('../middleware/validate');
 const { idem } = require('../services/idempotencyService');
+const { logAudit } = require('../services/auditService');
 const {
   toCents,
   fromCents,
@@ -425,7 +426,7 @@ router.post(
       idempotencyKey,
       clientTotal,
       globalDiscount, // M2: order-level discount in currency units (default 0)
-
+      creditMarkupPct = 0, // M4: apply credit markup on backend
       newDoc,
       entries,
     } = req.body;
@@ -493,6 +494,21 @@ router.post(
           );
 
           idem.record(idempotencyKey, newDoc.id);
+
+          // Cash pull or deposit
+          if (newDoc.type === 'cashflow') {
+            logAudit(
+              req.user ? req.user.username : 'system',
+              'CASH_FLOW',
+              'document',
+              newDoc.id,
+              {
+                amount: newDoc.amount,
+                details: newDoc.details,
+              },
+              req.ip
+            );
+          }
         })();
 
         io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
@@ -540,8 +556,23 @@ router.post(
             });
           }
 
-          const lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
           const lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
+          let lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
+
+          if (item.isWholesale) {
+            const wsCents = readMoneyCents(prod, 'wholesalePriceCents', 'wholesalePrice');
+            if (wsCents > 0) lineSellCents = wsCents;
+          }
+
+          if (item.price !== undefined) {
+            const customCents = toCents(item.price);
+            if (customCents < lineBuyCents) {
+              throw new Error(
+                `السعر المدخل للمنتج ${prod.name} (${fromCents(customCents)}) يقل عن سعر الشراء (${fromCents(lineBuyCents)})!`
+              );
+            }
+            lineSellCents = customCents;
+          }
 
           cartTotalCents += mulCents(lineSellCents, qty);
           totalCOGSCents += mulCents(lineBuyCents, qty);
@@ -633,41 +664,34 @@ router.post(
           throw err;
         }
 
-        if (cartTotalCents < 0) {
-          const err = new Error('cartTotal cannot be negative');
-          err.code = 'NEGATIVE_CART_TOTAL';
-          throw err;
-        }
-
         if (!customerId && amountPaidCents < settledTotalCents) {
           const err = new Error('UNDERPAID_ANONYMOUS');
           err.shortfall = fromCents(settledTotalCents - amountPaidCents);
           throw err;
         }
 
+        const isReturn = settledTotalCents < 0;
         const calcCents = checkoutLogic.calculateCheckout({
-          cartTotal: settledTotalCents,
+          cartTotal: Math.abs(settledTotalCents),
           amountPaid: amountPaidCents,
           hasCustomer: !!customerId,
           paymentMethod,
-          creditMarkupPct: 0,
+          creditMarkupPct: creditMarkupPct,
           customerDebt: customerDebtCents,
           customerCreditBalance: customerCreditBalanceCents,
-          isReturn: false,
+          isReturn: isReturn,
         });
 
-        const effectiveTotal = fromCents(calcCents.effectiveTotal);
-        const usedCreditBalance = fromCents(calcCents.usedCreditBalance);
-        const surplusToCredit = fromCents(calcCents.surplusToCredit);
-        const newDebtFromSale = fromCents(calcCents.newDebtFromSale);
+        const rawEffectiveTotal = fromCents(calcCents.effectiveTotal);
+        const effectiveTotal = isReturn ? -rawEffectiveTotal : rawEffectiveTotal;
+        const usedCreditBalance = isReturn ? 0 : fromCents(calcCents.usedCreditBalance);
+        const newDebtFromSale = isReturn ? 0 : fromCents(calcCents.newDebtFromSale);
+        const surplusToCredit = isReturn
+          ? Math.abs(effectiveTotal)
+          : fromCents(calcCents.surplusToCredit);
         const totalCOGS = fromCents(ceilToDinarCents(totalCOGSCents));
 
-        if (
-          customerId &&
-          (calcCents.newDebtFromSale > 0 ||
-            calcCents.usedCreditBalance > 0 ||
-            calcCents.surplusToCredit > 0)
-        ) {
+        if (customerId && (newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0)) {
           db.prepare(
             `UPDATE customers SET 
           creditBalance = COALESCE(creditBalance,0) - ? + MAX(0, ? - currentDebt),
@@ -718,7 +742,7 @@ router.post(
 
         resultDoc = {
           id: docId,
-          type: 'sale',
+          type: isReturn ? 'return' : 'sale',
           date: nowStr,
           amount: effectiveTotal,
           status: 'posted',
@@ -728,7 +752,7 @@ router.post(
           'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
         ).run(
           docId,
-          'sale',
+          isReturn ? 'return' : 'sale',
           nowStr,
           effectiveTotal,
           'posted',
@@ -740,10 +764,11 @@ router.post(
           now: Date.now(),
           newDocId: docId,
           isDebtSettlement: cartTotalCents === 0 && amountPaidCents > 0,
+          isNetReturn: isReturn,
           advancePayment: fromCents(amountPaidCents),
           paymentMethod,
           addChangeToCredit,
-          effectiveTotal,
+          effectiveTotal: Math.abs(effectiveTotal),
           newDebtFromSale,
           usedCreditBalance,
           surplusToCredit,
@@ -756,26 +781,57 @@ router.post(
           insertLedger.run(e.id, nowStr, e.account, e.debit, e.credit, e.description, e.documentRef)
         );
 
+        const absCOGS = Math.abs(totalCOGS);
+        const cogsDebit = isReturn ? 0 : absCOGS;
+        const cogsCredit = isReturn ? absCOGS : 0;
+
         insertLedger.run(
           `LED-${docId}-COGS`,
           nowStr,
           'COGS',
-          totalCOGS,
-          0,
-          'Cost of Goods Sold',
+          cogsDebit,
+          cogsCredit,
+          isReturn ? 'Cost of Goods Returned' : 'Cost of Goods Sold',
           docId
         );
         insertLedger.run(
           `LED-${docId}-INV`,
           nowStr,
           'Inventory',
-          0,
-          totalCOGS,
-          'Inventory decrease',
+          cogsCredit,
+          cogsDebit,
+          isReturn ? 'Inventory increase' : 'Inventory reduction',
           docId
         );
 
         idem.record(idempotencyKey, docId);
+
+        if (isReturn) {
+          logAudit(
+            req.user ? req.user.username : 'system',
+            'RETURN',
+            'document',
+            docId,
+            {
+              amount: effectiveTotal,
+              items: realCart.map(i => ({ id: i.id, qty: i.qty })),
+            },
+            req.ip
+          );
+        } else if (discountCents > 0) {
+          logAudit(
+            req.user ? req.user.username : 'system',
+            'DISCOUNT_MANUAL',
+            'document',
+            docId,
+            {
+              amount: effectiveTotal,
+              discount: fromCents(discountCents),
+              items: realCart.map(i => ({ id: i.id, qty: i.qty })),
+            },
+            req.ip
+          );
+        }
       })();
 
       io.emit('products_delta', changedProducts);
