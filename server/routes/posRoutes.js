@@ -267,12 +267,30 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
 
       // 4) Update Stock & Stock Ledger
       const updateStockStmt = db.prepare(
-        'UPDATE products SET shopStock = shopStock + ? WHERE id = ?'
+        'UPDATE products SET shopStock = shopStock + ?, salesHistory = ? WHERE id = ?'
       );
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
+      const todayStr = nowStr.substring(0, 10);
 
       stockUpdates.forEach(update => {
-        updateStockStmt.run(update.returnQty, update.productId);
+        const prod = getProductStmt.get(update.productId);
+        let history = [];
+        try {
+          history = JSON.parse(prod?.salesHistory || '[]');
+          if (!Array.isArray(history)) history = [];
+        } catch {
+          history = [];
+        }
+
+        const todayIdx = history.findIndex(h => h.date === todayStr);
+        if (todayIdx >= 0) {
+          history[todayIdx].qty -= update.returnQty;
+        } else {
+          history.push({ date: todayStr, qty: -update.returnQty });
+        }
+        if (history.length > 90) history = history.slice(-90);
+
+        updateStockStmt.run(update.returnQty, JSON.stringify(history), update.productId);
         recordStockLedgerEntry(
           update.productId,
           'shop',
@@ -533,10 +551,11 @@ router.post(
         let totalCOGSCents = 0;
         const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
         const updateStock = db.prepare(
-          'UPDATE products SET shopStock = shopStock - ? WHERE id = ?'
+          'UPDATE products SET shopStock = shopStock - ?, salesHistory = ? WHERE id = ?'
         );
         const docId = 'DOC-SAL-' + crypto.randomUUID();
         const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+        const todayStr = nowStr.substring(0, 10);
 
         const realCart = [];
 
@@ -577,7 +596,22 @@ router.post(
           cartTotalCents += mulCents(lineSellCents, qty);
           totalCOGSCents += mulCents(lineBuyCents, qty);
 
-          updateStock.run(qty, item.id); // may go negative on purpose
+          let history = [];
+          try {
+            history = JSON.parse(prod.salesHistory || '[]');
+            if (!Array.isArray(history)) history = [];
+          } catch {
+            history = [];
+          }
+          const todayIdx = history.findIndex(h => h.date === todayStr);
+          if (todayIdx >= 0) {
+            history[todayIdx].qty += qty;
+          } else {
+            history.push({ date: todayStr, qty });
+          }
+          if (history.length > 90) history = history.slice(-90);
+
+          updateStock.run(qty, JSON.stringify(history), item.id); // may go negative on purpose
           const updated = getProduct.get(item.id);
           changedProducts.push(updated);
 
