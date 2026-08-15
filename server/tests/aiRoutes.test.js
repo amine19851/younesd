@@ -89,6 +89,7 @@ describe('AI Routes Hardening & Auth', () => {
     { method: 'POST', path: '/api/ocr/extract-date', body: { text: 'test' } },
     { method: 'POST', path: '/api/voice-command', body: { audioBase64: 'test' } },
     { method: 'POST', path: '/api/products/bulk-auto-categorize', body: { products: [] } },
+    { method: 'GET', path: '/api/ai/financial-insights' },
   ];
 
   it.each(endpoints)(

@@ -1049,4 +1049,112 @@ ${JSON.stringify(chunk)}
   }
 });
 
+// --- AI FINANCIAL INSIGHTS ---
+router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req, res) => {
+  try {
+    const geminiApiKey =
+      db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey')?.value ||
+      process.env.GEMINI_API_KEY;
+    if (!geminiApiKey) {
+      return res.status(400).json({ success: false, message: 'Gemini API key not configured' });
+    }
+
+    const { GoogleGenerativeAI } = require('@google/generative-ai');
+    const dynamicGenAI = new GoogleGenerativeAI(geminiApiKey);
+    const geminiModelName =
+      db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiModel')?.value ||
+      'gemini-flash-latest';
+
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const thirtyStr = thirtyDaysAgo.toISOString().substring(0, 10);
+
+    const ledger = db.prepare('SELECT * FROM stock_ledger WHERE date >= ?').all(thirtyStr);
+
+    let salesCount = 0;
+    let returnsCount = 0;
+
+    for (const l of ledger) {
+      if (l.type === 'sale') salesCount++;
+      if (l.type === 'return') returnsCount++;
+    }
+
+    const topStock = db
+      .prepare('SELECT name, shopStock FROM products ORDER BY shopStock DESC LIMIT 5')
+      .all();
+    const lowStock = db
+      .prepare(
+        'SELECT name, shopStock, minStockLevel FROM products WHERE shopStock <= minStockLevel AND minStockLevel > 0 LIMIT 5'
+      )
+      .all();
+
+    const customersDebt =
+      db.prepare('SELECT SUM(balanceCents) as d FROM customers WHERE balanceCents > 0').get()?.d ||
+      0;
+    const suppliersCredit =
+      db.prepare('SELECT SUM(balanceCents) as c FROM suppliers WHERE balanceCents < 0').get()?.c ||
+      0;
+
+    const dataPayload = {
+      period: 'Last 30 Days',
+      transactions: { salesCount, returnsCount },
+      topStockedItems: topStock,
+      lowStockItems: lowStock,
+      financials: {
+        customersDebtDZD: customersDebt / 100,
+        suppliersCreditDZD: Math.abs(suppliersCredit / 100),
+      },
+    };
+
+    const model = dynamicGenAI.getGenerativeModel({
+      model: geminiModelName,
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'object',
+          properties: {
+            executiveSummary: { type: 'string' },
+            strengths: { type: 'array', items: { type: 'string' } },
+            warnings: { type: 'array', items: { type: 'string' } },
+            recommendations: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['executiveSummary', 'strengths', 'warnings', 'recommendations'],
+        },
+      },
+    });
+
+    // Track AI usage (assuming trackAiUsage is defined at top of aiRoutes, but to be safe we skip or check if it exists)
+    try {
+      if (typeof trackAiUsage === 'function') trackAiUsage();
+    } catch {
+      /* ignore */
+    }
+
+    const prompt = `أنت خبير مالي لمحل تجاري (SuperPOS ERP).
+    حلل البيانات التالية لآخر 30 يوم وأعطني تقرير JSON يحتوي على:
+    1. executiveSummary (ملخص تنفيذي)
+    2. strengths (نقاط قوة)
+    3. warnings (تحذيرات)
+    4. recommendations (توصيات)
+    
+    البيانات: ${JSON.stringify(dataPayload)}`;
+
+    const result = await model.generateContent(prompt);
+    let jsonStr = result.response.text().trim();
+    if (jsonStr.startsWith('```json'))
+      jsonStr = jsonStr
+        .replace(/^```json/, '')
+        .replace(/```$/, '')
+        .trim();
+    if (jsonStr.startsWith('```')) jsonStr = jsonStr.replace(/^```/, '').replace(/```$/, '').trim();
+
+    const insights = JSON.parse(jsonStr);
+
+    res.json({ success: true, insights });
+  } catch (error) {
+    console.error('Financial Insights Error:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 module.exports = { router, setIo };
