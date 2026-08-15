@@ -185,7 +185,8 @@ export default function POSModule({
         notify.warning('البيع الآجل يتطلب اختيار زبون.');
         return;
       }
-      if (isSubmitting) return;
+      if (isSubmittingRef.current) return;
+      isSubmittingRef.current = true;
       setIsSubmitting(true);
 
       if (isTrainingMode) {
@@ -196,6 +197,7 @@ export default function POSModule({
         setSelectedCustomerId(null);
         setResetSignal((s: number) => s + 1);
         setCartSessionId(uuid());
+        isSubmittingRef.current = false;
         setIsSubmitting(false);
         return;
       }
@@ -398,6 +400,7 @@ export default function POSModule({
         logger.error('Failed to confirm sale:', err);
         notify.error('فشل إتمام العملية. حاول مرة أخرى.');
       } finally {
+        isSubmittingRef.current = false;
         setIsSubmitting(false);
       }
     },
@@ -407,7 +410,6 @@ export default function POSModule({
       upsertProduct,
       setCustomers,
       cartSessionId,
-      isSubmitting,
       cashierName,
       isTrainingMode,
       products,
@@ -454,6 +456,7 @@ export default function POSModule({
   useEffect(() => {
     handleHoldCartRef.current = handleHoldCart;
   }, [handleHoldCart]);
+
   useEffect(() => {
     isSubmittingRef.current = isSubmitting;
   }, [isSubmitting]);
