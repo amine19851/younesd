@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 import { Search, Package } from 'lucide-react';
 import { posSounds } from '../../../../utils/audioUtils';
 import { useStore, type AppState } from '../../../../store/useStore';
-import { getAssetUrl } from '../../../../api/client';
+import { getAssetUrl, ProductsAPI } from '../../../../api/client';
 import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
 
 import { QuickEditProductModal } from './QuickEditProductModal';
@@ -418,10 +418,44 @@ export const ProductGrid = ({
     }
   };
 
-  const handleSaveEdit = (updatedProduct: Product) => {
-    upsertProduct(updatedProduct);
-    setEditingProduct(null);
-    posSounds.playSuccess();
+  const handleSaveEdit = async (updatedProduct: Product) => {
+    try {
+      const res = await ProductsAPI.update(updatedProduct.id, updatedProduct);
+      if (res?.success && res.product) {
+        upsertProduct(res.product);
+        setEditingProduct(null);
+        posSounds.playSuccess();
+      }
+    } catch (err: unknown) {
+      if (
+        err instanceof Error &&
+        err.name === 'AppError' &&
+        (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
+      ) {
+        const confirmed = window.confirm(
+          'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
+        );
+        if (confirmed) {
+          try {
+            const resForce = await ProductsAPI.update(updatedProduct.id, {
+              ...updatedProduct,
+              forcePrice: true,
+            });
+            if (resForce?.success && resForce.product) {
+              upsertProduct(resForce.product);
+              setEditingProduct(null);
+              posSounds.playSuccess();
+            }
+          } catch (forceErr) {
+            console.error('Error updating product (forced):', forceErr);
+            alert('حدث خطأ أثناء التحديث.');
+          }
+        }
+      } else {
+        console.error('Error updating product:', err);
+        alert('حدث خطأ أثناء التحديث.');
+      }
+    }
   };
 
   return (

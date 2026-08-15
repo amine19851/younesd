@@ -98,4 +98,88 @@ describe('checkoutMath', () => {
     expect(r.finalDebt).toBe(0);
     expect(r.changeDue).toBe(0);
   });
+
+  it('handles negative cartTotal (Returns) with cash correctly', () => {
+    const r = calculateCheckout({
+      cartTotal: -150,
+      amountPaid: 0,
+      hasCustomer: true,
+      paymentMethod: 'cash',
+      creditMarkupPct: 0,
+      customerDebt: 0,
+      customerCreditBalance: 0,
+    });
+    // For a return with cash, effectiveTotal is -150.
+    // amountPaid (0) >= effectiveTotal (-150) is true
+    // changeDue = 0 - (-150) = 150
+    expect(r.finalCredit).toBe(0);
+    expect(r.finalDebt).toBe(0);
+    expect(r.changeDue).toBe(150);
+  });
+
+  it('offsets debt when returning an item as credit', () => {
+    const r = calculateCheckout({
+      cartTotal: -100,
+      amountPaid: 0,
+      hasCustomer: true,
+      paymentMethod: 'credit',
+      creditMarkupPct: 0,
+      customerDebt: 250,
+      customerCreditBalance: 0,
+    });
+    // Return on credit: amountPaid (0) >= effectiveTotal (-100)
+    // surplusToCredit = 0 - (-100) = 100
+    // It offsets debt: finalDebt = 250 - 100 = 150, finalCredit = 0
+    expect(r.finalCredit).toBe(0);
+    expect(r.finalDebt).toBe(150);
+    expect(r.changeDue).toBe(0);
+  });
+
+  it('handles cash partial payment resulting in debt (line 86)', () => {
+    const r = calculateCheckout({
+      cartTotal: 100,
+      amountPaid: 40,
+      hasCustomer: true,
+      paymentMethod: 'cash',
+      creditMarkupPct: 0,
+      customerDebt: 0,
+      customerCreditBalance: 0,
+    });
+    // Cash payment of 40 on 100 total -> 60 new debt
+    expect(r.newDebtFromSale).toBe(60);
+    expect(r.finalDebt).toBe(60);
+  });
+
+  it('uses credit balance fully to cover remaining credit payment (lines 97-98)', () => {
+    const r = calculateCheckout({
+      cartTotal: 100,
+      amountPaid: 0,
+      hasCustomer: true,
+      paymentMethod: 'credit',
+      creditMarkupPct: 0,
+      customerDebt: 0,
+      customerCreditBalance: 150,
+    });
+    // 150 credit balance > 100 remaining to pay
+    expect(r.usedCreditBalance).toBe(100);
+    expect(r.newDebtFromSale).toBe(0);
+    expect(r.finalCredit).toBe(50);
+    expect(r.finalDebt).toBe(0);
+  });
+
+  it('offsets debt completely using larger credit balance (lines 116-117)', () => {
+    const r = calculateCheckout({
+      cartTotal: 100,
+      amountPaid: 0,
+      hasCustomer: true,
+      paymentMethod: 'credit',
+      creditMarkupPct: 0,
+      customerDebt: 50,
+      customerCreditBalance: 200,
+    });
+    // effective = 100. uses 100 credit. credit bal remaining = 100.
+    // offsets 50 existing debt. final credit = 50. final debt = 0.
+    expect(r.finalCredit).toBe(50);
+    expect(r.finalDebt).toBe(0);
+  });
 });

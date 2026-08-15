@@ -93,7 +93,29 @@ export function splitCents(totalCents: number, parts: number, step: number = MIN
  * division rather than rejected at the boundary.
  */
 export function isWholeDinars(cents: number): boolean {
-  return Number.isInteger(cents) && cents % MINOR === 0;
+  return Number.isInteger(cents) && Math.abs(cents) % MINOR === 0;
+}
+
+export function settleTotalCents(
+  totalCents: number,
+  stepCents: number = 500
+): { settledTotalCents: number; roundingAdjustmentCents: number; rounded: boolean } {
+  const value = Math.trunc(Number(totalCents) || 0);
+  const step = Math.max(1, Math.trunc(Number(stepCents) || 500));
+
+  if (isWholeDinars(value)) {
+    return { settledTotalCents: value, roundingAdjustmentCents: 0, rounded: false };
+  }
+
+  const sign = value < 0 ? -1 : 1;
+  const abs = Math.abs(value);
+  const settledTotalCents = sign * Math.round(abs / step) * step;
+
+  return {
+    settledTotalCents,
+    roundingAdjustmentCents: settledTotalCents - value,
+    rounded: settledTotalCents !== value,
+  };
 }
 
 export function formatMoney(cents: number, lang: 'ar' | 'fr'): string {

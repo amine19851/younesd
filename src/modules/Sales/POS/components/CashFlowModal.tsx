@@ -28,7 +28,8 @@ export const CashFlowModal = ({ isOpen, onClose, onConfirm }: CashFlowModalProps
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const amount = parseFloat(cfAmount);
+    const rawAmount = parseFloat(cfAmount.replace(',', '.'));
+    const amount = Math.round(rawAmount);
     if (!amount || amount <= 0) {
       setError('الرجاء إدخال مبلغ صحيح أكبر من الصفر');
       posSounds.playError();

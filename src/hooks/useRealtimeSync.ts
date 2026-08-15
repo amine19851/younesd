@@ -33,6 +33,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
   const setLoans = useStore((state: AppState) => state.setLoans);
   const setExpenses = useStore((state: AppState) => state.setExpenses);
   const setExpenseTemplates = useStore((state: AppState) => state.setExpenseTemplates);
+  const triggerSyncUpdate = useStore((state: AppState) => state.triggerSyncUpdate);
 
   useEffect(() => {
     if (!serverIp || !isAuthenticated) return;
@@ -119,6 +120,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     socket.on('documents_updated', (allDocs: ErpDocument[]) => {
       setDocuments(allDocs);
+      triggerSyncUpdate();
     });
 
     // 🚀 الهاتف المرافق (Flutter)
@@ -132,6 +134,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     socket.on('ledger_updated', (updatedLedger: LedgerEntry[]) => {
       setLedger(updatedLedger);
+      triggerSyncUpdate();
     });
 
     socket.on('remote_lock', (data: { locked: boolean }) => {
@@ -181,6 +184,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
   }, [
     serverIp,
     isAuthenticated,
+    triggerSyncUpdate,
     updateProductsDelta,
     setLedger,
     setProducts,

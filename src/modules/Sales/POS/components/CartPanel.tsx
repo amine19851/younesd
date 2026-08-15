@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence, Reorder } from 'framer-motion';
 import {
   Trash2,
@@ -10,9 +10,6 @@ import {
   Banknote,
   RotateCcw,
   XCircle,
-  TrendingUp,
-  AlertTriangle,
-  CheckCircle2,
   BookOpen,
   ChevronDown,
   Maximize2,
@@ -25,46 +22,6 @@ import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZD, formatDZDPlain } from '../../../../shared/utils/format';
 
 import { Customer, CartItem } from '../../../../shared/types';
-import { lineTotal as calcLine, roundMoney } from '../../../../core/financial/money';
-
-// ── Profit Badge ──────────────────────────────────────────────────────────────
-const ProfitBadge = ({ cart }: { cart: CartItem[] }) => {
-  const { margin, profit } = useMemo(() => {
-    let revenue = 0,
-      cost = 0;
-    cart.forEach(i => {
-      revenue += calcLine(i.price ?? i.sellPrice ?? 0, i.qty || 1);
-      cost += calcLine(i.buyPrice || 0, i.qty || 1);
-    });
-    revenue = roundMoney(revenue);
-    cost = roundMoney(cost);
-    const p = revenue - cost;
-    const m = revenue > 0 ? (p / revenue) * 100 : 0;
-    return { margin: m, profit: p };
-  }, [cart]);
-
-  if (cart.length === 0) return null;
-
-  const isGood = margin >= 15;
-  const isMedium = margin >= 5 && margin < 15;
-  const color = isGood
-    ? 'text-emerald-600 bg-emerald-50 border-emerald-100'
-    : isMedium
-      ? 'text-amber-600 bg-amber-50 border-amber-100'
-      : 'text-rose-600 bg-rose-50 border-rose-100';
-  const Icon = isGood ? CheckCircle2 : isMedium ? TrendingUp : AlertTriangle;
-
-  return (
-    <div
-      className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-black ${color}`}
-    >
-      <Icon size={11} />
-      <span>
-        ربح: {profit.toFixed(0)} دج ({margin.toFixed(1)}%)
-      </span>
-    </div>
-  );
-};
 
 // ── Payment method pill ───────────────────────────────────────────────────────
 const PaymentPill = ({
@@ -133,7 +90,6 @@ interface CartPanelProps {
   cart: CartItem[];
   total: number;
   itemCount: number;
-  toggleItemPriceMode: (id: string) => void;
   updateQty: (id: string, qty: number) => void;
   removeFromCart: (id: string) => void;
   selectedCustomer: Customer | null;
@@ -159,7 +115,6 @@ export const CartPanel = ({
   cart,
   total,
   itemCount,
-  toggleItemPriceMode,
   updateQty,
   removeFromCart,
   selectedCustomer,
@@ -276,11 +231,6 @@ export const CartPanel = ({
               <UserX size={13} /> زبون عادي
             </button>
           )}
-
-          {/* الزر مخفي بناءً على طلب المستخدم */}
-          {/* <button onClick={() => { onOpenReturns(); posSounds.playRemove(); }} className={`flex-1 flex items-center justify-center gap-1 py-1.5 text-[11px] font-bold rounded-xl border shadow-sm transition-all bg-white/60 hover:bg-rose-50 text-rose-500 border-white/80`}>
-            <RotateCcw size={13} /> إرجاع
-          </button> */}
 
           <button
             onClick={onOpenHold}
@@ -412,16 +362,6 @@ export const CartPanel = ({
                     <div
                       className={`absolute left-0 top-0 bottom-0 bg-white/90 backdrop-blur-sm px-2 flex items-center gap-1 rounded-l-lg border-r border-slate-100 shadow-sm opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-all translate-x-2 group-hover:translate-x-0 ${isCompact ? 'scale-90 origin-left' : ''}`}
                     >
-                      {/* Wholesale toggle */}
-                      <button
-                        onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                          e.stopPropagation();
-                          toggleItemPriceMode(item.cartItemId);
-                        }}
-                        className={`text-[9px] px-1.5 py-1 rounded-md font-bold border shrink-0 transition-all ${item.isWholesale ? 'bg-purple-100 text-purple-700 border-purple-200' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'}`}
-                      >
-                        {item.isWholesale ? 'جملة' : 'تجزئة'}
-                      </button>
                       <button
                         onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                           e.stopPropagation();
@@ -491,8 +431,6 @@ export const CartPanel = ({
             <ShoppingCart size={12} />
             <span>{itemCount} صنف</span>
           </div>
-
-          <ProfitBadge cart={cart} />
 
           <div className="flex items-center gap-1.5">
             <button

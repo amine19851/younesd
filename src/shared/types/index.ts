@@ -58,6 +58,7 @@ export interface CartItem extends Product {
 }
 
 export interface HeldCart {
+  id?: string;
   timestamp: number;
   cart: CartItem[];
   customer: Customer | null;

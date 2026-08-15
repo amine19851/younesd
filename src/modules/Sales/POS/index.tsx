@@ -29,7 +29,6 @@ import { lineTotal as calcLine, roundMoney, subMoney } from '../../../core/finan
 import { db } from '../../../db/database';
 import { CustomersAPI, apiFetch } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
-import { ReturnsScreen } from '../../Returns/components/ReturnsScreen';
 import { useServerConnection } from '../../../hooks/useServerConnection';
 
 import { uuid } from '../../../lib/uuid';
@@ -65,13 +64,15 @@ export default function POSModule({
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isHoldOpen, setIsHoldOpen] = useState(false);
   const [isCashflowOpen, setIsCashflowOpen] = useState(false);
-  const [isReturnsOpen, setIsReturnsOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [cartSessionId, setCartSessionId] = useState<string>(uuid());
   const [resetSignal, setResetSignal] = useState(0);
   const [showSuccessToast, setShowSuccessToast] = useState(false);
   const { isOnline, pendingOps } = useServerConnection();
 
   const [activeCartItemId, setActiveCartItemId] = useState<string | null>(null);
   const lastCartItemIdRef = useRef<string | null>(null);
+  const isSubmittingRef = useRef(false);
 
   // Sync activeCartItemId with cart changes
   useEffect(() => {
@@ -184,6 +185,8 @@ export default function POSModule({
         notify.warning('البيع الآجل يتطلب اختيار زبون.');
         return;
       }
+      if (isSubmitting) return;
+      setIsSubmitting(true);
 
       if (isTrainingMode) {
         notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
@@ -192,6 +195,8 @@ export default function POSModule({
         setIsCheckoutOpen(false);
         setSelectedCustomerId(null);
         setResetSignal((s: number) => s + 1);
+        setCartSessionId(uuid());
+        setIsSubmitting(false);
         return;
       }
 
@@ -284,7 +289,7 @@ export default function POSModule({
       });
 
       try {
-        const idempotencyKey = uuid();
+        const idempotencyKey = cartSessionId;
         // Offline-first: ALWAYS queue the sale. The outbox processor sends it to the server.
         await enqueue({
           endpoint: '/api/checkout',
@@ -295,6 +300,7 @@ export default function POSModule({
               qty: i.qty,
               isWholesale: i.isWholesale,
               unitType: i.unitType,
+              price: i.price,
             })),
             paymentMethod: cartLogic.paymentMethod,
             customerId: selectedCustomer?.id ?? null,
@@ -302,6 +308,7 @@ export default function POSModule({
             idempotencyKey,
             clientTotal: Math.abs(cartLogic.total),
             globalDiscount: cartLogic.globalDiscount || 0,
+            creditMarkupPct: cartLogic.creditMarkupPct * 100,
           },
           idempotencyKey,
         });
@@ -377,13 +384,21 @@ export default function POSModule({
         setSelectedCustomerId(null);
         cartLogic.setPaymentMethod('cash');
         setIsCheckoutOpen(false);
-        setResetSignal((s: number) => s + 1);
+        setResetSignal((prev: number) => prev + 1);
         setShowSuccessToast(true);
-        setTimeout(() => setShowSuccessToast(false), 3000);
-      } catch (err) {
-        logger.error('❌ Error confirming sale:', err);
+        setTimeout(() => setShowSuccessToast(false), 2000);
+
+        // Print the receipt!
+        window.print();
+
+        // Reset the cart session ID for the next checkout
+        setCartSessionId(uuid());
+      } catch (err: unknown) {
         posSounds.playError();
-        notify.error('حدث خطأ أثناء الاتصال بالخادم. لم يتم حفظ العملية!');
+        logger.error('Failed to confirm sale:', err);
+        notify.error('فشل إتمام العملية. حاول مرة أخرى.');
+      } finally {
+        setIsSubmitting(false);
       }
     },
     [
@@ -391,6 +406,8 @@ export default function POSModule({
       selectedCustomer,
       upsertProduct,
       setCustomers,
+      cartSessionId,
+      isSubmitting,
       cashierName,
       isTrainingMode,
       products,
@@ -437,6 +454,9 @@ export default function POSModule({
   useEffect(() => {
     handleHoldCartRef.current = handleHoldCart;
   }, [handleHoldCart]);
+  useEffect(() => {
+    isSubmittingRef.current = isSubmitting;
+  }, [isSubmitting]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -473,6 +493,7 @@ export default function POSModule({
       }
       if (e.key === 'F4') {
         e.preventDefault();
+        if (isSubmittingRef.current) return;
         if (currentCart.length > 0) {
           if (cartLogicRef.current?.paymentMethod === 'cash') {
             handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
@@ -516,15 +537,46 @@ export default function POSModule({
         if (cart.length > 0) handleHoldCartRef.current();
         const printWin = window.open('', '_blank', 'width=320,height=600');
         if (printWin) {
-          apiFetch<{ total: number; count: number; returns: number }>('/sales/today')
-            .catch(err => {
-              logger.error('Failed to fetch sales report:', err);
-              return null;
-            })
-            .then(d => {
-              const total = d?.total || 0;
-              const count = d?.count || 0;
-              const returns = d?.returns || 0;
+          Promise.all([
+            apiFetch<{ total: number; count: number; returns: number }>('/sales/today').catch(
+              err => {
+                logger.error('Failed to fetch server sales report:', err);
+                return { total: 0, count: 0, returns: 0 };
+              }
+            ),
+            db.outbox
+              .toArray()
+              .catch(err => {
+                logger.error('Failed to fetch offline items:', err);
+                return [];
+              })
+              .then(items =>
+                items.filter(i => i.endpoint === '/api/checkout' || i.endpoint === '/checkout')
+              ),
+          ])
+            .then(([serverData, outboxItems]) => {
+              let offlineTotal = 0;
+              let offlineCount = 0;
+              let offlineReturns = 0;
+
+              outboxItems.forEach(item => {
+                const payload = item.payload as Record<string, unknown>;
+                if (payload && typeof payload.clientTotal === 'number') {
+                  if (payload.clientTotal > 0) {
+                    offlineTotal += payload.clientTotal;
+                    offlineCount += 1;
+                  } else if (payload.clientTotal < 0) {
+                    offlineReturns += 1;
+                    // Usually we don't add negative to total if returns are counted separately,
+                    // but depending on backend we might subtract it. Let's assume total is net sales.
+                    offlineTotal += payload.clientTotal;
+                  }
+                }
+              });
+
+              const total = (serverData?.total || 0) + offlineTotal;
+              const count = (serverData?.count || 0) + offlineCount;
+              const returns = (serverData?.returns || 0) + offlineReturns;
               const avg = count > 0 ? Math.round(total / count) : 0;
               const now = new Date().toLocaleString('ar-DZ');
               printWin.document.write(`
@@ -539,7 +591,7 @@ export default function POSModule({
                 <body>
                   <h2>📋 تقرير ختام الكاشير</h2>
                   <p style="color:#64748b;font-size:12px;">${escapeHtml(now)}</p>
-                  <div class="row"><span>عدد الفواتير</span><strong>${escapeHtml(count)}</strong></div>
+                  <div class="row"><span>عدد الفواتير</span><strong>${escapeHtml(count)} ${offlineCount > 0 ? `(+${offlineCount} غير متزامن)` : ''}</strong></div>
                   <div class="row"><span>متوسط الفاتورة</span><strong>${escapeHtml(formatDZD(avg))}</strong></div>
                   <div class="row"><span>عمليات الإرجاع</span><strong>${escapeHtml(returns)}</strong></div>
                   <div class="total">إجمالي المبيعات: ${escapeHtml(formatDZD(total))}</div>
@@ -793,7 +845,6 @@ export default function POSModule({
             cart={cartLogic.cart}
             total={cartLogic.total}
             itemCount={cartLogic.itemCount}
-            toggleItemPriceMode={cartLogic.toggleItemPriceMode}
             updateQty={handleUpdateQty}
             removeFromCart={cartLogic.removeFromCart}
             selectedCustomer={selectedCustomer}
@@ -822,6 +873,7 @@ export default function POSModule({
       {/* Modal - Checkout */}
       <CheckoutModal
         isOpen={isCheckoutOpen}
+        isSubmitting={isSubmitting}
         onClose={() => setIsCheckoutOpen(false)}
         cart={cartLogic.cart}
         total={cartLogic.total}
@@ -855,7 +907,6 @@ export default function POSModule({
         onClose={() => setIsCashflowOpen(false)}
         onConfirm={handleCashFlowConfirm}
       />
-      <ReturnsScreen isOpen={isReturnsOpen} onClose={() => setIsReturnsOpen(false)} />
     </div>
   );
 }

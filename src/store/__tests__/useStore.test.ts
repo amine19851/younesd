@@ -18,6 +18,11 @@ vi.mock('../../db/database', () => ({
     purchase_orders: { toArray: vi.fn().mockResolvedValue([]) },
     supplier_invoices: { toArray: vi.fn().mockResolvedValue([]) },
     draft_invoices: { toArray: vi.fn().mockResolvedValue([]) },
+    heldCarts: {
+      toArray: vi.fn().mockResolvedValue([]),
+      clear: vi.fn().mockResolvedValue(true),
+      bulkPut: vi.fn().mockResolvedValue(true),
+    },
   },
 }));
 

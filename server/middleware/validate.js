@@ -1,98 +1,111 @@
 /**
- * server/middleware/validate.js — Lightweight request body validation guards.
+ * server/middleware/validate.js — Robust request body validation guards.
  *
  * Each guard validates the shape and types of critical POST payloads BEFORE
  * they reach route handlers. This prevents malformed data from ever touching
  * the database layer.
- *
- * Design decision: plain JS checks instead of a schema library (Zod/Joi)
- * because the server is CommonJS and the validation surface is small enough
- * to express inline. If the validation surface grows, migrate to Zod.
  */
+const { z } = require('zod');
 
-function field(obj, key, type, required = true) {
-  const val = obj?.[key];
-  if (val === undefined || val === null || val === '') {
-    if (required) return `Missing required field: ${key}`;
-    return null; // optional and absent → fine
-  }
-  if (type === 'string' && typeof val !== 'string') return `${key} must be a string`;
-  if (type === 'number') {
-    const num = Number(val);
-    if (!Number.isFinite(num)) return `${key} must be a finite number`;
-  }
-  if (type === 'positive') {
-    const num = Number(val);
-    if (!Number.isFinite(num) || num < 0) return `${key} must be a non-negative number`;
-  }
-  if (type === 'id' && (typeof val !== 'string' || val.trim().length === 0)) {
-    return `${key} must be a non-empty string ID`;
-  }
-  return null;
-}
-
-function reject(res, msg) {
+function reject(res, error) {
+  const msg = error.issues
+    ? `${error.issues[0].path.join('.')}: ${error.issues[0].message}`
+    : error.message;
   return res.status(400).json({ code: 'VALIDATION_ERROR', error: msg });
 }
 
 /** POST /api/checkout body guard */
+const CheckoutSchema = z
+  .object({
+    idempotencyKey: z.string().min(1, 'must be a non-empty string ID'),
+    cart: z
+      .array(
+        z
+          .object({
+            id: z.union([z.number(), z.string()]).optional(),
+            qty: z.number().min(0, 'must be a non-negative number'),
+          })
+          .passthrough()
+      )
+      .optional(),
+  })
+  .passthrough();
+
 function validateCheckout(req, res, next) {
-  const b = req.body;
-  if (!b) return reject(res, 'Request body is required');
-
-  const err = field(b, 'idempotencyKey', 'id');
-  if (err) return reject(res, err);
-
-  if (b.cart !== undefined) {
-    if (!Array.isArray(b.cart)) return reject(res, 'cart must be an array');
-    for (let i = 0; i < b.cart.length; i++) {
-      const item = b.cart[i];
-      const itemErr = field(item, 'id', 'number') || field(item, 'qty', 'positive');
-      if (itemErr) return reject(res, `cart[${i}]: ${itemErr}`);
-    }
-  }
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = CheckoutSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
   next();
 }
 
 /** POST /api/products body guard */
+const ProductSchema = z
+  .object({
+    name: z.string({ required_error: 'Missing required field: name' }).min(1, 'must be a string'),
+    buyPrice: z.number().min(0, 'must be a non-negative number').optional(),
+    sellPrice: z.number().min(0, 'must be a non-negative number').optional(),
+  })
+  .passthrough();
+
 function validateProduct(req, res, next) {
-  const b = req.body;
-  if (!b) return reject(res, 'Request body is required');
-  const err =
-    field(b, 'name', 'string') ||
-    field(b, 'buyPrice', 'positive', false) ||
-    field(b, 'sellPrice', 'positive', false);
-  if (err) return reject(res, err);
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = ProductSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
   next();
 }
 
 /** POST /api/customers body guard */
+const CustomerSchema = z
+  .object({
+    name: z.string({ required_error: 'Missing required field: name' }).min(1, 'must be a string'),
+  })
+  .passthrough();
+
 function validateCustomer(req, res, next) {
-  const b = req.body;
-  if (!b) return reject(res, 'Request body is required');
-  const err = field(b, 'name', 'string');
-  if (err) return reject(res, err);
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = CustomerSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
   next();
 }
 
 /** POST /api/expenses body guard */
+const ExpenseSchema = z
+  .object({
+    idempotencyKey: z
+      .string({ required_error: 'Missing required field: idempotencyKey' })
+      .min(1, 'must be a non-empty string ID'),
+    amount: z
+      .number({ required_error: 'Missing required field: amount' })
+      .min(0, 'must be a non-negative number'),
+  })
+  .passthrough();
+
 function validateExpense(req, res, next) {
-  const b = req.body;
-  if (!b) return reject(res, 'Request body is required');
-  const err = field(b, 'idempotencyKey', 'id') || field(b, 'amount', 'positive');
-  if (err) return reject(res, err);
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = ExpenseSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
   next();
 }
 
 /** POST /api/loans body guard */
+const LoanSchema = z
+  .object({
+    idempotencyKey: z
+      .string({ required_error: 'Missing required field: idempotencyKey' })
+      .min(1, 'must be a non-empty string ID'),
+    employeeName: z
+      .string({ required_error: 'Missing required field: employeeName' })
+      .min(1, 'must be a string'),
+    totalAmount: z
+      .number({ required_error: 'Missing required field: totalAmount' })
+      .min(0, 'must be a non-negative number'),
+  })
+  .passthrough();
+
 function validateLoan(req, res, next) {
-  const b = req.body;
-  if (!b) return reject(res, 'Request body is required');
-  const err =
-    field(b, 'idempotencyKey', 'id') ||
-    field(b, 'employeeName', 'string') ||
-    field(b, 'totalAmount', 'positive');
-  if (err) return reject(res, err);
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = LoanSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
   next();
 }
 

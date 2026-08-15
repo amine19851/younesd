@@ -28,6 +28,8 @@ import { useReport } from '../../hooks/useReport';
 import { fetchSummary, fetchValuation, fetchMovements, fetchTopProducts } from '../../api/reports';
 import type { TopProducts, Valuation } from '../../schemas/reports';
 import { exportToExcel, exportToPDF } from './utils/exportReports';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../../db/database';
 
 // --- SHARED UI PRIMITIVES ---
 
@@ -69,10 +71,13 @@ const ErrorState = ({ message, onRetry }: { message: string; onRetry: () => void
   </div>
 );
 
+import { AuditLogsTab } from './components/AuditLogsTab';
+
 // --- MAIN PAGE ---
 
 export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [datePreset, setDatePreset] = useState('today');
+  const [activeTab, setActiveTab] = useState<'reports' | 'audit'>('reports');
 
   // Convert preset to absolute YYYY-MM-DD
   const filters = useMemo(() => {
@@ -109,232 +114,301 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const mov = useReport(fetchMovements, filters);
   const top = useReport(fetchTopProducts, filters);
 
+  const pendingOps = useLiveQuery(() => db.outbox.count(), [], 0);
+
+  const handleRefresh = () => {
+    sum.refetch();
+    val.refetch();
+    mov.refetch();
+    top.refetch();
+  };
+
+  const isRefreshing = sum.isLoading || val.isLoading || mov.isLoading || top.isLoading;
+
   return (
     <div className="flex flex-col h-full bg-slate-50" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-      <ReportFilterBar
-        title="التقارير التحليلية"
-        description="نظرة عامة ومفصلة من الخادم"
-        dateRange={datePreset}
-        setDateRange={setDatePreset}
-        onExport={(type: 'excel' | 'pdf') => {
-          const data = {
-            summary: sum.data
-              ? { revenue: sum.data.revenue, transactions: sum.data.salesCount }
-              : undefined,
-            topProducts: top.data?.items,
-            movements: mov.data?.movements,
-            valuation: val.data || undefined,
-          };
+      {pendingOps > 0 && (
+        <div className="bg-amber-50 border-b border-amber-200 px-5 py-3 flex items-center gap-3 text-amber-800">
+          <AlertCircle className="w-5 h-5 flex-shrink-0" />
+          <p className="text-sm font-medium">
+            تنبيه: توجد {pendingOps} حركات غير متزامنة (Offline). الأرقام المعروضة حالياً قد لا تشمل
+            العمليات قيد الانتظار.
+          </p>
+        </div>
+      )}
 
-          if (type === 'excel') {
-            exportToExcel(data, datePreset);
-          } else {
-            exportToPDF(data, datePreset);
-          }
-        }}
-      />
+      <div className="px-6 pt-4 flex gap-4 border-b border-slate-200 bg-white">
+        <button
+          onClick={() => setActiveTab('reports')}
+          className={`pb-3 font-bold px-2 border-b-2 transition-colors ${
+            activeTab === 'reports'
+              ? 'border-indigo-600 text-indigo-700'
+              : 'border-transparent text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          التقارير المالية
+        </button>
+        <button
+          onClick={() => setActiveTab('audit')}
+          className={`pb-3 font-bold px-2 border-b-2 transition-colors ${
+            activeTab === 'audit'
+              ? 'border-indigo-600 text-indigo-700'
+              : 'border-transparent text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          سجل النشاطات (Audit)
+        </button>
+      </div>
 
-      <div className="p-6 flex-1 overflow-auto space-y-6">
-        {/* 1) KPI Cards */}
-        {sum.error ? (
-          <ErrorState message={sum.error} onRetry={sum.refetch} />
-        ) : sum.isLoading || !sum.data ? (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <Card className="p-5 !rounded-3xl relative overflow-hidden group">
-              <div className="flex justify-between items-start mb-2">
-                <p className="text-sm font-bold text-slate-500">المبيعات</p>
-                <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
-                  <DollarSign className="w-5 h-5" />
-                </div>
+      {activeTab === 'audit' ? (
+        <div className="p-6 flex-1 overflow-auto">
+          <AuditLogsTab />
+        </div>
+      ) : (
+        <>
+          <ReportFilterBar
+            title="التقارير التحليلية"
+            description="نظرة عامة ومفصلة من الخادم"
+            dateRange={datePreset}
+            setDateRange={setDatePreset}
+            onRefresh={handleRefresh}
+            isRefreshing={isRefreshing}
+            onExport={(type: 'excel' | 'pdf') => {
+              const data = {
+                summary: sum.data
+                  ? { revenue: sum.data.revenue, transactions: sum.data.salesCount }
+                  : undefined,
+                topProducts: top.data?.items,
+                movements: mov.data?.movements,
+                valuation: val.data || undefined,
+              };
+
+              if (type === 'excel') {
+                exportToExcel(data, datePreset);
+              } else {
+                exportToPDF(data, datePreset);
+              }
+            }}
+          />
+
+          <div className="p-6 flex-1 overflow-auto space-y-6">
+            {/* 1) KPI Cards */}
+            {sum.error ? (
+              <ErrorState message={sum.error} onRetry={sum.refetch} />
+            ) : sum.isLoading || !sum.data ? (
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <SkeletonCard />
+                <SkeletonCard />
+                <SkeletonCard />
+                <SkeletonCard />
               </div>
-              <h3 className="text-3xl font-black text-slate-800">
-                {money(sum.data.revenue).replace('د.ج.‏', '').trim()}
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">إجمالي الإيرادات</p>
-            </Card>
-
-            <Card className="p-5 !rounded-3xl relative overflow-hidden group">
-              <div className="flex justify-between items-start mb-2">
-                <p className="text-sm font-bold text-slate-500">عدد المعاملات</p>
-                <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
-                  <ShoppingCart className="w-5 h-5" />
-                </div>
-              </div>
-              <h3 className="text-3xl font-black text-slate-800">{num(sum.data.salesCount)}</h3>
-              <p className="text-xs text-slate-400 mt-1">عملية بيع مسجلة</p>
-            </Card>
-
-            <Card className="p-5 !rounded-3xl relative overflow-hidden group">
-              <div className="flex justify-between items-start mb-2">
-                <p className="text-sm font-bold text-slate-500">الأرباح</p>
-                <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
-                  <TrendingUp className="w-5 h-5" />
-                </div>
-              </div>
-              <h3 className="text-3xl font-black text-slate-800">
-                {money(sum.data.profit).replace('د.ج.‏', '').trim()}
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">صافي الربح</p>
-            </Card>
-
-            <Card className="p-5 !rounded-3xl relative overflow-hidden group">
-              <div className="flex justify-between items-start mb-2">
-                <p className="text-sm font-bold text-slate-500">المرتجعات</p>
-                <div className="p-2 bg-rose-50 text-rose-600 rounded-xl">
-                  <PackageMinus className="w-5 h-5" />
-                </div>
-              </div>
-              <h3 className="text-3xl font-black text-rose-600">
-                {money(sum.data.returnsTotal).replace('د.ج.‏', '').trim()}
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">قيمة المرتجعات</p>
-            </Card>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* 2) Inventory Valuation */}
-          <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
-            <h3 className="font-bold text-slate-800 text-lg mb-4">تقييم المخزون</h3>
-            {val.error ? (
-              <ErrorState message={val.error} onRetry={val.refetch} />
-            ) : val.isLoading || !val.data ? (
-              <div className="space-y-3 flex-1">
-                <SkeletonCard className="!shadow-none border border-slate-100" />
-              </div>
-            ) : Object.keys(val.data.byCategory).length === 0 ? (
-              <EmptyState
-                icon={Package}
-                title="لا توجد بيانات"
-                subtitle="لم يتم العثور على تقييم للفترة المحددة"
-              />
             ) : (
-              <div className="flex-1 flex flex-col">
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-sm text-right">
-                    <thead className="bg-slate-50 text-slate-500">
-                      <tr>
-                        <th className="px-4 py-3 font-bold">الفئة</th>
-                        <th className="px-4 py-3 font-bold">الكمية</th>
-                        <th className="px-4 py-3 font-bold">القيمة</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Object.entries(val.data.byCategory).map(
-                        ([cat, stat]: [string, Valuation['byCategory'][string]]) => (
-                          <tr key={cat} className="border-t border-slate-100 hover:bg-slate-50/50">
-                            <td className="px-4 py-3 font-medium text-slate-800">{cat}</td>
-                            <td className="px-4 py-3 text-slate-600">{num(stat.qty)}</td>
-                            <td className="px-4 py-3 text-slate-600">{money(stat.value)}</td>
-                          </tr>
-                        )
-                      )}
-                    </tbody>
-                    <tfoot className="bg-slate-50 font-bold border-t border-slate-200 text-slate-800">
-                      <tr>
-                        <td className="px-4 py-3">الإجمالي</td>
-                        <td className="px-4 py-3">{num(val.data.totalQty)}</td>
-                        <td className="px-4 py-3 text-indigo-600">{money(val.data.totalValue)}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              </div>
-            )}
-          </Card>
-
-          {/* 3) Stock Movements Chart */}
-          <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
-            <h3 className="font-bold text-slate-800 text-lg mb-4">حركات المخزون</h3>
-            {mov.error ? (
-              <ErrorState message={mov.error} onRetry={mov.refetch} />
-            ) : mov.isLoading || !mov.data ? (
-              <div className="space-y-3 flex-1">
-                <SkeletonCard className="!shadow-none border border-slate-100" />
-              </div>
-            ) : mov.data.movements.length === 0 ? (
-              <EmptyState
-                icon={Activity}
-                title="لا توجد حركات"
-                subtitle="لم يتم تسجيل حركات مخزون بهذه الفترة"
-              />
-            ) : (
-              <div className="flex-1 h-64 w-full dir-ltr">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={mov.data.movements.slice(0, 10)}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                    <XAxis
-                      dataKey="productName"
-                      tick={{ fontSize: 11 }}
-                      tickFormatter={(val: string) => val.substring(0, 8) + '..'}
-                    />
-                    <YAxis tick={{ fontSize: 12 }} />
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: '12px',
-                        border: 'none',
-                        boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
-                      }}
-                    />
-                    <Legend />
-                    <Bar dataKey="qty_change" name="التغير" fill="#818cf8" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </Card>
-
-          {/* 4) Top Products */}
-          <Card className="p-6 !rounded-3xl lg:col-span-2">
-            <h3 className="font-bold text-slate-800 text-lg mb-4">أفضل المنتجات مبيعاً</h3>
-            {top.error ? (
-              <ErrorState message={top.error} onRetry={top.refetch} />
-            ) : top.isLoading || !top.data ? (
-              <div className="space-y-3">
-                <SkeletonCard className="!shadow-none border border-slate-100" />
-              </div>
-            ) : top.data.items.length === 0 ? (
-              <EmptyState
-                icon={Package}
-                title="لا توجد مبيعات"
-                subtitle="لا توجد منتجات مباعة في هذه الفترة"
-              />
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {top.data.items.map((p: TopProducts['items'][number], i: number) => (
-                  <div
-                    key={p.id || i}
-                    className="flex items-center justify-between p-4 bg-white border border-slate-200 rounded-2xl hover:shadow-md transition-shadow"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-black text-sm">
-                        {i + 1}
-                      </div>
-                      <div>
-                        <p className="font-bold text-sm text-slate-800 line-clamp-1" title={p.name}>
-                          {p.name}
-                        </p>
-                        <p className="text-xs text-slate-500">{num(p.qty)} مباعة</p>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-black text-sm text-indigo-600">{money(p.revenue)}</p>
-                      <p className="text-xs text-emerald-600 font-medium">+{money(p.profit)} ربح</p>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <Card className="p-5 !rounded-3xl relative overflow-hidden group">
+                  <div className="flex justify-between items-start mb-2">
+                    <p className="text-sm font-bold text-slate-500">المبيعات</p>
+                    <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+                      <DollarSign className="w-5 h-5" />
                     </div>
                   </div>
-                ))}
+                  <h3 className="text-3xl font-black text-slate-800">
+                    {money(sum.data.revenue).replace('د.ج.‏', '').trim()}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">إجمالي الإيرادات</p>
+                </Card>
+
+                <Card className="p-5 !rounded-3xl relative overflow-hidden group">
+                  <div className="flex justify-between items-start mb-2">
+                    <p className="text-sm font-bold text-slate-500">عدد المعاملات</p>
+                    <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
+                      <ShoppingCart className="w-5 h-5" />
+                    </div>
+                  </div>
+                  <h3 className="text-3xl font-black text-slate-800">{num(sum.data.salesCount)}</h3>
+                  <p className="text-xs text-slate-400 mt-1">عملية بيع مسجلة</p>
+                </Card>
+
+                <Card className="p-5 !rounded-3xl relative overflow-hidden group">
+                  <div className="flex justify-between items-start mb-2">
+                    <p className="text-sm font-bold text-slate-500">الأرباح</p>
+                    <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+                      <TrendingUp className="w-5 h-5" />
+                    </div>
+                  </div>
+                  <h3 className="text-3xl font-black text-slate-800">
+                    {money(sum.data.profit).replace('د.ج.‏', '').trim()}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">صافي الربح</p>
+                </Card>
+
+                <Card className="p-5 !rounded-3xl relative overflow-hidden group">
+                  <div className="flex justify-between items-start mb-2">
+                    <p className="text-sm font-bold text-slate-500">المرتجعات</p>
+                    <div className="p-2 bg-rose-50 text-rose-600 rounded-xl">
+                      <PackageMinus className="w-5 h-5" />
+                    </div>
+                  </div>
+                  <h3 className="text-3xl font-black text-rose-600">
+                    {money(sum.data.returnsTotal).replace('د.ج.‏', '').trim()}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">قيمة المرتجعات</p>
+                </Card>
               </div>
             )}
-          </Card>
-        </div>
-      </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* 2) Inventory Valuation */}
+              <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
+                <h3 className="font-bold text-slate-800 text-lg mb-4">تقييم المخزون</h3>
+                {val.error ? (
+                  <ErrorState message={val.error} onRetry={val.refetch} />
+                ) : val.isLoading || !val.data ? (
+                  <div className="space-y-3 flex-1">
+                    <SkeletonCard className="!shadow-none border border-slate-100" />
+                  </div>
+                ) : Object.keys(val.data.byCategory).length === 0 ? (
+                  <EmptyState
+                    icon={Package}
+                    title="لا توجد بيانات"
+                    subtitle="لم يتم العثور على تقييم للفترة المحددة"
+                  />
+                ) : (
+                  <div className="flex-1 flex flex-col">
+                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-sm text-right">
+                        <thead className="bg-slate-50 text-slate-500">
+                          <tr>
+                            <th className="px-4 py-3 font-bold">الفئة</th>
+                            <th className="px-4 py-3 font-bold">الكمية</th>
+                            <th className="px-4 py-3 font-bold">القيمة</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {Object.entries(val.data.byCategory).map(
+                            ([cat, stat]: [string, Valuation['byCategory'][string]]) => (
+                              <tr
+                                key={cat}
+                                className="border-t border-slate-100 hover:bg-slate-50/50"
+                              >
+                                <td className="px-4 py-3 font-medium text-slate-800">{cat}</td>
+                                <td className="px-4 py-3 text-slate-600">{num(stat.qty)}</td>
+                                <td className="px-4 py-3 text-slate-600">{money(stat.value)}</td>
+                              </tr>
+                            )
+                          )}
+                        </tbody>
+                        <tfoot className="bg-slate-50 font-bold border-t border-slate-200 text-slate-800">
+                          <tr>
+                            <td className="px-4 py-3">الإجمالي</td>
+                            <td className="px-4 py-3">{num(val.data.totalQty)}</td>
+                            <td className="px-4 py-3 text-indigo-600">
+                              {money(val.data.totalValue)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </Card>
+
+              {/* 3) Stock Movements Chart */}
+              <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
+                <h3 className="font-bold text-slate-800 text-lg mb-4">حركات المخزون</h3>
+                {mov.error ? (
+                  <ErrorState message={mov.error} onRetry={mov.refetch} />
+                ) : mov.isLoading || !mov.data ? (
+                  <div className="space-y-3 flex-1">
+                    <SkeletonCard className="!shadow-none border border-slate-100" />
+                  </div>
+                ) : mov.data.movements.length === 0 ? (
+                  <EmptyState
+                    icon={Activity}
+                    title="لا توجد حركات"
+                    subtitle="لم يتم تسجيل حركات مخزون بهذه الفترة"
+                  />
+                ) : (
+                  <div className="flex-1 h-64 w-full dir-ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={mov.data.movements.slice(0, 10)}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                        <XAxis
+                          dataKey="productName"
+                          tick={{ fontSize: 11 }}
+                          tickFormatter={(val: string) => val.substring(0, 8) + '..'}
+                        />
+                        <YAxis tick={{ fontSize: 12 }} />
+                        <Tooltip
+                          contentStyle={{
+                            borderRadius: '12px',
+                            border: 'none',
+                            boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
+                          }}
+                        />
+                        <Legend />
+                        <Bar
+                          dataKey="qty_change"
+                          name="التغير"
+                          fill="#818cf8"
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </Card>
+
+              {/* 4) Top Products */}
+              <Card className="p-6 !rounded-3xl lg:col-span-2">
+                <h3 className="font-bold text-slate-800 text-lg mb-4">أفضل المنتجات مبيعاً</h3>
+                {top.error ? (
+                  <ErrorState message={top.error} onRetry={top.refetch} />
+                ) : top.isLoading || !top.data ? (
+                  <div className="space-y-3">
+                    <SkeletonCard className="!shadow-none border border-slate-100" />
+                  </div>
+                ) : top.data.items.length === 0 ? (
+                  <EmptyState
+                    icon={Package}
+                    title="لا توجد مبيعات"
+                    subtitle="لا توجد منتجات مباعة في هذه الفترة"
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {top.data.items.map((p: TopProducts['items'][number], i: number) => (
+                      <div
+                        key={p.id || i}
+                        className="flex items-center justify-between p-4 bg-white border border-slate-200 rounded-2xl hover:shadow-md transition-shadow"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-black text-sm">
+                            {i + 1}
+                          </div>
+                          <div>
+                            <p
+                              className="font-bold text-sm text-slate-800 line-clamp-1"
+                              title={p.name}
+                            >
+                              {p.name}
+                            </p>
+                            <p className="text-xs text-slate-500">{num(p.qty)} مباعة</p>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-black text-sm text-indigo-600">{money(p.revenue)}</p>
+                          <p className="text-xs text-emerald-600 font-medium">
+                            +{money(p.profit)} ربح
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

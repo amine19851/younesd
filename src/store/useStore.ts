@@ -135,6 +135,9 @@ export interface AppState {
     totalAmount: number,
     invoiceNumber?: string
   ) => Promise<void>;
+
+  lastSyncTimestamp: number;
+  triggerSyncUpdate: () => void;
 }
 import type { StateCreator } from 'zustand';
 
@@ -162,6 +165,8 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
   isTrainingMode: false,
   isHydrated: false,
   users: [],
+  lastSyncTimestamp: Date.now(),
+  triggerSyncUpdate: () => set({ lastSyncTimestamp: Date.now() }),
 
   // 1. سحب البيانات من القاعدة السريعة
   loadData: async () => {
@@ -176,6 +181,7 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
         purchaseOrders,
         supplierInvoices,
         draftInvoices,
+        heldCarts,
       ] = await Promise.all([
         db.products.toArray(),
         db.customers.toArray(),
@@ -187,6 +193,7 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
         db.supplier_invoices.toArray(),
         // @ts-expect-error - draft_invoices is added in v3
         db.draft_invoices ? db.draft_invoices.toArray() : Promise.resolve([]),
+        db.heldCarts ? db.heldCarts.toArray() : Promise.resolve([]),
       ]);
       set({
         products: products.map(parseProduct),
@@ -198,6 +205,7 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
         purchaseOrders,
         supplierInvoices,
         draftInvoices,
+        heldCarts: heldCarts || [],
       });
     } catch (error) {
       logger.error('خطأ في تحميل البيانات من القاعدة:', error);
@@ -309,10 +317,28 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
       expenseTemplates: typeof updater === 'function' ? updater(state.expenseTemplates) : updater,
     })),
 
-  setHeldCarts: (updater: ArrayUpdater<HeldCart>) =>
-    set((state: AppState) => ({
-      heldCarts: typeof updater === 'function' ? updater(state.heldCarts) : updater,
-    })),
+  setHeldCarts: (updater: ArrayUpdater<HeldCart>) => {
+    set((state: AppState) => {
+      const nextCarts = typeof updater === 'function' ? updater(state.heldCarts) : updater;
+      // Fire-and-forget sync to Dexie
+      Promise.resolve().then(async () => {
+        try {
+          await db.heldCarts.clear();
+          if (nextCarts.length > 0) {
+            // Ensure each cart has an ID for Dexie
+            const cartsToSave = nextCarts.map(c => ({
+              ...c,
+              id: c.id || `cart_${c.timestamp}_${Math.random().toString(36).substring(7)}`,
+            }));
+            await db.heldCarts.bulkPut(cartsToSave);
+          }
+        } catch (error) {
+          logger.error('Failed to sync held carts to Dexie', error);
+        }
+      });
+      return { heldCarts: nextCarts };
+    });
+  },
 
   // 🚀 دمج المنتجات التي تغيرت فقط (بدون المساس بالباقي)
   updateProductsDelta: async (changedProducts: Partial<Product>[]) => {

@@ -1,5 +1,12 @@
 import Dexie, { type Table } from 'dexie';
-import type { Product, Customer, Transaction, LedgerEntry, ErpDocument } from '../shared/types';
+import type {
+  Product,
+  Customer,
+  Transaction,
+  LedgerEntry,
+  ErpDocument,
+  HeldCart,
+} from '../shared/types';
 import type { OutboxItem } from './outbox';
 
 type DiagnosticsLogRow = {
@@ -51,6 +58,9 @@ export class YounesPOSDatabase extends Dexie {
   // Outbox Offline Queue (الجديد في v6)
   outbox!: Table<OutboxItem, number>;
 
+  // السلال المعلقة (الجديد في v8)
+  heldCarts!: Table<HeldCart, string>;
+
   constructor() {
     super('YounesPOS_DB'); // اسم قاعدة بيانات المحل
 
@@ -95,6 +105,11 @@ export class YounesPOSDatabase extends Dexie {
     // النسخة 7: إضافة سجل التشخيص
     this.version(7).stores({
       diagnostics_log: '++id, ts, level',
+    });
+
+    // النسخة 8: إضافة السلال المعلقة لتجنب ضياعها
+    this.version(8).stores({
+      heldCarts: 'id, timestamp',
     });
   }
 }
