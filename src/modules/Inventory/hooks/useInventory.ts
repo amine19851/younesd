@@ -283,11 +283,12 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
   const stats = useMemo(() => {
     const totalItems = products.length;
     const totalValuation = products.reduce(
-      (acc: number, item: Product) => acc + item.buyPrice * (item.shopStock + item.warehouseStock),
+      (acc: number, item: Product) =>
+        acc + (item.buyPrice || 0) * ((item.shopStock || 0) + (item.warehouseStock || 0)),
       0
     );
     const lowStockCount = products.filter(
-      (item: Product) => item.shopStock + item.warehouseStock <= item.minStock
+      (item: Product) => (item.shopStock || 0) + (item.warehouseStock || 0) <= (item.minStock ?? 5)
     ).length;
 
     const today = new Date();

@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const EPS = 1e-6;
 const { db, recordStockLedgerEntry } = require('../db');

@@ -298,23 +298,75 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     let category = formData.category;
     let keyword = 'grocery';
 
-    if (name.includes('حليب') || name.includes('ياغورت') || name.includes('جبن')) {
+    if (
+      name.includes('حليب') ||
+      name.includes('ياغورت') ||
+      name.includes('جبن') ||
+      name.includes('لبن') ||
+      name.includes('زبدة') ||
+      name.includes('كريم')
+    ) {
       category = 'ألبان';
-      keyword = 'dairy,milk';
-    } else if (name.includes('مشروب') || name.includes('عصير') || name.includes('ماء')) {
+      keyword = 'dairy,milk,cheese';
+    } else if (
+      name.includes('مشروب') ||
+      name.includes('عصير') ||
+      name.includes('ماء') ||
+      name.includes('كوكا') ||
+      name.includes('بيبسي') ||
+      name.includes('حمود') ||
+      name.includes('رامي')
+    ) {
       category = 'مشروبات';
-      keyword = 'beverage,juice';
-    } else if (name.includes('قهوة') || name.includes('شاي')) {
+      keyword = 'beverage,juice,soda';
+    } else if (
+      name.includes('قهوة') ||
+      name.includes('شاي') ||
+      name.includes('نسكافيه') ||
+      name.includes('بن')
+    ) {
       category = 'قهوة وشاي';
       keyword = 'coffee,tea';
-    } else if (name.includes('بسكويت') || name.includes('شوكولاتة') || name.includes('حلوى')) {
+    } else if (
+      name.includes('بسكويت') ||
+      name.includes('شوكولاتة') ||
+      name.includes('حلوى') ||
+      name.includes('كيك') ||
+      name.includes('بيمو') ||
+      name.includes('شيبس')
+    ) {
       category = 'حلويات';
-      keyword = 'snacks,biscuit';
-    } else if (name.includes('شامبو') || name.includes('صابون') || name.includes('إيزيس')) {
+      keyword = 'snacks,biscuit,chocolate';
+    } else if (
+      name.includes('شامبو') ||
+      name.includes('صابون') ||
+      name.includes('إيزيس') ||
+      name.includes('غسيل') ||
+      name.includes('معجون') ||
+      name.includes('ورق')
+    ) {
       category = 'منظفات';
-      keyword = 'soap,shampoo';
+      keyword = 'soap,shampoo,detergent';
+    } else if (
+      name.includes('زيت') ||
+      name.includes('سكر') ||
+      name.includes('سميد') ||
+      name.includes('طماطم') ||
+      name.includes('مقرون') ||
+      name.includes('طحين') ||
+      name.includes('فرينة')
+    ) {
+      category = 'مواد أساسية';
+      keyword = 'grocery,cooking';
+    } else if (
+      name.includes('لحم') ||
+      name.includes('دجاج') ||
+      name.includes('سكالوب') ||
+      name.includes('كفتة')
+    ) {
+      category = 'لحوم';
+      keyword = 'meat,chicken';
     }
-
     const seed = uuid();
     const imageUrl = `https://loremflickr.com/320/320/${keyword}/all?lock=${seed}`;
 
@@ -334,9 +386,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     try {
       bPrice = toCents(formData.buyPrice || 0);
       sPrice = toCents(formData.sellPrice || 0);
-      if (sPrice > 0) {
-        sPrice = Math.ceil(sPrice / 500) * 500;
-      }
       wholesalePrice = formData.wholesalePrice ? toCents(formData.wholesalePrice) : 0;
       semiWholesalePrice = formData.semiWholesalePrice ? toCents(formData.semiWholesalePrice) : 0;
     } catch {
@@ -715,6 +764,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                       <input
                         type="text"
                         value={formData.barcode}
+                        autoFocus
                         onChange={e => setFormData({ ...formData, barcode: e.target.value })}
                         placeholder="مسح الباركود..."
                         className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
@@ -874,16 +924,19 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                         try {
                           const val = toCents(formData.sellPrice || 0);
                           if (val > 0) {
-                            const normalized = Math.ceil(val / 500) * 500;
+                            // Only auto-fill wholesale if they are empty
+                            const newWholesale = !formData.wholesalePrice
+                              ? fromCents(Math.round((val * 0.95) / 500) * 500)
+                              : formData.wholesalePrice;
+
+                            const newSemi = !formData.semiWholesalePrice
+                              ? fromCents(Math.round((val * 0.97) / 500) * 500)
+                              : formData.semiWholesalePrice;
+
                             setFormData({
                               ...formData,
-                              sellPrice: fromCents(normalized),
-                              wholesalePrice: fromCents(
-                                Math.round((normalized * 0.95) / 500) * 500
-                              ),
-                              semiWholesalePrice: fromCents(
-                                Math.round((normalized * 0.97) / 500) * 500
-                              ),
+                              wholesalePrice: newWholesale,
+                              semiWholesalePrice: newSemi,
                             });
                           }
                         } catch {

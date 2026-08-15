@@ -11,17 +11,12 @@ import {
   X,
   ClipboardList,
   MoreVertical,
-  Package,
-  AlertTriangle,
-  Barcode,
-  CircleDollarSign,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
 import { getAssetUrl } from '../../../api/client';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
-import { warehouseEnabled } from '../../../shared/config/features';
 import type { Product } from '../../../shared/types';
 import { fromCents } from '../../../core/financial/money';
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
@@ -54,41 +49,6 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
 
   const [deletingIds, setDeletingIds] = useState<Set<string | number>>(new Set());
   const [openMenuId, setOpenMenuId] = useState<string | number | null>(null);
-
-  const stats = useMemo(() => {
-    let total = 0;
-    let lowStock = 0;
-    let noBarcode = 0;
-    let valueCents = 0;
-
-    const stockBasis = (p: Product) => {
-      const shop = p.shopStock || 0;
-      const warehouse = p.warehouseStock || 0;
-      return warehouseEnabled ? shop + warehouse : shop;
-    };
-
-    products.forEach((p: Product) => {
-      total++;
-
-      const stock = stockBasis(p);
-
-      // Use explicit minStock, fallback to 5 as seen in UI conditionally
-      const minStockThreshold = p.minStock ?? 5;
-      if (stock <= minStockThreshold) {
-        lowStock++;
-      }
-
-      if (!p.barcode || p.barcode.trim() === '') {
-        noBarcode++;
-      }
-
-      const cost = p.buyPrice || 0;
-      // Integer math for money
-      valueCents += Math.round(cost * 100) * stock;
-    });
-
-    return { total, lowStock, noBarcode, valueCents };
-  }, [products]);
 
   React.useEffect(() => {
     const handleGlobalClick = () => setOpenMenuId(null);
@@ -338,58 +298,6 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
           >
             <LayoutGrid className="w-5 h-5" />
           </button>
-        </div>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
-          <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
-            <Package className="w-6 h-6" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm text-slate-500 font-medium truncate">إجمالي المنتجات</p>
-            <p className="text-xl font-bold text-slate-800 truncate">
-              {stats.total.toLocaleString('en-US')}
-            </p>
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
-          <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
-            <AlertTriangle className="w-6 h-6" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm text-slate-500 font-medium truncate">ناقص المخزون</p>
-            <p className="text-xl font-bold text-slate-800 truncate">
-              {stats.lowStock.toLocaleString('en-US')}
-            </p>
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
-          <div className="w-12 h-12 bg-slate-50 text-slate-600 rounded-xl flex items-center justify-center shrink-0">
-            <Barcode className="w-6 h-6" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm text-slate-500 font-medium truncate">بدون باركود</p>
-            <p className="text-xl font-bold text-slate-800 truncate">
-              {stats.noBarcode.toLocaleString('en-US')}
-            </p>
-          </div>
-        </div>
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex items-center gap-4">
-          <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center shrink-0">
-            <CircleDollarSign className="w-6 h-6" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm text-slate-500 font-medium truncate">قيمة المخزون</p>
-            <p className="text-xl font-bold text-slate-800 truncate">
-              {(stats.valueCents / 100).toLocaleString('en-US', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}{' '}
-              دج
-            </p>
-          </div>
         </div>
       </div>
 
