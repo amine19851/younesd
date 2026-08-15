@@ -551,7 +551,7 @@ router.post(
         let totalCOGSCents = 0;
         const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
         const updateStock = db.prepare(
-          'UPDATE products SET shopStock = shopStock - ?, salesHistory = ? WHERE id = ?'
+          'UPDATE products SET shopStock = shopStock - ?, salesHistory = ?, expiryBatches = ? WHERE id = ?'
         );
         const docId = 'DOC-SAL-' + crypto.randomUUID();
         const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -611,7 +611,28 @@ router.post(
           }
           if (history.length > 90) history = history.slice(-90);
 
-          updateStock.run(qty, JSON.stringify(history), item.id); // may go negative on purpose
+          let batches = [];
+          try {
+            batches = JSON.parse(prod.expiryBatches || '[]');
+            if (!Array.isArray(batches)) batches = [];
+          } catch {
+            batches = [];
+          }
+          if (batches.length > 0) {
+            batches.sort(
+              (a, b) => new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime()
+            );
+            let remainingToDeduct = qty;
+            for (let i = 0; i < batches.length && remainingToDeduct > 0; i++) {
+              if (batches[i].qty > 0) {
+                const deduct = Math.min(batches[i].qty, remainingToDeduct);
+                batches[i].qty -= deduct;
+                remainingToDeduct -= deduct;
+              }
+            }
+          }
+
+          updateStock.run(qty, JSON.stringify(history), JSON.stringify(batches), item.id); // may go negative on purpose
           const updated = getProduct.get(item.id);
           changedProducts.push(updated);
 

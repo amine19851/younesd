@@ -30,4 +30,11 @@ describe('formatDZD', () => {
     expect(money(1000)).toContain('10');
     expect(num(1000)).toContain('1');
   });
+
+  it('formats edge cases correctly', () => {
+    expect(formatDZD(undefined)).toContain('0.00');
+    expect(formatDZD(null)).toContain('0.00');
+    expect(formatDZD('abc')).toContain('0.00');
+    expect(formatDZD('1000').replace(/\s/g, '')).toContain('1000,00');
+  });
 });
