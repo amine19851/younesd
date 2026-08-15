@@ -789,7 +789,7 @@ export default function POSModule({
       className={`flex flex-col h-full w-full ${isDragging ? 'select-none cursor-col-resize' : ''}`}
       dir="rtl"
     >
-      <div className="fixed top-4 left-4 z-[9999]">
+      <div className="fixed top-20 left-4 z-[9999]">
         <span
           data-testid="sync-indicator"
           style={{
@@ -813,7 +813,7 @@ export default function POSModule({
       {showSuccessToast && (
         <div
           data-testid="sale-success"
-          className="fixed top-4 left-1/2 transform -translate-x-1/2 z-[9999] bg-yellow-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 animate-bounce"
+          className="fixed top-20 left-1/2 transform -translate-x-1/2 z-[9999] bg-yellow-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 animate-bounce"
         >
           <span>تم حفظ العملية محلياً — بانتظار المزامنة</span>
         </div>
