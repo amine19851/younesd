@@ -29,7 +29,7 @@ import { InventoryReportsPage } from '../../features/inventory/pages/InventoryRe
 export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const { stats, handleAddBatch } = useInventory(lang);
 
-  const showSmartInventoryPanel = false;
+  const showSmartInventoryPanel = true;
 
   type TabId = 'list' | 'operations' | 'batches' | 'reorder' | 'reports';
   const [activeTab, setActiveTab] = useState<TabId>('list');

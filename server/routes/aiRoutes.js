@@ -475,31 +475,15 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
       generationConfig: {
         responseMimeType: 'application/json',
         responseSchema: {
-          type: 'object',
-          properties: {
-            meta: {
-              type: 'object',
-              properties: {
-                supplierName: { type: 'string' },
-                invoiceNumber: { type: 'string' },
-                date: { type: 'string' },
-                subtotal: { type: 'number' },
-                discount: { type: 'number' },
-                totalTTC: { type: 'number' },
-              },
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              productName: { type: 'string' },
+              recommendedQty: { type: 'number' },
+              reason: { type: 'string' },
             },
-            products: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  productName: { type: 'string' },
-                  qty: { type: 'number' },
-                  buyPrice: { type: 'number' },
-                  total: { type: 'number' },
-                },
-              },
-            },
+            required: ['productName', 'recommendedQty', 'reason'],
           },
         },
       },
@@ -515,8 +499,34 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
       .trim();
 
     res.json({ success: true, recommendations: JSON.parse(jsonStr) });
-  } catch (e) {
-    res.status(500).json({ success: false, error: e.message });
+  } catch (err) {
+    console.error('AI Restock Error, falling back to deterministic:', err);
+    try {
+      const allProducts = db
+        .prepare('SELECT name, warehouseStock, shopStock, minStock, salesHistory FROM products')
+        .all();
+      const fallback = allProducts
+        .filter(p => p.shopStock + p.warehouseStock <= (p.minStock || 0))
+        .map(p => {
+          let h = [];
+          try {
+            h = JSON.parse(p.salesHistory || '[]');
+          } catch {
+            /* ignore */
+          }
+          const totalStock = p.shopStock + p.warehouseStock;
+          const avgD = h.length > 0 ? h.reduce((a, b) => a + (b.qty || 0), 0) / h.length : 1;
+          const recQty = Math.max(10, Math.round(avgD * 15 - totalStock + (p.minStock || 0)));
+          return {
+            productName: p.name,
+            recommendedQty: recQty,
+            reason: 'Fallback: Low stock threshold reached',
+          };
+        });
+      res.json({ success: true, recommendations: fallback });
+    } catch {
+      res.status(500).json({ success: false, error: err.message });
+    }
   }
 });
 
