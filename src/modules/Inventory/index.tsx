@@ -8,7 +8,6 @@ import {
   Boxes,
   Layers,
   RefreshCcw,
-  TrendingUp,
   AlertTriangle,
   Scale,
   Plus,
@@ -22,16 +21,13 @@ import { ProductList } from './components/ProductList';
 import { ProductForm } from './components/ProductForm';
 import { StockOperations } from './components/StockOperations';
 import { BatchManager } from './components/BatchManager';
-import { AIReorder } from './components/AIReorder';
 import { InventoryToolsModal } from './components/InventoryToolsModal';
 import { InventoryReportsPage } from '../../features/inventory/pages/InventoryReportsPage';
 
 export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const { stats, handleAddBatch } = useInventory(lang);
 
-  const showSmartInventoryPanel = true;
-
-  type TabId = 'list' | 'operations' | 'batches' | 'reorder' | 'reports';
+  type TabId = 'list' | 'operations' | 'batches' | 'reports';
   const [activeTab, setActiveTab] = useState<TabId>('list');
 
   const [isProductFormOpen, setIsProductFormOpen] = useState(false);
@@ -120,7 +116,11 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
               {lang === 'ar' ? 'القيمة الإجمالية للمخزون' : 'Valeur Totale'}
             </p>
             <p className="text-xl font-bold text-slate-800">
-              {stats.totalValuation.toLocaleString('en-US')} دج
+              {(stats.totalValuation / 100).toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}{' '}
+              دج
             </p>
           </div>
         </div>
@@ -165,15 +165,6 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
               icon: Layers,
               label: lang === 'ar' ? 'دفعات الصلاحية (FEFO)' : 'Lots (FEFO)',
             },
-            ...(showSmartInventoryPanel
-              ? [
-                  {
-                    id: 'reorder',
-                    icon: TrendingUp,
-                    label: lang === 'ar' ? 'التنبؤ الذكي' : 'Prévisions IA',
-                  },
-                ]
-              : []),
             {
               id: 'reports',
               icon: FileBarChart,
@@ -229,7 +220,6 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         )}
         {activeTab === 'operations' && <StockOperations />}
         {activeTab === 'batches' && <BatchManager />}
-        {showSmartInventoryPanel && activeTab === 'reorder' && <AIReorder />}
         {activeTab === 'reports' && <InventoryReportsPage />}
       </div>
 

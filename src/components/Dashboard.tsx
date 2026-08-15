@@ -1,10 +1,7 @@
-import { logger } from '../shared/utils/logger';
-import React, { useState, useMemo } from 'react';
-import DOMPurify from 'dompurify';
+import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import {
   Sparkles,
-  Bot,
   Package,
   ArrowUpRight,
   AlertTriangle,
@@ -31,11 +28,7 @@ import {
 import { useStore } from '../store/useStore';
 import type { AppState } from '../store/useStore';
 import type { LedgerEntry, Product } from '../shared/types';
-import { GeminiProvider } from '../ai/providers/GeminiProvider';
-import { SalesAgent } from '../ai/agents/SalesAgent';
-import toast from 'react-hot-toast';
 import { formatDZD } from '../shared/utils/format';
-import { escapeHtml } from '../shared/utils/escapeHtml';
 
 type DashboardCustomer = {
   id: string | number;
@@ -68,9 +61,6 @@ export default function Dashboard({
   const ledger = useStore((state: AppState) => state.ledger);
   const customers = useStore((state: AppState) => state.customers);
   const documents = useStore((state: AppState) => state.documents as SalesDocument[]);
-
-  const [isGeneratingAI, setIsGeneratingAI] = useState(false);
-  const [aiReport, setAiReport] = useState<string | null>(null);
 
   const todayStr = new Date().toISOString().split('T')[0] ?? '';
 
@@ -244,57 +234,6 @@ export default function Dashboard({
 
   const COLORS = ['#6366f1', '#10b981', '#f43f5e', '#f59e0b', '#8b5cf6'];
 
-  const handleGenerateInsights = async () => {
-    setIsGeneratingAI(true);
-    try {
-      const gemini = new GeminiProvider();
-      const agent = new SalesAgent(gemini);
-
-      // تجهيز الحركات المالية لليوم من الفواتير (documents)
-      const transactions = documents
-        .filter(
-          (d: SalesDocument) =>
-            (d.type === 'invoice' || d.type === 'فاتورة') &&
-            d.date &&
-            d.date.startsWith(todayStr) &&
-            d.status !== 'cancelled' &&
-            d.status !== 'ملغاة'
-        )
-        .map((d: SalesDocument) => ({
-          id: d.id as unknown as number,
-          date: d.date,
-          items: d.items?.map(i => ({ name: i.name, qty: i.qty, price: i.price })) || [],
-          total: d.total || 0,
-          customerId: d.customerId as unknown as number,
-        }));
-
-      const insights = await agent.analyzeDaily(transactions);
-      logger.debug('📊 التحليل (Gemini AI):', insights);
-
-      const reportHtml =
-        lang === 'ar'
-          ? `📊 <b>التحليل الذكي (Gemini AI):</b><br/>
-           • المبيعات: <b>${escapeHtml(formatDZD(insights.totalRevenue))}</b> (${escapeHtml(insights.transactionCount)} فاتورة).<br/>
-           • المنتجات الأكثر مبيعاً: ${insights.topProducts.map(p => `<b>${escapeHtml(p.name)}</b> (${escapeHtml(p.soldQty)})`).join('، ') || 'لا يوجد'}.<br/>
-           • أوقات الذروة: ${escapeHtml(insights.peakHours.join('، ')) || 'غير محدد'}.<br/>
-           • <b>توصية الذكاء الاصطناعي:</b> ${escapeHtml(insights.recommendation)}`
-          : `📊 <b>Analyse IA (Gemini):</b><br/>
-           • Ventes: <b>${escapeHtml(formatDZD(insights.totalRevenue))}</b> (${escapeHtml(insights.transactionCount)} docs).<br/>
-           • Top produits: ${insights.topProducts.map(p => `<b>${escapeHtml(p.name)}</b>`).join(', ') || 'N/A'}.<br/>
-           • <b>Recommandation AI:</b> ${escapeHtml(insights.recommendation)}`;
-
-      setAiReport(reportHtml);
-      toast.success(
-        lang === 'ar' ? 'تم تحليل المبيعات بواسطة الذكاء الاصطناعي بنجاح!' : 'Analyse IA réussie !'
-      );
-    } catch (error: unknown) {
-      logger.error('AI Error:', error);
-      toast.error(lang === 'ar' ? 'فشل التحليل الذكي' : "Échec de l'analyse");
-    } finally {
-      setIsGeneratingAI(false);
-    }
-  };
-
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-10" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
       {/* Title Header */}
@@ -320,7 +259,7 @@ export default function Dashboard({
       </div>
 
       {/* Main KPI Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* WIDGET 1: FINANCIAL HEALTH */}
         <motion.div
           whileHover={{ y: -4, scale: 1.01 }}
@@ -424,67 +363,6 @@ export default function Dashboard({
               )}
             </div>
           </div>
-        </motion.div>
-
-        {/* WIDGET 3: AI INSIGHTS */}
-        <motion.div
-          whileHover={{ y: -4, scale: 1.01 }}
-          transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-          className="bg-gradient-to-br from-indigo-900 via-slate-900 to-slate-900 text-white shadow-xl rounded-3xl p-7 flex flex-col justify-between relative overflow-hidden"
-        >
-          <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-3xl"></div>
-
-          <div className="space-y-5 relative z-10">
-            <div className="flex justify-between items-center pb-4 border-b border-slate-700/50">
-              <span className="text-xs font-black text-indigo-200 uppercase flex items-center gap-2 tracking-wider">
-                <Bot className="w-4 h-4 text-indigo-400" />
-                {lang === 'ar' ? 'مركز التحليلات الذكي' : 'Analyses IA'}
-              </span>
-              <span className="text-[10px] font-black text-indigo-300 bg-indigo-900/50 border border-indigo-700/50 px-2 py-1 rounded-lg flex items-center gap-1">
-                AI Studio
-              </span>
-            </div>
-
-            <div className="space-y-3 min-h-[140px] flex flex-col justify-center">
-              {aiReport ? (
-                <div
-                  className="text-xs text-slate-300 leading-relaxed bg-slate-800/50 border border-slate-700/50 rounded-2xl p-4 animate-in fade-in duration-300"
-                  dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(aiReport) }}
-                />
-              ) : (
-                <div className="text-center py-4 space-y-4">
-                  <p className="text-xs text-slate-400 font-semibold leading-relaxed px-4">
-                    {lang === 'ar'
-                      ? 'احصل على تقرير ذكي لحظي يحلل أداء مبيعات اليوم ويقترح إجراءات للمخزن.'
-                      : 'Générez des recommandations intelligentes basées sur les données réelles.'}
-                  </p>
-                  <button
-                    onClick={handleGenerateInsights}
-                    disabled={isGeneratingAI}
-                    className="w-full py-3 bg-indigo-500 hover:bg-indigo-600 text-white rounded-xl text-xs font-black disabled:opacity-50 transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/20"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    {isGeneratingAI
-                      ? lang === 'ar'
-                        ? 'جاري التحليل...'
-                        : 'Analyse en cours...'
-                      : lang === 'ar'
-                        ? 'توليد التوصيات الذكية'
-                        : 'Générer les analyses'}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {aiReport && (
-            <button
-              onClick={() => setAiReport(null)}
-              className="w-full text-center text-[10px] font-bold text-slate-400 hover:text-white transition-colors pt-4 border-t border-slate-700/50 mt-4 relative z-10"
-            >
-              {lang === 'ar' ? 'إغلاق التقرير' : 'Fermer le rapport'}
-            </button>
-          )}
         </motion.div>
       </div>
 

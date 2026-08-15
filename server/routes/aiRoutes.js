@@ -920,7 +920,7 @@ router.post('/products/bulk-auto-categorize', requireRole('admin', 'manager'), a
       FROM products 
       WHERE category IS NULL 
          OR category = '' 
-         OR category NOT IN ('مواد أساسية', 'ألبان', 'مشروبات', 'قهوة وشاي', 'حلويات', 'منظفات')
+         OR category = 'أخرى'
     `
       )
       .all();
@@ -979,7 +979,23 @@ ${JSON.stringify(chunk)}
             }
 
             const dynamicGenAI = new GoogleGenerativeAI(geminiApiKey);
-            const model = dynamicGenAI.getGenerativeModel({ model: geminiModelName });
+            const model = dynamicGenAI.getGenerativeModel({
+              model: geminiModelName,
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'number' },
+                      category: { type: 'string' },
+                    },
+                    required: ['id', 'category'],
+                  },
+                },
+              },
+            });
             const result = await model.generateContent(prompt);
             let responseText = result.response.text().trim();
 

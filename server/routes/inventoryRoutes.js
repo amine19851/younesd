@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const { requireRole } = require('../middleware/auth');
 const { validateProduct, validateCustomer } = require('../middleware/validate');
 const router = express.Router();

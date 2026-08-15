@@ -1,4 +1,3 @@
-import type { ErpDocument, Product, Customer } from '../shared/types';
 import React, { useState, useEffect } from 'react';
 import { getMobileAppUrl } from '../config/mobileUrl';
 import type { ReactNode } from 'react';
@@ -24,7 +23,6 @@ import { translations } from '../data/translations';
 import { useStore, type AppState } from '../store/useStore';
 import { useAuth } from '../store/auth';
 import { useServerConnection } from '../hooks/useServerConnection';
-import { ChatWidget } from '../ai/components/ChatWidget';
 import { SyncIndicator } from './SyncIndicator';
 
 const menuItems = [
@@ -62,28 +60,6 @@ export default function Layout({
   const currentUser = useAuth(state => state.user);
   const hideNumbers = useStore((state: AppState) => state.hideNumbers);
   const toggleHideNumbers = useStore((state: AppState) => state.toggleHideNumbers);
-
-  const documents = useStore((state: AppState) => state.documents);
-  const products = useStore((state: AppState) => state.products);
-  const customers = useStore((state: AppState) => state.customers);
-
-  const todayStr = now.toISOString().split('T')[0] ?? '';
-  const todayInvoices = documents.filter(
-    (d: ErpDocument) =>
-      (d.type === 'invoice' || d.type === 'فاتورة') &&
-      d.date?.startsWith(todayStr) &&
-      d.status !== 'cancelled' &&
-      d.status !== 'ملغاة'
-  );
-  const todaySales = todayInvoices.reduce(
-    (sum: number, doc: ErpDocument) => sum + (doc.total || 0),
-    0
-  );
-  const todayTransactions = todayInvoices.length;
-  const lowStockCount = products.filter(
-    (p: Product) => p.shopStock + p.warehouseStock <= p.minStock
-  ).length;
-  const totalDebt = customers.reduce((sum: number, c: Customer) => sum + (c.debt || 0), 0);
 
   useServerConnection();
 
@@ -299,14 +275,6 @@ export default function Layout({
         )}
       </AnimatePresence>
 
-      <ChatWidget
-        context={{
-          todaySales,
-          todayTransactions,
-          lowStockCount,
-          totalDebt,
-        }}
-      />
       <SyncIndicator />
     </div>
   );

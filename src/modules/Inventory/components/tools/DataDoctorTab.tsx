@@ -18,6 +18,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { InventoryAPI, ProductsAPI } from '../../../../api/client';
+import { useStore, type AppState } from '../../../../store/useStore';
 import { QuickEditProductModal } from '../../../Sales/POS/components/QuickEditProductModal';
 import { SmartMergeModal } from './SmartMergeModal';
 import type { Product } from '../../../../shared/types';
@@ -87,7 +88,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
     if (e) e.stopPropagation();
     setFixing(type);
     try {
-      const res = (await InventoryAPI.fix({ category: type })) as FixResponse;
+      const res = (await InventoryAPI.fix({ type })) as FixResponse;
       if (res.success) {
         await fetchDiagnosis();
       }
@@ -114,20 +115,27 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
     }
   };
 
+  const totalProductsCount = useStore((state: AppState) => state.products.length) || 1;
+
   const getHealthScore = () => {
     if (!data) return 100;
     const d = data as Record<string, unknown[] | undefined>;
     const n = (k: string) => (Array.isArray(d[k]) ? d[k]!.length : 0);
-    const totalErrors =
-      n('loss') +
-      n('barcode') +
-      n('zeroPrice') +
-      n('negativeStock') +
-      n('zeroCost') +
-      n('uncategorized') +
-      n('missingImages') +
-      n('duplicateNames');
-    return Math.max(0, 100 - totalErrors * 1.5);
+
+    // Weight the errors based on severity
+    const criticalErrors = n('negativeStock') + n('loss'); // High severity
+    const majorErrors = n('zeroPrice') + n('zeroCost') + n('barcode') + n('duplicateNames'); // Medium severity
+    const minorErrors = n('uncategorized') + n('missingImages'); // Low severity
+
+    const weightedErrorCount = criticalErrors * 1.0 + majorErrors * 0.5 + minorErrors * 0.2;
+
+    // Calculate percentage based on total catalog size (so large catalogs aren't unfairly penalized)
+    const errorRatio = weightedErrorCount / totalProductsCount;
+
+    // Convert ratio to a 0-100 score, subtract from 100
+    const rawScore = 100 - errorRatio * 100;
+
+    return Math.max(0, Math.round(rawScore));
   };
 
   const issueTitles: Record<string, string> = {
@@ -220,12 +228,20 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                   <td
                     className={`p-4 font-black ${item.buyPrice <= 0 ? 'text-red-500' : 'text-slate-700'}`}
                   >
-                    {item.buyPrice} دج
+                    {(item.buyPrice / 100).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    دج
                   </td>
                   <td
                     className={`p-4 font-black ${item.sellPrice <= 0 || item.sellPrice < item.buyPrice ? 'text-red-500' : 'text-emerald-600'}`}
                   >
-                    {item.sellPrice} دج
+                    {(item.sellPrice / 100).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    دج
                   </td>
                   <td className="p-4">
                     <span
