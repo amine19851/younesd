@@ -458,7 +458,7 @@ export default function POSModule({
   }, [handleHoldCart]);
 
   useEffect(() => {
-    isSubmittingRef.current = isSubmitting;
+    // Removed redundant sync
   }, [isSubmitting]);
 
   useEffect(() => {
