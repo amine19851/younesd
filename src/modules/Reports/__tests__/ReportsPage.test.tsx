@@ -74,4 +74,24 @@ describe('ReportsPage Smoke Test', () => {
     const errorElements = screen.getAllByText('Network Error');
     expect(errorElements.length).toBeGreaterThan(0);
   });
+
+  it('switches to AI Insights tab', async () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<ReportsPage />);
+
+    const { fireEvent, waitFor } = await import('@testing-library/react');
+    const aiTabButton = screen.getByRole('button', { name: /التحليلات الذكية/i });
+    fireEvent.click(aiTabButton);
+
+    await waitFor(() => {
+      // Look for a text that belongs to the AIInsightsTab component
+      expect(screen.getByText('التقارير الذكية غير مفعلة')).toBeDefined();
+    });
+  });
 });

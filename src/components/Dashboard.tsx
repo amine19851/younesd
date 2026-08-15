@@ -122,12 +122,64 @@ export default function Dashboard({
     };
   }, [todayEntries]);
 
-  // 🚀 تحسين الأداء 3: حساب المنتجات الحرجة دون إعادة الترتيب العشوائي
-  const criticalProducts = useMemo(() => {
-    return products
+  // 🚀 تحسين الأداء 3: حساب المنتجات الحرجة
+  const criticalItems = useMemo(() => {
+    const alerts: Array<{
+      id: string;
+      name: string;
+      messageAr: string;
+      messageFr: string;
+      isExpiry: boolean;
+    }> = [];
+
+    const thirtyDays = new Date();
+    thirtyDays.setDate(thirtyDays.getDate() + 30);
+
+    products.forEach((p: Product) => {
+      let batches: Array<{ qty: number; expiryDate: string; batchNo: string }> = [];
+      if (typeof p.expiryBatches === 'string') {
+        try {
+          batches = JSON.parse(p.expiryBatches);
+        } catch {
+          /* ignore */
+        }
+      } else if (Array.isArray(p.expiryBatches)) {
+        batches = p.expiryBatches;
+      }
+
+      batches.forEach(b => {
+        if (b.qty > 0 && new Date(b.expiryDate) <= thirtyDays) {
+          const days = Math.ceil(
+            (new Date(b.expiryDate).getTime() - new Date().getTime()) / 86400000
+          );
+          alerts.push({
+            id: `${p.id}-exp-${b.batchNo}`,
+            name: p.name,
+            messageAr:
+              days < 0
+                ? `منتهية الصلاحية منذ ${Math.abs(days)} يوم`
+                : `تنتهي في ${days} يوم (${b.qty} وحدة)`,
+            messageFr:
+              days < 0 ? `Expiré il y a ${Math.abs(days)}j` : `Expire dans ${days}j (${b.qty} u)`,
+            isExpiry: true,
+          });
+        }
+      });
+    });
+
+    products
       .filter((p: Product) => p.shopStock <= p.minStock)
-      .sort((a: Product, b: Product) => a.shopStock - b.shopStock)
-      .slice(0, 5);
+      .forEach((p: Product) => {
+        alerts.push({
+          id: p.id.toString(),
+          name: p.name,
+          messageAr: `المخزون: ${p.shopStock} (الحد: ${p.minStock})`,
+          messageFr: `Stock: ${p.shopStock} (Alerte: ${p.minStock})`,
+          isExpiry: false,
+        });
+      });
+
+    return alerts.sort((a, _b) => (a.isExpiry ? -1 : 1)).slice(0, 6);
   }, [products]);
 
   // 🚀 تحسين الأداء 4: حساب ديون الزبائن
@@ -335,30 +387,30 @@ export default function Dashboard({
               </span>
               <span className="text-[10px] font-black text-rose-600 bg-rose-50 border border-rose-100 px-2 py-1 rounded-lg flex items-center gap-1">
                 <AlertTriangle className="w-3 h-3" />
-                {criticalProducts.length} {lang === 'ar' ? 'نواقص' : 'alertes'}
+                {criticalItems.length} {lang === 'ar' ? 'تنبيه' : 'alertes'}
               </span>
             </div>
 
             <div className="space-y-3 overflow-y-auto max-h-[160px] custom-scrollbar pr-2">
-              {criticalProducts.length === 0 ? (
+              {criticalItems.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-6 text-slate-400 opacity-70">
                   <ShieldCheck className="w-10 h-10 mb-2 text-emerald-500" />
                   <span className="text-xs font-bold">
-                    {lang === 'ar' ? 'المخزون ممتاز، لا توجد نواقص.' : 'Stock optimal.'}
+                    {lang === 'ar' ? 'المخزون مثالي لا يوجد نواقص.' : 'Stock optimal.'}
                   </span>
                 </div>
               ) : (
-                criticalProducts.map((p: Product) => (
+                criticalItems.map(item => (
                   <div
-                    key={p.id}
+                    key={item.id}
                     className="flex justify-between items-center p-3 bg-slate-50/80 hover:bg-slate-100 rounded-xl transition-all border border-slate-100"
                   >
                     <div>
-                      <p className="text-xs font-bold text-slate-800">{p.name}</p>
-                      <p className="text-[10px] text-rose-500 font-bold mt-0.5">
-                        {lang === 'ar'
-                          ? `متوفر: ${p.shopStock} (الحد: ${p.minStock})`
-                          : `Stock: ${p.shopStock} (Alerte: ${p.minStock})`}
+                      <p className="text-xs font-bold text-slate-800">{item.name}</p>
+                      <p
+                        className={`text-[10px] font-bold mt-0.5 ${item.isExpiry ? 'text-amber-500' : 'text-rose-500'}`}
+                      >
+                        {lang === 'ar' ? item.messageAr : item.messageFr}
                       </p>
                     </div>
                     <button

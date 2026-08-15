@@ -1,6 +1,4 @@
 import { toCents, fromCents, addCents, subCents, mulCents, settleTotalCents } from './money';
-import { CartLineSchema } from '../../schemas/zodSchemas';
-import { logDiagnostic } from '../../utils/diagnostics';
 
 export interface CartItemMath {
   price: number;
@@ -34,12 +32,7 @@ export function calculateCartTotals(
   const lineBuysCents: number[] = [];
   const count = cart.length;
 
-  for (const rawItem of cart) {
-    const parsed = CartLineSchema.safeParse(rawItem);
-    if (!parsed.success) {
-      logDiagnostic('warn', 'Invalid item ignored/coerced in cart totals', parsed.error);
-    }
-    const item = parsed.success ? parsed.data : { ...rawItem, price: 0, buyPrice: 0, qty: 0 };
+  for (const item of cart) {
     lineSubsCents.push(mulCents(toCents(item.price || 0), item.qty || 0));
     lineBuysCents.push(mulCents(toCents(item.buyPrice || 0), item.qty || 0));
   }

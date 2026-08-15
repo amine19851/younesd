@@ -72,12 +72,14 @@ const ErrorState = ({ message, onRetry }: { message: string; onRetry: () => void
 );
 
 import { AuditLogsTab } from './components/AuditLogsTab';
+import { AIInsightsTab } from './components/AIInsightsTab';
+import { Sparkles } from 'lucide-react';
 
 // --- MAIN PAGE ---
 
 export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [datePreset, setDatePreset] = useState('today');
-  const [activeTab, setActiveTab] = useState<'reports' | 'audit'>('reports');
+  const [activeTab, setActiveTab] = useState<'reports' | 'audit' | 'ai'>('reports');
 
   // Convert preset to absolute YYYY-MM-DD
   const filters = useMemo(() => {
@@ -158,11 +160,26 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         >
           سجل النشاطات (Audit)
         </button>
+        <button
+          onClick={() => setActiveTab('ai')}
+          className={`pb-3 font-bold px-2 border-b-2 transition-colors flex items-center gap-2 ${
+            activeTab === 'ai'
+              ? 'border-purple-600 text-purple-700'
+              : 'border-transparent text-purple-500/70 hover:text-purple-600'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          التحليلات الذكية (AI)
+        </button>
       </div>
 
       {activeTab === 'audit' ? (
         <div className="p-6 flex-1 overflow-auto">
           <AuditLogsTab />
+        </div>
+      ) : activeTab === 'ai' ? (
+        <div className="p-6 flex-1 overflow-auto">
+          <AIInsightsTab />
         </div>
       ) : (
         <>
