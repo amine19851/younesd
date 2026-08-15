@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -143,11 +143,15 @@ export const CheckoutModal = ({
   const isConfirmDisabled =
     isCreditDisabled || isCashShort || confirming || isDebtSettlementEmpty || isOverLimitPurchase;
 
+  const confirmingRef = useRef(false);
   const handleConfirm = useCallback(async () => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
     setConfirming(true);
     try {
       await onConfirmSale({ sendWhatsApp: false, addChangeToCredit: true });
     } finally {
+      confirmingRef.current = false;
       setConfirming(false);
     }
   }, [onConfirmSale]);
@@ -155,12 +159,13 @@ export const CheckoutModal = ({
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && !isConfirmDisabled && !isSubmitting && !confirming) handleConfirm();
+      if (e.key === 'Enter' && !isConfirmDisabled && !isSubmitting && !confirmingRef.current)
+        handleConfirm();
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [isOpen, isConfirmDisabled, handleConfirm, onClose, confirming, isSubmitting]);
+  }, [isOpen, isConfirmDisabled, handleConfirm, onClose, isSubmitting]);
 
   if (!isOpen) return null;
 

@@ -1,5 +1,6 @@
 import { logger } from '../shared/utils/logger';
 import React, { useState, useMemo } from 'react';
+import DOMPurify from 'dompurify';
 import { motion } from 'framer-motion';
 import {
   Sparkles,
@@ -396,7 +397,7 @@ export default function Dashboard({
               {aiReport ? (
                 <div
                   className="text-xs text-slate-300 leading-relaxed bg-slate-800/50 border border-slate-700/50 rounded-2xl p-4 animate-in fade-in duration-300"
-                  dangerouslySetInnerHTML={{ __html: aiReport }}
+                  dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(aiReport) }}
                 />
               ) : (
                 <div className="text-center py-4 space-y-4">
