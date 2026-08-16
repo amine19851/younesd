@@ -52,7 +52,7 @@ describe('ProductForm Smoke Test', () => {
     expect((nameInput as HTMLInputElement).value).toBe('Test Product');
 
     // Buy Price
-    const buyPriceLabel = screen.getByText(/سعر الشراء \(التكلفة للوحدة\)/i);
+    const buyPriceLabel = screen.getByText(/سعر الشراء \(التكلفة\)/i);
     const buyPriceInput = buyPriceLabel.nextElementSibling?.querySelector('input');
     if (buyPriceInput) {
       fireEvent.change(buyPriceInput, { target: { value: '10' } });
@@ -66,7 +66,7 @@ describe('ProductForm Smoke Test', () => {
     }
 
     // Carton Buy Price
-    const cartonLabel = screen.getByText(/سعر شراء الكرتونة/i);
+    const cartonLabel = screen.getByText(/سعر الكرتونة/i);
     const cartonInput = cartonLabel.nextElementSibling?.querySelector('input');
     if (cartonInput) {
       fireEvent.change(cartonInput, { target: { value: '240' } });
