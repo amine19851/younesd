@@ -3,7 +3,6 @@ import { motion } from 'framer-motion';
 import { Users, AlertTriangle, Ban, Banknote } from 'lucide-react';
 import type { Customer } from '../../../../shared/types';
 import { toCents } from '../../../../core/financial/money';
-import { useStore, type AppState } from '../../../../store/useStore';
 import { AreaChart, Area, ResponsiveContainer } from 'recharts';
 import { formatDZD } from '../../../../shared/utils/format';
 
@@ -12,8 +11,6 @@ interface DebtKPICardsProps {
 }
 
 export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
-  const hideNumbers = useStore((state: AppState) => state.hideNumbers);
-
   const stats = useMemo(() => {
     let totalReceivables = 0;
     let debtorsCount = 0;
@@ -47,7 +44,7 @@ export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
   const cards = [
     {
       label: 'مجموع الكريدي',
-      value: hideNumbers ? '•••• د.ج' : `${formatDZD(stats.totalReceivables)}`,
+      value: `${formatDZD(stats.totalReceivables)}`,
       icon: Banknote,
       bg: 'bg-gradient-to-br from-rose-50 to-rose-100/50 border-rose-200/60',
       textColor: 'text-rose-700',

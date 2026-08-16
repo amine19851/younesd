@@ -14,13 +14,10 @@ import {
   Zap,
   Smartphone,
   X,
-  Eye,
-  EyeOff,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 import { translations } from '../data/translations';
-import { useStore, type AppState } from '../store/useStore';
 import { useAuth } from '../store/auth';
 import { useServerConnection } from '../hooks/useServerConnection';
 import { SyncIndicator } from './SyncIndicator';
@@ -58,8 +55,6 @@ export default function Layout({
   const mobileAppUrl = getMobileAppUrl();
 
   const currentUser = useAuth(state => state.user);
-  const hideNumbers = useStore((state: AppState) => state.hideNumbers);
-  const toggleHideNumbers = useStore((state: AppState) => state.toggleHideNumbers);
 
   useServerConnection();
 
@@ -150,19 +145,6 @@ export default function Layout({
           <div className="hidden lg:flex items-center px-3 py-1.5 bg-white rounded-lg border border-slate-200/60 shadow-sm font-mono text-[11px] font-bold text-slate-500">
             {time.toLocaleTimeString('fr-DZ')}
           </div>
-
-          {/* Privacy Toggle */}
-          <button
-            onClick={toggleHideNumbers}
-            title={hideNumbers ? 'إظهار الأرقام' : 'إخفاء الأرقام'}
-            className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center transition-all shadow-sm"
-          >
-            {hideNumbers ? (
-              <EyeOff size={16} className="text-pink-500" />
-            ) : (
-              <Eye size={16} className="text-slate-500" />
-            )}
-          </button>
 
           {/* QR Code */}
           <button

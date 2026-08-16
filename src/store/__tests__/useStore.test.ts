@@ -37,14 +37,7 @@ vi.mock('../../db/outbox', () => ({
 
 describe('useStore', () => {
   it('updates simple states correctly', () => {
-    const { setHideNumbers, toggleHideNumbers, toggleTrainingMode, setUsers, updateSettings } =
-      useStore.getState();
-
-    setHideNumbers(true);
-    expect(useStore.getState().hideNumbers).toBe(true);
-
-    toggleHideNumbers();
-    expect(useStore.getState().hideNumbers).toBe(false);
+    const { toggleTrainingMode, setUsers, updateSettings } = useStore.getState();
 
     const wasTraining = useStore.getState().isTrainingMode;
     toggleTrainingMode();
