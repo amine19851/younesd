@@ -7,6 +7,7 @@ import { useStore, type AppState } from '../../../store/useStore';
 import type { Product } from '../../../shared/types';
 import { ProductsAPI } from '../../../api/client';
 import { uuid } from '../../../lib/uuid';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 
 type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
 type ProductFormData = {
@@ -184,6 +185,12 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
     imageUrl: '',
   });
+
+  useBarcodeScanner(scannedBarcode => {
+    if (isOpen) {
+      setFormData(prev => ({ ...prev, barcode: scannedBarcode }));
+    }
+  }, isOpen);
 
   const [newBarcode, setNewBarcode] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -403,20 +410,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       return;
     }
 
-    if (
-      bPrice >= 0 &&
-      (sPrice <= bPrice ||
-        (wholesalePrice > 0 && wholesalePrice <= bPrice) ||
-        (semiWholesalePrice > 0 && semiWholesalePrice <= bPrice))
-    ) {
-      notify.warning(
-        lang === 'ar'
-          ? 'يجب أن تكون جميع أسعار البيع أكبر من سعر الشراء'
-          : 'All sale prices must be greater than purchase price'
-      );
-      setIsSubmitting(false);
-      return;
-    }
+    // The frontend block for selling below buy price was removed
 
     // Instead of mutating formData, we create a normalized version
     const normalizedFormData = {
@@ -735,7 +729,12 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                     <div className="w-8 h-8 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center text-sm font-black">
                       2
                     </div>
-                    <h3 className="font-bold text-slate-800">الباركودات</h3>
+                    <div>
+                      <h3 className="font-bold text-slate-800">الباركودات</h3>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        يمكنك تمرير الماسح الضوئي وسيتم التقاط الباركود تلقائياً
+                      </p>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
