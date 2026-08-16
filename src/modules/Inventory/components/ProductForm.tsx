@@ -7,7 +7,6 @@ import { useStore, type AppState } from '../../../store/useStore';
 import type { Product } from '../../../shared/types';
 import { ProductsAPI } from '../../../api/client';
 import { uuid } from '../../../lib/uuid';
-import { toCents, fromCents } from '../../../core/financial/money';
 
 type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
 type ProductFormData = {
@@ -251,12 +250,12 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
           unitType: p.unitType || 'piece',
           unitsPerPack: p.unitsPerPack || 1,
           wholesaleBarcode: p.wholesaleBarcode || '',
-          buyPrice: fromCents(p.buyPrice || 0),
-          buyPriceCarton: fromCents((p.buyPrice || 0) * (p.unitsPerPack || 1)),
-          sellPrice: fromCents(p.sellPrice || 0),
-          creditPrice: fromCents(p.creditPrice || 0),
-          wholesalePrice: fromCents(p.wholesalePrice || 0),
-          semiWholesalePrice: fromCents(p.semiWholesalePrice || 0),
+          buyPrice: Number(p.buyPrice || 0),
+          buyPriceCarton: Number(p.buyPrice || 0) * (p.unitsPerPack || 1),
+          sellPrice: Number(p.sellPrice || 0),
+          creditPrice: Number(p.creditPrice || 0),
+          wholesalePrice: Number(p.wholesalePrice || 0),
+          semiWholesalePrice: Number(p.semiWholesalePrice || 0),
           shopStock: p.shopStock || 0,
           warehouseStock: p.warehouseStock || 0,
           minStock: p.minStock || 10,
@@ -384,10 +383,10 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       wholesalePrice = 0,
       semiWholesalePrice = 0;
     try {
-      bPrice = toCents(formData.buyPrice || 0);
-      sPrice = toCents(formData.sellPrice || 0);
-      wholesalePrice = formData.wholesalePrice ? toCents(formData.wholesalePrice) : 0;
-      semiWholesalePrice = formData.semiWholesalePrice ? toCents(formData.semiWholesalePrice) : 0;
+      bPrice = Number(formData.buyPrice || 0);
+      sPrice = Number(formData.sellPrice || 0);
+      wholesalePrice = formData.wholesalePrice ? Number(formData.wholesalePrice) : 0;
+      semiWholesalePrice = formData.semiWholesalePrice ? Number(formData.semiWholesalePrice) : 0;
     } catch {
       notify.error(lang === 'ar' ? 'صيغة السعر غير صحيحة' : 'Invalid price format');
       setIsSubmitting(false);
@@ -495,12 +494,12 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
         setIsSubmitting(false);
       }
     } else {
-      // Create mode
       const newId = `tmp_${uuid()}`;
+      const generatedBarcode = Math.floor(10000000 + Math.random() * 90000000).toString();
       const item: Product & { idempotencyKey?: string } = {
         id: newId,
         idempotencyKey,
-        barcode: normalizedFormData.barcode || '',
+        barcode: normalizedFormData.barcode?.trim() || generatedBarcode,
         wholesaleBarcode:
           normalizedFormData.wholesaleBarcode ||
           (normalizedFormData.barcode ? normalizedFormData.barcode + '-W' : ''),
@@ -706,7 +705,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                   </div>
 
                   {/* نوع الوحدة — pills */}
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4">
                     <div>
                       <FieldLabel>نوع الوحدة</FieldLabel>
                       <div className="flex gap-1.5">
@@ -726,25 +725,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                           </button>
                         ))}
                       </div>
-                    </div>
-                    <div>
-                      <FieldLabel>الوحدات في الكرتون</FieldLabel>
-                      <input
-                        type="number"
-                        min="1"
-                        value={formData.unitsPerPack}
-                        onFocus={selectNumericInputOnFocus}
-                        onMouseUp={keepNumericSelectionOnMouseUp}
-                        onChange={e => {
-                          const units = Number(e.target.value) || 1;
-                          setFormData({
-                            ...formData,
-                            unitsPerPack: units,
-                            buyPriceCarton: Number(formData.buyPrice || 0) * units,
-                          });
-                        }}
-                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all font-medium text-sm"
-                      />
                     </div>
                   </div>
                 </div>
@@ -875,9 +855,30 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                   </div>
 
                   {/* سعر الشراء + البيع */}
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-4">
                     <div>
-                      <FieldLabel required>سعر الشراء (التكلفة للوحدة)</FieldLabel>
+                      <FieldLabel>الوحدات في الكرتون</FieldLabel>
+                      <input
+                        type="number"
+                        min="1"
+                        value={formData.unitsPerPack}
+                        onFocus={selectNumericInputOnFocus}
+                        onMouseUp={keepNumericSelectionOnMouseUp}
+                        onChange={e => {
+                          const units = Number(e.target.value) || 1;
+                          setFormData({
+                            ...formData,
+                            unitsPerPack: units,
+                            buyPriceCarton: parseFloat(
+                              ((Number(formData.buyPrice) || 0) * units).toFixed(2)
+                            ),
+                          });
+                        }}
+                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all font-medium text-sm"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel required>سعر الشراء (التكلفة)</FieldLabel>
                       <PriceField
                         value={formData.buyPrice}
                         onChange={e => {
@@ -885,7 +886,9 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                           setFormData({
                             ...formData,
                             buyPrice: val,
-                            buyPriceCarton: (Number(val) || 0) * (formData.unitsPerPack || 1),
+                            buyPriceCarton: parseFloat(
+                              ((Number(val) || 0) * (formData.unitsPerPack || 1)).toFixed(2)
+                            ),
                           });
                         }}
                         onFocus={selectNumericInputOnFocus}
@@ -895,7 +898,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                       />
                     </div>
                     <div>
-                      <FieldLabel>سعر شراء الكرتونة</FieldLabel>
+                      <FieldLabel>سعر الكرتونة</FieldLabel>
                       <PriceField
                         value={formData.buyPriceCarton}
                         onChange={e => {
@@ -904,7 +907,10 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                           setFormData({
                             ...formData,
                             buyPriceCarton: cartonVal,
-                            buyPrice: cartonVal === '' ? '' : Number(cartonVal) / units,
+                            buyPrice:
+                              cartonVal === ''
+                                ? ''
+                                : parseFloat((Number(cartonVal) / units).toFixed(2)),
                           });
                         }}
                         onFocus={selectNumericInputOnFocus}
@@ -922,15 +928,15 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                       onMouseUp={keepNumericSelectionOnMouseUp}
                       onBlur={() => {
                         try {
-                          const val = toCents(formData.sellPrice || 0);
+                          const val = Number(formData.sellPrice || 0);
                           if (val > 0) {
                             // Only auto-fill wholesale if they are empty
                             const newWholesale = !formData.wholesalePrice
-                              ? fromCents(Math.round((val * 0.95) / 500) * 500)
+                              ? Math.round((val * 0.95) / 5) * 5
                               : formData.wholesalePrice;
 
                             const newSemi = !formData.semiWholesalePrice
-                              ? fromCents(Math.round((val * 0.97) / 500) * 500)
+                              ? Math.round((val * 0.97) / 5) * 5
                               : formData.semiWholesalePrice;
 
                             setFormData({
