@@ -15,7 +15,6 @@ import {
   MessageCircle,
   Wallet,
 } from 'lucide-react';
-import { useStore, type AppState } from '../../../../store/useStore';
 import type { Customer } from '../../../../shared/types';
 import { formatDZD } from '../../../../shared/utils/format';
 import { toCents } from '../../../../core/financial/money';
@@ -42,7 +41,6 @@ export const CustomersList = ({
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('الكل');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const hideNumbers = useStore((state: AppState) => state.hideNumbers);
 
   const categories = ['الكل', 'عادي', 'زبون حي', 'VIP', 'تاجر جملة'];
 
@@ -244,7 +242,7 @@ export const CustomersList = ({
                       {/* Phone Info */}
                       <div className="flex items-center gap-2 text-slate-500 text-xs font-semibold mb-5 bg-slate-50 border border-slate-100 p-2.5 rounded-xl w-fit">
                         <Phone className="w-3.5 h-3.5" />
-                        <span dir="ltr">{hideNumbers ? '05•• •• •• ••' : cust.phone}</span>
+                        <span dir="ltr">{}</span>
                       </div>
 
                       {/* Debt Section */}
@@ -257,20 +255,14 @@ export const CustomersList = ({
                             <span
                               className={`font-black text-xl font-mono ${cust.debt > 0 ? 'text-rose-600' : 'text-emerald-600'}`}
                             >
-                              {hideNumbers ? '••••' : formatDZD(cust.debt)}
+                              {}
                             </span>
                           </div>
                           <div className="flex flex-col text-left">
                             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">
                               سقف الكريدي
                             </span>
-                            <span className="font-bold text-sm font-mono text-slate-600">
-                              {hideNumbers
-                                ? '••••'
-                                : cust.creditLimit === null
-                                  ? 'غير محدود'
-                                  : formatDZD(cust.creditLimit)}
-                            </span>
+                            <span className="font-bold text-sm font-mono text-slate-600">{}</span>
                           </div>
                         </div>
 
@@ -362,8 +354,7 @@ export const CustomersList = ({
                                     className="text-xs text-slate-400 font-mono mt-0.5 flex items-center gap-1"
                                     dir="ltr"
                                   >
-                                    <Phone className="w-3 h-3" />{' '}
-                                    {hideNumbers ? '05•• •• •• ••' : cust.phone}
+                                    <Phone className="w-3 h-3" /> {}
                                   </p>
                                 </div>
                               </div>
@@ -381,9 +372,7 @@ export const CustomersList = ({
                                 {cust.category}
                               </span>
                             </td>
-                            <td className="p-4 font-mono font-black text-rose-600 text-base">
-                              {hideNumbers ? '••••' : formatDZD(cust.debt)}
-                            </td>
+                            <td className="p-4 font-mono font-black text-rose-600 text-base">{}</td>
                             <td className="p-4 pr-0">
                               <div className="flex flex-col gap-1.5">
                                 <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 px-1">

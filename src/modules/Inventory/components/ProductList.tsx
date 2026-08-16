@@ -18,7 +18,7 @@ import { getAssetUrl } from '../../../api/client';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
 import type { Product } from '../../../shared/types';
-import { fromCents } from '../../../core/financial/money';
+
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
 interface ProductListProps {
@@ -210,7 +210,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
       );
     }
 
-    const displayValue = isPriceField ? fromCents(Number(p[field]) || 0) : (p[field] ?? 0);
+    const displayValue = Number(p[field]) || 0;
 
     return (
       <div
@@ -464,7 +464,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
                   )}
                   <div className="absolute top-2 right-2 flex flex-col gap-1">
                     <span className="px-2 py-1 bg-white/90 backdrop-blur text-indigo-700 text-xs font-bold rounded-lg shadow-sm border border-indigo-100">
-                      {fromCents(p.sellPrice || 0).toLocaleString('en-US')}دج
+                      {Number(p.sellPrice || 0).toLocaleString('en-US')}دج
                     </span>
                   </div>
                   {p.status === 'low' && (

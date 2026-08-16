@@ -29,9 +29,7 @@ import {
 import type { Customer } from '../../../../shared/types';
 import { toCents } from '../../../../core/financial/money';
 import type { LedgerEntry } from './CustomerLedger';
-import { useStore, type AppState } from '../../../../store/useStore';
 import { formatDZD } from '../../../../shared/utils/format';
-import { lineTotal } from '../../../../core/financial/money';
 
 interface CustomerProfileProps {
   customer: Customer;
@@ -50,8 +48,6 @@ export const CustomerProfile = ({
   onCollectPayment,
   onViewInvoice,
 }: CustomerProfileProps) => {
-  const hideNumbers = useStore((state: AppState) => state.hideNumbers);
-
   // Calculations for stats
   const { totalPurchases, totalPayments, chartData } = useMemo(() => {
     let purchases = 0;
@@ -141,7 +137,7 @@ export const CustomerProfile = ({
             </div>
             <div className="flex flex-wrap items-center gap-3 sm:gap-4 mt-2 text-sm font-semibold text-slate-500">
               <span className="flex items-center gap-1.5 font-mono bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
-                <Phone size={14} /> {hideNumbers ? '05•• •• •• ••' : customer.phone}
+                <Phone size={14} /> {}
               </span>
               {customer.address && (
                 <span className="flex items-center gap-1.5 bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
@@ -184,7 +180,7 @@ export const CustomerProfile = ({
                 </span>
                 <div className="flex items-baseline gap-2">
                   <span className="text-4xl font-black font-mono text-indigo-600 tracking-tight">
-                    {hideNumbers ? '••••' : formatDZD(customer.debt)}
+                    {}
                   </span>
                 </div>
               </div>
@@ -193,13 +189,7 @@ export const CustomerProfile = ({
               <span className="text-slate-400 font-bold text-xs uppercase mb-1">
                 سقف الكريدي المسموح
               </span>
-              <span className="text-xl font-bold font-mono text-slate-600">
-                {hideNumbers
-                  ? '••••'
-                  : customer.creditLimit === null
-                    ? 'غير محدود'
-                    : formatDZD(customer.creditLimit)}
-              </span>
+              <span className="text-xl font-bold font-mono text-slate-600">{}</span>
             </div>
           </div>
 
@@ -209,7 +199,7 @@ export const CustomerProfile = ({
               <span
                 className={`text-sm font-black ${isOverLimit ? 'text-rose-500' : isNearLimit ? 'text-amber-500' : 'text-indigo-500'}`}
               >
-                {hideNumbers ? '••%' : `${limitUsedPercentage.toFixed(1)}%`}
+                {limitUsedPercentage.toFixed(1)}%
               </span>
             </div>
             <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
@@ -267,7 +257,7 @@ export const CustomerProfile = ({
                 <ShoppingCart size={14} className="text-rose-400" /> إجمالي مشتريات الكريدي
               </div>
               <span className="font-mono font-black text-slate-800 text-xl pl-6">
-                {hideNumbers ? '••••' : formatDZD(totalPurchases)}
+                {formatDZD(totalPurchases)}
               </span>
             </div>
             <div className="flex flex-col gap-1 p-3 bg-emerald-50/50 rounded-xl border border-emerald-100">
@@ -276,7 +266,7 @@ export const CustomerProfile = ({
                 والتسديدات
               </div>
               <span className="font-mono font-black text-emerald-600 text-xl pl-6">
-                {hideNumbers ? '••••' : formatDZD(totalPayments)}
+                {formatDZD(totalPayments)}
               </span>
             </div>
           </div>
@@ -323,7 +313,7 @@ export const CustomerProfile = ({
                 tick={{ fontSize: 12, fill: '#64748b' }}
                 axisLine={false}
                 tickLine={false}
-                tickFormatter={(val: number) => (!hideNumbers ? formatDZD(val) : '•••')}
+                tickFormatter={(val: number) => formatDZD(val)}
               />
               <RechartsTooltip
                 contentStyle={{
@@ -332,10 +322,7 @@ export const CustomerProfile = ({
                   boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)',
                   fontFamily: 'inherit',
                 }}
-                formatter={(value: unknown) => [
-                  !hideNumbers ? formatDZD(Number(value) || 0) : '••••',
-                  '',
-                ]}
+                formatter={(value: unknown) => [formatDZD(Number(value) || 0), '']}
               />
               <Area
                 type="monotone"
@@ -473,9 +460,7 @@ export const CustomerProfile = ({
                                           </span>
                                         </span>
                                         <span className="font-mono font-black text-slate-800 shrink-0">
-                                          {hideNumbers
-                                            ? '••••'
-                                            : formatDZD(lineTotal(item.price, item.qty))}
+                                          {}
                                         </span>
                                       </div>
                                     )
@@ -488,10 +473,10 @@ export const CustomerProfile = ({
                         <td
                           className={`p-4 text-center font-mono font-black text-base ${isSale ? 'text-rose-600' : 'text-emerald-600'}`}
                         >
-                          {hideNumbers ? '••••' : `${isSale ? '+' : '-'}${formatDZD(entry.amount)}`}
+                          {`${isSale ? '+' : '-'}${formatDZD(entry.amount)}`}
                         </td>
                         <td className="p-4 text-center font-mono font-black text-indigo-700 bg-indigo-50/20">
-                          {hideNumbers ? '••••' : formatDZD(entry.balanceAfter)}
+                          {formatDZD(entry.balanceAfter)}
                         </td>
                       </motion.tr>
                     );

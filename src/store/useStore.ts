@@ -68,7 +68,6 @@ export interface AppState {
     creditMarkupPct?: number;
     [key: string]: unknown;
   };
-  hideNumbers: boolean;
 
   users: AppUser[];
 
@@ -121,8 +120,6 @@ export interface AppState {
   updateProductsDelta: (changedProducts: Partial<Product>[]) => Promise<void>;
   updateSettings: (newSettings: Partial<AppState['settings']>) => void;
   isDateLocked: (date: string) => boolean;
-  setHideNumbers: (val: boolean) => void;
-  toggleHideNumbers: () => void;
   isTrainingMode: boolean;
   toggleTrainingMode: () => void;
 
@@ -161,7 +158,6 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
     allowNegativeStock: true, // Default to true as it is common in small businesses
     creditMarkupPct: 5, // Default markup for credit sales is 5%
   },
-  hideNumbers: false,
   isTrainingMode: false,
   isHydrated: false,
   users: [],
@@ -381,8 +377,6 @@ const createAppState: StateCreator<AppState, [], []> = (set, get) => ({
     return d1 <= d2;
   },
 
-  setHideNumbers: (val: boolean) => set({ hideNumbers: val }),
-  toggleHideNumbers: () => set((state: AppState) => ({ hideNumbers: !state.hideNumbers })),
   toggleTrainingMode: () => set((state: AppState) => ({ isTrainingMode: !state.isTrainingMode })),
   setUsers: (users: AppUser[]) => set({ users }),
 
