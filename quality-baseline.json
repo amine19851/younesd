@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 105,
-  "tests": 544,
+  "testFiles": 106,
+  "tests": 559,
   "coverage": {
     "lines": 59.53,
     "statements": 58.53,
-    "functions": 53.98,
+    "functions": 54.22,
     "branches": 48.03
   },
   "coverageTolerance": 0.15,
