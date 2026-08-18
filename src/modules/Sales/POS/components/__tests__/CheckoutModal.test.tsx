@@ -1,11 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { CheckoutModal } from '../CheckoutModal';
 
 describe('CheckoutModal', () => {
-  const mockOnConfirmSale = vi.fn();
+  const mockOnConfirmSale = vi.fn().mockResolvedValue(undefined);
   const mockSetCashReceived = vi.fn();
   const mockSetPaymentMethod = vi.fn();
 
@@ -70,11 +70,13 @@ describe('CheckoutModal', () => {
     expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
   });
 
-  it('renders with exact cash', () => {
+  it('renders with exact cash', async () => {
     const customProps: any = { ...defaultProps, cashReceived: 100 };
     const { getByText } = render(<CheckoutModal {...customProps} />);
     const confirmBtn = getByText('إتمام العملية وطباعة الفاتورة');
-    fireEvent.click(confirmBtn);
+    await act(async () => {
+      fireEvent.click(confirmBtn);
+    });
     expect(mockOnConfirmSale).toHaveBeenCalled();
   });
 
