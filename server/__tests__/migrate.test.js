@@ -30,7 +30,7 @@ describe('SQLite Migration Runner', () => {
     runMigrations(db, { migrationsDir });
 
     const version = db.pragma('user_version', { simple: true });
-    expect(version).toBe(6);
+    expect(version).toBe(7);
 
     const row = db
       .prepare('SELECT * FROM _migrations WHERE name = ?')
@@ -43,7 +43,7 @@ describe('SQLite Migration Runner', () => {
     // Second run should be idempotent
     runMigrations(db, { migrationsDir });
     const count = db.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(6);
+    expect(count).toBe(7);
     db.close();
   });
 
@@ -85,7 +85,7 @@ describe('SQLite Migration Runner', () => {
     const appDb = dbModule.db;
 
     const version = appDb.pragma('user_version', { simple: true });
-    expect(version).toBe(6);
+    expect(version).toBe(7);
 
     const count = appDb.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
     expect(count).toBeGreaterThanOrEqual(4);
