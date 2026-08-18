@@ -36,9 +36,11 @@ router.post('/auth/login', loginLimiter, (req, res) => {
     const ok = stored.startsWith('$2') && bcrypt.compareSync(password, stored);
     if (!ok) return res.status(401).json({ error: 'invalid credentials' });
 
-    const token = jwt.sign({ uid: user.id, username: user.username, role: user.role }, JWT_SECRET, {
-      expiresIn: JWT_EXPIRES_IN,
-    });
+    const token = jwt.sign(
+      { uid: user.id, username: user.username, role: user.role, tokenVersion: user.token_version },
+      JWT_SECRET,
+      { expiresIn: JWT_EXPIRES_IN }
+    );
     return res.json({
       token,
       id: user.id,
@@ -73,10 +75,9 @@ router.post('/auth/change-password', authMiddleware, (req, res) => {
     return res.status(401).json({ error: 'Current password is incorrect.' });
   }
   const newHash = bcrypt.hashSync(newPassword, 10);
-  db.prepare(`UPDATE app_users SET password_hash = ?, must_change_password = 0 WHERE id = ?`).run(
-    newHash,
-    user.id
-  );
+  db.prepare(
+    `UPDATE app_users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?`
+  ).run(newHash, user.id);
   res.json({ success: true });
 });
 
@@ -141,7 +142,7 @@ router.post('/auth/recover', loginLimiter, (req, res) => {
     const newHash = bcrypt.hashSync(newPassword, 10);
     const result = db
       .prepare(
-        `UPDATE app_users SET password_hash = ?, must_change_password = 0 WHERE username = 'admin'`
+        `UPDATE app_users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE username = 'admin'`
       )
       .run(newHash);
 
