@@ -21,8 +21,20 @@ function authMiddleware(req, res, next) {
   const token = h.startsWith('Bearer ') ? h.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Login token required' });
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    return next();
+    const decoded = jwt.verify(token, JWT_SECRET);
+    try {
+      const { db } = require('../db');
+      const user = db
+        .prepare('SELECT status, token_version FROM app_users WHERE id = ?')
+        .get(decoded.uid);
+      if (!user || user.status !== 'active' || user.token_version !== decoded.tokenVersion) {
+        return res.status(401).json({ error: 'Token revoked or account disabled' });
+      }
+      req.user = decoded;
+      return next();
+    } catch {
+      return res.status(503).json({ error: 'Authentication service unavailable' });
+    }
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }

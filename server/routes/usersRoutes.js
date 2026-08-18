@@ -98,6 +98,9 @@ router.put('/users/:id', (req, res) => {
     }
 
     if (updates.length > 0) {
+      if (status || new_password || role) {
+        updates.push('token_version = token_version + 1');
+      }
       params.push(id);
       db.prepare(`UPDATE app_users SET ${updates.join(', ')} WHERE id = ?`).run(...params);
     }

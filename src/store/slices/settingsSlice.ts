@@ -1,0 +1,128 @@
+import { StateCreator } from 'zustand';
+import { AppState, AppUser } from '../storeTypes';
+import {
+  parseProduct,
+  parseCustomer,
+  parseLedgerEntry,
+  parseDocument,
+} from '../../shared/utils/parseProduct';
+import { db } from '../../db/database';
+import { logger } from '../../shared/utils/logger';
+
+export const createSettingsSlice: StateCreator<
+  AppState,
+  [],
+  [],
+  AppState['settings'] extends unknown
+    ? Pick<
+        AppState,
+        | 'settings'
+        | 'users'
+        | 'isTrainingMode'
+        | 'isHydrated'
+        | 'lastSyncTimestamp'
+        | 'updateSettings'
+        | 'isDateLocked'
+        | 'toggleTrainingMode'
+        | 'setUsers'
+        | 'triggerSyncUpdate'
+        | 'loadData'
+        | 'loadCoreData'
+        | 'loadBackgroundData'
+      >
+    : never
+> = (set, get) => ({
+  settings: {
+    allowNegativeStock: true,
+    creditMarkupPct: 5,
+  },
+  isTrainingMode: false,
+  isHydrated: false,
+  users: [],
+  lastSyncTimestamp: Date.now(),
+
+  triggerSyncUpdate: () => set({ lastSyncTimestamp: Date.now() }),
+
+  updateSettings: (newSettings: Partial<AppState['settings']>) =>
+    set((state: AppState) => ({
+      settings: { ...state.settings, ...newSettings },
+    })),
+
+  isDateLocked: (dateString: string) => {
+    const lockDateStr = get().settings.lockDate;
+    if (!lockDateStr) return false;
+    const d1 = new Date(dateString).getTime();
+    const d2 = new Date(lockDateStr).getTime();
+    return d1 <= d2;
+  },
+
+  toggleTrainingMode: () => set((state: AppState) => ({ isTrainingMode: !state.isTrainingMode })),
+
+  setUsers: (users: AppUser[]) => set({ users }),
+
+  // Old monolithic load function (kept for backward compatibility during transition if needed)
+  loadData: async () => {
+    try {
+      await get().loadCoreData();
+      await get().loadBackgroundData();
+    } catch (error) {
+      logger.error('خطأ في تحميل البيانات من القاعدة:', error);
+    }
+  },
+
+  // 1. Core Data: Load what is strictly needed for the POS screen to render immediately
+  loadCoreData: async () => {
+    try {
+      const [products, customers, heldCarts] = await Promise.all([
+        db.products.toArray(),
+        db.customers.toArray(),
+        db.heldCarts ? db.heldCarts.toArray() : Promise.resolve([]),
+      ]);
+
+      set({
+        products: products.map(parseProduct),
+        customers: customers.map(parseCustomer),
+        heldCarts: heldCarts || [],
+      });
+    } catch (error) {
+      logger.error('خطأ في تحميل البيانات الأساسية:', error);
+    }
+  },
+
+  // 2. Background Data: Load heavy histories, ledgers, and procurement documents
+  loadBackgroundData: async () => {
+    try {
+      const [
+        transactions,
+        ledger,
+        documents,
+        suppliers,
+        purchaseOrders,
+        supplierInvoices,
+        draftInvoices,
+      ] = await Promise.all([
+        db.transactions.toArray(),
+        db.ledger.toArray(),
+        db.documents.toArray(),
+        db.suppliers.toArray(),
+        db.purchase_orders.toArray(),
+        db.supplier_invoices.toArray(),
+        // @ts-expect-error - draft_invoices is added in v3
+        db.draft_invoices ? db.draft_invoices.toArray() : Promise.resolve([]),
+      ]);
+
+      set({
+        transactions,
+        ledger: ledger.map(parseLedgerEntry),
+        documents: documents.map(parseDocument),
+        suppliers,
+        purchaseOrders,
+        supplierInvoices,
+        draftInvoices,
+        isHydrated: true,
+      });
+    } catch (error) {
+      logger.error('خطأ في تحميل بيانات الخلفية:', error);
+    }
+  },
+});
