@@ -36,8 +36,7 @@ jobs:
       - run: npm ci
       - name: Install Playwright Browsers
         run: npx playwright install --with-deps
-      - run: npm run verify:ci
-      - run: npm run build
+      - run: npm run verify:ci:full
 
   server:
     name: server (narrow - syntax of index.js + prod audit, runs no tests)

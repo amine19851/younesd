@@ -16,7 +16,8 @@ if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32) {
 
 const args = process.argv.slice(2);
 if (args.length === 0) {
-  process.exit(0);
+  console.error("Error: no command provided");
+  process.exit(1);
 }
 
 const isWin = process.platform === 'win32';
@@ -28,6 +29,12 @@ const child = spawn(args[0], spawnArgs, {
   env,
   stdio: 'inherit',
   shell: isWin
+});
+
+child.on('error', (err) => {
+  if (err.code === 'ENOENT') process.exit(127);
+  console.error('Child process error:', err);
+  process.exit(1);
 });
 
 child.on('exit', (code, signal) => {
