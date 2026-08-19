@@ -39,7 +39,7 @@
 4. Do NOT lower coverage thresholds, skip tests, or mark tests `.skip` to make a gate pass.
 5. One wave = one branch = one concern. Never mix a refactor with a fix.
 6. Report numbers only from raw command output. If a command did not run, say
-   "UNMEASURED" — never round.
+   "UNMEASURED" — never estimate, never infer, never round.
 7. If a gate fails, stop and report the raw failing lines. Do not "work around" a gate.
 8. This file and `docs/CODE_AUDIT.md` may be changed only when
    `rules.agentMayEditThisFile` in STATE.json permits it. When it is `pull_request_only`,

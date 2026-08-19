@@ -191,11 +191,8 @@
       }
     ],
     "mergedButUndeletedBranches": [],
-    "branchListMeasuredAt": "2026-08-08T12:49:05Z",
-    "branchListNote": "Twelve remote branches and PR #91 were measured.",
     "activeDraftPr": {
       "number": 91,
-      "headSha": "3adec22e79e2c9d7908f3ae0b16ab242712e5177",
       "draft": true,
       "merged": false,
       "checks": "success"
@@ -270,7 +267,6 @@
     "testFiles": 106,
     "tests": 559,
     "testsSkipped": 1,
-    "testsTotal": 514,
     "coverageLines": 59.61,
     "coverageStatements": 58.61,
     "coverageFunctions": 54.22,
@@ -410,7 +406,6 @@
     "remoteBranchCount": 12,
     "activeDraftPr": {
       "number": 91,
-      "headSha": "3adec22e79e2c9d7908f3ae0b16ab242712e5177",
       "draft": true,
       "merged": false,
       "checks": "success"
