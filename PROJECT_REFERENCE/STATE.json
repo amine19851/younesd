@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-08-08T12:49:05Z",
+  "updatedAt": "2026-08-19T10:02:39.514Z",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -19,24 +19,17 @@
   "remote": {
     "repo": "phonebip17-hash/younesd",
     "defaultBranch": "main",
-    "mainSha": "1942537127e05c8df1372c171efdf682e29e75ff",
-    "mainShaMeasuredAt": "2026-08-08T12:49:05Z",
-    "mainProtected": false,
+    "mainSha": "1ae70900e51ff18962790612e47d4e15b3b30c6a",
+    "mainShaMeasuredAt": "2026-08-19T10:02:39.514Z",
+    "mainProtected": "[UNMEASURED]",
     "openPullRequests": 0,
-    "remoteBranchCount": 8,
+    "remoteBranchCount": 12,
     "lastMerge": {
-      "pr": 74,
-      "mergeCommit": "1942537127e05c8df1372c171efdf682e29e75ff",
-      "base": "559899759c1aa63f73035eac13f055075cfdf34f",
-      "head": "0846f5d78db40ec233266a39a9e4b405388a4e6b",
-      "mergedAt": "2026-08-08T10:15:21Z",
-      "title": "feat(db): freeze effective schema with independent parity proof",
-      "changedFiles": 5,
-      "additions": 907,
-      "deletions": 192,
-      "desktopCiConclusion": "success",
-      "serverCiConclusion": "success",
-      "mergedBy": "phonebip17-hash"
+      "pr": 90,
+      "mergeCommit": "1ae70900e51ff18962790612e47d4e15b3b30c6a",
+      "title": "Salvage/full recovery 2026 08 18",
+      "mergedAt": "2026-08-18T22:18:20Z",
+      "included": "STORE refactor, AUTH token-version work, migrations 0007/0008 and tests"
     },
     "previousMerges": [
       {
@@ -235,7 +228,13 @@
     "migrationsDir": "server/migrations/",
     "migrationFiles": [
       "server/migrations/0001_baseline.sql",
-      "server/migrations/0002_full_schema.sql"
+      "server/migrations/0002_full_schema.sql",
+      "server/migrations/0003_money_cents_extensions.sql",
+      "server/migrations/0004_suppliers_purchases.sql",
+      "server/migrations/0005_database_integrity.sql",
+      "server/migrations/0006_audit_logs.sql",
+      "server/migrations/0007_performance_indexes.sql",
+      "server/migrations/0008_user_token_version.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -291,28 +290,6 @@
     "note": "local verify:ci passed cleanly after including e2e tests against real backend API",
     "coverageTolerance": 0.15
   },
-  "horizon2": {
-    "active": "STATE-SYNC-PR74-01",
-    "status": "READY",
-    "base": "main@1942537",
-    "done": [
-      "H2-U1",
-      "H2-U2",
-      "PR #69",
-      "PR #70",
-      "PR #71",
-      "PR #72",
-      "W3-A0 full-schema freeze / PR #74"
-    ],
-    "next": ["separate legacy-writer removal slice"],
-    "closedWaveD": true,
-    "w3a0Requirements": [
-      "a NEW numbered full-schema migration",
-      "no modification of applied 0001_baseline.sql",
-      "preservation of MINOR=100, *Cents columns and required mirror triggers",
-      "deletion of legacy schema writers only after fresh-schema parity proof"
-    ]
-  },
   "rules": {
     "file": "AGENTS.md",
     "neverBypass": ["--no-verify", "--force", "--amend", "rebase"],
@@ -327,117 +304,50 @@
   },
   "blockers": [
     {
-      "id": "BACKUP-ZERO-BYTE-01",
-      "detail": "the backup path could produce a zero-byte archive without failing",
-      "decision": "FIXED_ON_MAIN",
-      "fixedInPr": 65,
-      "fixedCommit": "efa56e9193e1fab6570690a2701951f86cc513d3",
-      "fixedAt": "2026-08-06T18:22:50Z",
-      "head": "c2d7cd987df351e1a476508c9b1b16f1a6288f81",
-      "fixDetail": "PR #65: verifyBackupFile after backup (size, integrity_check, row counts, user_version, manifest .manifest.json); createBackup alias repaired for system routes; await on POST /backup; T1-T5 tests (happy, too-small, corrupt, restore, alias). 4 files +202/-39."
-    },
-    {
-      "id": "RATCHET-BLIND-01",
-      "detail": "scripts/typecheck-ratchet.mjs counts ': error TS' lines and prints only the count; quality-baseline.json is tsc-only so tests/coverage can collapse without gate failure",
-      "decision": "FIXED_ON_MAIN",
-      "fix": "H2-U1-RATCHET-01 multi-dimension ratchet + print offending tsc lines on regression",
-      "filedAt": "2026-07-30T17:20:00+01:00",
-      "fixDetail": "via #67 and #69"
-    },
-    {
-      "id": "CI-TEETH-01",
-      "detail": "strengthen CI: e2e in CI, coverage ratchet, meaningful green",
-      "decision": "FIXED_LOCALLY",
-      "measuredAt": "2026-08-11T17:40:57Z",
-      "fixDetail": "Playwright e2e tests run against real backend and Vite server, seeded via API beforeAll. npm run verify:ci successfully includes E2E tests."
-    },
-    {
-      "id": "BRANCH-S2-ALT-01",
-      "detail": "rescue/db-whole-dinar-check-s2 @ ebc840ce; PR #63 closed unmerged",
-      "decision": "ARCHIVED_TO_RESCUE",
-      "measuredAt": "2026-08-06T20:35:00+01:00"
-    },
-    {
-      "id": "STATE-SELF-LAG-01",
-      "detail": "a STATE.json revision inside a PR cannot contain its own future merge commit SHA",
-      "decision": "MITIGATED_BY_SYNC_PR",
-      "mitigation": "this sync mentions both the advancing sync branch and the unknown future merge SHA.",
-      "measuredAt": "2026-08-08T12:49:05Z"
-    },
-    {
-      "id": "STATE-STALE-02",
-      "detail": "STATE.json must be written from measured GitHub/local output only",
-      "decision": "MITIGATING",
-      "mitigation": "this revision measured main@1942537, branches, open PRs, PRs #67-#74, current repository files and PR #74 checks.",
-      "measuredAt": "2026-08-08T12:49:05Z"
-    },
-    {
-      "id": "MERGE-RACE-01",
-      "detail": "PR merged and branch deleted before local measurement order naming that branch",
-      "decision": "FIXED_LOCALLY",
-      "mitigation": "print HEAD_SHA and diff vs origin/main; read PR merged field same turn",
-      "evidence": "Mitigation formalized via scripts/check-merge-state.mjs"
-    },
-    {
-      "id": "CI-MAIN-UNREADABLE-01",
-      "detail": "agent cannot read workflow runs on main push after merge",
-      "decision": "STRUCTURAL_LIMIT"
+      "id": "STALE-TRUTH",
+      "detail": "stale truth/documentation",
+      "status": "MITIGATING",
+      "mitigation": "PRO-RESET-01-R1 draft PR"
     },
     {
       "id": "PROT-MAIN-01",
-      "detail": "main protected=false",
-      "decision": "PENDING_OWNER",
-      "mitigation": "OWNER ACTION REQUIRED: Go to GitHub Settings -> Branches -> Add branch protection rule for 'main'. Check 'Require pull request reviews before merging' and 'Require status checks to pass before merging'. Then update this state to RESOLVED."
+      "detail": "main protection",
+      "status": "[UNMEASURED]"
     },
     {
-      "id": "SCHEMA-DRIFT-01",
-      "detail": "The checksum-protected runner exists, but 0001_baseline.sql is marker-only and production schema is still emitted by server/db.js and server/index.js.",
-      "decision": "FIXED_LOCALLY",
-      "note": "runner and audits exist, full-schema freeze merged through PR #74",
-      "evidence": "Legacy schema writers removed from server/db.js and server/index.js. w3a0-effective-schema-audit.mjs removed as it is obsolete."
+      "id": "UNSAFE-RESTORE",
+      "detail": "unsafe restore",
+      "status": "OPEN"
     },
     {
-      "id": "W-SEC-01",
-      "detail": "GitHub push warning reported 10 vulnerabilities on default branch (high=6, moderate=4); package-level mapping and resolution remain UNMEASURED. PR #55 lockfile touch remains UNMEASURED for resolution",
-      "decision": "FIXED_LOCALLY",
-      "evidence": "npm audit returns 0 vulnerabilities. xlsx upgraded to 0.20.3 via SheetJS CDN tarball."
+      "id": "SERVER-CI-DEPTH",
+      "detail": "server CI depth",
+      "status": "OPEN"
     },
     {
-      "id": "TREASURY-NO-CENTS-01",
-      "detail": "documents/ledger CHECK whole-dinar fixed PR #58; treasury routes (assets, loans, expenses, expense-templates) fortified with integer cents and rejectNonWholeDinars",
-      "decision": "FIXED_LOCALLY",
-      "fixDetail": "Integration tests confirmed branch coverage and safety logic for treasury POST routes and empty payload rejection."
+      "id": "DB-SINGLETON",
+      "detail": "DB singleton",
+      "status": "OPEN"
     },
     {
-      "id": "REPORT-SILENT-ZERO-01",
-      "detail": "reportRoutes silent catch on details JSON",
-      "decision": "FIXED_LOCALLY",
-      "fixDetail": "reportRoutes now increments corruptedDataCount on parse failure. Tested in treasuryReportBranches.test.js"
-    },
-    {
-      "id": "MONEY-REJECT-CENTIMES-01",
-      "decision": "FIXED_ON_MAIN",
-      "fixedInPr": 42
-    },
-    {
-      "id": "RETURNS-SPLIT-REMAINDER-01",
-      "decision": "FIXED_ON_MAIN",
-      "fixedInPr": [46, 58, 70]
-    },
-    {
-      "id": "INVENTORY-PURCHASE-FLOAT-01",
-      "decision": "FIXED_ON_MAIN",
-      "fixedInPr": 56
-    },
-    {
-      "id": "D1-DINAR-DECIMALS-01",
-      "decision": "RESOLVED",
-      "resolvedAt": "2026-07-30T11:43:26Z"
-    },
-    {
-      "id": "TRUTH-SOURCE-01",
-      "decision": "IN_PROGRESS",
-      "detail": "STATE.json machine truth; CODE_AUDIT.md still untrimmed"
+      "id": "LOCAL-GATE-ENV-BOOTSTRAP-01",
+      "status": "OPEN",
+      "classification": "tooling / reproducibility",
+      "measuredEvidence": [
+        "Fresh clean clone.",
+        "lint passed.",
+        "format:check passed.",
+        "test:cov passed.",
+        "typecheck:ratchet passed.",
+        "E2E webServer failed before tests because JWT_SECRET was absent.",
+        "GitHub CI injects JWT_SECRET through workflow env.",
+        "No .env file should be required or committed."
+      ],
+      "requiredDurableBehavior": [
+        "Local gate execution must use an explicitly injected process-scoped JWT_SECRET.",
+        "Missing JWT_SECRET must remain fail-closed.",
+        "No fallback or committed secret is allowed."
+      ]
     }
   ],
   "unmeasured": [
@@ -451,7 +361,7 @@
   "schema": {
     "migrationRunner": "server/migrate.js",
     "migrationsDir": "server/migrations/",
-    "appliedMigrationFile": "server/migrations/0002_full_schema.sql",
+    "appliedMigrationFile": "server/migrations/0008_user_token_version.sql",
     "staticAudit": "scripts/w3a0-schema-audit.mjs",
     "effectiveAudit": "scripts/w3a0-effective-schema-audit.mjs",
     "pr72Measured": {
@@ -473,10 +383,16 @@
     ],
     "migrationFiles": [
       "server/migrations/0001_baseline.sql",
-      "server/migrations/0002_full_schema.sql"
+      "server/migrations/0002_full_schema.sql",
+      "server/migrations/0003_money_cents_extensions.sql",
+      "server/migrations/0004_suppliers_purchases.sql",
+      "server/migrations/0005_database_integrity.sql",
+      "server/migrations/0006_audit_logs.sql",
+      "server/migrations/0007_performance_indexes.sql",
+      "server/migrations/0008_user_token_version.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
-    "userVersion": 2,
+    "userVersion": 8,
     "pr74Measured": {
       "baselineKind": "full_schema_migration",
       "tables": 19,
@@ -489,5 +405,11 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     }
+  },
+  "dirtyLocalRepository": {
+    "status": "[LOCAL-RAW][PRESERVED]",
+    "branch": "feat/advanced-inventory-ai",
+    "head": "9e7c6bdf50a0c2b6c8df58f7036890cf57c45857",
+    "preserveRoot": "C:\\\\Users\\\\amine\\\\SuperPOS_PRESERVE_20260819_110043"
   }
 }

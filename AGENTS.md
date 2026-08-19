@@ -11,9 +11,15 @@
 
 ## Gate
 
+- `npm run verify:ci` requires `JWT_SECRET` for Playwright�s server.
+- CI injects it automatically.
+- Local runs must inject a temporary process-scoped value.
+- Never create/commit `.env` merely to satisfy tests.
+- Never weaken the fail-closed environment validation.
+
 - Node: >=24.16.0 <25 (`.nvmrc`), npm >=11, packageManager npm@11.13.0.
 - The ONLY gate is: `npm run verify:ci`
-  = typecheck:ratchet && lint && format:check && test:cov
+  = npm run lint && npm run format:check && npm run test:cov && npm run typecheck:ratchet && npm run e2e
 - Ratchet: `scripts/typecheck-ratchet.mjs` + `quality-baseline.json`.
   It is fail-closed and symmetric: regression fails, silent improvement fails
   (RATCHET_TIGHTEN_REQUIRED), unmeasurable fails (RATCHET_UNMEASURABLE).
@@ -75,6 +81,9 @@
 - There is no `server/schema/` directory in this repository. Measured on `main` at
   c2c367be on 2026-07-30: the path does not exist. Any reference to a numbered baseline
   schema file is aspirational until such a file is actually committed.
+- A full-schema migration exists (0002_full_schema.sql).
+- The database is currently still a singleton; DB injection is a future target, not implemented reality.
+- Backup creation and restore safety are different: backup generation is verified, but restore remains unsafe until a dedicated closure pack.
 - Never modify a schema file that has already been applied. New change = new numbered file.
 - Any DB operation must run `PRAGMA integrity_check` before and after, close the handle,
   replace atomically (temp + rename), and keep a rollback snapshot. No silent catch.
