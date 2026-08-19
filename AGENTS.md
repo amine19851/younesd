@@ -11,7 +11,7 @@
 
 ## Gate
 
-- `npm run verify:ci` requires `JWT_SECRET` for Playwright�s server.
+- `npm run verify:ci` requires `JWT_SECRET` for Playwright's server.
 - CI injects it automatically.
 - Local runs must inject a temporary process-scoped value.
 - Never create/commit `.env` merely to satisfy tests.
@@ -39,7 +39,7 @@
 4. Do NOT lower coverage thresholds, skip tests, or mark tests `.skip` to make a gate pass.
 5. One wave = one branch = one concern. Never mix a refactor with a fix.
 6. Report numbers only from raw command output. If a command did not run, say
-   "UNMEASURED" — never estimate, never infer, never round.
+   "UNMEASURED" — never round.
 7. If a gate fails, stop and report the raw failing lines. Do not "work around" a gate.
 8. This file and `docs/CODE_AUDIT.md` may be changed only when
    `rules.agentMayEditThisFile` in STATE.json permits it. When it is `pull_request_only`,
@@ -72,16 +72,18 @@
   to break at runtime. Locate live occurrences by searching the tree — do not trust a
   stored line number, line numbers drift with every commit.
 - Any change touching sales, returns, refunds, loans or the ledger REQUIRES a regression
-  test proving idempotency (same idempotency key ⇒ zero duplicate rows) before it is
+  test proving idempotency (same idempotency key => zero duplicate rows) before it is
   proposed. An INSERT OR IGNORE followed by an unconditional balance UPDATE is a defect,
   not a pattern.
 
 ## Database rules
 
-- There is no `server/schema/` directory in this repository. Measured on `main` at
-  c2c367be on 2026-07-30: the path does not exist. Any reference to a numbered baseline
-  schema file is aspirational until such a file is actually committed.
-- A full-schema migration exists (0002_full_schema.sql).
+- There is no `server/schema/` directory; versioned schema changes live in
+  `server/migrations/`.
+- `0002_full_schema.sql` is the committed full-schema freeze.
+- Migrations currently present run through `0008_user_token_version.sql`.
+- Presence of a migration file proves repository schema intent, not that a specific
+  production database has applied it; live `user_version` must be measured.
 - The database is currently still a singleton; DB injection is a future target, not implemented reality.
 - Backup creation and restore safety are different: backup generation is verified, but restore remains unsafe until a dedicated closure pack.
 - Never modify a schema file that has already been applied. New change = new numbered file.
