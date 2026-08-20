@@ -1,0 +1,47 @@
+name: main-guard
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-guard-${{ github.ref }}
+  cancel-in-progress: false
+
+# PRO-GUARD-01 — الطبقة التي لا تُتجاوز بـ --no-verify.
+# حماية الفروع غير متاحة لهذا المستودع الخاص على الخطة الحالية (مقيس 2026-08-20: protected=false)،
+# فهذه الوظيفة تكشف أي التزام وصل إلى main بغير Pull Request وتفشل بصوت عالٍ.
+# تنبيه صريح: هذه كشف بعد الوقوع لا منع قبله. المنع الحقيقي يحتاج خطة مدفوعة.
+
+jobs:
+  no-direct-push:
+    name: main-guard (rejects commits that did not arrive through a pull request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify the new head arrived through a pull request
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          subject="$(git log -1 --format=%s "$HEAD_SHA")"
+          parents="$(git log -1 --format=%P "$HEAD_SHA" | wc -w)"
+          echo "head:     $HEAD_SHA"
+          echo "subject:  $subject"
+          echo "parents:  $parents"
+          if [ "$parents" -ge 2 ] && printf '%s' "$subject" | grep -Eq '^Merge pull request #[0-9]+'; then
+            echo "OK: merge commit produced by a pull request."
+            exit 0
+          fi
+          if printf '%s' "$subject" | grep -Eq '\(#[0-9]+\)$'; then
+            echo "OK: squash merge produced by a pull request."
+            exit 0
+          fi
+          echo "BLOCKED: this commit reached main without a pull request."
+          echo "Revert it, or reland the change through a pull request with two green checks."
+          exit 1

@@ -1,1 +1,2 @@
+node scripts/guard-git.mjs commit || exit 1
 npm run verify:precommit
