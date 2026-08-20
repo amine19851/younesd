@@ -27,7 +27,9 @@
     "verify:prepush": "node scripts/with-gate-env.mjs npm run prepush:stages",
     "gate:stages": "npm run lint && npm run format:check && npm run test:cov && npm run typecheck:ratchet && npm run e2e",
     "prepush:stages": "npm run typecheck:ratchet && npm run test",
-    "verify:ci:full": "node scripts/with-gate-env.mjs npm run gate:stages && npm run build"
+    "verify:ci:full": "node scripts/with-gate-env.mjs npm run gate:stages && npm run build",
+    "guard:commit": "node scripts/guard-git.mjs commit",
+    "guard:push": "node scripts/guard-git.mjs push"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
