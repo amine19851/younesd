@@ -1,1 +1,1 @@
-npm run verify:hook
+npm run verify:precommit
