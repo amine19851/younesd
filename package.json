@@ -9,10 +9,8 @@
     "build": "tsc && vite build",
     "test": "vitest run",
     "e2e": "playwright test",
-    "verify": "npm run typecheck && npm run lint && npm run format:check && npm run test",
-    "verify:ci": "npm run lint && npm run format:check && npm run test:cov && npm run typecheck:ratchet && npm run e2e",
+    "verify:ci": "node scripts/with-gate-env.mjs npm run gate:stages",
     "typecheck:ratchet": "node scripts/typecheck-ratchet.mjs",
-    "verify:hook": "npm run typecheck:ratchet && npm run lint && npm run format:check && npm run test",
     "typecheck": "tsc -b --force",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check .",
@@ -24,7 +22,12 @@
     "check:all": "npm run typecheck && npm run lint && npm run format:check && npm run test:cov && npm run build:check && npm run deadcode && npm run deps:check && npm run audit:deps",
     "check:security": "(gitleaks detect --no-banner || echo 'gitleaks skipped') && (semgrep --config auto --error || echo 'semgrep skipped')",
     "prepare": "husky",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "verify:precommit": "node scripts/with-gate-env.mjs npx lint-staged",
+    "verify:prepush": "node scripts/with-gate-env.mjs npm run prepush:stages",
+    "gate:stages": "npm run lint && npm run format:check && npm run test:cov && npm run typecheck:ratchet && npm run e2e",
+    "prepush:stages": "npm run typecheck:ratchet && npm run test",
+    "verify:ci:full": "node scripts/with-gate-env.mjs npm run gate:stages && npm run build"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
@@ -91,6 +94,9 @@
   "lint-staged": {
     "*.{ts,tsx}": [
       "eslint --max-warnings=0"
+    ],
+    "*": [
+      "prettier --write --ignore-unknown"
     ]
   },
   "engines": {

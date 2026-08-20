@@ -35,9 +35,9 @@ jobs:
       - run: node -v
       - run: npm ci
       - name: Install Playwright Browsers
-        run: npx playwright install --with-deps
-      - run: npm run verify:ci
-      - run: npm run build
+        timeout-minutes: 6
+        run: npx playwright install --with-deps chromium
+      - run: npm run verify:ci:full
 
   server:
     name: server (narrow - syntax of index.js + prod audit, runs no tests)
