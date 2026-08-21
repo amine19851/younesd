@@ -1,6 +1,23 @@
-const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+
+const SOURCE_EXTENSIONS = ['.js', '.mjs', '.cjs', '.ts', '.sql'];
+const IGNORED_DIRS = ['node_modules', 'backups', 'coverage'];
+
+function collectSourceFiles(dir) {
+  const found = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRS.includes(entry.name)) continue;
+      found.push(...collectSourceFiles(path.join(dir, entry.name)));
+      continue;
+    }
+    if (entry.name.endsWith('.test.js')) continue;
+    if (!SOURCE_EXTENSIONS.includes(path.extname(entry.name))) continue;
+    found.push(path.join(dir, entry.name));
+  }
+  return found;
+}
 
 describe('M3 application read-path migration', () => {
   test('posRoutes.js prefers sellPriceCents and buyPriceCents', () => {
@@ -36,12 +53,18 @@ describe('M3 application read-path migration', () => {
     );
   });
 
-  test.skipIf(process.platform === 'win32')('qtyChangeCents does not exist in source code', () => {
-    const out = execSync('grep -rn "qtyChangeCents" server || true', { encoding: 'utf8' }).trim();
-    // It should only appear in our tests, nowhere in actual source routes or db.js logic creating it
-    const nonTestMatches = out
-      .split('\n')
-      .filter(line => !line.includes('.test.js') && line.trim() !== '');
-    expect(nonTestMatches.length).toBe(0);
+  // Runs on every platform: pure Node file scan instead of execSync("grep -rn ...").
+  test('qtyChangeCents does not exist in source code', () => {
+    const serverDir = path.join(process.cwd(), 'server');
+    const matches = [];
+    for (const file of collectSourceFiles(serverDir)) {
+      const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+      lines.forEach((line, index) => {
+        if (line.includes('qtyChangeCents')) {
+          matches.push(file + ':' + (index + 1) + ': ' + line.trim());
+        }
+      });
+    }
+    expect(matches).toEqual([]);
   });
 });
