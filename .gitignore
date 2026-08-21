@@ -81,3 +81,10 @@ SuperPOS_Claude_Export.md
 !scripts/with-gate-env.mjs
 !scripts/typecheck-ratchet.mjs
 !scripts/check-merge-state.mjs
+
+# GITIGNORE-TRACKED-TRAP-01 (measured 2026-08-21): four tracked source files
+# still matched ignore patterns above. These negations must stay LAST.
+!electron-main.cjs
+!electron-db-helper.cjs
+!scripts/w3a0-schema-audit.mjs
+!server/.env.example
