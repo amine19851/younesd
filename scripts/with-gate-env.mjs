@@ -1,5 +1,5 @@
 // This file exists to prevent R2 failures (local gate failing due to a missing environment variable).
-// It injects an ephemeral JWT_SECRET into the child process environment if a valid one isn't 
+// It injects an ephemeral JWT_SECRET into the child process environment if a valid one isn't
 // already set, ensuring the local gate is frictionless and identical to CI.
 
 import { spawn } from 'node:child_process';
@@ -16,22 +16,24 @@ if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32) {
 
 const args = process.argv.slice(2);
 if (args.length === 0) {
-  console.error("Error: no command provided");
+  console.error('Error: no command provided');
   process.exit(1);
 }
 
 const isWin = process.platform === 'win32';
 // When using shell: true on Windows, Node concatenates arguments with spaces, which strips quotes.
 // We must manually quote arguments containing spaces.
-const spawnArgs = args.slice(1).map(arg => isWin && arg.includes(' ') ? `"${arg.replace(/"/g, '\\"')}"` : arg);
+const spawnArgs = args
+  .slice(1)
+  .map(arg => (isWin && arg.includes(' ') ? `"${arg.replace(/"/g, '\\"')}"` : arg));
 
 const child = spawn(args[0], spawnArgs, {
   env,
   stdio: 'inherit',
-  shell: isWin
+  shell: isWin,
 });
 
-child.on('error', (err) => {
+child.on('error', err => {
   if (err.code === 'ENOENT') process.exit(127);
   console.error('Child process error:', err);
   process.exit(1);

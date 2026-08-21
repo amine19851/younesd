@@ -129,3 +129,13 @@ lint-clean.json
 SuperPOS_Claude_Export.md
 *.cjs
 gate*.txt
+
+# GITIGNORE-TESTS-01 (measured 2026-08-21): the "scripts/*" rule above hides
+# every new file under scripts/, including its tests, and git never descends
+# into an excluded directory. Source scripts and their tests must be tracked.
+# Placed at end of file so these negations are the last matching patterns.
+!scripts/__tests__/
+!scripts/guard-git.mjs
+!scripts/with-gate-env.mjs
+!scripts/typecheck-ratchet.mjs
+!scripts/check-merge-state.mjs

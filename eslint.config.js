@@ -7,7 +7,15 @@ import unusedImports from 'eslint-plugin-unused-imports';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'coverage/**', 'scripts/**', 'scratch/**', '*.cjs', '*.mjs', '*.js'],
+    // ESLINT-SCRIPTS-IGNORE-01 (measured 2026-08-21): 'scripts/**' used to be
+    // ignored wholesale, which hid scripts/__tests__ from lint-staged and
+    // blocked every commit. It is gone. The five scripts/*.mjs helpers are
+    // re-ignored on purpose: linting them surfaced 3 pre-existing errors
+    // (unused catch bindings in check-merge-state.mjs and typecheck-ratchet.mjs)
+    // tracked as SCRIPTS-LINT-DEBT-01 and fixed in their own channel, not here.
+    // Bare patterns like '*.mjs' only match the repo root, so the explicit
+    // 'scripts/*.mjs' entry is required (ESLINT-BAREPATTERN-ROOTONLY-01).
+    ignores: ['dist/**', 'coverage/**', 'scratch/**', 'scripts/*.mjs', '*.cjs', '*.mjs', '*.js'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -54,6 +62,7 @@ export default tseslint.config(
       'src/**/*.spec.ts',
       'src/**/*.test.tsx',
       'src/**/*.spec.tsx',
+      'scripts/__tests__/**/*.ts',
     ],
     languageOptions: {
       globals: {
