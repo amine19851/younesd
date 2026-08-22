@@ -2,8 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useStore, type AppState } from '../../store/useStore';
 import { Receipt, Plus, Settings2, Trash2, Tag, Wallet } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { money } from '../../shared/utils/format';
-import { toCents, fromCents } from '../../core/financial/money';
+import { formatDZD } from '../../shared/utils/format';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { Expense, ExpenseTemplate } from '../../shared/types/treasury';
 
@@ -100,7 +99,7 @@ export default function Expenses() {
     const newExpense: Expense = {
       id: docId,
       date: expenseForm.date,
-      amount: toCents(expenseForm.amount),
+      amount: amountNum,
       category: selectedTemplate.category,
       reference: `${selectedTemplate.name} - ${expenseForm.notes}`,
       notes: expenseForm.notes,
@@ -140,7 +139,7 @@ export default function Expenses() {
     const newTemplate: ExpenseTemplate = {
       id: `tmp_${uuid()}`,
       name: templateForm.name,
-      amount: toCents(templateForm.amount || 0),
+      amount: Number(templateForm.amount) || 0,
       category: templateForm.category,
       frequency: templateForm.frequency as ExpenseTemplate['frequency'],
       isFixed: templateForm.isFixed || false,
@@ -195,7 +194,7 @@ export default function Expenses() {
           </div>
           <div>
             <p className="text-sm font-bold text-slate-500">إجمالي المصاريف</p>
-            <h3 className="text-2xl font-black text-slate-800">{money(totalExpenses)}</h3>
+            <h3 className="text-2xl font-black text-slate-800">{formatDZD(totalExpenses)}</h3>
           </div>
         </div>
 
@@ -240,7 +239,7 @@ export default function Expenses() {
                     </span>
                   </td>
                   <td className="p-4 font-medium text-slate-800">{exp.reference}</td>
-                  <td className="p-4 font-black text-rose-600">{money(exp.amount)}</td>
+                  <td className="p-4 font-black text-rose-600">{formatDZD(exp.amount)}</td>
                 </tr>
               ))}
               {expensesList.length === 0 && (
@@ -303,7 +302,7 @@ export default function Expenses() {
                       {tpl.isFixed ? 'مبلغ ثابت' : 'مبلغ متغير'}
                     </p>
                     <p className="font-black text-slate-800 text-lg">
-                      {tpl.amount > 0 ? money(tpl.amount) : '--'}
+                      {tpl.amount > 0 ? formatDZD(tpl.amount) : '--'}
                     </p>
                   </div>
                 </div>
@@ -350,7 +349,7 @@ export default function Expenses() {
                           setExpenseForm(
                             (prev: { amount: string; notes: string; date: string }) => ({
                               ...prev,
-                              amount: tpl.amount > 0 ? String(fromCents(tpl.amount)) : '',
+                              amount: tpl.amount > 0 ? String(tpl.amount) : '',
                             })
                           );
                         }

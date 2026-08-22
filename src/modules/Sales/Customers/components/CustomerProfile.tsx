@@ -27,7 +27,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import type { Customer } from '../../../../shared/types';
-import { toCents } from '../../../../core/financial/money';
+
 import type { LedgerEntry } from './CustomerLedger';
 import { formatDZD } from '../../../../shared/utils/format';
 
@@ -94,7 +94,7 @@ export const CustomerProfile = ({
         ? customer.debt > 0
           ? 100
           : 0 // zero limit
-        : Math.min((toCents(customer.debt) / toCents(customer.creditLimit)) * 100, 100);
+        : Math.min((customer.debt / customer.creditLimit) * 100, 100);
 
   const isNearLimit = limitUsedPercentage >= 85;
   const isOverLimit = limitUsedPercentage >= 100;

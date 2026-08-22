@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import type { Customer } from '../../../../shared/types';
 import { formatDZD } from '../../../../shared/utils/format';
-import { toCents } from '../../../../core/financial/money';
 
 interface CustomersListProps {
   customers: Customer[];
@@ -162,7 +161,7 @@ export const CustomersList = ({
                         ? cust.debt > 0
                           ? 100
                           : 0
-                        : (toCents(cust.debt) / toCents(cust.creditLimit)) * 100;
+                        : (cust.debt / cust.creditLimit) * 100;
                   const isNearLimit = percentDebt >= 85;
 
                   return (
@@ -334,7 +333,7 @@ export const CustomersList = ({
                               ? cust.debt > 0
                                 ? 100
                                 : 0
-                              : (toCents(cust.debt) / toCents(cust.creditLimit)) * 100;
+                              : (cust.debt / cust.creditLimit) * 100;
                         return (
                           <tr
                             key={cust.id}
