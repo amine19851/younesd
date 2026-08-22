@@ -2,8 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useStore, type AppState } from '../../store/useStore';
 import { Briefcase, Plus, TrendingDown, ShieldCheck, Settings } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { money } from '../../shared/utils/format';
-import { toCents, fromCents } from '../../core/financial/money';
+import { formatDZD } from '../../shared/utils/format';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { FixedAsset } from '../../shared/types/treasury';
 
@@ -90,8 +89,8 @@ export default function Assets() {
       name: assetForm.name,
       category: assetForm.category,
       purchaseDate: assetForm.purchaseDate,
-      purchaseValue: toCents(assetForm.purchaseValue),
-      salvageValue: toCents(assetForm.salvageValue || 0),
+      purchaseValue: valueNum,
+      salvageValue: Number(assetForm.salvageValue) || 0,
       usefulLifeMonths: Number(assetForm.usefulLifeMonths) || 60,
       accumulatedDepreciation: 0,
       lastDepreciationDate: assetForm.purchaseDate,
@@ -173,10 +172,12 @@ export default function Assets() {
       return;
     }
 
-    if (window.confirm(`سيتم تسجيل قسط إهلاك بقيمة ${money(totalDepreciationAmount)}. هل توافق؟`)) {
+    if (
+      window.confirm(`سيتم تسجيل قسط إهلاك بقيمة ${formatDZD(totalDepreciationAmount)}. هل توافق؟`)
+    ) {
       const docId = `DEP-tmp_${uuid()}`;
-      // Need float (DZD) for standard documents/ledger
-      const floatAmount = fromCents(totalDepreciationAmount);
+      // Value is already in float (DZD)
+      const floatAmount = totalDepreciationAmount;
       const newDoc: ErpDocument = {
         id: docId,
         type: 'depreciation',
@@ -220,9 +221,9 @@ export default function Assets() {
             method: 'POST',
             payload: {
               ...a,
-              purchaseValue: fromCents(a.purchaseValue),
-              salvageValue: fromCents(a.salvageValue),
-              accumulatedDepreciation: fromCents(a.accumulatedDepreciation),
+              purchaseValue: a.purchaseValue,
+              salvageValue: a.salvageValue,
+              accumulatedDepreciation: a.accumulatedDepreciation,
               idempotencyKey: `DEP-${a.id}-${today}`,
               newDoc,
               entries: newLedgerEntries,
@@ -270,7 +271,7 @@ export default function Assets() {
           </div>
           <div>
             <p className="text-sm font-bold text-slate-500">إجمالي قيمة الأصول</p>
-            <h3 className="text-2xl font-black text-slate-800">{money(totalAssetsValue)}</h3>
+            <h3 className="text-2xl font-black text-slate-800">{formatDZD(totalAssetsValue)}</h3>
           </div>
         </div>
         <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4">
@@ -279,7 +280,7 @@ export default function Assets() {
           </div>
           <div>
             <p className="text-sm font-bold text-slate-500">مجمع الإهلاك</p>
-            <h3 className="text-2xl font-black text-rose-600">{money(totalDepreciation)}</h3>
+            <h3 className="text-2xl font-black text-rose-600">{formatDZD(totalDepreciation)}</h3>
           </div>
         </div>
         <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4">
@@ -288,7 +289,7 @@ export default function Assets() {
           </div>
           <div>
             <p className="text-sm font-bold text-slate-500">صافي القيمة الدفترية</p>
-            <h3 className="text-2xl font-black text-emerald-600">{money(netBookValue)}</h3>
+            <h3 className="text-2xl font-black text-emerald-600">{formatDZD(netBookValue)}</h3>
           </div>
         </div>
       </div>
@@ -316,11 +317,13 @@ export default function Assets() {
                   <td className="p-4 text-slate-600 font-mono" dir="ltr">
                     {asset.purchaseDate}
                   </td>
-                  <td className="p-4 font-black text-slate-700">{money(asset.purchaseValue)}</td>
-                  <td className="p-4 font-medium text-rose-500">
-                    {money(asset.accumulatedDepreciation)}
+                  <td className="p-4 font-black text-slate-700">
+                    {formatDZD(asset.purchaseValue)}
                   </td>
-                  <td className="p-4 font-black text-emerald-600">{money(bookVal)}</td>
+                  <td className="p-4 font-medium text-rose-500">
+                    {formatDZD(asset.accumulatedDepreciation)}
+                  </td>
+                  <td className="p-4 font-black text-emerald-600">{formatDZD(bookVal)}</td>
                   <td className="p-4">
                     {asset.status === 'active' ? (
                       <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded text-xs font-bold">

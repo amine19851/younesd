@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Users, AlertTriangle, Ban, Banknote } from 'lucide-react';
 import type { Customer } from '../../../../shared/types';
-import { toCents } from '../../../../core/financial/money';
+
 import { AreaChart, Area, ResponsiveContainer } from 'recharts';
 import { formatDZD } from '../../../../shared/utils/format';
 
@@ -23,11 +23,7 @@ export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
         debtorsCount++;
       }
       if (c.blacklist) blacklistedCount++;
-      if (
-        c.creditLimit !== null &&
-        c.creditLimit > 0 &&
-        (toCents(c.debt) / toCents(c.creditLimit)) * 100 >= 85
-      ) {
+      if (c.creditLimit !== null && c.creditLimit > 0 && (c.debt / c.creditLimit) * 100 >= 85) {
         nearLimitCount++;
       }
     });

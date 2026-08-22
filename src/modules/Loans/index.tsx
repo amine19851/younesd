@@ -2,8 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useStore, type AppState } from '../../store/useStore';
 import { HandCoins, Plus, ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { money } from '../../shared/utils/format';
-import { toCents, fromCents } from '../../core/financial/money';
+import { formatDZD } from '../../shared/utils/format';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { Loan } from '../../shared/types/treasury';
 
@@ -101,7 +100,7 @@ export default function Loans() {
       id: docId,
       employeeName: issueForm.employeeName,
       issueDate: issueForm.issueDate,
-      totalAmount: toCents(issueForm.amount),
+      totalAmount: amountNum,
       paidAmount: 0,
       status: 'active',
       notes: issueForm.notes,
@@ -135,8 +134,7 @@ export default function Loans() {
   const handlePayLoan = () => {
     if (!selectedLoan) return;
     const amountNum = Number(payForm.amount);
-    const amountCents = toCents(payForm.amount);
-    if (amountCents <= 0 || amountCents > selectedLoan.totalAmount - selectedLoan.paidAmount) {
+    if (amountNum <= 0 || amountNum > selectedLoan.totalAmount - selectedLoan.paidAmount) {
       notify.warning('المبلغ غير صحيح أو يتجاوز الرصيد المتبقي.');
       return;
     }
@@ -187,7 +185,7 @@ export default function Loans() {
 
     const updatedLoans = loans.map((loan: Loan) => {
       if (loan.id === selectedLoan.id) {
-        const newPaid = loan.paidAmount + amountCents;
+        const newPaid = loan.paidAmount + amountNum;
         return {
           ...loan,
           paidAmount: newPaid,
@@ -249,7 +247,7 @@ export default function Loans() {
           </div>
           <div>
             <p className="text-sm font-bold text-slate-500">إجمالي السلف المنصرفة</p>
-            <h3 className="text-2xl font-black text-slate-800">{money(totalIssued)}</h3>
+            <h3 className="text-2xl font-black text-slate-800">{formatDZD(totalIssued)}</h3>
           </div>
         </div>
         <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4">
@@ -258,7 +256,7 @@ export default function Loans() {
           </div>
           <div>
             <p className="text-sm font-bold text-slate-500">السلف المستردة</p>
-            <h3 className="text-2xl font-black text-emerald-600">{money(totalPaid)}</h3>
+            <h3 className="text-2xl font-black text-emerald-600">{formatDZD(totalPaid)}</h3>
           </div>
         </div>
         <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4">
@@ -267,7 +265,7 @@ export default function Loans() {
           </div>
           <div>
             <p className="text-sm font-bold text-slate-500">الرصيد المتبقي (الذمم)</p>
-            <h3 className="text-2xl font-black text-rose-600">{money(totalOutstanding)}</h3>
+            <h3 className="text-2xl font-black text-rose-600">{formatDZD(totalOutstanding)}</h3>
           </div>
         </div>
       </div>
@@ -294,9 +292,9 @@ export default function Loans() {
                   <td className="p-4 text-slate-600 font-mono" dir="ltr">
                     {loan.issueDate}
                   </td>
-                  <td className="p-4 font-black text-slate-700">{money(loan.totalAmount)}</td>
-                  <td className="p-4 font-bold text-emerald-500">{money(loan.paidAmount)}</td>
-                  <td className="p-4 font-black text-rose-500">{money(remaining)}</td>
+                  <td className="p-4 font-black text-slate-700">{formatDZD(loan.totalAmount)}</td>
+                  <td className="p-4 font-bold text-emerald-500">{formatDZD(loan.paidAmount)}</td>
+                  <td className="p-4 font-black text-rose-500">{formatDZD(remaining)}</td>
                   <td className="p-4">
                     {loan.status === 'active' ? (
                       <span className="px-2 py-1 bg-rose-50 text-rose-600 rounded text-xs font-bold">
@@ -315,7 +313,7 @@ export default function Loans() {
                           setSelectedLoan(loan);
                           setPayForm((prev: { date: string; amount: string; notes: string }) => ({
                             ...prev,
-                            amount: String(fromCents(remaining)),
+                            amount: String(remaining),
                           }));
                           setIsPayModalOpen(true);
                         }}
@@ -437,7 +435,7 @@ export default function Loans() {
                 <p className="text-sm text-slate-500 font-bold">
                   الرصيد المتبقي:{' '}
                   <span className="text-rose-600">
-                    {money(selectedLoan.totalAmount - selectedLoan.paidAmount)}
+                    {formatDZD(selectedLoan.totalAmount - selectedLoan.paidAmount)}
                   </span>
                 </p>
               </div>
