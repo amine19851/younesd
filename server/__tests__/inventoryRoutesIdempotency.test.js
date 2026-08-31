@@ -55,7 +55,7 @@ describe('Inventory Idempotency Regression', () => {
     let selectCalls = 0;
     let constraintReached = false;
 
-    // NOTE: better-sqlite3 is synchronous, so a genuine in-process race is
+    // NOTE: libsql is synchronous, so a genuine in-process race is
     // structurally impossible. The UNIQUE violation is simulated by bypassing
     // the pre-transaction SELECT for the first two requests. This test proves
     // the SQLITE_CONSTRAINT recovery branch works; it does NOT prove real

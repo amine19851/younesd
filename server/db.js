@@ -1,17 +1,25 @@
 // ==========================================
 // قاعدة البيانات - محرك SQLite (db.js)
 // ==========================================
-const Database = require('better-sqlite3');
+const Database = require('libsql');
 const path = require('path');
 
-const dbDir = process.env.DATABASE_DIR || __dirname;
-// Ensure the DB directory exists before opening (fixes "directory does not exist" in tests and fresh installs)
-require('fs').mkdirSync(dbDir, { recursive: true });
-const db = new Database(path.join(dbDir, 'database.sqlite'));
-db.pragma('journal_mode = WAL');
-db.pragma('synchronous = NORMAL');
-db.pragma('foreign_keys = ON');
-db.pragma('busy_timeout = 5000');
+const dbUrl = process.env.TURSO_DATABASE_URL;
+const authToken = process.env.TURSO_AUTH_TOKEN;
+
+let db;
+if (dbUrl && authToken) {
+  console.log('[DB] Connecting to remote Turso database...');
+  db = new Database(dbUrl, { authToken });
+} else {
+  const dbDir = process.env.DATABASE_DIR || __dirname;
+  require('fs').mkdirSync(dbDir, { recursive: true });
+  db = new Database(path.join(dbDir, 'database.sqlite'));
+  db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = NORMAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+}
 
 const { runMigrations } = require('./migrate');
 // H2-U2: versioned migrations; full schema freeze deferred to W3-A0
@@ -19,7 +27,8 @@ runMigrations(db);
 
 // integrity check on boot; if it fails, do NOT keep writing to a corrupt file
 const integrity = db.pragma('integrity_check', { simple: true });
-if (integrity !== 'ok') {
+const isOk = integrity === 'ok' || (integrity && integrity.integrity_check === 'ok');
+if (!isOk) {
   console.error('[DB] integrity_check FAILED:', integrity);
   console.error('[DB] Restore from the latest backup before continuing.');
   // Auto-restore could go here; for now, fail fast

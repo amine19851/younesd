@@ -2,7 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('node:os');
 const crypto = require('crypto');
-const Database = require('better-sqlite3');
+const Database = require('libsql');
 const { db } = require('../db');
 
 const isTest = process.env.NODE_ENV === 'test';
@@ -33,16 +33,19 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
 
   const backupDb = new Database(destPath, { readonly: true });
   try {
-    const integrity = backupDb.pragma('integrity_check', { simple: true });
+    const integrityRes = backupDb.pragma('integrity_check', { simple: true });
+    const integrity = integrityRes?.integrity_check ?? integrityRes;
     if (integrity !== 'ok') {
       throw new Error(`BACKUP_VERIFY_FAILED: integrity_check returned ${integrity}`);
     }
 
-    const backupVersion = backupDb.pragma('user_version', { simple: true });
+    const backupVersionRes = backupDb.pragma('user_version', { simple: true });
+    const backupVersion = backupVersionRes?.user_version ?? backupVersionRes;
     let rowCounts = {};
 
     if (sourceDb) {
-      const srcVersion = sourceDb.pragma('user_version', { simple: true });
+      const srcVersionRes = sourceDb.pragma('user_version', { simple: true });
+      const srcVersion = srcVersionRes?.user_version ?? srcVersionRes;
       if (srcVersion !== backupVersion) {
         throw new Error(
           `BACKUP_VERIFY_FAILED: user_version mismatch ${srcVersion} vs ${backupVersion}`
@@ -87,14 +90,23 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
     const now = new Date();
     const timestamp = now.toISOString().replace(/T/, '-').replace(/:/g, '').split('.')[0]; // YYYY-MM-DD-HHmmss
     const destPath = overrideDest || path.join(backupsDir, `superpos-${timestamp}.db`);
-    return db
-      .backup(destPath)
+    
+    // libsql doesn't implement db.backup yet, so we use file copying for local DBs.
+    // If it's remote, we don't need backups anyway.
+    return new Promise((resolve, reject) => {
+      try {
+        fs.copyFileSync(path.join(process.env.DATABASE_DIR || path.join(__dirname, '..'), 'database.sqlite'), destPath);
+        resolve();
+      } catch (e) {
+        reject(e);
+      }
+    })
       .then(() => {
         let verifyResult;
         try {
           verifyResult = verifyBackupFile(destPath, db, options.minBytes);
         } catch (verifyErr) {
-          if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+          if (fs.existsSync(destPath)) fs.unlinkSync(destPath); // Clean up failed backup file
           throw verifyErr;
         }
 
