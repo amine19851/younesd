@@ -46,12 +46,12 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
   useEffect(() => {
     fetchSuppliers()
-      .then((data) => {
+      .then(data => {
         if (data.success && data.suppliers) {
           useStore.getState().setSuppliers(data.suppliers);
         }
       })
-      .catch((err) => console.error('Failed to sync suppliers on mount', err));
+      .catch(err => console.error('Failed to sync suppliers on mount', err));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Remove fetchSuppliers from dependencies to prevent render loops
 
@@ -364,18 +364,18 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   date: new Date().toISOString(),
                   reference: payFor.kind === 'payment' ? `PAY-${Date.now()}` : `RET-${Date.now()}`,
                 };
-                
+
                 // 1. Offline-First Update
                 useStore.getState().setDocuments((prev: ErpDocument[]) => [doc, ...prev]);
-                
+
                 // 2. Outbox Sync Queue
                 enqueue({
                   endpoint: `/api/suppliers/${selected.id}/${payFor.kind}`,
                   method: 'POST',
                   payload: { amountCents: Math.round(amount * 100), reference: doc.reference },
-                  idempotencyKey: docId
+                  idempotencyKey: docId,
                 }).catch(console.error);
-                
+
                 setPayFor(null);
               }}
             />
@@ -393,39 +393,39 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               const storeSuppliers = useStore.getState().suppliers;
               if (isAddModalOpen) {
                 const newSupplier = { ...newSup, id: uuid() } as (typeof storeSuppliers)[0];
-                
+
                 // Offline-first: Update UI immediately
-                useStore
-                  .getState()
-                  .setSuppliers([newSupplier, ...storeSuppliers]);
-                
+                useStore.getState().setSuppliers([newSupplier, ...storeSuppliers]);
+
                 // Sync via Outbox queue
                 enqueue({
                   endpoint: '/api/suppliers',
                   method: 'POST',
                   payload: newSupplier,
-                  idempotencyKey: uuid()
+                  idempotencyKey: uuid(),
                 }).catch(console.error);
-                
+
                 setAddModalOpen(false);
               } else if (isEditModalOpen && selectedEditSupplierId) {
                 const updatedSupplier = { ...selectedEditSupplier, ...newSup };
-                
+
                 // Offline-first: Update UI immediately
                 useStore
                   .getState()
                   .setSuppliers(
                     storeSuppliers.map((s: Supplier) =>
-                      String(s.id) === String(selectedEditSupplierId) ? (updatedSupplier as Supplier) : s
+                      String(s.id) === String(selectedEditSupplierId)
+                        ? (updatedSupplier as Supplier)
+                        : s
                     )
                   );
-                
+
                 // Sync via Outbox queue
                 enqueue({
                   endpoint: `/api/suppliers/${selectedEditSupplierId}`,
                   method: 'PUT',
                   payload: updatedSupplier,
-                  idempotencyKey: uuid()
+                  idempotencyKey: uuid(),
                 }).catch(console.error);
 
                 setIsEditModalOpen(false);

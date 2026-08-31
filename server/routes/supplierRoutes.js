@@ -10,7 +10,9 @@ router.use(requireRole('admin', 'manager'));
 // GET /api/suppliers
 router.get('/', (req, res) => {
   try {
-    const suppliers = db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all();
+    const suppliers = db
+      .prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC')
+      .all();
     res.json({ success: true, suppliers });
   } catch (err) {
     console.error('Error fetching suppliers:', err);
@@ -34,7 +36,7 @@ router.post('/', (req, res) => {
       communicationMethod,
       driverName,
       paymentTerms,
-      internalNotes
+      internalNotes,
     } = req.body;
 
     if (!name) return res.status(400).json({ success: false, error: 'Name is required' });
@@ -48,9 +50,19 @@ router.post('/', (req, res) => {
     `);
 
     stmt.run(
-      id, name, company, phone, email, address, tax_id,
-      category, creditLimitCents, communicationMethod,
-      driverName, paymentTerms, internalNotes
+      id,
+      name,
+      company,
+      phone,
+      email,
+      address,
+      tax_id,
+      category,
+      creditLimitCents,
+      communicationMethod,
+      driverName,
+      paymentTerms,
+      internalNotes
     );
 
     const newSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
@@ -66,9 +78,19 @@ router.put('/:id', (req, res) => {
   try {
     const { id } = req.params;
     const {
-      name, company, phone, email, address, tax_id,
-      category, creditLimitCents, communicationMethod,
-      driverName, paymentTerms, internalNotes, status
+      name,
+      company,
+      phone,
+      email,
+      address,
+      tax_id,
+      category,
+      creditLimitCents,
+      communicationMethod,
+      driverName,
+      paymentTerms,
+      internalNotes,
+      status,
     } = req.body;
 
     const stmt = db.prepare(`
@@ -90,9 +112,19 @@ router.put('/:id', (req, res) => {
     `);
 
     stmt.run(
-      name, company, phone, email, address, tax_id,
-      category, creditLimitCents, communicationMethod,
-      driverName, paymentTerms, internalNotes, status,
+      name,
+      company,
+      phone,
+      email,
+      address,
+      tax_id,
+      category,
+      creditLimitCents,
+      communicationMethod,
+      driverName,
+      paymentTerms,
+      internalNotes,
+      status,
       id
     );
 
@@ -115,16 +147,15 @@ router.patch('/:id/archive', (req, res) => {
   }
 });
 
-
 // POST /api/suppliers/:id/payment (Record Payment)
 router.post('/:id/payment', (req, res) => {
   try {
     const { id } = req.params;
     const { amountCents: _amountCents, reference } = req.body;
     const docId = req.headers['idempotency-key'] || uuidv4();
-    
-    db.prepare('UPDATE suppliers SET updated_at = datetime(\'now\') WHERE id = ?').run(id);
-    
+
+    db.prepare("UPDATE suppliers SET updated_at = datetime('now') WHERE id = ?").run(id);
+
     res.json({ success: true, docId, reference });
   } catch (err) {
     console.error('Error recording payment:', err);
@@ -139,8 +170,8 @@ router.post('/:id/return', (req, res) => {
     const { amountCents: _amountCents, reference } = req.body;
     const docId = req.headers['idempotency-key'] || uuidv4();
 
-    db.prepare('UPDATE suppliers SET updated_at = datetime(\'now\') WHERE id = ?').run(id);
-    
+    db.prepare("UPDATE suppliers SET updated_at = datetime('now') WHERE id = ?").run(id);
+
     res.json({ success: true, docId, reference });
   } catch (err) {
     console.error('Error recording return:', err);

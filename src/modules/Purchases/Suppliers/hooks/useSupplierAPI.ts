@@ -6,8 +6,8 @@ export function useSupplierAPI() {
     const res = await fetch('/api/suppliers', {
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${localStorage.getItem('token')}`
-      }
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
+      },
     });
     if (!res.ok) throw new Error('Failed to fetch suppliers');
     return res.json();
@@ -18,9 +18,9 @@ export function useSupplierAPI() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${localStorage.getItem('token')}`
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
       },
-      body: JSON.stringify(data)
+      body: JSON.stringify(data),
     });
     if (!res.ok) throw new Error('Failed to create supplier');
     return res.json();
@@ -31,9 +31,9 @@ export function useSupplierAPI() {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${localStorage.getItem('token')}`
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
       },
-      body: JSON.stringify(data)
+      body: JSON.stringify(data),
     });
     if (!res.ok) throw new Error('Failed to update supplier');
     return res.json();
@@ -44,8 +44,8 @@ export function useSupplierAPI() {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${localStorage.getItem('token')}`
-      }
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
+      },
     });
     if (!res.ok) throw new Error('Failed to archive supplier');
     return res.json();

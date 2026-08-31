@@ -136,12 +136,9 @@ describe('Supplier Routes', () => {
   });
 
   it('PATCH /api/suppliers/:id/archive archives a supplier', async () => {
-    db.prepare('INSERT INTO suppliers (id, name, balanceCents, isArchived) VALUES (?, ?, ?, ?)').run(
-      'supp_3',
-      'Supplier B',
-      0,
-      0
-    );
+    db.prepare(
+      'INSERT INTO suppliers (id, name, balanceCents, isArchived) VALUES (?, ?, ?, ?)'
+    ).run('supp_3', 'Supplier B', 0, 0);
     const res = await fetch(`${baseUrl}/api/suppliers/supp_3/archive`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}` },
@@ -166,7 +163,7 @@ describe('Supplier Routes', () => {
       },
       body: JSON.stringify({
         amountCents: 5000,
-        reference: 'PAY123'
+        reference: 'PAY123',
       }),
     });
     expect(res.status).toBe(200);
