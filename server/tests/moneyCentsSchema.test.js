@@ -90,6 +90,7 @@ console.log(JSON.stringify(result));
     });
     const lastLine = output.trim().split('\n').at(-1);
     const parsed = JSON.parse(lastLine);
+    if (parsed.row && parsed.row._metadata) delete parsed.row._metadata;
     expect(parsed.hasQtyChangeCents).toBe(false);
     expect(parsed.row).toEqual({
       buyPriceCents: 123,

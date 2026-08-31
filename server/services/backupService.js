@@ -90,12 +90,15 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
     const now = new Date();
     const timestamp = now.toISOString().replace(/T/, '-').replace(/:/g, '').split('.')[0]; // YYYY-MM-DD-HHmmss
     const destPath = overrideDest || path.join(backupsDir, `superpos-${timestamp}.db`);
-    
+
     // libsql doesn't implement db.backup yet, so we use file copying for local DBs.
     // If it's remote, we don't need backups anyway.
     return new Promise((resolve, reject) => {
       try {
-        fs.copyFileSync(path.join(process.env.DATABASE_DIR || path.join(__dirname, '..'), 'database.sqlite'), destPath);
+        fs.copyFileSync(
+          path.join(process.env.DATABASE_DIR || path.join(__dirname, '..'), 'database.sqlite'),
+          destPath
+        );
         resolve();
       } catch (e) {
         reject(e);
@@ -179,7 +182,8 @@ function restoreBackup(srcPath, targetDbPath) {
 
   const destDb = new Database(targetDbPath, { readonly: true });
   try {
-    const integrity = destDb.pragma('integrity_check', { simple: true });
+    const integrityRes = destDb.pragma('integrity_check', { simple: true });
+    const integrity = integrityRes?.integrity_check ?? integrityRes;
     if (integrity !== 'ok') {
       throw new Error(`RESTORE_VERIFY_FAILED: integrity_check returned ${integrity}`);
     }
