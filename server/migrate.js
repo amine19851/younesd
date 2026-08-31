@@ -70,7 +70,7 @@ function runMigrations(db, opts = {}) {
   if (!opts.isRemote && !process.env.TURSO_DATABASE_URL) {
     let dbVersionRes = db.pragma('user_version', { simple: true });
     let dbVersion = dbVersionRes?.user_version ?? dbVersionRes;
-    
+
     if (dbVersion !== maxAppliedVersion) {
       db.pragma(`user_version = ${maxAppliedVersion}`);
       let checkVersionRes = db.pragma('user_version', { simple: true });
