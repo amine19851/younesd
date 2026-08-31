@@ -416,7 +416,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   .getState()
                   .setSuppliers(
                     storeSuppliers.map((s: Supplier) =>
-                      String(s.id) === String(selectedEditSupplierId) ? updatedSupplier : s
+                      String(s.id) === String(selectedEditSupplierId) ? (updatedSupplier as Supplier) : s
                     )
                   );
                 
