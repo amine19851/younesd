@@ -83,7 +83,8 @@ describe('Backup and Restore (Server)', () => {
     fs.copyFileSync(backupDest, corruptPath);
 
     const tempDb = new Database(corruptPath, { readonly: true });
-    const pageSize = tempDb.pragma('page_size', { simple: true });
+    const pageSizeRes = tempDb.pragma('page_size', { simple: true });
+    const pageSize = pageSizeRes?.page_size ?? pageSizeRes;
     const rootpage = tempDb
       .prepare(`SELECT rootpage FROM sqlite_master WHERE type='table' AND name='test_backup_tbl'`)
       .get().rootpage;
@@ -111,7 +112,8 @@ describe('Backup and Restore (Server)', () => {
     restoreBackup(backupDest, tempRestoreDbPath);
 
     const tempDb = new Database(tempRestoreDbPath);
-    const check = tempDb.pragma('integrity_check', { simple: true });
+    const checkRes = tempDb.pragma('integrity_check', { simple: true });
+    const check = checkRes?.integrity_check ?? checkRes;
     expect(check).toBe('ok');
 
     const row = tempDb

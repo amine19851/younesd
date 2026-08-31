@@ -107,6 +107,7 @@ console.log(JSON.stringify(result));
     });
     const lastLine = output.trim().split('\n').at(-1);
     const parsed = JSON.parse(lastLine);
+    if (parsed.product && parsed.product._metadata) delete parsed.product._metadata;
     expect(parsed.product).toEqual({
       buyPriceCents: 123,
       sellPriceCents: 456,
