@@ -2,10 +2,10 @@ const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('crypto');
 
 // Ensure only authorized users can access suppliers
-router.use(requireRole(['admin', 'manager']));
+router.use(requireRole('admin', 'manager'));
 
 // GET /api/suppliers
 router.get('/', (req, res) => {
@@ -123,7 +123,7 @@ router.post('/:id/payment', (req, res) => {
     const { amountCents: _amountCents, reference } = req.body;
     const docId = req.headers['idempotency-key'] || uuidv4();
     
-    db.prepare('UPDATE suppliers SET updated_at = datetime("now") WHERE id = ?').run(id);
+    db.prepare('UPDATE suppliers SET updated_at = datetime(\'now\') WHERE id = ?').run(id);
     
     res.json({ success: true, docId, reference });
   } catch (err) {
@@ -139,7 +139,7 @@ router.post('/:id/return', (req, res) => {
     const { amountCents: _amountCents, reference } = req.body;
     const docId = req.headers['idempotency-key'] || uuidv4();
 
-    db.prepare('UPDATE suppliers SET updated_at = datetime("now") WHERE id = ?').run(id);
+    db.prepare('UPDATE suppliers SET updated_at = datetime(\'now\') WHERE id = ?').run(id);
     
     res.json({ success: true, docId, reference });
   } catch (err) {

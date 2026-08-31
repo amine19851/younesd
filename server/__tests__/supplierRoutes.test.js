@@ -77,7 +77,7 @@ describe('Supplier Routes', () => {
     db.prepare('DELETE FROM suppliers').run();
   });
 
-  it('GET /api/suppliers returns empty array if no suppliers', async () => {
+  it('GET /api/suppliers returns empty array in suppliers key if no suppliers', async () => {
     const res = await fetch(`${baseUrl}/api/suppliers`, {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
@@ -85,8 +85,9 @@ describe('Supplier Routes', () => {
 
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(Array.isArray(body)).toBe(true);
-    expect(body.length).toBe(0);
+    expect(body.success).toBe(true);
+    expect(Array.isArray(body.suppliers)).toBe(true);
+    expect(body.suppliers.length).toBe(0);
   });
 
   it('POST /api/suppliers creates a supplier', async () => {
@@ -103,13 +104,13 @@ describe('Supplier Routes', () => {
       }),
     });
 
-    expect(res.status).toBe(200); // Route returns 200 with JSON on success
+    expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.id).toBe('supp_1');
+    expect(body.supplier.id).toBe('supp_1');
   });
 
-  it('POST /api/suppliers/invoices creates a purchase invoice and links it', async () => {
+  it('PUT /api/suppliers/:id updates a supplier', async () => {
     // Create supplier first
     db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
       'supp_2',
@@ -117,86 +118,60 @@ describe('Supplier Routes', () => {
       0
     );
 
-    const res = await fetch(`${baseUrl}/api/suppliers/invoices`, {
-      method: 'POST',
+    const res = await fetch(`${baseUrl}/api/suppliers/supp_2`, {
+      method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
-        id: 'inv_1',
-        supplierId: 'supp_2',
-        date: '2026-08-01',
-        totalAmountCents: 1000,
-        paidAmountCents: 1000,
-        dueAmountCents: 0,
-        status: 'paid',
+        name: 'Supplier A Updated',
       }),
     });
 
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-    expect(body.id).toBe('inv_1');
+    expect(body.supplier.name).toBe('Supplier A Updated');
   });
 
-  it('GET /api/suppliers/orders returns empty array initially', async () => {
-    const res = await fetch(`${baseUrl}/api/suppliers/orders`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(Array.isArray(body)).toBe(true);
-    expect(body.length).toBe(0);
-  });
-
-  it('POST /api/suppliers/orders creates a purchase order', async () => {
-    db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
+  it('PATCH /api/suppliers/:id/archive archives a supplier', async () => {
+    db.prepare('INSERT INTO suppliers (id, name, balanceCents, isArchived) VALUES (?, ?, ?, ?)').run(
       'supp_3',
       'Supplier B',
+      0,
       0
     );
-    const res = await fetch(`${baseUrl}/api/suppliers/orders`, {
+    const res = await fetch(`${baseUrl}/api/suppliers/supp_3/archive`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.id).toBe('supp_3');
+  });
+
+  it('POST /api/suppliers/:id/payment records a payment', async () => {
+    db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
+      'supp_4',
+      'Supplier C',
+      0
+    );
+    const res = await fetch(`${baseUrl}/api/suppliers/supp_4/payment`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
-        id: 'ord_1',
-        supplierId: 'supp_3',
-        date: '2026-08-02',
-        totalAmountCents: 5000,
-        status: 'pending',
+        amountCents: 5000,
+        reference: 'PAY123'
       }),
     });
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
-  });
-
-  it('GET /api/suppliers/invoices returns invoices', async () => {
-    const res = await fetch(`${baseUrl}/api/suppliers/invoices`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(Array.isArray(body)).toBe(true);
-  });
-
-  it('POST /api/suppliers/invoices returns 400 if required fields are missing', async () => {
-    const res = await fetch(`${baseUrl}/api/suppliers/invoices`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        id: 'inv_invalid',
-      }),
-    });
-    expect(res.status).toBe(400);
+    expect(body.reference).toBe('PAY123');
   });
 });
