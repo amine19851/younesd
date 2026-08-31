@@ -171,4 +171,44 @@ describe('Supplier Routes', () => {
     expect(body.success).toBe(true);
     expect(body.reference).toBe('PAY123');
   });
+
+  it('POST /api/suppliers/:id/return records a return', async () => {
+    db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
+      'supp_5',
+      'Supplier D',
+      0
+    );
+    const res = await fetch(`${baseUrl}/api/suppliers/supp_5/return`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        amountCents: 2000,
+        reference: 'RET123',
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.reference).toBe('RET123');
+  });
+
+  it('POST /api/suppliers returns 400 if name is missing', async () => {
+    const res = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        phone: '123456789',
+      }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.success).toBe(false);
+    expect(body.error).toBe('Name is required');
+  });
 });
