@@ -9,6 +9,8 @@ export function useReport<T>(fetcher: (f: ReportFilters) => Promise<T>, filters:
   const [isLoading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const filterString = JSON.stringify(filters);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -16,12 +18,13 @@ export function useReport<T>(fetcher: (f: ReportFilters) => Promise<T>, filters:
       const result = await fetcher(filters);
       setData(result);
     } catch (e) {
-      setError(e instanceof AppError ? e.message : 'تعذّر تحميل التقرير');
+      setError(e instanceof AppError ? e.message : 'Error fetching report');
       setData(null);
     } finally {
       setLoading(false);
     }
-  }, [fetcher, filters]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetcher, filterString]);
 
   useEffect(() => {
     const execute = async () => await load();
