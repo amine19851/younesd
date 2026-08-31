@@ -1,4 +1,4 @@
-const express = require('express');
+﻿const express = require('express');
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const router = express.Router();
@@ -22,6 +22,29 @@ router.get('/sync/products', requireRole('admin', 'manager', 'cashier'), (req, r
     res.json({ serverTime, count: rows.length, products: rows });
   } catch (e) {
     console.error('[sync/products]', e);
+    res.status(500).json({ error: 'sync failed' });
+  }
+});
+
+// GET /api/sync/suppliers?since=<ISO or empty>&limit=500
+router.get('/sync/suppliers', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+  try {
+    const since = (req.query.since || '').toString();
+    const limit = Math.min(Number(req.query.limit) || 500, 2000);
+    const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
+    let rows;
+
+    if (since) {
+      rows = db
+        .prepare('SELECT * FROM suppliers WHERE updated_at > ? ORDER BY updated_at ASC LIMIT ?')
+        .all(since, limit);
+    } else {
+      rows = db.prepare('SELECT * FROM suppliers ORDER BY updated_at ASC LIMIT ?').all(limit);
+    }
+
+    res.json({ serverTime, count: rows.length, suppliers: rows });
+  } catch (e) {
+    console.error('[sync/suppliers]', e);
     res.status(500).json({ error: 'sync failed' });
   }
 });

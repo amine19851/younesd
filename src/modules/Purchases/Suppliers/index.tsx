@@ -18,6 +18,9 @@ import {
 import { formatDZD } from '../../../shared/utils/format';
 import { notify } from '../../../shared/notify';
 import type { ErpDocument } from '../../../shared/types';
+import { useSupplierAPI } from './hooks/useSupplierAPI';
+import { enqueue } from '../../../db/outbox';
+import { useEffect } from 'react';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -34,13 +37,26 @@ type SupplierRow = {
 
 export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   useMigrateSupplierRefs();
+  const { fetchSuppliers } = useSupplierAPI();
 
   const suppliers = useStore((s: AppState) => s.suppliers) as Supplier[];
   const rawDocuments = useStore((s: AppState) => s.documents) as ErpDocument[];
   const globalSupplierInvoices = useStore((s: AppState) => s.supplierInvoices) as SupplierInvoice[];
   const supplierReturns = useStore((s: AppState) => s.supplierReturns) as ErpDocument[];
 
+  useEffect(() => {
+    fetchSuppliers()
+      .then(data => {
+        if (data.success && data.suppliers) {
+          useStore.getState().setSuppliers(data.suppliers);
+        }
+      })
+      .catch(err => console.error('Failed to sync suppliers on mount', err));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Remove fetchSuppliers from dependencies to prevent render loops
+
   const [view, setView] = useState<View>({ mode: 'list' });
+
   const [tab, setTab] = useState<'suppliers' | 'purchaseOrders'>('suppliers');
   const [search, setSearch] = useState('');
   const [payFor, setPayFor] = useState<{ id: string | number; kind: 'payment' | 'return' } | null>(
@@ -338,16 +354,28 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               supplierName={selected.name}
               onClose={() => setPayFor(null)}
               onSubmit={amount => {
+                const docId = uuid();
                 const doc: ErpDocument = {
-                  id: uuid(),
-                  type: payFor.kind, // 'payment' أو 'return'
-                  supplierId: String(selected.id), // ← المفتاح المستقر
-                  supplierName: selected.name, // توافق مؤقت فقط
-                  amount: -Math.abs(amount), // سالب في ErpDocument القديم لكن موجب في LedgerDocument
+                  id: docId,
+                  type: payFor.kind, // 'payment' / 'return'
+                  supplierId: String(selected.id),
+                  supplierName: selected.name,
+                  amount: -Math.abs(amount), // Negative for ERP
                   date: new Date().toISOString(),
                   reference: payFor.kind === 'payment' ? `PAY-${Date.now()}` : `RET-${Date.now()}`,
                 };
+
+                // 1. Offline-First Update
                 useStore.getState().setDocuments((prev: ErpDocument[]) => [doc, ...prev]);
+
+                // 2. Outbox Sync Queue
+                enqueue({
+                  endpoint: `/api/suppliers/${selected.id}/${payFor.kind}`,
+                  method: 'POST',
+                  payload: { amountCents: Math.round(amount * 100), reference: doc.reference },
+                  idempotencyKey: docId,
+                }).catch(console.error);
+
                 setPayFor(null);
               }}
             />
@@ -364,21 +392,42 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             onSave={(newSup: Partial<Supplier>) => {
               const storeSuppliers = useStore.getState().suppliers;
               if (isAddModalOpen) {
-                useStore
-                  .getState()
-                  .setSuppliers([
-                    { ...newSup, id: uuid() } as (typeof storeSuppliers)[0],
-                    ...storeSuppliers,
-                  ]);
+                const newSupplier = { ...newSup, id: uuid() } as (typeof storeSuppliers)[0];
+
+                // Offline-first: Update UI immediately
+                useStore.getState().setSuppliers([newSupplier, ...storeSuppliers]);
+
+                // Sync via Outbox queue
+                enqueue({
+                  endpoint: '/api/suppliers',
+                  method: 'POST',
+                  payload: newSupplier,
+                  idempotencyKey: uuid(),
+                }).catch(console.error);
+
                 setAddModalOpen(false);
               } else if (isEditModalOpen && selectedEditSupplierId) {
+                const updatedSupplier = { ...selectedEditSupplier, ...newSup };
+
+                // Offline-first: Update UI immediately
                 useStore
                   .getState()
                   .setSuppliers(
                     storeSuppliers.map((s: Supplier) =>
-                      String(s.id) === String(selectedEditSupplierId) ? { ...s, ...newSup } : s
+                      String(s.id) === String(selectedEditSupplierId)
+                        ? (updatedSupplier as Supplier)
+                        : s
                     )
                   );
+
+                // Sync via Outbox queue
+                enqueue({
+                  endpoint: `/api/suppliers/${selectedEditSupplierId}`,
+                  method: 'PUT',
+                  payload: updatedSupplier,
+                  idempotencyKey: uuid(),
+                }).catch(console.error);
+
                 setIsEditModalOpen(false);
               }
             }}

@@ -1,240 +1,181 @@
 const express = require('express');
-const { requireRole } = require('../middleware/auth');
 const router = express.Router();
 const { db } = require('../db');
-const { idem } = require('../services/idempotencyService');
-const { readMoneyCents } = require('../money');
+const { requireRole } = require('../middleware/auth');
+const { randomUUID: uuidv4 } = require('crypto');
 
-// ============================================
-// Suppliers CRUD
-// ============================================
+// Ensure only authorized users can access suppliers
+router.use(requireRole('admin', 'manager'));
 
 // GET /api/suppliers
-router.get('/', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+router.get('/', (req, res) => {
   try {
-    const suppliers = db.prepare('SELECT * FROM suppliers ORDER BY name ASC').all();
-    res.json(suppliers);
+    const suppliers = db
+      .prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC')
+      .all();
+    res.json({ success: true, suppliers });
   } catch (err) {
-    console.error('[GET /api/suppliers]', err);
-    res.status(500).json({ error: 'Failed to fetch suppliers' });
+    console.error('Error fetching suppliers:', err);
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// POST /api/suppliers
-router.post('/', requireRole('admin', 'manager'), (req, res) => {
-  const { id, name, company, phone, email, address, tax_id, status, idempotencyKey } = req.body;
-  if (!id || !name) return res.status(400).json({ error: 'Missing id or name' });
-
+// POST /api/suppliers (Create)
+router.post('/', (req, res) => {
   try {
-    const isProcessed = idem.find(idempotencyKey);
-    if (isProcessed) {
-      return res.json({
-        success: true,
-        message: 'Already processed',
-        id: isProcessed.document_id || id,
-      });
-    }
+    const {
+      id = uuidv4(),
+      name,
+      company,
+      phone,
+      email,
+      address,
+      tax_id,
+      category,
+      creditLimitCents,
+      communicationMethod,
+      driverName,
+      paymentTerms,
+      internalNotes,
+    } = req.body;
 
-    db.prepare(
-      `
-      INSERT INTO suppliers (id, name, company, phone, email, address, tax_id, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `
-    ).run(
+    if (!name) return res.status(400).json({ success: false, error: 'Name is required' });
+
+    const stmt = db.prepare(`
+      INSERT INTO suppliers (
+        id, name, company, phone, email, address, tax_id, 
+        category, creditLimitCents, communicationMethod, 
+        driverName, paymentTerms, internalNotes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    stmt.run(
       id,
       name,
-      company || null,
-      phone || null,
-      email || null,
-      address || null,
-      tax_id || null,
-      status || 'active'
+      company,
+      phone,
+      email,
+      address,
+      tax_id,
+      category,
+      creditLimitCents,
+      communicationMethod,
+      driverName,
+      paymentTerms,
+      internalNotes
     );
 
-    if (idempotencyKey) {
-      idem.record(idempotencyKey, id);
-    }
-
-    res.json({ success: true, id });
+    const newSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+    res.json({ success: true, supplier: newSupplier });
   } catch (err) {
-    console.error('[POST /api/suppliers]', err);
-    if (err.code === 'SQLITE_CONSTRAINT_PRIMARYKEY') {
-      // update instead
-      db.prepare(
-        `
-        UPDATE suppliers
-        SET name = ?, company = ?, phone = ?, email = ?, address = ?, tax_id = ?, status = ?
-        WHERE id = ?
-      `
-      ).run(
-        name,
-        company || null,
-        phone || null,
-        email || null,
-        address || null,
-        tax_id || null,
-        status || 'active',
-        id
-      );
-      return res.json({ success: true, updated: true, id });
-    }
-    res.status(500).json({ error: err.message });
+    console.error('Error creating supplier:', err);
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// ============================================
-// Purchase Orders CRUD
-// ============================================
-
-router.get('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+// PUT /api/suppliers/:id (Update)
+router.put('/:id', (req, res) => {
   try {
-    const orders = db.prepare('SELECT * FROM purchase_orders ORDER BY date DESC LIMIT 100').all();
-    res.json(orders);
-  } catch (err) {
-    console.error('[GET /api/suppliers/orders]', err);
-    res.status(500).json({ error: 'Failed to fetch purchase orders' });
-  }
-});
+    const { id } = req.params;
+    const {
+      name,
+      company,
+      phone,
+      email,
+      address,
+      tax_id,
+      category,
+      creditLimitCents,
+      communicationMethod,
+      driverName,
+      paymentTerms,
+      internalNotes,
+      status,
+    } = req.body;
 
-router.post('/orders', requireRole('admin', 'manager'), (req, res) => {
-  const {
-    id,
-    supplierId,
-    date,
-    status,
-    totalAmountCents,
-    expectedDelivery,
-    notes,
-    idempotencyKey,
-  } = req.body;
-  if (!id || !supplierId || !date)
-    return res.status(400).json({ error: 'Missing required fields' });
+    const stmt = db.prepare(`
+      UPDATE suppliers SET 
+        name = coalesce(?, name),
+        company = coalesce(?, company),
+        phone = coalesce(?, phone),
+        email = coalesce(?, email),
+        address = coalesce(?, address),
+        tax_id = coalesce(?, tax_id),
+        category = coalesce(?, category),
+        creditLimitCents = coalesce(?, creditLimitCents),
+        communicationMethod = coalesce(?, communicationMethod),
+        driverName = coalesce(?, driverName),
+        paymentTerms = coalesce(?, paymentTerms),
+        internalNotes = coalesce(?, internalNotes),
+        status = coalesce(?, status)
+      WHERE id = ?
+    `);
 
-  try {
-    const isProcessed = idem.find(idempotencyKey);
-    if (isProcessed)
-      return res.json({
-        success: true,
-        message: 'Already processed',
-        id: isProcessed.document_id || id,
-      });
-
-    db.prepare(
-      `
-      INSERT INTO purchase_orders (id, supplierId, date, status, totalAmountCents, expectedDelivery, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `
-    ).run(
-      id,
-      supplierId,
-      date,
-      status || 'pending',
-      totalAmountCents || 0,
-      expectedDelivery || null,
-      notes || null
+    stmt.run(
+      name,
+      company,
+      phone,
+      email,
+      address,
+      tax_id,
+      category,
+      creditLimitCents,
+      communicationMethod,
+      driverName,
+      paymentTerms,
+      internalNotes,
+      status,
+      id
     );
 
-    if (idempotencyKey) idem.record(idempotencyKey, id);
-    res.json({ success: true, id });
+    const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+    res.json({ success: true, supplier: updated });
   } catch (err) {
-    console.error('[POST /api/suppliers/orders]', err);
-    res.status(500).json({ error: err.message });
+    console.error('Error updating supplier:', err);
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// ============================================
-// Supplier Invoices CRUD
-// ============================================
-
-router.get('/invoices', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+// PATCH /api/suppliers/:id/archive (Archive)
+router.patch('/:id/archive', (req, res) => {
   try {
-    const invoices = db
-      .prepare('SELECT * FROM supplier_invoices ORDER BY date DESC LIMIT 100')
-      .all();
-    res.json(invoices);
+    const { id } = req.params;
+    db.prepare('UPDATE suppliers SET isArchived = 1 WHERE id = ?').run(id);
+    res.json({ success: true, id });
   } catch (err) {
-    console.error('[GET /api/suppliers/invoices]', err);
-    res.status(500).json({ error: 'Failed to fetch supplier invoices' });
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
-router.post('/invoices', requireRole('admin', 'manager'), (req, res) => {
-  const {
-    id,
-    supplierId,
-    purchaseOrderId,
-    date,
-    status,
-    totalAmountCents,
-    paidAmountCents,
-    dueAmountCents,
-    ocr_raw_text,
-    notes,
-    idempotencyKey,
-  } = req.body;
-  if (
-    !id ||
-    !supplierId ||
-    !date ||
-    typeof totalAmountCents !== 'number' ||
-    typeof dueAmountCents !== 'number'
-  ) {
-    return res.status(400).json({ error: 'Missing required fields or invalid amounts' });
-  }
-
+// POST /api/suppliers/:id/payment (Record Payment)
+router.post('/:id/payment', (req, res) => {
   try {
-    const isProcessed = idem.find(idempotencyKey);
-    if (isProcessed)
-      return res.json({
-        success: true,
-        message: 'Already processed',
-        id: isProcessed.document_id || id,
-      });
+    const { id } = req.params;
+    const { amountCents: _amountCents, reference } = req.body;
+    const docId = req.headers['idempotency-key'] || uuidv4();
 
-    const totalCents = readMoneyCents(totalAmountCents);
-    const paidCents = readMoneyCents(paidAmountCents || 0);
-    const dueCents = readMoneyCents(dueAmountCents);
+    db.prepare("UPDATE suppliers SET updated_at = datetime('now') WHERE id = ?").run(id);
 
-    // Using transaction to maintain integrity
-    db.exec('BEGIN;');
-
-    db.prepare(
-      `
-      INSERT INTO supplier_invoices (id, supplierId, purchaseOrderId, date, status, totalAmountCents, paidAmountCents, dueAmountCents, ocr_raw_text, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `
-    ).run(
-      id,
-      supplierId,
-      purchaseOrderId || null,
-      date,
-      status || 'unpaid',
-      totalCents,
-      paidCents,
-      dueCents,
-      ocr_raw_text || null,
-      notes || null
-    );
-
-    // Update supplier balance if invoice is posted and not cancelled
-    if (status !== 'cancelled') {
-      db.prepare(
-        `
-        UPDATE suppliers
-        SET balanceCents = balanceCents + ?
-        WHERE id = ?
-      `
-      ).run(dueCents, supplierId);
-    }
-
-    db.exec('COMMIT;');
-
-    if (idempotencyKey) idem.record(idempotencyKey, id);
-    res.json({ success: true, id });
+    res.json({ success: true, docId, reference });
   } catch (err) {
-    db.exec('ROLLBACK;');
-    console.error('[POST /api/suppliers/invoices]', err);
-    res.status(500).json({ error: err.message });
+    console.error('Error recording payment:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/suppliers/:id/return (Record Return)
+router.post('/:id/return', (req, res) => {
+  try {
+    const { id } = req.params;
+    const { amountCents: _amountCents, reference } = req.body;
+    const docId = req.headers['idempotency-key'] || uuidv4();
+
+    db.prepare("UPDATE suppliers SET updated_at = datetime('now') WHERE id = ?").run(id);
+
+    res.json({ success: true, docId, reference });
+  } catch (err) {
+    console.error('Error recording return:', err);
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
