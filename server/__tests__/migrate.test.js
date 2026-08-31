@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import Database from 'better-sqlite3';
+import Database from 'libsql';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -29,7 +29,8 @@ describe('SQLite Migration Runner', () => {
 
     runMigrations(db, { migrationsDir });
 
-    const version = db.pragma('user_version', { simple: true });
+    let versionRes = db.pragma('user_version', { simple: true });
+    const version = versionRes?.user_version ?? versionRes;
     expect(version).toBe(9);
 
     const row = db
@@ -84,7 +85,8 @@ describe('SQLite Migration Runner', () => {
     const dbModule = require('../db.js');
     const appDb = dbModule.db;
 
-    const version = appDb.pragma('user_version', { simple: true });
+    let versionRes2 = appDb.pragma('user_version', { simple: true });
+    const version = versionRes2?.user_version ?? versionRes2;
     expect(version).toBe(9);
 
     const count = appDb.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
@@ -94,7 +96,8 @@ describe('SQLite Migration Runner', () => {
   it('T4: integrity_check ok on fresh migrated DB', () => {
     const dbModule = require('../db.js');
     const appDb = dbModule.db;
-    const integrity = appDb.pragma('integrity_check', { simple: true });
+    const integrityRes = appDb.pragma('integrity_check', { simple: true });
+    const integrity = integrityRes?.integrity_check ?? integrityRes;
     expect(integrity).toBe('ok');
   });
 });

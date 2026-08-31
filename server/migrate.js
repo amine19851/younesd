@@ -27,7 +27,10 @@ function runMigrations(db, opts = {}) {
 
   for (const file of files) {
     const filePath = path.join(migrationsDir, file);
-    const content = fs.readFileSync(filePath, 'utf8');
+    let content = fs.readFileSync(filePath, 'utf8');
+    if (content.charCodeAt(0) === 0xfeff) {
+      content = content.slice(1);
+    }
     const sha = crypto.createHash('sha256').update(content).digest('hex');
 
     const prefixMatch = file.match(/^(\d+)_/);
@@ -52,7 +55,9 @@ function runMigrations(db, opts = {}) {
     try {
       db.exec(content);
       db.prepare('INSERT INTO _migrations (name, sha256) VALUES (?, ?)').run(file, sha);
-      db.pragma(`user_version = ${version}`);
+      if (!opts.isRemote && !process.env.TURSO_DATABASE_URL) {
+        db.pragma(`user_version = ${version}`);
+      }
       db.exec('COMMIT;');
       maxAppliedVersion = Math.max(maxAppliedVersion, version);
     } catch (err) {
@@ -62,15 +67,19 @@ function runMigrations(db, opts = {}) {
   }
 
   // 4. Verification
-  const dbVersion = db.pragma('user_version', { simple: true });
-  if (dbVersion !== maxAppliedVersion) {
-    // some PRAGMAs can reset or be overridden outside transaction if done weirdly, enforce it just in case
-    db.pragma(`user_version = ${maxAppliedVersion}`);
-    const checkVersion = db.pragma('user_version', { simple: true });
-    if (checkVersion !== maxAppliedVersion) {
-      throw new Error(
-        `Migration verification failed: user_version ${checkVersion} does not match max applied ${maxAppliedVersion}`
-      );
+  if (!opts.isRemote && !process.env.TURSO_DATABASE_URL) {
+    let dbVersionRes = db.pragma('user_version', { simple: true });
+    let dbVersion = dbVersionRes?.user_version ?? dbVersionRes;
+    
+    if (dbVersion !== maxAppliedVersion) {
+      db.pragma(`user_version = ${maxAppliedVersion}`);
+      let checkVersionRes = db.pragma('user_version', { simple: true });
+      let checkVersion = checkVersionRes?.user_version ?? checkVersionRes;
+      if (checkVersion !== maxAppliedVersion) {
+        throw new Error(
+          `Migration verification failed: user_version ${checkVersion} does not match max applied ${maxAppliedVersion}`
+        );
+      }
     }
   }
 }

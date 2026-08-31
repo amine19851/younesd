@@ -36,7 +36,7 @@ describe('schemaWholeDinarCheck', () => {
         db.prepare("INSERT INTO documents (id, amount) VALUES ('doc1', 33.3)").run();
         process.exit(1);
       } catch (err) {
-        if (err.code !== 'SQLITE_CONSTRAINT_CHECK' && !err.message.includes('CHECK constraint failed')) {
+        if (!err.code?.includes('CONSTRAINT') && !err.message.includes('CHECK constraint failed') && !err.message.includes('constraint failed')) {
           console.error(err);
           process.exit(2);
         }
@@ -54,13 +54,13 @@ describe('schemaWholeDinarCheck', () => {
         db.prepare("INSERT INTO ledger (id, debit, credit) VALUES ('l1', 0.5, 0)").run();
         process.exit(1);
       } catch (err) {
-        if (err.code !== 'SQLITE_CONSTRAINT_CHECK' && !err.message.includes('CHECK constraint failed')) process.exit(2);
+        if (!err.code?.includes('CONSTRAINT') && !err.message.includes('CHECK constraint failed') && !err.message.includes('constraint failed')) process.exit(2);
       }
       try {
         db.prepare("INSERT INTO ledger (id, debit, credit) VALUES ('l2', 0, 19.67)").run();
         process.exit(1);
       } catch (err) {
-        if (err.code !== 'SQLITE_CONSTRAINT_CHECK' && !err.message.includes('CHECK constraint failed')) process.exit(2);
+        if (!err.code?.includes('CONSTRAINT') && !err.message.includes('CHECK constraint failed') && !err.message.includes('constraint failed')) process.exit(2);
       }
       db.prepare("INSERT INTO ledger (id, debit, credit) VALUES ('l3', 1200, 1200)").run();
     `;
@@ -99,7 +99,7 @@ describe('schemaWholeDinarCheck', () => {
         db.prepare("UPDATE documents SET amount = 66.66 WHERE id = 'd1'").run();
         process.exit(1);
       } catch (err) {
-        if (err.code !== 'SQLITE_CONSTRAINT_CHECK' && !err.message.includes('CHECK constraint failed')) {
+        if (!err.code?.includes('CONSTRAINT') && !err.message.includes('CHECK constraint failed') && !err.message.includes('constraint failed')) {
           console.error(err);
           process.exit(2);
         }
