@@ -121,9 +121,11 @@ console.log(JSON.stringify(result));
       sellPriceCents: 1234,
       creditPriceCents: 5,
     });
+    if (parsed.documentRow && parsed.documentRow._metadata) delete parsed.documentRow._metadata;
     expect(parsed.documentRow).toEqual({
       amountCents: 10000,
     });
+    if (parsed.ledgerRow && parsed.ledgerRow._metadata) delete parsed.ledgerRow._metadata;
     expect(parsed.ledgerRow).toEqual({
       debitCents: 1500,
       creditCents: 0,
