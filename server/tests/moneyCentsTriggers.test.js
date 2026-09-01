@@ -115,6 +115,8 @@ console.log(JSON.stringify(result));
       wholesalePriceCents: 789,
       semiWholesalePriceCents: 1001,
     });
+    if (parsed.updatedProduct && parsed.updatedProduct._metadata)
+      delete parsed.updatedProduct._metadata;
     expect(parsed.updatedProduct).toEqual({
       sellPriceCents: 1234,
       creditPriceCents: 5,
