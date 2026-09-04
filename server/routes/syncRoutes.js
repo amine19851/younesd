@@ -1,6 +1,6 @@
 const express = require('express');
 const { db } = require('../db');
-const { requireRole } = require('../middleware/auth');
+const { requireRole, requireAuth } = require('../middleware/auth');
 const router = express.Router();
 
 // GET /api/sync/products?since=<ISO or empty>&limit=500
@@ -45,6 +45,34 @@ router.get('/sync/suppliers', requireRole('admin', 'manager', 'cashier'), (req, 
     res.json({ serverTime, count: rows.length, suppliers: rows });
   } catch (e) {
     console.error('[sync/suppliers]', e);
+    res.status(500).json({ error: 'sync failed' });
+  }
+});
+
+// GET /api/sync/documents?since=<ISO or empty>&limit=500
+router.get('/sync/documents', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const since = (req.query.since || '').toString();
+    const limit = Math.min(Number(req.query.limit) || 500, 2000);
+    const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
+    let rows;
+
+    if (since) {
+      rows = db
+        .prepare(
+          `SELECT * FROM documents
+           WHERE date > ? OR cancelledAt > ?
+           ORDER BY COALESCE(cancelledAt, date) ASC
+           LIMIT ?`
+        )
+        .all(since, since, limit);
+    } else {
+      rows = db.prepare('SELECT * FROM documents ORDER BY date ASC LIMIT ?').all(limit);
+    }
+
+    res.json({ serverTime, count: rows.length, documents: rows });
+  } catch (e) {
+    console.error('[sync/documents]', e);
     res.status(500).json({ error: 'sync failed' });
   }
 });

@@ -39,3 +39,4 @@ public/imported_suppliers.json
 # ملفات القفل
 package-lock.json
 server/package-lock.json
+server/__tests__/*.db*

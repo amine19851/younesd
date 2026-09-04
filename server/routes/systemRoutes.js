@@ -351,17 +351,44 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
   }
 });
 
-router.post('/system/doctor/fix', requireRole('admin'), (req, res) => {
+const { requireIdempotency, sealIdempotencyKey } = require('../middleware/idempotencyMiddleware');
+
+router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req, res) => {
   const { type } = req.body; // type: 'negativeStock', 'missingBarcode', 'zeroPrice', 'loss'
   try {
     const updateBarcodeStmt = db.prepare('UPDATE products SET barcode = ? WHERE id = ?');
 
     db.transaction(() => {
       if (type === 'negativeStock') {
-        const stmt1 = db.prepare('UPDATE products SET warehouseStock = 0 WHERE warehouseStock < 0');
-        const stmt2 = db.prepare('UPDATE products SET shopStock = 0 WHERE shopStock < 0');
-        stmt1.run();
-        stmt2.run();
+        const negativeProducts = db
+          .prepare(
+            'SELECT id, warehouseStock, shopStock FROM products WHERE warehouseStock < 0 OR shopStock < 0'
+          )
+          .all();
+
+        const updateWh = db.prepare('UPDATE products SET warehouseStock = 0 WHERE id = ?');
+        const updateShop = db.prepare('UPDATE products SET shopStock = 0 WHERE id = ?');
+
+        const insertLedger = db.prepare(`
+          INSERT INTO stock_ledger (product_id, location, qty_change, valuation_rate, voucher_type, voucher_ref, created_by)
+          VALUES (?, ?, ?, 0, 'تصحيح', 'Auto-fix: negative stock', ?)
+        `);
+
+        for (const prod of negativeProducts) {
+          if (prod.warehouseStock < 0) {
+            insertLedger.run(
+              prod.id,
+              'warehouse',
+              Math.abs(prod.warehouseStock),
+              req.user?.id || 1
+            );
+            updateWh.run(prod.id);
+          }
+          if (prod.shopStock < 0) {
+            insertLedger.run(prod.id, 'shop', Math.abs(prod.shopStock), req.user?.id || 1);
+            updateShop.run(prod.id);
+          }
+        }
       } else if (type === 'missingBarcode') {
         const missing = db
           .prepare("SELECT id FROM products WHERE barcode IS NULL OR barcode = ''")
@@ -378,7 +405,9 @@ router.post('/system/doctor/fix', requireRole('admin'), (req, res) => {
     const updatedProducts = db.prepare('SELECT * FROM products').all();
     io.emit('products_updated', updatedProducts);
 
-    res.json({ success: true });
+    const responseData = { success: true };
+    sealIdempotencyKey(res, req.user?.id || 1, responseData);
+    res.json(responseData);
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

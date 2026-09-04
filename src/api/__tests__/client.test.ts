@@ -62,6 +62,34 @@ describe('client.ts', () => {
     expect(getApiToken()).toBeNull();
   });
 
+  it('injects Idempotency-Key for POST requests', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ success: true }),
+    });
+
+    await apiFetch('/test', { method: 'POST', retries: 0 });
+    const call = vi.mocked(global.fetch).mock.calls[0]!;
+    const headers = call[1]!.headers;
+    expect(headers).toHaveProperty('Idempotency-Key');
+  });
+
+  it('does not inject Idempotency-Key for GET requests', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ success: true }),
+    });
+
+    await apiFetch('/test', { method: 'GET', retries: 0 });
+    const call = vi.mocked(global.fetch).mock.calls[0]!;
+    const headers = call[1]!.headers;
+    expect(headers).not.toHaveProperty('Idempotency-Key');
+  });
+
   it('wrappers call apiFetch correctly', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,

@@ -36,6 +36,17 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const { timeoutMs = 15000, retries = 1, headers, ...rest } = options;
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
+  const method = rest.method?.toUpperCase() || 'GET';
+  const customHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...authHeaders(),
+    ...(headers as Record<string, string>),
+  };
+
+  if (['POST', 'PUT', 'DELETE'].includes(method) && !customHeaders['Idempotency-Key']) {
+    customHeaders['Idempotency-Key'] = crypto.randomUUID();
+  }
+
   let attempt = 0;
   while (true) {
     const controller = new AbortController();
@@ -43,12 +54,9 @@ export async function apiFetch<T = unknown>(
     try {
       const res = await fetch(url, {
         ...rest,
+        method,
         signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders(),
-          ...(headers as Record<string, string> | undefined),
-        },
+        headers: customHeaders,
       });
       const contentType = res.headers.get('content-type') ?? '';
       const isJson = contentType.includes('application/json');
@@ -180,6 +188,41 @@ export const ReturnsAPI = {
     apiFetch<unknown>('/api/returns', { method: 'POST', body: JSON.stringify(payload) }),
 };
 
+export type CancelInvoiceBody = {
+  idempotencyKey: string;
+  reason?: string;
+};
+
+export type CancelInvoiceResponse = {
+  success: boolean;
+  duplicate?: boolean;
+  invoice: ErpDocument;
+  cancellation?: {
+    id: string;
+    invoiceId: string;
+    idempotencyKey: string;
+    reason?: string;
+    cancelledBy: string;
+    cancelledAt: string;
+    previousStatus?: string | null;
+    metadata?: string;
+  };
+};
+
+export function cancelInvoiceApi(
+  invoiceId: string,
+  body: CancelInvoiceBody
+): Promise<CancelInvoiceResponse> {
+  if (!body.idempotencyKey || typeof body.idempotencyKey !== 'string') {
+    throw new AppError('idempotencyKey required', 400, { error: 'idempotencyKey required' });
+  }
+
+  return apiFetch<CancelInvoiceResponse>(`/api/invoices/${encodeURIComponent(invoiceId)}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
 export const DocumentsAPI = {
   getAll: () => apiFetch<ErpDocument[]>('/api/documents'),
   getById: async (id: string): Promise<ErpDocument> => {
@@ -188,6 +231,7 @@ export const DocumentsAPI = {
     if (!doc) throw new Error('Original sale document not found or invalid');
     return doc;
   },
+  cancel: cancelInvoiceApi,
 };
 
 export const UsersAPI = {

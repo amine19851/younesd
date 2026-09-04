@@ -19,6 +19,13 @@ export interface OutboxItem {
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   payload: unknown;
   idempotencyKey: string;
+  rollback?:
+    | {
+        type: 'cancel_invoice';
+        invoiceId: string;
+        previousDocument: unknown;
+      }
+    | Record<string, unknown>;
   status: OutboxStatus;
   retries: number;
   lastError?: string;
@@ -38,6 +45,7 @@ export async function enqueue(op: {
   method: OutboxItem['method'];
   payload: unknown;
   idempotencyKey?: string;
+  rollback?: OutboxItem['rollback'];
 }): Promise<void> {
   const now = Date.now();
   await db.outbox.add({
@@ -45,6 +53,7 @@ export async function enqueue(op: {
     method: op.method,
     payload: op.payload,
     idempotencyKey: op.idempotencyKey ?? uuid(),
+    rollback: op.rollback,
     status: 'pending',
     retries: 0,
     createdAt: now,
@@ -109,9 +118,26 @@ export async function flushOutbox(): Promise<void> {
           continue;
         }
 
-        // 409 — already processed (idempotent dedupe). Safe to drop.
+        // 409 — already processed (idempotent dedupe). Safe to drop, unless it's a conflict for cancel.
         if (res.status === 409) {
-          await db.outbox.delete(item.id!);
+          const body = await res.json().catch(() => null);
+          if (
+            body?.code === 'INVOICE_ALREADY_CANCELLED' &&
+            item.rollback?.type === 'cancel_invoice'
+          ) {
+            import('../core/sync/syncEngine').then(({ syncEngine }) => {
+              syncEngine.rollbackOutboxItem(item).catch(console.error);
+            });
+            await db.outbox.update(item.id!, {
+              status: 'deadletter',
+              retries: item.retries + 1,
+              lastError:
+                'Conflict 409 — Invoice already cancelled with different key. Rolled back.',
+              updatedAt: Date.now(),
+            });
+          } else {
+            await db.outbox.delete(item.id!);
+          }
           continue;
         }
 
@@ -130,6 +156,11 @@ export async function flushOutbox(): Promise<void> {
         if (res.status >= 400 && res.status < 500) {
           const nextRetries = item.retries + 1;
           const permanent = nextRetries >= MAX_CLIENT_RETRIES;
+          if (permanent && item.rollback?.type === 'cancel_invoice') {
+            import('../core/sync/syncEngine').then(({ syncEngine }) => {
+              syncEngine.rollbackOutboxItem(item).catch(console.error);
+            });
+          }
           await db.outbox.update(item.id!, {
             status: permanent ? 'deadletter' : 'failed',
             retries: nextRetries,
@@ -145,6 +176,15 @@ export async function flushOutbox(): Promise<void> {
         if (responseData && responseData.idMap) {
           import('../core/sync/syncEngine').then(({ syncEngine }) => {
             syncEngine.reconcileIds(responseData.idMap).catch(console.error);
+          });
+        }
+        if (
+          responseData &&
+          responseData.invoice &&
+          finalEndpoint.match(/\/api\/invoices\/[^/]+\/cancel/)
+        ) {
+          import('../core/sync/syncEngine').then(({ syncEngine }) => {
+            syncEngine.reconcileDocument(responseData.invoice).catch(console.error);
           });
         }
         await db.outbox.delete(item.id!); // success

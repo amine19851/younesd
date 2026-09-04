@@ -119,6 +119,10 @@ export interface ErpDocument {
   reference?: string;
   metadata?: unknown;
   isVoided?: boolean;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+  cancelIdempotencyKey?: string;
 }
 
 export interface Transaction {

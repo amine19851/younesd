@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const router = express.Router();
 const EPS = 1e-6;
 const { db, recordStockLedgerEntry } = require('../db');
-const { requireRole } = require('../middleware/auth');
+const { requireRole, requireAuth } = require('../middleware/auth');
 const { validateCheckout } = require('../middleware/validate');
 const { idem } = require('../services/idempotencyService');
 const { logAudit } = require('../services/auditService');
@@ -42,6 +42,26 @@ const safeJsonParse = (value, fallback) => {
     return fallback;
   }
 };
+
+function parseDocJsonFields(doc) {
+  if (!doc) return doc;
+  const out = { ...doc };
+  if (typeof out.details === 'string') out.details = safeJsonParse(out.details, {});
+  if (typeof out.metadata === 'string') out.metadata = safeJsonParse(out.metadata, {});
+  return out;
+}
+
+function isCancelableInvoice(doc) {
+  if (!doc) return false;
+  // Scope is Sales Invoice cancellation only. Returns/payments/cashflow/purchases use their own workflows.
+  return doc.type === 'sale';
+}
+
+function normalizeCancelReason(reason) {
+  if (reason === undefined || reason === null) return '';
+  const s = String(reason).trim();
+  return s.length > 500 ? s.slice(0, 500) : s;
+}
 
 // io shim so moved handlers keep calling io.emit(...) verbatim
 let _io = null;
@@ -93,6 +113,172 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
 });
 
 // voice-command moved to aiRoutes.js
+
+// ==========================================
+// ❌ إلغاء فاتورة مبيعات (Cancel Sale Invoice)
+// ==========================================
+router.post(
+  '/invoices/:invoiceId/cancel',
+  requireAuth,
+  requireRole('admin', 'manager'),
+  (req, res) => {
+    const { invoiceId } = req.params;
+    const { idempotencyKey, reason } = req.body || {};
+
+    if (!idempotencyKey || typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
+      return res.status(400).json({
+        success: false,
+        code: 'VALIDATION_ERROR',
+        error: 'idempotencyKey required',
+      });
+    }
+
+    const normalizedKey = idempotencyKey.trim();
+    const normalizedReason = normalizeCancelReason(reason);
+
+    const respondDuplicate = cancellation => {
+      const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(cancellation.invoiceId);
+      return res.json({
+        success: true,
+        duplicate: true,
+        invoice: parseDocJsonFields(doc),
+        cancellation,
+      });
+    };
+
+    const seen = db
+      .prepare('SELECT * FROM invoice_cancellations WHERE idempotencyKey = ?')
+      .get(normalizedKey);
+    if (seen) return respondDuplicate(seen);
+
+    try {
+      let updatedDoc;
+      let cancellation;
+
+      db.transaction(() => {
+        const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
+        if (!doc) {
+          const err = new Error('Invoice not found');
+          err.status = 404;
+          err.code = 'INVOICE_NOT_FOUND';
+          throw err;
+        }
+
+        if (!isCancelableInvoice(doc)) {
+          const err = new Error('Only sale invoices can be cancelled');
+          err.status = 400;
+          err.code = 'INVOICE_NOT_CANCELABLE';
+          throw err;
+        }
+
+        if (doc.status === 'cancelled' || doc.cancelledAt) {
+          const existingForInvoice = db
+            .prepare(
+              'SELECT * FROM invoice_cancellations WHERE invoiceId = ? ORDER BY cancelledAt ASC LIMIT 1'
+            )
+            .get(invoiceId);
+
+          if (existingForInvoice) {
+            cancellation = existingForInvoice;
+            updatedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
+            return;
+          }
+
+          const err = new Error('Invoice already cancelled');
+          err.status = 409;
+          err.code = 'INVOICE_ALREADY_CANCELLED';
+          throw err;
+        }
+
+        const cancellationId = 'CANCEL-' + crypto.randomUUID();
+        const nowStr = new Date().toISOString();
+        const actor = req.user?.username || 'unknown';
+        const metadata = {
+          ip: req.ip || null,
+          userRole: req.user?.role || null,
+          userId: req.user?.uid || null,
+        };
+
+        db.prepare(
+          `INSERT INTO invoice_cancellations
+            (id, invoiceId, idempotencyKey, reason, cancelledBy, cancelledAt, previousStatus, metadata)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          cancellationId,
+          invoiceId,
+          normalizedKey,
+          normalizedReason,
+          actor,
+          nowStr,
+          doc.status || null,
+          JSON.stringify(metadata)
+        );
+
+        db.prepare(
+          `UPDATE documents
+           SET status = 'cancelled',
+               cancelledAt = ?,
+               cancelledBy = ?,
+               cancelReason = ?,
+               cancelIdempotencyKey = ?
+           WHERE id = ?`
+        ).run(nowStr, actor, normalizedReason, normalizedKey, invoiceId);
+
+        updatedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
+        cancellation = db
+          .prepare('SELECT * FROM invoice_cancellations WHERE id = ?')
+          .get(cancellationId);
+      })();
+
+      logAudit(
+        req.user ? req.user.username : 'system',
+        'INVOICE_CANCEL',
+        'document',
+        invoiceId,
+        {
+          idempotencyKey: normalizedKey,
+          reason: normalizedReason,
+          cancellationId: cancellation?.id,
+          previousStatus: cancellation?.previousStatus,
+        },
+        req.ip
+      );
+
+      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+      io.emit('invoice_cancelled', {
+        invoiceId,
+        cancellation,
+        document: updatedDoc,
+      });
+      if (broadcastLiveTicker) broadcastLiveTicker();
+
+      return res.json({
+        success: true,
+        duplicate: false,
+        invoice: parseDocJsonFields(updatedDoc),
+        cancellation,
+      });
+    } catch (error) {
+      if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+        const again = db
+          .prepare('SELECT * FROM invoice_cancellations WHERE idempotencyKey = ?')
+          .get(normalizedKey);
+        if (again) return respondDuplicate(again);
+      }
+
+      if (error.status) {
+        return res.status(error.status).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+
+      console.error('Cancel Invoice Error:', error);
+      return res.status(500).json({ success: false, error: 'Cancel invoice failed' });
+    }
+  }
+);
 
 // 🚀 نقطة الدفع (ACID Transaction + Delta Sync)
 // [NEW ENDPOINT FOR PHASE 5]
