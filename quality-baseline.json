@@ -2,13 +2,13 @@
   "schemaVersion": 2,
   "tscErrors": 0,
   "testFiles": 110,
-  "tests": 591,
+  "tests": 592,
   "coverage": {
-    "lines": 60.93,
-    "statements": 60.0,
-    "functions": 54.53,
-    "branches": 48.05
+    "lines": 61.03,
+    "statements": 60.12,
+    "functions": 54.7,
+    "branches": 48.57
   },
   "coverageTolerance": 0.15,
-  "note": "tests use numTotalTests; tolerance 0.15 comes from measured cross-machine drift 0.10; tightened for idempotency changes"
+  "note": "tests use numTotalTests; tolerance 0.15 comes from measured cross-machine drift 0.10; tightened after returns management and debtor refund integration test"
 }

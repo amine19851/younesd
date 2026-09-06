@@ -150,6 +150,8 @@ export const InventoryAPI = {
 
 export const CustomersAPI = {
   getAll: (options?: RequestInit) => apiFetch<Customer[]>('/api/customers', options),
+  getById: (id: string | number, options?: RequestInit) =>
+    apiFetch<{ success: boolean; customer: Customer }>(`/api/customers/${id}`, options),
 
   create: (c: unknown) =>
     apiFetch<{ success: boolean; customer: Customer }>('/api/customers', {

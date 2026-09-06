@@ -1043,6 +1043,16 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
   }
 });
 
+router.get('/customers/:id', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+  try {
+    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(req.params.id);
+    if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
+    res.json({ success: true, customer });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;

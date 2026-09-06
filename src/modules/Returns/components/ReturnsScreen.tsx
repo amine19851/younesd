@@ -128,7 +128,15 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
               </div>
             )}
 
-            {r.lines.length > 0 && (
+            {r.lines.length > 0 && r.isCreditSale && (
+              <div className="flex gap-4 bg-amber-50 dark:bg-amber-900/30 p-4 rounded-xl border border-amber-200 dark:border-amber-700">
+                <AlertCircle className="w-5 h-5 text-amber-600" />
+                <span className="text-amber-800 dark:text-amber-200 font-medium">
+                  هذا الزبون لديه ديون، سيتم الخصم تلقائياً من حسابه
+                </span>
+              </div>
+            )}
+            {r.lines.length > 0 && !r.isCreditSale && (
               <div className="flex gap-4 bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input

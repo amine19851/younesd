@@ -32,6 +32,7 @@ const {
   ledgerAmountFields,
   validateFinancials,
 } = require('./treasuryRoutes');
+const { parseSaleTimestampUtc } = require('../utils/time');
 
 const safeJsonParse = (value, fallback) => {
   if (value === null || value === undefined || value === '') return fallback;
@@ -114,6 +115,8 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
 
 // voice-command moved to aiRoutes.js
 
+const { lockDateGuard } = require('../middleware/lockDateGuard');
+
 // ==========================================
 // ❌ إلغاء فاتورة مبيعات (Cancel Sale Invoice)
 // ==========================================
@@ -121,6 +124,7 @@ router.post(
   '/invoices/:invoiceId/cancel',
   requireAuth,
   requireRole('admin', 'manager'),
+  lockDateGuard,
   (req, res) => {
     const { invoiceId } = req.params;
     const { idempotencyKey, reason } = req.body || {};
@@ -282,8 +286,8 @@ router.post(
 
 // 🚀 نقطة الدفع (ACID Transaction + Delta Sync)
 // [NEW ENDPOINT FOR PHASE 5]
-router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
-  const { originalDocId, items, refundMethod, reason, idempotencyKey } = req.body;
+router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
+  let { originalDocId, items, refundMethod, reason, idempotencyKey } = req.body;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
   if (!originalDocId) return res.status(400).json({ error: 'originalDocId required' });
   if (!Array.isArray(items) || items.length === 0)
@@ -315,6 +319,39 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         .prepare('SELECT * FROM documents WHERE id = ? AND type = ?')
         .get(originalDocId, 'sale');
       if (!origDoc) throw new Error('Original sale document not found or invalid');
+
+      // 2.1) 24-Hour Time Limit Check (Fail-Closed, Deterministic UTC)
+      const rawDate = origDoc.date || origDoc.createdAt;
+      const saleDate = parseSaleTimestampUtc(rawDate);
+      const now = Date.now();
+      const oneDayMs = 24 * 60 * 60 * 1000;
+      if (isNaN(saleDate) || saleDate <= 0 || now - saleDate > oneDayMs) {
+        const err = new Error(
+          'Return period expired: returns are only allowed within 24 hours of purchase'
+        );
+        err.code = 'RETURN_PERIOD_EXPIRED';
+        throw err;
+      }
+
+      const origMetadata = safeJsonParse(origDoc.metadata, {});
+      let forcedCreditOverride = false;
+      let targetCustomer = null;
+      if (origMetadata.customerId) {
+        targetCustomer = db
+          .prepare(
+            'SELECT currentDebt, currentDebtCents, creditBalance, creditBalanceCents FROM customers WHERE id = ?'
+          )
+          .get(origMetadata.customerId);
+        const debt = targetCustomer
+          ? readMoneyCents(targetCustomer, 'currentDebtCents', 'currentDebt')
+          : 0;
+        if (debt > 0) {
+          if (refundMethod !== 'credit') {
+            forcedCreditOverride = true;
+          }
+          refundMethod = 'credit'; // Force credit deduction if customer has outstanding debt
+        }
+      }
       const _parsed = safeJsonParse(origDoc.details, {});
       const origItems = Array.isArray(_parsed) ? _parsed : _parsed.cart || [];
 
@@ -554,7 +591,11 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         amount: refundAmount,
         status: 'completed',
         details: docDetails,
-        metadata: safeJsonParse(origDoc.metadata, {}),
+        metadata: {
+          ...safeJsonParse(origDoc.metadata, {}),
+          refundMethod,
+          forcedCreditOverride: Boolean(forcedCreditOverride),
+        },
       };
 
       db.prepare(
@@ -570,18 +611,42 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
       );
 
       // 7) Adjust Customer Balances if AR
-      if (refundMethod === 'credit') {
-        const metadata = safeJsonParse(origDoc.metadata, {});
-        if (metadata.customerId) {
-          // If refund is credited, currentDebt decreases OR creditBalance increases
+      if (refundMethod === 'credit' && origMetadata.customerId) {
+        const freshCust = db
+          .prepare(
+            'SELECT currentDebt, currentDebtCents, creditBalance, creditBalanceCents FROM customers WHERE id = ?'
+          )
+          .get(origMetadata.customerId);
+        if (freshCust) {
+          const currentDebtCents = readMoneyCents(freshCust, 'currentDebtCents', 'currentDebt');
+          const currentCreditBalanceCents = readMoneyCents(
+            freshCust,
+            'creditBalanceCents',
+            'creditBalance'
+          );
+
+          const debtDeductionCents = Math.min(refundAmountCents, currentDebtCents);
+          const excessCreditCents = refundAmountCents - debtDeductionCents;
+
+          const newDebtCents = currentDebtCents - debtDeductionCents;
+          const newCreditBalanceCents = currentCreditBalanceCents + excessCreditCents;
+
           db.prepare(
             `
             UPDATE customers
-            SET creditBalance = creditBalance + MAX(0, ? - currentDebt),
-                currentDebt   = MAX(0, currentDebt - ?)
+            SET currentDebtCents   = ?,
+                currentDebt        = ?,
+                creditBalanceCents = ?,
+                creditBalance      = ?
             WHERE id = ?
           `
-          ).run(refundAmount, refundAmount, metadata.customerId);
+          ).run(
+            newDebtCents,
+            fromCents(newDebtCents),
+            newCreditBalanceCents,
+            fromCents(newCreditBalanceCents),
+            origMetadata.customerId
+          );
         }
       }
 
@@ -593,7 +658,12 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
       io.emit('products_delta', updatedProducts);
     }
 
-    return res.json({ success: true, document: resultDoc, products: updatedProducts });
+    return res.json({
+      success: true,
+      document: resultDoc,
+      products: updatedProducts,
+      forcedCreditOverride: Boolean(resultDoc.metadata?.forcedCreditOverride),
+    });
   } catch (error) {
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
       const again = idem.find(idempotencyKey);
@@ -605,12 +675,17 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
       'Original sale line missing cost',
     ];
     if (
+      error.code === 'RETURN_PERIOD_EXPIRED' ||
       validationMsgs.includes(error.message) ||
       /^Product .* was not in original sale$/.test(error.message) ||
       /^Cannot return more than sold/.test(error.message) ||
       /^Cumulative return exceeds sold/.test(error.message)
     ) {
-      return res.status(400).json({ success: false, error: error.message });
+      return res.status(400).json({
+        success: false,
+        code: error.code || 'VALIDATION_ERROR',
+        error: error.message,
+      });
     }
     console.error('Return Error:', error);
     return res.status(500).json({ success: false, error: error.message });
@@ -620,6 +695,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
 router.post(
   '/checkout',
   requireRole('admin', 'manager', 'cashier'),
+  lockDateGuard,
   validateCheckout,
   asyncHandler(async (req, res) => {
     const {
