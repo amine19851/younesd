@@ -857,12 +857,24 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
       let totalAmountCents = 0;
 
+      // Early supplier validation
+      let supplierName = '';
+      if (supplierId) {
+        const supplier = db.prepare('SELECT id, name FROM suppliers WHERE id = ?').get(supplierId);
+        if (!supplier) throw new Error(`Supplier ${supplierId} not found`);
+        supplierName = supplier.name;
+      }
+
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
       const updateProductStmt = db.prepare(
         'UPDATE products SET buyPrice=?, shopStock=?, expiryBatches=? WHERE id=?'
       );
 
       productsList.forEach(p => {
+        if (p.buyPrice !== undefined && p.buyPrice !== null && Number(p.buyPrice) < 0) {
+          throw new Error('buyPrice cannot be negative');
+        }
+
         const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
           productId: p.productId || p.id,
           isScale: p.isScale === true,
@@ -901,15 +913,12 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
             docId
           );
         }
-
-        if (p.id && typeof p.id === 'string' && p.id.startsWith('tmp_')) {
-          idMap[p.id] = existing.id;
-        }
       });
 
-      const totalAmount = fromCents(ceilToDinarCents(totalAmountCents));
+      const roundedTotalCents = ceilToDinarCents(totalAmountCents);
+      const totalAmount = fromCents(roundedTotalCents);
 
-      const details = { source: 'Server-Authoritative Purchase', itemsCount: items.length };
+      const details = { source: 'Server-Authoritative Purchase', itemsCount: productsList.length };
       const metadata = supplierId ? { supplierId } : {};
 
       resultDoc = {
@@ -946,10 +955,6 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
         docId
       );
 
-      const supplierName = supplierId
-        ? db.prepare('SELECT name FROM suppliers WHERE id = ?').get(supplierId)?.name ||
-          'Unknown Supplier'
-        : '';
       const apDesc = supplierName
         ? `ذمم موردين - ${supplierName} - ${docId}`
         : `ذمم موردين - ${docId}`;
@@ -957,10 +962,8 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       insertLedger.run(`LED-${docId}-2`, nowStr, 'AccountsPayable', 0, totalAmount, apDesc, docId);
 
       if (supplierId) {
-        const supplier = db.prepare('SELECT id FROM suppliers WHERE id = ?').get(supplierId);
-        if (!supplier) throw new Error(`Supplier ${supplierId} not found`);
         db.prepare('UPDATE suppliers SET balanceCents = balanceCents + ? WHERE id = ?').run(
-          totalAmountCents,
+          roundedTotalCents,
           supplierId
         );
       }

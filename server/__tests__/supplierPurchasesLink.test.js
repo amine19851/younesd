@@ -50,7 +50,7 @@ describe('Supplier Purchases Link', () => {
     const supplierRow = db
       .prepare('SELECT balanceCents FROM suppliers WHERE id = ?')
       .get(supplierId);
-    expect(supplierRow.balanceCents).toBe(51250);
+    expect(supplierRow.balanceCents).toBe(51300);
 
     const doc = db.prepare('SELECT metadata FROM documents WHERE id = ?').get(docId);
     expect(JSON.parse(doc.metadata)).toEqual({ supplierId: supplierId });
