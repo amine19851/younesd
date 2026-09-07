@@ -74,5 +74,56 @@ describe('checkoutLogic.js', () => {
       expect(entries.find(e => e.account === 'Cash').debit).toBe(100);
       expect(entries.find(e => e.account === 'SalesRevenue').credit).toBe(100);
     });
+
+    it('balances the ledger for a split payment sale (Cash + Bank)', () => {
+      const entries = buildLedgerEntries({
+        now: Date.now(),
+        newDocId: 'DOC-SPLIT-1',
+        isDebtSettlement: false,
+        isNetReturn: false,
+        advancePayment: 150,
+        cardAmount: 150,
+        paymentMethod: 'split',
+        addChangeToCredit: false,
+        effectiveTotal: 300,
+        newDebtFromSale: 0,
+        usedCreditBalance: 0,
+        surplusToCredit: 0,
+      });
+
+      const totalDebit = entries.reduce((s, e) => s + e.debit, 0);
+      const totalCredit = entries.reduce((s, e) => s + e.credit, 0);
+
+      expect(totalDebit).toBe(totalCredit);
+      expect(entries.find(e => e.account === 'Cash').debit).toBe(150);
+      expect(entries.find(e => e.account === 'Bank').debit).toBe(150);
+      expect(entries.find(e => e.account === 'SalesRevenue').credit).toBe(300);
+    });
+
+    it('balances the ledger for split payment with debt (Cash + Bank + AR)', () => {
+      const entries = buildLedgerEntries({
+        now: Date.now(),
+        newDocId: 'DOC-SPLIT-2',
+        isDebtSettlement: false,
+        isNetReturn: false,
+        advancePayment: 100,
+        cardAmount: 100,
+        paymentMethod: 'split',
+        addChangeToCredit: false,
+        effectiveTotal: 300,
+        newDebtFromSale: 100,
+        usedCreditBalance: 0,
+        surplusToCredit: 0,
+      });
+
+      const totalDebit = entries.reduce((s, e) => s + e.debit, 0);
+      const totalCredit = entries.reduce((s, e) => s + e.credit, 0);
+
+      expect(totalDebit).toBe(totalCredit);
+      expect(entries.find(e => e.account === 'Cash').debit).toBe(100);
+      expect(entries.find(e => e.account === 'Bank').debit).toBe(100);
+      expect(entries.find(e => e.account === 'AccountsReceivable').debit).toBe(100);
+      expect(entries.find(e => e.account === 'SalesRevenue').credit).toBe(300);
+    });
   });
 });

@@ -72,6 +72,24 @@ function calculateCheckout(input) {
 
       newDebtFromSale = remainingToPay;
     }
+  } else if (paymentMethod === 'split') {
+    if (amountPaid >= effectiveTotal) {
+      changeDue = subCents(amountPaid, effectiveTotal);
+    } else {
+      let remainingToPay = subCents(effectiveTotal, amountPaid);
+
+      if (customerCreditBalance > 0) {
+        if (customerCreditBalance >= remainingToPay) {
+          usedCreditBalance = remainingToPay;
+          remainingToPay = 0;
+        } else {
+          usedCreditBalance = customerCreditBalance;
+          remainingToPay = subCents(remainingToPay, usedCreditBalance);
+        }
+      }
+
+      newDebtFromSale = remainingToPay;
+    }
   }
 
   finalCredit = addCents(subCents(customerCreditBalance, usedCreditBalance), surplusToCredit);
@@ -114,6 +132,7 @@ function buildLedgerEntries(input) {
     effectiveTotal,
     newDebtFromSale,
     usedCreditBalance,
+    cardAmount = 0,
   } = input;
 
   let surplusToCredit = input.surplusToCredit;
@@ -176,21 +195,18 @@ function buildLedgerEntries(input) {
   } else {
     let cashAmount = advancePayment;
 
-    // Money handed back to the buyer as change is not a ledger event: the
-    // drawer only keeps the settled total. The surplus may only stay on the
-    // cash leg when it has an accounting destination (new debt, used credit
-    // balance, or surplus credited to the customer). Without one it must be
-    // capped, otherwise the debit side exceeds the credit side and the balance
-    // guard below rejects an otherwise legitimate sale.
     const surplusHasDestination =
       newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0;
 
+    const totalPaid = cashAmount + cardAmount;
     if (
-      cashAmount > effectiveTotal &&
+      totalPaid > effectiveTotal &&
       !addChangeToCredit &&
-      (paymentMethod === 'cash' || !surplusHasDestination)
+      (paymentMethod === 'cash' || paymentMethod === 'split' || !surplusHasDestination)
     ) {
-      cashAmount = effectiveTotal;
+      // Deduct change from cash
+      const overpaid = totalPaid - effectiveTotal;
+      cashAmount = Math.max(0, cashAmount - overpaid);
     }
 
     entries.push({
@@ -211,6 +227,18 @@ function buildLedgerEntries(input) {
         debit: cashAmount,
         credit: 0,
         description: 'دفع نقدي',
+        documentRef: newDocId,
+      });
+    }
+
+    if (cardAmount > 0) {
+      entries.push({
+        id: `LED-${now}-CRD`,
+        date: dateStr,
+        account: 'Bank',
+        debit: cardAmount,
+        credit: 0,
+        description: 'دفع بالبطاقة / بريدي موب',
         documentRef: newDocId,
       });
     }

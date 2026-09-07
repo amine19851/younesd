@@ -80,6 +80,11 @@
     commit with a new SHA; it cannot be restored. Tracked as `GREEN-CHANNEL-CLOSED-01`.
 12. A pull request is merged only after its own head SHA has both checks `success`. Read
     the checks and the `merged` field in the same turn as the decision.
+13. Strict Arabic RTL Communication: All conversations, responses, summaries,
+    walkthroughs, and user interactions MUST be strictly in Arabic with Right-to-Left (RTL)
+    direction. Never communicate in English unless providing specific code symbols,
+    file paths, terminal commands, or technical IDs. This rule is durable and applies
+    across all sessions and after any application restart.
 
 ## Repository map
 

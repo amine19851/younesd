@@ -704,6 +704,8 @@ router.post(
       paymentMethod,
       amountPaid,
       amountPaidCents,
+      cardPaid,
+      cardPaidCents,
       addChangeToCredit,
       idempotencyKey,
       clientTotal,
@@ -723,6 +725,12 @@ router.post(
         : amountPaid !== undefined && amountPaid !== null
           ? toCents(amountPaid)
           : undefined;
+    const resolvedCardPaidCents =
+      cardPaidCents !== undefined
+        ? cardPaidCents
+        : cardPaid !== undefined && cardPaid !== null
+          ? toCents(cardPaid)
+          : 0;
     const resolvedGlobalDiscountCents =
       globalDiscountCents !== undefined ? globalDiscountCents : toCents(globalDiscount || 0);
     const resolvedClientTotalCents =
@@ -1003,6 +1011,19 @@ router.post(
             ? resolvedAmountPaidCents
             : settledTotalCents;
 
+        if (paymentMethod === 'split') {
+          const cashCents =
+            resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
+              ? resolvedAmountPaidCents
+              : 0;
+          if (settledTotalCents > 0 && resolvedCardPaidCents > settledTotalCents) {
+            const err = new Error('CARD_PAYMENT_EXCEEDS_TOTAL');
+            err.code = 'CARD_PAYMENT_EXCEEDS_TOTAL';
+            throw err;
+          }
+          amountPaidCents = cashCents + resolvedCardPaidCents;
+        }
+
         if (amountPaidCents < 0) {
           const err = new Error('amountPaid cannot be negative');
           err.code = 'NEGATIVE_AMOUNT_PAID';
@@ -1111,7 +1132,10 @@ router.post(
           newDocId: docId,
           isDebtSettlement: cartTotalCents === 0 && amountPaidCents > 0,
           isNetReturn: isReturn,
-          advancePayment: fromCents(amountPaidCents),
+          advancePayment: fromCents(
+            paymentMethod === 'split' ? resolvedAmountPaidCents || 0 : amountPaidCents
+          ),
+          cardAmount: fromCents(resolvedCardPaidCents),
           paymentMethod,
           addChangeToCredit,
           effectiveTotal: Math.abs(effectiveTotal),
@@ -1227,6 +1251,14 @@ router.post(
 
       if (error && error.code === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
         return res.status(400).json({ error: 'discount cannot exceed subtotal' });
+      }
+
+      if (error && error.code === 'CARD_PAYMENT_EXCEEDS_TOTAL') {
+        return res.status(400).json({
+          success: false,
+          code: 'CARD_PAYMENT_EXCEEDS_TOTAL',
+          error: 'مبلغ الدفع بالبطاقة لا يمكن أن يتجاوز إجمالي الفاتورة',
+        });
       }
 
       if (error.message === 'UNDERPAID_ANONYMOUS') {

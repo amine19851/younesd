@@ -34,6 +34,20 @@ const METHODS = [
     },
   },
   {
+    id: 'split',
+    label: 'دفع مختلط',
+    sub: 'كاش + بطاقة',
+    icon: ArrowLeftRight,
+    colors: {
+      from: 'from-blue-400',
+      to: 'to-blue-600',
+      border: 'border-blue-500',
+      bg: 'bg-blue-50',
+      text: 'text-blue-700',
+      shadow: 'shadow-blue-500/30',
+    },
+  },
+  {
     id: 'credit',
     label: 'تسجيل آجل',
     sub: 'تسجيل في الدفتر',
@@ -56,8 +70,10 @@ export interface CheckoutModalProps {
   total: number;
   cashReceived: number;
   setCashReceived: (val: number) => void;
-  paymentMethod: 'cash' | 'credit';
-  setPaymentMethod: (val: 'cash' | 'credit') => void;
+  cardReceived?: number;
+  setCardReceived?: (val: number) => void;
+  paymentMethod: 'cash' | 'credit' | 'split';
+  setPaymentMethod: (val: 'cash' | 'credit' | 'split') => void;
   onConfirmSale: (opts: { sendWhatsApp: boolean; addChangeToCredit: boolean }) => Promise<void>;
   hasCustomer: boolean;
   selectedCustomer: Customer | null;
@@ -73,6 +89,8 @@ export const CheckoutModal = ({
   total,
   cashReceived,
   setCashReceived,
+  cardReceived,
+  setCardReceived,
   paymentMethod,
   setPaymentMethod,
   onConfirmSale,
@@ -88,7 +106,10 @@ export const CheckoutModal = ({
 
   const isNetReturn = total < 0;
   const isCredit = paymentMethod === 'credit';
+  const isSplit = paymentMethod === 'split';
   const cash = cashReceived || 0;
+  const card = cardReceived || 0;
+  const effectivePaid = isSplit ? cash + card : cash;
 
   useEffect(() => {
     if (isOpen) {
@@ -99,7 +120,7 @@ export const CheckoutModal = ({
 
   const mathResult = calculateCheckout({
     cartTotal: Math.abs(total),
-    amountPaid: cash,
+    amountPaid: effectivePaid,
     hasCustomer: !!selectedCustomer,
     paymentMethod,
     creditMarkupPct: creditMarkupPct * 100,
@@ -113,9 +134,15 @@ export const CheckoutModal = ({
   let changeDue = mathResult.changeDue;
   let addedSurplus = mathResult.surplusToCredit;
 
-  if (hasCustomer && selectedCustomer && !isNetReturn && total > 0 && paymentMethod === 'cash') {
-    if (cash > mathResult.effectiveTotal) {
-      addedSurplus = cash - mathResult.effectiveTotal;
+  if (
+    hasCustomer &&
+    selectedCustomer &&
+    !isNetReturn &&
+    total > 0 &&
+    (paymentMethod === 'cash' || paymentMethod === 'split')
+  ) {
+    if (effectivePaid > mathResult.effectiveTotal) {
+      addedSurplus = effectivePaid - mathResult.effectiveTotal;
       changeDue = 0;
     }
   }
@@ -128,20 +155,31 @@ export const CheckoutModal = ({
       (selectedCustomer.creditBalance || 0) + (isCredit ? Math.abs(effectiveTotal) : 0);
     finalDebt = selectedCustomer.debt || 0;
     finalNet = tempCred - finalDebt;
-  } else if (!isNetReturn && paymentMethod === 'cash' && addedSurplus > 0) {
+  } else if (
+    !isNetReturn &&
+    (paymentMethod === 'cash' || paymentMethod === 'split') &&
+    addedSurplus > 0
+  ) {
     const tempCred = (selectedCustomer?.creditBalance || 0) + addedSurplus;
     const tempDebt = selectedCustomer?.debt || 0;
     finalNet = tempCred - tempDebt;
   }
 
-  const isCreditDisabled = isCredit && !hasCustomer;
+  const isCreditDisabled =
+    (isCredit || (isSplit && effectivePaid < mathResult.effectiveTotal)) && !hasCustomer;
   const limit = selectedCustomer?.creditLimit || 0;
   const isOverLimitPurchase =
-    !isNetReturn && isCredit && hasCustomer && limit > 0 && finalDebt > limit;
-  const isCashShort = !isCredit && total > 0 && cash < mathResult.effectiveTotal;
-  const isDebtSettlementEmpty = total === 0 && cash <= 0;
+    !isNetReturn && (isCredit || isSplit) && hasCustomer && limit > 0 && finalDebt > limit;
+  const isCashShort = paymentMethod === 'cash' && total > 0 && cash < mathResult.effectiveTotal;
+  const isDebtSettlementEmpty = total === 0 && effectivePaid <= 0;
+  const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
   const isConfirmDisabled =
-    isCreditDisabled || isCashShort || confirming || isDebtSettlementEmpty || isOverLimitPurchase;
+    isCreditDisabled ||
+    isCashShort ||
+    isCardOverpaid ||
+    confirming ||
+    isDebtSettlementEmpty ||
+    isOverLimitPurchase;
 
   const confirmingRef = useRef(false);
   const handleConfirm = useCallback(async () => {
@@ -308,26 +346,26 @@ export const CheckoutModal = ({
               {/* Payment Methods */}
               {total > 0 && (
                 <div className="flex flex-col gap-2 mb-8">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-3">
                     {METHODS.map(m => {
                       const isSelected = paymentMethod === m.id;
                       return (
                         <button
                           key={m.id}
-                          onClick={() => setPaymentMethod(m.id as 'cash' | 'credit')}
-                          className={`relative flex flex-col items-center justify-center p-6 rounded-[1.5rem] border-2 transition-all duration-300 ${
+                          onClick={() => setPaymentMethod(m.id as 'cash' | 'credit' | 'split')}
+                          className={`relative flex flex-col items-center justify-center p-4 rounded-[1.25rem] border-2 transition-all duration-300 ${
                             isSelected
                               ? `${m.colors.border} ${m.colors.bg} shadow-lg ${m.colors.shadow} scale-[1.02]`
                               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 hover:scale-[1.01]'
                           }`}
                         >
                           <div
-                            className={`p-4 rounded-2xl mb-3 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
+                            className={`p-3 rounded-xl mb-2 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
                           >
-                            <m.icon size={32} strokeWidth={2.5} />
+                            <m.icon size={26} strokeWidth={2.5} />
                           </div>
                           <span
-                            className={`font-black text-xl ${isSelected ? m.colors.text : 'text-slate-600'}`}
+                            className={`font-black text-base ${isSelected ? m.colors.text : 'text-slate-600'}`}
                           >
                             {m.label}
                           </span>
@@ -336,9 +374,9 @@ export const CheckoutModal = ({
                             <motion.div
                               initial={{ scale: 0 }}
                               animate={{ scale: 1 }}
-                              className={`absolute top-4 left-4 w-6 h-6 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-md`}
+                              className={`absolute top-2 left-2 w-5 h-5 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-md`}
                             >
-                              <Check size={14} color="white" strokeWidth={4} />
+                              <Check size={12} color="white" strokeWidth={4} />
                             </motion.div>
                           )}
                         </button>
@@ -354,57 +392,159 @@ export const CheckoutModal = ({
                 </div>
               )}
 
-              {/* Huge Input */}
-              <div className="mt-auto pt-6 border-t border-slate-200">
-                <label className="text-sm font-black text-slate-500 uppercase tracking-wider mb-4 block text-center flex items-center justify-center gap-2">
-                  <Wallet size={16} />
-                  المبلغ المستلم من الزبون
-                </label>
-                <div className="relative group">
-                  <span className="absolute left-6 top-1/2 -translate-y-1/2 text-3xl font-black text-indigo-200 pointer-events-none transition-colors group-focus-within:text-indigo-400">
-                    دج
-                  </span>
-                  <input
-                    type="number"
-                    value={cash || ''}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setCashReceived(Number(e.target.value))
-                    }
-                    className="w-full text-center py-6 text-7xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-[6px] focus:ring-indigo-500/20 rounded-[2rem] outline-none transition-all placeholder:text-slate-200 shadow-inner"
-                    placeholder="0"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3 mt-4">
-                  {total > 0 && (
-                    <button
-                      onClick={() => setCashReceived(mathResult.effectiveTotal)}
-                      className="py-4 rounded-[1.25rem] bg-indigo-50 hover:bg-indigo-100 font-bold text-indigo-700 text-sm transition-colors border border-indigo-100 active:scale-95 flex flex-col items-center justify-center gap-1"
-                    >
-                      <span>تعبئة الفاتورة</span>
-                      <span className="text-indigo-500 font-black">
-                        {formatDZD(mathResult.effectiveTotal)}
+              {/* Input Section */}
+              {isSplit ? (
+                <div className="mt-auto pt-4 border-t border-slate-200 flex flex-col gap-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-black text-emerald-700 uppercase mb-1 flex items-center gap-1">
+                        <Banknote size={14} />
+                        المبلغ نقداً (كاش)
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          value={cash || ''}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setCashReceived(Number(e.target.value))
+                          }
+                          className="w-full text-center py-3 text-2xl font-black font-digital bg-white border-2 border-emerald-300 text-emerald-800 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 rounded-xl outline-none"
+                          placeholder="0"
+                        />
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-500">
+                          دج
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-black text-blue-700 uppercase mb-1 flex items-center gap-1">
+                        <ArrowLeftRight size={14} />
+                        المبلغ بالبطاقة / بريدي موب
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          value={card || ''}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setCardReceived?.(Number(e.target.value))
+                          }
+                          className="w-full text-center py-3 text-2xl font-black font-digital bg-white border-2 border-blue-300 text-blue-800 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/20 rounded-xl outline-none"
+                          placeholder="0"
+                        />
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-blue-500">
+                          دج
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-sm font-bold text-slate-700">
+                    <span>إجمالي المدفوع: {formatDZD(effectivePaid)}</span>
+                    {effectivePaid < mathResult.effectiveTotal ? (
+                      <span className="text-amber-600 font-black">
+                        المتبقي دين: {formatDZD(mathResult.effectiveTotal - effectivePaid)}
                       </span>
-                    </button>
+                    ) : (
+                      <span className="text-emerald-600 font-black">
+                        الصرف المرجع: {formatDZD(effectivePaid - mathResult.effectiveTotal)}
+                      </span>
+                    )}
+                  </div>
+
+                  {isCardOverpaid && (
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 text-center flex items-center justify-center gap-2">
+                      <AlertCircle size={14} className="shrink-0 text-rose-500" />
+                      <span>
+                        مبلغ البطاقة لا يمكن أن يتجاوز قيمة الفاتورة (
+                        {formatDZD(mathResult.effectiveTotal)})
+                      </span>
+                    </div>
                   )}
-                  {(selectedCustomer?.debt || 0) > 0 && (
+
+                  <div className="grid grid-cols-3 gap-2">
                     <button
-                      onClick={() =>
-                        setCashReceived(
-                          total > 0
-                            ? mathResult.effectiveTotal + (selectedCustomer?.debt || 0)
-                            : selectedCustomer?.debt || 0
-                        )
+                      onClick={() => {
+                        setCashReceived(mathResult.effectiveTotal);
+                        setCardReceived?.(0);
+                      }}
+                      className="py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold border border-emerald-200 active:scale-95"
+                    >
+                      كاش كامل
+                    </button>
+                    <button
+                      onClick={() => {
+                        setCashReceived(0);
+                        setCardReceived?.(mathResult.effectiveTotal);
+                      }}
+                      className="py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold border border-blue-200 active:scale-95"
+                    >
+                      بطاقة كاملة
+                    </button>
+                    <button
+                      onClick={() => {
+                        const half = Math.round(mathResult.effectiveTotal / 2);
+                        setCashReceived(half);
+                        setCardReceived?.(mathResult.effectiveTotal - half);
+                      }}
+                      className="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200 active:scale-95"
+                    >
+                      مناصفة (50/50)
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-auto pt-6 border-t border-slate-200">
+                  <label className="text-sm font-black text-slate-500 uppercase tracking-wider mb-4 block text-center flex items-center justify-center gap-2">
+                    <Wallet size={16} />
+                    المبلغ المستلم من الزبون
+                  </label>
+                  <div className="relative group">
+                    <span className="absolute left-6 top-1/2 -translate-y-1/2 text-3xl font-black text-indigo-200 pointer-events-none transition-colors group-focus-within:text-indigo-400">
+                      دج
+                    </span>
+                    <input
+                      type="number"
+                      value={cash || ''}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setCashReceived(Number(e.target.value))
                       }
-                      className="py-4 rounded-[1.25rem] bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-sm transition-colors border border-rose-100 active:scale-95 flex flex-col items-center justify-center gap-1"
-                    >
-                      <span>تعبئة كامل الديون</span>
-                      <span className="text-rose-500 font-black">
-                        {formatDZD(selectedCustomer?.debt || 0)}
-                      </span>
-                    </button>
-                  )}
+                      className="w-full text-center py-6 text-7xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-[6px] focus:ring-indigo-500/20 rounded-[2rem] outline-none transition-all placeholder:text-slate-200 shadow-inner"
+                      placeholder="0"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 mt-4">
+                    {total > 0 && (
+                      <button
+                        onClick={() => setCashReceived(mathResult.effectiveTotal)}
+                        className="py-4 rounded-[1.25rem] bg-indigo-50 hover:bg-indigo-100 font-bold text-indigo-700 text-sm transition-colors border border-indigo-100 active:scale-95 flex flex-col items-center justify-center gap-1"
+                      >
+                        <span>تعبئة الفاتورة</span>
+                        <span className="text-indigo-500 font-black">
+                          {formatDZD(mathResult.effectiveTotal)}
+                        </span>
+                      </button>
+                    )}
+                    {(selectedCustomer?.debt || 0) > 0 && (
+                      <button
+                        onClick={() =>
+                          setCashReceived(
+                            total > 0
+                              ? mathResult.effectiveTotal + (selectedCustomer?.debt || 0)
+                              : selectedCustomer?.debt || 0
+                          )
+                        }
+                        className="py-4 rounded-[1.25rem] bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-sm transition-colors border border-rose-100 active:scale-95 flex flex-col items-center justify-center gap-1"
+                      >
+                        <span>تعبئة كامل الديون</span>
+                        <span className="text-rose-500 font-black">
+                          {formatDZD(selectedCustomer?.debt || 0)}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* LEFT COLUMN (THE LEDGER & ACTIONS) */}
@@ -476,6 +616,21 @@ export const CheckoutModal = ({
                         dir="ltr"
                       >
                         +{formatDZD(cash)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Row 4: Card Received */}
+                  {card > 0 && (
+                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
+                      <span className="font-bold text-blue-300 text-lg">
+                        المبلغ بالبطاقة / بريدي موب:
+                      </span>
+                      <span
+                        className="font-black text-blue-400 text-4xl tracking-tight drop-shadow-[0_0_15px_rgba(96,165,250,0.3)]"
+                        dir="ltr"
+                      >
+                        +{formatDZD(card)}
                       </span>
                     </div>
                   )}

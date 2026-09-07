@@ -182,4 +182,60 @@ describe('checkoutMath', () => {
     expect(r.finalCredit).toBe(50);
     expect(r.finalDebt).toBe(0);
   });
+
+  describe('split payments', () => {
+    it('exact split payment results in 0 debt and 0 change', () => {
+      const r = calculateCheckout({
+        cartTotal: 300,
+        amountPaid: 300,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 0,
+      });
+      expect(r.effectiveTotal).toBe(300);
+      expect(r.changeDue).toBe(0);
+      expect(r.newDebtFromSale).toBe(0);
+    });
+
+    it('split payment with overpayment generates changeDue', () => {
+      const r = calculateCheckout({
+        cartTotal: 300,
+        amountPaid: 350,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 0,
+      });
+      expect(r.changeDue).toBe(50);
+      expect(r.newDebtFromSale).toBe(0);
+    });
+
+    it('split payment with partial payment leaves remaining as debt', () => {
+      const r = calculateCheckout({
+        cartTotal: 300,
+        amountPaid: 200,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 0,
+        customerDebt: 0,
+      });
+      expect(r.newDebtFromSale).toBe(100);
+      expect(r.finalDebt).toBe(100);
+    });
+
+    it('split payment with customer credit balance offsets remainder', () => {
+      const r = calculateCheckout({
+        cartTotal: 300,
+        amountPaid: 200,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 0,
+        customerDebt: 0,
+        customerCreditBalance: 60,
+      });
+      expect(r.usedCreditBalance).toBe(60);
+      expect(r.newDebtFromSale).toBe(40);
+      expect(r.finalDebt).toBe(40);
+      expect(r.finalCredit).toBe(0);
+    });
+  });
 });

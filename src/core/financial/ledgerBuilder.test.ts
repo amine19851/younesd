@@ -94,4 +94,65 @@ describe('ledgerBuilder', () => {
     expect(debit).toBe(credit);
     expect(debit).toBe(150);
   });
+
+  describe('دفع مختلط (split payment)', () => {
+    it('دفع كامل: كاش 100 + بطاقة 200 = 300', () => {
+      const entries = buildLedgerEntries({
+        ...baseInput,
+        paymentMethod: 'split',
+        effectiveTotal: 300,
+        advancePayment: 100,
+        cardAmount: 200,
+      });
+      const debit = entries.reduce((s, e) => s + e.debit, 0);
+      const credit = entries.reduce((s, e) => s + e.credit, 0);
+      expect(debit).toBe(credit);
+      expect(debit).toBe(300);
+
+      const cashEntry = entries.find(e => e.account === 'Cash');
+      const bankEntry = entries.find(e => e.account === 'Bank');
+      const salesEntry = entries.find(e => e.account === 'SalesRevenue');
+
+      expect(cashEntry?.debit).toBe(100);
+      expect(bankEntry?.debit).toBe(200);
+      expect(salesEntry?.credit).toBe(300);
+    });
+
+    it('دفع مختلط مع متبقي كدين: كاش 50 + بطاقة 100 + دين 150 = 300', () => {
+      const entries = buildLedgerEntries({
+        ...baseInput,
+        paymentMethod: 'split',
+        effectiveTotal: 300,
+        advancePayment: 50,
+        cardAmount: 100,
+        newDebtFromSale: 150,
+      });
+      const debit = entries.reduce((s, e) => s + e.debit, 0);
+      const credit = entries.reduce((s, e) => s + e.credit, 0);
+      expect(debit).toBe(credit);
+      expect(debit).toBe(300);
+
+      const arEntry = entries.find(e => e.account === 'AccountsReceivable');
+      expect(arEntry?.debit).toBe(150);
+    });
+
+    it('دفع مختلط مع صرف مرجع: كاش 200 + بطاقة 150 على فاتورة 300', () => {
+      const entries = buildLedgerEntries({
+        ...baseInput,
+        paymentMethod: 'split',
+        effectiveTotal: 300,
+        advancePayment: 200,
+        cardAmount: 150,
+      });
+      const debit = entries.reduce((s, e) => s + e.debit, 0);
+      const credit = entries.reduce((s, e) => s + e.credit, 0);
+      expect(debit).toBe(credit);
+      expect(debit).toBe(300);
+
+      const cashEntry = entries.find(e => e.account === 'Cash');
+      const bankEntry = entries.find(e => e.account === 'Bank');
+      expect(cashEntry?.debit).toBe(150); // 200 - 50 change
+      expect(bankEntry?.debit).toBe(150);
+    });
+  });
 });

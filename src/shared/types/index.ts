@@ -65,7 +65,7 @@ export interface HeldCart {
   timestamp: number;
   cart: CartItem[];
   customer: Customer | null;
-  paymentMethod?: 'cash' | 'credit';
+  paymentMethod?: 'cash' | 'credit' | 'split';
 }
 
 export interface LedgerEntry {

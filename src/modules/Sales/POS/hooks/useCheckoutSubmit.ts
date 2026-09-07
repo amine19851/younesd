@@ -66,9 +66,18 @@ export function useCheckoutSubmit({
       sendWhatsApp: boolean;
       addChangeToCredit: boolean;
     }) => {
-      if (cartLogic.paymentMethod === 'credit' && !selectedCustomer) {
+      let advancePayment = cartLogic.cashReceived || 0;
+      const cardPaid = cartLogic.cardReceived || 0;
+      const totalPaid =
+        cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
+
+      if (
+        (cartLogic.paymentMethod === 'credit' ||
+          (cartLogic.paymentMethod === 'split' && cartLogic.total > totalPaid)) &&
+        !selectedCustomer
+      ) {
         posSounds.playError();
-        notify.warning('البيع الآجل يتطلب اختيار زبون.');
+        notify.warning('البيع الآجل أو المتبقي كدين يتطلب اختيار زبون.');
         return;
       }
       if (isSubmittingRef.current) return;
@@ -91,9 +100,8 @@ export function useCheckoutSubmit({
       const now = Date.now();
       const newDocId = `DOC-${cartLogic.total < 0 ? 'RET' : 'SALE'}-${now}`;
 
-      let advancePayment = cartLogic.cashReceived || 0;
       const isNetReturn = cartLogic.total < 0;
-      const isDebtSettlement = cartLogic.total === 0 && advancePayment > 0;
+      const isDebtSettlement = cartLogic.total === 0 && (advancePayment > 0 || cardPaid > 0);
 
       if (
         cartLogic.paymentMethod === 'cash' &&
@@ -104,9 +112,12 @@ export function useCheckoutSubmit({
         advancePayment = Math.abs(cartLogic.total);
       }
 
+      const effectivePaid =
+        cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
+
       const mathResult = calculateCheckout({
         cartTotal: Math.abs(cartLogic.total),
-        amountPaid: advancePayment,
+        amountPaid: effectivePaid,
         hasCustomer: !!selectedCustomer,
         paymentMethod: cartLogic.paymentMethod,
         creditMarkupPct: cartLogic.creditMarkupPct * 100,
@@ -165,6 +176,7 @@ export function useCheckoutSubmit({
         isDebtSettlement,
         isNetReturn,
         advancePayment,
+        cardAmount: cardPaid,
         paymentMethod: cartLogic.paymentMethod,
         addChangeToCredit,
         effectiveTotal: mathResult.effectiveTotal,
@@ -191,6 +203,8 @@ export function useCheckoutSubmit({
             customerId: selectedCustomer?.id ?? null,
             amountPaid: advancePayment,
             amountPaidCents: Math.round((advancePayment || 0) * 100),
+            cardPaid,
+            cardPaidCents: Math.round((cardPaid || 0) * 100),
             idempotencyKey,
             clientTotal: Math.abs(cartLogic.total),
             clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
