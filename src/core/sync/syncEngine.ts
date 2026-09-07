@@ -136,6 +136,44 @@ class SyncEngine {
       logger.error('reconcileIds failed:', err);
     }
   }
+
+  async reconcileDocument(authoritativeDoc: unknown): Promise<void> {
+    const { db: database } = await import('../../db/database');
+    const { useStore } = await import('../../store/useStore');
+    const { parseDocument } = await import('../../shared/utils/parseProduct');
+
+    if (!authoritativeDoc || typeof authoritativeDoc !== 'object') return;
+    const doc = parseDocument(authoritativeDoc as never);
+    await database.documents.put(doc);
+    const state = useStore.getState();
+    await state.setDocuments(prev => {
+      type ErpDocument = import('../../shared/types').ErpDocument;
+      const docs = prev as ErpDocument[];
+      const idx = docs.findIndex(d => String(d.id) === String(doc.id));
+      if (idx === -1) return [doc, ...docs] as never[];
+      const next = [...docs];
+      next[idx] = doc as never;
+      return next as never[];
+    });
+  }
+
+  async rollbackOutboxItem(item: { rollback?: unknown }): Promise<void> {
+    const rollback = item.rollback as
+      { type?: string; invoiceId?: string; previousDocument?: unknown } | undefined;
+    if (!rollback || rollback.type !== 'cancel_invoice' || !rollback.previousDocument) return;
+
+    const { db: database } = await import('../../db/database');
+    const { useStore } = await import('../../store/useStore');
+    const { parseDocument } = await import('../../shared/utils/parseProduct');
+
+    const previous = parseDocument(rollback.previousDocument as never);
+    await database.documents.put(previous);
+    await useStore.getState().setDocuments(prev => {
+      type ErpDocument = import('../../shared/types').ErpDocument;
+      const docs = prev as ErpDocument[];
+      return docs.map(d => (String(d.id) === String(previous.id) ? previous : d)) as never[];
+    });
+  }
 }
 
 export const syncEngine = new SyncEngine();

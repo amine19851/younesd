@@ -1,0 +1,6 @@
+# Owners of specific files and folders
+*                   @amine19851
+/server/migrations/ @amine19851
+/server/db/         @amine19851
+/scripts/           @amine19851
+/PROJECT_REFERENCE/ @amine19851

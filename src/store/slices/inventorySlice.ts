@@ -31,6 +31,7 @@ export const createInventorySlice: StateCreator<
         | 'setDocuments'
         | 'setDraftInvoices'
         | 'ingestOcrInvoice'
+        | 'cancelInvoice'
       >
     : never
 > = (set, get) => ({
@@ -253,5 +254,69 @@ export const createInventorySlice: StateCreator<
 
     await state.setPurchaseOrders([newPO, ...state.purchaseOrders]);
     await state.setSupplierInvoices([newInvoice, ...state.supplierInvoices]);
+  },
+
+  cancelInvoice: async (invoiceId: string, body: import('../../api/client').CancelInvoiceBody) => {
+    if (!body.idempotencyKey || typeof body.idempotencyKey !== 'string') {
+      throw new Error('idempotencyKey required');
+    }
+
+    const idempotencyKey = body.idempotencyKey;
+    const now = new Date().toISOString();
+    const previousDocuments = get().documents;
+    const target = previousDocuments.find(d => String(d.id) === String(invoiceId));
+
+    if (!target) {
+      throw new Error('Invoice not found in local state');
+    }
+
+    if (target.type !== 'sale') {
+      throw new Error('Only sale invoices can be cancelled');
+    }
+
+    if (target.status === 'cancelled') {
+      return { queued: false, idempotencyKey };
+    }
+
+    const optimisticDoc = {
+      ...target,
+      status: 'cancelled',
+      cancelledAt: now,
+      cancelReason: body.reason || '',
+      cancelIdempotencyKey: idempotencyKey,
+      _syncStatus: 'pending_cancel',
+    } as typeof target & Record<string, unknown>;
+
+    set({
+      documents: previousDocuments.map(d =>
+        String(d.id) === String(invoiceId) ? (optimisticDoc as typeof d) : d
+      ),
+    });
+
+    await safeBulkPut(
+      db.documents,
+      [optimisticDoc as typeof target],
+      'optimistic cancel invoice document write'
+    );
+
+    try {
+      await enqueue({
+        endpoint: `/api/invoices/${encodeURIComponent(invoiceId)}/cancel`,
+        method: 'POST',
+        payload: body,
+        idempotencyKey,
+        rollback: {
+          type: 'cancel_invoice',
+          invoiceId,
+          previousDocument: target,
+        },
+      });
+
+      return { queued: true, idempotencyKey };
+    } catch (error) {
+      set({ documents: previousDocuments });
+      await safeBulkPut(db.documents, [target], 'rollback cancel invoice document write');
+      throw error;
+    }
   },
 });

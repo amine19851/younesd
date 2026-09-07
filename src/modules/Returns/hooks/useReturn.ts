@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
-import { DocumentsAPI, ReturnsAPI } from '../../../api/client';
+import { DocumentsAPI, ReturnsAPI, CustomersAPI } from '../../../api/client';
+import { toCents } from '../../../core/financial/money';
 import type { ReturnLineDraft, RefundMethod, ReturnResult, SubmitReturnPayload } from '../types';
 import { useStore, type AppState } from '../../../store/useStore';
 import { uuid } from '../../../lib/uuid';
@@ -29,6 +30,7 @@ export function useReturn() {
   const [docId, setDocId] = useState('');
   const [lines, setLines] = useState<ReturnLineDraft[]>([]);
   const [refundMethod, setRefundMethod] = useState<RefundMethod>('cash');
+  const [isCreditSale, setIsCreditSale] = useState<boolean>(false);
   const [idempotencyKey] = useState(() => uuid()); // stable for the whole operation
   const [status, setStatus] = useState<'idle' | 'loading' | 'submitting' | 'done' | 'error'>(
     'idle'
@@ -44,6 +46,29 @@ export function useReturn() {
     setError(null);
     try {
       const doc = (await DocumentsAPI.getById(docId.trim())) as ErpDocument;
+
+      let isCredit = false;
+      if (doc.metadata) {
+        try {
+          const meta = typeof doc.metadata === 'string' ? JSON.parse(doc.metadata) : doc.metadata;
+          if (meta && meta.customerId) {
+            const res = await CustomersAPI.getById(meta.customerId);
+            const cust = res?.customer;
+            const debt = cust
+              ? (cust.currentDebtCents ?? (cust.currentDebt ? toCents(cust.currentDebt) : 0))
+              : 0;
+            if (debt > 0) {
+              isCredit = true;
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      setIsCreditSale(isCredit);
+      if (isCredit) {
+        setRefundMethod('credit');
+      }
 
       let cart: SaleCartItem[] = [];
       let detailsObj: DocumentDetails = {};
@@ -169,5 +194,6 @@ export function useReturn() {
     loadSale,
     submit,
     canSubmit,
+    isCreditSale,
   };
 }

@@ -167,12 +167,31 @@ export default function CustomersModule({
       const customer = customers.find(c => c.id === customerId);
       if (!customer) return;
       const idempotencyKey = uuid();
+      const amountCents = Math.round(amount * 100);
 
-      CustomersAPI.pay(customerId, { amount, idempotencyKey })
+      CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey })
         .then(async _res => {
+          const currentDebtCents =
+            customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
+          let creditBalanceCents =
+            customer.creditBalanceCents ??
+            (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+
+          let newDebtCents = currentDebtCents;
+          if (amountCents > currentDebtCents) {
+            creditBalanceCents += amountCents - currentDebtCents;
+            newDebtCents = 0;
+          } else {
+            newDebtCents -= amountCents;
+          }
+
           const updatedCustomer = {
             ...customer,
-            debt: Math.max(0, (customer.debt || 0) - amount),
+            debt: newDebtCents / 100,
+            currentDebt: newDebtCents / 100,
+            currentDebtCents: newDebtCents,
+            creditBalance: creditBalanceCents / 100,
+            creditBalanceCents: creditBalanceCents,
           };
 
           setCustomers((prev: Customer[]) =>
