@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowRight,
@@ -16,6 +16,7 @@ import {
   ArrowUpRight,
   ExternalLink,
   TrendingUp,
+  Scale,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -26,10 +27,12 @@ import {
   Tooltip as RechartsTooltip,
   ResponsiveContainer,
 } from 'recharts';
-import type { Customer } from '../../../../shared/types';
-
-import type { LedgerEntry } from './CustomerLedger';
 import { formatDZD } from '../../../../shared/utils/format';
+import type { Customer } from '../../../../shared/types';
+import type { LedgerEntry } from './CustomerLedger';
+import { CustomersAPI } from '../../../../api/client';
+import { notify } from '../../../../shared/notify';
+import { ReceiptVoucherModal } from './ReceiptVoucherModal';
 
 interface CustomerProfileProps {
   customer: Customer;
@@ -48,6 +51,27 @@ export const CustomerProfile = ({
   onCollectPayment,
   onViewInvoice,
 }: CustomerProfileProps) => {
+  const [receiptDoc, setReceiptDoc] = useState<{ id: string; date: string; amount: number } | null>(
+    null
+  );
+  const [isReconciling, setIsReconciling] = useState(false);
+
+  const handleReconcile = async () => {
+    try {
+      setIsReconciling(true);
+      const res = await CustomersAPI.reconcile(customer.id);
+      if (res.reconciled) {
+        notify.success('تم تسوية الحساب (تطابق 100%)');
+      } else {
+        notify.error(`يوجد فارق! الفرق: ${res.discrepancyCents / 100} دج`);
+      }
+    } catch (e: unknown) {
+      notify.error('فشل التسوية: ' + (e as Error).message);
+    } finally {
+      setIsReconciling(false);
+    }
+  };
+
   // Calculations for stats
   const { totalPurchases, totalPayments, chartData } = useMemo(() => {
     let purchases = 0;
@@ -56,7 +80,7 @@ export const CustomerProfile = ({
     // Group by month for chart (mocking months based on entries or just last 6 records if not enough data)
     const groupedData: Record<string, { name: string; debt: number; pay: number }> = {};
 
-    ledgerEntries.forEach((e: LedgerEntry) => {
+    (ledgerEntries || []).forEach((e: LedgerEntry) => {
       if (e.type === 'credit_sale') purchases += e.amount;
       else payments += e.amount;
 
@@ -156,10 +180,17 @@ export const CustomerProfile = ({
             <Edit2 size={18} /> تعديل البيانات
           </button>
           <button
+            onClick={handleReconcile}
+            disabled={isReconciling}
+            className="flex items-center justify-center gap-2 px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded-2xl font-bold shadow-sm transition-all flex-1 sm:flex-none disabled:opacity-50"
+          >
+            <Scale size={18} /> {isReconciling ? 'جاري التسوية...' : 'تسوية الرصيد'}
+          </button>
+          <button
             onClick={onCollectPayment}
             className="flex items-center justify-center gap-2 px-6 py-3.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white border border-emerald-400/50 rounded-2xl font-black shadow-lg shadow-emerald-500/20 transition-all active:scale-95 text-lg flex-1 sm:flex-none"
           >
-            <Wallet size={20} /> تحصيل دفعة نقدية
+            <Wallet size={20} /> تسديد دفعة للزبون
           </button>
         </div>
       </div>
@@ -369,7 +400,7 @@ export const CustomerProfile = ({
             </thead>
             <tbody className="divide-y divide-slate-100/80">
               <AnimatePresence>
-                {ledgerEntries.length === 0 ? (
+                {(ledgerEntries || []).length === 0 ? (
                   <tr>
                     <td colSpan={6}>
                       <div className="flex flex-col items-center justify-center py-20 text-slate-400 gap-3">
@@ -409,12 +440,30 @@ export const CustomerProfile = ({
                         <td className="p-4 text-center">
                           {entry.documentRef ? (
                             <button
-                              onClick={() => onViewInvoice && onViewInvoice(entry.documentRef!)}
+                              onClick={() => {
+                                if (isSale || entry.type === 'return_credit') {
+                                  if (onViewInvoice) onViewInvoice(entry.documentRef!);
+                                } else {
+                                  setReceiptDoc({
+                                    id: entry.documentRef!,
+                                    date: entry.date,
+                                    amount: entry.amount,
+                                  });
+                                }
+                              }}
                               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 hover:text-indigo-800 border border-indigo-100 rounded-xl font-mono font-black text-xs transition-all active:scale-95 cursor-pointer"
-                              title="انقر لمراجعة الفاتورة بالكامل"
+                              title={
+                                isSale || entry.type === 'return_credit'
+                                  ? 'عرض الفاتورة'
+                                  : 'عرض سند القبض'
+                              }
                             >
                               <span>{entry.documentRef}</span>
-                              <ExternalLink size={11} />
+                              {isSale || entry.type === 'return_credit' ? (
+                                <ExternalLink size={11} />
+                              ) : (
+                                <Receipt size={11} />
+                              )}
                             </button>
                           ) : (
                             <span className="text-slate-400">-</span>
@@ -487,6 +536,13 @@ export const CustomerProfile = ({
           </table>
         </div>
       </div>
+
+      <ReceiptVoucherModal
+        isOpen={!!receiptDoc}
+        onClose={() => setReceiptDoc(null)}
+        document={receiptDoc}
+        customerName={customer.name}
+      />
     </motion.div>
   );
 };

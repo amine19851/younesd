@@ -1,7 +1,7 @@
 export interface LedgerEntry {
   id: string;
   date: string;
-  type: 'credit_sale' | 'payment';
+  type: 'credit_sale' | 'payment' | 'return_credit';
   amount: number;
   description: string;
   balanceAfter: number;

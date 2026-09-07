@@ -167,11 +167,22 @@ export const CustomersAPI = {
   remove: (id: string | number) =>
     apiFetch<{ success: boolean }>(`/api/customers/${id}`, { method: 'DELETE' }),
   getLedger: (id: string | number) => apiFetch<unknown[]>(`/api/customers/${id}/ledger`),
+  reconcile: (id: string | number) =>
+    apiFetch<{
+      success: boolean;
+      reconciled: boolean;
+      discrepancyCents: number;
+      calculated: { debtCents: number; creditCents: number };
+      actual: { debtCents: number; creditCents: number };
+    }>(`/api/customers/${id}/reconcile`),
   pay: (id: string | number, body: Record<string, unknown>) =>
-    apiFetch<{ success: boolean }>(`/api/customers/${id}/payment`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    apiFetch<{ success: boolean; document?: Record<string, unknown> }>(
+      `/api/customers/${id}/payment`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
 };
 
 export const PosAPI = {

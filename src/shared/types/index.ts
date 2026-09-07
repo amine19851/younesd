@@ -34,6 +34,7 @@ export interface Customer {
   currentDebt?: number;
   currentDebtCents?: number;
   creditBalance: number;
+  creditBalanceCents?: number;
   loyaltyPoints: number | null;
   lifetimeValue: number | null;
   creditLimit: number | null;

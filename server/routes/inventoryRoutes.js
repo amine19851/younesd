@@ -1122,12 +1122,22 @@ router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
 // ==========================================
 router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res) => {
   const { id } = req.params;
-  const { amount, idempotencyKey } = req.body;
+  const { amount, idempotencyKey, amountCents } = req.body;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
-  if (typeof amount !== 'number' || amount <= 0)
-    return res.status(400).json({ error: 'amount must be a positive number' });
-  const rejected = rejectNonWholeDinars(res, { amount });
+
+  let paymentAmountCents = amountCents;
+  if (paymentAmountCents == null && typeof amount === 'number' && amount > 0) {
+    paymentAmountCents = Math.round(amount * 100);
+  }
+
+  if (typeof paymentAmountCents !== 'number' || paymentAmountCents <= 0) {
+    return res.status(400).json({ error: 'amountCents must be a positive integer' });
+  }
+
+  // Check the original amount field for backwards compatibility with non-whole dinars
+  const rejected = rejectNonWholeDinars(res, { amount, amountCents });
   if (rejected) return;
+
   const respondDuplicate = documentId => {
     const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId);
     if (doc && typeof doc.details === 'string') {
@@ -1141,44 +1151,90 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
   };
   const seen = idem.find(idempotencyKey);
   if (seen) return respondDuplicate(seen.document_id);
+
   try {
     let resultDoc;
     db.transaction(() => {
       const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
       if (!customer) throw new Error('Customer not found');
-      const currentDebt = fromCents(readMoneyCents(customer, 'currentDebtCents', 'currentDebt'));
-      if (amount > currentDebt) throw new Error('Payment exceeds current debt');
-      db.prepare('UPDATE customers SET currentDebt = MAX(0, currentDebt - ?) WHERE id = ?').run(
-        amount,
+
+      let currentDebtCents = readMoneyCents(customer, 'currentDebtCents', 'currentDebt') || 0;
+      let creditBalanceCents = readMoneyCents(customer, 'creditBalanceCents', 'creditBalance') || 0;
+
+      let surplus = 0;
+      if (paymentAmountCents > currentDebtCents) {
+        surplus = paymentAmountCents - currentDebtCents;
+        currentDebtCents = 0;
+        creditBalanceCents += surplus;
+      } else {
+        currentDebtCents -= paymentAmountCents;
+      }
+
+      db.prepare(
+        'UPDATE customers SET currentDebt = ?, currentDebtCents = ?, creditBalance = ?, creditBalanceCents = ? WHERE id = ?'
+      ).run(
+        fromCents(currentDebtCents),
+        currentDebtCents,
+        fromCents(creditBalanceCents),
+        creditBalanceCents,
         id
       );
+
       const docId = 'DOC-PAY-' + crypto.randomUUID();
       const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-      const details = { source: 'Server-Authoritative Payment', amount };
-      resultDoc = { id: docId, type: 'payment', date: nowStr, amount, status: 'posted', details };
+      const details = {
+        source: 'Server-Authoritative Payment',
+        amountCents: paymentAmountCents,
+        amount: fromCents(paymentAmountCents),
+      };
+
+      resultDoc = {
+        id: docId,
+        type: 'payment',
+        date: nowStr,
+        amount: fromCents(paymentAmountCents),
+        amountCents: paymentAmountCents,
+        status: 'posted',
+        details,
+      };
+
       db.prepare(
-        'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         docId,
         'payment',
         nowStr,
-        amount,
+        fromCents(paymentAmountCents),
+        paymentAmountCents,
         'posted',
         JSON.stringify(details),
         JSON.stringify({ customerId: Number(id) })
       );
+
       const entries = checkoutLogic.buildLedgerEntries({
         now: Date.now(),
         newDocId: docId,
         isDebtSettlement: true,
-        advancePayment: amount,
+        advancePayment: paymentAmountCents,
       });
+
       const insertLedger = db.prepare(
-        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       );
       entries.forEach(e =>
-        insertLedger.run(e.id, nowStr, e.account, e.debit, e.credit, e.description, e.documentRef)
+        insertLedger.run(
+          e.id,
+          nowStr,
+          e.account,
+          fromCents(e.debit),
+          fromCents(e.credit),
+          e.debit,
+          e.credit,
+          e.description,
+          e.documentRef
+        )
       );
+
       idem.record(idempotencyKey, docId);
     })();
     io.emit('customers_updated', db.prepare('SELECT * FROM customers').all());
@@ -1193,7 +1249,7 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
       const again = idem.find(idempotencyKey);
       if (again) return respondDuplicate(again.document_id);
     }
-    if (['Customer not found', 'Payment exceeds current debt'].includes(error.message))
+    if (['Customer not found'].includes(error.message))
       return res.status(400).json({ error: error.message });
     res.status(500).json({ error: 'Transaction Failed', details: error.message });
   }
@@ -1206,10 +1262,6 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager'), (req, res) 
   try {
     const { id } = req.params;
 
-    // Fetch ledger entries linked to documents of this customer
-    // The account logic: if it's a credit sale, debit = amount, credit = 0
-    // if it's a payment, debit = 0, credit = amount
-    // We select l.account to filter out non-'Accounts Receivable' entries and l.documentRef to link to invoices
     const query = `
       SELECT l.id, l.date, l.account, l.documentRef, d.type as docType, d.amount as docAmount, d.details as docDetails, l.description, l.debit, l.credit, l.debitCents, l.creditCents
       FROM ledger l
@@ -1226,11 +1278,19 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager'), (req, res) 
         if (row.account && row.account !== AR_ACCOUNT_LEGACY && row.account !== AR_ACCOUNT)
           return null;
 
-        const type = row.docType === 'payment' ? 'payment' : 'credit_sale';
         const debitCents = readMoneyCents(row, 'debitCents', 'debit');
         const creditCents = readMoneyCents(row, 'creditCents', 'credit');
-        const amountCents = type === 'payment' ? creditCents : debitCents;
 
+        let type;
+        if (debitCents > 0) {
+          type = 'credit_sale';
+        } else if (creditCents > 0) {
+          type = row.docType === 'return' ? 'return_credit' : 'payment';
+        } else {
+          return null;
+        }
+
+        const amountCents = type === 'credit_sale' ? debitCents : creditCents;
         balanceCents += type === 'credit_sale' ? amountCents : -amountCents;
 
         let parsedDetails = [];
@@ -1245,8 +1305,10 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager'), (req, res) 
           date: row.date,
           type: type,
           amount: fromCents(amountCents),
+          amountCents: amountCents,
           description: row.description,
           balanceAfter: fromCents(balanceCents),
+          balanceAfterCents: balanceCents,
           details: parsedDetails,
           documentRef: row.documentRef,
         };
@@ -1254,6 +1316,58 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager'), (req, res) 
       .filter(Boolean);
 
     res.json(ledgerEntries);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get('/customers/:id/reconcile', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    let currentDebtCents = readMoneyCents(customer, 'currentDebtCents', 'currentDebt') || 0;
+    let creditBalanceCents = readMoneyCents(customer, 'creditBalanceCents', 'creditBalance') || 0;
+
+    const query = `
+      SELECT l.debit, l.credit, l.debitCents, l.creditCents, l.account
+      FROM ledger l
+      JOIN documents d ON l.documentRef = d.id
+      WHERE json_extract(d.metadata, '$.customerId') = ?
+    `;
+    const rows = db.prepare(query).all(Number(id));
+
+    let sumDebit = 0;
+    let sumCredit = 0;
+    rows.forEach(row => {
+      if (row.account && row.account !== AR_ACCOUNT_LEGACY && row.account !== AR_ACCOUNT) return;
+      sumDebit += readMoneyCents(row, 'debitCents', 'debit');
+      sumCredit += readMoneyCents(row, 'creditCents', 'credit');
+    });
+
+    const calculatedDebt = sumDebit - sumCredit;
+
+    // Calculated debt could be negative if creditBalanceCents > 0
+    let expectedCurrentDebt = 0;
+    let expectedCreditBalance = 0;
+    if (calculatedDebt > 0) {
+      expectedCurrentDebt = calculatedDebt;
+    } else {
+      expectedCreditBalance = Math.abs(calculatedDebt);
+    }
+
+    const isClean =
+      expectedCurrentDebt === currentDebtCents && expectedCreditBalance === creditBalanceCents;
+
+    res.json({
+      success: true,
+      reconciled: isClean,
+      calculated: { debtCents: expectedCurrentDebt, creditCents: expectedCreditBalance },
+      actual: { debtCents: currentDebtCents, creditCents: creditBalanceCents },
+      discrepancyCents: currentDebtCents - creditBalanceCents - calculatedDebt,
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
