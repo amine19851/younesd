@@ -2,6 +2,8 @@ import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useCartLogic } from './hooks/useCartLogic';
+import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
+import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
 import type {
   Product,
   Customer,
@@ -10,11 +12,6 @@ import type {
   LedgerEntry,
   ErpDocument,
 } from '../../../shared/types';
-import { calculateCustomerBalancesAfterSale } from '../../../core/financial/customerMath';
-import { calculateCheckout } from '../../../core/financial/checkoutMath';
-import { updateInventoryAfterSale } from '../../../core/financial/inventoryMath';
-import { formatDZD } from '../../../shared/utils/format';
-import { escapeHtml } from '../../../shared/utils/escapeHtml';
 import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { CheckoutModal } from './components/CheckoutModal';
@@ -24,10 +21,8 @@ import { CashFlowModal } from './components/CashFlowModal';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useAuth } from '../../../store/auth';
 import { posSounds } from '../../../utils/audioUtils';
-import { buildLedgerEntries } from '../../../core/financial/ledgerBuilder';
-import { lineTotal as calcLine, roundMoney, subMoney } from '../../../core/financial/money';
 import { db } from '../../../db/database';
-import { CustomersAPI, apiFetch } from '../../../api/client';
+import { CustomersAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
 
@@ -172,251 +167,25 @@ export default function POSModule({
 
   const cashierName = currentUser?.display_name || currentUser?.username || 'System';
 
-  const handleConfirmSale = useCallback(
-    async ({
-      sendWhatsApp,
-      addChangeToCredit,
-    }: {
-      sendWhatsApp: boolean;
-      addChangeToCredit: boolean;
-    }) => {
-      if (cartLogic.paymentMethod === 'credit' && !selectedCustomer) {
-        posSounds.playError();
-        notify.warning('البيع الآجل يتطلب اختيار زبون.');
-        return;
-      }
-      if (isSubmittingRef.current) return;
-      isSubmittingRef.current = true;
-      setIsSubmitting(true);
-
-      if (isTrainingMode) {
-        notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
-        posSounds.playSuccess();
-        cartLogic.clearCart();
-        setIsCheckoutOpen(false);
-        setSelectedCustomerId(null);
-        setResetSignal((s: number) => s + 1);
-        setCartSessionId(uuid());
-        isSubmittingRef.current = false;
-        setIsSubmitting(false);
-        return;
-      }
-
-      // إعداد البيانات للإرسال للسيرفر
-      const now = Date.now();
-      const newDocId = `DOC-${cartLogic.total < 0 ? 'RET' : 'SALE'}-${now}`;
-
-      let advancePayment = cartLogic.cashReceived || 0;
-      const isNetReturn = cartLogic.total < 0;
-      const isDebtSettlement = cartLogic.total === 0 && advancePayment > 0;
-
-      // Direct cash exact payment fix
-      if (
-        cartLogic.paymentMethod === 'cash' &&
-        advancePayment === 0 &&
-        cartLogic.total > 0 &&
-        !isDebtSettlement
-      ) {
-        advancePayment = Math.abs(cartLogic.total);
-      }
-
-      // Call checkout math engine
-      const mathResult = calculateCheckout({
-        cartTotal: Math.abs(cartLogic.total), // Handle returns as positive for math, flip later
-        amountPaid: advancePayment,
-        hasCustomer: !!selectedCustomer,
-        paymentMethod: cartLogic.paymentMethod,
-        creditMarkupPct: cartLogic.creditMarkupPct * 100, // Pass as percentage 0-100
-        customerDebt: selectedCustomer?.debt || 0,
-        customerCreditBalance: selectedCustomer?.creditBalance || 0,
-        isReturn: isNetReturn,
-      });
-
-      const finalAmount = isNetReturn ? -mathResult.effectiveTotal : mathResult.effectiveTotal;
-
-      const usedCreditBalance = isNetReturn ? 0 : mathResult.usedCreditBalance;
-      const newDebtFromSale = isNetReturn ? 0 : mathResult.newDebtFromSale;
-      const surplusToCredit = isNetReturn ? Math.abs(finalAmount) : mathResult.surplusToCredit; // Return to credit
-
-      const isCreditSale = !isNetReturn && cartLogic.paymentMethod === 'credit';
-      let remainingTotal = mathResult.effectiveTotal;
-
-      const newDoc = {
-        id: newDocId,
-        type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
-        date: new Date(now).toISOString(),
-        amount: isDebtSettlement ? advancePayment : finalAmount,
-        cashier: cashierName,
-        details: isDebtSettlement
-          ? []
-          : cartLogic.cart.map((item: CartItem, index: number, arr: CartItem[]) => {
-              let lineTotal = 0;
-              if (isCreditSale) {
-                if (index === arr.length - 1) {
-                  lineTotal = remainingTotal;
-                } else {
-                  lineTotal = roundMoney(
-                    calcLine(item.price || item.sellPrice || 0, item.qty || 0) *
-                      (1 + cartLogic.creditMarkupPct)
-                  );
-                  remainingTotal = subMoney(remainingTotal, lineTotal);
-                }
-              } else {
-                lineTotal = calcLine(item.price || item.sellPrice || 0, Math.abs(item.qty || 0));
-              }
-              return {
-                id: item.id,
-                name: item.name,
-                qty: item.qty, // native qty (can be negative)
-                price: isCreditSale
-                  ? roundMoney(lineTotal / Math.abs(item.qty || 1))
-                  : item.price || item.sellPrice || 0,
-                cost: item.buyPrice || 0,
-              };
-            }),
-      };
-
-      const entries = buildLedgerEntries({
-        now,
-        newDocId,
-        isDebtSettlement,
-        isNetReturn,
-        advancePayment,
-        paymentMethod: cartLogic.paymentMethod,
-        addChangeToCredit,
-        effectiveTotal: mathResult.effectiveTotal,
-        newDebtFromSale,
-        usedCreditBalance,
-        surplusToCredit,
-      });
-
-      try {
-        const idempotencyKey = cartSessionId;
-        // Offline-first: ALWAYS queue the sale. The outbox processor sends it to the server.
-        await enqueue({
-          endpoint: '/api/checkout',
-          method: 'POST',
-          payload: {
-            cart: cartLogic.cart.map((i: CartItem) => ({
-              id: i.id,
-              qty: i.qty,
-              isWholesale: i.isWholesale,
-              unitType: i.unitType,
-              price: i.price,
-            })),
-            paymentMethod: cartLogic.paymentMethod,
-            customerId: selectedCustomer?.id ?? null,
-            amountPaid: advancePayment,
-            idempotencyKey,
-            clientTotal: Math.abs(cartLogic.total),
-            globalDiscount: cartLogic.globalDiscount || 0,
-            creditMarkupPct: cartLogic.creditMarkupPct * 100,
-          },
-          idempotencyKey,
-        });
-
-        // Optimistic UI update (documents + ledger)
-        setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
-        setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
-
-        // Optimistic LOCAL stock decrement so an OFFLINE cashier sees stock drop immediately.
-        // NOTE: authoritative reconciliation with the server (using updatedProducts when the
-        // queue syncs) is implemented in Phase 4 — NOT here.
-        const nextProducts = updateInventoryAfterSale(
-          products,
-          cartLogic.cart,
-          cartLogic.isReturnMode
-        ) as Product[];
-        cartLogic.cart.forEach((item: CartItem) => {
-          const p = nextProducts.find((p: Product) => p.id === item.id);
-          if (p) upsertProduct(p);
-        });
-
-        if (selectedCustomer) {
-          const updatedCustomer = calculateCustomerBalancesAfterSale(
-            selectedCustomer,
-            finalAmount,
-            cartLogic.isReturnMode,
-            newDebtFromSale,
-            usedCreditBalance,
-            surplusToCredit
-          );
-          setCustomers((prev: Customer[]) =>
-            prev.map(c => (c.id === selectedCustomer.id ? updatedCustomer : c))
-          );
-        }
-
-        posSounds.playSuccess();
-        logger.debug('✅ Sale confirmed and saved locally.', { newDocId, total: cartLogic.total });
-
-        if (sendWhatsApp) {
-          let text = `*فاتورة سوبربوس - YounesPOS*\n\n`;
-          cartLogic.cart.forEach((item: CartItem) => {
-            text += `🔹 ${item.name}: ${item.qty} x ${formatDZD(item.price)}\n`;
-          });
-
-          text += `\n*🧾 المجموع:* ${formatDZD(finalAmount)}`;
-          if (cartLogic.globalDiscount > 0)
-            text += `\n*🎁 الخصم:* ${formatDZD(cartLogic.globalDiscount)}`;
-
-          const isCredit = cartLogic.paymentMethod === 'credit';
-          if (isCredit && selectedCustomer) {
-            text += `\n*💳 الديون المتبقية:* ${formatDZD((selectedCustomer.debt || 0) + newDebtFromSale)}`;
-          }
-
-          text += `\n\nشكراً لتعاملكم معنا! 🤝`;
-
-          if (navigator.share) {
-            navigator
-              .share({
-                title: 'فاتورة مبيعات',
-                text: text,
-              })
-              .catch(console.error);
-          } else if (selectedCustomer && selectedCustomer.phone) {
-            const formattedPhone = selectedCustomer.phone.replace(/^0/, '213');
-            const url = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(text)}`;
-            window.open(url, '_blank');
-          } else {
-            notify.warning('لا يدعم جهازك ميزة المشاركة، ولا يوجد هاتف للزبون لإرسال واتساب.');
-          }
-        }
-
-        cartLogic.clearCart();
-        setSelectedCustomerId(null);
-        cartLogic.setPaymentMethod('cash');
-        setIsCheckoutOpen(false);
-        setResetSignal((prev: number) => prev + 1);
-        setShowSuccessToast(true);
-        setTimeout(() => setShowSuccessToast(false), 2000);
-
-        // Print the receipt!
-        window.print();
-
-        // Reset the cart session ID for the next checkout
-        setCartSessionId(uuid());
-      } catch (err: unknown) {
-        posSounds.playError();
-        logger.error('Failed to confirm sale:', err);
-        notify.error('فشل إتمام العملية. حاول مرة أخرى.');
-      } finally {
-        isSubmittingRef.current = false;
-        setIsSubmitting(false);
-      }
-    },
-    [
-      cartLogic,
-      selectedCustomer,
-      upsertProduct,
-      setCustomers,
-      cartSessionId,
-      cashierName,
-      isTrainingMode,
-      products,
-      setDocuments,
-      setLedger,
-    ]
-  );
+  const handleConfirmSale = useCheckoutSubmit({
+    cartLogic,
+    selectedCustomer,
+    products,
+    isTrainingMode,
+    cashierName,
+    cartSessionId,
+    isSubmittingRef,
+    setIsSubmitting,
+    setDocuments,
+    setLedger,
+    setCustomers,
+    upsertProduct,
+    setSelectedCustomerId,
+    setIsCheckoutOpen,
+    setResetSignal,
+    setCartSessionId,
+    setShowSuccessToast,
+  });
 
   const cartLogicRef = useRef<
     | (ReturnType<typeof useCartLogic> & { handleUpdateQty: (id: string, qty: number) => void })
@@ -461,186 +230,16 @@ export default function POSModule({
     // Removed redundant sync
   }, [isSubmitting]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const currentCart = cartLogicRef.current?.cart || [];
-      const activeId = activeCartItemIdRef.current;
-      const getTargetItem = (): CartItem | null => {
-        if (currentCart.length === 0) return null;
-        return (
-          currentCart.find((item: CartItem) => item.cartItemId === activeId) ??
-          currentCart[0] ??
-          null
-        );
-      };
-
-      // 1. اختصارات الوظائف (F-Keys) تعمل دائماً حتى لو كان التركيز داخل مدخلات النص
-      if (e.key === 'F1') {
-        e.preventDefault();
-        const targetItem = getTargetItem();
-        if (targetItem) {
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, targetItem.qty + 1);
-          posSounds.playAdd();
-        }
-        return;
-      }
-      if (e.key === 'F2') {
-        e.preventDefault();
-        const targetItem = getTargetItem();
-        if (targetItem) {
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, targetItem.qty - 1);
-          if (targetItem.qty - 1 <= 0) posSounds.playRemove();
-          else posSounds.playAdd();
-        }
-        return;
-      }
-      if (e.key === 'F4') {
-        e.preventDefault();
-        if (isSubmittingRef.current) return;
-        if (currentCart.length > 0) {
-          if (cartLogicRef.current?.paymentMethod === 'cash') {
-            handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
-          } else {
-            setIsCheckoutOpen(true);
-          }
-        }
-        return;
-      }
-      if (e.key === 'F6') {
-        e.preventDefault();
-        setIsHoldOpen(true);
-        return;
-      }
-      if (e.key === 'F7') {
-        e.preventDefault();
-        setIsCashflowOpen(true);
-        return;
-      }
-      if (e.key === 'F8') {
-        e.preventDefault();
-        handleHoldCartRef.current();
-        return;
-      }
-      if (e.key === 'F3') {
-        e.preventDefault();
-        // F3: تبديل وضع الإرجاع
-        cartLogicRef.current?.setIsReturnMode((prev: boolean) => !prev);
-        posSounds.playRemove();
-        return;
-      }
-      if (e.key === 'F10') {
-        e.preventDefault();
-        // F10: تقرير ختام الكاشير - طباعة سريعة
-        const cart = cartLogicRef.current?.cart || [];
-        if (
-          cart.length > 0 &&
-          !window.confirm('هناك مبيعات في السلة، هل تريد إغلاق الكاشير مع ترك السلة معلقة؟')
-        )
-          return;
-        if (cart.length > 0) handleHoldCartRef.current();
-        const printWin = window.open('', '_blank', 'width=320,height=600');
-        if (printWin) {
-          Promise.all([
-            apiFetch<{ total: number; count: number; returns: number }>('/sales/today').catch(
-              err => {
-                logger.error('Failed to fetch server sales report:', err);
-                return { total: 0, count: 0, returns: 0 };
-              }
-            ),
-            db.outbox
-              .toArray()
-              .catch(err => {
-                logger.error('Failed to fetch offline items:', err);
-                return [];
-              })
-              .then(items =>
-                items.filter(i => i.endpoint === '/api/checkout' || i.endpoint === '/checkout')
-              ),
-          ])
-            .then(([serverData, outboxItems]) => {
-              let offlineTotal = 0;
-              let offlineCount = 0;
-              let offlineReturns = 0;
-
-              outboxItems.forEach(item => {
-                const payload = item.payload as Record<string, unknown>;
-                if (payload && typeof payload.clientTotal === 'number') {
-                  if (payload.clientTotal > 0) {
-                    offlineTotal += payload.clientTotal;
-                    offlineCount += 1;
-                  } else if (payload.clientTotal < 0) {
-                    offlineReturns += 1;
-                    // Usually we don't add negative to total if returns are counted separately,
-                    // but depending on backend we might subtract it. Let's assume total is net sales.
-                    offlineTotal += payload.clientTotal;
-                  }
-                }
-              });
-
-              const total = (serverData?.total || 0) + offlineTotal;
-              const count = (serverData?.count || 0) + offlineCount;
-              const returns = (serverData?.returns || 0) + offlineReturns;
-              const avg = count > 0 ? Math.round(total / count) : 0;
-              const now = new Date().toLocaleString('ar-DZ');
-              printWin.document.write(`
-                <html><head><title>تقرير ختام الكاشير</title>
-                <style>
-                  body { font-family: 'Tajawal', sans-serif; padding: 20px; direction: rtl; text-align: center; }
-                  h2 { font-size: 18px; border-bottom: 2px dashed #ccc; padding-bottom: 10px; }
-                  .row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 14px; border-bottom: 1px dashed #eee; }
-                  .total { font-size: 22px; font-weight: 900; color: #10b981; margin: 15px 0; }
-                  .footer { margin-top: 20px; font-size: 12px; color: #888; }
-                </style></head>
-                <body>
-                  <h2>📋 تقرير ختام الكاشير</h2>
-                  <p style="color:#64748b;font-size:12px;">${escapeHtml(now)}</p>
-                  <div class="row"><span>عدد الفواتير</span><strong>${escapeHtml(count)} ${offlineCount > 0 ? `(+${offlineCount} غير متزامن)` : ''}</strong></div>
-                  <div class="row"><span>متوسط الفاتورة</span><strong>${escapeHtml(formatDZD(avg))}</strong></div>
-                  <div class="row"><span>عمليات الإرجاع</span><strong>${escapeHtml(returns)}</strong></div>
-                  <div class="total">إجمالي المبيعات: ${escapeHtml(formatDZD(total))}</div>
-                  <div class="footer">تم الإغلاق بتاريخ: ${escapeHtml(now)}</div>
-                </body></html>
-              `);
-              printWin.document.close();
-              printWin.focus();
-              printWin.print();
-              setTimeout(() => printWin.close(), 500);
-            })
-            .catch(() => {
-              printWin.close();
-            });
-        }
-        return;
-      }
-
-      // Intercept + and - globally (including Numpad Add/Subtract)
-      if (e.key === '+' || e.key === '-' || e.key === 'Add' || e.key === 'Subtract') {
-        // If typing in another input (like client modal, custom prices, etc.) where target is not search, let it work normally
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-          if (e.target.id !== 'pos-product-search') {
-            return;
-          }
-        }
-
-        e.preventDefault();
-        const targetItem = getTargetItem();
-        if (targetItem) {
-          const isAdd = e.key === '+' || e.key === 'Add';
-          const newQty = isAdd ? targetItem.qty + 1 : targetItem.qty - 1;
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, newQty);
-          if (!isAdd && newQty <= 0) posSounds.playRemove();
-          else posSounds.playAdd();
-        }
-        return;
-      }
-
-      // 2. الاختصارات العامة الأخرى يتم تجاهلها إذا كان المستخدم يكتب في حقل إدخال نصي
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  usePOSKeyboardShortcuts({
+    cartLogicRef,
+    activeCartItemIdRef,
+    isSubmittingRef,
+    setIsCheckoutOpen,
+    setIsHoldOpen,
+    setIsCashflowOpen,
+    handleConfirmSaleRef,
+    handleHoldCartRef,
+  });
 
   const handleOpenCustomerSelect = () => {
     setIsCustomerModalOpen(true);
