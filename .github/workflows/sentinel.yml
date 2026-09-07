@@ -22,6 +22,9 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      - name: Install Playwright Browsers
+        run: npx playwright install --with-deps chromium
+
       - name: '🛡️ Rule Check: No Floats in DB Schema'
         run: |
           echo "Scanning for REAL or FLOAT or DOUBLE in migrations (excluding historical 0002 freeze)..."
