@@ -165,30 +165,75 @@ function startBackupSchedule(intervalMs = 21600000) {
   );
 }
 
-function restoreBackup(srcPath, targetDbPath) {
-  verifyBackupFile(srcPath, null, 0);
+function restoreBackup(srcPath, targetDbPath, options = {}) {
+  const minBytes = options.minBytes !== undefined ? options.minBytes : 0;
+  // 1. Pre-verify the source backup file (read-only integrity check) BEFORE touching live DB
+  verifyBackupFile(srcPath, null, minBytes);
 
-  fs.copyFileSync(srcPath, targetDbPath);
-  try {
-    if (fs.existsSync(`${targetDbPath}-wal`)) fs.unlinkSync(`${targetDbPath}-wal`);
-  } catch {
-    /* ignored */
-  }
-  try {
-    if (fs.existsSync(`${targetDbPath}-shm`)) fs.unlinkSync(`${targetDbPath}-shm`);
-  } catch {
-    /* ignored */
+  // 2. Create rollback snapshot of current target if it exists
+  const targetExists = fs.existsSync(targetDbPath);
+  let rollbackPath = null;
+  if (targetExists) {
+    const timestamp = Date.now();
+    rollbackPath = `${targetDbPath}.rollback-${timestamp}`;
+    fs.copyFileSync(targetDbPath, rollbackPath);
   }
 
-  const destDb = new Database(targetDbPath, { readonly: true });
+  const tempPath = `${targetDbPath}.tmp-${Date.now()}`;
   try {
-    const integrityRes = destDb.pragma('integrity_check', { simple: true });
-    const integrity = integrityRes?.integrity_check ?? integrityRes;
-    if (integrity !== 'ok') {
-      throw new Error(`RESTORE_VERIFY_FAILED: integrity_check returned ${integrity}`);
+    // 3. Copy verified source backup to temporary staging file
+    fs.copyFileSync(srcPath, tempPath);
+
+    // 4. Clean up existing WAL and SHM files of target DB before swap
+    try {
+      if (fs.existsSync(`${targetDbPath}-wal`)) fs.unlinkSync(`${targetDbPath}-wal`);
+    } catch {
+      /* ignored */
     }
-  } finally {
-    destDb.close();
+    try {
+      if (fs.existsSync(`${targetDbPath}-shm`)) fs.unlinkSync(`${targetDbPath}-shm`);
+    } catch {
+      /* ignored */
+    }
+
+    // 5. Atomic swap (temp -> targetDbPath)
+    if (fs.existsSync(targetDbPath)) {
+      fs.unlinkSync(targetDbPath);
+    }
+    fs.renameSync(tempPath, targetDbPath);
+
+    // 7. Post-restore integrity verification on target
+    const destDb = new Database(targetDbPath, { readonly: true });
+    try {
+      const integrityRes = destDb.pragma('integrity_check', { simple: true });
+      const integrity = integrityRes?.integrity_check ?? integrityRes;
+      if (integrity !== 'ok') {
+        throw new Error(`RESTORE_VERIFY_FAILED: integrity_check returned ${integrity}`);
+      }
+    } finally {
+      destDb.close();
+    }
+
+    return { success: true, rollbackPath };
+  } catch (err) {
+    // Clean up temp staging file if it remains
+    if (fs.existsSync(tempPath)) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        /* ignored */
+      }
+    }
+    // Rollback target database from snapshot if needed
+    if (rollbackPath && fs.existsSync(rollbackPath)) {
+      try {
+        fs.copyFileSync(rollbackPath, targetDbPath);
+      } catch (rollbackErr) {
+        logError('RestoreRollbackFailed', rollbackErr);
+      }
+    }
+    logError('RestoreBackupFailed', err);
+    throw err;
   }
 }
 
