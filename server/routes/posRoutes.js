@@ -703,15 +703,35 @@ router.post(
       customerId,
       paymentMethod,
       amountPaid,
+      amountPaidCents,
       addChangeToCredit,
       idempotencyKey,
       clientTotal,
+      clientTotalCents,
       globalDiscount, // M2: order-level discount in currency units (default 0)
+      globalDiscountCents,
       creditMarkupPct = 0, // M4: apply credit markup on backend
       newDoc,
       entries,
     } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+
+    // Phase 4.0: Cents transition support
+    const resolvedAmountPaidCents =
+      amountPaidCents !== undefined
+        ? amountPaidCents
+        : amountPaid !== undefined && amountPaid !== null
+          ? toCents(amountPaid)
+          : undefined;
+    const resolvedGlobalDiscountCents =
+      globalDiscountCents !== undefined ? globalDiscountCents : toCents(globalDiscount || 0);
+    const resolvedClientTotalCents =
+      clientTotalCents !== undefined
+        ? clientTotalCents
+        : clientTotal !== undefined && clientTotal !== null
+          ? toCents(clientTotal)
+          : undefined;
+
     const respondDuplicate = documentId => {
       const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId);
       if (doc && typeof doc.details === 'string') {
@@ -736,7 +756,11 @@ router.post(
     const rejected = rejectNonWholeDinars(res, ledgerAmountFields(newDoc, entries));
     if (rejected) return;
 
-    const cartRejected = rejectNonWholeDinars(res, { amountPaid, globalDiscount });
+    const cartRejected = rejectNonWholeDinars(res, {
+      amountPaid:
+        resolvedAmountPaidCents !== undefined ? fromCents(resolvedAmountPaidCents) : undefined,
+      globalDiscount: fromCents(resolvedGlobalDiscountCents),
+    });
     if (cartRejected) return;
 
     // CASHFLOW INTERCEPT
@@ -846,8 +870,9 @@ router.post(
             if (wsCents > 0) lineSellCents = wsCents;
           }
 
-          if (item.price !== undefined) {
-            const customCents = toCents(item.price);
+          if (item.priceCents !== undefined || item.price !== undefined) {
+            const customCents =
+              item.priceCents !== undefined ? item.priceCents : toCents(item.price);
             if (customCents < lineBuyCents) {
               throw new Error(
                 `السعر المدخل للمنتج ${prod.name} (${fromCents(customCents)}) يقل عن سعر الشراء (${fromCents(lineBuyCents)})!`
@@ -920,7 +945,7 @@ router.post(
 
         // === M2: server-authoritative order-level discount ===
         const subtotalCents = cartTotalCents;
-        const discountCents = toCents(globalDiscount || 0);
+        const discountCents = resolvedGlobalDiscountCents;
         if (discountCents < 0) {
           const err = new Error('discount cannot be negative');
           err.code = 'NEGATIVE_DISCOUNT';
@@ -974,7 +999,9 @@ router.post(
         }
 
         let amountPaidCents =
-          amountPaid !== undefined && amountPaid !== null ? toCents(amountPaid) : settledTotalCents;
+          resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
+            ? resolvedAmountPaidCents
+            : settledTotalCents;
 
         if (amountPaidCents < 0) {
           const err = new Error('amountPaid cannot be negative');
@@ -1039,10 +1066,11 @@ router.post(
           belowCogs,
         };
 
-        if (clientTotal !== undefined && clientTotal !== null) {
-          const diff = Math.abs(clientTotal - effectiveTotal);
-          if (diff > 0.01) {
-            details.auditNote = `clientTotal (${clientTotal}) vs serverTotal (${effectiveTotal})`;
+        if (resolvedClientTotalCents !== undefined && resolvedClientTotalCents !== null) {
+          const diffCents = Math.abs(resolvedClientTotalCents - calcCents.effectiveTotal);
+          if (diffCents > 1) {
+            // more than 1 cent diff
+            details.auditNote = `clientTotal (${fromCents(resolvedClientTotalCents)}) vs serverTotal (${effectiveTotal})`;
           }
         }
 
