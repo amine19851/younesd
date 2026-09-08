@@ -4,6 +4,7 @@ import { io } from 'socket.io-client';
 import { useStore, type AppState } from '../store/useStore';
 import type { Customer, ErpDocument, LedgerEntry, Product } from '../shared/types';
 import type { Expense, ExpenseTemplate, FixedAsset, Loan } from '../shared/types/treasury';
+import type { Supplier } from '../data/procurementTypes';
 import { parseProduct } from '../shared/utils/parseProduct';
 import { getApiBase, getApiToken } from '../api/client';
 import toast from 'react-hot-toast';
@@ -28,6 +29,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
   const setProducts = useStore((state: AppState) => state.setProducts);
   const removeProduct = useStore((state: AppState) => state.removeProduct);
   const setCustomers = useStore((state: AppState) => state.setCustomers);
+  const setSuppliers = useStore((state: AppState) => state.setSuppliers);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
   const setFixedAssets = useStore((state: AppState) => state.setFixedAssets);
   const setLoans = useStore((state: AppState) => state.setLoans);
@@ -48,16 +50,17 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
     socket.on('connect', async () => {
       logger.debug('⚡ متصل بمحرك المزامنة اللحظية (Delta Sync Active)');
 
-      // Fetch initial treasury data
+      // Fetch initial treasury and suppliers data
       try {
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
 
-        const [assetsRes, loansRes, expRes, tplRes] = await Promise.all([
+        const [assetsRes, loansRes, expRes, tplRes, suppRes] = await Promise.all([
           fetch(getApiBase() + '/api/assets', { headers }),
           fetch(getApiBase() + '/api/loans', { headers }),
           fetch(getApiBase() + '/api/expenses', { headers }),
           fetch(getApiBase() + '/api/expense-templates', { headers }),
+          fetch(getApiBase() + '/api/suppliers', { headers }),
         ]);
 
         if (assetsRes.ok) {
@@ -76,8 +79,14 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           const payload = (await tplRes.json()) as TreasuryBootstrap;
           setExpenseTemplates(payload.templates || []);
         }
+        if (suppRes.ok) {
+          const data = (await suppRes.json()) as { suppliers?: Supplier[] };
+          if (data && Array.isArray(data.suppliers)) {
+            setSuppliers(data.suppliers);
+          }
+        }
       } catch (e: unknown) {
-        logger.error('Failed to fetch initial treasury data', e);
+        logger.error('Failed to fetch initial treasury/suppliers data', e);
       }
     });
 
@@ -86,15 +95,22 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       try {
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
-        const res = await fetch(getApiBase() + '/api/products', {
-          headers,
-        });
-        if (res.ok) {
-          const products = (await res.json()) as Product[];
+        const [prodRes, suppRes] = await Promise.all([
+          fetch(getApiBase() + '/api/products', { headers }),
+          fetch(getApiBase() + '/api/suppliers', { headers }),
+        ]);
+        if (prodRes.ok) {
+          const products = (await prodRes.json()) as Product[];
           setProducts(products.map(parseProduct));
         }
+        if (suppRes.ok) {
+          const data = (await suppRes.json()) as { suppliers?: Supplier[] };
+          if (data && Array.isArray(data.suppliers)) {
+            setSuppliers(data.suppliers);
+          }
+        }
       } catch (err) {
-        logger.error('Failed to heal products on reconnect', err);
+        logger.error('Failed to heal products and suppliers on reconnect', err);
       }
     });
 
@@ -116,6 +132,19 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     socket.on('customers_updated', (allCustomers: Customer[]) => {
       setCustomers(allCustomers);
+    });
+
+    socket.on('suppliers_updated', (payload: unknown) => {
+      if (Array.isArray(payload)) {
+        setSuppliers(payload as Supplier[]);
+      } else if (
+        payload &&
+        typeof payload === 'object' &&
+        Array.isArray((payload as { suppliers?: Supplier[] }).suppliers)
+      ) {
+        setSuppliers((payload as { suppliers: Supplier[] }).suppliers);
+      }
+      triggerSyncUpdate();
     });
 
     socket.on('documents_updated', (allDocs: ErpDocument[]) => {
@@ -190,6 +219,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
     setProducts,
     removeProduct,
     setCustomers,
+    setSuppliers,
     setDocuments,
     setFixedAssets,
     setLoans,
