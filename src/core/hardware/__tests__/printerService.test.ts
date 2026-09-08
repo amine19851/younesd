@@ -1,0 +1,128 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { printerService } from '../printerService';
+import * as apiClient from '../../../api/client';
+import { logger } from '../../../shared/utils/logger';
+import type { ReceiptData } from '../escpos';
+
+describe('PrinterService', () => {
+  const dummyReceipt: ReceiptData = {
+    invoiceNumber: 'DOC-SALE-TEST',
+    items: [
+      {
+        name: 'Item 1',
+        quantity: 1,
+        unitPriceCents: 10000,
+        totalCents: 10000,
+      },
+    ],
+    totalCents: 10000,
+  };
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(logger, 'error').mockImplementation(() => {});
+    vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  });
+
+  it('prints via browser fallback when mode is browser', async () => {
+    const printSpy = vi.fn();
+    vi.stubGlobal('window', { print: printSpy });
+
+    const result = await printerService.printReceipt(dummyReceipt, {
+      printMode: 'browser',
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.mode).toBe('browser');
+    expect(printSpy).toHaveBeenCalled();
+  });
+
+  it('falls back to browser when printer IP is missing for escpos_network', async () => {
+    const printSpy = vi.fn();
+    vi.stubGlobal('window', { print: printSpy });
+
+    const result = await printerService.printReceipt(dummyReceipt, {
+      printMode: 'escpos_network',
+      printerIp: '',
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.mode).toBe('browser');
+    expect(printSpy).toHaveBeenCalled();
+  });
+
+  it('calls backend API /api/hardware/print when in escpos_network mode', async () => {
+    const apiSpy = vi.spyOn(apiClient, 'apiFetch').mockResolvedValue({
+      success: true,
+      message: 'Print job sent successfully',
+    });
+
+    const result = await printerService.printReceipt(dummyReceipt, {
+      printMode: 'escpos_network',
+      printerIp: '192.168.1.50',
+      printerPort: 9100,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.mode).toBe('escpos_network');
+    expect(apiSpy).toHaveBeenCalledWith(
+      '/api/hardware/print',
+      expect.objectContaining({
+        method: 'POST',
+      })
+    );
+  });
+
+  it('handles network print failure gracefully', async () => {
+    vi.spyOn(apiClient, 'apiFetch').mockRejectedValue(new Error('Connection timed out'));
+
+    const result = await printerService.printReceipt(dummyReceipt, {
+      printMode: 'escpos_network',
+      printerIp: '192.168.1.50',
+      printerPort: 9100,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.mode).toBe('escpos_network');
+    expect(result.error).toContain('Connection timed out');
+  });
+
+  it('calls openCashDrawer endpoint', async () => {
+    const apiSpy = vi.spyOn(apiClient, 'apiFetch').mockResolvedValue({
+      success: true,
+    });
+
+    const res = await printerService.openCashDrawer(
+      {
+        printerIp: '192.168.1.60',
+        printerPort: 9100,
+      },
+      2
+    );
+
+    expect(res.success).toBe(true);
+    expect(apiSpy).toHaveBeenCalledWith(
+      '/api/hardware/open-drawer',
+      expect.objectContaining({
+        method: 'POST',
+      })
+    );
+  });
+
+  it('tests connection via /api/hardware/test-connection', async () => {
+    const apiSpy = vi.spyOn(apiClient, 'apiFetch').mockResolvedValue({
+      success: true,
+      latencyMs: 12,
+    });
+
+    const res = await printerService.testConnection('192.168.1.60', 9100);
+    expect(res.success).toBe(true);
+    expect(res.latencyMs).toBe(12);
+    expect(apiSpy).toHaveBeenCalledWith(
+      '/api/hardware/test-connection',
+      expect.objectContaining({
+        method: 'POST',
+      })
+    );
+  });
+});
