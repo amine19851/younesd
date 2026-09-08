@@ -978,6 +978,12 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       'ledger_updated',
       db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
     );
+    if (supplierId) {
+      io.emit(
+        'suppliers_updated',
+        db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+      );
+    }
     res.json({ success: true, document: resultDoc, idMap });
   } catch (error) {
     if (error && error.code === 'INVALID_QTY') {

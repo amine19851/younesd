@@ -37,6 +37,14 @@ router.get('/', (req, res) => {
 // POST /api/suppliers (Create)
 router.post('/', (req, res) => {
   try {
+    const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
+    if (idempotencyKey) {
+      const seenOp = idem.findOp(idempotencyKey);
+      if (seenOp) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(seenOp.result_payload) });
+      }
+    }
+
     const {
       id = uuidv4(),
       name,
@@ -55,33 +63,59 @@ router.post('/', (req, res) => {
 
     if (!name) return res.status(400).json({ success: false, error: 'Name is required' });
 
-    const stmt = db.prepare(`
-      INSERT INTO suppliers (
-        id, name, company, phone, email, address, tax_id, 
-        category, creditLimitCents, communicationMethod, 
-        driverName, paymentTerms, internalNotes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    let newSupplier;
+    db.transaction(() => {
+      const existing = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+      if (existing) {
+        newSupplier = existing;
+      } else {
+        const stmt = db.prepare(`
+          INSERT INTO suppliers (
+            id, name, company, phone, email, address, tax_id, 
+            category, creditLimitCents, communicationMethod, 
+            driverName, paymentTerms, internalNotes
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
 
-    stmt.run(
-      id,
-      name,
-      company,
-      phone,
-      email,
-      address,
-      tax_id,
-      category,
-      creditLimitCents,
-      communicationMethod,
-      driverName,
-      paymentTerms,
-      internalNotes
+        stmt.run(
+          id,
+          name,
+          company,
+          phone,
+          email,
+          address,
+          tax_id,
+          category,
+          creditLimitCents,
+          communicationMethod,
+          driverName,
+          paymentTerms,
+          internalNotes
+        );
+
+        newSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+      }
+
+      if (idempotencyKey) {
+        idem.recordOp(idempotencyKey, JSON.stringify({ supplier: newSupplier }));
+      }
+    })();
+
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
     );
-
-    const newSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
     res.json({ success: true, supplier: newSupplier });
   } catch (err) {
+    if (String(err.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
+      if (idempotencyKey) {
+        const again = idem.findOp(idempotencyKey);
+        if (again) {
+          return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+        }
+      }
+    }
     console.error('Error creating supplier:', err);
     res.status(500).json({ success: false, error: err.message });
   }
@@ -121,7 +155,8 @@ router.put('/:id', (req, res) => {
         driverName = coalesce(?, driverName),
         paymentTerms = coalesce(?, paymentTerms),
         internalNotes = coalesce(?, internalNotes),
-        status = coalesce(?, status)
+        status = coalesce(?, status),
+        updated_at = datetime('now')
       WHERE id = ?
     `);
 
@@ -143,6 +178,10 @@ router.put('/:id', (req, res) => {
     );
 
     const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+    );
     res.json({ success: true, supplier: updated });
   } catch (err) {
     console.error('Error updating supplier:', err);
@@ -154,7 +193,13 @@ router.put('/:id', (req, res) => {
 router.patch('/:id/archive', (req, res) => {
   try {
     const { id } = req.params;
-    db.prepare('UPDATE suppliers SET isArchived = 1 WHERE id = ?').run(id);
+    db.prepare(
+      "UPDATE suppliers SET isArchived = 1, updated_at = datetime('now') WHERE id = ?"
+    ).run(id);
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+    );
     res.json({ success: true, id });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -294,7 +339,10 @@ router.post('/:id/payment', (req, res) => {
       'ledger_updated',
       db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
     );
-    io.emit('suppliers_updated', db.prepare('SELECT * FROM suppliers WHERE isArchived = 0').all());
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+    );
 
     res.json({
       success: true,
@@ -441,7 +489,10 @@ router.post('/:id/return', (req, res) => {
       'ledger_updated',
       db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
     );
-    io.emit('suppliers_updated', db.prepare('SELECT * FROM suppliers WHERE isArchived = 0').all());
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+    );
 
     res.json({
       success: true,

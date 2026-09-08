@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 115,
-  "tests": 616,
+  "testFiles": 116,
+  "tests": 622,
   "coverage": {
-    "lines": 61.01,
-    "statements": 60.12,
-    "functions": 55.19,
-    "branches": 49.18
+    "lines": 62.24,
+    "statements": 61.32,
+    "functions": 55.74,
+    "branches": 49.54
   },
   "coverageTolerance": 0.85,
-  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after Split Payments merged with Suppliers PR 111"
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after Wave 1: supplier sync hardening and outbox idempotency"
 }

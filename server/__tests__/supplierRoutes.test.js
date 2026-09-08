@@ -324,4 +324,90 @@ describe('Supplier Routes', () => {
     expect(body.success).toBe(false);
     expect(body.error).toBe('Name is required');
   });
+
+  it('POST /api/suppliers is idempotent with Idempotency-Key header', async () => {
+    const idemKey = 'idem-supp-' + Date.now();
+    const payload = {
+      id: 'supp_idem_1',
+      name: 'Idempotent Supplier',
+      company: 'Test Corp',
+      phone: '0555000000',
+    };
+
+    // First call: creates the supplier
+    const res1 = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idemKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(res1.status).toBe(200);
+    const body1 = await res1.json();
+    expect(body1.success).toBe(true);
+    expect(body1.supplier.id).toBe('supp_idem_1');
+    expect(body1.duplicate).toBeUndefined();
+
+    // Second call: duplicate request returns cached result with duplicate: true
+    const res2 = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idemKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json();
+    expect(body2.success).toBe(true);
+    expect(body2.duplicate).toBe(true);
+    expect(body2.supplier.id).toBe('supp_idem_1');
+
+    // DB has exactly 1 row
+    const count = db
+      .prepare('SELECT count(*) as count FROM suppliers WHERE id = ?')
+      .get('supp_idem_1').count;
+    expect(count).toBe(1);
+  });
+
+  it('POST /api/suppliers safely reuses existing supplier if same ID is re-submitted', async () => {
+    const payload = {
+      id: 'supp_retry_1',
+      name: 'Retry Supplier',
+      company: 'Retry Corp',
+      phone: '0666000000',
+    };
+
+    const res1 = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(res1.status).toBe(200);
+
+    // Second call without idempotency key but same ID (e.g. offline queue retry)
+    const res2 = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json();
+    expect(body2.success).toBe(true);
+    expect(body2.supplier.id).toBe('supp_retry_1');
+
+    const count = db
+      .prepare('SELECT count(*) as count FROM suppliers WHERE id = ?')
+      .get('supp_retry_1').count;
+    expect(count).toBe(1);
+  });
 });
