@@ -1,8 +1,10 @@
 # Database & Migrations
 
+<!-- vector-sync: commit=c3c3d97 | date=2026-09-08T09:49:49.132Z | branch=shop/settings-refactor-01 -->
+
 ## File: server/db.js
 
-```js
+```javascript
 // ==========================================
 // قاعدة البيانات - محرك SQLite (db.js)
 // ==========================================
@@ -119,7 +121,7 @@ module.exports = {
 
 ## File: server/migrate.js
 
-```js
+```javascript
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -219,7 +221,6 @@ CREATE TABLE IF NOT EXISTS _schema_baseline_marker (
 );
 INSERT OR IGNORE INTO _schema_baseline_marker (id, note)
 VALUES (1, 'h2-u2-0001');
-
 ```
 
 ## File: server/migrations/0002_full_schema.sql
@@ -787,7 +788,6 @@ CREATE TRIGGER IF NOT EXISTS "trg_money_cents_transactions_remainingDebt_au"
           END
         WHERE rowid = NEW.rowid;
       END;
-
 ```
 
 ## File: server/migrations/0003_money_cents_extensions.sql
@@ -908,7 +908,6 @@ BEGIN
   UPDATE fixed_assets SET accumulatedDepreciationCents = CASE WHEN NEW.accumulatedDepreciation IS NULL THEN NULL ELSE CAST(ROUND(NEW.accumulatedDepreciation * 100) AS INTEGER) END WHERE rowid = NEW.rowid;
 END;
 UPDATE fixed_assets SET accumulatedDepreciationCents = CAST(ROUND(accumulatedDepreciation * 100) AS INTEGER) WHERE accumulatedDepreciation IS NOT NULL;
-
 ```
 
 ## File: server/migrations/0004_suppliers_purchases.sql
@@ -980,7 +979,6 @@ AFTER UPDATE ON supplier_invoices
 BEGIN
   UPDATE supplier_invoices SET updated_at = datetime('now') WHERE id = NEW.id;
 END;
-
 ```
 
 ## File: server/migrations/0005_database_integrity.sql
@@ -1006,7 +1004,6 @@ END;
 
 -- 3. Cleanup existing orphaned records just in case
 DELETE FROM ledger WHERE documentRef IS NOT NULL AND documentRef NOT IN (SELECT id FROM documents);
-
 ```
 
 ## File: server/migrations/0006_audit_logs.sql
@@ -1027,7 +1024,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor);
-
 ```
 
 ## File: server/migrations/0007_performance_indexes.sql
@@ -1042,7 +1038,6 @@ CREATE INDEX IF NOT EXISTS idx_loan_payments_loan_id ON loan_payments(loan_id);
 CREATE INDEX IF NOT EXISTS idx_inventory_adjustments_productId ON inventory_adjustments(productId);
 CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
 CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
-
 ```
 
 ## File: server/migrations/0008_user_token_version.sql
@@ -1053,7 +1048,6 @@ CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
 
 -- Add the token_version column (if not exists)
 ALTER TABLE app_users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;
-
 ```
 
 ## File: server/migrations/0009_update_suppliers_schema.sql
@@ -1069,5 +1063,81 @@ ALTER TABLE suppliers ADD COLUMN driverName TEXT;
 ALTER TABLE suppliers ADD COLUMN paymentTerms TEXT;
 ALTER TABLE suppliers ADD COLUMN internalNotes TEXT;
 ALTER TABLE suppliers ADD COLUMN isArchived INTEGER DEFAULT 0;
+```
 
+## File: server/migrations/0010_cancel_invoice.sql
+
+```sql
+-- 0010_cancel_invoice.sql
+-- Additive, audit-preserving invoice cancellation support.
+-- No PRAGMA user_version: migrations are tracked by _migrations in server/migrate.js.
+
+ALTER TABLE documents ADD COLUMN cancelledAt TEXT;
+ALTER TABLE documents ADD COLUMN cancelledBy TEXT;
+ALTER TABLE documents ADD COLUMN cancelReason TEXT;
+ALTER TABLE documents ADD COLUMN cancelIdempotencyKey TEXT;
+
+CREATE TABLE IF NOT EXISTS invoice_cancellations (
+  id TEXT PRIMARY KEY,
+  invoiceId TEXT NOT NULL,
+  idempotencyKey TEXT NOT NULL UNIQUE,
+  reason TEXT,
+  cancelledBy TEXT NOT NULL,
+  cancelledAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  previousStatus TEXT,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  FOREIGN KEY (invoiceId) REFERENCES documents(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_invoice_cancellations_invoiceId
+  ON invoice_cancellations(invoiceId);
+
+CREATE INDEX IF NOT EXISTS idx_documents_cancelledAt
+  ON documents(cancelledAt);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_cancel_idem
+  ON documents(cancelIdempotencyKey)
+  WHERE cancelIdempotencyKey IS NOT NULL;
+```
+
+## File: server/migrations/0011_ai_token_optimization.sql
+
+```sql
+-- Migration: 0011_ai_token_optimization.sql
+-- Description: AI prompt cache table for token optimization and cost reduction
+-- Compatible: SQLite / Turso (libsql)
+
+CREATE TABLE IF NOT EXISTS ai_prompt_cache (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    cache_key      TEXT    NOT NULL UNIQUE,
+    prompt_hash    TEXT    NOT NULL,
+    response_json  TEXT    NOT NULL,
+    model_used     TEXT    NOT NULL,
+    tokens_used    INTEGER NOT NULL DEFAULT 0,
+    status         TEXT    NOT NULL DEFAULT 'نشط',   -- 'نشط' | 'ملغى'
+    cached_at_unix INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_prompt_cache_key
+    ON ai_prompt_cache (cache_key);
+
+CREATE INDEX IF NOT EXISTS idx_ai_prompt_cache_status
+    ON ai_prompt_cache (status);
+```
+
+## File: server/migrations/0012_idempotency_log.sql
+
+```sql
+-- Migration 0012_idempotency_log.sql
+CREATE TABLE IF NOT EXISTS idempotency_log (
+  idempotency_key   TEXT        PRIMARY KEY,
+  endpoint          TEXT        NOT NULL,
+  user_id           INTEGER     NOT NULL REFERENCES app_users(id),
+  response_snapshot JSON        NOT NULL,
+  created_at        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_idempotency_created
+  ON idempotency_log (created_at);
 ```

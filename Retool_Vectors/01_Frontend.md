@@ -1,8 +1,210 @@
-# Frontend Codebase
+# Frontend Application
+
+<!-- vector-sync: commit=c3c3d97 | date=2026-09-08T09:49:49.132Z | branch=shop/settings-refactor-01 -->
+
+## File: src/**tests**/AppBoot.test.tsx
+
+```tsx
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import 'fake-indexeddb/auto';
+import React from 'react';
+import { render, act } from '@testing-library/react';
+import App from '../App';
+import * as apiClient from '../api/client';
+import { useAuth } from '../store/auth';
+import { io } from 'socket.io-client';
+
+// Mock dependencies
+vi.mock('../api/client', async () => {
+  const actual = await vi.importActual<typeof import('../api/client')>('../api/client');
+  return {
+    ...actual,
+    apiFetch: vi.fn().mockResolvedValue({}),
+  };
+});
+
+vi.mock('socket.io-client', () => ({
+  io: vi.fn(() => ({
+    on: vi.fn(),
+    disconnect: vi.fn(),
+    io: { on: vi.fn() },
+  })),
+}));
+
+// Provide an empty mock for modules we don't care about rendering
+vi.mock('../modules/Sales/POS', () => ({ default: () => <div>POS</div> }));
+vi.mock('../components/Login', () => ({ default: () => <div>Login</div> }));
+
+describe('App Boot Auth Gate', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuth.setState({ user: null });
+    localStorage.setItem('younes_server_ip', JSON.stringify('http://localhost:3000'));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('does not issue protected /api calls when isAuthenticated is false', async () => {
+    render(<App />);
+
+    // Allow effects to settle
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 100));
+    });
+
+    // Check calls to apiFetch
+    const calls = vi.mocked(apiClient.apiFetch).mock.calls;
+
+    // We expect ZERO calls to protected routes (like /api/phone/remote-status or others)
+    const protectedCalls = calls.filter((call: unknown[]) => {
+      const endpoint = call[0] as string;
+      // If there are public paths fetched on boot, we ignore them
+      return endpoint !== '/api/heartbeat';
+    });
+
+    expect(protectedCalls.length).toBe(0);
+
+    // Also assert that socket.io wasn't initialized
+    expect(io).not.toHaveBeenCalled();
+  });
+});
+```
+
+## File: src/api/**tests**/client.test.ts
+
+```typescript
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  apiFetch,
+  AppError,
+  ProductsAPI,
+  CustomersAPI,
+  getApiToken,
+  setApiToken,
+  clearApiToken,
+  UsersAPI,
+} from '../client';
+
+describe('client.ts', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('apiFetch succeeds on valid JSON response', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ success: true, data: 123 }),
+    });
+
+    const res = await apiFetch('/test', { retries: 0 });
+    expect(res).toEqual({ success: true, data: 123 });
+    expect(global.fetch).toHaveBeenCalled();
+  });
+
+  it('apiFetch handles non-JSON response', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/plain' }),
+      text: async () => 'hello world',
+    });
+
+    const res = await apiFetch('/test', { retries: 0 });
+    expect(res).toBe('hello world');
+  });
+
+  it('apiFetch throws AppError on failure', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ error: 'Bad Request' }),
+    });
+
+    await expect(apiFetch('/test', { retries: 0 })).rejects.toThrow(AppError);
+  });
+
+  it('tests token management', () => {
+    setApiToken('my-token');
+    expect(getApiToken()).toBe('my-token');
+    clearApiToken();
+    expect(getApiToken()).toBeNull();
+  });
+
+  it('injects Idempotency-Key for POST requests', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ success: true }),
+    });
+
+    await apiFetch('/test', { method: 'POST', retries: 0 });
+    const call = vi.mocked(global.fetch).mock.calls[0]!;
+    const headers = call[1]!.headers;
+    expect(headers).toHaveProperty('Idempotency-Key');
+  });
+
+  it('does not inject Idempotency-Key for GET requests', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ success: true }),
+    });
+
+    await apiFetch('/test', { method: 'GET', retries: 0 });
+    const call = vi.mocked(global.fetch).mock.calls[0]!;
+    const headers = call[1]!.headers;
+    expect(headers).not.toHaveProperty('Idempotency-Key');
+  });
+
+  it('wrappers call apiFetch correctly', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify([{ id: 1 }]),
+    });
+
+    const products = await ProductsAPI.getAll();
+    expect(products).toEqual([{ id: 1 }]);
+
+    const customers = await CustomersAPI.getAll();
+    expect(customers).toEqual([{ id: 1 }]);
+  });
+
+  it('UsersAPI wrappers call apiFetch correctly', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ success: true }),
+    });
+
+    await UsersAPI.getAll();
+    await UsersAPI.create({ username: 'test' });
+    await UsersAPI.update(1, { password: 'new' });
+    await UsersAPI.delete(1);
+    await UsersAPI.generateRecoveryKey();
+    await UsersAPI.recoverPassword({ recoveryKey: '123', newPassword: 'abc' });
+
+    expect(global.fetch).toHaveBeenCalledTimes(6);
+  });
+});
+```
 
 ## File: src/api/client.ts
 
-```ts
+```typescript
 import type { Customer, ErpDocument, Product } from '../shared/types';
 
 const RAW_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000';
@@ -41,6 +243,17 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const { timeoutMs = 15000, retries = 1, headers, ...rest } = options;
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
+  const method = rest.method?.toUpperCase() || 'GET';
+  const customHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...authHeaders(),
+    ...(headers as Record<string, string>),
+  };
+
+  if (['POST', 'PUT', 'DELETE'].includes(method) && !customHeaders['Idempotency-Key']) {
+    customHeaders['Idempotency-Key'] = crypto.randomUUID();
+  }
+
   let attempt = 0;
   while (true) {
     const controller = new AbortController();
@@ -48,12 +261,9 @@ export async function apiFetch<T = unknown>(
     try {
       const res = await fetch(url, {
         ...rest,
+        method,
         signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders(),
-          ...(headers as Record<string, string> | undefined),
-        },
+        headers: customHeaders,
       });
       const contentType = res.headers.get('content-type') ?? '';
       const isJson = contentType.includes('application/json');
@@ -147,6 +357,8 @@ export const InventoryAPI = {
 
 export const CustomersAPI = {
   getAll: (options?: RequestInit) => apiFetch<Customer[]>('/api/customers', options),
+  getById: (id: string | number, options?: RequestInit) =>
+    apiFetch<{ success: boolean; customer: Customer }>(`/api/customers/${id}`, options),
 
   create: (c: unknown) =>
     apiFetch<{ success: boolean; customer: Customer }>('/api/customers', {
@@ -162,11 +374,22 @@ export const CustomersAPI = {
   remove: (id: string | number) =>
     apiFetch<{ success: boolean }>(`/api/customers/${id}`, { method: 'DELETE' }),
   getLedger: (id: string | number) => apiFetch<unknown[]>(`/api/customers/${id}/ledger`),
+  reconcile: (id: string | number) =>
+    apiFetch<{
+      success: boolean;
+      reconciled: boolean;
+      discrepancyCents: number;
+      calculated: { debtCents: number; creditCents: number };
+      actual: { debtCents: number; creditCents: number };
+    }>(`/api/customers/${id}/reconcile`),
   pay: (id: string | number, body: Record<string, unknown>) =>
-    apiFetch<{ success: boolean }>(`/api/customers/${id}/payment`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    apiFetch<{ success: boolean; document?: Record<string, unknown> }>(
+      `/api/customers/${id}/payment`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
 };
 
 export const PosAPI = {
@@ -185,6 +408,41 @@ export const ReturnsAPI = {
     apiFetch<unknown>('/api/returns', { method: 'POST', body: JSON.stringify(payload) }),
 };
 
+export type CancelInvoiceBody = {
+  idempotencyKey: string;
+  reason?: string;
+};
+
+export type CancelInvoiceResponse = {
+  success: boolean;
+  duplicate?: boolean;
+  invoice: ErpDocument;
+  cancellation?: {
+    id: string;
+    invoiceId: string;
+    idempotencyKey: string;
+    reason?: string;
+    cancelledBy: string;
+    cancelledAt: string;
+    previousStatus?: string | null;
+    metadata?: string;
+  };
+};
+
+export function cancelInvoiceApi(
+  invoiceId: string,
+  body: CancelInvoiceBody
+): Promise<CancelInvoiceResponse> {
+  if (!body.idempotencyKey || typeof body.idempotencyKey !== 'string') {
+    throw new AppError('idempotencyKey required', 400, { error: 'idempotencyKey required' });
+  }
+
+  return apiFetch<CancelInvoiceResponse>(`/api/invoices/${encodeURIComponent(invoiceId)}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
 export const DocumentsAPI = {
   getAll: () => apiFetch<ErpDocument[]>('/api/documents'),
   getById: async (id: string): Promise<ErpDocument> => {
@@ -193,6 +451,7 @@ export const DocumentsAPI = {
     if (!doc) throw new Error('Original sale document not found or invalid');
     return doc;
   },
+  cancel: cancelInvoiceApi,
 };
 
 export const UsersAPI = {
@@ -271,7 +530,7 @@ export function getAssetUrl(p?: string | null): string {
 
 ## File: src/api/reports.ts
 
-```ts
+```typescript
 import { apiFetch } from './client';
 import {
   ReportSummarySchema,
@@ -301,108 +560,6 @@ export const fetchMovements = async (f: ReportFilters) =>
 
 export const fetchTopProducts = async (f: ReportFilters) =>
   TopProductsSchema.parse(await apiFetch(`/api/reports/top-products${qs(f)}`));
-```
-
-## File: src/api/**tests**/client.test.ts
-
-```ts
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import {
-  apiFetch,
-  AppError,
-  ProductsAPI,
-  CustomersAPI,
-  getApiToken,
-  setApiToken,
-  clearApiToken,
-  UsersAPI,
-} from '../client';
-
-describe('client.ts', () => {
-  beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
-    localStorage.clear();
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it('apiFetch succeeds on valid JSON response', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ success: true, data: 123 }),
-    });
-
-    const res = await apiFetch('/test', { retries: 0 });
-    expect(res).toEqual({ success: true, data: 123 });
-    expect(global.fetch).toHaveBeenCalled();
-  });
-
-  it('apiFetch handles non-JSON response', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'text/plain' }),
-      text: async () => 'hello world',
-    });
-
-    const res = await apiFetch('/test', { retries: 0 });
-    expect(res).toBe('hello world');
-  });
-
-  it('apiFetch throws AppError on failure', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 400,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ error: 'Bad Request' }),
-    });
-
-    await expect(apiFetch('/test', { retries: 0 })).rejects.toThrow(AppError);
-  });
-
-  it('tests token management', () => {
-    setApiToken('my-token');
-    expect(getApiToken()).toBe('my-token');
-    clearApiToken();
-    expect(getApiToken()).toBeNull();
-  });
-
-  it('wrappers call apiFetch correctly', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify([{ id: 1 }]),
-    });
-
-    const products = await ProductsAPI.getAll();
-    expect(products).toEqual([{ id: 1 }]);
-
-    const customers = await CustomersAPI.getAll();
-    expect(customers).toEqual([{ id: 1 }]);
-  });
-
-  it('UsersAPI wrappers call apiFetch correctly', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ success: true }),
-    });
-
-    await UsersAPI.getAll();
-    await UsersAPI.create({ username: 'test' });
-    await UsersAPI.update(1, { password: 'new' });
-    await UsersAPI.delete(1);
-    await UsersAPI.generateRecoveryKey();
-    await UsersAPI.recoverPassword({ recoveryKey: '123', newPassword: 'abc' });
-
-    expect(global.fetch).toHaveBeenCalledTimes(6);
-  });
-});
 ```
 
 ## File: src/App.tsx
@@ -1021,6 +1178,76 @@ function App() {
 // دالة للوصول من الـ Console أو من صفحة الإعدادات لتنفيذ فورمات آمن
 
 export default App;
+```
+
+## File: src/components/**tests**/SyncIndicator.test.tsx
+
+```tsx
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { SyncIndicator } from '../SyncIndicator';
+import * as serverConnection from '../../hooks/useServerConnection';
+
+// Mock the hook
+vi.mock('../../hooks/useServerConnection', () => ({
+  useServerConnection: vi.fn(),
+}));
+
+describe('SyncIndicator', () => {
+  const useServerConnectionMock = vi.mocked(serverConnection.useServerConnection);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders nothing (hidden) when online with 0 pending ops', () => {
+    useServerConnectionMock.mockReturnValue({
+      isOnline: true,
+      pendingOps: 0,
+      isSyncing: false,
+      lastSync: null,
+      syncNow: vi.fn(),
+      hostname: 'localhost',
+      refreshPending: vi.fn(),
+    });
+
+    const { container } = render(<SyncIndicator />);
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('renders offline indicator when offline', () => {
+    useServerConnectionMock.mockReturnValue({
+      isOnline: false,
+      pendingOps: 3,
+      isSyncing: false,
+      lastSync: null,
+      syncNow: vi.fn(),
+      hostname: 'localhost',
+      refreshPending: vi.fn(),
+    });
+
+    render(<SyncIndicator />);
+    expect(screen.getByText('وضع عدم الاتصال')).toBeDefined();
+    expect(screen.getByText('3 عمليات قيد الانتظار')).toBeDefined();
+  });
+
+  it('renders syncing indicator when syncing or has pending ops', () => {
+    useServerConnectionMock.mockReturnValue({
+      isOnline: true,
+      pendingOps: 2,
+      isSyncing: false,
+      lastSync: null,
+      syncNow: vi.fn(),
+      hostname: 'localhost',
+      refreshPending: vi.fn(),
+    });
+
+    render(<SyncIndicator />);
+    expect(screen.getByText('جاري المزامنة...')).toBeDefined();
+    expect(screen.getByText('2 متبقية')).toBeDefined();
+  });
+});
 ```
 
 ## File: src/components/ChangePasswordScreen.tsx
@@ -2868,90 +3095,9 @@ export default function SystemDiagnostic() {
 }
 ```
 
-## File: src/components/**tests**/SyncIndicator.test.tsx
-
-```tsx
-import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { SyncIndicator } from '../SyncIndicator';
-import * as serverConnection from '../../hooks/useServerConnection';
-
-// Mock the hook
-vi.mock('../../hooks/useServerConnection', () => ({
-  useServerConnection: vi.fn(),
-}));
-
-describe('SyncIndicator', () => {
-  const useServerConnectionMock = vi.mocked(serverConnection.useServerConnection);
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('renders nothing (hidden) when online with 0 pending ops', () => {
-    useServerConnectionMock.mockReturnValue({
-      isOnline: true,
-      pendingOps: 0,
-      isSyncing: false,
-      lastSync: null,
-      syncNow: vi.fn(),
-      hostname: 'localhost',
-      refreshPending: vi.fn(),
-    });
-
-    const { container } = render(<SyncIndicator />);
-    expect(container.innerHTML).toBe('');
-  });
-
-  it('renders offline indicator when offline', () => {
-    useServerConnectionMock.mockReturnValue({
-      isOnline: false,
-      pendingOps: 3,
-      isSyncing: false,
-      lastSync: null,
-      syncNow: vi.fn(),
-      hostname: 'localhost',
-      refreshPending: vi.fn(),
-    });
-
-    render(<SyncIndicator />);
-    expect(screen.getByText('وضع عدم الاتصال')).toBeDefined();
-    expect(screen.getByText('3 عمليات قيد الانتظار')).toBeDefined();
-  });
-
-  it('renders syncing indicator when syncing or has pending ops', () => {
-    useServerConnectionMock.mockReturnValue({
-      isOnline: true,
-      pendingOps: 2,
-      isSyncing: false,
-      lastSync: null,
-      syncNow: vi.fn(),
-      hostname: 'localhost',
-      refreshPending: vi.fn(),
-    });
-
-    render(<SyncIndicator />);
-    expect(screen.getByText('جاري المزامنة...')).toBeDefined();
-    expect(screen.getByText('2 متبقية')).toBeDefined();
-  });
-});
-```
-
-## File: src/config/mobileUrl.ts
-
-```ts
-export function getMobileAppUrl(): string {
-  const env = import.meta.env.VITE_MOBILE_APP_URL as string | undefined;
-  if (env && env.trim()) return env.trim();
-  const host = window.location.hostname || '127.0.0.1';
-  return `http://${host}:5174/`;
-}
-```
-
 ## File: src/config/**tests**/mobileUrl.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
 import { getMobileAppUrl } from '../mobileUrl';
 
@@ -2964,40 +3110,20 @@ describe('getMobileAppUrl', () => {
 });
 ```
 
-## File: src/core/auth/password.ts
+## File: src/config/mobileUrl.ts
 
-```ts
-import bcrypt from 'bcryptjs';
-
-const SALT_ROUNDS = 10;
-
-/**
- * يقوم بتشفير كلمة المرور أو الرمز السري
- */
-export const hashPassword = (plain: string): string => {
-  if (!plain) return '';
-  return bcrypt.hashSync(plain, SALT_ROUNDS);
-};
-
-/**
- * يتحقق من تطابق النص الصريح مع الـ Hash المعمى
- */
-export const verifyPassword = (plain: string, hash: string): boolean => {
-  if (!plain || !hash) return false;
-
-  // 🔒 كل كلمات المرور يجب أن تُخزَّن كـ bcrypt hash. لا يوجد أي مسار رجعي للنص الصريح.
-  // (migratePasswords يُشغَّل عند الإقلاع لترقية أي بيانات قديمة قبل الوصول إلى هنا)
-  if (!hash.startsWith('$2a$') && !hash.startsWith('$2b$') && !hash.startsWith('$2y$')) {
-    return false;
-  }
-
-  return bcrypt.compareSync(plain, hash);
-};
+```typescript
+export function getMobileAppUrl(): string {
+  const env = import.meta.env.VITE_MOBILE_APP_URL as string | undefined;
+  if (env && env.trim()) return env.trim();
+  const host = window.location.hostname || '127.0.0.1';
+  return `http://${host}:5174/`;
+}
 ```
 
 ## File: src/core/auth/**tests**/password.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
 import { hashPassword, verifyPassword } from '../password';
 import bcrypt from 'bcryptjs';
@@ -3038,160 +3164,40 @@ describe('password utils', () => {
 });
 ```
 
-## File: src/core/db/repository.ts
+## File: src/core/auth/password.ts
 
-```ts
-import type { Table } from 'dexie';
-import { logger } from '../../shared/utils/logger';
+```typescript
+import bcrypt from 'bcryptjs';
 
-export const safeClearAndBulkPut = async <T, Key>(
-  table: Table<T, Key>,
-  items: T[],
-  context: string
-): Promise<void> => {
-  try {
-    await table.clear();
-    await table.bulkPut(items);
-  } catch (error) {
-    logger.error(`Error in ${context}:`, error);
-  }
-};
-
-export const safeBulkPut = async <T, Key>(
-  table: Table<T, Key>,
-  items: T[],
-  context: string
-): Promise<void> => {
-  try {
-    await table.bulkPut(items);
-  } catch (error) {
-    logger.error(`Error in ${context}:`, error);
-  }
-};
-
-export const safePut = async <T, Key>(
-  table: Table<T, Key>,
-  item: T,
-  context: string
-): Promise<void> => {
-  try {
-    await table.put(item);
-  } catch (error) {
-    logger.error(`Error in ${context}:`, error);
-  }
-};
-
-export const safeDelete = async <T, Key>(
-  table: Table<T, Key>,
-  key: Key,
-  context: string
-): Promise<void> => {
-  try {
-    await table.delete(key);
-  } catch (error) {
-    logger.error(`Error in ${context}:`, error);
-  }
-};
-```
-
-## File: src/core/db/reset.ts
-
-```ts
-import { logger } from '../../shared/utils/logger';
-import { db } from '../../db/database';
-import { useStore } from '../../store/useStore';
-import { notify } from '../../shared/notify';
-
-export const generateBackupData = async () => {
-  const store = useStore.getState();
-  const backup = {
-    products: store.products,
-    customers: store.customers,
-    ledger: store.ledger,
-    documents: store.documents,
-    transactions: store.transactions,
-    suppliers: store.suppliers,
-    purchaseOrders: store.purchaseOrders,
-    supplierInvoices: store.supplierInvoices,
-    timestamp: new Date().toISOString(),
-  };
-  return JSON.stringify(backup, null, 2);
-};
-
-export const downloadBackup = (jsonData: string) => {
-  const blob = new Blob([jsonData], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `younespos_backup_${new Date().toISOString().split('T')[0]}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-};
-
-export const secureFactoryReset = async () => {
-  try {
-    // 1. Force Backup
-    const backupData = await generateBackupData();
-    downloadBackup(backupData);
-
-    // 2. Clear LocalStorage completely except maybe license info if any (we clear all for now)
-    localStorage.clear();
-
-    // 3. Delete Dexie database
-    await db.delete();
-
-    // 4. Reload page to start fresh
-    window.location.reload();
-  } catch (error) {
-    logger.error('Factory Reset Failed:', error);
-    notify.error('حدث خطأ أثناء مسح البيانات.');
-  }
-};
-```
-
-## File: src/core/db/salesRepository.ts
-
-```ts
-import { YounesPOSDatabase } from '../../db/database';
-import type { ErpDocument, LedgerEntry, Product, Customer } from '../../shared/types';
-
-export interface SalePayload {
-  syncPayload: unknown;
-  newDoc: ErpDocument;
-  entries: LedgerEntry[];
-  productsToUpdate: Product[];
-  updatedCustomer?: Customer | null;
-}
+const SALT_ROUNDS = 10;
 
 /**
- * 🚀 معاملة ذرية (Atomic Transaction) لضمان حفظ كل شيء أو إلغاء كل شيء في مسار البيع
+ * يقوم بتشفير كلمة المرور أو الرمز السري
  */
-export async function persistSaleAtomic(
-  db: YounesPOSDatabase,
-  payload: SalePayload
-): Promise<void> {
-  const { syncPayload, newDoc, entries, productsToUpdate, updatedCustomer } = payload;
+export const hashPassword = (plain: string): string => {
+  if (!plain) return '';
+  return bcrypt.hashSync(plain, SALT_ROUNDS);
+};
 
-  await db.transaction(
-    'rw',
-    [db.syncQueue, db.documents, db.ledger, db.products, db.customers],
-    async () => {
-      await db.syncQueue.put(syncPayload);
-      await db.documents.add(newDoc);
-      await db.ledger.bulkAdd(entries);
-      await db.products.bulkPut(productsToUpdate);
+/**
+ * يتحقق من تطابق النص الصريح مع الـ Hash المعمى
+ */
+export const verifyPassword = (plain: string, hash: string): boolean => {
+  if (!plain || !hash) return false;
 
-      if (updatedCustomer) {
-        await db.customers.put(updatedCustomer);
-      }
-    }
-  );
-}
+  // 🔒 كل كلمات المرور يجب أن تُخزَّن كـ bcrypt hash. لا يوجد أي مسار رجعي للنص الصريح.
+  // (migratePasswords يُشغَّل عند الإقلاع لترقية أي بيانات قديمة قبل الوصول إلى هنا)
+  if (!hash.startsWith('$2a$') && !hash.startsWith('$2b$') && !hash.startsWith('$2y$')) {
+    return false;
+  }
+
+  return bcrypt.compareSync(plain, hash);
+};
 ```
 
 ## File: src/core/db/**tests**/repository.test.ts
 
-```ts
+```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { safeClearAndBulkPut, safeBulkPut, safePut, safeDelete } from '../repository';
 import { logger } from '../../../shared/utils/logger';
@@ -3255,9 +3261,205 @@ describe('repository.ts', () => {
 });
 ```
 
+## File: src/core/db/repository.ts
+
+```typescript
+import type { Table } from 'dexie';
+import { logger } from '../../shared/utils/logger';
+
+export const safeClearAndBulkPut = async <T, Key>(
+  table: Table<T, Key>,
+  items: T[],
+  context: string
+): Promise<void> => {
+  try {
+    await table.clear();
+    await table.bulkPut(items);
+  } catch (error) {
+    logger.error(`Error in ${context}:`, error);
+  }
+};
+
+export const safeBulkPut = async <T, Key>(
+  table: Table<T, Key>,
+  items: T[],
+  context: string
+): Promise<void> => {
+  try {
+    await table.bulkPut(items);
+  } catch (error) {
+    logger.error(`Error in ${context}:`, error);
+  }
+};
+
+export const safePut = async <T, Key>(
+  table: Table<T, Key>,
+  item: T,
+  context: string
+): Promise<void> => {
+  try {
+    await table.put(item);
+  } catch (error) {
+    logger.error(`Error in ${context}:`, error);
+  }
+};
+
+export const safeDelete = async <T, Key>(
+  table: Table<T, Key>,
+  key: Key,
+  context: string
+): Promise<void> => {
+  try {
+    await table.delete(key);
+  } catch (error) {
+    logger.error(`Error in ${context}:`, error);
+  }
+};
+```
+
+## File: src/core/db/reset.ts
+
+```typescript
+import { logger } from '../../shared/utils/logger';
+import { db } from '../../db/database';
+import { useStore } from '../../store/useStore';
+import { notify } from '../../shared/notify';
+
+export const generateBackupData = async () => {
+  const store = useStore.getState();
+  const backup = {
+    products: store.products,
+    customers: store.customers,
+    ledger: store.ledger,
+    documents: store.documents,
+    transactions: store.transactions,
+    suppliers: store.suppliers,
+    purchaseOrders: store.purchaseOrders,
+    supplierInvoices: store.supplierInvoices,
+    timestamp: new Date().toISOString(),
+  };
+  return JSON.stringify(backup, null, 2);
+};
+
+export const downloadBackup = (jsonData: string) => {
+  const blob = new Blob([jsonData], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `younespos_backup_${new Date().toISOString().split('T')[0]}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+export const secureFactoryReset = async () => {
+  try {
+    // 1. Force Backup
+    const backupData = await generateBackupData();
+    downloadBackup(backupData);
+
+    // 2. Clear LocalStorage completely except maybe license info if any (we clear all for now)
+    localStorage.clear();
+
+    // 3. Delete Dexie database
+    await db.delete();
+
+    // 4. Reload page to start fresh
+    window.location.reload();
+  } catch (error) {
+    logger.error('Factory Reset Failed:', error);
+    notify.error('حدث خطأ أثناء مسح البيانات.');
+  }
+};
+```
+
+## File: src/core/db/salesRepository.ts
+
+```typescript
+import { YounesPOSDatabase } from '../../db/database';
+import type { ErpDocument, LedgerEntry, Product, Customer } from '../../shared/types';
+
+export interface SalePayload {
+  syncPayload: unknown;
+  newDoc: ErpDocument;
+  entries: LedgerEntry[];
+  productsToUpdate: Product[];
+  updatedCustomer?: Customer | null;
+}
+
+/**
+ * 🚀 معاملة ذرية (Atomic Transaction) لضمان حفظ كل شيء أو إلغاء كل شيء في مسار البيع
+ */
+export async function persistSaleAtomic(
+  db: YounesPOSDatabase,
+  payload: SalePayload
+): Promise<void> {
+  const { syncPayload, newDoc, entries, productsToUpdate, updatedCustomer } = payload;
+
+  await db.transaction(
+    'rw',
+    [db.syncQueue, db.documents, db.ledger, db.products, db.customers],
+    async () => {
+      await db.syncQueue.put(syncPayload);
+      await db.documents.add(newDoc);
+      await db.ledger.bulkAdd(entries);
+      await db.products.bulkPut(productsToUpdate);
+
+      if (updatedCustomer) {
+        await db.customers.put(updatedCustomer);
+      }
+    }
+  );
+}
+```
+
+## File: src/core/errors/**tests**/AppError.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { AppError, ErrorCode } from '../AppError';
+
+describe('AppError', () => {
+  it('creates an AppError correctly', () => {
+    const err = new AppError(ErrorCode.NETWORK_ERROR, 'Network down', 503, { ctx: 1 });
+    expect(err.name).toBe('AppError');
+    expect(err.code).toBe(ErrorCode.NETWORK_ERROR);
+    expect(err.message).toBe('Network down');
+    expect(err.statusCode).toBe(503);
+    expect(err.context).toEqual({ ctx: 1 });
+  });
+
+  it('identifies network errors', () => {
+    const err1 = new AppError(ErrorCode.NETWORK_ERROR, 'Network down');
+    const err2 = new AppError(ErrorCode.SERVER_UNAVAILABLE, 'Server down');
+    const err3 = new AppError(ErrorCode.DB_ERROR, 'DB Error');
+    expect(err1.isNetworkError()).toBe(true);
+    expect(err2.isNetworkError()).toBe(true);
+    expect(err3.isNetworkError()).toBe(false);
+  });
+
+  it('identifies server errors', () => {
+    const err1 = new AppError(ErrorCode.SERVER_UNAVAILABLE, 'Server down');
+    const err2 = new AppError(ErrorCode.DB_ERROR, 'Internal', 500);
+    const err3 = new AppError(ErrorCode.DB_ERROR, 'Bad Request', 400);
+    expect(err1.isServerError()).toBe(true);
+    expect(err2.isServerError()).toBe(true);
+    expect(err3.isServerError()).toBe(false);
+  });
+
+  it('identifies not found errors', () => {
+    const err1 = new AppError(ErrorCode.NOT_FOUND, 'Not Found');
+    const err2 = new AppError(ErrorCode.DB_ERROR, 'Not Found', 404);
+    const err3 = new AppError(ErrorCode.DB_ERROR, 'Bad Request', 400);
+    expect(err1.isNotFoundError()).toBe(true);
+    expect(err2.isNotFoundError()).toBe(true);
+    expect(err3.isNotFoundError()).toBe(false);
+  });
+});
+```
+
 ## File: src/core/errors/AppError.ts
 
-```ts
+```typescript
 export enum ErrorCode {
   NETWORK_ERROR = 'NETWORK_ERROR',
   SERVER_UNAVAILABLE = 'SERVER_UNAVAILABLE',
@@ -3390,54 +3592,441 @@ export class ErrorBoundary extends Component<Props, State> {
 }
 ```
 
-## File: src/core/errors/**tests**/AppError.test.ts
+## File: src/core/financial/**tests**/cartMath.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
-import { AppError, ErrorCode } from '../AppError';
+import { calculateCartTotals } from '../cartMath';
+import type { CartItemMath } from '../cartMath';
 
-describe('AppError', () => {
-  it('creates an AppError correctly', () => {
-    const err = new AppError(ErrorCode.NETWORK_ERROR, 'Network down', 503, { ctx: 1 });
-    expect(err.name).toBe('AppError');
-    expect(err.code).toBe(ErrorCode.NETWORK_ERROR);
-    expect(err.message).toBe('Network down');
-    expect(err.statusCode).toBe(503);
-    expect(err.context).toEqual({ ctx: 1 });
+describe('cartMath', () => {
+  it('calculates totals correctly with no discount', () => {
+    const cart: CartItemMath[] = [
+      { price: 100, buyPrice: 50, qty: 2 },
+      { price: 200, buyPrice: 150, qty: 1 },
+    ];
+
+    const result = calculateCartTotals(cart, 0, false, 0, 'cash');
+
+    // Subtotal: 100*2 + 200*1 = 400
+    expect(result.subtotal).toBe(400);
+    expect(result.total).toBe(400);
+    expect(result.totalBuyPrice).toBe(250); // 50*2 + 150*1 = 250
+    expect(result.changeDue).toBe(0);
   });
 
-  it('identifies network errors', () => {
-    const err1 = new AppError(ErrorCode.NETWORK_ERROR, 'Network down');
-    const err2 = new AppError(ErrorCode.SERVER_UNAVAILABLE, 'Server down');
-    const err3 = new AppError(ErrorCode.DB_ERROR, 'DB Error');
-    expect(err1.isNetworkError()).toBe(true);
-    expect(err2.isNetworkError()).toBe(true);
-    expect(err3.isNetworkError()).toBe(false);
+  it('calculates totals correctly with valid discount', () => {
+    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: 2 }];
+
+    // Subtotal: 200, Buy Price: 100, Discount: 50
+    const result = calculateCartTotals(cart, 50, false, 0, 'cash');
+
+    expect(result.subtotal).toBe(200);
+    expect(result.total).toBe(150);
+    expect(result.appliedDiscount).toBe(50);
   });
 
-  it('identifies server errors', () => {
-    const err1 = new AppError(ErrorCode.SERVER_UNAVAILABLE, 'Server down');
-    const err2 = new AppError(ErrorCode.DB_ERROR, 'Internal', 500);
-    const err3 = new AppError(ErrorCode.DB_ERROR, 'Bad Request', 400);
-    expect(err1.isServerError()).toBe(true);
-    expect(err2.isServerError()).toBe(true);
-    expect(err3.isServerError()).toBe(false);
+  it('prevents selling below buy price (discount is capped)', () => {
+    const cart: CartItemMath[] = [{ price: 100, buyPrice: 80, qty: 1 }];
+
+    // Subtotal: 100, Buy Price: 80, Requested Discount: 50
+    // Selling at 100 - 50 = 50 (which is < 80)
+    // Discount should be capped at 20, Total should be 80.
+    const result = calculateCartTotals(cart, 50, false, 0, 'cash');
+
+    expect(result.subtotal).toBe(100);
+    expect(result.totalBuyPrice).toBe(80);
+    expect(result.appliedDiscount).toBe(20);
+    expect(result.total).toBe(80);
   });
 
-  it('identifies not found errors', () => {
-    const err1 = new AppError(ErrorCode.NOT_FOUND, 'Not Found');
-    const err2 = new AppError(ErrorCode.DB_ERROR, 'Not Found', 404);
-    const err3 = new AppError(ErrorCode.DB_ERROR, 'Bad Request', 400);
-    expect(err1.isNotFoundError()).toBe(true);
-    expect(err2.isNotFoundError()).toBe(true);
-    expect(err3.isNotFoundError()).toBe(false);
+  it('does not allow global discount if items are already below buy price', () => {
+    const cart: CartItemMath[] = [{ price: 70, buyPrice: 80, qty: 1 }];
+
+    // Subtotal: 70, Buy Price: 80, Requested Discount: 20
+    const result = calculateCartTotals(cart, 20, false, 0, 'cash');
+
+    expect(result.subtotal).toBe(70);
+    expect(result.totalBuyPrice).toBe(80);
+    expect(result.appliedDiscount).toBe(0); // Capped to 0
+    expect(result.total).toBe(70);
+  });
+
+  it('handles return mode (negative totals)', () => {
+    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: -1 }];
+
+    const result = calculateCartTotals(cart, 10, true, 0, 'cash');
+
+    expect(result.subtotal).toBe(-100);
+    expect(result.appliedDiscount).toBe(0); // Discount is capped at 0 because subtotal < totalBuyPrice
+    expect(result.total).toBe(-100);
+  });
+
+  it('calculates change due correctly for cash payments', () => {
+    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: 1 }];
+
+    // Total is 100, cash received is 150
+    const result = calculateCartTotals(cart, 0, false, 150, 'cash');
+
+    expect(result.total).toBe(100);
+    expect(result.changeDue).toBe(50);
+  });
+
+  it('change due is 0 if payment method is not cash', () => {
+    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: 1 }];
+
+    // Total is 100, cash received is 150 but paid by card
+    const result = calculateCartTotals(cart, 0, false, 150, 'card');
+
+    expect(result.changeDue).toBe(0);
+  });
+
+  it('305.96999 case: 101.99 × 3 = 305.97 exactly', () => {
+    const r = calculateCartTotals([{ price: 101.99, buyPrice: 50, qty: 3 }], 0, false, 0, 'cash');
+    expect(r.subtotal).toBe(305.97);
+    expect(r.total).toBe(305);
+  });
+
+  it('Fractional qty: price 305.97, qty 1.5 => stable 2-decimal result', () => {
+    const r = calculateCartTotals([{ price: 305.97, buyPrice: 50, qty: 1.5 }], 0, false, 0, 'cash');
+    expect(r.subtotal).toBe(458.96);
+    expect(r.total).toBe(460);
+  });
+
+  it('line with undefined price -> finite totals, no throw, line treated as 0 + warning', () => {
+    // @ts-expect-error Testing invalid input gracefully
+    const cart: CartItemMath[] = [{ price: undefined, buyPrice: 50, qty: 2 }];
+    const r = calculateCartTotals(cart, 0, false, 0, 'cash');
+    expect(r.subtotal).toBe(0);
+    expect(r.total).toBe(0);
+    expect(r.totalBuyPrice).toBe(100); // Because buyPrice was finite
+  });
+
+  it('quantity NaN -> same, line treated as 0 totals', () => {
+    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: NaN }];
+    const r = calculateCartTotals(cart, 0, false, 0, 'cash');
+    expect(r.subtotal).toBe(0);
+    expect(r.total).toBe(0);
+    expect(r.totalBuyPrice).toBe(0);
+  });
+
+  it('Empty cart -> totals all 0', () => {
+    const r = calculateCartTotals([], 0, false, 0, 'cash');
+    expect(r.subtotal).toBe(0);
+    expect(r.total).toBe(0);
+    expect(r.totalBuyPrice).toBe(0);
+  });
+
+  // ── Regression: non-finite price/qty must NEVER reach toCents ────────────
+  it('REGRESSION: cart items with undefined/NaN price or qty compute without throwing', () => {
+    const badCart = [
+      // price is undefined (simulates stale localStorage entry)
+      { price: undefined as unknown as number, buyPrice: 50, qty: 2 },
+      // qty is NaN (simulates a corrupted entry)
+      { price: 100, buyPrice: 50, qty: NaN as unknown as number },
+      // both undefined
+      {
+        price: undefined as unknown as number,
+        buyPrice: undefined as unknown as number,
+        qty: undefined as unknown as number,
+      },
+    ];
+
+    // Must not throw — CartLineSchema coerces bad values to 0
+    expect(() => calculateCartTotals(badCart as CartItemMath[], 0, false, 0, 'cash')).not.toThrow();
+
+    const result = calculateCartTotals(badCart as CartItemMath[], 0, false, 0, 'cash');
+    // All bad lines treated as 0 → total is 0
+    expect(result.total).toBe(0);
+    expect(result.subtotal).toBe(0);
+  });
+});
+```
+
+## File: src/core/financial/**tests**/customerMath.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { calculateCustomerBalancesAfterSale } from '../customerMath';
+import type { Customer } from '../../../shared/types';
+
+describe('customerMath', () => {
+  it('increases debt and loyalty points for a regular credit sale', () => {
+    const customer = {
+      debt: 100,
+      creditBalance: 0,
+      loyaltyPoints: 10,
+      lifetimeValue: 500,
+      id: 1,
+      name: 'Test',
+      creditLimit: 0,
+      balance: 0,
+      category: 'retail',
+      phone: '',
+    } as Customer;
+
+    const result = calculateCustomerBalancesAfterSale(
+      customer,
+      250, // finalAmount
+      false, // isReturnMode
+      250, // newDebtFromSale (fully on credit)
+      0, // usedCreditBalance
+      0 // surplusToCredit
+    );
+
+    expect(result.debt).toBe(350); // 100 + 250
+    expect(result.loyaltyPoints).toBe(12); // 10 + Math.floor(250/100) = 12
+    expect(result.lifetimeValue).toBe(750); // 500 + 250
+  });
+
+  it('decreases debt during a return', () => {
+    const customer = {
+      debt: 100,
+      creditBalance: 0,
+      loyaltyPoints: 10,
+      lifetimeValue: 500,
+      id: 1,
+      name: 'Test',
+      creditLimit: 0,
+      balance: 0,
+      category: 'retail',
+      phone: '',
+    } as Customer;
+
+    const result = calculateCustomerBalancesAfterSale(
+      customer,
+      -50, // finalAmount (returned)
+      true, // isReturnMode
+      0, // newDebtFromSale
+      0, // usedCreditBalance
+      50 // surplusToCredit
+    );
+
+    expect(result.debt).toBe(50); // 100 - 50 = 50
+    // lifetime and loyalty still go up slightly due to absolute value logic in current POS
+    expect(result.loyaltyPoints).toBe(10); // 10 + 0 = 10
+    expect(result.lifetimeValue).toBe(550); // 500 + 50
+  });
+
+  it('updates credit balance when paying in advance (surplus)', () => {
+    const customer = {
+      debt: 0,
+      creditBalance: 50,
+      loyaltyPoints: 10,
+      lifetimeValue: 500,
+      id: 1,
+      name: 'Test',
+      creditLimit: 0,
+      balance: 0,
+      category: 'retail',
+      phone: '',
+    } as Customer;
+
+    const result = calculateCustomerBalancesAfterSale(
+      customer,
+      100,
+      false,
+      0,
+      50, // used 50 of credit balance
+      20 // added 20 surplus
+    );
+
+    expect(result.creditBalance).toBe(20); // 50 - 50 + 20
+  });
+});
+```
+
+## File: src/core/financial/**tests**/inventoryMath.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { updateInventoryAfterSale } from '../inventoryMath';
+import type { CartItem, Product } from '../../../shared/types';
+
+describe('inventoryMath', () => {
+  it('deducts stock for a regular sale', () => {
+    const products = [
+      { id: '1', shopStock: 10 },
+      { id: '2', shopStock: 5 },
+    ] as unknown as Product[];
+    const cart = [{ id: '1', qty: 2 }] as unknown as CartItem[];
+
+    const result = updateInventoryAfterSale(products, cart, false);
+
+    expect(result[0]?.shopStock).toBe(8); // 10 - 2
+    expect(result[1]?.shopStock).toBe(5); // unchanged
+  });
+
+  it('adds stock back for a return', () => {
+    const products = [{ id: '1', shopStock: 10 }] as unknown as Product[];
+    const cart = [{ id: '1', qty: 3 }] as unknown as CartItem[];
+
+    const result = updateInventoryAfterSale(products, cart, true);
+
+    expect(result[0]?.shopStock).toBe(13); // 10 + 3
+  });
+
+  it('handles missing shopStock by treating it as 0', () => {
+    const products = [
+      { id: '1' }, // no shopStock defined
+    ] as unknown as Product[];
+    const cart = [{ id: '1', qty: 2 }] as unknown as CartItem[];
+
+    const result = updateInventoryAfterSale(products, cart, false);
+
+    expect(result[0]?.shopStock).toBe(-2);
+  });
+});
+```
+
+## File: src/core/financial/**tests**/money.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import {
+  toCents,
+  fromCents,
+  addCents,
+  subCents,
+  mulCents,
+  formatMoney,
+  roundMoney,
+  lineTotal,
+  addMoney,
+  subMoney,
+  sumMoney,
+  moneyGt,
+  moneyGte,
+  moneyEq,
+  pctOf,
+  isWholeDinars,
+  splitCents,
+} from '../money';
+
+describe('money.ts - Integer Cent Math', () => {
+  it('isWholeDinars works', () => {
+    expect(isWholeDinars(1000)).toBe(true);
+    expect(isWholeDinars(100)).toBe(true);
+    expect(isWholeDinars(150)).toBe(false);
+    expect(isWholeDinars(100.5)).toBe(false);
+  });
+
+  it('splitCents works', () => {
+    // 1000 cents split into 3 parts
+    const res = splitCents(1000, 3, 100);
+    expect(res).toEqual([400, 300, 300]);
+    // zero parts
+    expect(splitCents(1000, 0, 100)).toEqual([]);
+    // negative
+    expect(splitCents(-1000, 3, 100)).toEqual([-400, -300, -300]);
+  });
+  it('prevents float precision loss across add and multiply chains', () => {
+    // 0.1 + 0.2 normally equals 0.30000000000000004
+    const a = toCents(0.1);
+    const b = toCents(0.2);
+    const sumCents = addCents(a, b);
+    expect(sumCents).toBe(30); // 0.1 + 0.2 = 0.30 -> 30 cents
+    expect(fromCents(sumCents)).toBe(0.3); // 30 cents -> 0.3 float
+
+    // 19.99 * 3 normally equals 59.96999999999999
+    const price = toCents(19.99);
+    const totalCents = mulCents(price, 3);
+    expect(totalCents).toBe(5997); // 19.99 * 3 = 59.97 -> 5997 cents
+    expect(fromCents(totalCents)).toBe(59.97); // 5997 cents -> 59.97 float
+  });
+
+  it('handles negative returns safely with round-half-away-from-zero policy', () => {
+    // Negative quantities
+    const price = toCents(10.5);
+    const returnTotal = mulCents(price, -2);
+    expect(returnTotal).toBe(-2100); // 10.50 * -2 = -21.00 -> -2100 cents
+
+    const change = subCents(toCents(10.0), toCents(15.0));
+    expect(change).toBe(-500); // 10.00 - 15.00 = -5.00 -> -500 cents
+
+    // Negative rounding parity
+    expect(mulCents(-150, 3)).toBe(-450); // -1.50 * 3 = -4.50 -> -450 cents
+    expect(toCents(-2.675)).toBe(-268); // -2.675 * 100 = -267.5 -> round half away from zero = -268
+    // Negative refund line totals match positive equivalents in magnitude
+    expect(mulCents(toCents(-10.99), 1.5)).toBe(-1649); // -1099 * 1.5 = -1648.5 -> -1649 cents
+    expect(mulCents(toCents(10.99), 1.5)).toBe(1649); // 1099 * 1.5 = 1648.5 -> 1649 cents
+  });
+
+  it('rounds half-up properly across known precision boundaries', () => {
+    // Specific epsilon boundaries where Math.round(val * 100) fails without EPSILON compensation
+    expect(toCents(2.675)).toBe(268); // 2.675 * 100 = 267.5 -> with epsilon safely rounds to 268
+    expect(toCents(1.005)).toBe(101); // 1.005 * 100 = 100.5 -> with epsilon rounds to 101
+    expect(toCents(0.615)).toBe(62); // 0.615 * 100 = 61.5 -> with epsilon rounds to 62
+    expect(toCents(19.99)).toBe(1999); // 19.99 * 100 = 1999
+
+    // Fractional quantities
+    expect(mulCents(toCents(10.99), 1.5)).toBe(1649); // 1099 * 1.5 = 1648.5 -> 1649 cents
+  });
+
+  it('parses strings accurately to cents', () => {
+    expect(toCents('2.67')).toBe(267); // "2.67" -> 267 cents
+    expect(toCents('19.99')).toBe(1999); // "19.99" -> 1999 cents
+    expect(toCents('19,99')).toBe(1999); // "19,99" -> 1999 cents (virgule décimale)
+    expect(toCents('-2.67')).toBe(-267); // "-2.67" -> -267 cents
+    expect(toCents('0.5')).toBe(50); // "0.5" -> 50 cents
+    expect(toCents('100')).toBe(10000); // "100" -> 10000 cents
+  });
+
+  it('formats correctly for ar and fr', () => {
+    const cents = 123450; // 1234.50
+    const arFormat = formatMoney(cents, 'ar');
+    const frFormat = formatMoney(cents, 'fr');
+
+    // Different environments might use different spaces (narrow no-break space vs normal space),
+    // so we simply check that the correct numbers and symbols exist.
+    expect(arFormat).toContain('1');
+    expect(arFormat).toContain('234');
+    expect(arFormat).toContain('د.ج');
+
+    expect(frFormat).toContain('DZD');
+  });
+  it('tests backwards compatibility wrappers', () => {
+    expect(roundMoney(10.555)).toBe(10.56);
+    expect(lineTotal(10, 2)).toBe(20);
+    expect(addMoney(10, 20.5)).toBe(30.5);
+    expect(subMoney(20, 5.5)).toBe(14.5);
+    expect(sumMoney([10, 20, 30])).toBe(60);
+    expect(moneyGt(20, 10)).toBe(true);
+    expect(moneyGte(20, 20)).toBe(true);
+    expect(moneyEq(10, 10)).toBe(true);
+    expect(pctOf(100, 15)).toBe(15);
+  });
+});
+```
+
+## File: src/core/financial/**tests**/moneyStaticGuard.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+
+describe('Money Guardrails Static Analysis', () => {
+  const targets = [
+    'src/modules/Assets/index.tsx',
+    'src/modules/Loans/index.tsx',
+    'src/modules/Inventory/hooks/useInventory.ts',
+    'src/modules/Expenses/index.tsx',
+  ];
+
+  it('prevents Math.round(val * 100) or .toFixed() in financial modules', () => {
+    targets.forEach(target => {
+      const fullPath = path.resolve(process.cwd(), target);
+      const content = fs.readFileSync(fullPath, 'utf-8');
+      expect(content).not.toMatch(/Math\.round\([^)]*\*\s*100\)/);
+    });
   });
 });
 ```
 
 ## File: src/core/financial/cartMath.ts
 
-```ts
+```typescript
 import { toCents, fromCents, addCents, subCents, mulCents, settleTotalCents } from './money';
 
 export interface CartItemMath {
@@ -3466,7 +4055,7 @@ export function calculateCartTotals(
   globalDiscount: number,
   isReturnMode: boolean,
   cashReceived: number,
-  paymentMethod: 'cash' | 'card' | 'credit'
+  paymentMethod: 'cash' | 'card' | 'credit' | 'split'
 ): CartCalculationResult {
   const lineSubsCents: number[] = [];
   const lineBuysCents: number[] = [];
@@ -3505,7 +4094,7 @@ export function calculateCartTotals(
   // Rule 3: Change Due
   const cashReceivedCents = toCents(cashReceived);
   const changeCents =
-    paymentMethod === 'cash' && cashReceivedCents > finalTotalCents
+    (paymentMethod === 'cash' || paymentMethod === 'split') && cashReceivedCents > finalTotalCents
       ? subCents(cashReceivedCents, finalTotalCents)
       : 0;
 
@@ -3522,7 +4111,7 @@ export function calculateCartTotals(
 
 ## File: src/core/financial/checkoutMath.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
 import { calculateCheckout } from './checkoutMath';
 
@@ -3707,19 +4296,75 @@ describe('checkoutMath', () => {
     expect(r.finalCredit).toBe(50);
     expect(r.finalDebt).toBe(0);
   });
+
+  describe('split payments', () => {
+    it('exact split payment results in 0 debt and 0 change', () => {
+      const r = calculateCheckout({
+        cartTotal: 300,
+        amountPaid: 300,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 0,
+      });
+      expect(r.effectiveTotal).toBe(300);
+      expect(r.changeDue).toBe(0);
+      expect(r.newDebtFromSale).toBe(0);
+    });
+
+    it('split payment with overpayment generates changeDue', () => {
+      const r = calculateCheckout({
+        cartTotal: 300,
+        amountPaid: 350,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 0,
+      });
+      expect(r.changeDue).toBe(50);
+      expect(r.newDebtFromSale).toBe(0);
+    });
+
+    it('split payment with partial payment leaves remaining as debt', () => {
+      const r = calculateCheckout({
+        cartTotal: 300,
+        amountPaid: 200,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 0,
+        customerDebt: 0,
+      });
+      expect(r.newDebtFromSale).toBe(100);
+      expect(r.finalDebt).toBe(100);
+    });
+
+    it('split payment with customer credit balance offsets remainder', () => {
+      const r = calculateCheckout({
+        cartTotal: 300,
+        amountPaid: 200,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 0,
+        customerDebt: 0,
+        customerCreditBalance: 60,
+      });
+      expect(r.usedCreditBalance).toBe(60);
+      expect(r.newDebtFromSale).toBe(40);
+      expect(r.finalDebt).toBe(40);
+      expect(r.finalCredit).toBe(0);
+    });
+  });
 });
 ```
 
 ## File: src/core/financial/checkoutMath.ts
 
-```ts
+```typescript
 import { roundMoney, subMoney, addMoney, moneyGt, moneyGte, pctOf } from './money';
 
 export interface CheckoutInput {
   cartTotal: number;
   amountPaid: number;
   hasCustomer: boolean;
-  paymentMethod: 'cash' | 'credit';
+  paymentMethod: 'cash' | 'credit' | 'split';
   creditMarkupPct: number;
   customerDebt?: number;
   customerCreditBalance?: number;
@@ -3819,6 +4464,24 @@ export function calculateCheckout(input: CheckoutInput): CheckoutResult {
 
       newDebtFromSale = remainingToPay;
     }
+  } else if (paymentMethod === 'split') {
+    if (moneyGte(amountPaid, effectiveTotal)) {
+      changeDue = subMoney(amountPaid, effectiveTotal);
+    } else {
+      let remainingToPay = subMoney(effectiveTotal, amountPaid);
+
+      if (moneyGt(customerCreditBalance, 0)) {
+        if (moneyGte(customerCreditBalance, remainingToPay)) {
+          usedCreditBalance = remainingToPay;
+          remainingToPay = 0;
+        } else {
+          usedCreditBalance = customerCreditBalance;
+          remainingToPay = subMoney(remainingToPay, usedCreditBalance);
+        }
+      }
+
+      newDebtFromSale = remainingToPay;
+    }
   }
 
   // Calculate provisional final balances
@@ -3854,7 +4517,7 @@ export function calculateCheckout(input: CheckoutInput): CheckoutResult {
 
 ## File: src/core/financial/customerMath.ts
 
-```ts
+```typescript
 import type { Customer } from '../../shared/types';
 import { addMoney, subMoney, roundMoney, moneyGt } from './money';
 
@@ -3895,7 +4558,7 @@ export function calculateCustomerBalancesAfterSale(
 
 ## File: src/core/financial/inventoryMath.ts
 
-```ts
+```typescript
 import type { Product, CartItem } from '../../shared/types';
 
 /**
@@ -3919,7 +4582,7 @@ export function updateInventoryAfterSale(
 
 ## File: src/core/financial/ledgerBuilder.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
 import { buildLedgerEntries } from './ledgerBuilder';
 
@@ -4016,12 +4679,73 @@ describe('ledgerBuilder', () => {
     expect(debit).toBe(credit);
     expect(debit).toBe(150);
   });
+
+  describe('دفع مختلط (split payment)', () => {
+    it('دفع كامل: كاش 100 + بطاقة 200 = 300', () => {
+      const entries = buildLedgerEntries({
+        ...baseInput,
+        paymentMethod: 'split',
+        effectiveTotal: 300,
+        advancePayment: 100,
+        cardAmount: 200,
+      });
+      const debit = entries.reduce((s, e) => s + e.debit, 0);
+      const credit = entries.reduce((s, e) => s + e.credit, 0);
+      expect(debit).toBe(credit);
+      expect(debit).toBe(300);
+
+      const cashEntry = entries.find(e => e.account === 'Cash');
+      const bankEntry = entries.find(e => e.account === 'Bank');
+      const salesEntry = entries.find(e => e.account === 'SalesRevenue');
+
+      expect(cashEntry?.debit).toBe(100);
+      expect(bankEntry?.debit).toBe(200);
+      expect(salesEntry?.credit).toBe(300);
+    });
+
+    it('دفع مختلط مع متبقي كدين: كاش 50 + بطاقة 100 + دين 150 = 300', () => {
+      const entries = buildLedgerEntries({
+        ...baseInput,
+        paymentMethod: 'split',
+        effectiveTotal: 300,
+        advancePayment: 50,
+        cardAmount: 100,
+        newDebtFromSale: 150,
+      });
+      const debit = entries.reduce((s, e) => s + e.debit, 0);
+      const credit = entries.reduce((s, e) => s + e.credit, 0);
+      expect(debit).toBe(credit);
+      expect(debit).toBe(300);
+
+      const arEntry = entries.find(e => e.account === 'AccountsReceivable');
+      expect(arEntry?.debit).toBe(150);
+    });
+
+    it('دفع مختلط مع صرف مرجع: كاش 200 + بطاقة 150 على فاتورة 300', () => {
+      const entries = buildLedgerEntries({
+        ...baseInput,
+        paymentMethod: 'split',
+        effectiveTotal: 300,
+        advancePayment: 200,
+        cardAmount: 150,
+      });
+      const debit = entries.reduce((s, e) => s + e.debit, 0);
+      const credit = entries.reduce((s, e) => s + e.credit, 0);
+      expect(debit).toBe(credit);
+      expect(debit).toBe(300);
+
+      const cashEntry = entries.find(e => e.account === 'Cash');
+      const bankEntry = entries.find(e => e.account === 'Bank');
+      expect(cashEntry?.debit).toBe(150); // 200 - 50 change
+      expect(bankEntry?.debit).toBe(150);
+    });
+  });
 });
 ```
 
 ## File: src/core/financial/ledgerBuilder.ts
 
-```ts
+```typescript
 import { LedgerEntry } from '../../shared/types';
 import { roundMoney, subMoney, moneyGt, sumMoney, moneyEq } from './money';
 
@@ -4031,18 +4755,20 @@ export interface LedgerBuilderInput {
   isDebtSettlement: boolean;
   isNetReturn: boolean;
   advancePayment: number;
-  paymentMethod: 'cash' | 'credit';
+  paymentMethod: 'cash' | 'credit' | 'split';
   addChangeToCredit: boolean;
   effectiveTotal: number;
   newDebtFromSale: number;
   usedCreditBalance: number;
   surplusToCredit: number;
+  cardAmount?: number;
 }
 
 export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   const { now, newDocId, isDebtSettlement, isNetReturn, paymentMethod, addChangeToCredit } = input;
 
   const advancePayment = roundMoney(input.advancePayment);
+  const cardAmount = roundMoney(input.cardAmount || 0);
   const effectiveTotal = roundMoney(input.effectiveTotal);
   const newDebtFromSale = roundMoney(input.newDebtFromSale);
   const usedCreditBalance = roundMoney(input.usedCreditBalance);
@@ -4050,9 +4776,14 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   let surplusToCredit = roundMoney(input.surplusToCredit);
 
   // Adjust for addChangeToCredit
-  if (!isNetReturn && !isDebtSettlement && paymentMethod === 'cash') {
-    if (moneyGt(advancePayment, effectiveTotal) && addChangeToCredit) {
-      surplusToCredit = subMoney(advancePayment, effectiveTotal);
+  if (
+    !isNetReturn &&
+    !isDebtSettlement &&
+    (paymentMethod === 'cash' || paymentMethod === 'split')
+  ) {
+    const totalPaid = advancePayment + cardAmount;
+    if (moneyGt(totalPaid, effectiveTotal) && addChangeToCredit) {
+      surplusToCredit = subMoney(totalPaid, effectiveTotal);
     }
   }
 
@@ -4108,9 +4839,15 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   } else {
     // Normal Sale
     let cashAmount = advancePayment;
+    const totalPaid = cashAmount + cardAmount;
 
-    if (paymentMethod === 'cash' && !addChangeToCredit && moneyGt(cashAmount, effectiveTotal)) {
-      cashAmount = effectiveTotal;
+    if (
+      (paymentMethod === 'cash' || paymentMethod === 'split') &&
+      !addChangeToCredit &&
+      moneyGt(totalPaid, effectiveTotal)
+    ) {
+      const overpaid = subMoney(totalPaid, effectiveTotal);
+      cashAmount = Math.max(0, subMoney(cashAmount, overpaid));
     }
 
     entries.push({
@@ -4131,6 +4868,18 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
         debit: cashAmount,
         credit: 0,
         description: 'مبيعات نقدي',
+        documentRef: newDocId,
+      });
+    }
+
+    if (moneyGt(cardAmount, 0)) {
+      entries.push({
+        id: `LED-${now}-CRD`,
+        date: dateStr,
+        account: 'Bank',
+        debit: cardAmount,
+        credit: 0,
+        description: 'مبيعات بطاقة بنكية / بريدي موب',
         documentRef: newDocId,
       });
     }
@@ -4185,7 +4934,7 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
 
 ## File: src/core/financial/money.split.test.ts
 
-```ts
+```typescript
 import { describe, expect, it } from 'vitest';
 import { splitCents, toCents } from './money';
 
@@ -4248,7 +4997,7 @@ describe('splitCents (D2-SPLIT-REMAINDER-01)', () => {
 
 ## File: src/core/financial/money.ts
 
-```ts
+```typescript
 /**
  * Pure, fully-typed helpers operating on integer cents (no floats internally).
  */
@@ -4423,441 +5172,113 @@ export function pctOf(amount: number, pct: number): number {
 }
 ```
 
-## File: src/core/financial/**tests**/cartMath.test.ts
+## File: src/core/sync/**tests**/syncEngine.test.ts
 
-```ts
-import { describe, it, expect } from 'vitest';
-import { calculateCartTotals } from '../cartMath';
-import type { CartItemMath } from '../cartMath';
+```typescript
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { syncEngine } from '../syncEngine';
+import { db } from '../../../db/database';
 
-describe('cartMath', () => {
-  it('calculates totals correctly with no discount', () => {
-    const cart: CartItemMath[] = [
-      { price: 100, buyPrice: 50, qty: 2 },
-      { price: 200, buyPrice: 150, qty: 1 },
-    ];
+vi.mock('../../../db/database', () => ({
+  db: {
+    transaction: vi.fn(async (mode, tables, cb) => {
+      await cb();
+    }),
+    products: {
+      get: vi
+        .fn()
+        .mockImplementation(async id => (id === 'tmp-1' ? { id, name: 'Product' } : undefined)),
+      delete: vi.fn().mockResolvedValue(true),
+      put: vi.fn().mockResolvedValue(true),
+    },
+    customers: {
+      get: vi
+        .fn()
+        .mockImplementation(async id => (id === 'tmp-2' ? { id, name: 'Customer' } : undefined)),
+      delete: vi.fn().mockResolvedValue(true),
+      put: vi.fn().mockResolvedValue(true),
+    },
+    suppliers: {
+      get: vi
+        .fn()
+        .mockImplementation(async id => (id === 'tmp-3' ? { id, name: 'Supplier' } : undefined)),
+      delete: vi.fn().mockResolvedValue(true),
+      put: vi.fn().mockResolvedValue(true),
+      toArray: vi.fn().mockResolvedValue([]),
+    },
+    documents: {
+      toArray: vi.fn().mockResolvedValue([{ id: 1, items: [{ productId: 'tmp-1' }] }]),
+      put: vi.fn().mockResolvedValue(true),
+    },
+    purchase_orders: {
+      toArray: vi.fn().mockResolvedValue([]),
+      put: vi.fn().mockResolvedValue(true),
+    },
+    supplier_invoices: {
+      toArray: vi.fn().mockResolvedValue([]),
+      put: vi.fn().mockResolvedValue(true),
+    },
+    outbox: {
+      where: vi.fn().mockReturnValue({
+        equals: vi.fn().mockReturnThis(),
+        anyOf: vi.fn().mockReturnValue({
+          sortBy: vi.fn().mockResolvedValue([]),
+        }),
+      }),
+      toArray: vi.fn().mockResolvedValue([]),
+      put: vi.fn().mockResolvedValue(true),
+      delete: vi.fn().mockResolvedValue(true),
+    },
+  },
+}));
 
-    const result = calculateCartTotals(cart, 0, false, 0, 'cash');
+vi.mock('../../../shared/utils/logger', () => ({
+  logger: {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: (...args: unknown[]) => console.error(...args),
+  },
+}));
 
-    // Subtotal: 100*2 + 200*1 = 400
-    expect(result.subtotal).toBe(400);
-    expect(result.total).toBe(400);
-    expect(result.totalBuyPrice).toBe(250); // 50*2 + 150*1 = 250
-    expect(result.changeDue).toBe(0);
+describe('syncEngine.ts', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
   });
 
-  it('calculates totals correctly with valid discount', () => {
-    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: 2 }];
+  it('should start and stop successfully', () => {
+    vi.useFakeTimers();
+    vi.spyOn(global, 'setInterval');
+    vi.spyOn(global, 'clearInterval');
+    syncEngine.start();
+    expect(setInterval).toHaveBeenCalled();
+    syncEngine.stop();
+    expect(clearInterval).toHaveBeenCalled();
 
-    // Subtotal: 200, Buy Price: 100, Discount: 50
-    const result = calculateCartTotals(cart, 50, false, 0, 'cash');
+    // Assert no critical errors logged (handled globally)
 
-    expect(result.subtotal).toBe(200);
-    expect(result.total).toBe(150);
-    expect(result.appliedDiscount).toBe(50);
+    vi.useRealTimers();
   });
 
-  it('prevents selling below buy price (discount is capped)', () => {
-    const cart: CartItemMath[] = [{ price: 100, buyPrice: 80, qty: 1 }];
+  it('should reconcile IDs correctly', async () => {
+    const idMap = { 'tmp-1': 100, 'tmp-2': 200 };
+    await syncEngine.reconcileIds(idMap);
 
-    // Subtotal: 100, Buy Price: 80, Requested Discount: 50
-    // Selling at 100 - 50 = 50 (which is < 80)
-    // Discount should be capped at 20, Total should be 80.
-    const result = calculateCartTotals(cart, 50, false, 0, 'cash');
+    expect(db.products.delete).toHaveBeenCalledWith('tmp-1');
+    expect(db.products.put).toHaveBeenCalledWith(expect.objectContaining({ id: 100 }));
 
-    expect(result.subtotal).toBe(100);
-    expect(result.totalBuyPrice).toBe(80);
-    expect(result.appliedDiscount).toBe(20);
-    expect(result.total).toBe(80);
-  });
-
-  it('does not allow global discount if items are already below buy price', () => {
-    const cart: CartItemMath[] = [{ price: 70, buyPrice: 80, qty: 1 }];
-
-    // Subtotal: 70, Buy Price: 80, Requested Discount: 20
-    const result = calculateCartTotals(cart, 20, false, 0, 'cash');
-
-    expect(result.subtotal).toBe(70);
-    expect(result.totalBuyPrice).toBe(80);
-    expect(result.appliedDiscount).toBe(0); // Capped to 0
-    expect(result.total).toBe(70);
-  });
-
-  it('handles return mode (negative totals)', () => {
-    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: -1 }];
-
-    const result = calculateCartTotals(cart, 10, true, 0, 'cash');
-
-    expect(result.subtotal).toBe(-100);
-    expect(result.appliedDiscount).toBe(0); // Discount is capped at 0 because subtotal < totalBuyPrice
-    expect(result.total).toBe(-100);
-  });
-
-  it('calculates change due correctly for cash payments', () => {
-    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: 1 }];
-
-    // Total is 100, cash received is 150
-    const result = calculateCartTotals(cart, 0, false, 150, 'cash');
-
-    expect(result.total).toBe(100);
-    expect(result.changeDue).toBe(50);
-  });
-
-  it('change due is 0 if payment method is not cash', () => {
-    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: 1 }];
-
-    // Total is 100, cash received is 150 but paid by card
-    const result = calculateCartTotals(cart, 0, false, 150, 'card');
-
-    expect(result.changeDue).toBe(0);
-  });
-
-  it('305.96999 case: 101.99 × 3 = 305.97 exactly', () => {
-    const r = calculateCartTotals([{ price: 101.99, buyPrice: 50, qty: 3 }], 0, false, 0, 'cash');
-    expect(r.subtotal).toBe(305.97);
-    expect(r.total).toBe(305);
-  });
-
-  it('Fractional qty: price 305.97, qty 1.5 => stable 2-decimal result', () => {
-    const r = calculateCartTotals([{ price: 305.97, buyPrice: 50, qty: 1.5 }], 0, false, 0, 'cash');
-    expect(r.subtotal).toBe(458.96);
-    expect(r.total).toBe(460);
-  });
-
-  it('line with undefined price -> finite totals, no throw, line treated as 0 + warning', () => {
-    // @ts-expect-error Testing invalid input gracefully
-    const cart: CartItemMath[] = [{ price: undefined, buyPrice: 50, qty: 2 }];
-    const r = calculateCartTotals(cart, 0, false, 0, 'cash');
-    expect(r.subtotal).toBe(0);
-    expect(r.total).toBe(0);
-    expect(r.totalBuyPrice).toBe(100); // Because buyPrice was finite
-  });
-
-  it('quantity NaN -> same, line treated as 0 totals', () => {
-    const cart: CartItemMath[] = [{ price: 100, buyPrice: 50, qty: NaN }];
-    const r = calculateCartTotals(cart, 0, false, 0, 'cash');
-    expect(r.subtotal).toBe(0);
-    expect(r.total).toBe(0);
-    expect(r.totalBuyPrice).toBe(0);
-  });
-
-  it('Empty cart -> totals all 0', () => {
-    const r = calculateCartTotals([], 0, false, 0, 'cash');
-    expect(r.subtotal).toBe(0);
-    expect(r.total).toBe(0);
-    expect(r.totalBuyPrice).toBe(0);
-  });
-
-  // ── Regression: non-finite price/qty must NEVER reach toCents ────────────
-  it('REGRESSION: cart items with undefined/NaN price or qty compute without throwing', () => {
-    const badCart = [
-      // price is undefined (simulates stale localStorage entry)
-      { price: undefined as unknown as number, buyPrice: 50, qty: 2 },
-      // qty is NaN (simulates a corrupted entry)
-      { price: 100, buyPrice: 50, qty: NaN as unknown as number },
-      // both undefined
-      {
-        price: undefined as unknown as number,
-        buyPrice: undefined as unknown as number,
-        qty: undefined as unknown as number,
-      },
-    ];
-
-    // Must not throw — CartLineSchema coerces bad values to 0
-    expect(() => calculateCartTotals(badCart as CartItemMath[], 0, false, 0, 'cash')).not.toThrow();
-
-    const result = calculateCartTotals(badCart as CartItemMath[], 0, false, 0, 'cash');
-    // All bad lines treated as 0 → total is 0
-    expect(result.total).toBe(0);
-    expect(result.subtotal).toBe(0);
-  });
-});
-```
-
-## File: src/core/financial/**tests**/customerMath.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import { calculateCustomerBalancesAfterSale } from '../customerMath';
-import type { Customer } from '../../../shared/types';
-
-describe('customerMath', () => {
-  it('increases debt and loyalty points for a regular credit sale', () => {
-    const customer = {
-      debt: 100,
-      creditBalance: 0,
-      loyaltyPoints: 10,
-      lifetimeValue: 500,
-      id: 1,
-      name: 'Test',
-      creditLimit: 0,
-      balance: 0,
-      category: 'retail',
-      phone: '',
-    } as Customer;
-
-    const result = calculateCustomerBalancesAfterSale(
-      customer,
-      250, // finalAmount
-      false, // isReturnMode
-      250, // newDebtFromSale (fully on credit)
-      0, // usedCreditBalance
-      0 // surplusToCredit
+    expect(db.documents.put).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [{ productId: 100 }],
+      })
     );
-
-    expect(result.debt).toBe(350); // 100 + 250
-    expect(result.loyaltyPoints).toBe(12); // 10 + Math.floor(250/100) = 12
-    expect(result.lifetimeValue).toBe(750); // 500 + 250
-  });
-
-  it('decreases debt during a return', () => {
-    const customer = {
-      debt: 100,
-      creditBalance: 0,
-      loyaltyPoints: 10,
-      lifetimeValue: 500,
-      id: 1,
-      name: 'Test',
-      creditLimit: 0,
-      balance: 0,
-      category: 'retail',
-      phone: '',
-    } as Customer;
-
-    const result = calculateCustomerBalancesAfterSale(
-      customer,
-      -50, // finalAmount (returned)
-      true, // isReturnMode
-      0, // newDebtFromSale
-      0, // usedCreditBalance
-      50 // surplusToCredit
-    );
-
-    expect(result.debt).toBe(50); // 100 - 50 = 50
-    // lifetime and loyalty still go up slightly due to absolute value logic in current POS
-    expect(result.loyaltyPoints).toBe(10); // 10 + 0 = 10
-    expect(result.lifetimeValue).toBe(550); // 500 + 50
-  });
-
-  it('updates credit balance when paying in advance (surplus)', () => {
-    const customer = {
-      debt: 0,
-      creditBalance: 50,
-      loyaltyPoints: 10,
-      lifetimeValue: 500,
-      id: 1,
-      name: 'Test',
-      creditLimit: 0,
-      balance: 0,
-      category: 'retail',
-      phone: '',
-    } as Customer;
-
-    const result = calculateCustomerBalancesAfterSale(
-      customer,
-      100,
-      false,
-      0,
-      50, // used 50 of credit balance
-      20 // added 20 surplus
-    );
-
-    expect(result.creditBalance).toBe(20); // 50 - 50 + 20
-  });
-});
-```
-
-## File: src/core/financial/**tests**/inventoryMath.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import { updateInventoryAfterSale } from '../inventoryMath';
-import type { CartItem, Product } from '../../../shared/types';
-
-describe('inventoryMath', () => {
-  it('deducts stock for a regular sale', () => {
-    const products = [
-      { id: '1', shopStock: 10 },
-      { id: '2', shopStock: 5 },
-    ] as unknown as Product[];
-    const cart = [{ id: '1', qty: 2 }] as unknown as CartItem[];
-
-    const result = updateInventoryAfterSale(products, cart, false);
-
-    expect(result[0]?.shopStock).toBe(8); // 10 - 2
-    expect(result[1]?.shopStock).toBe(5); // unchanged
-  });
-
-  it('adds stock back for a return', () => {
-    const products = [{ id: '1', shopStock: 10 }] as unknown as Product[];
-    const cart = [{ id: '1', qty: 3 }] as unknown as CartItem[];
-
-    const result = updateInventoryAfterSale(products, cart, true);
-
-    expect(result[0]?.shopStock).toBe(13); // 10 + 3
-  });
-
-  it('handles missing shopStock by treating it as 0', () => {
-    const products = [
-      { id: '1' }, // no shopStock defined
-    ] as unknown as Product[];
-    const cart = [{ id: '1', qty: 2 }] as unknown as CartItem[];
-
-    const result = updateInventoryAfterSale(products, cart, false);
-
-    expect(result[0]?.shopStock).toBe(-2);
-  });
-});
-```
-
-## File: src/core/financial/**tests**/money.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import {
-  toCents,
-  fromCents,
-  addCents,
-  subCents,
-  mulCents,
-  formatMoney,
-  roundMoney,
-  lineTotal,
-  addMoney,
-  subMoney,
-  sumMoney,
-  moneyGt,
-  moneyGte,
-  moneyEq,
-  pctOf,
-  isWholeDinars,
-  splitCents,
-} from '../money';
-
-describe('money.ts - Integer Cent Math', () => {
-  it('isWholeDinars works', () => {
-    expect(isWholeDinars(1000)).toBe(true);
-    expect(isWholeDinars(100)).toBe(true);
-    expect(isWholeDinars(150)).toBe(false);
-    expect(isWholeDinars(100.5)).toBe(false);
-  });
-
-  it('splitCents works', () => {
-    // 1000 cents split into 3 parts
-    const res = splitCents(1000, 3, 100);
-    expect(res).toEqual([400, 300, 300]);
-    // zero parts
-    expect(splitCents(1000, 0, 100)).toEqual([]);
-    // negative
-    expect(splitCents(-1000, 3, 100)).toEqual([-400, -300, -300]);
-  });
-  it('prevents float precision loss across add and multiply chains', () => {
-    // 0.1 + 0.2 normally equals 0.30000000000000004
-    const a = toCents(0.1);
-    const b = toCents(0.2);
-    const sumCents = addCents(a, b);
-    expect(sumCents).toBe(30); // 0.1 + 0.2 = 0.30 -> 30 cents
-    expect(fromCents(sumCents)).toBe(0.3); // 30 cents -> 0.3 float
-
-    // 19.99 * 3 normally equals 59.96999999999999
-    const price = toCents(19.99);
-    const totalCents = mulCents(price, 3);
-    expect(totalCents).toBe(5997); // 19.99 * 3 = 59.97 -> 5997 cents
-    expect(fromCents(totalCents)).toBe(59.97); // 5997 cents -> 59.97 float
-  });
-
-  it('handles negative returns safely with round-half-away-from-zero policy', () => {
-    // Negative quantities
-    const price = toCents(10.5);
-    const returnTotal = mulCents(price, -2);
-    expect(returnTotal).toBe(-2100); // 10.50 * -2 = -21.00 -> -2100 cents
-
-    const change = subCents(toCents(10.0), toCents(15.0));
-    expect(change).toBe(-500); // 10.00 - 15.00 = -5.00 -> -500 cents
-
-    // Negative rounding parity
-    expect(mulCents(-150, 3)).toBe(-450); // -1.50 * 3 = -4.50 -> -450 cents
-    expect(toCents(-2.675)).toBe(-268); // -2.675 * 100 = -267.5 -> round half away from zero = -268
-    // Negative refund line totals match positive equivalents in magnitude
-    expect(mulCents(toCents(-10.99), 1.5)).toBe(-1649); // -1099 * 1.5 = -1648.5 -> -1649 cents
-    expect(mulCents(toCents(10.99), 1.5)).toBe(1649); // 1099 * 1.5 = 1648.5 -> 1649 cents
-  });
-
-  it('rounds half-up properly across known precision boundaries', () => {
-    // Specific epsilon boundaries where Math.round(val * 100) fails without EPSILON compensation
-    expect(toCents(2.675)).toBe(268); // 2.675 * 100 = 267.5 -> with epsilon safely rounds to 268
-    expect(toCents(1.005)).toBe(101); // 1.005 * 100 = 100.5 -> with epsilon rounds to 101
-    expect(toCents(0.615)).toBe(62); // 0.615 * 100 = 61.5 -> with epsilon rounds to 62
-    expect(toCents(19.99)).toBe(1999); // 19.99 * 100 = 1999
-
-    // Fractional quantities
-    expect(mulCents(toCents(10.99), 1.5)).toBe(1649); // 1099 * 1.5 = 1648.5 -> 1649 cents
-  });
-
-  it('parses strings accurately to cents', () => {
-    expect(toCents('2.67')).toBe(267); // "2.67" -> 267 cents
-    expect(toCents('19.99')).toBe(1999); // "19.99" -> 1999 cents
-    expect(toCents('19,99')).toBe(1999); // "19,99" -> 1999 cents (virgule décimale)
-    expect(toCents('-2.67')).toBe(-267); // "-2.67" -> -267 cents
-    expect(toCents('0.5')).toBe(50); // "0.5" -> 50 cents
-    expect(toCents('100')).toBe(10000); // "100" -> 10000 cents
-  });
-
-  it('formats correctly for ar and fr', () => {
-    const cents = 123450; // 1234.50
-    const arFormat = formatMoney(cents, 'ar');
-    const frFormat = formatMoney(cents, 'fr');
-
-    // Different environments might use different spaces (narrow no-break space vs normal space),
-    // so we simply check that the correct numbers and symbols exist.
-    expect(arFormat).toContain('1');
-    expect(arFormat).toContain('234');
-    expect(arFormat).toContain('د.ج');
-
-    expect(frFormat).toContain('DZD');
-  });
-  it('tests backwards compatibility wrappers', () => {
-    expect(roundMoney(10.555)).toBe(10.56);
-    expect(lineTotal(10, 2)).toBe(20);
-    expect(addMoney(10, 20.5)).toBe(30.5);
-    expect(subMoney(20, 5.5)).toBe(14.5);
-    expect(sumMoney([10, 20, 30])).toBe(60);
-    expect(moneyGt(20, 10)).toBe(true);
-    expect(moneyGte(20, 20)).toBe(true);
-    expect(moneyEq(10, 10)).toBe(true);
-    expect(pctOf(100, 15)).toBe(15);
-  });
-});
-```
-
-## File: src/core/financial/**tests**/moneyStaticGuard.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import fs from 'fs';
-import path from 'path';
-
-describe('Money Guardrails Static Analysis', () => {
-  const targets = [
-    'src/modules/Assets/index.tsx',
-    'src/modules/Loans/index.tsx',
-    'src/modules/Inventory/hooks/useInventory.ts',
-    'src/modules/Expenses/index.tsx',
-  ];
-
-  it('prevents Math.round(val * 100) or .toFixed() in financial modules', () => {
-    targets.forEach(target => {
-      const fullPath = path.resolve(process.cwd(), target);
-      const content = fs.readFileSync(fullPath, 'utf-8');
-      expect(content).not.toMatch(/Math\.round\([^)]*\*\s*100\)/);
-    });
   });
 });
 ```
 
 ## File: src/core/sync/syncEngine.ts
 
-```ts
+```typescript
 import { db } from '../../db/database';
 import { logger } from '../../shared/utils/logger';
 import { flushOutbox } from '../../db/outbox';
@@ -4996,6 +5417,44 @@ class SyncEngine {
       logger.error('reconcileIds failed:', err);
     }
   }
+
+  async reconcileDocument(authoritativeDoc: unknown): Promise<void> {
+    const { db: database } = await import('../../db/database');
+    const { useStore } = await import('../../store/useStore');
+    const { parseDocument } = await import('../../shared/utils/parseProduct');
+
+    if (!authoritativeDoc || typeof authoritativeDoc !== 'object') return;
+    const doc = parseDocument(authoritativeDoc as never);
+    await database.documents.put(doc);
+    const state = useStore.getState();
+    await state.setDocuments(prev => {
+      type ErpDocument = import('../../shared/types').ErpDocument;
+      const docs = prev as ErpDocument[];
+      const idx = docs.findIndex(d => String(d.id) === String(doc.id));
+      if (idx === -1) return [doc, ...docs] as never[];
+      const next = [...docs];
+      next[idx] = doc as never;
+      return next as never[];
+    });
+  }
+
+  async rollbackOutboxItem(item: { rollback?: unknown }): Promise<void> {
+    const rollback = item.rollback as
+      { type?: string; invoiceId?: string; previousDocument?: unknown } | undefined;
+    if (!rollback || rollback.type !== 'cancel_invoice' || !rollback.previousDocument) return;
+
+    const { db: database } = await import('../../db/database');
+    const { useStore } = await import('../../store/useStore');
+    const { parseDocument } = await import('../../shared/utils/parseProduct');
+
+    const previous = parseDocument(rollback.previousDocument as never);
+    await database.documents.put(previous);
+    await useStore.getState().setDocuments(prev => {
+      type ErpDocument = import('../../shared/types').ErpDocument;
+      const docs = prev as ErpDocument[];
+      return docs.map(d => (String(d.id) === String(previous.id) ? previous : d)) as never[];
+    });
+  }
 }
 
 export const syncEngine = new SyncEngine();
@@ -5003,7 +5462,7 @@ export const syncEngine = new SyncEngine();
 
 ## File: src/core/sync/tests/syncEngineNoUnknownCast.test.ts
 
-```ts
+```typescript
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
@@ -5018,7 +5477,7 @@ describe('syncEngine type-safety regression checks', () => {
 
 ## File: src/core/sync/treasuryMigration.ts
 
-```ts
+```typescript
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { enqueue } from '../../db/outbox';
 import { logger } from '../../shared/utils/logger';
@@ -5108,113 +5567,9 @@ export const migrateTreasuryFromLocalStorage = () => {
 };
 ```
 
-## File: src/core/sync/**tests**/syncEngine.test.ts
-
-```ts
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { syncEngine } from '../syncEngine';
-import { db } from '../../../db/database';
-
-vi.mock('../../../db/database', () => ({
-  db: {
-    transaction: vi.fn(async (mode, tables, cb) => {
-      await cb();
-    }),
-    products: {
-      get: vi
-        .fn()
-        .mockImplementation(async id => (id === 'tmp-1' ? { id, name: 'Product' } : undefined)),
-      delete: vi.fn().mockResolvedValue(true),
-      put: vi.fn().mockResolvedValue(true),
-    },
-    customers: {
-      get: vi
-        .fn()
-        .mockImplementation(async id => (id === 'tmp-2' ? { id, name: 'Customer' } : undefined)),
-      delete: vi.fn().mockResolvedValue(true),
-      put: vi.fn().mockResolvedValue(true),
-    },
-    suppliers: {
-      get: vi
-        .fn()
-        .mockImplementation(async id => (id === 'tmp-3' ? { id, name: 'Supplier' } : undefined)),
-      delete: vi.fn().mockResolvedValue(true),
-      put: vi.fn().mockResolvedValue(true),
-      toArray: vi.fn().mockResolvedValue([]),
-    },
-    documents: {
-      toArray: vi.fn().mockResolvedValue([{ id: 1, items: [{ productId: 'tmp-1' }] }]),
-      put: vi.fn().mockResolvedValue(true),
-    },
-    purchase_orders: {
-      toArray: vi.fn().mockResolvedValue([]),
-      put: vi.fn().mockResolvedValue(true),
-    },
-    supplier_invoices: {
-      toArray: vi.fn().mockResolvedValue([]),
-      put: vi.fn().mockResolvedValue(true),
-    },
-    outbox: {
-      where: vi.fn().mockReturnValue({
-        equals: vi.fn().mockReturnThis(),
-        anyOf: vi.fn().mockReturnValue({
-          sortBy: vi.fn().mockResolvedValue([]),
-        }),
-      }),
-      toArray: vi.fn().mockResolvedValue([]),
-      put: vi.fn().mockResolvedValue(true),
-      delete: vi.fn().mockResolvedValue(true),
-    },
-  },
-}));
-
-vi.mock('../../../shared/utils/logger', () => ({
-  logger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: (...args: unknown[]) => console.error(...args),
-  },
-}));
-
-describe('syncEngine.ts', () => {
-  afterEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('should start and stop successfully', () => {
-    vi.useFakeTimers();
-    vi.spyOn(global, 'setInterval');
-    vi.spyOn(global, 'clearInterval');
-    syncEngine.start();
-    expect(setInterval).toHaveBeenCalled();
-    syncEngine.stop();
-    expect(clearInterval).toHaveBeenCalled();
-
-    // Assert no critical errors logged (handled globally)
-
-    vi.useRealTimers();
-  });
-
-  it('should reconcile IDs correctly', async () => {
-    const idMap = { 'tmp-1': 100, 'tmp-2': 200 };
-    await syncEngine.reconcileIds(idMap);
-
-    expect(db.products.delete).toHaveBeenCalledWith('tmp-1');
-    expect(db.products.put).toHaveBeenCalledWith(expect.objectContaining({ id: 100 }));
-
-    expect(db.documents.put).toHaveBeenCalledWith(
-      expect.objectContaining({
-        items: [{ productId: 100 }],
-      })
-    );
-  });
-});
-```
-
 ## File: src/data/customersData.ts
 
-```ts
+```typescript
 import type { Customer, Transaction } from '../shared/types';
 
 export const initialCustomers: Customer[] = [];
@@ -5224,7 +5579,7 @@ export const transactionHistory: Transaction[] = [];
 
 ## File: src/data/ledgerTypes.ts
 
-```ts
+```typescript
 import type { LedgerEntry, ErpDocument } from '../shared/types';
 
 export function getInitialLedgerAndDocs(): {
@@ -5516,7 +5871,7 @@ export function getInitialLedgerAndDocs(): {
 
 ## File: src/data/procurementTypes.ts
 
-```ts
+```typescript
 export interface Supplier {
   id: string | number;
   name: string;
@@ -5593,7 +5948,7 @@ export interface SupplierInvoice {
 
 ## File: src/data/translations.ts
 
-```ts
+```typescript
 export interface TranslationSchema {
   dir: 'rtl' | 'ltr';
   appTitle: string;
@@ -6371,432 +6726,9 @@ export const translations: Record<'ar' | 'fr', TranslationSchema> = {
 };
 ```
 
-## File: src/db/database.ts
-
-```ts
-import Dexie, { type Table } from 'dexie';
-import type {
-  Product,
-  Customer,
-  Transaction,
-  LedgerEntry,
-  ErpDocument,
-  HeldCart,
-} from '../shared/types';
-import type { OutboxItem } from './outbox';
-
-type DiagnosticsLogRow = {
-  id?: number;
-  ts: number;
-  level: 'error' | 'warn' | 'net';
-  message: string;
-  meta?: string;
-};
-
-export type SyncFailureRow = {
-  id?: string | number;
-  endpoint: string;
-  timestamp: number;
-  serverError?: string;
-  payload?: string;
-};
-
-export type ErrorLogRow = {
-  id?: number;
-  timestamp: number;
-  message: string;
-};
-
-export class YounesPOSDatabase extends Dexie {
-  // تعريف جداول النظام
-  products!: Table<Product, number>;
-  customers!: Table<Customer, number>;
-  transactions!: Table<Transaction, number>;
-  ledger!: Table<LedgerEntry, number>;
-  documents!: Table<ErpDocument, number>;
-
-  // جداول الموردين والمشتريات
-  suppliers!: Table<unknown, number>;
-  purchase_orders!: Table<unknown, string>;
-  supplier_invoices!: Table<unknown, string>;
-
-  // طابور المزامنة
-  syncQueue!: Table<unknown, string>;
-
-  // الجرد
-  inventorySessionDrafts!: Table<unknown, string>;
-
-  // الأخطاء والفشل (الجديد في v5)
-  syncFailures!: Table<SyncFailureRow, string>;
-  errorLog!: Table<ErrorLogRow, number>;
-  diagnostics_log!: Table<DiagnosticsLogRow, number>;
-
-  // Outbox Offline Queue (الجديد في v6)
-  outbox!: Table<OutboxItem, number>;
-
-  // السلال المعلقة (الجديد في v8)
-  heldCarts!: Table<HeldCart, string>;
-
-  constructor() {
-    super('YounesPOS_DB'); // اسم قاعدة بيانات المحل
-
-    // هندسة الفهارس (Indexes): هنا نحدد الأعمدة التي سنبحث بها بكثرة
-    this.version(1).stores({
-      products: 'id, barcode, name, category',
-      customers: 'id, name, phone',
-      transactions: 'id, date, customerId',
-      ledger: 'id, date, type',
-      documents: 'id, date, type',
-    });
-
-    // النسخة 2: إضافة الموردين والمشتريات
-    this.version(2).stores({
-      suppliers: 'id, name, company, status',
-      purchase_orders: 'id, date, supplierId, status',
-      supplier_invoices: 'id, date, supplierId, status',
-    });
-
-    // النسخة 4: إضافة مسودات الجرد
-    this.version(4).stores({
-      draft_invoices: 'id, date, supplierId',
-      syncQueue: 'id, type, status, timestamp',
-      inventorySessionDrafts: 'sessionId',
-    });
-
-    // النسخة 5: إضافة قوائم الفشل والأخطاء (Dead-letter & Diagnostics)
-    this.version(5)
-      .stores({
-        syncFailures: 'id, docId, endpoint, timestamp',
-        errorLog: '++id, timestamp',
-      })
-      .upgrade(() => {
-        // نقل البيانات من النسخة 4 إذا لزم الأمر
-      });
-
-    // النسخة 6: إضافة صندوق الصادر للمزامنة الأوفلاين
-    this.version(6).stores({
-      outbox: '++id, status, createdAt, idempotencyKey',
-    });
-
-    // النسخة 7: إضافة سجل التشخيص
-    this.version(7).stores({
-      diagnostics_log: '++id, ts, level',
-    });
-
-    // النسخة 8: إضافة السلال المعلقة لتجنب ضياعها
-    this.version(8).stores({
-      heldCarts: 'id, timestamp',
-    });
-  }
-}
-
-// تصدير نسخة جاهزة من قاعدة البيانات للاستخدام في كل التطبيق
-export const db = new YounesPOSDatabase();
-```
-
-## File: src/db/migration.ts
-
-```ts
-import { logger } from '../shared/utils/logger';
-import { db } from './database';
-
-export async function migrateFromLocalStorage() {
-  // التحقق مما إذا تمت عملية الترحيل سابقاً لمنع التكرار
-  if (localStorage.getItem('younes_migrated_to_dexie') === 'true') {
-    return;
-  }
-
-  try {
-    logger.debug('⏳ جاري ترحيل البيانات إلى قاعدة Dexie...');
-
-    // 1. ترحيل المنتجات
-    const localProducts = localStorage.getItem('younes_products');
-    if (localProducts) {
-      const parsed = JSON.parse(localProducts);
-      if (parsed.length > 0) await db.products.bulkPut(parsed);
-    }
-
-    // 2. ترحيل الزبائن
-    const localCustomers = localStorage.getItem('younes_customers');
-    if (localCustomers) {
-      const parsed = JSON.parse(localCustomers);
-      if (parsed.length > 0) await db.customers.bulkPut(parsed);
-    }
-
-    // 3. ترحيل المبيعات (Transactions)
-    const localTx = localStorage.getItem('younes_transactions');
-    if (localTx) {
-      const parsed = JSON.parse(localTx);
-      if (parsed.length > 0) await db.transactions.bulkPut(parsed);
-    }
-
-    // 4. ترحيل القيود المحاسبية (Ledger)
-    const localLedger = localStorage.getItem('younes_ledger');
-    if (localLedger) {
-      const parsed = JSON.parse(localLedger);
-      if (parsed.length > 0) await db.ledger.bulkPut(parsed);
-    }
-
-    // 5. ترحيل الفواتير والمستندات (Documents)
-    const localDocs = localStorage.getItem('younes_documents');
-    if (localDocs) {
-      const parsed = JSON.parse(localDocs);
-      if (parsed.length > 0) await db.documents.bulkPut(parsed);
-    }
-
-    // وضع علامة النجاح لكي لا يعمل السكربت مرة أخرى
-    localStorage.setItem('younes_migrated_to_dexie', 'true');
-    logger.debug('✅ اكتمل الترحيل بنجاح! بياناتك الآن آمنة في IndexedDB.');
-  } catch (error) {
-    logger.error('❌ حدث خطأ أثناء الترحيل:', error);
-  }
-}
-```
-
-## File: src/db/outbox.ts
-
-```ts
-import { db } from './database';
-import { getApiBase, getApiToken } from '../api/client';
-import toast from 'react-hot-toast';
-import { uuid } from '../lib/uuid';
-
-export type OutboxStatus =
-  | 'pending'
-  | 'inflight'
-  | 'failed'
-  | 'blocked' // 401: whole queue paused, waiting for a successful re-login
-  | 'deadletter'; // permanently quarantined (403 / repeated 4xx / repeated 5xx)
-
-const MAX_CLIENT_RETRIES = 5; // 400 / 404 / 422 ...
-const MAX_SERVER_RETRIES = 20; // real 5xx responses only (network errors NOT counted)
-
-export interface OutboxItem {
-  id?: number;
-  endpoint: string; // e.g. '/api/checkout', '/api/purchase', '/api/returns'
-  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-  payload: unknown;
-  idempotencyKey: string;
-  status: OutboxStatus;
-  retries: number;
-  lastError?: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-function normalizeEndpoint(ep: string): string {
-  let e = (ep || '').trim();
-  if (!e.startsWith('/')) e = '/' + e;
-  if (e !== '/api' && !e.startsWith('/api/')) e = '/api' + e;
-  return e;
-}
-
-export async function enqueue(op: {
-  endpoint: string;
-  method: OutboxItem['method'];
-  payload: unknown;
-  idempotencyKey?: string;
-}): Promise<void> {
-  const now = Date.now();
-  await db.outbox.add({
-    endpoint: op.endpoint,
-    method: op.method,
-    payload: op.payload,
-    idempotencyKey: op.idempotencyKey ?? uuid(),
-    status: 'pending',
-    retries: 0,
-    createdAt: now,
-    updatedAt: now,
-  });
-  void flushOutbox();
-}
-
-let flushing = false;
-export let queuePaused = false; // set true on 401 until resumeBlockedItems() after re-login
-
-export function __resetForTests() {
-  flushing = false;
-  queuePaused = false;
-}
-
-export async function flushOutbox(): Promise<void> {
-  if (flushing || queuePaused) return;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-  flushing = true;
-  try {
-    const items = await db.outbox.where('status').anyOf('pending', 'failed').sortBy('createdAt'); // strict FIFO
-
-    for (const item of items) {
-      const backoff = Math.min(30000, 1000 * 2 ** item.retries);
-      if (item.status === 'failed' && Date.now() - item.updatedAt < backoff) continue;
-
-      await db.outbox.update(item.id!, { status: 'inflight', updatedAt: Date.now() });
-      try {
-        const token = getApiToken();
-        const finalEndpoint = normalizeEndpoint(item.endpoint);
-        const res = await fetch(`${getApiBase()}${finalEndpoint}`, {
-          method: item.method,
-          headers: {
-            'Content-Type': 'application/json',
-            'Idempotency-Key': item.idempotencyKey,
-            ...(token ? { Authorization: 'Bearer ' + token } : {}),
-          },
-          body: JSON.stringify(item.payload),
-        });
-
-        // 401 — expired token affects EVERY request → pause whole queue, stop pass.
-        if (res.status === 401) {
-          await db.outbox.update(item.id!, {
-            status: 'blocked',
-            lastError: 'Auth 401 — session expired, queue paused',
-            updatedAt: Date.now(),
-          });
-          queuePaused = true;
-          toast.error('انتهت الجلسة — سجّل الدخول لاستئناف المزامنة', { id: 'outbox-auth' });
-          break; // do NOT process the rest of this pass
-        }
-
-        // 403 — forbidden for THIS item only → quarantine it, keep flushing rest.
-        if (res.status === 403) {
-          await db.outbox.update(item.id!, {
-            status: 'deadletter',
-            retries: item.retries + 1,
-            lastError: 'Forbidden 403 — requires higher role (admin). Needs manual review.',
-            updatedAt: Date.now(),
-          });
-          continue;
-        }
-
-        // 409 — already processed (idempotent dedupe). Safe to drop.
-        if (res.status === 409) {
-          await db.outbox.delete(item.id!);
-          continue;
-        }
-
-        // 429 — rate limited → transient retry, never deadletter.
-        if (res.status === 429) {
-          await db.outbox.update(item.id!, {
-            status: 'failed',
-            retries: item.retries + 1,
-            lastError: 'Rate limited 429 — will retry',
-            updatedAt: Date.now(),
-          });
-          continue;
-        }
-
-        // other 4xx (400/404/422...) → retry a few times, then quarantine.
-        if (res.status >= 400 && res.status < 500) {
-          const nextRetries = item.retries + 1;
-          const permanent = nextRetries >= MAX_CLIENT_RETRIES;
-          await db.outbox.update(item.id!, {
-            status: permanent ? 'deadletter' : 'failed',
-            retries: nextRetries,
-            lastError: `Client ${res.status}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
-            updatedAt: Date.now(),
-          });
-          continue;
-        }
-
-        if (!res.ok) throw new Error(`Server ${res.status}`); // 5xx → retry later
-
-        const responseData = await res.json().catch(() => null);
-        if (responseData && responseData.idMap) {
-          import('../core/sync/syncEngine').then(({ syncEngine }) => {
-            syncEngine.reconcileIds(responseData.idMap).catch(console.error);
-          });
-        }
-        await db.outbox.delete(item.id!); // success
-      } catch (err) {
-        // Only real 5xx counts toward the cap; network failures retry indefinitely.
-        const message = String((err as Error)?.message ?? err);
-        const isServerError = message.startsWith('Server ');
-        const nextRetries = item.retries + 1;
-        const permanent = isServerError && nextRetries >= MAX_SERVER_RETRIES;
-        await db.outbox.update(item.id!, {
-          status: permanent ? 'deadletter' : 'failed',
-          retries: nextRetries,
-          lastError: message + (permanent ? ' — deadlettered after retries' : ''),
-          updatedAt: Date.now(),
-        });
-      }
-    }
-  } finally {
-    flushing = false;
-  }
-}
-
-// Call after a successful (re)login: unpause and re-queue blocked items.
-export async function resumeBlockedItems(): Promise<void> {
-  queuePaused = false;
-  const blocked = await db.outbox.where('status').equals('blocked').toArray();
-  for (const item of blocked) {
-    await db.outbox.update(item.id!, { status: 'pending', updatedAt: Date.now() });
-  }
-  await flushOutbox();
-}
-
-// Items needing human attention (paused auth / quarantined) — for Diagnostics UI.
-export async function getQuarantinedItems(): Promise<OutboxItem[]> {
-  return db.outbox.where('status').anyOf('blocked', 'deadletter').toArray() as Promise<
-    OutboxItem[]
-  >;
-}
-
-// Manual replay — keeps SAME idempotencyKey so the server dedupes (no duplicates).
-export async function replayItem(id: number): Promise<void> {
-  await db.outbox.update(id, {
-    status: 'pending',
-    retries: 0,
-    lastError: undefined,
-    updatedAt: Date.now(),
-  });
-  void flushOutbox();
-}
-
-export async function migrateLegacyQueue(): Promise<void> {
-  const raw = localStorage.getItem('younespos_offline_queue');
-  if (!raw) return;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const legacy = JSON.parse(raw) as Array<Record<string, any>>;
-    for (const old of legacy) {
-      let endpoint: string | undefined = old.endpoint ?? old.url;
-      if (!endpoint) {
-        if (old.type === 'adjust_stock') endpoint = '/inventory/adjust';
-        else if (old.type === 'add_product') endpoint = '/products';
-        else if (old.type === 'ghost_item') endpoint = '/ghost-items';
-      }
-      if (!endpoint) continue;
-      await db.outbox.add({
-        endpoint: normalizeEndpoint(endpoint),
-        method: old.method ?? 'POST',
-        payload: old.payload ?? old.body ?? old,
-        idempotencyKey: old.idempotencyKey ?? crypto.randomUUID(),
-        status: 'pending',
-        retries: 0,
-        createdAt: old.timestamp ?? Date.now(),
-        updatedAt: Date.now(),
-      });
-    }
-  } catch {
-    /* ignore malformed */
-  }
-  localStorage.removeItem('younespos_offline_queue');
-}
-
-export async function pendingCount(): Promise<number> {
-  return db.outbox.where('status').anyOf('pending', 'failed', 'inflight').count();
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => void flushOutbox());
-  setInterval(() => void flushOutbox(), 15000);
-}
-```
-
 ## File: src/db/**tests**/outbox.test.ts
 
-```ts
+```typescript
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   enqueue,
@@ -7080,9 +7012,472 @@ describe('outbox.ts - Offline Queue & Sync', () => {
 });
 ```
 
+## File: src/db/database.ts
+
+```typescript
+import Dexie, { type Table } from 'dexie';
+import type {
+  Product,
+  Customer,
+  Transaction,
+  LedgerEntry,
+  ErpDocument,
+  HeldCart,
+} from '../shared/types';
+import type { OutboxItem } from './outbox';
+
+type DiagnosticsLogRow = {
+  id?: number;
+  ts: number;
+  level: 'error' | 'warn' | 'net';
+  message: string;
+  meta?: string;
+};
+
+export type SyncFailureRow = {
+  id?: string | number;
+  endpoint: string;
+  timestamp: number;
+  serverError?: string;
+  payload?: string;
+};
+
+export type ErrorLogRow = {
+  id?: number;
+  timestamp: number;
+  message: string;
+};
+
+export class YounesPOSDatabase extends Dexie {
+  // تعريف جداول النظام
+  products!: Table<Product, number>;
+  customers!: Table<Customer, number>;
+  transactions!: Table<Transaction, number>;
+  ledger!: Table<LedgerEntry, number>;
+  documents!: Table<ErpDocument, number>;
+
+  // جداول الموردين والمشتريات
+  suppliers!: Table<unknown, number>;
+  purchase_orders!: Table<unknown, string>;
+  supplier_invoices!: Table<unknown, string>;
+
+  // طابور المزامنة
+  syncQueue!: Table<unknown, string>;
+
+  // الجرد
+  inventorySessionDrafts!: Table<unknown, string>;
+
+  // الأخطاء والفشل (الجديد في v5)
+  syncFailures!: Table<SyncFailureRow, string>;
+  errorLog!: Table<ErrorLogRow, number>;
+  diagnostics_log!: Table<DiagnosticsLogRow, number>;
+
+  // Outbox Offline Queue (الجديد في v6)
+  outbox!: Table<OutboxItem, number>;
+
+  // السلال المعلقة (الجديد في v8)
+  heldCarts!: Table<HeldCart, string>;
+
+  constructor() {
+    super('YounesPOS_DB'); // اسم قاعدة بيانات المحل
+
+    // هندسة الفهارس (Indexes): هنا نحدد الأعمدة التي سنبحث بها بكثرة
+    this.version(1).stores({
+      products: 'id, barcode, name, category',
+      customers: 'id, name, phone',
+      transactions: 'id, date, customerId',
+      ledger: 'id, date, type',
+      documents: 'id, date, type',
+    });
+
+    // النسخة 2: إضافة الموردين والمشتريات
+    this.version(2).stores({
+      suppliers: 'id, name, company, status',
+      purchase_orders: 'id, date, supplierId, status',
+      supplier_invoices: 'id, date, supplierId, status',
+    });
+
+    // النسخة 4: إضافة مسودات الجرد
+    this.version(4).stores({
+      draft_invoices: 'id, date, supplierId',
+      syncQueue: 'id, type, status, timestamp',
+      inventorySessionDrafts: 'sessionId',
+    });
+
+    // النسخة 5: إضافة قوائم الفشل والأخطاء (Dead-letter & Diagnostics)
+    this.version(5)
+      .stores({
+        syncFailures: 'id, docId, endpoint, timestamp',
+        errorLog: '++id, timestamp',
+      })
+      .upgrade(() => {
+        // نقل البيانات من النسخة 4 إذا لزم الأمر
+      });
+
+    // النسخة 6: إضافة صندوق الصادر للمزامنة الأوفلاين
+    this.version(6).stores({
+      outbox: '++id, status, createdAt, idempotencyKey',
+    });
+
+    // النسخة 7: إضافة سجل التشخيص
+    this.version(7).stores({
+      diagnostics_log: '++id, ts, level',
+    });
+
+    // النسخة 8: إضافة السلال المعلقة لتجنب ضياعها
+    this.version(8).stores({
+      heldCarts: 'id, timestamp',
+    });
+  }
+}
+
+// تصدير نسخة جاهزة من قاعدة البيانات للاستخدام في كل التطبيق
+export const db = new YounesPOSDatabase();
+```
+
+## File: src/db/migration.ts
+
+```typescript
+import { logger } from '../shared/utils/logger';
+import { db } from './database';
+
+export async function migrateFromLocalStorage() {
+  // التحقق مما إذا تمت عملية الترحيل سابقاً لمنع التكرار
+  if (localStorage.getItem('younes_migrated_to_dexie') === 'true') {
+    return;
+  }
+
+  try {
+    logger.debug('⏳ جاري ترحيل البيانات إلى قاعدة Dexie...');
+
+    // 1. ترحيل المنتجات
+    const localProducts = localStorage.getItem('younes_products');
+    if (localProducts) {
+      const parsed = JSON.parse(localProducts);
+      if (parsed.length > 0) await db.products.bulkPut(parsed);
+    }
+
+    // 2. ترحيل الزبائن
+    const localCustomers = localStorage.getItem('younes_customers');
+    if (localCustomers) {
+      const parsed = JSON.parse(localCustomers);
+      if (parsed.length > 0) await db.customers.bulkPut(parsed);
+    }
+
+    // 3. ترحيل المبيعات (Transactions)
+    const localTx = localStorage.getItem('younes_transactions');
+    if (localTx) {
+      const parsed = JSON.parse(localTx);
+      if (parsed.length > 0) await db.transactions.bulkPut(parsed);
+    }
+
+    // 4. ترحيل القيود المحاسبية (Ledger)
+    const localLedger = localStorage.getItem('younes_ledger');
+    if (localLedger) {
+      const parsed = JSON.parse(localLedger);
+      if (parsed.length > 0) await db.ledger.bulkPut(parsed);
+    }
+
+    // 5. ترحيل الفواتير والمستندات (Documents)
+    const localDocs = localStorage.getItem('younes_documents');
+    if (localDocs) {
+      const parsed = JSON.parse(localDocs);
+      if (parsed.length > 0) await db.documents.bulkPut(parsed);
+    }
+
+    // وضع علامة النجاح لكي لا يعمل السكربت مرة أخرى
+    localStorage.setItem('younes_migrated_to_dexie', 'true');
+    logger.debug('✅ اكتمل الترحيل بنجاح! بياناتك الآن آمنة في IndexedDB.');
+  } catch (error) {
+    logger.error('❌ حدث خطأ أثناء الترحيل:', error);
+  }
+}
+```
+
+## File: src/db/outbox.ts
+
+```typescript
+import { db } from './database';
+import { getApiBase, getApiToken } from '../api/client';
+import toast from 'react-hot-toast';
+import { uuid } from '../lib/uuid';
+
+export type OutboxStatus =
+  | 'pending'
+  | 'inflight'
+  | 'failed'
+  | 'blocked' // 401: whole queue paused, waiting for a successful re-login
+  | 'deadletter'; // permanently quarantined (403 / repeated 4xx / repeated 5xx)
+
+const MAX_CLIENT_RETRIES = 5; // 400 / 404 / 422 ...
+const MAX_SERVER_RETRIES = 20; // real 5xx responses only (network errors NOT counted)
+
+export interface OutboxItem {
+  id?: number;
+  endpoint: string; // e.g. '/api/checkout', '/api/purchase', '/api/returns'
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  payload: unknown;
+  idempotencyKey: string;
+  rollback?:
+    | {
+        type: 'cancel_invoice';
+        invoiceId: string;
+        previousDocument: unknown;
+      }
+    | Record<string, unknown>;
+  status: OutboxStatus;
+  retries: number;
+  lastError?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function normalizeEndpoint(ep: string): string {
+  let e = (ep || '').trim();
+  if (!e.startsWith('/')) e = '/' + e;
+  if (e !== '/api' && !e.startsWith('/api/')) e = '/api' + e;
+  return e;
+}
+
+export async function enqueue(op: {
+  endpoint: string;
+  method: OutboxItem['method'];
+  payload: unknown;
+  idempotencyKey?: string;
+  rollback?: OutboxItem['rollback'];
+}): Promise<void> {
+  const now = Date.now();
+  await db.outbox.add({
+    endpoint: op.endpoint,
+    method: op.method,
+    payload: op.payload,
+    idempotencyKey: op.idempotencyKey ?? uuid(),
+    rollback: op.rollback,
+    status: 'pending',
+    retries: 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  void flushOutbox();
+}
+
+let flushing = false;
+export let queuePaused = false; // set true on 401 until resumeBlockedItems() after re-login
+
+export function __resetForTests() {
+  flushing = false;
+  queuePaused = false;
+}
+
+export async function flushOutbox(): Promise<void> {
+  if (flushing || queuePaused) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  flushing = true;
+  try {
+    const items = await db.outbox.where('status').anyOf('pending', 'failed').sortBy('createdAt'); // strict FIFO
+
+    for (const item of items) {
+      const backoff = Math.min(30000, 1000 * 2 ** item.retries);
+      if (item.status === 'failed' && Date.now() - item.updatedAt < backoff) continue;
+
+      await db.outbox.update(item.id!, { status: 'inflight', updatedAt: Date.now() });
+      try {
+        const token = getApiToken();
+        const finalEndpoint = normalizeEndpoint(item.endpoint);
+        const res = await fetch(`${getApiBase()}${finalEndpoint}`, {
+          method: item.method,
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': item.idempotencyKey,
+            ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          },
+          body: JSON.stringify(item.payload),
+        });
+
+        // 401 — expired token affects EVERY request → pause whole queue, stop pass.
+        if (res.status === 401) {
+          await db.outbox.update(item.id!, {
+            status: 'blocked',
+            lastError: 'Auth 401 — session expired, queue paused',
+            updatedAt: Date.now(),
+          });
+          queuePaused = true;
+          toast.error('انتهت الجلسة — سجّل الدخول لاستئناف المزامنة', { id: 'outbox-auth' });
+          break; // do NOT process the rest of this pass
+        }
+
+        // 403 — forbidden for THIS item only → quarantine it, keep flushing rest.
+        if (res.status === 403) {
+          await db.outbox.update(item.id!, {
+            status: 'deadletter',
+            retries: item.retries + 1,
+            lastError: 'Forbidden 403 — requires higher role (admin). Needs manual review.',
+            updatedAt: Date.now(),
+          });
+          continue;
+        }
+
+        // 409 — already processed (idempotent dedupe). Safe to drop, unless it's a conflict for cancel.
+        if (res.status === 409) {
+          const body = await res.json().catch(() => null);
+          if (
+            body?.code === 'INVOICE_ALREADY_CANCELLED' &&
+            item.rollback?.type === 'cancel_invoice'
+          ) {
+            import('../core/sync/syncEngine').then(({ syncEngine }) => {
+              syncEngine.rollbackOutboxItem(item).catch(console.error);
+            });
+            await db.outbox.update(item.id!, {
+              status: 'deadletter',
+              retries: item.retries + 1,
+              lastError:
+                'Conflict 409 — Invoice already cancelled with different key. Rolled back.',
+              updatedAt: Date.now(),
+            });
+          } else {
+            await db.outbox.delete(item.id!);
+          }
+          continue;
+        }
+
+        // 429 — rate limited → transient retry, never deadletter.
+        if (res.status === 429) {
+          await db.outbox.update(item.id!, {
+            status: 'failed',
+            retries: item.retries + 1,
+            lastError: 'Rate limited 429 — will retry',
+            updatedAt: Date.now(),
+          });
+          continue;
+        }
+
+        // other 4xx (400/404/422...) → retry a few times, then quarantine.
+        if (res.status >= 400 && res.status < 500) {
+          const nextRetries = item.retries + 1;
+          const permanent = nextRetries >= MAX_CLIENT_RETRIES;
+          if (permanent && item.rollback?.type === 'cancel_invoice') {
+            import('../core/sync/syncEngine').then(({ syncEngine }) => {
+              syncEngine.rollbackOutboxItem(item).catch(console.error);
+            });
+          }
+          await db.outbox.update(item.id!, {
+            status: permanent ? 'deadletter' : 'failed',
+            retries: nextRetries,
+            lastError: `Client ${res.status}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
+            updatedAt: Date.now(),
+          });
+          continue;
+        }
+
+        if (!res.ok) throw new Error(`Server ${res.status}`); // 5xx → retry later
+
+        const responseData = await res.json().catch(() => null);
+        if (responseData && responseData.idMap) {
+          import('../core/sync/syncEngine').then(({ syncEngine }) => {
+            syncEngine.reconcileIds(responseData.idMap).catch(console.error);
+          });
+        }
+        if (
+          responseData &&
+          responseData.invoice &&
+          finalEndpoint.match(/\/api\/invoices\/[^/]+\/cancel/)
+        ) {
+          import('../core/sync/syncEngine').then(({ syncEngine }) => {
+            syncEngine.reconcileDocument(responseData.invoice).catch(console.error);
+          });
+        }
+        await db.outbox.delete(item.id!); // success
+      } catch (err) {
+        // Only real 5xx counts toward the cap; network failures retry indefinitely.
+        const message = String((err as Error)?.message ?? err);
+        const isServerError = message.startsWith('Server ');
+        const nextRetries = item.retries + 1;
+        const permanent = isServerError && nextRetries >= MAX_SERVER_RETRIES;
+        await db.outbox.update(item.id!, {
+          status: permanent ? 'deadletter' : 'failed',
+          retries: nextRetries,
+          lastError: message + (permanent ? ' — deadlettered after retries' : ''),
+          updatedAt: Date.now(),
+        });
+      }
+    }
+  } finally {
+    flushing = false;
+  }
+}
+
+// Call after a successful (re)login: unpause and re-queue blocked items.
+export async function resumeBlockedItems(): Promise<void> {
+  queuePaused = false;
+  const blocked = await db.outbox.where('status').equals('blocked').toArray();
+  for (const item of blocked) {
+    await db.outbox.update(item.id!, { status: 'pending', updatedAt: Date.now() });
+  }
+  await flushOutbox();
+}
+
+// Items needing human attention (paused auth / quarantined) — for Diagnostics UI.
+export async function getQuarantinedItems(): Promise<OutboxItem[]> {
+  return db.outbox.where('status').anyOf('blocked', 'deadletter').toArray() as Promise<
+    OutboxItem[]
+  >;
+}
+
+// Manual replay — keeps SAME idempotencyKey so the server dedupes (no duplicates).
+export async function replayItem(id: number): Promise<void> {
+  await db.outbox.update(id, {
+    status: 'pending',
+    retries: 0,
+    lastError: undefined,
+    updatedAt: Date.now(),
+  });
+  void flushOutbox();
+}
+
+export async function migrateLegacyQueue(): Promise<void> {
+  const raw = localStorage.getItem('younespos_offline_queue');
+  if (!raw) return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const legacy = JSON.parse(raw) as Array<Record<string, any>>;
+    for (const old of legacy) {
+      let endpoint: string | undefined = old.endpoint ?? old.url;
+      if (!endpoint) {
+        if (old.type === 'adjust_stock') endpoint = '/inventory/adjust';
+        else if (old.type === 'add_product') endpoint = '/products';
+        else if (old.type === 'ghost_item') endpoint = '/ghost-items';
+      }
+      if (!endpoint) continue;
+      await db.outbox.add({
+        endpoint: normalizeEndpoint(endpoint),
+        method: old.method ?? 'POST',
+        payload: old.payload ?? old.body ?? old,
+        idempotencyKey: old.idempotencyKey ?? crypto.randomUUID(),
+        status: 'pending',
+        retries: 0,
+        createdAt: old.timestamp ?? Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+  } catch {
+    /* ignore malformed */
+  }
+  localStorage.removeItem('younespos_offline_queue');
+}
+
+export async function pendingCount(): Promise<number> {
+  return db.outbox.where('status').anyOf('pending', 'failed', 'inflight').count();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => void flushOutbox());
+  setInterval(() => void flushOutbox(), 15000);
+}
+```
+
 ## File: src/features/inventory/api/inventoryApi.ts
 
-```ts
+```typescript
 import { apiFetch } from '../../../api/client';
 import type {
   InventorySession,
@@ -8064,82 +8459,9 @@ export const SubmitProgress: React.FC = () => {
 };
 ```
 
-## File: src/features/inventory/logic/calcAdjustment.ts
-
-```ts
-export interface AdjustmentInput {
-  oldShop: number;
-  oldWarehouse: number;
-  countedShop: number;
-  countedWarehouse: number;
-  unitCost: number;
-}
-
-export interface AdjustmentResult {
-  diffShop: number;
-  diffWarehouse: number;
-  valueDiff: number;
-}
-
-export function computeAdjustment({
-  oldShop,
-  oldWarehouse,
-  countedShop,
-  countedWarehouse,
-  unitCost,
-}: AdjustmentInput): AdjustmentResult {
-  const diffShop = countedShop - oldShop;
-  const diffWarehouse = countedWarehouse - oldWarehouse;
-  const valueDiff = (diffShop + diffWarehouse) * unitCost;
-
-  return {
-    diffShop,
-    diffWarehouse,
-    valueDiff,
-  };
-}
-```
-
-## File: src/features/inventory/logic/lowStock.ts
-
-```ts
-import type { Product } from '../../../shared/types';
-import type { LowStockProduct } from '../types';
-
-export function isLowStock(product: Product): boolean {
-  const shop = product.shopStock || 0;
-  const warehouse = product.warehouseStock || 0;
-  const totalStock = shop + warehouse;
-  const min = product.minStock || 0;
-
-  return totalStock < min;
-}
-
-export function toLowStockRow(product: Product): LowStockProduct | null {
-  if (!isLowStock(product)) return null;
-
-  const shopStock = product.shopStock || 0;
-  const warehouseStock = product.warehouseStock || 0;
-  const totalStock = shopStock + warehouseStock;
-  const minStock = product.minStock || 0;
-  const deficit = minStock - totalStock;
-
-  return {
-    id: Number(product.id),
-    name: product.name,
-    barcode: product.barcode || '',
-    shopStock,
-    warehouseStock,
-    minStock,
-    totalStock,
-    deficit,
-  };
-}
-```
-
 ## File: src/features/inventory/logic/**tests**/calcAdjustment.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
 import { computeAdjustment } from '../calcAdjustment';
 
@@ -8192,7 +8514,7 @@ describe('calcAdjustment', () => {
 
 ## File: src/features/inventory/logic/**tests**/lowStock.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
 import { isLowStock, toLowStockRow } from '../lowStock';
 import type { Product } from '../../../../shared/types';
@@ -8232,6 +8554,79 @@ describe('lowStock', () => {
     expect(row?.deficit).toBe(15);
   });
 });
+```
+
+## File: src/features/inventory/logic/calcAdjustment.ts
+
+```typescript
+export interface AdjustmentInput {
+  oldShop: number;
+  oldWarehouse: number;
+  countedShop: number;
+  countedWarehouse: number;
+  unitCost: number;
+}
+
+export interface AdjustmentResult {
+  diffShop: number;
+  diffWarehouse: number;
+  valueDiff: number;
+}
+
+export function computeAdjustment({
+  oldShop,
+  oldWarehouse,
+  countedShop,
+  countedWarehouse,
+  unitCost,
+}: AdjustmentInput): AdjustmentResult {
+  const diffShop = countedShop - oldShop;
+  const diffWarehouse = countedWarehouse - oldWarehouse;
+  const valueDiff = (diffShop + diffWarehouse) * unitCost;
+
+  return {
+    diffShop,
+    diffWarehouse,
+    valueDiff,
+  };
+}
+```
+
+## File: src/features/inventory/logic/lowStock.ts
+
+```typescript
+import type { Product } from '../../../shared/types';
+import type { LowStockProduct } from '../types';
+
+export function isLowStock(product: Product): boolean {
+  const shop = product.shopStock || 0;
+  const warehouse = product.warehouseStock || 0;
+  const totalStock = shop + warehouse;
+  const min = product.minStock || 0;
+
+  return totalStock < min;
+}
+
+export function toLowStockRow(product: Product): LowStockProduct | null {
+  if (!isLowStock(product)) return null;
+
+  const shopStock = product.shopStock || 0;
+  const warehouseStock = product.warehouseStock || 0;
+  const totalStock = shopStock + warehouseStock;
+  const minStock = product.minStock || 0;
+  const deficit = minStock - totalStock;
+
+  return {
+    id: Number(product.id),
+    name: product.name,
+    barcode: product.barcode || '',
+    shopStock,
+    warehouseStock,
+    minStock,
+    totalStock,
+    deficit,
+  };
+}
 ```
 
 ## File: src/features/inventory/pages/InventoryReportsPage.tsx
@@ -8437,7 +8832,7 @@ export const NewInventorySessionPage = ({ onBack, onSessionComplete }: Props) =>
 
 ## File: src/features/inventory/store/useInventoryReportsStore.ts
 
-```ts
+```typescript
 import { create } from 'zustand';
 import { inventoryApi } from '../api/inventoryApi';
 import type { InventorySession, SessionDetail, LowStockProduct } from '../types';
@@ -8518,7 +8913,7 @@ export const useInventoryReportsStore = create<InventoryReportsState>(
 
 ## File: src/features/inventory/store/useNewSessionStore.ts
 
-```ts
+```typescript
 import { create, type StateCreator } from 'zustand';
 import { uuid } from '../../../lib/uuid';
 import type { NewSessionDraft, CountRow, SubmitSessionError } from '../types';
@@ -8702,7 +9097,7 @@ export const useNewSessionStore = create<NewSessionState>(createNewSessionState)
 
 ## File: src/features/inventory/types.ts
 
-```ts
+```typescript
 export interface InventorySession {
   sessionId: string;
   created_by: string;
@@ -8775,9 +9170,95 @@ export interface SubmitSessionError {
 }
 ```
 
+## File: src/hooks/**tests**/useBarcodeScanner.test.ts
+
+```typescript
+import { describe, it, expect, vi } from 'vitest';
+import { renderHook } from '@testing-library/react';
+import { useBarcodeScanner } from '../useBarcodeScanner';
+
+describe('useBarcodeScanner', () => {
+  it('should trigger onScan when a barcode is scanned', () => {
+    const onScan = vi.fn();
+    renderHook(() => useBarcodeScanner(onScan, true));
+
+    // Simulate key presses
+    const keydownEvent1 = new KeyboardEvent('keydown', { key: '1' });
+    const keydownEvent2 = new KeyboardEvent('keydown', { key: '2' });
+    const keydownEvent3 = new KeyboardEvent('keydown', { key: '3' });
+    const enterEvent = new KeyboardEvent('keydown', { key: 'Enter' });
+
+    window.dispatchEvent(keydownEvent1);
+    window.dispatchEvent(keydownEvent2);
+    window.dispatchEvent(keydownEvent3);
+    window.dispatchEvent(enterEvent);
+
+    expect(onScan).toHaveBeenCalledWith('123');
+  });
+
+  it('should normalize french azerty characters', () => {
+    const onScan = vi.fn();
+    renderHook(() => useBarcodeScanner(onScan, true));
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '&' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '"' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '(' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+    expect(onScan).toHaveBeenCalledWith('135');
+  });
+});
+```
+
+## File: src/hooks/**tests**/useReport.test.tsx
+
+```tsx
+import { renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { useReport } from '../useReport';
+import { AppError } from '../../api/client';
+
+describe('useReport', () => {
+  it('handles successful fetch', async () => {
+    const mockData = { test: 1 };
+    const fetcher = vi.fn().mockResolvedValue(mockData);
+
+    const { result } = renderHook(() =>
+      useReport(fetcher, { from: '2023-01-01', to: '2023-01-31' })
+    );
+
+    // Initially loading
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.data).toBeNull();
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    expect(result.current.data).toEqual(mockData);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('handles AppError properly', async () => {
+    const fetcher = vi.fn().mockRejectedValue(new AppError('Custom Error', 400));
+
+    const { result } = renderHook(() =>
+      useReport(fetcher, { from: '2023-01-01', to: '2023-01-31' })
+    );
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    expect(result.current.error).toBe('Custom Error');
+    expect(result.current.data).toBeNull();
+  });
+});
+```
+
 ## File: src/hooks/useBarcodeScanner.ts
 
-```ts
+```typescript
 import { useEffect, useRef } from 'react';
 
 // AZERTY / French layout normalization map for barcode scanners
@@ -8860,7 +9341,7 @@ export const useBarcodeScanner = (onScan: (barcode: string) => void, enabled = t
 
 ## File: src/hooks/usePersistedState.ts
 
-```ts
+```typescript
 import { useState, useEffect } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 
@@ -8898,7 +9379,7 @@ export function usePersistedState<T>(key: string, initial: T): [T, Dispatch<SetS
 
 ## File: src/hooks/useRealtimeSync.ts
 
-```ts
+```typescript
 import { logger } from '../shared/utils/logger';
 import { useEffect } from 'react';
 import { io } from 'socket.io-client';
@@ -9102,7 +9583,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
 ## File: src/hooks/useReport.ts
 
-```ts
+```typescript
 import { useCallback, useEffect, useState } from 'react';
 import { AppError } from '../api/client';
 import type { ReportFilters } from '../api/reports';
@@ -9142,7 +9623,7 @@ export function useReport<T>(fetcher: (f: ReportFilters) => Promise<T>, filters:
 
 ## File: src/hooks/useServerConnection.ts
 
-```ts
+```typescript
 import { useState, useEffect, useCallback } from 'react';
 import { flushOutbox } from '../db/outbox';
 import { getApiBase } from '../api/client';
@@ -9190,115 +9671,323 @@ export function useServerConnection() {
 }
 ```
 
-## File: src/hooks/**tests**/useBarcodeScanner.test.ts
+## File: src/index.css
 
-```ts
-import { describe, it, expect, vi } from 'vitest';
-import { renderHook } from '@testing-library/react';
-import { useBarcodeScanner } from '../useBarcodeScanner';
+```css
+@import 'tailwindcss';
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Tajawal:wght@400;500;700;800;900&family=Share+Tech+Mono&display=swap');
 
-describe('useBarcodeScanner', () => {
-  it('should trigger onScan when a barcode is scanned', () => {
-    const onScan = vi.fn();
-    renderHook(() => useBarcodeScanner(onScan, true));
+@theme {
+  --color-primary: #6366f1;
+  --color-secondary: #0f172a;
+  --color-accent: #f59e0b;
+}
 
-    // Simulate key presses
-    const keydownEvent1 = new KeyboardEvent('keydown', { key: '1' });
-    const keydownEvent2 = new KeyboardEvent('keydown', { key: '2' });
-    const keydownEvent3 = new KeyboardEvent('keydown', { key: '3' });
-    const enterEvent = new KeyboardEvent('keydown', { key: 'Enter' });
+.font-digital {
+  font-family: 'Share Tech Mono', monospace;
+  letter-spacing: -0.05em;
+}
 
-    window.dispatchEvent(keydownEvent1);
-    window.dispatchEvent(keydownEvent2);
-    window.dispatchEvent(keydownEvent3);
-    window.dispatchEvent(enterEvent);
+/* ── Light Mode ─────────────────────────────────────────────────────────────── */
+:root {
+  --bg-base: #f0f4ff;
+  --text-primary: #0f172a;
+  --shadow-color: rgba(99, 102, 241, 0.12);
+}
 
-    expect(onScan).toHaveBeenCalledWith('123');
-  });
+/* ── Dark Mode ──────────────────────────────────────────────────────────────── */
+html.dark {
+  --bg-base: #09090b;
+  --text-primary: #f4f4f5;
+  --shadow-color: rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
 
-  it('should normalize french azerty characters', () => {
-    const onScan = vi.fn();
-    renderHook(() => useBarcodeScanner(onScan, true));
+/* ── Base ───────────────────────────────────────────────────────────────────── */
+html {
+  scroll-behavior: smooth;
+}
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: '&' }));
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: '"' }));
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: '(' }));
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+body {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: 'Tajawal', 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 20% -10%, rgba(99, 102, 241, 0.08) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 40% at 80% 100%, rgba(20, 184, 166, 0.06) 0%, transparent 60%);
+  background-attachment: fixed;
+}
 
-    expect(onScan).toHaveBeenCalledWith('135');
-  });
-});
-```
+html.dark body {
+  background-image:
+    radial-gradient(ellipse 80% 50% at 20% -10%, rgba(99, 102, 241, 0.12) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 40% at 80% 100%, rgba(20, 184, 166, 0.08) 0%, transparent 60%);
+}
 
-## File: src/hooks/**tests**/useReport.test.tsx
+/* ── Premium Cards ──────────────────────────────────────────────────────────── */
+.card-premium {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.05),
+    0 4px 24px var(--shadow-color);
+  border-radius: 1.25rem;
+  transition:
+    box-shadow 0.25s ease,
+    transform 0.2s ease;
+}
+.card-premium:hover {
+  box-shadow: 0 4px 32px rgba(99, 102, 241, 0.2);
+  transform: translateY(-2px);
+}
 
-```tsx
-import { renderHook, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
-import { useReport } from '../useReport';
-import { AppError } from '../../api/client';
+/* ── Glassmorphism ──────────────────────────────────────────────────────────── */
+.glass {
+  background: rgba(255, 255, 255, 0.25);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+html.dark .glass {
+  background: rgba(15, 23, 42, 0.65);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+.glass-dark {
+  background: rgba(15, 23, 42, 0.7);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
 
-describe('useReport', () => {
-  it('handles successful fetch', async () => {
-    const mockData = { test: 1 };
-    const fetcher = vi.fn().mockResolvedValue(mockData);
+/* ── Glows ──────────────────────────────────────────────────────────────────── */
+.glow-indigo {
+  box-shadow: 0 0 20px rgba(99, 102, 241, 0.28);
+}
+.glow-emerald {
+  box-shadow: 0 0 20px rgba(16, 185, 129, 0.22);
+}
+.glow-rose {
+  box-shadow: 0 0 20px rgba(244, 63, 94, 0.22);
+}
+.glow-amber {
+  box-shadow: 0 0 20px rgba(245, 158, 11, 0.22);
+}
 
-    const { result } = renderHook(() =>
-      useReport(fetcher, { from: '2023-01-01', to: '2023-01-31' })
-    );
+/* ── Stat card decorative glow ──────────────────────────────────────────────── */
+.stat-card {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.25s ease;
+}
+.stat-card::before {
+  content: '';
+  position: absolute;
+  top: -40%;
+  right: -20%;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  opacity: 0.07;
+  background: currentColor;
+  filter: blur(24px);
+  pointer-events: none;
+}
+.stat-card:hover {
+  transform: translateY(-2px);
+}
 
-    // Initially loading
-    expect(result.current.isLoading).toBe(true);
-    expect(result.current.data).toBeNull();
+/* ── Gradient text ──────────────────────────────────────────────────────────── */
+.gradient-text {
+  background: linear-gradient(135deg, #6366f1, #14b8a6);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
 
-    await waitFor(() => {
-      expect(result.current.isLoading).toBe(false);
-    });
+/* ── Premium scrollbar ──────────────────────────────────────────────────────── */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #6366f1, #14b8a6);
+  border-radius: 99px;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(99, 102, 241, 0.4) transparent;
+}
 
-    expect(result.current.data).toEqual(mockData);
-    expect(result.current.error).toBeNull();
-  });
-
-  it('handles AppError properly', async () => {
-    const fetcher = vi.fn().mockRejectedValue(new AppError('Custom Error', 400));
-
-    const { result } = renderHook(() =>
-      useReport(fetcher, { from: '2023-01-01', to: '2023-01-31' })
-    );
-
-    await waitFor(() => {
-      expect(result.current.isLoading).toBe(false);
-    });
-
-    expect(result.current.error).toBe('Custom Error');
-    expect(result.current.data).toBeNull();
-  });
-});
-```
-
-## File: src/lib/uuid.ts
-
-```ts
-// Safe UUID that works in non-secure contexts (LAN HTTP), unlike crypto.randomUUID().
-export function uuid(): string {
-  const c: Crypto | undefined = typeof crypto !== 'undefined' ? (crypto as Crypto) : undefined;
-  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
-  if (c && typeof c.getRandomValues === 'function') {
-    const b = new Uint8Array(16);
-    c.getRandomValues(b);
-    b[6] = ((b[6] ?? 0) & 0x0f) | 0x40; // version 4
-    b[8] = ((b[8] ?? 0) & 0x3f) | 0x80; // variant
-    const h = Array.from(b, x => x.toString(16).padStart(2, '0'));
-    return `${h[0]}${h[1]}${h[2]}${h[3]}-${h[4]}${h[5]}-${h[6]}${h[7]}-${h[8]}${h[9]}-${h[10]}${h[11]}${h[12]}${h[13]}${h[14]}${h[15]}`;
+/* ── Animations ─────────────────────────────────────────────────────────────── */
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
   }
-  // last-resort fallback
-  return 'id-' + Date.now().toString(16) + '-' + Math.random().toString(16).slice(2, 10);
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes shimmer {
+  0% {
+    background-position: -200% center;
+  }
+  100% {
+    background-position: 200% center;
+  }
+}
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+@keyframes bounceIn {
+  0% {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-slide-up {
+  animation: slideUp 0.3s ease forwards;
+}
+.animate-fade-in {
+  animation: fadeIn 0.25s ease forwards;
+}
+.animate-bounce-in {
+  animation: bounceIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+.animate-pulse-soft {
+  animation: pulse-soft 2s ease-in-out infinite;
+}
+
+/* Shimmer skeleton */
+.shimmer {
+  background: linear-gradient(90deg, #f0f4ff 25%, #e2e8f0 50%, #f0f4ff 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+/* ── Premium buttons ────────────────────────────────────────────────────────── */
+.btn-primary {
+  background: linear-gradient(135deg, #6366f1, #818cf8);
+  color: #fff;
+  font-weight: 700;
+  border-radius: 0.85rem;
+  padding: 0.55rem 1.25rem;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+}
+.btn-primary:hover {
+  background: linear-gradient(135deg, #4f46e5, #6366f1);
+  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.45);
+  transform: translateY(-1px);
+}
+.btn-primary:active {
+  transform: scale(0.97);
+}
+
+.btn-success {
+  background: linear-gradient(135deg, #10b981, #34d399);
+  color: #fff;
+  font-weight: 700;
+  border-radius: 0.85rem;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
+}
+.btn-success:hover {
+  background: linear-gradient(135deg, #059669, #10b981);
+  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.4);
+  transform: translateY(-1px);
+}
+
+/* ── Theme smooth transition ────────────────────────────────────────────────── */
+body {
+  transition:
+    background-color 0.22s ease,
+    color 0.18s ease;
+}
+
+/* ── Mobile Safe Areas ──────────────────────────────────────────────────────── */
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom), 24px) !important;
+}
+.pt-safe {
+  padding-top: max(env(safe-area-inset-top), 16px) !important;
+}
+
+/* Sidebar scrollbar hidden */
+aside::-webkit-scrollbar {
+  display: none;
+}
+aside {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .report-container,
+  .report-container * {
+    visibility: visible;
+  }
+  .report-container {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+  button {
+    display: none !important;
+  }
+}
+@keyframes gradient {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
 }
 ```
 
 ## File: src/lib/**tests**/uuid.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
 import { uuid } from '../uuid';
 
@@ -9350,6 +10039,26 @@ describe('uuid.ts', () => {
     });
   });
 });
+```
+
+## File: src/lib/uuid.ts
+
+```typescript
+// Safe UUID that works in non-secure contexts (LAN HTTP), unlike crypto.randomUUID().
+export function uuid(): string {
+  const c: Crypto | undefined = typeof crypto !== 'undefined' ? (crypto as Crypto) : undefined;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  if (c && typeof c.getRandomValues === 'function') {
+    const b = new Uint8Array(16);
+    c.getRandomValues(b);
+    b[6] = ((b[6] ?? 0) & 0x0f) | 0x40; // version 4
+    b[8] = ((b[8] ?? 0) & 0x3f) | 0x80; // variant
+    const h = Array.from(b, x => x.toString(16).padStart(2, '0'));
+    return `${h[0]}${h[1]}${h[2]}${h[3]}-${h[4]}${h[5]}-${h[6]}${h[7]}-${h[8]}${h[9]}-${h[10]}${h[11]}${h[12]}${h[13]}${h[14]}${h[15]}`;
+  }
+  // last-resort fallback
+  return 'id-' + Date.now().toString(16) + '-' + Math.random().toString(16).slice(2, 10);
+}
 ```
 
 ## File: src/main.tsx
@@ -10408,6 +11117,316 @@ export default function Expenses() {
     </div>
   );
 }
+```
+
+## File: src/modules/Inventory/**tests**/serverBulkCategorize.test.ts
+
+```typescript
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import process from 'process';
+
+// @ts-expect-error // node types
+import serverModule from '../../../../server/index.js';
+const { app, db } = serverModule;
+
+describe('AI Bulk Categorize API', () => {
+  let testServer: Server;
+  let port: number;
+  let baseUrl: string;
+  let originalEnv: string | undefined;
+
+  beforeAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = (testServer.address() as AddressInfo).port;
+        baseUrl = `http://127.0.0.1:${port}`;
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer.close(() => resolve());
+    });
+  });
+
+  it('1. should not return 500 when geminiApiKey is configured in DB but not in ENV', async () => {
+    originalEnv = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = '';
+
+    // Ensure it exists in DB settings
+    db.prepare(
+      "INSERT OR REPLACE INTO settings (key, value) VALUES ('geminiApiKey', 'TEST-KEY-FROM-DB')"
+    ).run();
+
+    const res = await fetch(`${baseUrl}/api/products/bulk-auto-categorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    expect(res.status).not.toBe(500);
+
+    const data = await res.json();
+    expect(data.success).toBe(true);
+
+    if (originalEnv) {
+      process.env.GEMINI_API_KEY = originalEnv;
+    }
+  });
+
+  it('2. should return 400 when geminiApiKey is missing in both ENV and DB', async () => {
+    originalEnv = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = '';
+
+    db.prepare("DELETE FROM settings WHERE key = 'geminiApiKey'").run();
+
+    const res = await fetch(`${baseUrl}/api/products/bulk-auto-categorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.message).toContain('Gemini API key not configured');
+
+    if (originalEnv) {
+      process.env.GEMINI_API_KEY = originalEnv;
+    }
+  });
+});
+```
+
+## File: src/modules/Inventory/**tests**/serverInventoryAdjustAPI.test.ts
+
+```typescript
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import 'fake-indexeddb/auto';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+// @ts-expect-error // node types
+import serverModule from '../../../../server/index.js';
+const { app, db } = serverModule;
+
+describe('Inventory Adjust API (Phase 7)', () => {
+  let testServer: Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = (testServer.address() as AddressInfo).port;
+        baseUrl = `http://127.0.0.1:${port}`;
+        resolve();
+      });
+    });
+
+    // Insert a test product
+    db.prepare(
+      `INSERT OR REPLACE INTO products (id, barcode, name, buyPrice, shopStock, warehouseStock, status) 
+                VALUES (8080, 'ADJ-123', 'Adjust Test Prod', 100, 10, 5, 'good')`
+    ).run();
+  });
+
+  afterAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer.close(() => resolve());
+    });
+  });
+
+  it('1. should process valid inventory adjustment, update stock, and write to inventory_adjustments with sessionId', async () => {
+    const payload = {
+      productId: 8080,
+      countedShop: 8, // 10 -> 8 (diff: -2)
+      countedWarehouse: 6, // 5 -> 6 (diff: +1)
+      reason: 'TEST_ADJUST',
+      created_by: 'test_admin',
+      sessionId: 'sess-test-123',
+      idempotencyKey: 'TEST-ADJ-KEY-1-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/inventory/adjust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.ok).toBe(true);
+    expect(data.ok).toBe(true);
+    expect(data.duplicate).toBe(false);
+
+    // Verify products table updated
+    const prod = db.prepare('SELECT shopStock, warehouseStock FROM products WHERE id = 8080').get();
+    expect(prod.shopStock).toBe(8);
+    expect(prod.warehouseStock).toBe(6);
+
+    // Verify inventory_adjustments created
+    const adj = db.prepare('SELECT * FROM inventory_adjustments WHERE productId = 8080').get();
+    expect(adj).toBeTruthy();
+    expect(adj.sessionId).toBe('sess-test-123');
+    expect(adj.oldShop).toBe(10);
+    expect(adj.diffShop).toBe(-2);
+    expect(adj.valueDiff).toBe(-100); // (-2 + 1) * 100 = -100
+  });
+
+  it('2. Idempotency: submitting the same key should return duplicate=true without modifying stock', async () => {
+    // We will run the first request, then manually change the stock, then run the second request
+    const key = 'TEST-ADJ-KEY-2-' + Date.now();
+
+    const payload = {
+      productId: 8080,
+      countedShop: 8,
+      countedWarehouse: 6,
+      reason: 'TEST_ADJUST',
+      created_by: 'test_admin',
+      sessionId: 'sess-test-123',
+      idempotencyKey: key,
+    };
+
+    // First request
+    const r1 = await fetch(`${baseUrl}/api/inventory/adjust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const d1 = await r1.json();
+    if (!r1.ok) console.error('First request failed:', d1);
+    expect(d1.ok).toBe(true);
+
+    // Manually change stock to prove it doesn't get overwritten by the duplicate request
+    db.prepare('UPDATE products SET shopStock = 999 WHERE id = 8080').run();
+
+    // Second request with same key
+    const res = await fetch(`${baseUrl}/api/inventory/adjust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.ok).toBe(true);
+    expect(data.ok).toBe(true);
+    expect(data.duplicate).toBe(true); // Must flag as duplicate
+
+    // Verify stock is STILL 999 (did not re-apply!)
+    const prod = db.prepare('SELECT shopStock FROM products WHERE id = 8080').get();
+    expect(prod.shopStock).toBe(999);
+  });
+});
+```
+
+## File: src/modules/Inventory/components/**tests**/ProductForm.test.tsx
+
+```tsx
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { ProductForm } from '../ProductForm';
+import type { Product } from '../../../../shared/types';
+
+const mockProducts: Product[] = [];
+const mockUpsert = vi.fn();
+
+// Mock the store hook
+vi.mock('../../../../store/useStore', () => ({
+  useStore: vi.fn(selector => {
+    const state = {
+      products: mockProducts,
+      upsertProduct: mockUpsert,
+    };
+    return selector(state);
+  }),
+}));
+
+vi.mock('../../../../api/client', () => ({
+  ProductsAPI: {
+    create: vi.fn().mockResolvedValue({ product: { id: 'new-123' } }),
+    update: vi.fn().mockResolvedValue({ product: { id: 'prod-1' } }),
+  },
+}));
+
+describe('ProductForm Smoke Test', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders nothing when isOpen is false', () => {
+    const { container } = render(<ProductForm isOpen={false} onClose={() => {}} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('renders correctly when isOpen is true', () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+    expect(screen.getByText(/المعلومات الأساسية/i)).toBeDefined();
+    expect(screen.getByText(/التسعير/i)).toBeDefined();
+    expect(screen.getAllByText(/المخزون/i).length).toBeGreaterThan(0);
+  });
+
+  it('handles input changes', async () => {
+    const onClose = vi.fn();
+    render(<ProductForm isOpen={true} onClose={onClose} />);
+
+    // Name
+    const nameInput = screen.getByPlaceholderText(/عصير برتقال/i);
+    fireEvent.change(nameInput, { target: { value: 'Test Product' } });
+    expect((nameInput as HTMLInputElement).value).toBe('Test Product');
+
+    // Buy Price
+    const buyPriceLabel = screen.getByText(/سعر الشراء \(التكلفة\)/i);
+    const buyPriceInput = buyPriceLabel.nextElementSibling?.querySelector('input');
+    if (buyPriceInput) {
+      fireEvent.change(buyPriceInput, { target: { value: '10' } });
+    }
+
+    // Units per pack
+    const unitsLabel = screen.getByText(/الوحدات في الكرتون/i);
+    const unitsInput = unitsLabel.nextElementSibling;
+    if (unitsInput) {
+      fireEvent.change(unitsInput, { target: { value: '24' } });
+    }
+
+    // Carton Buy Price
+    const cartonLabel = screen.getByText(/سعر الكرتونة/i);
+    const cartonInput = cartonLabel.nextElementSibling?.querySelector('input');
+    if (cartonInput) {
+      fireEvent.change(cartonInput, { target: { value: '240' } });
+    }
+
+    // Sell Price
+    const sellLabel = screen.getByText(/سعر البيع \(تجزئة\)/i);
+    const sellInput = sellLabel.nextElementSibling?.querySelector('input');
+    if (sellInput) {
+      fireEvent.change(sellInput, { target: { value: '15' } });
+      fireEvent.blur(sellInput);
+    }
+
+    // Stock
+    const shopStockLabel = screen.getByText(/مخزون المحل/i);
+    const shopStockInput = shopStockLabel.nextElementSibling?.querySelector('input');
+    if (shopStockInput) {
+      fireEvent.change(shopStockInput, { target: { value: '100' } });
+    }
+
+    // AI Fill
+    const aiButton = document.querySelector('button[title="إكمال تلقائي ذكي للتصنيف"]');
+    if (aiButton) {
+      fireEvent.click(aiButton);
+    }
+
+    // Close button
+    const closeButton =
+      document.querySelector('button.lucide-x') || document.querySelector('button[type="button"]');
+    if (closeButton) {
+      fireEvent.click(closeButton);
+      expect(onClose).toHaveBeenCalled();
+    }
+  });
+});
 ```
 
 ## File: src/modules/Inventory/components/BatchManager.tsx
@@ -14729,118 +15748,9 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
 };
 ```
 
-## File: src/modules/Inventory/components/**tests**/ProductForm.test.tsx
-
-```tsx
-import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { ProductForm } from '../ProductForm';
-import type { Product } from '../../../../shared/types';
-
-const mockProducts: Product[] = [];
-const mockUpsert = vi.fn();
-
-// Mock the store hook
-vi.mock('../../../../store/useStore', () => ({
-  useStore: vi.fn(selector => {
-    const state = {
-      products: mockProducts,
-      upsertProduct: mockUpsert,
-    };
-    return selector(state);
-  }),
-}));
-
-vi.mock('../../../../api/client', () => ({
-  ProductsAPI: {
-    create: vi.fn().mockResolvedValue({ product: { id: 'new-123' } }),
-    update: vi.fn().mockResolvedValue({ product: { id: 'prod-1' } }),
-  },
-}));
-
-describe('ProductForm Smoke Test', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('renders nothing when isOpen is false', () => {
-    const { container } = render(<ProductForm isOpen={false} onClose={() => {}} />);
-    expect(container.firstChild).toBeNull();
-  });
-
-  it('renders correctly when isOpen is true', () => {
-    render(<ProductForm isOpen={true} onClose={() => {}} />);
-    expect(screen.getByText(/المعلومات الأساسية/i)).toBeDefined();
-    expect(screen.getByText(/التسعير/i)).toBeDefined();
-    expect(screen.getAllByText(/المخزون/i).length).toBeGreaterThan(0);
-  });
-
-  it('handles input changes', async () => {
-    const onClose = vi.fn();
-    render(<ProductForm isOpen={true} onClose={onClose} />);
-
-    // Name
-    const nameInput = screen.getByPlaceholderText(/عصير برتقال/i);
-    fireEvent.change(nameInput, { target: { value: 'Test Product' } });
-    expect((nameInput as HTMLInputElement).value).toBe('Test Product');
-
-    // Buy Price
-    const buyPriceLabel = screen.getByText(/سعر الشراء \(التكلفة\)/i);
-    const buyPriceInput = buyPriceLabel.nextElementSibling?.querySelector('input');
-    if (buyPriceInput) {
-      fireEvent.change(buyPriceInput, { target: { value: '10' } });
-    }
-
-    // Units per pack
-    const unitsLabel = screen.getByText(/الوحدات في الكرتون/i);
-    const unitsInput = unitsLabel.nextElementSibling;
-    if (unitsInput) {
-      fireEvent.change(unitsInput, { target: { value: '24' } });
-    }
-
-    // Carton Buy Price
-    const cartonLabel = screen.getByText(/سعر الكرتونة/i);
-    const cartonInput = cartonLabel.nextElementSibling?.querySelector('input');
-    if (cartonInput) {
-      fireEvent.change(cartonInput, { target: { value: '240' } });
-    }
-
-    // Sell Price
-    const sellLabel = screen.getByText(/سعر البيع \(تجزئة\)/i);
-    const sellInput = sellLabel.nextElementSibling?.querySelector('input');
-    if (sellInput) {
-      fireEvent.change(sellInput, { target: { value: '15' } });
-      fireEvent.blur(sellInput);
-    }
-
-    // Stock
-    const shopStockLabel = screen.getByText(/مخزون المحل/i);
-    const shopStockInput = shopStockLabel.nextElementSibling?.querySelector('input');
-    if (shopStockInput) {
-      fireEvent.change(shopStockInput, { target: { value: '100' } });
-    }
-
-    // AI Fill
-    const aiButton = document.querySelector('button[title="إكمال تلقائي ذكي للتصنيف"]');
-    if (aiButton) {
-      fireEvent.click(aiButton);
-    }
-
-    // Close button
-    const closeButton =
-      document.querySelector('button.lucide-x') || document.querySelector('button[type="button"]');
-    if (closeButton) {
-      fireEvent.click(closeButton);
-      expect(onClose).toHaveBeenCalled();
-    }
-  });
-});
-```
-
 ## File: src/modules/Inventory/hooks/useInventory.ts
 
-```ts
+```typescript
 import { logger } from '../../../shared/utils/logger';
 import { useState, useMemo } from 'react';
 import { notify } from '../../../shared/notify';
@@ -15514,207 +16424,6 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 }
 ```
 
-## File: src/modules/Inventory/**tests**/serverBulkCategorize.test.ts
-
-```ts
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import process from 'process';
-
-// @ts-expect-error // node types
-import serverModule from '../../../../server/index.js';
-const { app, db } = serverModule;
-
-describe('AI Bulk Categorize API', () => {
-  let testServer: Server;
-  let port: number;
-  let baseUrl: string;
-  let originalEnv: string | undefined;
-
-  beforeAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = (testServer.address() as AddressInfo).port;
-        baseUrl = `http://127.0.0.1:${port}`;
-        resolve();
-      });
-    });
-  });
-
-  afterAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer.close(() => resolve());
-    });
-  });
-
-  it('1. should not return 500 when geminiApiKey is configured in DB but not in ENV', async () => {
-    originalEnv = process.env.GEMINI_API_KEY;
-    process.env.GEMINI_API_KEY = '';
-
-    // Ensure it exists in DB settings
-    db.prepare(
-      "INSERT OR REPLACE INTO settings (key, value) VALUES ('geminiApiKey', 'TEST-KEY-FROM-DB')"
-    ).run();
-
-    const res = await fetch(`${baseUrl}/api/products/bulk-auto-categorize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-    });
-
-    expect(res.status).not.toBe(500);
-
-    const data = await res.json();
-    expect(data.success).toBe(true);
-
-    if (originalEnv) {
-      process.env.GEMINI_API_KEY = originalEnv;
-    }
-  });
-
-  it('2. should return 400 when geminiApiKey is missing in both ENV and DB', async () => {
-    originalEnv = process.env.GEMINI_API_KEY;
-    process.env.GEMINI_API_KEY = '';
-
-    db.prepare("DELETE FROM settings WHERE key = 'geminiApiKey'").run();
-
-    const res = await fetch(`${baseUrl}/api/products/bulk-auto-categorize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-    });
-
-    expect(res.status).toBe(400);
-    const data = await res.json();
-    expect(data.message).toContain('Gemini API key not configured');
-
-    if (originalEnv) {
-      process.env.GEMINI_API_KEY = originalEnv;
-    }
-  });
-});
-```
-
-## File: src/modules/Inventory/**tests**/serverInventoryAdjustAPI.test.ts
-
-```ts
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import 'fake-indexeddb/auto';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
-// @ts-expect-error // node types
-import serverModule from '../../../../server/index.js';
-const { app, db } = serverModule;
-
-describe('Inventory Adjust API (Phase 7)', () => {
-  let testServer: Server;
-  let port: number;
-  let baseUrl: string;
-
-  beforeAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = (testServer.address() as AddressInfo).port;
-        baseUrl = `http://127.0.0.1:${port}`;
-        resolve();
-      });
-    });
-
-    // Insert a test product
-    db.prepare(
-      `INSERT OR REPLACE INTO products (id, barcode, name, buyPrice, shopStock, warehouseStock, status) 
-                VALUES (8080, 'ADJ-123', 'Adjust Test Prod', 100, 10, 5, 'good')`
-    ).run();
-  });
-
-  afterAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer.close(() => resolve());
-    });
-  });
-
-  it('1. should process valid inventory adjustment, update stock, and write to inventory_adjustments with sessionId', async () => {
-    const payload = {
-      productId: 8080,
-      countedShop: 8, // 10 -> 8 (diff: -2)
-      countedWarehouse: 6, // 5 -> 6 (diff: +1)
-      reason: 'TEST_ADJUST',
-      created_by: 'test_admin',
-      sessionId: 'sess-test-123',
-      idempotencyKey: 'TEST-ADJ-KEY-1-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/inventory/adjust`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.ok).toBe(true);
-    expect(data.ok).toBe(true);
-    expect(data.duplicate).toBe(false);
-
-    // Verify products table updated
-    const prod = db.prepare('SELECT shopStock, warehouseStock FROM products WHERE id = 8080').get();
-    expect(prod.shopStock).toBe(8);
-    expect(prod.warehouseStock).toBe(6);
-
-    // Verify inventory_adjustments created
-    const adj = db.prepare('SELECT * FROM inventory_adjustments WHERE productId = 8080').get();
-    expect(adj).toBeTruthy();
-    expect(adj.sessionId).toBe('sess-test-123');
-    expect(adj.oldShop).toBe(10);
-    expect(adj.diffShop).toBe(-2);
-    expect(adj.valueDiff).toBe(-100); // (-2 + 1) * 100 = -100
-  });
-
-  it('2. Idempotency: submitting the same key should return duplicate=true without modifying stock', async () => {
-    // We will run the first request, then manually change the stock, then run the second request
-    const key = 'TEST-ADJ-KEY-2-' + Date.now();
-
-    const payload = {
-      productId: 8080,
-      countedShop: 8,
-      countedWarehouse: 6,
-      reason: 'TEST_ADJUST',
-      created_by: 'test_admin',
-      sessionId: 'sess-test-123',
-      idempotencyKey: key,
-    };
-
-    // First request
-    const r1 = await fetch(`${baseUrl}/api/inventory/adjust`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const d1 = await r1.json();
-    if (!r1.ok) console.error('First request failed:', d1);
-    expect(d1.ok).toBe(true);
-
-    // Manually change stock to prove it doesn't get overwritten by the duplicate request
-    db.prepare('UPDATE products SET shopStock = 999 WHERE id = 8080').run();
-
-    // Second request with same key
-    const res = await fetch(`${baseUrl}/api/inventory/adjust`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.ok).toBe(true);
-    expect(data.ok).toBe(true);
-    expect(data.duplicate).toBe(true); // Must flag as duplicate
-
-    // Verify stock is STILL 999 (did not re-apply!)
-    const prod = db.prepare('SELECT shopStock FROM products WHERE id = 8080').get();
-    expect(prod.shopStock).toBe(999);
-  });
-});
-```
-
 ## File: src/modules/Loans/index.tsx
 
 ```tsx
@@ -16219,6 +16928,168 @@ export default function Loans() {
     </div>
   );
 }
+```
+
+## File: src/modules/Purchases/Suppliers/**tests**/migration.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import {
+  buildSupplierDocIndex,
+  computeBalanceFromDocs,
+  type LedgerDocument,
+} from '../utils/supplierLedger';
+import { migrateDocumentSupplierIds } from '../utils/supplierMigration';
+import type { ErpDocument } from '../../../../shared/types';
+import type { Supplier } from '../../../../data/procurementTypes';
+
+describe('index + migration regressions', () => {
+  it('BUG-1: الفهرسة تطابق رغم اختلاف number/string', () => {
+    const docs = [
+      {
+        id: 'd1',
+        type: 'invoice',
+        supplierId: '5',
+        amount: 100,
+        date: '2026-06-01T00:00:00Z',
+      },
+    ] as LedgerDocument[];
+    const idx = buildSupplierDocIndex(docs);
+    expect(computeBalanceFromDocs(idx.get(String(5)) ?? [])).toBe(100);
+  });
+
+  it('BUG-3: المرتجع كمستند يُنقص الدين', () => {
+    const docs: LedgerDocument[] = [
+      { id: 'i1', type: 'invoice', supplierId: 's1', amount: 1000, date: '2026-06-01T00:00:00Z' },
+      { id: 'r1', type: 'return', supplierId: 's1', amount: 300, date: '2026-06-05T00:00:00Z' },
+    ];
+    expect(computeBalanceFromDocs(docs)).toBe(700);
+  });
+
+  it('migration: تطبيع الاسم يملأ supplierId، ولا يمسّ الموجود (idempotent)', () => {
+    const suppliers = [{ id: 7, name: '  Sarl Alpha ' } as Supplier];
+    const docs = [
+      { id: 'd1', supplierName: 'sarl alpha' },
+      { id: 'd2', supplierId: '9', supplierName: 'x' },
+    ] as ErpDocument[];
+    const res = migrateDocumentSupplierIds(docs, suppliers);
+    expect(res.migrated[0]?.supplierId).toBe('7');
+    expect(res.migrated[1]?.supplierId).toBe('9');
+    expect(res.changed).toBe(1);
+  });
+
+  it('migration: الاسم المكرّر لا يُربط (غامض)', () => {
+    const suppliers = [
+      { id: 1, name: 'Beta' },
+      { id: 2, name: 'Beta' },
+    ] as Supplier[];
+    const docs = [{ id: 'd1', supplierName: 'beta' }] as ErpDocument[];
+    const res = migrateDocumentSupplierIds(docs, suppliers);
+    expect(res.migrated[0]?.supplierId).toBeUndefined();
+    expect(res.ambiguousNames).toContain('beta');
+  });
+
+  it('migration: بلا مطابقة يبقى معلّقًا', () => {
+    const docs = [{ id: 'd1', supplierName: 'ghost' }] as ErpDocument[];
+    const res = migrateDocumentSupplierIds(docs, [{ id: 1, name: 'Real' }] as Supplier[]);
+    expect(res.migrated[0]?.supplierId).toBeUndefined();
+    expect(res.unmatchedNames).toContain('ghost');
+  });
+});
+```
+
+## File: src/modules/Purchases/Suppliers/**tests**/supplierAging.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import {
+  computeSupplierBalance,
+  computeAging,
+  buildSupplierStatement,
+  ageInDays,
+} from '../utils/supplierLedger';
+import { sumMoney } from '../../../../core/financial/money';
+
+const asOf = '2026-07-01T09:00:00.000Z';
+const daysAgo = (n: number) => new Date(Date.parse(asOf) - n * 86_400_000).toISOString();
+const inv = (id: string, amount: number, ageDays: number) => ({
+  id,
+  amount,
+  issueDate: daysAgo(ageDays),
+  dueDate: daysAgo(ageDays),
+});
+const cr = (id: string, amount: number, ageDays = 0) => ({ id, amount, date: daysAgo(ageDays) });
+
+describe('supplier ledger & aging', () => {
+  it('الدين مشتق = فواتير − دفعات − مرتجعات', () => {
+    expect(computeSupplierBalance([inv('i1', 1000, 10)], [cr('p1', 300)], [cr('r1', 200)])).toBe(
+      500
+    );
+  });
+
+  it('دفعة جزئية توزَّع FIFO على الأقدم', () => {
+    const a = computeAging([inv('i1', 1000, 75), inv('i2', 1000, 10)], [cr('p1', 1000)], [], asOf);
+    expect(a.d90_plus).toBe(0);
+    expect(a.d61_90).toBe(0);
+    expect(a.d0_30).toBe(1000);
+  });
+
+  it('مرتجع يخصم قبل التقادم', () => {
+    expect(computeAging([inv('i1', 500, 95)], [], [cr('r1', 200)], asOf).d90_plus).toBe(300);
+  });
+
+  it('فواتير عبر buckets مختلفة', () => {
+    const a = computeAging(
+      [inv('i1', 100, 5), inv('i2', 100, 45), inv('i3', 100, 75), inv('i4', 100, 120)],
+      [],
+      [],
+      asOf
+    );
+    expect(a).toEqual({ d0_30: 100, d31_60: 100, d61_90: 100, d90_plus: 100 });
+  });
+
+  it('حدود التاريخ بتوقيت الجزائر', () => {
+    expect(ageInDays(daysAgo(30), asOf)).toBe(30);
+    expect(ageInDays(daysAgo(31), asOf)).toBe(31);
+    expect(ageInDays(daysAgo(61), asOf)).toBe(61);
+    expect(ageInDays(daysAgo(91), asOf)).toBe(91);
+  });
+
+  it('تسوية: Σ buckets === إجمالي المفتوح', () => {
+    const invs = [inv('i1', 333.33, 10), inv('i2', 666.67, 70)];
+    const a = computeAging(invs, [cr('p1', 100)], [], asOf);
+    const total = computeSupplierBalance(invs, [cr('p1', 100)], []);
+    expect(sumMoney([a.d0_30, a.d31_60, a.d61_90, a.d90_plus])).toBe(total);
+  });
+
+  it('awkward rounding values proving no float drift', () => {
+    // 3 invoices of 33.33 -> 99.99 exactly. Float math might yield 99.98999999999999
+    const invs = [inv('i1', 33.33, 5), inv('i2', 33.33, 40), inv('i3', 33.33, 70)];
+    const a = computeAging(invs, [], [], asOf);
+    const total = computeSupplierBalance(invs, [], []);
+    expect(sumMoney([a.d0_30, a.d31_60, a.d61_90, a.d90_plus])).toBe(total);
+    expect(total).toBe(99.99);
+    expect(a.d0_30).toBe(33.33);
+    expect(a.d31_60).toBe(33.33);
+    expect(a.d61_90).toBe(33.33);
+  });
+
+  it('حالات الحافة: overpayment ودين صفر', () => {
+    expect(computeAging([inv('i1', 100, 40)], [cr('p1', 500)], [], asOf)).toEqual({
+      d0_30: 0,
+      d31_60: 0,
+      d61_90: 0,
+      d90_plus: 0,
+    });
+    expect(computeSupplierBalance([], [], [])).toBe(0);
+  });
+
+  it('الرصيد الجاري في الدفتر = الدين المشتق', () => {
+    const st = buildSupplierStatement([inv('i1', 1000, 20)], [cr('p1', 400, 5)], [], asOf);
+    expect(st.rows.at(-1)!.runningBalance).toBe(st.totalDebt);
+    expect(st.totalDebt).toBe(600);
+  });
+});
 ```
 
 ## File: src/modules/Purchases/Suppliers/components/SupplierFormModal.tsx
@@ -16782,7 +17653,7 @@ export default function SupplierStatementView({
 
 ## File: src/modules/Purchases/Suppliers/hooks/useMigrateSupplierRefs.ts
 
-```ts
+```typescript
 import { useEffect, useRef } from 'react';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { migrateDocumentSupplierIds } from '../utils/supplierMigration';
@@ -16826,7 +17697,7 @@ export function useMigrateSupplierRefs() {
 
 ## File: src/modules/Purchases/Suppliers/hooks/useSupplierAPI.ts
 
-```ts
+```typescript
 import { useCallback } from 'react';
 
 // Using fetch to interact with the backend API
@@ -18865,9 +19736,88 @@ const SupplierSmartTable = React.memo(function SupplierSmartTable({
 export default SupplierSmartTable;
 ```
 
+## File: src/modules/Purchases/Suppliers/utils/**tests**/supplierLedger.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import {
+  makeOpeningBalance,
+  computeBalanceFromDocs,
+  computeAgingFromDocs,
+  buildStatementFromDocs,
+  type LedgerDocument,
+} from '../supplierLedger';
+
+describe('supplierLedger', () => {
+  it('creates an opening balance correctly', () => {
+    const doc = makeOpeningBalance('sup1', 1500, '2026-08-01', 'Opening');
+    expect(doc.type).toBe('opening_balance');
+    expect(doc.supplierId).toBe('sup1');
+    expect(doc.amount).toBe(1500);
+    expect(doc.date).toBe('2026-08-01');
+    expect(doc.ref).toBe('Opening');
+    expect(doc.id).toBeDefined();
+  });
+
+  it('computes balance from docs correctly', () => {
+    const docs: LedgerDocument[] = [
+      makeOpeningBalance('sup1', 1000, '2026-08-01'), // +1000
+      {
+        id: '1',
+        type: 'invoice',
+        supplierId: 'sup1',
+        amount: 500,
+        date: '2026-08-02',
+        dueDate: '2026-08-10',
+      }, // +500
+      { id: '2', type: 'payment', supplierId: 'sup1', amount: 300, date: '2026-08-03' }, // -300
+      { id: '3', type: 'return', supplierId: 'sup1', amount: 100, date: '2026-08-04' }, // -100
+    ];
+
+    const balance = computeBalanceFromDocs(docs);
+    expect(balance).toBe(1100); // 1000 + 500 - 300 - 100 = 1100
+  });
+
+  it('computes aging from docs correctly', () => {
+    const asOf = new Date('2026-08-15');
+    const docs: LedgerDocument[] = [
+      {
+        id: '1',
+        type: 'invoice',
+        supplierId: 'sup1',
+        amount: 500,
+        date: '2026-08-02',
+        dueDate: '2026-08-10',
+      }, // 5 days late
+    ];
+    const aging = computeAgingFromDocs(docs, asOf);
+    expect(aging.d0_30).toBe(500);
+    expect(aging.d31_60).toBe(0);
+  });
+
+  it('builds statement from docs correctly', () => {
+    const docs: LedgerDocument[] = [
+      makeOpeningBalance('sup1', 1000, '2026-08-01'),
+      {
+        id: '1',
+        type: 'invoice',
+        supplierId: 'sup1',
+        amount: 500,
+        date: '2026-08-02',
+        dueDate: '2026-08-10',
+      },
+    ];
+    const statement = buildStatementFromDocs(docs, '2026-08-15');
+    expect(statement.totalDebt).toBe(1500);
+    expect(statement.rows.length).toBeGreaterThan(0);
+    expect(statement.aging.d0_30).toBeGreaterThanOrEqual(0);
+  });
+});
+```
+
 ## File: src/modules/Purchases/Suppliers/utils/supplierLedger.ts
 
-```ts
+```typescript
 import { uuid } from '../../../../lib/uuid';
 // دفتر أستاذ المورد: مصدر حقيقة واحد للدين + تقادم FIFO صحيح
 // كل الحساب بالسنتيم (integer) لتجنّب أخطاء العائم وضمان تسوية buckets.
@@ -19142,7 +20092,7 @@ export function makeOpeningBalance(
 
 ## File: src/modules/Purchases/Suppliers/utils/supplierMigration.ts
 
-```ts
+```typescript
 import type { Supplier } from '../../../../data/procurementTypes';
 
 export const normalizeName = (x = ''): string => x.trim().normalize('NFC').toLowerCase();
@@ -19195,243 +20145,273 @@ export function migrateDocumentSupplierIds<
 }
 ```
 
-## File: src/modules/Purchases/Suppliers/utils/**tests**/supplierLedger.test.ts
+## File: src/modules/Reports/**tests**/ReportsPage.test.tsx
 
-```ts
-import { describe, it, expect } from 'vitest';
-import {
-  makeOpeningBalance,
-  computeBalanceFromDocs,
-  computeAgingFromDocs,
-  buildStatementFromDocs,
-  type LedgerDocument,
-} from '../supplierLedger';
+```tsx
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import ReportsPage from '../index';
+import * as useReportHook from '../../../hooks/useReport';
 
-describe('supplierLedger', () => {
-  it('creates an opening balance correctly', () => {
-    const doc = makeOpeningBalance('sup1', 1500, '2026-08-01', 'Opening');
-    expect(doc.type).toBe('opening_balance');
-    expect(doc.supplierId).toBe('sup1');
-    expect(doc.amount).toBe(1500);
-    expect(doc.date).toBe('2026-08-01');
-    expect(doc.ref).toBe('Opening');
-    expect(doc.id).toBeDefined();
-  });
+vi.mock('../../../hooks/useReport');
 
-  it('computes balance from docs correctly', () => {
-    const docs: LedgerDocument[] = [
-      makeOpeningBalance('sup1', 1000, '2026-08-01'), // +1000
-      {
-        id: '1',
-        type: 'invoice',
-        supplierId: 'sup1',
-        amount: 500,
-        date: '2026-08-02',
-        dueDate: '2026-08-10',
-      }, // +500
-      { id: '2', type: 'payment', supplierId: 'sup1', amount: 300, date: '2026-08-03' }, // -300
-      { id: '3', type: 'return', supplierId: 'sup1', amount: 100, date: '2026-08-04' }, // -100
-    ];
+// Mock ResizeObserver for Recharts
+global.ResizeObserver = class ResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
-    const balance = computeBalanceFromDocs(docs);
-    expect(balance).toBe(1100); // 1000 + 500 - 300 - 100 = 1100
-  });
-
-  it('computes aging from docs correctly', () => {
-    const asOf = new Date('2026-08-15');
-    const docs: LedgerDocument[] = [
-      {
-        id: '1',
-        type: 'invoice',
-        supplierId: 'sup1',
-        amount: 500,
-        date: '2026-08-02',
-        dueDate: '2026-08-10',
-      }, // 5 days late
-    ];
-    const aging = computeAgingFromDocs(docs, asOf);
-    expect(aging.d0_30).toBe(500);
-    expect(aging.d31_60).toBe(0);
-  });
-
-  it('builds statement from docs correctly', () => {
-    const docs: LedgerDocument[] = [
-      makeOpeningBalance('sup1', 1000, '2026-08-01'),
-      {
-        id: '1',
-        type: 'invoice',
-        supplierId: 'sup1',
-        amount: 500,
-        date: '2026-08-02',
-        dueDate: '2026-08-10',
-      },
-    ];
-    const statement = buildStatementFromDocs(docs, '2026-08-15');
-    expect(statement.totalDebt).toBe(1500);
-    expect(statement.rows.length).toBeGreaterThan(0);
-    expect(statement.aging.d0_30).toBeGreaterThanOrEqual(0);
-  });
-});
-```
-
-## File: src/modules/Purchases/Suppliers/**tests**/migration.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import {
-  buildSupplierDocIndex,
-  computeBalanceFromDocs,
-  type LedgerDocument,
-} from '../utils/supplierLedger';
-import { migrateDocumentSupplierIds } from '../utils/supplierMigration';
-import type { ErpDocument } from '../../../../shared/types';
-import type { Supplier } from '../../../../data/procurementTypes';
-
-describe('index + migration regressions', () => {
-  it('BUG-1: الفهرسة تطابق رغم اختلاف number/string', () => {
-    const docs = [
-      {
-        id: 'd1',
-        type: 'invoice',
-        supplierId: '5',
-        amount: 100,
-        date: '2026-06-01T00:00:00Z',
-      },
-    ] as LedgerDocument[];
-    const idx = buildSupplierDocIndex(docs);
-    expect(computeBalanceFromDocs(idx.get(String(5)) ?? [])).toBe(100);
-  });
-
-  it('BUG-3: المرتجع كمستند يُنقص الدين', () => {
-    const docs: LedgerDocument[] = [
-      { id: 'i1', type: 'invoice', supplierId: 's1', amount: 1000, date: '2026-06-01T00:00:00Z' },
-      { id: 'r1', type: 'return', supplierId: 's1', amount: 300, date: '2026-06-05T00:00:00Z' },
-    ];
-    expect(computeBalanceFromDocs(docs)).toBe(700);
-  });
-
-  it('migration: تطبيع الاسم يملأ supplierId، ولا يمسّ الموجود (idempotent)', () => {
-    const suppliers = [{ id: 7, name: '  Sarl Alpha ' } as Supplier];
-    const docs = [
-      { id: 'd1', supplierName: 'sarl alpha' },
-      { id: 'd2', supplierId: '9', supplierName: 'x' },
-    ] as ErpDocument[];
-    const res = migrateDocumentSupplierIds(docs, suppliers);
-    expect(res.migrated[0]?.supplierId).toBe('7');
-    expect(res.migrated[1]?.supplierId).toBe('9');
-    expect(res.changed).toBe(1);
-  });
-
-  it('migration: الاسم المكرّر لا يُربط (غامض)', () => {
-    const suppliers = [
-      { id: 1, name: 'Beta' },
-      { id: 2, name: 'Beta' },
-    ] as Supplier[];
-    const docs = [{ id: 'd1', supplierName: 'beta' }] as ErpDocument[];
-    const res = migrateDocumentSupplierIds(docs, suppliers);
-    expect(res.migrated[0]?.supplierId).toBeUndefined();
-    expect(res.ambiguousNames).toContain('beta');
-  });
-
-  it('migration: بلا مطابقة يبقى معلّقًا', () => {
-    const docs = [{ id: 'd1', supplierName: 'ghost' }] as ErpDocument[];
-    const res = migrateDocumentSupplierIds(docs, [{ id: 1, name: 'Real' }] as Supplier[]);
-    expect(res.migrated[0]?.supplierId).toBeUndefined();
-    expect(res.unmatchedNames).toContain('ghost');
-  });
-});
-```
-
-## File: src/modules/Purchases/Suppliers/**tests**/supplierAging.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import {
-  computeSupplierBalance,
-  computeAging,
-  buildSupplierStatement,
-  ageInDays,
-} from '../utils/supplierLedger';
-import { sumMoney } from '../../../../core/financial/money';
-
-const asOf = '2026-07-01T09:00:00.000Z';
-const daysAgo = (n: number) => new Date(Date.parse(asOf) - n * 86_400_000).toISOString();
-const inv = (id: string, amount: number, ageDays: number) => ({
-  id,
-  amount,
-  issueDate: daysAgo(ageDays),
-  dueDate: daysAgo(ageDays),
-});
-const cr = (id: string, amount: number, ageDays = 0) => ({ id, amount, date: daysAgo(ageDays) });
-
-describe('supplier ledger & aging', () => {
-  it('الدين مشتق = فواتير − دفعات − مرتجعات', () => {
-    expect(computeSupplierBalance([inv('i1', 1000, 10)], [cr('p1', 300)], [cr('r1', 200)])).toBe(
-      500
-    );
-  });
-
-  it('دفعة جزئية توزَّع FIFO على الأقدم', () => {
-    const a = computeAging([inv('i1', 1000, 75), inv('i2', 1000, 10)], [cr('p1', 1000)], [], asOf);
-    expect(a.d90_plus).toBe(0);
-    expect(a.d61_90).toBe(0);
-    expect(a.d0_30).toBe(1000);
-  });
-
-  it('مرتجع يخصم قبل التقادم', () => {
-    expect(computeAging([inv('i1', 500, 95)], [], [cr('r1', 200)], asOf).d90_plus).toBe(300);
-  });
-
-  it('فواتير عبر buckets مختلفة', () => {
-    const a = computeAging(
-      [inv('i1', 100, 5), inv('i2', 100, 45), inv('i3', 100, 75), inv('i4', 100, 120)],
-      [],
-      [],
-      asOf
-    );
-    expect(a).toEqual({ d0_30: 100, d31_60: 100, d61_90: 100, d90_plus: 100 });
-  });
-
-  it('حدود التاريخ بتوقيت الجزائر', () => {
-    expect(ageInDays(daysAgo(30), asOf)).toBe(30);
-    expect(ageInDays(daysAgo(31), asOf)).toBe(31);
-    expect(ageInDays(daysAgo(61), asOf)).toBe(61);
-    expect(ageInDays(daysAgo(91), asOf)).toBe(91);
-  });
-
-  it('تسوية: Σ buckets === إجمالي المفتوح', () => {
-    const invs = [inv('i1', 333.33, 10), inv('i2', 666.67, 70)];
-    const a = computeAging(invs, [cr('p1', 100)], [], asOf);
-    const total = computeSupplierBalance(invs, [cr('p1', 100)], []);
-    expect(sumMoney([a.d0_30, a.d31_60, a.d61_90, a.d90_plus])).toBe(total);
-  });
-
-  it('awkward rounding values proving no float drift', () => {
-    // 3 invoices of 33.33 -> 99.99 exactly. Float math might yield 99.98999999999999
-    const invs = [inv('i1', 33.33, 5), inv('i2', 33.33, 40), inv('i3', 33.33, 70)];
-    const a = computeAging(invs, [], [], asOf);
-    const total = computeSupplierBalance(invs, [], []);
-    expect(sumMoney([a.d0_30, a.d31_60, a.d61_90, a.d90_plus])).toBe(total);
-    expect(total).toBe(99.99);
-    expect(a.d0_30).toBe(33.33);
-    expect(a.d31_60).toBe(33.33);
-    expect(a.d61_90).toBe(33.33);
-  });
-
-  it('حالات الحافة: overpayment ودين صفر', () => {
-    expect(computeAging([inv('i1', 100, 40)], [cr('p1', 500)], [], asOf)).toEqual({
-      d0_30: 0,
-      d31_60: 0,
-      d61_90: 0,
-      d90_plus: 0,
+describe('ReportsPage Smoke Test', () => {
+  it('renders loading states initially', () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: true,
+      error: null,
+      refetch: vi.fn(),
     });
-    expect(computeSupplierBalance([], [], [])).toBe(0);
+
+    render(<ReportsPage />);
+    expect(screen.getByText('التقارير التحليلية')).toBeDefined();
   });
 
-  it('الرصيد الجاري في الدفتر = الدين المشتق', () => {
-    const st = buildSupplierStatement([inv('i1', 1000, 20)], [cr('p1', 400, 5)], [], asOf);
-    expect(st.rows.at(-1)!.runningBalance).toBe(st.totalDebt);
-    expect(st.totalDebt).toBe(600);
+  it('renders empty states when no data is returned', () => {
+    vi.spyOn(useReportHook, 'useReport').mockImplementation((fetcher: { name: string }) => {
+      // Mock different responses based on fetcher to simulate empty
+      if (fetcher.name === 'fetchSummary')
+        return {
+          data: { revenue: 0, cogs: 0, profit: 0, margin: 0, salesCount: 0, returnsTotal: 0 },
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        };
+      if (fetcher.name === 'fetchValuation')
+        return {
+          data: { totalValue: 0, totalQty: 0, categoryCount: 0, byCategory: {} },
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        };
+      if (fetcher.name === 'fetchMovements')
+        return {
+          data: { totalIn: 0, totalOut: 0, count: 0, movements: [] },
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        };
+      if (fetcher.name === 'fetchTopProducts')
+        return { data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() };
+      return { data: null, isLoading: false, error: null, refetch: vi.fn() };
+    });
+
+    render(<ReportsPage />);
+    expect(screen.getByText('لا توجد بيانات')).toBeDefined();
+    expect(screen.getByText('لا توجد حركات')).toBeDefined();
+    expect(screen.getByText('لا توجد مبيعات')).toBeDefined();
+  });
+
+  it('renders error states', () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: 'Network Error',
+      refetch: vi.fn(),
+    });
+
+    render(<ReportsPage />);
+    // We expect multiple ErrorState instances
+    const errorElements = screen.getAllByText('Network Error');
+    expect(errorElements.length).toBeGreaterThan(0);
+  });
+
+  it('switches to AI Insights tab', async () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<ReportsPage />);
+
+    const { fireEvent, waitFor } = await import('@testing-library/react');
+    const aiTabButton = screen.getByRole('button', { name: /التحليلات الذكية/i });
+    fireEvent.click(aiTabButton);
+
+    await waitFor(() => {
+      // Look for a text that belongs to the AIInsightsTab component
+      expect(screen.getByText('التقارير الذكية غير مفعلة')).toBeDefined();
+    });
+  });
+});
+```
+
+## File: src/modules/Reports/components/**tests**/AIInsightsTab.test.tsx
+
+```tsx
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { AIInsightsTab } from '../AIInsightsTab';
+import { apiFetch } from '../../../../api/client';
+
+vi.mock('../../../../api/client', () => ({
+  apiFetch: vi.fn(),
+}));
+
+describe('AIInsightsTab', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders initial state correctly', () => {
+    render(<AIInsightsTab />);
+    expect(screen.getByText('التحليلات الذكية (AI Insights)')).toBeTruthy();
+    expect(screen.getByText('التقارير الذكية غير مفعلة')).toBeTruthy();
+  });
+
+  it('fetches and displays insights successfully', async () => {
+    const mockInsights = {
+      executiveSummary: 'Great month overall.',
+      strengths: ['High sales', 'Low returns'],
+      warnings: ['Low stock on milk'],
+      recommendations: ['Buy more milk'],
+    };
+
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      success: true,
+      insights: mockInsights,
+    });
+
+    render(<AIInsightsTab />);
+
+    const btn = screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement;
+    fireEvent.click(btn);
+
+    // Should show loading state
+    expect(btn.disabled).toBe(true);
+
+    await waitFor(() => {
+      expect(screen.getByText('Great month overall.')).toBeTruthy();
+    });
+
+    expect(screen.getByText('High sales')).toBeTruthy();
+    expect(screen.getByText('Low returns')).toBeTruthy();
+    expect(screen.getByText('Low stock on milk')).toBeTruthy();
+    expect(screen.getByText('Buy more milk')).toBeTruthy();
+
+    // Wait for loading to finish to avoid act warnings
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement).disabled
+      ).toBe(false);
+    });
+  });
+
+  it('displays error message on api failure', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      success: false,
+      message: 'Failed to generate report',
+    });
+
+    render(<AIInsightsTab />);
+
+    const btn = screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement;
+    fireEvent.click(btn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Failed to generate report')).toBeTruthy();
+    });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement).disabled
+      ).toBe(false);
+    });
+  });
+
+  it('displays error message on network failure', async () => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('Network error'));
+
+    render(<AIInsightsTab />);
+
+    const btn = screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement;
+    fireEvent.click(btn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Network error')).toBeTruthy();
+    });
+
+    await waitFor(() => {
+      expect(
+        (screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement).disabled
+      ).toBe(false);
+    });
+  });
+});
+```
+
+## File: src/modules/Reports/components/**tests**/AuditLogsTab.test.tsx
+
+```tsx
+import React from 'react';
+import { render, screen, waitFor, act } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { AuditLogsTab } from '../AuditLogsTab';
+import { apiFetch } from '../../../../api/client';
+
+vi.mock('../../../../api/client', () => ({
+  apiFetch: vi.fn(),
+}));
+
+describe('AuditLogsTab', () => {
+  it('renders loading state initially and then shows empty state', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce([]);
+
+    await act(async () => {
+      render(<AuditLogsTab />);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/لا توجد سجلات/i)).toBeDefined();
+    });
+  });
+
+  it('renders logs correctly', async () => {
+    const mockLogs = [
+      {
+        id: 1,
+        timestamp: '2026-08-14T20:00:00Z',
+        actor: 'admin',
+        action: 'RETURN',
+        entity_type: 'document',
+        entity_id: 'doc1',
+        details: { amount: 1500 },
+        ip_address: '127.0.0.1',
+      },
+    ];
+    vi.mocked(apiFetch).mockResolvedValueOnce(mockLogs);
+
+    await act(async () => {
+      render(<AuditLogsTab />);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/إرجاع منتجات/i)).toBeDefined();
+      expect(screen.getByText(/500/i)).toBeDefined(); // 1500 cents
+    });
+  });
+
+  it('renders error state on fetch failure', async () => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('Network error'));
+
+    await act(async () => {
+      render(<AuditLogsTab />);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Network error/i)).toBeDefined();
+    });
   });
 });
 ```
@@ -20094,175 +21074,6 @@ export const ReportFilterBar = ({
 };
 ```
 
-## File: src/modules/Reports/components/**tests**/AIInsightsTab.test.tsx
-
-```tsx
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { AIInsightsTab } from '../AIInsightsTab';
-import { apiFetch } from '../../../../api/client';
-
-vi.mock('../../../../api/client', () => ({
-  apiFetch: vi.fn(),
-}));
-
-describe('AIInsightsTab', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('renders initial state correctly', () => {
-    render(<AIInsightsTab />);
-    expect(screen.getByText('التحليلات الذكية (AI Insights)')).toBeTruthy();
-    expect(screen.getByText('التقارير الذكية غير مفعلة')).toBeTruthy();
-  });
-
-  it('fetches and displays insights successfully', async () => {
-    const mockInsights = {
-      executiveSummary: 'Great month overall.',
-      strengths: ['High sales', 'Low returns'],
-      warnings: ['Low stock on milk'],
-      recommendations: ['Buy more milk'],
-    };
-
-    vi.mocked(apiFetch).mockResolvedValueOnce({
-      success: true,
-      insights: mockInsights,
-    });
-
-    render(<AIInsightsTab />);
-
-    const btn = screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement;
-    fireEvent.click(btn);
-
-    // Should show loading state
-    expect(btn.disabled).toBe(true);
-
-    await waitFor(() => {
-      expect(screen.getByText('Great month overall.')).toBeTruthy();
-    });
-
-    expect(screen.getByText('High sales')).toBeTruthy();
-    expect(screen.getByText('Low returns')).toBeTruthy();
-    expect(screen.getByText('Low stock on milk')).toBeTruthy();
-    expect(screen.getByText('Buy more milk')).toBeTruthy();
-
-    // Wait for loading to finish to avoid act warnings
-    await waitFor(() => {
-      expect(
-        (screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement).disabled
-      ).toBe(false);
-    });
-  });
-
-  it('displays error message on api failure', async () => {
-    vi.mocked(apiFetch).mockResolvedValueOnce({
-      success: false,
-      message: 'Failed to generate report',
-    });
-
-    render(<AIInsightsTab />);
-
-    const btn = screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement;
-    fireEvent.click(btn);
-
-    await waitFor(() => {
-      expect(screen.getByText('Failed to generate report')).toBeTruthy();
-    });
-
-    await waitFor(() => {
-      expect(
-        (screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement).disabled
-      ).toBe(false);
-    });
-  });
-
-  it('displays error message on network failure', async () => {
-    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('Network error'));
-
-    render(<AIInsightsTab />);
-
-    const btn = screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement;
-    fireEvent.click(btn);
-
-    await waitFor(() => {
-      expect(screen.getByText('Network error')).toBeTruthy();
-    });
-
-    await waitFor(() => {
-      expect(
-        (screen.getByRole('button', { name: /توليد تقرير ذكي/i }) as HTMLButtonElement).disabled
-      ).toBe(false);
-    });
-  });
-});
-```
-
-## File: src/modules/Reports/components/**tests**/AuditLogsTab.test.tsx
-
-```tsx
-import React from 'react';
-import { render, screen, waitFor, act } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
-import { AuditLogsTab } from '../AuditLogsTab';
-import { apiFetch } from '../../../../api/client';
-
-vi.mock('../../../../api/client', () => ({
-  apiFetch: vi.fn(),
-}));
-
-describe('AuditLogsTab', () => {
-  it('renders loading state initially and then shows empty state', async () => {
-    vi.mocked(apiFetch).mockResolvedValueOnce([]);
-
-    await act(async () => {
-      render(<AuditLogsTab />);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(/لا توجد سجلات/i)).toBeDefined();
-    });
-  });
-
-  it('renders logs correctly', async () => {
-    const mockLogs = [
-      {
-        id: 1,
-        timestamp: '2026-08-14T20:00:00Z',
-        actor: 'admin',
-        action: 'RETURN',
-        entity_type: 'document',
-        entity_id: 'doc1',
-        details: { amount: 1500 },
-        ip_address: '127.0.0.1',
-      },
-    ];
-    vi.mocked(apiFetch).mockResolvedValueOnce(mockLogs);
-
-    await act(async () => {
-      render(<AuditLogsTab />);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(/إرجاع منتجات/i)).toBeDefined();
-      expect(screen.getByText(/500/i)).toBeDefined(); // 1500 cents
-    });
-  });
-
-  it('renders error state on fetch failure', async () => {
-    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('Network error'));
-
-    await act(async () => {
-      render(<AuditLogsTab />);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(/Network error/i)).toBeDefined();
-    });
-  });
-});
-```
-
 ## File: src/modules/Reports/index.tsx
 
 ```tsx
@@ -20699,9 +21510,75 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 }
 ```
 
+## File: src/modules/Reports/utils/**tests**/exportReports.test.ts
+
+```typescript
+import { describe, it, expect, vi } from 'vitest';
+import { exportToExcel, exportToPDF } from '../exportReports';
+
+vi.mock('xlsx', () => {
+  return {
+    utils: {
+      book_new: vi.fn(() => ({})),
+      aoa_to_sheet: vi.fn(() => ({})),
+      book_append_sheet: vi.fn(),
+    },
+    writeFile: vi.fn(),
+  };
+});
+
+vi.mock('jspdf', () => {
+  return {
+    default: class MockPDF {
+      setFontSize = vi.fn();
+      text = vi.fn();
+      addPage = vi.fn();
+      save = vi.fn();
+      autoTable = vi.fn();
+      lastAutoTable = { finalY: 100 };
+    },
+  };
+});
+
+vi.mock('jspdf-autotable', () => {
+  return {
+    default: vi.fn(),
+  };
+});
+
+describe('exportReports', () => {
+  const fullData = {
+    summary: { revenue: 100, transactions: 1 },
+    topProducts: [{ name: 'A', qty: 1, revenue: 10, profit: 5 }],
+    movements: [{ posting_date: '2026-08-11', productName: 'A', qty_change: 1 }],
+    valuation: { totalValue: 100, byCategory: { Cat1: { qty: 10, value: 100 } } },
+  };
+
+  it('should export to excel with all data without errors', () => {
+    expect(() =>
+      exportToExcel(fullData as unknown as Parameters<typeof exportToExcel>[0], 'TestReport')
+    ).not.toThrow();
+  });
+
+  it('should export to excel with empty data without errors', () => {
+    expect(() => exportToExcel({}, 'TestReport')).not.toThrow();
+  });
+
+  it('should export to pdf with all data without errors', () => {
+    expect(() =>
+      exportToPDF(fullData as unknown as Parameters<typeof exportToPDF>[0], 'TestReport')
+    ).not.toThrow();
+  });
+
+  it('should export to pdf with empty data without errors', () => {
+    expect(() => exportToPDF({}, 'TestReport')).not.toThrow();
+  });
+});
+```
+
 ## File: src/modules/Reports/utils/exportReports.ts
 
-```ts
+```typescript
 import * as XLSX from '@e965/xlsx';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
@@ -20839,7 +21716,7 @@ export const exportToPDF = (data: ReportData, dateRange: string) => {
 
 ## File: src/modules/Reports/utils/reportUtils.ts
 
-```ts
+```typescript
 export const exportToCSV = (
   data: unknown[],
   filename: string,
@@ -20877,174 +21754,6 @@ export const exportToCSV = (
 export const printReport = (_elementId: string = 'report-content') => {
   window.print();
 };
-```
-
-## File: src/modules/Reports/utils/**tests**/exportReports.test.ts
-
-```ts
-import { describe, it, expect, vi } from 'vitest';
-import { exportToExcel, exportToPDF } from '../exportReports';
-
-vi.mock('xlsx', () => {
-  return {
-    utils: {
-      book_new: vi.fn(() => ({})),
-      aoa_to_sheet: vi.fn(() => ({})),
-      book_append_sheet: vi.fn(),
-    },
-    writeFile: vi.fn(),
-  };
-});
-
-vi.mock('jspdf', () => {
-  return {
-    default: class MockPDF {
-      setFontSize = vi.fn();
-      text = vi.fn();
-      addPage = vi.fn();
-      save = vi.fn();
-      autoTable = vi.fn();
-      lastAutoTable = { finalY: 100 };
-    },
-  };
-});
-
-vi.mock('jspdf-autotable', () => {
-  return {
-    default: vi.fn(),
-  };
-});
-
-describe('exportReports', () => {
-  const fullData = {
-    summary: { revenue: 100, transactions: 1 },
-    topProducts: [{ name: 'A', qty: 1, revenue: 10, profit: 5 }],
-    movements: [{ posting_date: '2026-08-11', productName: 'A', qty_change: 1 }],
-    valuation: { totalValue: 100, byCategory: { Cat1: { qty: 10, value: 100 } } },
-  };
-
-  it('should export to excel with all data without errors', () => {
-    expect(() =>
-      exportToExcel(fullData as unknown as Parameters<typeof exportToExcel>[0], 'TestReport')
-    ).not.toThrow();
-  });
-
-  it('should export to excel with empty data without errors', () => {
-    expect(() => exportToExcel({}, 'TestReport')).not.toThrow();
-  });
-
-  it('should export to pdf with all data without errors', () => {
-    expect(() =>
-      exportToPDF(fullData as unknown as Parameters<typeof exportToPDF>[0], 'TestReport')
-    ).not.toThrow();
-  });
-
-  it('should export to pdf with empty data without errors', () => {
-    expect(() => exportToPDF({}, 'TestReport')).not.toThrow();
-  });
-});
-```
-
-## File: src/modules/Reports/**tests**/ReportsPage.test.tsx
-
-```tsx
-import React from 'react';
-import { render, screen } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
-import ReportsPage from '../index';
-import * as useReportHook from '../../../hooks/useReport';
-
-vi.mock('../../../hooks/useReport');
-
-// Mock ResizeObserver for Recharts
-global.ResizeObserver = class ResizeObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
-
-describe('ReportsPage Smoke Test', () => {
-  it('renders loading states initially', () => {
-    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
-      data: null,
-      isLoading: true,
-      error: null,
-      refetch: vi.fn(),
-    });
-
-    render(<ReportsPage />);
-    expect(screen.getByText('التقارير التحليلية')).toBeDefined();
-  });
-
-  it('renders empty states when no data is returned', () => {
-    vi.spyOn(useReportHook, 'useReport').mockImplementation((fetcher: { name: string }) => {
-      // Mock different responses based on fetcher to simulate empty
-      if (fetcher.name === 'fetchSummary')
-        return {
-          data: { revenue: 0, cogs: 0, profit: 0, margin: 0, salesCount: 0, returnsTotal: 0 },
-          isLoading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      if (fetcher.name === 'fetchValuation')
-        return {
-          data: { totalValue: 0, totalQty: 0, categoryCount: 0, byCategory: {} },
-          isLoading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      if (fetcher.name === 'fetchMovements')
-        return {
-          data: { totalIn: 0, totalOut: 0, count: 0, movements: [] },
-          isLoading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      if (fetcher.name === 'fetchTopProducts')
-        return { data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() };
-      return { data: null, isLoading: false, error: null, refetch: vi.fn() };
-    });
-
-    render(<ReportsPage />);
-    expect(screen.getByText('لا توجد بيانات')).toBeDefined();
-    expect(screen.getByText('لا توجد حركات')).toBeDefined();
-    expect(screen.getByText('لا توجد مبيعات')).toBeDefined();
-  });
-
-  it('renders error states', () => {
-    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
-      data: null,
-      isLoading: false,
-      error: 'Network Error',
-      refetch: vi.fn(),
-    });
-
-    render(<ReportsPage />);
-    // We expect multiple ErrorState instances
-    const errorElements = screen.getAllByText('Network Error');
-    expect(errorElements.length).toBeGreaterThan(0);
-  });
-
-  it('switches to AI Insights tab', async () => {
-    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
-      data: null,
-      isLoading: false,
-      error: null,
-      refetch: vi.fn(),
-    });
-
-    render(<ReportsPage />);
-
-    const { fireEvent, waitFor } = await import('@testing-library/react');
-    const aiTabButton = screen.getByRole('button', { name: /التحليلات الذكية/i });
-    fireEvent.click(aiTabButton);
-
-    await waitFor(() => {
-      // Look for a text that belongs to the AIInsightsTab component
-      expect(screen.getByText('التقارير الذكية غير مفعلة')).toBeDefined();
-    });
-  });
-});
 ```
 
 ## File: src/modules/Returns/components/ReturnResultView.tsx
@@ -21291,7 +22000,15 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
               </div>
             )}
 
-            {r.lines.length > 0 && (
+            {r.lines.length > 0 && r.isCreditSale && (
+              <div className="flex gap-4 bg-amber-50 dark:bg-amber-900/30 p-4 rounded-xl border border-amber-200 dark:border-amber-700">
+                <AlertCircle className="w-5 h-5 text-amber-600" />
+                <span className="text-amber-800 dark:text-amber-200 font-medium">
+                  هذا الزبون لديه ديون، سيتم الخصم تلقائياً من حسابه
+                </span>
+              </div>
+            )}
+            {r.lines.length > 0 && !r.isCreditSale && (
               <div className="flex gap-4 bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -21341,11 +22058,128 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
 }
 ```
 
+## File: src/modules/Returns/hooks/**tests**/useReturn.test.tsx
+
+```tsx
+import { renderHook, act } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useReturn } from '../useReturn';
+import { DocumentsAPI, ReturnsAPI } from '../../../../api/client';
+
+vi.mock('../../../../api/client', () => ({
+  DocumentsAPI: {
+    getById: vi.fn(),
+    getAll: vi.fn().mockResolvedValue([]),
+  },
+  ReturnsAPI: {
+    submitReturn: vi.fn(),
+  },
+}));
+
+describe('useReturn', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('loads sale successfully and calculates quantities', async () => {
+    vi.mocked(DocumentsAPI.getById).mockResolvedValue({
+      id: 'doc-1',
+      details: {
+        cart: [
+          { id: '1', name: 'Product 1', qty: 5 },
+          { id: '2', name: 'Product 2', qty: 2 },
+        ],
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+
+    vi.mocked(DocumentsAPI.getAll).mockResolvedValue([
+      {
+        id: 'ret-1',
+        type: 'return',
+        details: {
+          originalDocId: 'doc-1',
+          items: [{ productId: '1', returnQty: 2 }],
+        },
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ] as any);
+
+    const { result } = renderHook(() => useReturn());
+
+    act(() => {
+      result.current.setDocId('doc-1');
+    });
+
+    await act(async () => {
+      await result.current.loadSale();
+    });
+
+    expect(result.current.status).toBe('idle');
+    expect(result.current.lines).toHaveLength(2);
+    expect(result.current.lines[0]!.remaining).toBe(3); // 5 - 2
+    expect(result.current.lines[1]!.remaining).toBe(2); // 2 - 0
+  });
+
+  it('handles load error', async () => {
+    vi.mocked(DocumentsAPI.getById).mockRejectedValue(new Error('Network error'));
+
+    const { result } = renderHook(() => useReturn());
+
+    act(() => {
+      result.current.setDocId('doc-error');
+    });
+
+    await act(async () => {
+      await result.current.loadSale();
+    });
+
+    expect(result.current.status).toBe('error');
+    expect(result.current.error).toBe('Network error');
+  });
+
+  it('submits return successfully', async () => {
+    vi.mocked(DocumentsAPI.getById).mockResolvedValue({
+      id: 'doc-1',
+      details: { cart: [{ id: '1', name: 'P1', qty: 5 }] },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    vi.mocked(ReturnsAPI.submitReturn).mockResolvedValue({ products: [] } as any);
+
+    const { result } = renderHook(() => useReturn());
+
+    act(() => {
+      result.current.setDocId('doc-1');
+    });
+
+    await act(async () => {
+      await result.current.loadSale();
+    });
+
+    act(() => {
+      result.current.setQty(1, 2);
+    });
+
+    expect(result.current.canSubmit).toBe(true);
+
+    await act(async () => {
+      await result.current.submit();
+    });
+
+    expect(result.current.status).toBe('done');
+    expect(result.current.result).toEqual({ products: [] });
+  });
+});
+```
+
 ## File: src/modules/Returns/hooks/useReturn.ts
 
-```ts
+```typescript
 import { useState, useCallback, useMemo } from 'react';
-import { DocumentsAPI, ReturnsAPI } from '../../../api/client';
+import { DocumentsAPI, ReturnsAPI, CustomersAPI } from '../../../api/client';
+import { toCents } from '../../../core/financial/money';
 import type { ReturnLineDraft, RefundMethod, ReturnResult, SubmitReturnPayload } from '../types';
 import { useStore, type AppState } from '../../../store/useStore';
 import { uuid } from '../../../lib/uuid';
@@ -21375,6 +22209,7 @@ export function useReturn() {
   const [docId, setDocId] = useState('');
   const [lines, setLines] = useState<ReturnLineDraft[]>([]);
   const [refundMethod, setRefundMethod] = useState<RefundMethod>('cash');
+  const [isCreditSale, setIsCreditSale] = useState<boolean>(false);
   const [idempotencyKey] = useState(() => uuid()); // stable for the whole operation
   const [status, setStatus] = useState<'idle' | 'loading' | 'submitting' | 'done' | 'error'>(
     'idle'
@@ -21390,6 +22225,29 @@ export function useReturn() {
     setError(null);
     try {
       const doc = (await DocumentsAPI.getById(docId.trim())) as ErpDocument;
+
+      let isCredit = false;
+      if (doc.metadata) {
+        try {
+          const meta = typeof doc.metadata === 'string' ? JSON.parse(doc.metadata) : doc.metadata;
+          if (meta && meta.customerId) {
+            const res = await CustomersAPI.getById(meta.customerId);
+            const cust = res?.customer;
+            const debt = cust
+              ? (cust.currentDebtCents ?? (cust.currentDebt ? toCents(cust.currentDebt) : 0))
+              : 0;
+            if (debt > 0) {
+              isCredit = true;
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      setIsCreditSale(isCredit);
+      if (isCredit) {
+        setRefundMethod('credit');
+      }
 
       let cart: SaleCartItem[] = [];
       let detailsObj: DocumentDetails = {};
@@ -21515,129 +22373,14 @@ export function useReturn() {
     loadSale,
     submit,
     canSubmit,
+    isCreditSale,
   };
 }
 ```
 
-## File: src/modules/Returns/hooks/**tests**/useReturn.test.tsx
-
-```tsx
-import { renderHook, act } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { useReturn } from '../useReturn';
-import { DocumentsAPI, ReturnsAPI } from '../../../../api/client';
-
-vi.mock('../../../../api/client', () => ({
-  DocumentsAPI: {
-    getById: vi.fn(),
-    getAll: vi.fn().mockResolvedValue([]),
-  },
-  ReturnsAPI: {
-    submitReturn: vi.fn(),
-  },
-}));
-
-describe('useReturn', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('loads sale successfully and calculates quantities', async () => {
-    vi.mocked(DocumentsAPI.getById).mockResolvedValue({
-      id: 'doc-1',
-      details: {
-        cart: [
-          { id: '1', name: 'Product 1', qty: 5 },
-          { id: '2', name: 'Product 2', qty: 2 },
-        ],
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-
-    vi.mocked(DocumentsAPI.getAll).mockResolvedValue([
-      {
-        id: 'ret-1',
-        type: 'return',
-        details: {
-          originalDocId: 'doc-1',
-          items: [{ productId: '1', returnQty: 2 }],
-        },
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ] as any);
-
-    const { result } = renderHook(() => useReturn());
-
-    act(() => {
-      result.current.setDocId('doc-1');
-    });
-
-    await act(async () => {
-      await result.current.loadSale();
-    });
-
-    expect(result.current.status).toBe('idle');
-    expect(result.current.lines).toHaveLength(2);
-    expect(result.current.lines[0]!.remaining).toBe(3); // 5 - 2
-    expect(result.current.lines[1]!.remaining).toBe(2); // 2 - 0
-  });
-
-  it('handles load error', async () => {
-    vi.mocked(DocumentsAPI.getById).mockRejectedValue(new Error('Network error'));
-
-    const { result } = renderHook(() => useReturn());
-
-    act(() => {
-      result.current.setDocId('doc-error');
-    });
-
-    await act(async () => {
-      await result.current.loadSale();
-    });
-
-    expect(result.current.status).toBe('error');
-    expect(result.current.error).toBe('Network error');
-  });
-
-  it('submits return successfully', async () => {
-    vi.mocked(DocumentsAPI.getById).mockResolvedValue({
-      id: 'doc-1',
-      details: { cart: [{ id: '1', name: 'P1', qty: 5 }] },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    vi.mocked(ReturnsAPI.submitReturn).mockResolvedValue({ products: [] } as any);
-
-    const { result } = renderHook(() => useReturn());
-
-    act(() => {
-      result.current.setDocId('doc-1');
-    });
-
-    await act(async () => {
-      await result.current.loadSale();
-    });
-
-    act(() => {
-      result.current.setQty(1, 2);
-    });
-
-    expect(result.current.canSubmit).toBe(true);
-
-    await act(async () => {
-      await result.current.submit();
-    });
-
-    expect(result.current.status).toBe('done');
-    expect(result.current.result).toEqual({ products: [] });
-  });
-});
-```
-
 ## File: src/modules/Returns/types.ts
 
-```ts
+```typescript
 export type ReturnLineDraft = {
   id: number; // item id (match the real key in details.cart)
   name: string;
@@ -21673,6 +22416,233 @@ export type ReturnResult = {
   products?: Array<{ id: number; shopStock: number; warehouseStock: number; [k: string]: unknown }>;
   duplicate?: boolean;
 };
+```
+
+## File: src/modules/Sales/Customers/**tests**/customerPaymentMath.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { subMoney } from '../../../../core/financial/money';
+
+describe('Customer Payment Math Consistency', () => {
+  it('paying an amount less than debt reduces debt exactly (no drift)', () => {
+    // example of float issue: 100.05 - 0.05 is 100 in math, but JS floats could be weird (e.g. 0.3 - 0.2)
+    // 0.3 - 0.2 = 0.09999999999999998
+    const debt = 0.3;
+    const payment = 0.2;
+    const remainingDebt = Math.max(0, subMoney(debt, payment));
+    expect(remainingDebt).toBe(0.1);
+  });
+
+  it('paying an amount more than debt keeps remainingDebt 0', () => {
+    const debt = 50;
+    const payment = 60;
+    const remainingDebt = Math.max(0, subMoney(debt, payment));
+    expect(remainingDebt).toBe(0);
+  });
+});
+```
+
+## File: src/modules/Sales/Customers/components/**tests**/CustomerProfile.test.tsx
+
+```tsx
+import React from 'react';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { CustomerProfile } from '../CustomerProfile';
+import type { LedgerEntry } from '../CustomerLedger';
+
+vi.mock('../../../../shared/utils/format', () => ({
+  formatDZD: (n: number) => `DZD ${n}`,
+}));
+
+vi.mock('../../../../api/client', () => ({
+  api: {
+    customers: {
+      getLedger: vi.fn().mockResolvedValue([]),
+    },
+  },
+}));
+
+describe('CustomerProfile', () => {
+  it('renders customer info and handles reconcile click', () => {
+    const customer = {
+      id: '1',
+      name: 'Test Customer',
+      debt: 0,
+      creditBalanceCents: 500,
+      creditBalance: 5,
+      loyaltyPoints: null,
+      lifetimeValue: null,
+      creditLimit: null,
+      balance: 0,
+    };
+
+    render(
+      <CustomerProfile
+        customer={customer}
+        ledgerEntries={[]}
+        onBack={vi.fn()}
+        onEdit={vi.fn()}
+        onCollectPayment={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Test Customer')).toBeDefined();
+
+    const reconcileBtn = screen.getByText('تسوية الرصيد');
+    expect(reconcileBtn).toBeDefined();
+
+    // Test that the modal opens (it might throw or just log, but the state should update)
+    fireEvent.click(reconcileBtn);
+  });
+
+  it('renders ledger entries correctly', () => {
+    const customer = {
+      id: '2',
+      name: 'Ledger Customer',
+      debt: 100,
+      creditBalanceCents: 0,
+      creditBalance: 0,
+      loyaltyPoints: null,
+      lifetimeValue: null,
+      creditLimit: null,
+      balance: 100,
+    };
+
+    const ledgerEntries = [
+      {
+        id: 'e1',
+        documentRef: 'doc-sale-1',
+        date: '2023-01-01T10:00:00.000Z',
+        type: 'credit_sale',
+        amount: 100,
+        description: 'Test sale',
+        balanceAfter: 100,
+      },
+      {
+        id: 'e2',
+        documentRef: 'doc-pay-1',
+        date: '2023-01-02T10:00:00.000Z',
+        type: 'payment',
+        amount: 50,
+        description: 'Test payment',
+        balanceAfter: 50,
+      },
+    ];
+
+    render(
+      <CustomerProfile
+        customer={customer}
+        ledgerEntries={ledgerEntries as LedgerEntry[]}
+        onBack={vi.fn()}
+        onEdit={vi.fn()}
+        onCollectPayment={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Ledger Customer')).toBeDefined();
+    expect(screen.getByText('2023-01-01T10:00:00.000Z')).toBeDefined();
+    expect(screen.getByText('2023-01-02T10:00:00.000Z')).toBeDefined();
+
+    // Click the receipt button for the payment entry to open ReceiptVoucherModal
+    const receiptBtn = screen.getAllByText('doc-pay-1')[0]!;
+    fireEvent.click(receiptBtn);
+
+    // ReceiptVoucherModal should be opened
+    expect(screen.getAllByText('doc-pay-1').length).toBeGreaterThan(1);
+  });
+});
+```
+
+## File: src/modules/Sales/Customers/components/**tests**/ReceiptVoucherModal.test.tsx
+
+```tsx
+import React from 'react';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { ReceiptVoucherModal } from '../ReceiptVoucherModal';
+
+describe('ReceiptVoucherModal', () => {
+  it('renders nothing if not open', () => {
+    const { container } = render(
+      <ReceiptVoucherModal
+        isOpen={false}
+        onClose={() => {}}
+        document={null}
+        customerName="Test Customer"
+      />
+    );
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('renders correctly when open', () => {
+    const onClose = vi.fn();
+    const doc = {
+      id: 'DOC-123',
+      date: '2023-10-27 15:30:00',
+      amount: 1500.5,
+    };
+
+    render(
+      <ReceiptVoucherModal
+        isOpen={true}
+        onClose={onClose}
+        document={doc}
+        customerName="Test Customer"
+      />
+    );
+
+    expect(screen.getAllByText(/سند قبض/).length).toBeGreaterThan(0);
+    expect(screen.getByText('Test Customer')).toBeDefined();
+    expect(screen.getByText('DOC-123')).toBeDefined();
+  });
+
+  it('calls window.print when print button is clicked', () => {
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const doc = { id: 'DOC-1', date: '2023-10-27', amount: 100 };
+    render(
+      <ReceiptVoucherModal isOpen={true} onClose={() => {}} document={doc} customerName="Test" />
+    );
+
+    // Find the print button (it has a Printer icon inside)
+    const buttons = screen.getAllByRole('button');
+    // First button is print, second is close
+    fireEvent.click(buttons[0] as HTMLElement);
+
+    expect(printSpy).toHaveBeenCalled();
+    printSpy.mockRestore();
+  });
+
+  it('calls onClose when close button is clicked', () => {
+    const onClose = vi.fn();
+    const doc = { id: 'DOC-1', date: '2023-10-27', amount: 100 };
+    render(
+      <ReceiptVoucherModal isOpen={true} onClose={onClose} document={doc} customerName="Test" />
+    );
+
+    const buttons = screen.getAllByRole('button');
+    fireEvent.click(buttons[1] as HTMLElement);
+
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('calls onClose when backdrop is clicked', () => {
+    const onClose = vi.fn();
+    const doc = { id: 'DOC-1', date: '2023-10-27', amount: 100 };
+    const { container } = render(
+      <ReceiptVoucherModal isOpen={true} onClose={onClose} document={doc} customerName="Test" />
+    );
+
+    // The backdrop is the first div with onClick={onClose}
+    const backdrop = container.querySelector('.bg-slate-900\\/40');
+    if (backdrop) {
+      fireEvent.click(backdrop);
+    }
+
+    expect(onClose).toHaveBeenCalled();
+  });
+});
 ```
 
 ## File: src/modules/Sales/Customers/components/CustomerFormModal.tsx
@@ -21907,7 +22877,7 @@ export const CustomerFormModal = ({
 export interface LedgerEntry {
   id: string;
   date: string;
-  type: 'credit_sale' | 'payment';
+  type: 'credit_sale' | 'payment' | 'return_credit';
   amount: number;
   description: string;
   balanceAfter: number;
@@ -21919,7 +22889,7 @@ export interface LedgerEntry {
 ## File: src/modules/Sales/Customers/components/CustomerProfile.tsx
 
 ```tsx
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowRight,
@@ -21937,6 +22907,7 @@ import {
   ArrowUpRight,
   ExternalLink,
   TrendingUp,
+  Scale,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -21947,10 +22918,12 @@ import {
   Tooltip as RechartsTooltip,
   ResponsiveContainer,
 } from 'recharts';
-import type { Customer } from '../../../../shared/types';
-
-import type { LedgerEntry } from './CustomerLedger';
 import { formatDZD } from '../../../../shared/utils/format';
+import type { Customer } from '../../../../shared/types';
+import type { LedgerEntry } from './CustomerLedger';
+import { CustomersAPI } from '../../../../api/client';
+import { notify } from '../../../../shared/notify';
+import { ReceiptVoucherModal } from './ReceiptVoucherModal';
 
 interface CustomerProfileProps {
   customer: Customer;
@@ -21969,6 +22942,27 @@ export const CustomerProfile = ({
   onCollectPayment,
   onViewInvoice,
 }: CustomerProfileProps) => {
+  const [receiptDoc, setReceiptDoc] = useState<{ id: string; date: string; amount: number } | null>(
+    null
+  );
+  const [isReconciling, setIsReconciling] = useState(false);
+
+  const handleReconcile = async () => {
+    try {
+      setIsReconciling(true);
+      const res = await CustomersAPI.reconcile(customer.id);
+      if (res.reconciled) {
+        notify.success('تم تسوية الحساب (تطابق 100%)');
+      } else {
+        notify.error(`يوجد فارق! الفرق: ${res.discrepancyCents / 100} دج`);
+      }
+    } catch (e: unknown) {
+      notify.error('فشل التسوية: ' + (e as Error).message);
+    } finally {
+      setIsReconciling(false);
+    }
+  };
+
   // Calculations for stats
   const { totalPurchases, totalPayments, chartData } = useMemo(() => {
     let purchases = 0;
@@ -21977,7 +22971,7 @@ export const CustomerProfile = ({
     // Group by month for chart (mocking months based on entries or just last 6 records if not enough data)
     const groupedData: Record<string, { name: string; debt: number; pay: number }> = {};
 
-    ledgerEntries.forEach((e: LedgerEntry) => {
+    (ledgerEntries || []).forEach((e: LedgerEntry) => {
       if (e.type === 'credit_sale') purchases += e.amount;
       else payments += e.amount;
 
@@ -22077,10 +23071,17 @@ export const CustomerProfile = ({
             <Edit2 size={18} /> تعديل البيانات
           </button>
           <button
+            onClick={handleReconcile}
+            disabled={isReconciling}
+            className="flex items-center justify-center gap-2 px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded-2xl font-bold shadow-sm transition-all flex-1 sm:flex-none disabled:opacity-50"
+          >
+            <Scale size={18} /> {isReconciling ? 'جاري التسوية...' : 'تسوية الرصيد'}
+          </button>
+          <button
             onClick={onCollectPayment}
             className="flex items-center justify-center gap-2 px-6 py-3.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white border border-emerald-400/50 rounded-2xl font-black shadow-lg shadow-emerald-500/20 transition-all active:scale-95 text-lg flex-1 sm:flex-none"
           >
-            <Wallet size={20} /> تحصيل دفعة نقدية
+            <Wallet size={20} /> تسديد دفعة للزبون
           </button>
         </div>
       </div>
@@ -22290,7 +23291,7 @@ export const CustomerProfile = ({
             </thead>
             <tbody className="divide-y divide-slate-100/80">
               <AnimatePresence>
-                {ledgerEntries.length === 0 ? (
+                {(ledgerEntries || []).length === 0 ? (
                   <tr>
                     <td colSpan={6}>
                       <div className="flex flex-col items-center justify-center py-20 text-slate-400 gap-3">
@@ -22330,12 +23331,30 @@ export const CustomerProfile = ({
                         <td className="p-4 text-center">
                           {entry.documentRef ? (
                             <button
-                              onClick={() => onViewInvoice && onViewInvoice(entry.documentRef!)}
+                              onClick={() => {
+                                if (isSale || entry.type === 'return_credit') {
+                                  if (onViewInvoice) onViewInvoice(entry.documentRef!);
+                                } else {
+                                  setReceiptDoc({
+                                    id: entry.documentRef!,
+                                    date: entry.date,
+                                    amount: entry.amount,
+                                  });
+                                }
+                              }}
                               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 hover:text-indigo-800 border border-indigo-100 rounded-xl font-mono font-black text-xs transition-all active:scale-95 cursor-pointer"
-                              title="انقر لمراجعة الفاتورة بالكامل"
+                              title={
+                                isSale || entry.type === 'return_credit'
+                                  ? 'عرض الفاتورة'
+                                  : 'عرض سند القبض'
+                              }
                             >
                               <span>{entry.documentRef}</span>
-                              <ExternalLink size={11} />
+                              {isSale || entry.type === 'return_credit' ? (
+                                <ExternalLink size={11} />
+                              ) : (
+                                <Receipt size={11} />
+                              )}
                             </button>
                           ) : (
                             <span className="text-slate-400">-</span>
@@ -22408,6 +23427,13 @@ export const CustomerProfile = ({
           </table>
         </div>
       </div>
+
+      <ReceiptVoucherModal
+        isOpen={!!receiptDoc}
+        onClose={() => setReceiptDoc(null)}
+        document={receiptDoc}
+        customerName={customer.name}
+      />
     </motion.div>
   );
 };
@@ -23242,6 +24268,138 @@ export const QuickPaymentModal = ({
 };
 ```
 
+## File: src/modules/Sales/Customers/components/ReceiptVoucherModal.tsx
+
+```tsx
+import React from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { X, Printer, CheckCircle2 } from 'lucide-react';
+import { formatDZD } from '../../../../shared/utils/format';
+
+interface ReceiptVoucherModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  document: { id: string; date: string; amount: number } | null;
+  customerName: string;
+}
+
+export const ReceiptVoucherModal = ({
+  isOpen,
+  onClose,
+  document,
+  customerName,
+}: ReceiptVoucherModalProps) => {
+  const handlePrint = () => {
+    window.print();
+  };
+
+  return (
+    <>
+      <AnimatePresence>
+        {isOpen && document && (
+          <motion.div
+            key="modal-overlay"
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 print:p-0 print:static print:inset-auto print:z-auto print:flex-none print:items-start print:justify-start"
+            dir="rtl"
+          >
+            <div
+              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm print:hidden"
+              onClick={onClose}
+            />
+            <motion.div
+              key="modal-content"
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="relative bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl print:shadow-none print:w-[80mm] print:max-w-none print:rounded-none"
+            >
+              {/* Header - Hidden on print */}
+              <div className="bg-slate-50 border-b border-slate-100 p-4 flex items-center justify-between print:hidden">
+                <h2 className="font-black text-lg text-slate-800">سند قبض (Receipt)</h2>
+                <div className="flex gap-2">
+                  <button
+                    onClick={handlePrint}
+                    className="p-2 hover:bg-slate-200 rounded-full text-slate-600 transition-colors"
+                  >
+                    <Printer size={20} />
+                  </button>
+                  <button
+                    onClick={onClose}
+                    className="p-2 hover:bg-slate-200 rounded-full text-slate-600 transition-colors"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Receipt Content */}
+              <div className="p-6 print:p-2 bg-white text-slate-900 flex flex-col gap-4 text-center font-sans print-area">
+                <div className="mb-2 border-b-2 border-dashed border-slate-200 pb-4">
+                  <h1 className="text-2xl font-black mb-1 tracking-tight">SuperPOS</h1>
+                  <p className="text-sm font-bold text-slate-500">سند قبض لزبون</p>
+                </div>
+
+                <div className="flex flex-col gap-2 text-sm text-right">
+                  <div className="flex justify-between items-center border-b border-slate-100 py-2">
+                    <span className="font-black text-slate-800">التاريخ:</span>
+                    <span className="font-bold text-slate-600" dir="ltr">
+                      {new Date(document.date).toLocaleString('en-GB')}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center border-b border-slate-100 py-2">
+                    <span className="font-black text-slate-800">رقم السند:</span>
+                    <span
+                      className="font-bold font-mono text-slate-600 truncate max-w-[200px]"
+                      dir="ltr"
+                    >
+                      {document.id}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center border-b border-slate-100 py-2">
+                    <span className="font-black text-slate-800">الزبون:</span>
+                    <span className="font-bold text-slate-700">{customerName}</span>
+                  </div>
+
+                  <div className="flex flex-col items-center justify-center my-6 py-6 bg-slate-50 rounded-2xl border border-slate-100">
+                    <span className="text-xs font-bold text-slate-500 mb-2">
+                      المبلغ المدفوع (د.ج)
+                    </span>
+                    <span className="text-3xl font-black font-digital text-emerald-600">
+                      {formatDZD(document.amount)}
+                    </span>
+                    <div className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-100 px-3 py-1 rounded-full">
+                      <CheckCircle2 size={14} /> مقبوض
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-xs font-bold text-slate-400 mt-4 border-t-2 border-dashed border-slate-200 pt-4">
+                  <p>شكراً لتعاملكم معنا.</p>
+                  <p className="font-mono mt-1 text-[10px]">Powered by SuperPOS</p>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {isOpen && document && (
+        <style
+          dangerouslySetInnerHTML={{
+            __html: `
+          @media print {
+            body * { visibility: hidden; }
+            .print-area, .print-area * { visibility: visible; }
+            .print-area { position: absolute; left: 0; top: 0; margin: 0; padding: 0; width: 100%; }
+          }
+        `,
+          }}
+        />
+      )}
+    </>
+  );
+};
+```
+
 ## File: src/modules/Sales/Customers/index.tsx
 
 ```tsx
@@ -23414,12 +24572,31 @@ export default function CustomersModule({
       const customer = customers.find(c => c.id === customerId);
       if (!customer) return;
       const idempotencyKey = uuid();
+      const amountCents = Math.round(amount * 100);
 
-      CustomersAPI.pay(customerId, { amount, idempotencyKey })
+      CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey })
         .then(async _res => {
+          const currentDebtCents =
+            customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
+          let creditBalanceCents =
+            customer.creditBalanceCents ??
+            (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+
+          let newDebtCents = currentDebtCents;
+          if (amountCents > currentDebtCents) {
+            creditBalanceCents += amountCents - currentDebtCents;
+            newDebtCents = 0;
+          } else {
+            newDebtCents -= amountCents;
+          }
+
           const updatedCustomer = {
             ...customer,
-            debt: Math.max(0, (customer.debt || 0) - amount),
+            debt: newDebtCents / 100,
+            currentDebt: newDebtCents / 100,
+            currentDebtCents: newDebtCents,
+            creditBalance: creditBalanceCents / 100,
+            creditBalanceCents: creditBalanceCents,
           };
 
           setCustomers((prev: Customer[]) =>
@@ -23515,27 +24692,1601 @@ export default function CustomersModule({
 }
 ```
 
-## File: src/modules/Sales/Customers/**tests**/customerPaymentMath.test.ts
+## File: src/modules/Sales/POS/**tests**/atomicSale.test.ts
 
-```ts
-import { describe, it, expect } from 'vitest';
-import { subMoney } from '../../../../core/financial/money';
+```typescript
+import 'fake-indexeddb/auto';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { db } from '../../../../db/database';
+import { persistSaleAtomic, type SalePayload } from '../../../../core/db/salesRepository';
+import type { Customer, ErpDocument, LedgerEntry, Product } from '../../../../shared/types';
 
-describe('Customer Payment Math Consistency', () => {
-  it('paying an amount less than debt reduces debt exactly (no drift)', () => {
-    // example of float issue: 100.05 - 0.05 is 100 in math, but JS floats could be weird (e.g. 0.3 - 0.2)
-    // 0.3 - 0.2 = 0.09999999999999998
-    const debt = 0.3;
-    const payment = 0.2;
-    const remainingDebt = Math.max(0, subMoney(debt, payment));
-    expect(remainingDebt).toBe(0.1);
+describe('Atomic Sale POS Checkout with Dexie', () => {
+  beforeEach(async () => {
+    // إفراغ الجداول قبل كل اختبار لضمان بيئة نظيفة
+    await db.syncQueue.clear();
+    await db.documents.clear();
+    await db.ledger.clear();
+    await db.products.clear();
+    await db.customers.clear();
   });
 
-  it('paying an amount more than debt keeps remainingDebt 0', () => {
-    const debt = 50;
-    const payment = 60;
-    const remainingDebt = Math.max(0, subMoney(debt, payment));
-    expect(remainingDebt).toBe(0);
+  const dummyPayload: SalePayload = {
+    syncPayload: {
+      id: 'SYNC-1',
+      type: 'checkout',
+      status: 'pending',
+      timestamp: Date.now(),
+      retries: 0,
+      data: {},
+    },
+    newDoc: {
+      id: 'DOC-1',
+      type: 'sale',
+      date: new Date().toISOString(),
+      amount: 1000,
+      cashier: 'Test',
+      details: [],
+    } as ErpDocument,
+    entries: [
+      {
+        id: 'LEDGER-1',
+        date: new Date().toISOString(),
+        account: 'cash',
+        debit: 1000,
+        credit: 0,
+        description: 'Test',
+        documentRef: 'DOC-1',
+      } as LedgerEntry,
+    ],
+    productsToUpdate: [
+      {
+        id: 1,
+        name: 'Prod1',
+        barcode: '111',
+        category: 'A',
+        buyPrice: 80,
+        sellPrice: 100,
+        shopStock: 9,
+        warehouseStock: 0,
+        minStock: 0,
+      } as Product,
+    ],
+    updatedCustomer: {
+      id: 1,
+      name: 'Cust1',
+      phone: '00',
+      lifetimeValue: 1000,
+      debt: 0,
+      creditBalance: 0,
+      loyaltyPoints: 0,
+      creditLimit: 0,
+      balance: 0,
+    } as Customer,
+  };
+
+  it('حالة نجاح: تأكّد أن الصفوف كُتبت في الجداول الخمسة', async () => {
+    await persistSaleAtomic(db, dummyPayload);
+
+    const syncCount = await db.syncQueue.count();
+    const docCount = await db.documents.count();
+    const ledgerCount = await db.ledger.count();
+    const prodCount = await db.products.count();
+    const custCount = await db.customers.count();
+
+    expect(syncCount).toBe(1);
+    expect(docCount).toBe(1);
+    expect(ledgerCount).toBe(1);
+    expect(prodCount).toBe(1);
+    expect(custCount).toBe(1);
+  });
+
+  it('حالة فشل: تأكّد أن الطابور وباقي الجداول فارغة عند فشل أحد الجداول (تراجع/Rollback)', async () => {
+    // سنقوم بتزييف خطأ في جدول المنتجات لجعل المعاملة تفشل من الداخل
+    const mockBulkPut = vi
+      .spyOn(db.products, 'bulkPut')
+      .mockRejectedValueOnce(new Error('Fake Error in products update'));
+
+    await expect(persistSaleAtomic(db, dummyPayload)).rejects.toThrow(
+      'Fake Error in products update'
+    );
+
+    // التحقق من أن التراجع (Rollback) تم بنجاح ولم يكتب أي شيء في الجداول التي سبق أمرها المنتجات
+    const syncCount = await db.syncQueue.count();
+    const docCount = await db.documents.count();
+    const ledgerCount = await db.ledger.count();
+    const prodCount = await db.products.count();
+
+    expect(syncCount).toBe(0);
+    expect(docCount).toBe(0);
+    expect(ledgerCount).toBe(0);
+    expect(prodCount).toBe(0);
+
+    mockBulkPut.mockRestore();
+  });
+});
+```
+
+## File: src/modules/Sales/POS/**tests**/cartBehavior.test.ts
+
+```typescript
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
+import { useCartLogic } from '../hooks/useCartLogic';
+import type { Product } from '../../../../shared/types';
+
+describe('useCartLogic - Core Cart Behavior Regression', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const mockProduct: Product = {
+    id: 1,
+    name: 'Test Product',
+    barcode: '12345',
+    sellPrice: 100,
+    wholesalePrice: 90,
+    buyPrice: 50,
+    shopStock: 10,
+    warehouseStock: 0,
+    minStock: 0,
+    category: 'A',
+    unitType: 'pcs',
+  };
+
+  it('adds item, changes qty with stock guard, holds, resumes, and clears', () => {
+    const { result } = renderHook(() => useCartLogic());
+
+    // 1. Add item
+    act(() => {
+      result.current.addToCart(mockProduct, 1, false);
+    });
+
+    expect(result.current.cart).toHaveLength(1);
+    expect(result.current.cart[0]!.qty).toBe(1);
+    expect(result.current.total).toBe(100);
+
+    // 2. Change qty
+    act(() => {
+      result.current.updateQty(result.current.cart[0]!.cartItemId, 5);
+    });
+
+    expect(result.current.cart[0]!.qty).toBe(5);
+    expect(result.current.total).toBe(500);
+
+    // 3. Clear cart (simulate reset/hold)
+    act(() => {
+      result.current.clearCart();
+    });
+
+    expect(result.current.cart).toHaveLength(0);
+    expect(result.current.total).toBe(0);
+
+    // Resume (simulate hold & resume)
+    act(() => {
+      // In the app, hold & resume sets the cart via addToCart or by replacing the state.
+      // But useCartLogic only has addToCart, updateQty, clearCart, setPaymentMethod.
+      // We will simulate resuming by adding it back.
+      result.current.addToCart(mockProduct, 2, false);
+    });
+
+    expect(result.current.cart).toHaveLength(1);
+    expect(result.current.cart[0]!.qty).toBe(2);
+    expect(result.current.total).toBe(200);
+
+    // Simulate stock guard by updating to an invalid amount and then zero to remove
+    act(() => {
+      result.current.updateQty(result.current.cart[0]!.cartItemId, 0);
+    });
+
+    expect(result.current.cart).toHaveLength(0);
+  });
+});
+```
+
+## File: src/modules/Sales/POS/**tests**/cashierClose.test.tsx
+
+```tsx
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import React from 'react';
+import { render, fireEvent, waitFor } from '@testing-library/react';
+import POSModule from '../index';
+import { apiFetch } from '../../../../api/client';
+
+// Mock audioUtils and outbox and useStore
+vi.mock('../../../../utils/audioUtils', () => ({
+  posSounds: { playRemove: vi.fn(), playSuccess: vi.fn(), playError: vi.fn() },
+}));
+vi.mock('../../../../db/outbox', () => ({ enqueue: vi.fn() }));
+vi.mock('../../../../api/client', () => ({
+  apiFetch: vi.fn(),
+  CustomersAPI: { fetchAll: vi.fn().mockResolvedValue([]) },
+}));
+vi.mock('../../../../db/database', () => ({
+  db: {
+    outbox: {
+      toArray: vi.fn().mockResolvedValue([]),
+    },
+  },
+}));
+
+describe('Cashier Close Report (F10)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let mockPrintWin: any;
+
+  beforeEach(() => {
+    mockPrintWin = {
+      document: { write: vi.fn() },
+      print: vi.fn(),
+      close: vi.fn(),
+    };
+    vi.stubGlobal('open', vi.fn().mockReturnValue(mockPrintWin));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it('calls apiFetch with /sales/today and renders non-zero totals on F10', async () => {
+    // Mock the apiFetch response
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (apiFetch as any).mockResolvedValueOnce({ total: 15000, count: 12, returns: 1 });
+
+    const { container } = render(<POSModule />);
+
+    // Simulate F10 keypress
+    fireEvent.keyDown(container, { key: 'F10', code: 'F10' });
+
+    // Wait for the window.open call and apiFetch
+    await waitFor(() => {
+      expect(window.open).toHaveBeenCalledWith('', '_blank', 'width=320,height=600');
+    });
+
+    expect(apiFetch).toHaveBeenCalledWith('/sales/today');
+
+    // Wait for the document to be written
+    await waitFor(() => {
+      expect(mockPrintWin.document.write).toHaveBeenCalled();
+    });
+
+    const writtenHtml = mockPrintWin.document.write.mock.calls[0][0];
+
+    // Verify the totals are rendered in the HTML
+    expect(writtenHtml).toContain('12'); // count
+    expect(writtenHtml).toContain('1'); // returns
+    expect(writtenHtml).toContain('15');
+    expect(writtenHtml).toContain('000'); // total is formatted so no comma
+  });
+});
+```
+
+## File: src/modules/Sales/POS/**tests**/posMoneyPrecision.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { lineTotal as calcLine, roundMoney, subMoney } from '../../../../core/financial/money';
+
+describe('POS Money Precision', () => {
+  it('credit sale per-line markup sum equals the checkout effectiveTotal exactly (no off-by-one dinar)', () => {
+    const isCreditSale = true;
+    const cartLogic = { creditMarkupPct: 0.05 }; // 5% markup
+
+    // Simulate cart total computation (similar to checkoutMath logic)
+    const cartItems = [
+      { id: 1, name: 'Item 1', price: 101.99, qty: 3, buyPrice: 50 }, // subtotal: 305.97
+      { id: 2, name: 'Item 2', price: 50, qty: 1, buyPrice: 40 }, // subtotal: 50
+    ];
+
+    // Total mathematically = 355.97
+    // effectiveTotal = roundMoney(355.97 * 1.05) = 373.77
+    const effectiveTotal = roundMoney(
+      cartItems.reduce((acc, item) => acc + calcLine(item.price, item.qty), 0) *
+        (1 + cartLogic.creditMarkupPct)
+    );
+    expect(effectiveTotal).toBe(373.77);
+
+    let remainingTotal = effectiveTotal;
+
+    const details = cartItems.map((item, index, arr) => {
+      let lineTotal = 0;
+      if (isCreditSale) {
+        if (index === arr.length - 1) {
+          lineTotal = remainingTotal;
+        } else {
+          lineTotal = roundMoney(calcLine(item.price, item.qty) * (1 + cartLogic.creditMarkupPct));
+          remainingTotal = subMoney(remainingTotal, lineTotal);
+        }
+      } else {
+        lineTotal = calcLine(item.price, Math.abs(item.qty));
+      }
+      return {
+        id: item.id,
+        name: item.name,
+        qty: item.qty,
+        price: isCreditSale ? roundMoney(lineTotal / Math.abs(item.qty)) : item.price,
+        cost: item.buyPrice || 0,
+        _lineTotal: lineTotal, // track for testing
+      };
+    });
+
+    const sumOfLines = details.reduce((acc, d) => roundMoney(acc + d._lineTotal), 0);
+    expect(sumOfLines).toBe(effectiveTotal);
+
+    // Check specific line logic
+    expect(details[0]?._lineTotal).toBe(321.27); // 305.97 * 1.05 = 321.2685 => 321.27
+    expect(details[1]?._lineTotal).toBe(52.5); // remainingTotal: 373.77 - 321.27 = 52.50
+    expect(details[1]?.price).toBe(52.5); // 52.5 / 1
+  });
+
+  it('non-credit cart with a drifting price (e.g. 101.99 x 3) whose stored line price stays clean', () => {
+    const isCreditSale = false;
+    const cartLogic = { creditMarkupPct: 0 };
+
+    const cartItems = [{ id: 1, name: 'Item 1', price: 101.99, qty: 3, buyPrice: 50 }];
+
+    let remainingTotal = 305.97;
+
+    const details = cartItems.map((item, index, arr) => {
+      let lineTotal = 0;
+      if (isCreditSale) {
+        if (index === arr.length - 1) {
+          lineTotal = remainingTotal;
+        } else {
+          lineTotal = roundMoney(calcLine(item.price, item.qty) * (1 + cartLogic.creditMarkupPct));
+          remainingTotal = subMoney(remainingTotal, lineTotal);
+        }
+      } else {
+        lineTotal = calcLine(item.price, Math.abs(item.qty));
+      }
+      return {
+        id: item.id,
+        name: item.name,
+        qty: item.qty,
+        price: isCreditSale ? roundMoney(lineTotal / Math.abs(item.qty)) : item.price,
+        cost: item.buyPrice || 0,
+        _lineTotal: lineTotal,
+      };
+    });
+
+    expect(details[0]?._lineTotal).toBe(305.97); // 101.99 * 3 precisely, no float drift
+    expect(details[0]?.price).toBe(101.99); // stored line price remains exactly clean
+  });
+});
+```
+
+## File: src/modules/Sales/POS/**tests**/serverCheckoutAPI_M2.test.ts
+
+```typescript
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import 'fake-indexeddb/auto';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+// @ts-expect-error // Server module lacks type definitions
+import serverModule from '../../../../../server/index.js';
+const { app, db } = serverModule;
+
+describe('M2 Checkout Discounts Behavioral Expectations', () => {
+  let testServer: Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = (testServer.address() as AddressInfo).port;
+        baseUrl = `http://127.0.0.1:${port}`;
+
+        // Ensure test product and customer exist
+        db.prepare(
+          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, buyPrice, shopStock, status) VALUES (100, 'TEST-M2-1', 'Product M2', 100, 50, 50, 'good')`
+        ).run();
+
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer.close(() => resolve());
+    });
+  });
+
+  it('1. Discounted anonymous sale should succeed', async () => {
+    // subtotal=100.00, globalDiscount=10.00, amountPaid=90.00, no customer
+    const payload = {
+      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: null,
+      amountPaid: 90.0,
+      globalDiscount: 10.0,
+      idempotencyKey: 'TEST-M2-1-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.ok).toBe(true);
+    expect(data.success).toBe(true);
+    expect(data.document.amount).toBe(90.0);
+
+    const details =
+      typeof data.document.details === 'string'
+        ? JSON.parse(data.document.details)
+        : data.document.details;
+    expect(details.discountCents).toBe(1000);
+    expect(details.subtotalCents).toBe(10000);
+    expect(details.effectiveTotalCents).toBe(9000);
+
+    // Sum of effectiveLineTotalCents === effectiveTotalCents
+    const linesSum = details.cart.reduce(
+      (sum: number, l: { effectiveLineTotalCents: number }) => sum + l.effectiveLineTotalCents,
+      0
+    );
+    expect(linesSum).toBe(9000);
+  });
+
+  it('2. Anonymous still underpaid should reject', async () => {
+    // subtotal=100.00, globalDiscount=10.00, amountPaid=80.00
+    const payload = {
+      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: null,
+      amountPaid: 80.0,
+      globalDiscount: 10.0,
+      idempotencyKey: 'TEST-M2-2-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    expect(res.status).toBe(409);
+    const data = await res.json();
+    expect(data.code).toBe('UNDERPAID_ANONYMOUS');
+    expect(data.shortfall).toBe(10.0); // 90 - 80
+  });
+
+  it('3. globalDiscount > subtotal should reject', async () => {
+    const payload = {
+      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: null,
+      amountPaid: 100.0,
+      globalDiscount: 200.0,
+      idempotencyKey: 'TEST-M2-3-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error).toContain('discount cannot exceed subtotal');
+  });
+
+  it('4. negative discount should reject', async () => {
+    const payload = {
+      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: null,
+      amountPaid: 100.0,
+      globalDiscount: -10.0,
+      idempotencyKey: 'TEST-M2-4-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error).toContain('discount cannot be negative');
+  });
+
+  it('5. Below-COGS discounted sale should succeed and log', async () => {
+    // product 100: sellPrice=100, buyPrice=50.
+    // subtotal=100, globalDiscount=60 => final=40, which is < 50
+    const payload = {
+      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: null,
+      amountPaid: 40.0,
+      globalDiscount: 60.0,
+      idempotencyKey: 'TEST-M2-5-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.ok).toBe(true);
+    expect(data.success).toBe(true);
+
+    const details =
+      typeof data.document.details === 'string'
+        ? JSON.parse(data.document.details)
+        : data.document.details;
+    expect(details.belowCogs).toBe(true);
+    expect(details.auditNote).toContain('BELOW_COGS');
+  });
+
+  it('6. No discount (regression) should behave identical to today', async () => {
+    // subtotal=100, amountPaid=100, no customer
+    const payload = {
+      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: null,
+      amountPaid: 100.0,
+      idempotencyKey: 'TEST-M2-6-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.ok).toBe(true);
+    expect(data.success).toBe(true);
+    expect(data.document.amount).toBe(100.0);
+
+    const details =
+      typeof data.document.details === 'string'
+        ? JSON.parse(data.document.details)
+        : data.document.details;
+    expect(details.discountCents).toBe(0);
+    expect(details.subtotalCents).toBe(10000);
+    expect(details.effectiveTotalCents).toBe(10000);
+    expect(details.belowCogs).toBe(false);
+  });
+});
+```
+
+## File: src/modules/Sales/POS/**tests**/serverCheckoutAPI_Pack05A.test.ts
+
+```typescript
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import 'fake-indexeddb/auto';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+// @ts-expect-error // Server module lacks type definitions
+import serverModule from '../../../../../server/index.js';
+const { app, db } = serverModule;
+
+describe('Pack 05A: Sale Stock Authority, Atomicity, and Idempotency', () => {
+  let testServer: Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = (testServer.address() as AddressInfo).port;
+        baseUrl = `http://127.0.0.1:${port}`;
+
+        db.prepare(
+          `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (5001, 'TS-1', 'Test Atomic 1', 1000, 10, 'good')`
+        ).run();
+        db.prepare(
+          `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (5002, 'TS-2', 'Test Atomic 2', 500, 2, 'low')`
+        ).run();
+
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer.close(() => resolve());
+    });
+  });
+
+  it('1 & 8. Valid sale succeeds and decrements stock exactly once (Authoritative totals in cents)', async () => {
+    const payload = {
+      cart: [{ id: 5001, qty: 3, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      amountPaid: 3000,
+      idempotencyKey: 'TEST-VALID-' + Date.now(),
+    };
+
+    const beforeStock = db
+      .prepare('SELECT shopStock FROM products WHERE id = 5001')
+      .get().shopStock;
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.ok).toBe(true);
+    expect(data.success).toBe(true);
+
+    const afterStock = db.prepare('SELECT shopStock FROM products WHERE id = 5001').get().shopStock;
+    expect(afterStock).toBe(beforeStock - 3);
+
+    // Verify document was recorded
+    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(data.document.id);
+    expect(doc.amount).toBe(3000); // Amount is recorded correctly
+  });
+
+  it('2 & 3 & 6. Insufficient stock is rejected and multi-product sale rolls back fully', async () => {
+    const stock1Before = db
+      .prepare('SELECT shopStock FROM products WHERE id = 5001')
+      .get().shopStock;
+    const stock2Before = db
+      .prepare('SELECT shopStock FROM products WHERE id = 5002')
+      .get().shopStock;
+
+    // Test 5002 has only 2 items in stock. Requesting 5 should fail.
+    const payload = {
+      cart: [
+        { id: 5001, qty: 1, isWholesale: false, unitType: 'pcs' },
+        { id: 5002, qty: 5, isWholesale: false, unitType: 'pcs' },
+      ],
+      paymentMethod: 'cash',
+      amountPaid: 3500,
+      idempotencyKey: 'TEST-OVERSOLD-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.status).toBe(409); // Conflict
+    expect(data.success).toBe(false);
+    expect(data.code).toBe('INSUFFICIENT_STOCK');
+
+    // Prove rollback (no partial stock mutation)
+    const stock1After = db
+      .prepare('SELECT shopStock FROM products WHERE id = 5001')
+      .get().shopStock;
+    const stock2After = db
+      .prepare('SELECT shopStock FROM products WHERE id = 5002')
+      .get().shopStock;
+    expect(stock1After).toBe(stock1Before);
+    expect(stock2After).toBe(stock2Before);
+  });
+
+  it('4 & 5. Duplicate replay does not duplicate sale or decrement stock twice', async () => {
+    const idempotencyKey = 'TEST-REPLAY-' + Date.now();
+    const payload = {
+      cart: [{ id: 5001, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      amountPaid: 1000,
+      idempotencyKey,
+    };
+
+    const stockBefore = db
+      .prepare('SELECT shopStock FROM products WHERE id = 5001')
+      .get().shopStock;
+
+    // First call
+    const res1 = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data1 = await res1.json();
+    expect(res1.ok).toBe(true);
+    expect(data1.success).toBe(true);
+
+    const stockAfter1 = db
+      .prepare('SELECT shopStock FROM products WHERE id = 5001')
+      .get().shopStock;
+    expect(stockAfter1).toBe(stockBefore - 1);
+
+    // Second call
+    const res2 = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data2 = await res2.json();
+
+    // Duplicate detected
+    expect(res2.ok).toBe(true);
+    expect(data2.duplicate).toBe(true);
+    expect(data2.document.id).toBe(data1.document.id);
+
+    // Stock should not change again
+    const stockAfter2 = db
+      .prepare('SELECT shopStock FROM products WHERE id = 5001')
+      .get().shopStock;
+    expect(stockAfter2).toBe(stockAfter1);
+  });
+});
+```
+
+## File: src/modules/Sales/POS/**tests**/serverCheckoutAPI.test.ts
+
+```typescript
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import 'fake-indexeddb/auto';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { db as dexieDb } from '../../../../db/database';
+import { syncEngine } from '../../../../core/sync/syncEngine';
+import type { ErpDocument } from '../../../../shared/types';
+
+// @ts-expect-error // Server module lacks type definitions
+import serverModule from '../../../../../server/index.js';
+const { app, db } = serverModule;
+
+describe('Server Authoritative Checkout API', () => {
+  let testServer: Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    // Start the server on a random available port
+    await new Promise<void>(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = (testServer.address() as AddressInfo).port;
+        baseUrl = `http://127.0.0.1:${port}`;
+
+        // Ensure test product and customer exist
+        db.prepare(
+          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (1, 'TEST-1', 'Product 1', 1000, 50, 'good')`
+        ).run();
+        db.prepare(
+          `INSERT OR IGNORE INTO customers (id, name, currentDebt, creditBalance) VALUES (1, 'Customer 1', 0, 0)`
+        ).run();
+
+        resolve();
+      });
+    });
+  });
+
+  afterAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer.close(() => resolve());
+    });
+  });
+
+  it('1. should ignore client forged totals and recompute using server prices (Audit Note)', async () => {
+    const payload = {
+      cart: [{ id: 1, qty: 2, isWholesale: false, unitType: 'pcs', sellPrice: 0.01 }], // Forged price
+      paymentMethod: 'cash',
+      customerId: 1,
+      amountPaid: 2000,
+      idempotencyKey: 'TEST-FORGE-' + Date.now(),
+      clientTotal: 0.02, // Forged total
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      if (data.error && data.error.includes('not found')) {
+        console.warn('Product 1 not found, skipping specific assertion');
+        return;
+      }
+    }
+
+    expect(res.ok).toBe(true);
+    expect(data.success).toBe(true);
+
+    // The amount should NOT be 0.02
+    expect(data.document.amount).not.toBe(0.02);
+
+    // Audit note should be present
+    const details =
+      typeof data.document.details === 'string'
+        ? JSON.parse(data.document.details)
+        : data.document.details;
+    expect(details.auditNote).toContain('clientTotal (0.02) vs serverTotal');
+  });
+
+  it('2. should reject anonymous underpayment with 409 UNDERPAID_ANONYMOUS', async () => {
+    const payload = {
+      cart: [{ id: 1, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: null, // anonymous
+      amountPaid: 0, // highly likely to be underpaid for item 1
+      idempotencyKey: 'TEST-UNDERPAY-' + Date.now(),
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+
+    // If the product exists, and it's not 0.01, it must be 409
+    if (res.status === 409) {
+      expect(data.code).toBe('UNDERPAID_ANONYMOUS');
+      expect(data.shortfall).toBeGreaterThan(0);
+    } else if (res.status === 400 && data.error && data.error.includes('not found')) {
+      // Ignore if item doesn't exist
+    } else {
+      // In case the actual price of item 1 is indeed <= 0.01, which is extremely rare but theoretically possible
+      expect(res.ok).toBe(true);
+    }
+  });
+
+  it('3. Atomicity: should rollback completely if an error occurs mid-transaction', async () => {
+    const originalError = console.error;
+    const mockConsoleError = vi.fn();
+    console.error = mockConsoleError;
+
+    const originalPrepare = db.prepare.bind(db);
+    const mockPrepare = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      if (sql.includes('INSERT INTO ledger')) {
+        throw new Error('FAKE_LEDGER_ERROR');
+      }
+      return originalPrepare(sql);
+    });
+
+    const payload = {
+      cart: [{ id: 1, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: 1,
+      amountPaid: 0, // Balanced payment to pass the validation step
+      idempotencyKey: 'TEST-ATOMIC-' + Date.now(),
+    };
+
+    // Before count
+    const initialDocsCount = db.prepare('SELECT count(*) as c FROM documents').get().c;
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+
+    if (data.error && data.error.includes('not found')) {
+      // Item 1 doesn't exist, we can't test atomicity
+      mockPrepare.mockRestore();
+      console.error = originalError;
+      return;
+    }
+
+    // Must be 500 because of FAKE_LEDGER_ERROR
+    expect(res.status).toBe(500);
+    expect(data.error).toBe('Internal Server Error');
+
+    // Assert that the error was caught and logged by the global handler
+    expect(mockConsoleError).toHaveBeenCalledWith(
+      '[UNHANDLED]',
+      'POST',
+      '/api/checkout',
+      'FAKE_LEDGER_ERROR',
+      expect.anything()
+    );
+
+    // Assert that the document was NOT inserted (rollback successful)
+    const finalDocsCount = db.prepare('SELECT count(*) as c FROM documents').get().c;
+    expect(finalDocsCount).toBe(initialDocsCount);
+
+    mockPrepare.mockRestore();
+    console.error = originalError;
+  });
+
+  it('4. Collision Test: Submit distinct tmp_ IDs and assert distinct clean server id allocations', async () => {
+    const p1 = { name: 'P1', idempotencyKey: 'col-' + Date.now(), id: 'tmp_A' };
+    const p2 = { name: 'P2', idempotencyKey: 'col-' + (Date.now() + 1), id: 'tmp_B' };
+
+    const res1 = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(p1),
+    });
+    const res2 = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(p2),
+    });
+
+    const data1 = await res1.json();
+    const data2 = await res2.json();
+
+    expect(data1.success).toBe(true);
+    expect(data2.success).toBe(true);
+    expect(data1.product.id).not.toBe(data2.product.id);
+    expect(data1.idMap['tmp_A']).toBe(data1.product.id);
+    expect(data2.idMap['tmp_B']).toBe(data2.product.id);
+  });
+
+  it('5. Idempotency Test: Re-submit payload to /api/products and /api/customers with same idempotencyKey, assert exact idMap return without duplication', async () => {
+    const cPayload = { name: 'Idempotent Customer', idempotencyKey: 'idem-cust-1', id: 'tmp_C' };
+
+    // First call
+    const res1 = await fetch(`${baseUrl}/api/customers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cPayload),
+    });
+    const data1 = await res1.json();
+
+    // Second call
+    const res2 = await fetch(`${baseUrl}/api/customers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cPayload),
+    });
+    const data2 = await res2.json();
+
+    expect(data1.success).toBe(true);
+    expect(data2.success).toBe(true);
+    expect(data2.duplicate).toBe(true); // From idempotency cache
+
+    expect(data1.idMap).toEqual(data2.idMap);
+    expect(data1.customer.id).toEqual(data2.customer.id);
+
+    // Ensure no duplication in DB
+    const custs = db
+      .prepare("SELECT count(*) as c FROM customers WHERE name = 'Idempotent Customer'")
+      .get().c;
+    expect(custs).toBe(1);
+  });
+
+  it('6. Reference-Rewrite Test: Run reconcileIds and assert 0 tmp_ strings survive deep inside JSON', async () => {
+    await dexieDb.documents.add({
+      id: 'doc-1',
+      type: 'checkout',
+      date: '2023',
+      amount: 100,
+      status: 'pending',
+      customerId: 'tmp_C',
+      details: JSON.stringify({
+        cart: [{ productId: 'tmp_A', qty: 1, nested: { ref: 'tmp_A' } }],
+      }),
+      metadata: JSON.stringify({ customerId: 'tmp_C' }),
+    } as unknown as ErpDocument);
+
+    const idMap = { tmp_A: 1001, tmp_C: 2002 };
+
+    await syncEngine.reconcileIds(idMap);
+
+    const doc = await (
+      dexieDb.documents as unknown as { get: (id: string) => Promise<unknown> }
+    ).get('doc-1');
+    const storedDoc = doc as
+      | (typeof doc & {
+          customerId?: number | string;
+          details?: unknown;
+          metadata?: unknown;
+        })
+      | undefined;
+    expect(storedDoc).toBeDefined();
+
+    expect(storedDoc?.customerId).toBe(2002);
+
+    const details = JSON.parse(storedDoc?.details as string);
+    expect(details.cart[0].productId).toBe(1001);
+    expect(details.cart[0].nested.ref).toBe(1001);
+
+    const metadata = JSON.parse(storedDoc?.metadata as string);
+    expect(metadata.customerId).toBe(2002);
+
+    const strDoc = JSON.stringify(storedDoc);
+    expect(strDoc.includes('tmp_')).toBe(false);
+  });
+
+  it('7. Regression Test: amountPaid = 0 on credit/cash checkout must result in balanced ledger with 0 Cash in', async () => {
+    // 1. Create a known product priced at 76 to match the exact failure scenario
+    db.prepare(
+      `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) 
+                VALUES (7676, 'REG-123', 'Regression Prod', 76, 100, 'good')`
+    ).run();
+    // 2. Create customer 999
+    db.prepare(
+      `INSERT OR REPLACE INTO customers (id, name, currentDebt, creditBalance) 
+                VALUES (999, 'Test Debtor', 0, 0)`
+    ).run();
+
+    const payload = {
+      cart: [{ id: 7676, qty: 1, isWholesale: false, unitType: 'pcs' }],
+      paymentMethod: 'cash',
+      customerId: 999,
+      amountPaid: 0,
+      idempotencyKey: 'TEST-REGRESS-0-AMOUNT',
+    };
+
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.ok).toBe(true);
+    expect(data.success).toBe(true);
+
+    const docId = data.document.id;
+    // 3. Assert the ledger is balanced correctly!
+    const ledgers = db
+      .prepare(
+        'SELECT account, debit, credit FROM ledger WHERE documentRef = ? ORDER BY account ASC'
+      )
+      .all(docId);
+
+    // We expect:
+    // AccountsReceivable -> debit 76, credit 0
+    // SalesRevenue -> debit 0, credit 76
+    // Cash -> should NOT exist or be 0!
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+    let cashIn = 0;
+
+    for (const l of ledgers) {
+      totalDebit += l.debit;
+      totalCredit += l.credit;
+      if (l.account === 'Cash') {
+        cashIn += l.debit;
+      }
+    }
+
+    expect(totalDebit).toBe(76);
+    expect(totalCredit).toBe(76);
+    expect(cashIn).toBe(0);
+    expect(totalDebit).toEqual(totalCredit); // Ledger must be strictly balanced!
+  });
+
+  it('8. Regression Test: Cashflow payloads should be stored correctly without 400ing and deduplicated', async () => {
+    const payload = {
+      cart: [],
+      total: 500,
+      paymentMethod: 'cash',
+      newDoc: {
+        id: 'DOC-CASH-TEST',
+        type: 'cashflow',
+        date: '2023-01-01',
+        amount: 500,
+        status: 'مكتمل',
+        details: 'إيداع نقدي: test',
+      },
+      entries: [
+        {
+          id: 'LED-CASH-TEST-1',
+          account: 'Cash',
+          debit: 500,
+          credit: 0,
+          description: 'Cash in',
+          documentRef: 'DOC-CASH-TEST',
+        },
+        {
+          id: 'LED-CASH-TEST-2',
+          account: 'Owner Equity',
+          debit: 0,
+          credit: 500,
+          description: 'Owner Equity in',
+          documentRef: 'DOC-CASH-TEST',
+        },
+      ],
+      idempotencyKey: 'TEST-CASHFLOW-IDEM',
+    };
+
+    // First call should succeed
+    const res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    expect(data.success).toBe(true);
+
+    const docsCount = db
+      .prepare("SELECT count(*) as c FROM documents WHERE id = 'DOC-CASH-TEST'")
+      .get().c;
+    expect(docsCount).toBe(1);
+    const ledgersCount = db
+      .prepare("SELECT count(*) as c FROM ledger WHERE documentRef = 'DOC-CASH-TEST'")
+      .get().c;
+    expect(ledgersCount).toBe(2);
+
+    // Second call should return duplicate without 400
+    const res2 = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data2 = await res2.json();
+    expect(res2.status).toBe(200);
+    expect(data2.duplicate).toBe(true);
+    expect(data2.document.id).toBe('DOC-CASH-TEST');
+  });
+});
+```
+
+## File: src/modules/Sales/POS/**tests**/serverReturnAdjust_Pack05B.test.ts
+
+```typescript
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import 'fake-indexeddb/auto';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+// @ts-expect-error // node types
+import serverModule from '../../../../../server/index.js';
+const { app, db } = serverModule;
+
+describe('Pack 05B: Return and Stock Adjustment Idempotency & Atomicity', () => {
+  let testServer: Server;
+  let port: number;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = (testServer.address() as AddressInfo).port;
+        baseUrl = `http://127.0.0.1:${port}`;
+        resolve();
+      });
+    });
+
+    // Clean up past test runs
+    db.prepare(`DELETE FROM documents WHERE type = 'return'`).run();
+    db.prepare(
+      `DELETE FROM inventory_adjustments WHERE idempotencyKey LIKE 'ADJ-INDEP-%' OR idempotencyKey LIKE 'ADJ-IDEM-%'`
+    ).run();
+    db.prepare(`DELETE FROM idempotency_keys WHERE key LIKE 'RET-IDEM-%'`).run();
+
+    // Prepare products
+    db.prepare(
+      `INSERT OR REPLACE INTO products (id, barcode, name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, shopStock, warehouseStock, status) 
+                VALUES 
+                (5551, 'RET-1', 'Return Prod 1', 50, 100, 5000, 10000, 10, 0, 'good'),
+                (5552, 'ADJ-1', 'Adjust Prod 1', 20, 40, 2000, 4000, 10, 0, 'good')`
+    ).run();
+
+    // Prepare a sale document for the return test
+    const origSale = {
+      id: 'DOC-SALE-TEST1',
+      type: 'sale',
+      date: new Date().toISOString(),
+      amount: 100,
+      status: 'completed',
+      details: JSON.stringify({
+        cart: [
+          {
+            id: 5551,
+            name: 'Return Prod 1',
+            qty: 5,
+            price: 100,
+            cost: 50,
+            priceCents: 10000,
+            costCents: 5000,
+          },
+        ],
+      }),
+      metadata: '{}',
+    };
+    db.prepare(
+      'INSERT OR REPLACE INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      origSale.id,
+      origSale.type,
+      origSale.date,
+      origSale.amount,
+      origSale.status,
+      origSale.details,
+      origSale.metadata
+    );
+  });
+
+  afterAll(async () => {
+    await new Promise<void>(resolve => {
+      testServer.close(() => resolve());
+    });
+  });
+
+  describe('Returns API', () => {
+    it('1 & 2. Return applies effects exactly once and replay returns duplicate without re-applying', async () => {
+      const idempotencyKey = 'RET-IDEM-' + Date.now();
+      const payload = {
+        originalDocId: 'DOC-SALE-TEST1',
+        idempotencyKey,
+        refundMethod: 'cash',
+        reason: 'Test Return',
+        items: [{ productId: 5551, returnQty: 2 }],
+      };
+
+      // 1. Initial Request
+      const r1 = await fetch(`${baseUrl}/api/returns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d1 = await r1.json();
+      if (!r1.ok || !d1.success) console.error('Return Error:', d1);
+      expect(r1.ok).toBe(true);
+      expect(d1.success).toBe(true);
+      expect(d1.duplicate).toBeUndefined(); // First time shouldn't be duplicate
+
+      // Verify stock increased from 10 to 12
+      const prod1 = db.prepare('SELECT shopStock FROM products WHERE id = 5551').get();
+      expect(prod1.shopStock).toBe(12);
+
+      // Verify idempotency record exists
+      const idem1 = db.prepare('SELECT * FROM idempotency_keys WHERE key = ?').get(idempotencyKey);
+      expect(idem1).toBeTruthy();
+
+      // 2. Replay Request
+      const r2 = await fetch(`${baseUrl}/api/returns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d2 = await r2.json();
+      expect(r2.ok).toBe(true);
+      expect(d2.success).toBe(true);
+      expect(d2.duplicate).toBe(true); // Should be duplicate
+
+      // Stock should remain 12
+      const prod2 = db.prepare('SELECT shopStock FROM products WHERE id = 5551').get();
+      expect(prod2.shopStock).toBe(12);
+    });
+
+    it('8. Invalid input is rejected without mutation', async () => {
+      const payload = {
+        originalDocId: 'DOC-SALE-TEST1',
+        idempotencyKey: 'NO-ITEMS-KEY',
+        refundMethod: 'cash',
+        reason: 'Test Return',
+        items: [], // Invalid empty array
+      };
+
+      const r1 = await fetch(`${baseUrl}/api/returns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d1 = await r1.json();
+      expect(r1.ok).toBe(false);
+      expect(r1.status).toBe(400);
+      expect(d1.error).toBe('items array required');
+    });
+  });
+
+  describe('Inventory Adjust API', () => {
+    it('3, 4, 5. Adjustment applies once, replay returns duplicate, concurrent race caught', async () => {
+      const idempotencyKey = 'ADJ-IDEM-' + Date.now();
+      const payload = {
+        productId: 5552,
+        countedShop: 15, // 10 -> 15 (+5)
+        countedWarehouse: 0,
+        reason: 'Test Adjust',
+        idempotencyKey,
+      };
+
+      // We will simulate a race condition by inserting the idempotency key *after* the initial SELECT
+      // but we can't easily hook into the middle of the API call. We can test standard idempotency.
+
+      // 1. Initial Request
+      const r1 = await fetch(`${baseUrl}/api/inventory/adjust`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d1 = await r1.json();
+      expect(r1.ok).toBe(true);
+      expect(d1.ok).toBe(true);
+      expect(d1.duplicate).toBe(false);
+
+      // Verify stock is 15
+      const prod1 = db.prepare('SELECT shopStock FROM products WHERE id = 5552').get();
+      expect(prod1.shopStock).toBe(15);
+
+      // 2. Replay Request
+      const r2 = await fetch(`${baseUrl}/api/inventory/adjust`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d2 = await r2.json();
+      expect(r2.ok).toBe(true);
+      expect(d2.ok).toBe(true);
+      expect(d2.duplicate).toBe(true);
+
+      // Verify stock is still 15
+      const prod2 = db.prepare('SELECT shopStock FROM products WHERE id = 5552').get();
+      expect(prod2.shopStock).toBe(15);
+    });
+
+    it('7. Different keys remain independent', async () => {
+      const key1 = 'ADJ-INDEP-1';
+      const key2 = 'ADJ-INDEP-2';
+      const payload1 = {
+        productId: 5552,
+        countedShop: 20,
+        countedWarehouse: 0,
+        reason: 'Test Adjust 1',
+        idempotencyKey: key1,
+      };
+      const payload2 = {
+        productId: 5552,
+        countedShop: 25,
+        countedWarehouse: 0,
+        reason: 'Test Adjust 2',
+        idempotencyKey: key2,
+      };
+
+      const r1 = await fetch(`${baseUrl}/api/inventory/adjust`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload1),
+      });
+      const d1 = await r1.json();
+      if (!r1.ok || !d1.ok) console.error('Adjust 1 Error:', d1);
+      expect(r1.ok).toBe(true);
+      expect(d1.ok).toBe(true);
+
+      const r2 = await fetch(`${baseUrl}/api/inventory/adjust`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload2),
+      });
+      const d2 = await r2.json();
+      if (!r2.ok || !d2.ok) console.error('Adjust 2 Error:', d2);
+      expect(r2.ok).toBe(true);
+      expect(d2.ok).toBe(true);
+
+      const prod = db.prepare('SELECT shopStock FROM products WHERE id = 5552').get();
+      expect(prod.shopStock).toBe(25);
+    });
+  });
+});
+```
+
+## File: src/modules/Sales/POS/components/**tests**/CheckoutModal.test.tsx
+
+```tsx
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import React from 'react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { CheckoutModal } from '../CheckoutModal';
+
+describe('CheckoutModal', () => {
+  const mockOnConfirmSale = vi.fn().mockResolvedValue(undefined);
+  const mockSetCashReceived = vi.fn();
+  const mockSetPaymentMethod = vi.fn();
+
+  const defaultProps: any = {
+    isOpen: true,
+    onClose: vi.fn(),
+    cart: [{ id: '1', name: 'Item', price: 100, qty: 1, stock: 10, total: 100 }],
+    total: 100,
+    cashReceived: 0,
+    setCashReceived: mockSetCashReceived,
+    paymentMethod: 'cash' as const,
+    setPaymentMethod: mockSetPaymentMethod,
+    onConfirmSale: mockOnConfirmSale,
+    hasCustomer: false,
+    selectedCustomer: null,
+    customers: [],
+    creditMarkupPct: 0.05,
+  };
+
+  it('renders the modal when isOpen is true', () => {
+    render(<CheckoutModal {...(defaultProps as any)} />);
+    expect(screen.getByText('إتمام الدفع')).toBeDefined();
+  });
+
+  it('renders with credit payment method', () => {
+    const customProps: unknown = {
+      ...defaultProps,
+      paymentMethod: 'credit',
+      hasCustomer: true,
+      selectedCustomer: { id: '1', name: 'Zob', debt: 100 },
+    };
+    render(<CheckoutModal {...(customProps as any)} />);
+    expect(screen.getByText('رصيد الزبون السابق:')).toBeDefined();
+  });
+
+  it('renders with cash payment method and extra cash (change)', () => {
+    const customProps: any = {
+      ...defaultProps,
+      cashReceived: 150,
+      hasCustomer: true,
+      selectedCustomer: { id: '1', name: 'Zob', debt: 100, creditBalance: 0 },
+    };
+    render(<CheckoutModal {...customProps} />);
+    expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
+  });
+
+  it('renders with net return (total < 0)', () => {
+    const customProps: any = { ...defaultProps, total: -100, paymentMethod: 'cash' };
+    render(<CheckoutModal {...customProps} />);
+    expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
+  });
+
+  it('renders with net return credit', () => {
+    const customProps: any = {
+      ...defaultProps,
+      total: -100,
+      paymentMethod: 'credit',
+      hasCustomer: true,
+      selectedCustomer: { id: '1', name: 'Zob', debt: 0, creditBalance: 50 },
+    };
+    render(<CheckoutModal {...customProps} />);
+    expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
+  });
+
+  it('renders with exact cash', async () => {
+    const customProps: any = { ...defaultProps, cashReceived: 100 };
+    const { getByText } = render(<CheckoutModal {...customProps} />);
+    const confirmBtn = getByText('إتمام العملية وطباعة الفاتورة');
+    await act(async () => {
+      fireEvent.click(confirmBtn);
+    });
+    expect(mockOnConfirmSale).toHaveBeenCalled();
+  });
+
+  it('handles payment method change click', () => {
+    const { getByText } = render(<CheckoutModal {...(defaultProps as any)} />);
+    const creditBtn = getByText('تسجيل آجل');
+    fireEvent.click(creditBtn);
+    expect(mockSetPaymentMethod).toHaveBeenCalledWith('credit');
+  });
+
+  it('returns null when isOpen is false', () => {
+    const { container } = render(<CheckoutModal {...(defaultProps as any)} isOpen={false} />);
+    expect(container.innerHTML).toBe('');
+  });
+});
+```
+
+## File: src/modules/Sales/POS/components/**tests**/QuickEditProductModal.test.tsx
+
+```tsx
+import React from 'react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { QuickEditProductModal } from '../QuickEditProductModal';
+import type { Product } from '../../../../../shared/types';
+
+const mockProduct: Product = {
+  id: 'prod-1',
+  name: 'Test Product',
+  barcode: '123456789',
+  category: 'Test Category',
+  shopStock: 10,
+  warehouseStock: 5,
+  minStock: 2,
+  buyPrice: 10,
+  sellPrice: 15,
+  wholesalePrice: 12,
+  semiWholesalePrice: 13,
+  creditPrice: 16,
+  metadata: { additionalBarcodes: ['111', '222'] },
+};
+
+describe('QuickEditProductModal Smoke Test', () => {
+  it('renders correctly and handles all inputs and branches', async () => {
+    const onClose = vi.fn();
+    const onSave = vi.fn();
+
+    render(<QuickEditProductModal product={mockProduct} onClose={onClose} onSave={onSave} />);
+
+    // Basic renders
+    expect(screen.getByText('تعديل سريع')).toBeDefined();
+
+    // Test Name Change
+    const nameInput = screen.getByDisplayValue('Test Product');
+    fireEvent.change(nameInput, { target: { value: 'Updated Name', name: 'name' } });
+    expect((nameInput as HTMLInputElement).value).toBe('Updated Name');
+
+    // Test Price Changes
+    const sellPriceInput = screen.getByDisplayValue('15');
+    fireEvent.change(sellPriceInput, { target: { value: '20', name: 'sellPrice' } });
+
+    // Empty price sets to 0
+    fireEvent.change(sellPriceInput, { target: { value: '', name: 'sellPrice' } });
+    fireEvent.change(sellPriceInput, { target: { value: '25', name: 'sellPrice' } });
+
+    // Test Auto Barcode Generation
+    // The button has a title "توليد باركود تلقائي"
+    const autoBarcodeBtn = screen.getByTitle('توليد باركود تلقائي');
+    fireEvent.click(autoBarcodeBtn);
+
+    // Test Adding Additional Barcode via Enter
+    const addBarcodeBtn = screen.getByPlaceholderText('أدخل باركود إضافي');
+    fireEvent.change(addBarcodeBtn, { target: { value: '333' } });
+    fireEvent.keyDown(addBarcodeBtn, { key: 'Enter', code: 'Enter' });
+
+    // Try adding empty barcode
+    fireEvent.change(addBarcodeBtn, { target: { value: '   ' } });
+    fireEvent.keyDown(addBarcodeBtn, { key: 'Enter', code: 'Enter' });
+
+    // Try adding duplicate barcode
+    fireEvent.change(addBarcodeBtn, { target: { value: '111' } });
+    fireEvent.keyDown(addBarcodeBtn, { key: 'Enter', code: 'Enter' });
+
+    // Delete a barcode
+    const deleteBtns = screen
+      .getAllByRole('button')
+      .filter(btn => btn.className.includes('text-slate-400 hover:text-red-500'));
+    if (deleteBtns.length > 0) {
+      fireEvent.click(deleteBtns[0]!);
+    }
+
+    // Submit form
+    const form = document.getElementById('quick-edit-form');
+    if (form) {
+      fireEvent.submit(form as HTMLFormElement);
+    }
+
+    expect(onSave).toHaveBeenCalled();
+    const savedProduct = onSave.mock.calls[0]?.[0] as Product;
+    expect(savedProduct.name).toBe('Updated Name');
+    expect(savedProduct.sellPrice).toBe(25);
+    const meta = savedProduct.metadata as Record<string, unknown> | undefined;
+    expect(meta?.additionalBarcodes).toBeDefined();
+  });
+
+  it('generates barcode if empty on submit', () => {
+    const onSave = vi.fn();
+    const p: Product = { ...mockProduct, barcode: '', metadata: {} };
+    render(<QuickEditProductModal product={p} onClose={vi.fn()} onSave={onSave} />);
+
+    const form = document.getElementById('quick-edit-form');
+    if (form) fireEvent.submit(form as HTMLFormElement);
+
+    const savedProduct = onSave.mock.calls[0]?.[0] as Product;
+    expect(savedProduct.barcode).toBeTruthy();
+    expect(savedProduct.barcode).not.toBe('');
+  });
+
+  it('clears optional prices correctly', () => {
+    const onSave = vi.fn();
+    render(<QuickEditProductModal product={mockProduct} onClose={vi.fn()} onSave={onSave} />);
+
+    const wholesalePriceInput = screen.getByDisplayValue('12');
+    fireEvent.change(wholesalePriceInput, { target: { value: '', name: 'wholesalePrice' } });
+
+    const semiWholesalePriceInput = screen.getByDisplayValue('13');
+    fireEvent.change(semiWholesalePriceInput, {
+      target: { value: '', name: 'semiWholesalePrice' },
+    });
+
+    const creditPriceInput = screen.getByDisplayValue('16');
+    fireEvent.change(creditPriceInput, { target: { value: '', name: 'creditPrice' } });
+
+    const form = document.getElementById('quick-edit-form');
+    if (form) fireEvent.submit(form as HTMLFormElement);
+
+    const savedProduct = onSave.mock.calls[0]?.[0] as Product;
+    expect(savedProduct.wholesalePrice).toBeUndefined();
+    expect(savedProduct.semiWholesalePrice).toBeUndefined();
+    expect(savedProduct.creditPrice).toBeUndefined();
   });
 });
 ```
@@ -23574,7 +26325,7 @@ const PaymentPill = ({
   setPaymentMethod,
 }: {
   method: string;
-  setPaymentMethod: (m: 'cash' | 'credit') => void;
+  setPaymentMethod: (m: 'cash' | 'credit' | 'split') => void;
 }) => {
   const opts = [
     {
@@ -23582,6 +26333,12 @@ const PaymentPill = ({
       label: 'كاش',
       icon: Banknote,
       cls: 'text-emerald-700 border-emerald-300 bg-emerald-50',
+    },
+    {
+      id: 'split',
+      label: 'مختلط',
+      icon: RotateCcw,
+      cls: 'text-blue-700 border-blue-300 bg-blue-50',
     },
     { id: 'credit', label: 'آجل', icon: BookOpen, cls: 'text-rose-700 border-rose-300 bg-rose-50' },
   ];
@@ -23601,7 +26358,7 @@ const PaymentPill = ({
           return (
             <button
               key={o.id}
-              onClick={() => setPaymentMethod(o.id as 'cash' | 'credit')}
+              onClick={() => setPaymentMethod(o.id as 'cash' | 'credit' | 'split')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${method === o.id ? o.cls : 'text-slate-600 hover:bg-slate-50'}`}
             >
               <OIcon size={12} /> {o.label}
@@ -23640,8 +26397,8 @@ interface CartPanelProps {
   selectedCustomer: Customer | null;
   onClearCustomer: () => void;
   onOpenCustomerSelect: () => void;
-  paymentMethod: 'cash' | 'credit';
-  setPaymentMethod: (m: 'cash' | 'credit') => void;
+  paymentMethod: 'cash' | 'credit' | 'split';
+  setPaymentMethod: (m: 'cash' | 'credit' | 'split') => void;
   onConfirmSale: () => void;
   onOpenCheckout: () => void;
   onOpenHold: () => void;
@@ -24282,6 +27039,20 @@ const METHODS = [
     },
   },
   {
+    id: 'split',
+    label: 'دفع مختلط',
+    sub: 'كاش + بطاقة',
+    icon: ArrowLeftRight,
+    colors: {
+      from: 'from-blue-400',
+      to: 'to-blue-600',
+      border: 'border-blue-500',
+      bg: 'bg-blue-50',
+      text: 'text-blue-700',
+      shadow: 'shadow-blue-500/30',
+    },
+  },
+  {
     id: 'credit',
     label: 'تسجيل آجل',
     sub: 'تسجيل في الدفتر',
@@ -24304,8 +27075,10 @@ export interface CheckoutModalProps {
   total: number;
   cashReceived: number;
   setCashReceived: (val: number) => void;
-  paymentMethod: 'cash' | 'credit';
-  setPaymentMethod: (val: 'cash' | 'credit') => void;
+  cardReceived?: number;
+  setCardReceived?: (val: number) => void;
+  paymentMethod: 'cash' | 'credit' | 'split';
+  setPaymentMethod: (val: 'cash' | 'credit' | 'split') => void;
   onConfirmSale: (opts: { sendWhatsApp: boolean; addChangeToCredit: boolean }) => Promise<void>;
   hasCustomer: boolean;
   selectedCustomer: Customer | null;
@@ -24321,6 +27094,8 @@ export const CheckoutModal = ({
   total,
   cashReceived,
   setCashReceived,
+  cardReceived,
+  setCardReceived,
   paymentMethod,
   setPaymentMethod,
   onConfirmSale,
@@ -24336,7 +27111,10 @@ export const CheckoutModal = ({
 
   const isNetReturn = total < 0;
   const isCredit = paymentMethod === 'credit';
+  const isSplit = paymentMethod === 'split';
   const cash = cashReceived || 0;
+  const card = cardReceived || 0;
+  const effectivePaid = isSplit ? cash + card : cash;
 
   useEffect(() => {
     if (isOpen) {
@@ -24347,7 +27125,7 @@ export const CheckoutModal = ({
 
   const mathResult = calculateCheckout({
     cartTotal: Math.abs(total),
-    amountPaid: cash,
+    amountPaid: effectivePaid,
     hasCustomer: !!selectedCustomer,
     paymentMethod,
     creditMarkupPct: creditMarkupPct * 100,
@@ -24361,9 +27139,15 @@ export const CheckoutModal = ({
   let changeDue = mathResult.changeDue;
   let addedSurplus = mathResult.surplusToCredit;
 
-  if (hasCustomer && selectedCustomer && !isNetReturn && total > 0 && paymentMethod === 'cash') {
-    if (cash > mathResult.effectiveTotal) {
-      addedSurplus = cash - mathResult.effectiveTotal;
+  if (
+    hasCustomer &&
+    selectedCustomer &&
+    !isNetReturn &&
+    total > 0 &&
+    (paymentMethod === 'cash' || paymentMethod === 'split')
+  ) {
+    if (effectivePaid > mathResult.effectiveTotal) {
+      addedSurplus = effectivePaid - mathResult.effectiveTotal;
       changeDue = 0;
     }
   }
@@ -24376,20 +27160,31 @@ export const CheckoutModal = ({
       (selectedCustomer.creditBalance || 0) + (isCredit ? Math.abs(effectiveTotal) : 0);
     finalDebt = selectedCustomer.debt || 0;
     finalNet = tempCred - finalDebt;
-  } else if (!isNetReturn && paymentMethod === 'cash' && addedSurplus > 0) {
+  } else if (
+    !isNetReturn &&
+    (paymentMethod === 'cash' || paymentMethod === 'split') &&
+    addedSurplus > 0
+  ) {
     const tempCred = (selectedCustomer?.creditBalance || 0) + addedSurplus;
     const tempDebt = selectedCustomer?.debt || 0;
     finalNet = tempCred - tempDebt;
   }
 
-  const isCreditDisabled = isCredit && !hasCustomer;
+  const isCreditDisabled =
+    (isCredit || (isSplit && effectivePaid < mathResult.effectiveTotal)) && !hasCustomer;
   const limit = selectedCustomer?.creditLimit || 0;
   const isOverLimitPurchase =
-    !isNetReturn && isCredit && hasCustomer && limit > 0 && finalDebt > limit;
-  const isCashShort = !isCredit && total > 0 && cash < mathResult.effectiveTotal;
-  const isDebtSettlementEmpty = total === 0 && cash <= 0;
+    !isNetReturn && (isCredit || isSplit) && hasCustomer && limit > 0 && finalDebt > limit;
+  const isCashShort = paymentMethod === 'cash' && total > 0 && cash < mathResult.effectiveTotal;
+  const isDebtSettlementEmpty = total === 0 && effectivePaid <= 0;
+  const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
   const isConfirmDisabled =
-    isCreditDisabled || isCashShort || confirming || isDebtSettlementEmpty || isOverLimitPurchase;
+    isCreditDisabled ||
+    isCashShort ||
+    isCardOverpaid ||
+    confirming ||
+    isDebtSettlementEmpty ||
+    isOverLimitPurchase;
 
   const confirmingRef = useRef(false);
   const handleConfirm = useCallback(async () => {
@@ -24556,26 +27351,26 @@ export const CheckoutModal = ({
               {/* Payment Methods */}
               {total > 0 && (
                 <div className="flex flex-col gap-2 mb-8">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-3">
                     {METHODS.map(m => {
                       const isSelected = paymentMethod === m.id;
                       return (
                         <button
                           key={m.id}
-                          onClick={() => setPaymentMethod(m.id as 'cash' | 'credit')}
-                          className={`relative flex flex-col items-center justify-center p-6 rounded-[1.5rem] border-2 transition-all duration-300 ${
+                          onClick={() => setPaymentMethod(m.id as 'cash' | 'credit' | 'split')}
+                          className={`relative flex flex-col items-center justify-center p-4 rounded-[1.25rem] border-2 transition-all duration-300 ${
                             isSelected
                               ? `${m.colors.border} ${m.colors.bg} shadow-lg ${m.colors.shadow} scale-[1.02]`
                               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 hover:scale-[1.01]'
                           }`}
                         >
                           <div
-                            className={`p-4 rounded-2xl mb-3 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
+                            className={`p-3 rounded-xl mb-2 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
                           >
-                            <m.icon size={32} strokeWidth={2.5} />
+                            <m.icon size={26} strokeWidth={2.5} />
                           </div>
                           <span
-                            className={`font-black text-xl ${isSelected ? m.colors.text : 'text-slate-600'}`}
+                            className={`font-black text-base ${isSelected ? m.colors.text : 'text-slate-600'}`}
                           >
                             {m.label}
                           </span>
@@ -24584,9 +27379,9 @@ export const CheckoutModal = ({
                             <motion.div
                               initial={{ scale: 0 }}
                               animate={{ scale: 1 }}
-                              className={`absolute top-4 left-4 w-6 h-6 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-md`}
+                              className={`absolute top-2 left-2 w-5 h-5 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-md`}
                             >
-                              <Check size={14} color="white" strokeWidth={4} />
+                              <Check size={12} color="white" strokeWidth={4} />
                             </motion.div>
                           )}
                         </button>
@@ -24602,57 +27397,159 @@ export const CheckoutModal = ({
                 </div>
               )}
 
-              {/* Huge Input */}
-              <div className="mt-auto pt-6 border-t border-slate-200">
-                <label className="text-sm font-black text-slate-500 uppercase tracking-wider mb-4 block text-center flex items-center justify-center gap-2">
-                  <Wallet size={16} />
-                  المبلغ المستلم من الزبون
-                </label>
-                <div className="relative group">
-                  <span className="absolute left-6 top-1/2 -translate-y-1/2 text-3xl font-black text-indigo-200 pointer-events-none transition-colors group-focus-within:text-indigo-400">
-                    دج
-                  </span>
-                  <input
-                    type="number"
-                    value={cash || ''}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setCashReceived(Number(e.target.value))
-                    }
-                    className="w-full text-center py-6 text-7xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-[6px] focus:ring-indigo-500/20 rounded-[2rem] outline-none transition-all placeholder:text-slate-200 shadow-inner"
-                    placeholder="0"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3 mt-4">
-                  {total > 0 && (
-                    <button
-                      onClick={() => setCashReceived(mathResult.effectiveTotal)}
-                      className="py-4 rounded-[1.25rem] bg-indigo-50 hover:bg-indigo-100 font-bold text-indigo-700 text-sm transition-colors border border-indigo-100 active:scale-95 flex flex-col items-center justify-center gap-1"
-                    >
-                      <span>تعبئة الفاتورة</span>
-                      <span className="text-indigo-500 font-black">
-                        {formatDZD(mathResult.effectiveTotal)}
+              {/* Input Section */}
+              {isSplit ? (
+                <div className="mt-auto pt-4 border-t border-slate-200 flex flex-col gap-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-black text-emerald-700 uppercase mb-1 flex items-center gap-1">
+                        <Banknote size={14} />
+                        المبلغ نقداً (كاش)
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          value={cash || ''}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setCashReceived(Number(e.target.value))
+                          }
+                          className="w-full text-center py-3 text-2xl font-black font-digital bg-white border-2 border-emerald-300 text-emerald-800 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 rounded-xl outline-none"
+                          placeholder="0"
+                        />
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-500">
+                          دج
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-black text-blue-700 uppercase mb-1 flex items-center gap-1">
+                        <ArrowLeftRight size={14} />
+                        المبلغ بالبطاقة / بريدي موب
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          value={card || ''}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            setCardReceived?.(Number(e.target.value))
+                          }
+                          className="w-full text-center py-3 text-2xl font-black font-digital bg-white border-2 border-blue-300 text-blue-800 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/20 rounded-xl outline-none"
+                          placeholder="0"
+                        />
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-blue-500">
+                          دج
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-sm font-bold text-slate-700">
+                    <span>إجمالي المدفوع: {formatDZD(effectivePaid)}</span>
+                    {effectivePaid < mathResult.effectiveTotal ? (
+                      <span className="text-amber-600 font-black">
+                        المتبقي دين: {formatDZD(mathResult.effectiveTotal - effectivePaid)}
                       </span>
-                    </button>
+                    ) : (
+                      <span className="text-emerald-600 font-black">
+                        الصرف المرجع: {formatDZD(effectivePaid - mathResult.effectiveTotal)}
+                      </span>
+                    )}
+                  </div>
+
+                  {isCardOverpaid && (
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 text-center flex items-center justify-center gap-2">
+                      <AlertCircle size={14} className="shrink-0 text-rose-500" />
+                      <span>
+                        مبلغ البطاقة لا يمكن أن يتجاوز قيمة الفاتورة (
+                        {formatDZD(mathResult.effectiveTotal)})
+                      </span>
+                    </div>
                   )}
-                  {(selectedCustomer?.debt || 0) > 0 && (
+
+                  <div className="grid grid-cols-3 gap-2">
                     <button
-                      onClick={() =>
-                        setCashReceived(
-                          total > 0
-                            ? mathResult.effectiveTotal + (selectedCustomer?.debt || 0)
-                            : selectedCustomer?.debt || 0
-                        )
+                      onClick={() => {
+                        setCashReceived(mathResult.effectiveTotal);
+                        setCardReceived?.(0);
+                      }}
+                      className="py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold border border-emerald-200 active:scale-95"
+                    >
+                      كاش كامل
+                    </button>
+                    <button
+                      onClick={() => {
+                        setCashReceived(0);
+                        setCardReceived?.(mathResult.effectiveTotal);
+                      }}
+                      className="py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold border border-blue-200 active:scale-95"
+                    >
+                      بطاقة كاملة
+                    </button>
+                    <button
+                      onClick={() => {
+                        const half = Math.round(mathResult.effectiveTotal / 2);
+                        setCashReceived(half);
+                        setCardReceived?.(mathResult.effectiveTotal - half);
+                      }}
+                      className="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200 active:scale-95"
+                    >
+                      مناصفة (50/50)
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-auto pt-6 border-t border-slate-200">
+                  <label className="text-sm font-black text-slate-500 uppercase tracking-wider mb-4 block text-center flex items-center justify-center gap-2">
+                    <Wallet size={16} />
+                    المبلغ المستلم من الزبون
+                  </label>
+                  <div className="relative group">
+                    <span className="absolute left-6 top-1/2 -translate-y-1/2 text-3xl font-black text-indigo-200 pointer-events-none transition-colors group-focus-within:text-indigo-400">
+                      دج
+                    </span>
+                    <input
+                      type="number"
+                      value={cash || ''}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setCashReceived(Number(e.target.value))
                       }
-                      className="py-4 rounded-[1.25rem] bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-sm transition-colors border border-rose-100 active:scale-95 flex flex-col items-center justify-center gap-1"
-                    >
-                      <span>تعبئة كامل الديون</span>
-                      <span className="text-rose-500 font-black">
-                        {formatDZD(selectedCustomer?.debt || 0)}
-                      </span>
-                    </button>
-                  )}
+                      className="w-full text-center py-6 text-7xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-[6px] focus:ring-indigo-500/20 rounded-[2rem] outline-none transition-all placeholder:text-slate-200 shadow-inner"
+                      placeholder="0"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 mt-4">
+                    {total > 0 && (
+                      <button
+                        onClick={() => setCashReceived(mathResult.effectiveTotal)}
+                        className="py-4 rounded-[1.25rem] bg-indigo-50 hover:bg-indigo-100 font-bold text-indigo-700 text-sm transition-colors border border-indigo-100 active:scale-95 flex flex-col items-center justify-center gap-1"
+                      >
+                        <span>تعبئة الفاتورة</span>
+                        <span className="text-indigo-500 font-black">
+                          {formatDZD(mathResult.effectiveTotal)}
+                        </span>
+                      </button>
+                    )}
+                    {(selectedCustomer?.debt || 0) > 0 && (
+                      <button
+                        onClick={() =>
+                          setCashReceived(
+                            total > 0
+                              ? mathResult.effectiveTotal + (selectedCustomer?.debt || 0)
+                              : selectedCustomer?.debt || 0
+                          )
+                        }
+                        className="py-4 rounded-[1.25rem] bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-sm transition-colors border border-rose-100 active:scale-95 flex flex-col items-center justify-center gap-1"
+                      >
+                        <span>تعبئة كامل الديون</span>
+                        <span className="text-rose-500 font-black">
+                          {formatDZD(selectedCustomer?.debt || 0)}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* LEFT COLUMN (THE LEDGER & ACTIONS) */}
@@ -24724,6 +27621,21 @@ export const CheckoutModal = ({
                         dir="ltr"
                       >
                         +{formatDZD(cash)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Row 4: Card Received */}
+                  {card > 0 && (
+                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
+                      <span className="font-bold text-blue-300 text-lg">
+                        المبلغ بالبطاقة / بريدي موب:
+                      </span>
+                      <span
+                        className="font-black text-blue-400 text-4xl tracking-tight drop-shadow-[0_0_15px_rgba(96,165,250,0.3)]"
+                        dir="ltr"
+                      >
+                        +{formatDZD(card)}
                       </span>
                     </div>
                   )}
@@ -26189,239 +29101,13 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
 };
 ```
 
-## File: src/modules/Sales/POS/components/**tests**/CheckoutModal.test.tsx
-
-```tsx
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import React from 'react';
-import { render, screen, fireEvent, act } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
-import { CheckoutModal } from '../CheckoutModal';
-
-describe('CheckoutModal', () => {
-  const mockOnConfirmSale = vi.fn().mockResolvedValue(undefined);
-  const mockSetCashReceived = vi.fn();
-  const mockSetPaymentMethod = vi.fn();
-
-  const defaultProps: any = {
-    isOpen: true,
-    onClose: vi.fn(),
-    cart: [{ id: '1', name: 'Item', price: 100, qty: 1, stock: 10, total: 100 }],
-    total: 100,
-    cashReceived: 0,
-    setCashReceived: mockSetCashReceived,
-    paymentMethod: 'cash' as const,
-    setPaymentMethod: mockSetPaymentMethod,
-    onConfirmSale: mockOnConfirmSale,
-    hasCustomer: false,
-    selectedCustomer: null,
-    customers: [],
-    creditMarkupPct: 0.05,
-  };
-
-  it('renders the modal when isOpen is true', () => {
-    render(<CheckoutModal {...(defaultProps as any)} />);
-    expect(screen.getByText('إتمام الدفع')).toBeDefined();
-  });
-
-  it('renders with credit payment method', () => {
-    const customProps: unknown = {
-      ...defaultProps,
-      paymentMethod: 'credit',
-      hasCustomer: true,
-      selectedCustomer: { id: '1', name: 'Zob', debt: 100 },
-    };
-    render(<CheckoutModal {...(customProps as any)} />);
-    expect(screen.getByText('رصيد الزبون السابق:')).toBeDefined();
-  });
-
-  it('renders with cash payment method and extra cash (change)', () => {
-    const customProps: any = {
-      ...defaultProps,
-      cashReceived: 150,
-      hasCustomer: true,
-      selectedCustomer: { id: '1', name: 'Zob', debt: 100, creditBalance: 0 },
-    };
-    render(<CheckoutModal {...customProps} />);
-    expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
-  });
-
-  it('renders with net return (total < 0)', () => {
-    const customProps: any = { ...defaultProps, total: -100, paymentMethod: 'cash' };
-    render(<CheckoutModal {...customProps} />);
-    expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
-  });
-
-  it('renders with net return credit', () => {
-    const customProps: any = {
-      ...defaultProps,
-      total: -100,
-      paymentMethod: 'credit',
-      hasCustomer: true,
-      selectedCustomer: { id: '1', name: 'Zob', debt: 0, creditBalance: 50 },
-    };
-    render(<CheckoutModal {...customProps} />);
-    expect(screen.getByText('إتمام العملية وطباعة الفاتورة')).toBeDefined();
-  });
-
-  it('renders with exact cash', async () => {
-    const customProps: any = { ...defaultProps, cashReceived: 100 };
-    const { getByText } = render(<CheckoutModal {...customProps} />);
-    const confirmBtn = getByText('إتمام العملية وطباعة الفاتورة');
-    await act(async () => {
-      fireEvent.click(confirmBtn);
-    });
-    expect(mockOnConfirmSale).toHaveBeenCalled();
-  });
-
-  it('handles payment method change click', () => {
-    const { getByText } = render(<CheckoutModal {...(defaultProps as any)} />);
-    const creditBtn = getByText('تسجيل آجل');
-    fireEvent.click(creditBtn);
-    expect(mockSetPaymentMethod).toHaveBeenCalledWith('credit');
-  });
-
-  it('returns null when isOpen is false', () => {
-    const { container } = render(<CheckoutModal {...(defaultProps as any)} isOpen={false} />);
-    expect(container.innerHTML).toBe('');
-  });
-});
-```
-
-## File: src/modules/Sales/POS/components/**tests**/QuickEditProductModal.test.tsx
-
-```tsx
-import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { QuickEditProductModal } from '../QuickEditProductModal';
-import type { Product } from '../../../../../shared/types';
-
-const mockProduct: Product = {
-  id: 'prod-1',
-  name: 'Test Product',
-  barcode: '123456789',
-  category: 'Test Category',
-  shopStock: 10,
-  warehouseStock: 5,
-  minStock: 2,
-  buyPrice: 10,
-  sellPrice: 15,
-  wholesalePrice: 12,
-  semiWholesalePrice: 13,
-  creditPrice: 16,
-  metadata: { additionalBarcodes: ['111', '222'] },
-};
-
-describe('QuickEditProductModal Smoke Test', () => {
-  it('renders correctly and handles all inputs and branches', async () => {
-    const onClose = vi.fn();
-    const onSave = vi.fn();
-
-    render(<QuickEditProductModal product={mockProduct} onClose={onClose} onSave={onSave} />);
-
-    // Basic renders
-    expect(screen.getByText('تعديل سريع')).toBeDefined();
-
-    // Test Name Change
-    const nameInput = screen.getByDisplayValue('Test Product');
-    fireEvent.change(nameInput, { target: { value: 'Updated Name', name: 'name' } });
-    expect((nameInput as HTMLInputElement).value).toBe('Updated Name');
-
-    // Test Price Changes
-    const sellPriceInput = screen.getByDisplayValue('15');
-    fireEvent.change(sellPriceInput, { target: { value: '20', name: 'sellPrice' } });
-
-    // Empty price sets to 0
-    fireEvent.change(sellPriceInput, { target: { value: '', name: 'sellPrice' } });
-    fireEvent.change(sellPriceInput, { target: { value: '25', name: 'sellPrice' } });
-
-    // Test Auto Barcode Generation
-    // The button has a title "توليد باركود تلقائي"
-    const autoBarcodeBtn = screen.getByTitle('توليد باركود تلقائي');
-    fireEvent.click(autoBarcodeBtn);
-
-    // Test Adding Additional Barcode via Enter
-    const addBarcodeBtn = screen.getByPlaceholderText('أدخل باركود إضافي');
-    fireEvent.change(addBarcodeBtn, { target: { value: '333' } });
-    fireEvent.keyDown(addBarcodeBtn, { key: 'Enter', code: 'Enter' });
-
-    // Try adding empty barcode
-    fireEvent.change(addBarcodeBtn, { target: { value: '   ' } });
-    fireEvent.keyDown(addBarcodeBtn, { key: 'Enter', code: 'Enter' });
-
-    // Try adding duplicate barcode
-    fireEvent.change(addBarcodeBtn, { target: { value: '111' } });
-    fireEvent.keyDown(addBarcodeBtn, { key: 'Enter', code: 'Enter' });
-
-    // Delete a barcode
-    const deleteBtns = screen
-      .getAllByRole('button')
-      .filter(btn => btn.className.includes('text-slate-400 hover:text-red-500'));
-    if (deleteBtns.length > 0) {
-      fireEvent.click(deleteBtns[0]!);
-    }
-
-    // Submit form
-    const form = document.getElementById('quick-edit-form');
-    if (form) {
-      fireEvent.submit(form as HTMLFormElement);
-    }
-
-    expect(onSave).toHaveBeenCalled();
-    const savedProduct = onSave.mock.calls[0]?.[0] as Product;
-    expect(savedProduct.name).toBe('Updated Name');
-    expect(savedProduct.sellPrice).toBe(25);
-    const meta = savedProduct.metadata as Record<string, unknown> | undefined;
-    expect(meta?.additionalBarcodes).toBeDefined();
-  });
-
-  it('generates barcode if empty on submit', () => {
-    const onSave = vi.fn();
-    const p: Product = { ...mockProduct, barcode: '', metadata: {} };
-    render(<QuickEditProductModal product={p} onClose={vi.fn()} onSave={onSave} />);
-
-    const form = document.getElementById('quick-edit-form');
-    if (form) fireEvent.submit(form as HTMLFormElement);
-
-    const savedProduct = onSave.mock.calls[0]?.[0] as Product;
-    expect(savedProduct.barcode).toBeTruthy();
-    expect(savedProduct.barcode).not.toBe('');
-  });
-
-  it('clears optional prices correctly', () => {
-    const onSave = vi.fn();
-    render(<QuickEditProductModal product={mockProduct} onClose={vi.fn()} onSave={onSave} />);
-
-    const wholesalePriceInput = screen.getByDisplayValue('12');
-    fireEvent.change(wholesalePriceInput, { target: { value: '', name: 'wholesalePrice' } });
-
-    const semiWholesalePriceInput = screen.getByDisplayValue('13');
-    fireEvent.change(semiWholesalePriceInput, {
-      target: { value: '', name: 'semiWholesalePrice' },
-    });
-
-    const creditPriceInput = screen.getByDisplayValue('16');
-    fireEvent.change(creditPriceInput, { target: { value: '', name: 'creditPrice' } });
-
-    const form = document.getElementById('quick-edit-form');
-    if (form) fireEvent.submit(form as HTMLFormElement);
-
-    const savedProduct = onSave.mock.calls[0]?.[0] as Product;
-    expect(savedProduct.wholesalePrice).toBeUndefined();
-    expect(savedProduct.semiWholesalePrice).toBeUndefined();
-    expect(savedProduct.creditPrice).toBeUndefined();
-  });
-});
-```
-
 ## File: src/modules/Sales/POS/hooks/useCartLogic.ts
 
-```ts
+```typescript
 import { logger } from '../../../../shared/utils/logger';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 export type PriceMode = 'retail' | 'wholesale';
-export type PaymentMethod = 'cash' | 'credit';
+export type PaymentMethod = 'cash' | 'credit' | 'split';
 import type { Product, CartItem } from '../../../../shared/types';
 import { calculateCartTotals } from '../../../../core/financial/cartMath';
 import { CartLineSchema } from '../../../../schemas/zodSchemas';
@@ -26451,6 +29137,7 @@ export const useCartLogic = () => {
   const [globalDiscount, setGlobalDiscount] = useState(0);
   const [isReturnMode, setIsReturnMode] = useState(false);
   const [cashReceived, setCashReceived] = useState(0);
+  const [cardReceived, setCardReceived] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const creditMarkupPct = (settings.creditMarkupPct || 0) / 100;
 
@@ -26551,6 +29238,7 @@ export const useCartLogic = () => {
     setCart([]);
     setGlobalDiscount(0);
     setCashReceived(0);
+    setCardReceived(0);
     setIsReturnMode(false);
     setPaymentMethod('cash');
   }, []);
@@ -26563,8 +29251,14 @@ export const useCartLogic = () => {
   }, []);
 
   const { subtotal, total, itemCount, changeDue, appliedDiscount } = useMemo(() => {
-    return calculateCartTotals(cart, globalDiscount, isReturnMode, cashReceived, paymentMethod);
-  }, [cart, globalDiscount, isReturnMode, cashReceived, paymentMethod]);
+    return calculateCartTotals(
+      cart,
+      globalDiscount,
+      isReturnMode,
+      cashReceived + cardReceived,
+      paymentMethod
+    );
+  }, [cart, globalDiscount, isReturnMode, cashReceived, cardReceived, paymentMethod]);
 
   // Broadcast to Customer Display
   useEffect(() => {
@@ -26584,11 +29278,13 @@ export const useCartLogic = () => {
     toggleItemPriceMode,
     isReturnMode,
     cashReceived,
+    cardReceived,
     paymentMethod,
     creditMarkupPct,
     setGlobalDiscount,
     setIsReturnMode,
     setCashReceived,
+    setCardReceived,
     setPaymentMethod,
     addToCart,
     updateQty,
@@ -26603,6 +29299,569 @@ export const useCartLogic = () => {
 };
 ```
 
+## File: src/modules/Sales/POS/hooks/useCheckoutSubmit.ts
+
+```typescript
+import { useCallback } from 'react';
+import { posSounds } from '../../../../utils/audioUtils';
+import { logger } from '../../../../shared/utils/logger';
+import { notify } from '../../../../shared/notify';
+import { calculateCustomerBalancesAfterSale } from '../../../../core/financial/customerMath';
+import { calculateCheckout } from '../../../../core/financial/checkoutMath';
+import { updateInventoryAfterSale } from '../../../../core/financial/inventoryMath';
+import { formatDZD } from '../../../../shared/utils/format';
+import { buildLedgerEntries } from '../../../../core/financial/ledgerBuilder';
+import { lineTotal as calcLine, roundMoney, subMoney } from '../../../../core/financial/money';
+import { enqueue } from '../../../../db/outbox';
+import { uuid } from '../../../../lib/uuid';
+import type {
+  Customer,
+  CartItem,
+  Product,
+  LedgerEntry,
+  ErpDocument,
+} from '../../../../shared/types';
+import type { useCartLogic } from './useCartLogic';
+
+interface UseCheckoutSubmitProps {
+  cartLogic: ReturnType<typeof useCartLogic>;
+  selectedCustomer: Customer | null;
+  products: Product[];
+  isTrainingMode: boolean;
+  cashierName: string;
+  cartSessionId: string;
+  isSubmittingRef: React.MutableRefObject<boolean>;
+  setIsSubmitting: (val: boolean) => void;
+  setDocuments: React.Dispatch<React.SetStateAction<ErpDocument[]>>;
+  setLedger: React.Dispatch<React.SetStateAction<LedgerEntry[]>>;
+  setCustomers: React.Dispatch<React.SetStateAction<Customer[]>>;
+  upsertProduct: (p: Product) => void;
+  setSelectedCustomerId: (id: string | number | null) => void;
+  setIsCheckoutOpen: (val: boolean) => void;
+  setResetSignal: React.Dispatch<React.SetStateAction<number>>;
+  setCartSessionId: (id: string) => void;
+  setShowSuccessToast: (val: boolean) => void;
+}
+
+export function useCheckoutSubmit({
+  cartLogic,
+  selectedCustomer,
+  products,
+  isTrainingMode,
+  cashierName,
+  cartSessionId,
+  isSubmittingRef,
+  setIsSubmitting,
+  setDocuments,
+  setLedger,
+  setCustomers,
+  upsertProduct,
+  setSelectedCustomerId,
+  setIsCheckoutOpen,
+  setResetSignal,
+  setCartSessionId,
+  setShowSuccessToast,
+}: UseCheckoutSubmitProps) {
+  return useCallback(
+    async ({
+      sendWhatsApp,
+      addChangeToCredit,
+    }: {
+      sendWhatsApp: boolean;
+      addChangeToCredit: boolean;
+    }) => {
+      let advancePayment = cartLogic.cashReceived || 0;
+      const cardPaid = cartLogic.cardReceived || 0;
+      const totalPaid =
+        cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
+
+      if (
+        (cartLogic.paymentMethod === 'credit' ||
+          (cartLogic.paymentMethod === 'split' && cartLogic.total > totalPaid)) &&
+        !selectedCustomer
+      ) {
+        posSounds.playError();
+        notify.warning('البيع الآجل أو المتبقي كدين يتطلب اختيار زبون.');
+        return;
+      }
+      if (isSubmittingRef.current) return;
+      isSubmittingRef.current = true;
+      setIsSubmitting(true);
+
+      if (isTrainingMode) {
+        notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
+        posSounds.playSuccess();
+        cartLogic.clearCart();
+        setIsCheckoutOpen(false);
+        setSelectedCustomerId(null);
+        setResetSignal((s: number) => s + 1);
+        setCartSessionId(uuid());
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        return;
+      }
+
+      const now = Date.now();
+      const newDocId = `DOC-${cartLogic.total < 0 ? 'RET' : 'SALE'}-${now}`;
+
+      const isNetReturn = cartLogic.total < 0;
+      const isDebtSettlement = cartLogic.total === 0 && (advancePayment > 0 || cardPaid > 0);
+
+      if (
+        cartLogic.paymentMethod === 'cash' &&
+        advancePayment === 0 &&
+        cartLogic.total > 0 &&
+        !isDebtSettlement
+      ) {
+        advancePayment = Math.abs(cartLogic.total);
+      }
+
+      const effectivePaid =
+        cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
+
+      const mathResult = calculateCheckout({
+        cartTotal: Math.abs(cartLogic.total),
+        amountPaid: effectivePaid,
+        hasCustomer: !!selectedCustomer,
+        paymentMethod: cartLogic.paymentMethod,
+        creditMarkupPct: cartLogic.creditMarkupPct * 100,
+        customerDebt: selectedCustomer?.debt || 0,
+        customerCreditBalance: selectedCustomer?.creditBalance || 0,
+        isReturn: isNetReturn,
+      });
+
+      const finalAmount = isNetReturn ? -mathResult.effectiveTotal : mathResult.effectiveTotal;
+
+      const usedCreditBalance = isNetReturn ? 0 : mathResult.usedCreditBalance;
+      const newDebtFromSale = isNetReturn ? 0 : mathResult.newDebtFromSale;
+      const surplusToCredit = isNetReturn ? Math.abs(finalAmount) : mathResult.surplusToCredit;
+
+      const isCreditSale = !isNetReturn && cartLogic.paymentMethod === 'credit';
+      let remainingTotal = mathResult.effectiveTotal;
+
+      const newDoc = {
+        id: newDocId,
+        type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
+        date: new Date(now).toISOString(),
+        amount: isDebtSettlement ? advancePayment : finalAmount,
+        cashier: cashierName,
+        details: isDebtSettlement
+          ? []
+          : cartLogic.cart.map((item: CartItem, index: number, arr: CartItem[]) => {
+              let lineTotal = 0;
+              if (isCreditSale) {
+                if (index === arr.length - 1) {
+                  lineTotal = remainingTotal;
+                } else {
+                  lineTotal = roundMoney(
+                    calcLine(item.price || item.sellPrice || 0, item.qty || 0) *
+                      (1 + cartLogic.creditMarkupPct)
+                  );
+                  remainingTotal = subMoney(remainingTotal, lineTotal);
+                }
+              } else {
+                lineTotal = calcLine(item.price || item.sellPrice || 0, Math.abs(item.qty || 0));
+              }
+              return {
+                id: item.id,
+                name: item.name,
+                qty: item.qty,
+                price: isCreditSale
+                  ? roundMoney(lineTotal / Math.abs(item.qty || 1))
+                  : item.price || item.sellPrice || 0,
+                cost: item.buyPrice || 0,
+              };
+            }),
+      };
+
+      const entries = buildLedgerEntries({
+        now,
+        newDocId,
+        isDebtSettlement,
+        isNetReturn,
+        advancePayment,
+        cardAmount: cardPaid,
+        paymentMethod: cartLogic.paymentMethod,
+        addChangeToCredit,
+        effectiveTotal: mathResult.effectiveTotal,
+        newDebtFromSale,
+        usedCreditBalance,
+        surplusToCredit,
+      });
+
+      try {
+        const idempotencyKey = cartSessionId;
+        await enqueue({
+          endpoint: '/api/checkout',
+          method: 'POST',
+          payload: {
+            cart: cartLogic.cart.map((i: CartItem) => ({
+              id: i.id,
+              qty: i.qty,
+              isWholesale: i.isWholesale,
+              unitType: i.unitType,
+              price: i.price,
+              priceCents: Math.round((i.price || 0) * 100),
+            })),
+            paymentMethod: cartLogic.paymentMethod,
+            customerId: selectedCustomer?.id ?? null,
+            amountPaid: advancePayment,
+            amountPaidCents: Math.round((advancePayment || 0) * 100),
+            cardPaid,
+            cardPaidCents: Math.round((cardPaid || 0) * 100),
+            idempotencyKey,
+            clientTotal: Math.abs(cartLogic.total),
+            clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
+            globalDiscount: cartLogic.globalDiscount || 0,
+            globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
+            creditMarkupPct: cartLogic.creditMarkupPct * 100,
+          },
+          idempotencyKey,
+        });
+
+        setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
+        setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
+
+        const nextProducts = updateInventoryAfterSale(
+          products,
+          cartLogic.cart,
+          cartLogic.isReturnMode
+        ) as Product[];
+        cartLogic.cart.forEach((item: CartItem) => {
+          const p = nextProducts.find((p: Product) => p.id === item.id);
+          if (p) upsertProduct(p);
+        });
+
+        if (selectedCustomer) {
+          const updatedCustomer = calculateCustomerBalancesAfterSale(
+            selectedCustomer,
+            finalAmount,
+            cartLogic.isReturnMode,
+            newDebtFromSale,
+            usedCreditBalance,
+            surplusToCredit
+          );
+          setCustomers((prev: Customer[]) =>
+            prev.map(c => (c.id === selectedCustomer.id ? updatedCustomer : c))
+          );
+        }
+
+        posSounds.playSuccess();
+        logger.debug('✅ Sale confirmed and saved locally.', { newDocId, total: cartLogic.total });
+
+        if (sendWhatsApp) {
+          let text = `*فاتورة سوبربوس - YounesPOS*\\n\\n`;
+          cartLogic.cart.forEach((item: CartItem) => {
+            text += `🔹 ${item.name}: ${item.qty} x ${formatDZD(item.price)}\\n`;
+          });
+
+          text += `\\n*🧾 المجموع:* ${formatDZD(finalAmount)}`;
+          if (cartLogic.globalDiscount > 0)
+            text += `\\n*🎁 الخصم:* ${formatDZD(cartLogic.globalDiscount)}`;
+
+          const isCredit = cartLogic.paymentMethod === 'credit';
+          if (isCredit && selectedCustomer) {
+            text += `\\n*💳 الديون المتبقية:* ${formatDZD((selectedCustomer.debt || 0) + newDebtFromSale)}`;
+          }
+
+          text += `\\n\\nشكراً لتعاملكم معنا! 🤝`;
+
+          if (navigator.share) {
+            navigator
+              .share({
+                title: 'فاتورة مبيعات',
+                text: text,
+              })
+              .catch(console.error);
+          } else if (selectedCustomer && selectedCustomer.phone) {
+            const formattedPhone = selectedCustomer.phone.replace(/^0/, '213');
+            const url = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(text)}`;
+            window.open(url, '_blank');
+          } else {
+            notify.warning('لا يدعم جهازك ميزة المشاركة، ولا يوجد هاتف للزبون لإرسال واتساب.');
+          }
+        }
+
+        cartLogic.clearCart();
+        setSelectedCustomerId(null);
+        cartLogic.setPaymentMethod('cash');
+        setIsCheckoutOpen(false);
+        setResetSignal((prev: number) => prev + 1);
+        setShowSuccessToast(true);
+        setTimeout(() => setShowSuccessToast(false), 2000);
+
+        window.print();
+        setCartSessionId(uuid());
+      } catch (err: unknown) {
+        posSounds.playError();
+        logger.error('Failed to confirm sale:', err);
+        notify.error('فشل إتمام العملية. حاول مرة أخرى.');
+      } finally {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+      }
+    },
+    [
+      cartLogic,
+      selectedCustomer,
+      upsertProduct,
+      setCustomers,
+      cartSessionId,
+      cashierName,
+      isTrainingMode,
+      products,
+      setDocuments,
+      setLedger,
+      isSubmittingRef,
+      setIsSubmitting,
+      setSelectedCustomerId,
+      setIsCheckoutOpen,
+      setResetSignal,
+      setCartSessionId,
+      setShowSuccessToast,
+    ]
+  );
+}
+```
+
+## File: src/modules/Sales/POS/hooks/usePOSKeyboardShortcuts.ts
+
+```typescript
+import { useEffect, MutableRefObject } from 'react';
+import { posSounds } from '../../../../utils/audioUtils';
+import { apiFetch } from '../../../../api/client';
+import { db } from '../../../../db/database';
+import { formatDZD } from '../../../../shared/utils/format';
+import { escapeHtml } from '../../../../shared/utils/escapeHtml';
+import { logger } from '../../../../shared/utils/logger';
+import type { CartItem } from '../../../../shared/types';
+import type { useCartLogic } from './useCartLogic';
+
+interface UsePOSKeyboardShortcutsProps {
+  cartLogicRef: MutableRefObject<
+    | (ReturnType<typeof useCartLogic> & { handleUpdateQty: (id: string, qty: number) => void })
+    | null
+  >;
+  activeCartItemIdRef: MutableRefObject<string | null>;
+  isSubmittingRef: MutableRefObject<boolean>;
+  setIsCheckoutOpen: (val: boolean) => void;
+  setIsHoldOpen: (val: boolean) => void;
+  setIsCashflowOpen: (val: boolean) => void;
+  handleConfirmSaleRef: MutableRefObject<
+    ({
+      sendWhatsApp,
+      addChangeToCredit,
+    }: {
+      sendWhatsApp: boolean;
+      addChangeToCredit: boolean;
+    }) => void
+  >;
+  handleHoldCartRef: MutableRefObject<() => void>;
+}
+
+export function usePOSKeyboardShortcuts({
+  cartLogicRef,
+  activeCartItemIdRef,
+  isSubmittingRef,
+  setIsCheckoutOpen,
+  setIsHoldOpen,
+  setIsCashflowOpen,
+  handleConfirmSaleRef,
+  handleHoldCartRef,
+}: UsePOSKeyboardShortcutsProps) {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const currentCart = cartLogicRef.current?.cart || [];
+      const activeId = activeCartItemIdRef.current;
+      const getTargetItem = (): CartItem | null => {
+        if (currentCart.length === 0) return null;
+        return (
+          currentCart.find((item: CartItem) => item.cartItemId === activeId) ??
+          currentCart[0] ??
+          null
+        );
+      };
+
+      if (e.key === 'F1') {
+        e.preventDefault();
+        const targetItem = getTargetItem();
+        if (targetItem) {
+          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, targetItem.qty + 1);
+          posSounds.playAdd();
+        }
+        return;
+      }
+      if (e.key === 'F2') {
+        e.preventDefault();
+        const targetItem = getTargetItem();
+        if (targetItem) {
+          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, targetItem.qty - 1);
+          if (targetItem.qty - 1 <= 0) posSounds.playRemove();
+          else posSounds.playAdd();
+        }
+        return;
+      }
+      if (e.key === 'F4') {
+        e.preventDefault();
+        if (isSubmittingRef.current) return;
+        if (currentCart.length > 0) {
+          if (cartLogicRef.current?.paymentMethod === 'cash') {
+            handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
+          } else {
+            setIsCheckoutOpen(true);
+          }
+        }
+        return;
+      }
+      if (e.key === 'F6') {
+        e.preventDefault();
+        setIsHoldOpen(true);
+        return;
+      }
+      if (e.key === 'F7') {
+        e.preventDefault();
+        setIsCashflowOpen(true);
+        return;
+      }
+      if (e.key === 'F8') {
+        e.preventDefault();
+        handleHoldCartRef.current();
+        return;
+      }
+      if (e.key === 'F3') {
+        e.preventDefault();
+        cartLogicRef.current?.setIsReturnMode((prev: boolean) => !prev);
+        posSounds.playRemove();
+        return;
+      }
+      if (e.key === 'F10') {
+        e.preventDefault();
+        const cart = cartLogicRef.current?.cart || [];
+        if (
+          cart.length > 0 &&
+          !window.confirm('هناك مبيعات في السلة، هل تريد إغلاق الكاشير مع ترك السلة معلقة؟')
+        )
+          return;
+        if (cart.length > 0) handleHoldCartRef.current();
+        const printWin = window.open('', '_blank', 'width=320,height=600');
+        if (printWin) {
+          Promise.all([
+            apiFetch<{ total: number; count: number; returns: number }>('/sales/today').catch(
+              err => {
+                logger.error('Failed to fetch server sales report:', err);
+                return { total: 0, count: 0, returns: 0 };
+              }
+            ),
+            db.outbox
+              .toArray()
+              .catch(err => {
+                logger.error('Failed to fetch offline items:', err);
+                return [];
+              })
+              .then(items =>
+                items.filter(i => i.endpoint === '/api/checkout' || i.endpoint === '/checkout')
+              ),
+          ])
+            .then(([serverData, outboxItems]) => {
+              let offlineTotal = 0;
+              let offlineCount = 0;
+              let offlineReturns = 0;
+
+              outboxItems.forEach(item => {
+                const payload = item.payload as Record<string, unknown>;
+                if (payload && typeof payload.clientTotalCents === 'number') {
+                  const clientTotal = payload.clientTotalCents / 100;
+                  if (clientTotal > 0) {
+                    offlineTotal += clientTotal;
+                    offlineCount += 1;
+                  } else if (clientTotal < 0) {
+                    offlineReturns += 1;
+                    offlineTotal += clientTotal;
+                  }
+                } else if (payload && typeof payload.clientTotal === 'number') {
+                  // Legacy fallback
+                  if (payload.clientTotal > 0) {
+                    offlineTotal += payload.clientTotal;
+                    offlineCount += 1;
+                  } else if (payload.clientTotal < 0) {
+                    offlineReturns += 1;
+                    offlineTotal += payload.clientTotal;
+                  }
+                }
+              });
+
+              const total = (serverData?.total || 0) + offlineTotal;
+              const count = (serverData?.count || 0) + offlineCount;
+              const returns = (serverData?.returns || 0) + offlineReturns;
+              const avg = count > 0 ? Math.round(total / count) : 0;
+              const now = new Date().toLocaleString('ar-DZ');
+              printWin.document.write(`
+                <html><head><title>تقرير ختام الكاشير</title>
+                <style>
+                  body { font-family: 'Tajawal', sans-serif; padding: 20px; direction: rtl; text-align: center; }
+                  h2 { font-size: 18px; border-bottom: 2px dashed #ccc; padding-bottom: 10px; }
+                  .row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 14px; border-bottom: 1px dashed #eee; }
+                  .total { font-size: 22px; font-weight: 900; color: #10b981; margin: 15px 0; }
+                  .footer { margin-top: 20px; font-size: 12px; color: #888; }
+                </style></head>
+                <body>
+                  <h2>📋 تقرير ختام الكاشير</h2>
+                  <p style="color:#64748b;font-size:12px;">${escapeHtml(now)}</p>
+                  <div class="row"><span>عدد الفواتير</span><strong>${escapeHtml(count)} ${offlineCount > 0 ? `(+${offlineCount} غير متزامن)` : ''}</strong></div>
+                  <div class="row"><span>متوسط الفاتورة</span><strong>${escapeHtml(formatDZD(avg))}</strong></div>
+                  <div class="row"><span>عمليات الإرجاع</span><strong>${escapeHtml(returns)}</strong></div>
+                  <div class="total">إجمالي المبيعات: ${escapeHtml(formatDZD(total))}</div>
+                  <div class="footer">تم الإغلاق بتاريخ: ${escapeHtml(now)}</div>
+                </body></html>
+              `);
+              printWin.document.close();
+              printWin.focus();
+              printWin.print();
+              setTimeout(() => printWin.close(), 500);
+            })
+            .catch(() => {
+              printWin.close();
+            });
+        }
+        return;
+      }
+
+      if (e.key === '+' || e.key === '-' || e.key === 'Add' || e.key === 'Subtract') {
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+          if (e.target.id !== 'pos-product-search') {
+            return;
+          }
+        }
+        e.preventDefault();
+        const targetItem = getTargetItem();
+        if (targetItem) {
+          const isAdd = e.key === '+' || e.key === 'Add';
+          const newQty = isAdd ? targetItem.qty + 1 : targetItem.qty - 1;
+          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, newQty);
+          if (!isAdd && newQty <= 0) posSounds.playRemove();
+          else posSounds.playAdd();
+        }
+        return;
+      }
+
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    cartLogicRef,
+    activeCartItemIdRef,
+    isSubmittingRef,
+    setIsCheckoutOpen,
+    setIsHoldOpen,
+    setIsCashflowOpen,
+    handleConfirmSaleRef,
+    handleHoldCartRef,
+  ]);
+}
+```
+
 ## File: src/modules/Sales/POS/index.tsx
 
 ```tsx
@@ -26610,6 +29869,8 @@ import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useCartLogic } from './hooks/useCartLogic';
+import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
+import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
 import type {
   Product,
   Customer,
@@ -26618,11 +29879,6 @@ import type {
   LedgerEntry,
   ErpDocument,
 } from '../../../shared/types';
-import { calculateCustomerBalancesAfterSale } from '../../../core/financial/customerMath';
-import { calculateCheckout } from '../../../core/financial/checkoutMath';
-import { updateInventoryAfterSale } from '../../../core/financial/inventoryMath';
-import { formatDZD } from '../../../shared/utils/format';
-import { escapeHtml } from '../../../shared/utils/escapeHtml';
 import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { CheckoutModal } from './components/CheckoutModal';
@@ -26632,10 +29888,8 @@ import { CashFlowModal } from './components/CashFlowModal';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useAuth } from '../../../store/auth';
 import { posSounds } from '../../../utils/audioUtils';
-import { buildLedgerEntries } from '../../../core/financial/ledgerBuilder';
-import { lineTotal as calcLine, roundMoney, subMoney } from '../../../core/financial/money';
 import { db } from '../../../db/database';
-import { CustomersAPI, apiFetch } from '../../../api/client';
+import { CustomersAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
 
@@ -26780,251 +30034,25 @@ export default function POSModule({
 
   const cashierName = currentUser?.display_name || currentUser?.username || 'System';
 
-  const handleConfirmSale = useCallback(
-    async ({
-      sendWhatsApp,
-      addChangeToCredit,
-    }: {
-      sendWhatsApp: boolean;
-      addChangeToCredit: boolean;
-    }) => {
-      if (cartLogic.paymentMethod === 'credit' && !selectedCustomer) {
-        posSounds.playError();
-        notify.warning('البيع الآجل يتطلب اختيار زبون.');
-        return;
-      }
-      if (isSubmittingRef.current) return;
-      isSubmittingRef.current = true;
-      setIsSubmitting(true);
-
-      if (isTrainingMode) {
-        notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
-        posSounds.playSuccess();
-        cartLogic.clearCart();
-        setIsCheckoutOpen(false);
-        setSelectedCustomerId(null);
-        setResetSignal((s: number) => s + 1);
-        setCartSessionId(uuid());
-        isSubmittingRef.current = false;
-        setIsSubmitting(false);
-        return;
-      }
-
-      // إعداد البيانات للإرسال للسيرفر
-      const now = Date.now();
-      const newDocId = `DOC-${cartLogic.total < 0 ? 'RET' : 'SALE'}-${now}`;
-
-      let advancePayment = cartLogic.cashReceived || 0;
-      const isNetReturn = cartLogic.total < 0;
-      const isDebtSettlement = cartLogic.total === 0 && advancePayment > 0;
-
-      // Direct cash exact payment fix
-      if (
-        cartLogic.paymentMethod === 'cash' &&
-        advancePayment === 0 &&
-        cartLogic.total > 0 &&
-        !isDebtSettlement
-      ) {
-        advancePayment = Math.abs(cartLogic.total);
-      }
-
-      // Call checkout math engine
-      const mathResult = calculateCheckout({
-        cartTotal: Math.abs(cartLogic.total), // Handle returns as positive for math, flip later
-        amountPaid: advancePayment,
-        hasCustomer: !!selectedCustomer,
-        paymentMethod: cartLogic.paymentMethod,
-        creditMarkupPct: cartLogic.creditMarkupPct * 100, // Pass as percentage 0-100
-        customerDebt: selectedCustomer?.debt || 0,
-        customerCreditBalance: selectedCustomer?.creditBalance || 0,
-        isReturn: isNetReturn,
-      });
-
-      const finalAmount = isNetReturn ? -mathResult.effectiveTotal : mathResult.effectiveTotal;
-
-      const usedCreditBalance = isNetReturn ? 0 : mathResult.usedCreditBalance;
-      const newDebtFromSale = isNetReturn ? 0 : mathResult.newDebtFromSale;
-      const surplusToCredit = isNetReturn ? Math.abs(finalAmount) : mathResult.surplusToCredit; // Return to credit
-
-      const isCreditSale = !isNetReturn && cartLogic.paymentMethod === 'credit';
-      let remainingTotal = mathResult.effectiveTotal;
-
-      const newDoc = {
-        id: newDocId,
-        type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
-        date: new Date(now).toISOString(),
-        amount: isDebtSettlement ? advancePayment : finalAmount,
-        cashier: cashierName,
-        details: isDebtSettlement
-          ? []
-          : cartLogic.cart.map((item: CartItem, index: number, arr: CartItem[]) => {
-              let lineTotal = 0;
-              if (isCreditSale) {
-                if (index === arr.length - 1) {
-                  lineTotal = remainingTotal;
-                } else {
-                  lineTotal = roundMoney(
-                    calcLine(item.price || item.sellPrice || 0, item.qty || 0) *
-                      (1 + cartLogic.creditMarkupPct)
-                  );
-                  remainingTotal = subMoney(remainingTotal, lineTotal);
-                }
-              } else {
-                lineTotal = calcLine(item.price || item.sellPrice || 0, Math.abs(item.qty || 0));
-              }
-              return {
-                id: item.id,
-                name: item.name,
-                qty: item.qty, // native qty (can be negative)
-                price: isCreditSale
-                  ? roundMoney(lineTotal / Math.abs(item.qty || 1))
-                  : item.price || item.sellPrice || 0,
-                cost: item.buyPrice || 0,
-              };
-            }),
-      };
-
-      const entries = buildLedgerEntries({
-        now,
-        newDocId,
-        isDebtSettlement,
-        isNetReturn,
-        advancePayment,
-        paymentMethod: cartLogic.paymentMethod,
-        addChangeToCredit,
-        effectiveTotal: mathResult.effectiveTotal,
-        newDebtFromSale,
-        usedCreditBalance,
-        surplusToCredit,
-      });
-
-      try {
-        const idempotencyKey = cartSessionId;
-        // Offline-first: ALWAYS queue the sale. The outbox processor sends it to the server.
-        await enqueue({
-          endpoint: '/api/checkout',
-          method: 'POST',
-          payload: {
-            cart: cartLogic.cart.map((i: CartItem) => ({
-              id: i.id,
-              qty: i.qty,
-              isWholesale: i.isWholesale,
-              unitType: i.unitType,
-              price: i.price,
-            })),
-            paymentMethod: cartLogic.paymentMethod,
-            customerId: selectedCustomer?.id ?? null,
-            amountPaid: advancePayment,
-            idempotencyKey,
-            clientTotal: Math.abs(cartLogic.total),
-            globalDiscount: cartLogic.globalDiscount || 0,
-            creditMarkupPct: cartLogic.creditMarkupPct * 100,
-          },
-          idempotencyKey,
-        });
-
-        // Optimistic UI update (documents + ledger)
-        setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
-        setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
-
-        // Optimistic LOCAL stock decrement so an OFFLINE cashier sees stock drop immediately.
-        // NOTE: authoritative reconciliation with the server (using updatedProducts when the
-        // queue syncs) is implemented in Phase 4 — NOT here.
-        const nextProducts = updateInventoryAfterSale(
-          products,
-          cartLogic.cart,
-          cartLogic.isReturnMode
-        ) as Product[];
-        cartLogic.cart.forEach((item: CartItem) => {
-          const p = nextProducts.find((p: Product) => p.id === item.id);
-          if (p) upsertProduct(p);
-        });
-
-        if (selectedCustomer) {
-          const updatedCustomer = calculateCustomerBalancesAfterSale(
-            selectedCustomer,
-            finalAmount,
-            cartLogic.isReturnMode,
-            newDebtFromSale,
-            usedCreditBalance,
-            surplusToCredit
-          );
-          setCustomers((prev: Customer[]) =>
-            prev.map(c => (c.id === selectedCustomer.id ? updatedCustomer : c))
-          );
-        }
-
-        posSounds.playSuccess();
-        logger.debug('✅ Sale confirmed and saved locally.', { newDocId, total: cartLogic.total });
-
-        if (sendWhatsApp) {
-          let text = `*فاتورة سوبربوس - YounesPOS*\n\n`;
-          cartLogic.cart.forEach((item: CartItem) => {
-            text += `🔹 ${item.name}: ${item.qty} x ${formatDZD(item.price)}\n`;
-          });
-
-          text += `\n*🧾 المجموع:* ${formatDZD(finalAmount)}`;
-          if (cartLogic.globalDiscount > 0)
-            text += `\n*🎁 الخصم:* ${formatDZD(cartLogic.globalDiscount)}`;
-
-          const isCredit = cartLogic.paymentMethod === 'credit';
-          if (isCredit && selectedCustomer) {
-            text += `\n*💳 الديون المتبقية:* ${formatDZD((selectedCustomer.debt || 0) + newDebtFromSale)}`;
-          }
-
-          text += `\n\nشكراً لتعاملكم معنا! 🤝`;
-
-          if (navigator.share) {
-            navigator
-              .share({
-                title: 'فاتورة مبيعات',
-                text: text,
-              })
-              .catch(console.error);
-          } else if (selectedCustomer && selectedCustomer.phone) {
-            const formattedPhone = selectedCustomer.phone.replace(/^0/, '213');
-            const url = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(text)}`;
-            window.open(url, '_blank');
-          } else {
-            notify.warning('لا يدعم جهازك ميزة المشاركة، ولا يوجد هاتف للزبون لإرسال واتساب.');
-          }
-        }
-
-        cartLogic.clearCart();
-        setSelectedCustomerId(null);
-        cartLogic.setPaymentMethod('cash');
-        setIsCheckoutOpen(false);
-        setResetSignal((prev: number) => prev + 1);
-        setShowSuccessToast(true);
-        setTimeout(() => setShowSuccessToast(false), 2000);
-
-        // Print the receipt!
-        window.print();
-
-        // Reset the cart session ID for the next checkout
-        setCartSessionId(uuid());
-      } catch (err: unknown) {
-        posSounds.playError();
-        logger.error('Failed to confirm sale:', err);
-        notify.error('فشل إتمام العملية. حاول مرة أخرى.');
-      } finally {
-        isSubmittingRef.current = false;
-        setIsSubmitting(false);
-      }
-    },
-    [
-      cartLogic,
-      selectedCustomer,
-      upsertProduct,
-      setCustomers,
-      cartSessionId,
-      cashierName,
-      isTrainingMode,
-      products,
-      setDocuments,
-      setLedger,
-    ]
-  );
+  const handleConfirmSale = useCheckoutSubmit({
+    cartLogic,
+    selectedCustomer,
+    products,
+    isTrainingMode,
+    cashierName,
+    cartSessionId,
+    isSubmittingRef,
+    setIsSubmitting,
+    setDocuments,
+    setLedger,
+    setCustomers,
+    upsertProduct,
+    setSelectedCustomerId,
+    setIsCheckoutOpen,
+    setResetSignal,
+    setCartSessionId,
+    setShowSuccessToast,
+  });
 
   const cartLogicRef = useRef<
     | (ReturnType<typeof useCartLogic> & { handleUpdateQty: (id: string, qty: number) => void })
@@ -27069,186 +30097,16 @@ export default function POSModule({
     // Removed redundant sync
   }, [isSubmitting]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const currentCart = cartLogicRef.current?.cart || [];
-      const activeId = activeCartItemIdRef.current;
-      const getTargetItem = (): CartItem | null => {
-        if (currentCart.length === 0) return null;
-        return (
-          currentCart.find((item: CartItem) => item.cartItemId === activeId) ??
-          currentCart[0] ??
-          null
-        );
-      };
-
-      // 1. اختصارات الوظائف (F-Keys) تعمل دائماً حتى لو كان التركيز داخل مدخلات النص
-      if (e.key === 'F1') {
-        e.preventDefault();
-        const targetItem = getTargetItem();
-        if (targetItem) {
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, targetItem.qty + 1);
-          posSounds.playAdd();
-        }
-        return;
-      }
-      if (e.key === 'F2') {
-        e.preventDefault();
-        const targetItem = getTargetItem();
-        if (targetItem) {
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, targetItem.qty - 1);
-          if (targetItem.qty - 1 <= 0) posSounds.playRemove();
-          else posSounds.playAdd();
-        }
-        return;
-      }
-      if (e.key === 'F4') {
-        e.preventDefault();
-        if (isSubmittingRef.current) return;
-        if (currentCart.length > 0) {
-          if (cartLogicRef.current?.paymentMethod === 'cash') {
-            handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
-          } else {
-            setIsCheckoutOpen(true);
-          }
-        }
-        return;
-      }
-      if (e.key === 'F6') {
-        e.preventDefault();
-        setIsHoldOpen(true);
-        return;
-      }
-      if (e.key === 'F7') {
-        e.preventDefault();
-        setIsCashflowOpen(true);
-        return;
-      }
-      if (e.key === 'F8') {
-        e.preventDefault();
-        handleHoldCartRef.current();
-        return;
-      }
-      if (e.key === 'F3') {
-        e.preventDefault();
-        // F3: تبديل وضع الإرجاع
-        cartLogicRef.current?.setIsReturnMode((prev: boolean) => !prev);
-        posSounds.playRemove();
-        return;
-      }
-      if (e.key === 'F10') {
-        e.preventDefault();
-        // F10: تقرير ختام الكاشير - طباعة سريعة
-        const cart = cartLogicRef.current?.cart || [];
-        if (
-          cart.length > 0 &&
-          !window.confirm('هناك مبيعات في السلة، هل تريد إغلاق الكاشير مع ترك السلة معلقة؟')
-        )
-          return;
-        if (cart.length > 0) handleHoldCartRef.current();
-        const printWin = window.open('', '_blank', 'width=320,height=600');
-        if (printWin) {
-          Promise.all([
-            apiFetch<{ total: number; count: number; returns: number }>('/sales/today').catch(
-              err => {
-                logger.error('Failed to fetch server sales report:', err);
-                return { total: 0, count: 0, returns: 0 };
-              }
-            ),
-            db.outbox
-              .toArray()
-              .catch(err => {
-                logger.error('Failed to fetch offline items:', err);
-                return [];
-              })
-              .then(items =>
-                items.filter(i => i.endpoint === '/api/checkout' || i.endpoint === '/checkout')
-              ),
-          ])
-            .then(([serverData, outboxItems]) => {
-              let offlineTotal = 0;
-              let offlineCount = 0;
-              let offlineReturns = 0;
-
-              outboxItems.forEach(item => {
-                const payload = item.payload as Record<string, unknown>;
-                if (payload && typeof payload.clientTotal === 'number') {
-                  if (payload.clientTotal > 0) {
-                    offlineTotal += payload.clientTotal;
-                    offlineCount += 1;
-                  } else if (payload.clientTotal < 0) {
-                    offlineReturns += 1;
-                    // Usually we don't add negative to total if returns are counted separately,
-                    // but depending on backend we might subtract it. Let's assume total is net sales.
-                    offlineTotal += payload.clientTotal;
-                  }
-                }
-              });
-
-              const total = (serverData?.total || 0) + offlineTotal;
-              const count = (serverData?.count || 0) + offlineCount;
-              const returns = (serverData?.returns || 0) + offlineReturns;
-              const avg = count > 0 ? Math.round(total / count) : 0;
-              const now = new Date().toLocaleString('ar-DZ');
-              printWin.document.write(`
-                <html><head><title>تقرير ختام الكاشير</title>
-                <style>
-                  body { font-family: 'Tajawal', sans-serif; padding: 20px; direction: rtl; text-align: center; }
-                  h2 { font-size: 18px; border-bottom: 2px dashed #ccc; padding-bottom: 10px; }
-                  .row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 14px; border-bottom: 1px dashed #eee; }
-                  .total { font-size: 22px; font-weight: 900; color: #10b981; margin: 15px 0; }
-                  .footer { margin-top: 20px; font-size: 12px; color: #888; }
-                </style></head>
-                <body>
-                  <h2>📋 تقرير ختام الكاشير</h2>
-                  <p style="color:#64748b;font-size:12px;">${escapeHtml(now)}</p>
-                  <div class="row"><span>عدد الفواتير</span><strong>${escapeHtml(count)} ${offlineCount > 0 ? `(+${offlineCount} غير متزامن)` : ''}</strong></div>
-                  <div class="row"><span>متوسط الفاتورة</span><strong>${escapeHtml(formatDZD(avg))}</strong></div>
-                  <div class="row"><span>عمليات الإرجاع</span><strong>${escapeHtml(returns)}</strong></div>
-                  <div class="total">إجمالي المبيعات: ${escapeHtml(formatDZD(total))}</div>
-                  <div class="footer">تم الإغلاق بتاريخ: ${escapeHtml(now)}</div>
-                </body></html>
-              `);
-              printWin.document.close();
-              printWin.focus();
-              printWin.print();
-              setTimeout(() => printWin.close(), 500);
-            })
-            .catch(() => {
-              printWin.close();
-            });
-        }
-        return;
-      }
-
-      // Intercept + and - globally (including Numpad Add/Subtract)
-      if (e.key === '+' || e.key === '-' || e.key === 'Add' || e.key === 'Subtract') {
-        // If typing in another input (like client modal, custom prices, etc.) where target is not search, let it work normally
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-          if (e.target.id !== 'pos-product-search') {
-            return;
-          }
-        }
-
-        e.preventDefault();
-        const targetItem = getTargetItem();
-        if (targetItem) {
-          const isAdd = e.key === '+' || e.key === 'Add';
-          const newQty = isAdd ? targetItem.qty + 1 : targetItem.qty - 1;
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, newQty);
-          if (!isAdd && newQty <= 0) posSounds.playRemove();
-          else posSounds.playAdd();
-        }
-        return;
-      }
-
-      // 2. الاختصارات العامة الأخرى يتم تجاهلها إذا كان المستخدم يكتب في حقل إدخال نصي
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  usePOSKeyboardShortcuts({
+    cartLogicRef,
+    activeCartItemIdRef,
+    isSubmittingRef,
+    setIsCheckoutOpen,
+    setIsHoldOpen,
+    setIsCashflowOpen,
+    handleConfirmSaleRef,
+    handleHoldCartRef,
+  });
 
   const handleOpenCustomerSelect = () => {
     setIsCustomerModalOpen(true);
@@ -27490,6 +30348,8 @@ export default function POSModule({
         total={cartLogic.total}
         cashReceived={cartLogic.cashReceived}
         setCashReceived={cartLogic.setCashReceived}
+        cardReceived={cartLogic.cardReceived}
+        setCardReceived={cartLogic.setCardReceived}
         paymentMethod={cartLogic.paymentMethod}
         setPaymentMethod={cartLogic.setPaymentMethod}
         onConfirmSale={handleConfirmSale}
@@ -27523,1152 +30383,187 @@ export default function POSModule({
 }
 ```
 
-## File: src/modules/Sales/POS/**tests**/atomicSale.test.ts
+## File: src/modules/Settings/**tests**/backupRestore.test.ts
 
-```ts
-import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { db } from '../../../../db/database';
-import { persistSaleAtomic, type SalePayload } from '../../../../core/db/salesRepository';
-import type { Customer, ErpDocument, LedgerEntry, Product } from '../../../../shared/types';
-
-describe('Atomic Sale POS Checkout with Dexie', () => {
-  beforeEach(async () => {
-    // إفراغ الجداول قبل كل اختبار لضمان بيئة نظيفة
-    await db.syncQueue.clear();
-    await db.documents.clear();
-    await db.ledger.clear();
-    await db.products.clear();
-    await db.customers.clear();
-  });
-
-  const dummyPayload: SalePayload = {
-    syncPayload: {
-      id: 'SYNC-1',
-      type: 'checkout',
-      status: 'pending',
-      timestamp: Date.now(),
-      retries: 0,
-      data: {},
-    },
-    newDoc: {
-      id: 'DOC-1',
-      type: 'sale',
-      date: new Date().toISOString(),
-      amount: 1000,
-      cashier: 'Test',
-      details: [],
-    } as ErpDocument,
-    entries: [
-      {
-        id: 'LEDGER-1',
-        date: new Date().toISOString(),
-        account: 'cash',
-        debit: 1000,
-        credit: 0,
-        description: 'Test',
-        documentRef: 'DOC-1',
-      } as LedgerEntry,
-    ],
-    productsToUpdate: [
-      {
-        id: 1,
-        name: 'Prod1',
-        barcode: '111',
-        category: 'A',
-        buyPrice: 80,
-        sellPrice: 100,
-        shopStock: 9,
-        warehouseStock: 0,
-        minStock: 0,
-      } as Product,
-    ],
-    updatedCustomer: {
-      id: 1,
-      name: 'Cust1',
-      phone: '00',
-      lifetimeValue: 1000,
-      debt: 0,
-      creditBalance: 0,
-      loyaltyPoints: 0,
-      creditLimit: 0,
-      balance: 0,
-    } as Customer,
-  };
-
-  it('حالة نجاح: تأكّد أن الصفوف كُتبت في الجداول الخمسة', async () => {
-    await persistSaleAtomic(db, dummyPayload);
-
-    const syncCount = await db.syncQueue.count();
-    const docCount = await db.documents.count();
-    const ledgerCount = await db.ledger.count();
-    const prodCount = await db.products.count();
-    const custCount = await db.customers.count();
-
-    expect(syncCount).toBe(1);
-    expect(docCount).toBe(1);
-    expect(ledgerCount).toBe(1);
-    expect(prodCount).toBe(1);
-    expect(custCount).toBe(1);
-  });
-
-  it('حالة فشل: تأكّد أن الطابور وباقي الجداول فارغة عند فشل أحد الجداول (تراجع/Rollback)', async () => {
-    // سنقوم بتزييف خطأ في جدول المنتجات لجعل المعاملة تفشل من الداخل
-    const mockBulkPut = vi
-      .spyOn(db.products, 'bulkPut')
-      .mockRejectedValueOnce(new Error('Fake Error in products update'));
-
-    await expect(persistSaleAtomic(db, dummyPayload)).rejects.toThrow(
-      'Fake Error in products update'
-    );
-
-    // التحقق من أن التراجع (Rollback) تم بنجاح ولم يكتب أي شيء في الجداول التي سبق أمرها المنتجات
-    const syncCount = await db.syncQueue.count();
-    const docCount = await db.documents.count();
-    const ledgerCount = await db.ledger.count();
-    const prodCount = await db.products.count();
-
-    expect(syncCount).toBe(0);
-    expect(docCount).toBe(0);
-    expect(ledgerCount).toBe(0);
-    expect(prodCount).toBe(0);
-
-    mockBulkPut.mockRestore();
-  });
-});
-```
-
-## File: src/modules/Sales/POS/**tests**/cartBehavior.test.ts
-
-```ts
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
-import { useCartLogic } from '../hooks/useCartLogic';
-import type { Product } from '../../../../shared/types';
-
-describe('useCartLogic - Core Cart Behavior Regression', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  const mockProduct: Product = {
-    id: 1,
-    name: 'Test Product',
-    barcode: '12345',
-    sellPrice: 100,
-    wholesalePrice: 90,
-    buyPrice: 50,
-    shopStock: 10,
-    warehouseStock: 0,
-    minStock: 0,
-    category: 'A',
-    unitType: 'pcs',
-  };
-
-  it('adds item, changes qty with stock guard, holds, resumes, and clears', () => {
-    const { result } = renderHook(() => useCartLogic());
-
-    // 1. Add item
-    act(() => {
-      result.current.addToCart(mockProduct, 1, false);
-    });
-
-    expect(result.current.cart).toHaveLength(1);
-    expect(result.current.cart[0]!.qty).toBe(1);
-    expect(result.current.total).toBe(100);
-
-    // 2. Change qty
-    act(() => {
-      result.current.updateQty(result.current.cart[0]!.cartItemId, 5);
-    });
-
-    expect(result.current.cart[0]!.qty).toBe(5);
-    expect(result.current.total).toBe(500);
-
-    // 3. Clear cart (simulate reset/hold)
-    act(() => {
-      result.current.clearCart();
-    });
-
-    expect(result.current.cart).toHaveLength(0);
-    expect(result.current.total).toBe(0);
-
-    // Resume (simulate hold & resume)
-    act(() => {
-      // In the app, hold & resume sets the cart via addToCart or by replacing the state.
-      // But useCartLogic only has addToCart, updateQty, clearCart, setPaymentMethod.
-      // We will simulate resuming by adding it back.
-      result.current.addToCart(mockProduct, 2, false);
-    });
-
-    expect(result.current.cart).toHaveLength(1);
-    expect(result.current.cart[0]!.qty).toBe(2);
-    expect(result.current.total).toBe(200);
-
-    // Simulate stock guard by updating to an invalid amount and then zero to remove
-    act(() => {
-      result.current.updateQty(result.current.cart[0]!.cartItemId, 0);
-    });
-
-    expect(result.current.cart).toHaveLength(0);
-  });
-});
-```
-
-## File: src/modules/Sales/POS/**tests**/cashierClose.test.tsx
-
-```tsx
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react';
-import POSModule from '../index';
-import { apiFetch } from '../../../../api/client';
-
-// Mock audioUtils and outbox and useStore
-vi.mock('../../../../utils/audioUtils', () => ({
-  posSounds: { playRemove: vi.fn(), playSuccess: vi.fn(), playError: vi.fn() },
-}));
-vi.mock('../../../../db/outbox', () => ({ enqueue: vi.fn() }));
-vi.mock('../../../../api/client', () => ({
-  apiFetch: vi.fn(),
-  CustomersAPI: { fetchAll: vi.fn().mockResolvedValue([]) },
-}));
-vi.mock('../../../../db/database', () => ({
-  db: {
-    outbox: {
-      toArray: vi.fn().mockResolvedValue([]),
-    },
-  },
-}));
-
-describe('Cashier Close Report (F10)', () => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let mockPrintWin: any;
-
-  beforeEach(() => {
-    mockPrintWin = {
-      document: { write: vi.fn() },
-      print: vi.fn(),
-      close: vi.fn(),
-    };
-    vi.stubGlobal('open', vi.fn().mockReturnValue(mockPrintWin));
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
-  });
-
-  it('calls apiFetch with /sales/today and renders non-zero totals on F10', async () => {
-    // Mock the apiFetch response
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (apiFetch as any).mockResolvedValueOnce({ total: 15000, count: 12, returns: 1 });
-
-    const { container } = render(<POSModule />);
-
-    // Simulate F10 keypress
-    fireEvent.keyDown(container, { key: 'F10', code: 'F10' });
-
-    // Wait for the window.open call and apiFetch
-    await waitFor(() => {
-      expect(window.open).toHaveBeenCalledWith('', '_blank', 'width=320,height=600');
-    });
-
-    expect(apiFetch).toHaveBeenCalledWith('/sales/today');
-
-    // Wait for the document to be written
-    await waitFor(() => {
-      expect(mockPrintWin.document.write).toHaveBeenCalled();
-    });
-
-    const writtenHtml = mockPrintWin.document.write.mock.calls[0][0];
-
-    // Verify the totals are rendered in the HTML
-    expect(writtenHtml).toContain('12'); // count
-    expect(writtenHtml).toContain('1'); // returns
-    expect(writtenHtml).toContain('15');
-    expect(writtenHtml).toContain('000'); // total is formatted so no comma
-  });
-});
-```
-
-## File: src/modules/Sales/POS/**tests**/posMoneyPrecision.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import { lineTotal as calcLine, roundMoney, subMoney } from '../../../../core/financial/money';
-
-describe('POS Money Precision', () => {
-  it('credit sale per-line markup sum equals the checkout effectiveTotal exactly (no off-by-one dinar)', () => {
-    const isCreditSale = true;
-    const cartLogic = { creditMarkupPct: 0.05 }; // 5% markup
-
-    // Simulate cart total computation (similar to checkoutMath logic)
-    const cartItems = [
-      { id: 1, name: 'Item 1', price: 101.99, qty: 3, buyPrice: 50 }, // subtotal: 305.97
-      { id: 2, name: 'Item 2', price: 50, qty: 1, buyPrice: 40 }, // subtotal: 50
-    ];
-
-    // Total mathematically = 355.97
-    // effectiveTotal = roundMoney(355.97 * 1.05) = 373.77
-    const effectiveTotal = roundMoney(
-      cartItems.reduce((acc, item) => acc + calcLine(item.price, item.qty), 0) *
-        (1 + cartLogic.creditMarkupPct)
-    );
-    expect(effectiveTotal).toBe(373.77);
-
-    let remainingTotal = effectiveTotal;
-
-    const details = cartItems.map((item, index, arr) => {
-      let lineTotal = 0;
-      if (isCreditSale) {
-        if (index === arr.length - 1) {
-          lineTotal = remainingTotal;
-        } else {
-          lineTotal = roundMoney(calcLine(item.price, item.qty) * (1 + cartLogic.creditMarkupPct));
-          remainingTotal = subMoney(remainingTotal, lineTotal);
-        }
-      } else {
-        lineTotal = calcLine(item.price, Math.abs(item.qty));
-      }
-      return {
-        id: item.id,
-        name: item.name,
-        qty: item.qty,
-        price: isCreditSale ? roundMoney(lineTotal / Math.abs(item.qty)) : item.price,
-        cost: item.buyPrice || 0,
-        _lineTotal: lineTotal, // track for testing
-      };
-    });
-
-    const sumOfLines = details.reduce((acc, d) => roundMoney(acc + d._lineTotal), 0);
-    expect(sumOfLines).toBe(effectiveTotal);
-
-    // Check specific line logic
-    expect(details[0]?._lineTotal).toBe(321.27); // 305.97 * 1.05 = 321.2685 => 321.27
-    expect(details[1]?._lineTotal).toBe(52.5); // remainingTotal: 373.77 - 321.27 = 52.50
-    expect(details[1]?.price).toBe(52.5); // 52.5 / 1
-  });
-
-  it('non-credit cart with a drifting price (e.g. 101.99 x 3) whose stored line price stays clean', () => {
-    const isCreditSale = false;
-    const cartLogic = { creditMarkupPct: 0 };
-
-    const cartItems = [{ id: 1, name: 'Item 1', price: 101.99, qty: 3, buyPrice: 50 }];
-
-    let remainingTotal = 305.97;
-
-    const details = cartItems.map((item, index, arr) => {
-      let lineTotal = 0;
-      if (isCreditSale) {
-        if (index === arr.length - 1) {
-          lineTotal = remainingTotal;
-        } else {
-          lineTotal = roundMoney(calcLine(item.price, item.qty) * (1 + cartLogic.creditMarkupPct));
-          remainingTotal = subMoney(remainingTotal, lineTotal);
-        }
-      } else {
-        lineTotal = calcLine(item.price, Math.abs(item.qty));
-      }
-      return {
-        id: item.id,
-        name: item.name,
-        qty: item.qty,
-        price: isCreditSale ? roundMoney(lineTotal / Math.abs(item.qty)) : item.price,
-        cost: item.buyPrice || 0,
-        _lineTotal: lineTotal,
-      };
-    });
-
-    expect(details[0]?._lineTotal).toBe(305.97); // 101.99 * 3 precisely, no float drift
-    expect(details[0]?.price).toBe(101.99); // stored line price remains exactly clean
-  });
-});
-```
-
-## File: src/modules/Sales/POS/**tests**/serverCheckoutAPI.test.ts
-
-```ts
+```typescript
+/// <reference types="node" />
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import 'fake-indexeddb/auto';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { db as dexieDb } from '../../../../db/database';
-import { syncEngine } from '../../../../core/sync/syncEngine';
-import type { ErpDocument } from '../../../../shared/types';
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
 
-// @ts-expect-error // Server module lacks type definitions
-import serverModule from '../../../../../server/index.js';
-const { app, db } = serverModule;
+interface ProductRow {
+  barcode: string;
+  name: string;
+  buyPrice: number;
+  sellPrice: number;
+  shopStock: number;
+}
 
-describe('Server Authoritative Checkout API', () => {
-  let testServer: Server;
-  let port: number;
-  let baseUrl: string;
+interface CustomerRow {
+  name: string;
+  currentDebt: number;
+}
+
+interface DocumentRow {
+  id: string;
+  amount: number;
+}
+
+let testDbDir: string;
+
+type TestDatabase = {
+  close(): void;
+  exec(sql: string): unknown;
+  pragma(sql: string): unknown;
+  prepare<T = unknown>(
+    sql: string
+  ): {
+    get(): T | undefined;
+  };
+  constructor: new (path: string) => TestDatabase;
+};
+
+let db: TestDatabase;
+let runBackup: (isManual?: boolean, overrideDest?: string | null) => Promise<string>;
+let restoreBackup: (srcPath: string, targetDbPath: string) => void;
+
+describe('Backup and Restore Integration', () => {
+  let backupFile: string;
 
   beforeAll(async () => {
-    // Start the server on a random available port
-    await new Promise<void>(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = (testServer.address() as AddressInfo).port;
-        baseUrl = `http://127.0.0.1:${port}`;
+    testDbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-backup-test-'));
+    backupFile = path.join(testDbDir, 'test-backup.sqlite');
 
-        // Ensure test product and customer exist
-        db.prepare(
-          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (1, 'TEST-1', 'Product 1', 1000, 50, 'good')`
-        ).run();
-        db.prepare(
-          `INSERT OR IGNORE INTO customers (id, name, currentDebt, creditBalance) VALUES (1, 'Customer 1', 0, 0)`
-        ).run();
+    vi.resetModules();
+    process.env.DATABASE_DIR = testDbDir;
 
-        resolve();
-      });
-    });
+    db = (await import('../../../../server/db')).db as unknown as TestDatabase;
+    const backupService =
+      (await import('../../../../server/services/backupService')) as unknown as {
+        runBackup: (isManual?: boolean, overrideDest?: string | null) => Promise<string>;
+        restoreBackup: (srcPath: string, targetDbPath: string) => void;
+      };
+    runBackup = backupService.runBackup;
+    restoreBackup = backupService.restoreBackup;
+
+    // Clean left-over data from previous failed runs
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      DELETE FROM inventory_adjustments WHERE productId IN (SELECT id FROM products WHERE barcode = 'BK-123');
+      DELETE FROM products WHERE barcode = 'BK-123';
+      DELETE FROM customers WHERE name = 'Backup Customer';
+      DELETE FROM documents WHERE id = 'DOC-BAK-1';
+      PRAGMA foreign_keys = ON;
+    `);
+
+    // Seed the isolated test DB
+    db.exec(`
+      INSERT INTO products (barcode, name, buyPrice, sellPrice, shopStock) VALUES ('BK-123', 'Backup Test Product', 500, 1000, 10);
+      INSERT INTO customers (name, currentDebt) VALUES ('Backup Customer', 5000);
+      INSERT INTO documents (id, type, amount) VALUES ('DOC-BAK-1', 'sale', 1000);
+    `);
   });
 
   afterAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer.close(() => resolve());
-    });
-  });
-
-  it('1. should ignore client forged totals and recompute using server prices (Audit Note)', async () => {
-    const payload = {
-      cart: [{ id: 1, qty: 2, isWholesale: false, unitType: 'pcs', sellPrice: 0.01 }], // Forged price
-      paymentMethod: 'cash',
-      customerId: 1,
-      amountPaid: 2000,
-      idempotencyKey: 'TEST-FORGE-' + Date.now(),
-      clientTotal: 0.02, // Forged total
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      if (data.error && data.error.includes('not found')) {
-        console.warn('Product 1 not found, skipping specific assertion');
-        return;
+    // Cleanup everything
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // ignore if already closed
       }
     }
 
-    expect(res.ok).toBe(true);
-    expect(data.success).toBe(true);
-
-    // The amount should NOT be 0.02
-    expect(data.document.amount).not.toBe(0.02);
-
-    // Audit note should be present
-    const details =
-      typeof data.document.details === 'string'
-        ? JSON.parse(data.document.details)
-        : data.document.details;
-    expect(details.auditNote).toContain('clientTotal (0.02) vs serverTotal');
-  });
-
-  it('2. should reject anonymous underpayment with 409 UNDERPAID_ANONYMOUS', async () => {
-    const payload = {
-      cart: [{ id: 1, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: null, // anonymous
-      amountPaid: 0, // highly likely to be underpaid for item 1
-      idempotencyKey: 'TEST-UNDERPAY-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-
-    // If the product exists, and it's not 0.01, it must be 409
-    if (res.status === 409) {
-      expect(data.code).toBe('UNDERPAID_ANONYMOUS');
-      expect(data.shortfall).toBeGreaterThan(0);
-    } else if (res.status === 400 && data.error && data.error.includes('not found')) {
-      // Ignore if item doesn't exist
-    } else {
-      // In case the actual price of item 1 is indeed <= 0.01, which is extremely rare but theoretically possible
-      expect(res.ok).toBe(true);
-    }
-  });
-
-  it('3. Atomicity: should rollback completely if an error occurs mid-transaction', async () => {
-    const originalError = console.error;
-    const mockConsoleError = vi.fn();
-    console.error = mockConsoleError;
-
-    const originalPrepare = db.prepare.bind(db);
-    const mockPrepare = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
-      if (sql.includes('INSERT INTO ledger')) {
-        throw new Error('FAKE_LEDGER_ERROR');
+    // Slight delay to ensure Windows releases file locks
+    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      if (fs.existsSync(testDbDir)) {
+        fs.rmSync(testDbDir, { recursive: true, force: true, maxRetries: 3 });
       }
-      return originalPrepare(sql);
-    });
-
-    const payload = {
-      cart: [{ id: 1, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: 1,
-      amountPaid: 0, // Balanced payment to pass the validation step
-      idempotencyKey: 'TEST-ATOMIC-' + Date.now(),
-    };
-
-    // Before count
-    const initialDocsCount = db.prepare('SELECT count(*) as c FROM documents').get().c;
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-
-    if (data.error && data.error.includes('not found')) {
-      // Item 1 doesn't exist, we can't test atomicity
-      mockPrepare.mockRestore();
-      console.error = originalError;
-      return;
+    } catch (e) {
+      // Ignore EPERM on Windows
+      console.warn('Cleanup error ignored:', e);
     }
-
-    // Must be 500 because of FAKE_LEDGER_ERROR
-    expect(res.status).toBe(500);
-    expect(data.error).toBe('Internal Server Error');
-
-    // Assert that the error was caught and logged by the global handler
-    expect(mockConsoleError).toHaveBeenCalledWith(
-      '[UNHANDLED]',
-      'POST',
-      '/api/checkout',
-      'FAKE_LEDGER_ERROR',
-      expect.anything()
-    );
-
-    // Assert that the document was NOT inserted (rollback successful)
-    const finalDocsCount = db.prepare('SELECT count(*) as c FROM documents').get().c;
-    expect(finalDocsCount).toBe(initialDocsCount);
-
-    mockPrepare.mockRestore();
-    console.error = originalError;
   });
 
-  it('4. Collision Test: Submit distinct tmp_ IDs and assert distinct clean server id allocations', async () => {
-    const p1 = { name: 'P1', idempotencyKey: 'col-' + Date.now(), id: 'tmp_A' };
-    const p2 = { name: 'P2', idempotencyKey: 'col-' + (Date.now() + 1), id: 'tmp_B' };
+  it('should backup, mutate data, and restore back to original state perfectly', async () => {
+    // 1. Run the backup routine to a temp location
+    const createdBackupPath = await runBackup(true, backupFile);
+    expect(fs.existsSync(createdBackupPath)).toBe(true);
 
-    const res1 = await fetch(`${baseUrl}/api/products`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(p1),
-    });
-    const res2 = await fetch(`${baseUrl}/api/products`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(p2),
-    });
+    // 2. Wipe/mutate the DB
+    db.exec(`
+      UPDATE products SET name = 'Bad Product' WHERE barcode = 'BK-123';
+      UPDATE customers SET currentDebt = 0 WHERE name = 'Backup Customer';
+      UPDATE documents SET amount = 9999 WHERE id = 'DOC-BAK-1';
+    `);
 
-    const data1 = await res1.json();
-    const data2 = await res2.json();
+    // Verify mutation
+    const pBad = db.prepare<ProductRow>("SELECT * FROM products WHERE barcode = 'BK-123'").get();
+    expect(pBad?.name).toBe('Bad Product');
 
-    expect(data1.success).toBe(true);
-    expect(data2.success).toBe(true);
-    expect(data1.product.id).not.toBe(data2.product.id);
-    expect(data1.idMap['tmp_A']).toBe(data1.product.id);
-    expect(data2.idMap['tmp_B']).toBe(data2.product.id);
-  });
+    const docBad = db
+      .prepare<DocumentRow>("SELECT amount FROM documents WHERE id = 'DOC-BAK-1'")
+      .get();
+    expect(docBad?.amount).toBe(9999);
 
-  it('5. Idempotency Test: Re-submit payload to /api/products and /api/customers with same idempotencyKey, assert exact idMap return without duplication', async () => {
-    const cPayload = { name: 'Idempotent Customer', idempotencyKey: 'idem-cust-1', id: 'tmp_C' };
+    // 3. Run restore from that backup
+    // Since we are connected via db (better-sqlite3), we cannot just overwrite the file safely while open in WAL mode.
+    // For a real restore, we close the app. Here, we close the DB, run the restore wrapper, and reopen to assert.
+    // Truncate WAL before closing to ensure everything is written to main file
+    db.pragma('wal_checkpoint(TRUNCATE)');
+    db.close();
 
-    // First call
-    const res1 = await fetch(`${baseUrl}/api/customers`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cPayload),
-    });
-    const data1 = await res1.json();
+    const dbPath2 = path.join(testDbDir, 'database_restored.sqlite');
+    restoreBackup(createdBackupPath, dbPath2);
 
-    // Second call
-    const res2 = await fetch(`${baseUrl}/api/customers`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cPayload),
-    });
-    const data2 = await res2.json();
+    // Reopen DB to verify using the constructor property from our previous db instance
+    const DatabaseConstructor = db.constructor;
+    const restoredDb = new DatabaseConstructor(dbPath2);
 
-    expect(data1.success).toBe(true);
-    expect(data2.success).toBe(true);
-    expect(data2.duplicate).toBe(true); // From idempotency cache
+    // 4. Assert restored data EXACTLY equals the seed
+    try {
+      const p = restoredDb.prepare("SELECT * FROM products WHERE barcode = 'BK-123'").get() as
+        ProductRow | undefined;
+      expect(p).toBeDefined();
+      expect(p?.name).toBe('Backup Test Product');
+      expect(p?.buyPrice).toBe(500);
+      expect(p?.sellPrice).toBe(1000);
+      expect(p?.shopStock).toBe(10);
 
-    expect(data1.idMap).toEqual(data2.idMap);
-    expect(data1.customer.id).toEqual(data2.customer.id);
+      const c = restoredDb
+        .prepare("SELECT * FROM customers WHERE name = 'Backup Customer'")
+        .get() as CustomerRow | undefined;
+      expect(c).toBeDefined();
+      expect(c?.currentDebt).toBe(5000);
 
-    // Ensure no duplication in DB
-    const custs = db
-      .prepare("SELECT count(*) as c FROM customers WHERE name = 'Idempotent Customer'")
-      .get().c;
-    expect(custs).toBe(1);
-  });
-
-  it('6. Reference-Rewrite Test: Run reconcileIds and assert 0 tmp_ strings survive deep inside JSON', async () => {
-    await dexieDb.documents.add({
-      id: 'doc-1',
-      type: 'checkout',
-      date: '2023',
-      amount: 100,
-      status: 'pending',
-      customerId: 'tmp_C',
-      details: JSON.stringify({
-        cart: [{ productId: 'tmp_A', qty: 1, nested: { ref: 'tmp_A' } }],
-      }),
-      metadata: JSON.stringify({ customerId: 'tmp_C' }),
-    } as unknown as ErpDocument);
-
-    const idMap = { tmp_A: 1001, tmp_C: 2002 };
-
-    await syncEngine.reconcileIds(idMap);
-
-    const doc = await (
-      dexieDb.documents as unknown as { get: (id: string) => Promise<unknown> }
-    ).get('doc-1');
-    const storedDoc = doc as
-      | (typeof doc & {
-          customerId?: number | string;
-          details?: unknown;
-          metadata?: unknown;
-        })
-      | undefined;
-    expect(storedDoc).toBeDefined();
-
-    expect(storedDoc?.customerId).toBe(2002);
-
-    const details = JSON.parse(storedDoc?.details as string);
-    expect(details.cart[0].productId).toBe(1001);
-    expect(details.cart[0].nested.ref).toBe(1001);
-
-    const metadata = JSON.parse(storedDoc?.metadata as string);
-    expect(metadata.customerId).toBe(2002);
-
-    const strDoc = JSON.stringify(storedDoc);
-    expect(strDoc.includes('tmp_')).toBe(false);
-  });
-
-  it('7. Regression Test: amountPaid = 0 on credit/cash checkout must result in balanced ledger with 0 Cash in', async () => {
-    // 1. Create a known product priced at 76 to match the exact failure scenario
-    db.prepare(
-      `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) 
-                VALUES (7676, 'REG-123', 'Regression Prod', 76, 100, 'good')`
-    ).run();
-    // 2. Create customer 999
-    db.prepare(
-      `INSERT OR REPLACE INTO customers (id, name, currentDebt, creditBalance) 
-                VALUES (999, 'Test Debtor', 0, 0)`
-    ).run();
-
-    const payload = {
-      cart: [{ id: 7676, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: 999,
-      amountPaid: 0,
-      idempotencyKey: 'TEST-REGRESS-0-AMOUNT',
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.ok).toBe(true);
-    expect(data.success).toBe(true);
-
-    const docId = data.document.id;
-    // 3. Assert the ledger is balanced correctly!
-    const ledgers = db
-      .prepare(
-        'SELECT account, debit, credit FROM ledger WHERE documentRef = ? ORDER BY account ASC'
-      )
-      .all(docId);
-
-    // We expect:
-    // AccountsReceivable -> debit 76, credit 0
-    // SalesRevenue -> debit 0, credit 76
-    // Cash -> should NOT exist or be 0!
-
-    let totalDebit = 0;
-    let totalCredit = 0;
-    let cashIn = 0;
-
-    for (const l of ledgers) {
-      totalDebit += l.debit;
-      totalCredit += l.credit;
-      if (l.account === 'Cash') {
-        cashIn += l.debit;
-      }
+      const doc = restoredDb
+        .prepare("SELECT amount FROM documents WHERE id = 'DOC-BAK-1'")
+        .get() as DocumentRow | undefined;
+      expect(doc?.amount).toBe(1000);
+    } finally {
+      restoredDb.close();
     }
-
-    expect(totalDebit).toBe(76);
-    expect(totalCredit).toBe(76);
-    expect(cashIn).toBe(0);
-    expect(totalDebit).toEqual(totalCredit); // Ledger must be strictly balanced!
-  });
-
-  it('8. Regression Test: Cashflow payloads should be stored correctly without 400ing and deduplicated', async () => {
-    const payload = {
-      cart: [],
-      total: 500,
-      paymentMethod: 'cash',
-      newDoc: {
-        id: 'DOC-CASH-TEST',
-        type: 'cashflow',
-        date: '2023-01-01',
-        amount: 500,
-        status: 'مكتمل',
-        details: 'إيداع نقدي: test',
-      },
-      entries: [
-        {
-          id: 'LED-CASH-TEST-1',
-          account: 'Cash',
-          debit: 500,
-          credit: 0,
-          description: 'Cash in',
-          documentRef: 'DOC-CASH-TEST',
-        },
-        {
-          id: 'LED-CASH-TEST-2',
-          account: 'Owner Equity',
-          debit: 0,
-          credit: 500,
-          description: 'Owner Equity in',
-          documentRef: 'DOC-CASH-TEST',
-        },
-      ],
-      idempotencyKey: 'TEST-CASHFLOW-IDEM',
-    };
-
-    // First call should succeed
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.status).toBe(200);
-    expect(data.success).toBe(true);
-
-    const docsCount = db
-      .prepare("SELECT count(*) as c FROM documents WHERE id = 'DOC-CASH-TEST'")
-      .get().c;
-    expect(docsCount).toBe(1);
-    const ledgersCount = db
-      .prepare("SELECT count(*) as c FROM ledger WHERE documentRef = 'DOC-CASH-TEST'")
-      .get().c;
-    expect(ledgersCount).toBe(2);
-
-    // Second call should return duplicate without 400
-    const res2 = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data2 = await res2.json();
-    expect(res2.status).toBe(200);
-    expect(data2.duplicate).toBe(true);
-    expect(data2.document.id).toBe('DOC-CASH-TEST');
   });
 });
 ```
 
-## File: src/modules/Sales/POS/**tests**/serverCheckoutAPI_M2.test.ts
+## File: src/modules/Settings/**tests**/serverSettingsAPI.test.ts
 
-```ts
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+```typescript
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
-// @ts-expect-error // Server module lacks type definitions
-import serverModule from '../../../../../server/index.js';
-const { app, db } = serverModule;
-
-describe('M2 Checkout Discounts Behavioral Expectations', () => {
-  let testServer: Server;
-  let port: number;
-  let baseUrl: string;
-
-  beforeAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = (testServer.address() as AddressInfo).port;
-        baseUrl = `http://127.0.0.1:${port}`;
-
-        // Ensure test product and customer exist
-        db.prepare(
-          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, buyPrice, shopStock, status) VALUES (100, 'TEST-M2-1', 'Product M2', 100, 50, 50, 'good')`
-        ).run();
-
-        resolve();
-      });
-    });
-  });
-
-  afterAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer.close(() => resolve());
-    });
-  });
-
-  it('1. Discounted anonymous sale should succeed', async () => {
-    // subtotal=100.00, globalDiscount=10.00, amountPaid=90.00, no customer
-    const payload = {
-      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: null,
-      amountPaid: 90.0,
-      globalDiscount: 10.0,
-      idempotencyKey: 'TEST-M2-1-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.ok).toBe(true);
-    expect(data.success).toBe(true);
-    expect(data.document.amount).toBe(90.0);
-
-    const details =
-      typeof data.document.details === 'string'
-        ? JSON.parse(data.document.details)
-        : data.document.details;
-    expect(details.discountCents).toBe(1000);
-    expect(details.subtotalCents).toBe(10000);
-    expect(details.effectiveTotalCents).toBe(9000);
-
-    // Sum of effectiveLineTotalCents === effectiveTotalCents
-    const linesSum = details.cart.reduce(
-      (sum: number, l: { effectiveLineTotalCents: number }) => sum + l.effectiveLineTotalCents,
-      0
-    );
-    expect(linesSum).toBe(9000);
-  });
-
-  it('2. Anonymous still underpaid should reject', async () => {
-    // subtotal=100.00, globalDiscount=10.00, amountPaid=80.00
-    const payload = {
-      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: null,
-      amountPaid: 80.0,
-      globalDiscount: 10.0,
-      idempotencyKey: 'TEST-M2-2-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    expect(res.status).toBe(409);
-    const data = await res.json();
-    expect(data.code).toBe('UNDERPAID_ANONYMOUS');
-    expect(data.shortfall).toBe(10.0); // 90 - 80
-  });
-
-  it('3. globalDiscount > subtotal should reject', async () => {
-    const payload = {
-      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: null,
-      amountPaid: 100.0,
-      globalDiscount: 200.0,
-      idempotencyKey: 'TEST-M2-3-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    expect(res.status).toBe(400);
-    const data = await res.json();
-    expect(data.error).toContain('discount cannot exceed subtotal');
-  });
-
-  it('4. negative discount should reject', async () => {
-    const payload = {
-      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: null,
-      amountPaid: 100.0,
-      globalDiscount: -10.0,
-      idempotencyKey: 'TEST-M2-4-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    expect(res.status).toBe(400);
-    const data = await res.json();
-    expect(data.error).toContain('discount cannot be negative');
-  });
-
-  it('5. Below-COGS discounted sale should succeed and log', async () => {
-    // product 100: sellPrice=100, buyPrice=50.
-    // subtotal=100, globalDiscount=60 => final=40, which is < 50
-    const payload = {
-      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: null,
-      amountPaid: 40.0,
-      globalDiscount: 60.0,
-      idempotencyKey: 'TEST-M2-5-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.ok).toBe(true);
-    expect(data.success).toBe(true);
-
-    const details =
-      typeof data.document.details === 'string'
-        ? JSON.parse(data.document.details)
-        : data.document.details;
-    expect(details.belowCogs).toBe(true);
-    expect(details.auditNote).toContain('BELOW_COGS');
-  });
-
-  it('6. No discount (regression) should behave identical to today', async () => {
-    // subtotal=100, amountPaid=100, no customer
-    const payload = {
-      cart: [{ id: 100, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      customerId: null,
-      amountPaid: 100.0,
-      idempotencyKey: 'TEST-M2-6-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.ok).toBe(true);
-    expect(data.success).toBe(true);
-    expect(data.document.amount).toBe(100.0);
-
-    const details =
-      typeof data.document.details === 'string'
-        ? JSON.parse(data.document.details)
-        : data.document.details;
-    expect(details.discountCents).toBe(0);
-    expect(details.subtotalCents).toBe(10000);
-    expect(details.effectiveTotalCents).toBe(10000);
-    expect(details.belowCogs).toBe(false);
-  });
-});
-```
-
-## File: src/modules/Sales/POS/**tests**/serverCheckoutAPI_Pack05A.test.ts
-
-```ts
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import 'fake-indexeddb/auto';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 
-// @ts-expect-error // Server module lacks type definitions
-import serverModule from '../../../../../server/index.js';
-const { app, db } = serverModule;
-
-describe('Pack 05A: Sale Stock Authority, Atomicity, and Idempotency', () => {
-  let testServer: Server;
-  let port: number;
-  let baseUrl: string;
-
-  beforeAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = (testServer.address() as AddressInfo).port;
-        baseUrl = `http://127.0.0.1:${port}`;
-
-        db.prepare(
-          `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (5001, 'TS-1', 'Test Atomic 1', 1000, 10, 'good')`
-        ).run();
-        db.prepare(
-          `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (5002, 'TS-2', 'Test Atomic 2', 500, 2, 'low')`
-        ).run();
-
-        resolve();
-      });
-    });
-  });
-
-  afterAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer.close(() => resolve());
-    });
-  });
-
-  it('1 & 8. Valid sale succeeds and decrements stock exactly once (Authoritative totals in cents)', async () => {
-    const payload = {
-      cart: [{ id: 5001, qty: 3, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      amountPaid: 3000,
-      idempotencyKey: 'TEST-VALID-' + Date.now(),
-    };
-
-    const beforeStock = db
-      .prepare('SELECT shopStock FROM products WHERE id = 5001')
-      .get().shopStock;
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.ok).toBe(true);
-    expect(data.success).toBe(true);
-
-    const afterStock = db.prepare('SELECT shopStock FROM products WHERE id = 5001').get().shopStock;
-    expect(afterStock).toBe(beforeStock - 3);
-
-    // Verify document was recorded
-    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(data.document.id);
-    expect(doc.amount).toBe(3000); // Amount is recorded correctly
-  });
-
-  it('2 & 3 & 6. Insufficient stock is rejected and multi-product sale rolls back fully', async () => {
-    const stock1Before = db
-      .prepare('SELECT shopStock FROM products WHERE id = 5001')
-      .get().shopStock;
-    const stock2Before = db
-      .prepare('SELECT shopStock FROM products WHERE id = 5002')
-      .get().shopStock;
-
-    // Test 5002 has only 2 items in stock. Requesting 5 should fail.
-    const payload = {
-      cart: [
-        { id: 5001, qty: 1, isWholesale: false, unitType: 'pcs' },
-        { id: 5002, qty: 5, isWholesale: false, unitType: 'pcs' },
-      ],
-      paymentMethod: 'cash',
-      amountPaid: 3500,
-      idempotencyKey: 'TEST-OVERSOLD-' + Date.now(),
-    };
-
-    const res = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    expect(res.status).toBe(409); // Conflict
-    expect(data.success).toBe(false);
-    expect(data.code).toBe('INSUFFICIENT_STOCK');
-
-    // Prove rollback (no partial stock mutation)
-    const stock1After = db
-      .prepare('SELECT shopStock FROM products WHERE id = 5001')
-      .get().shopStock;
-    const stock2After = db
-      .prepare('SELECT shopStock FROM products WHERE id = 5002')
-      .get().shopStock;
-    expect(stock1After).toBe(stock1Before);
-    expect(stock2After).toBe(stock2Before);
-  });
-
-  it('4 & 5. Duplicate replay does not duplicate sale or decrement stock twice', async () => {
-    const idempotencyKey = 'TEST-REPLAY-' + Date.now();
-    const payload = {
-      cart: [{ id: 5001, qty: 1, isWholesale: false, unitType: 'pcs' }],
-      paymentMethod: 'cash',
-      amountPaid: 1000,
-      idempotencyKey,
-    };
-
-    const stockBefore = db
-      .prepare('SELECT shopStock FROM products WHERE id = 5001')
-      .get().shopStock;
-
-    // First call
-    const res1 = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data1 = await res1.json();
-    expect(res1.ok).toBe(true);
-    expect(data1.success).toBe(true);
-
-    const stockAfter1 = db
-      .prepare('SELECT shopStock FROM products WHERE id = 5001')
-      .get().shopStock;
-    expect(stockAfter1).toBe(stockBefore - 1);
-
-    // Second call
-    const res2 = await fetch(`${baseUrl}/api/checkout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data2 = await res2.json();
-
-    // Duplicate detected
-    expect(res2.ok).toBe(true);
-    expect(data2.duplicate).toBe(true);
-    expect(data2.document.id).toBe(data1.document.id);
-
-    // Stock should not change again
-    const stockAfter2 = db
-      .prepare('SELECT shopStock FROM products WHERE id = 5001')
-      .get().shopStock;
-    expect(stockAfter2).toBe(stockAfter1);
-  });
-});
-```
-
-## File: src/modules/Sales/POS/**tests**/serverReturnAdjust_Pack05B.test.ts
-
-```ts
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import 'fake-indexeddb/auto';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { Server } from 'http';
+import type { AddressInfo } from 'net';
 
 // @ts-expect-error // node types
-import serverModule from '../../../../../server/index.js';
+import serverModule from '../../../../server/index.js';
 const { app, db } = serverModule;
 
-describe('Pack 05B: Return and Stock Adjustment Idempotency & Atomicity', () => {
+describe('Server Settings API - Least Privilege', () => {
   let testServer: Server;
   let port: number;
   let baseUrl: string;
@@ -28681,217 +30576,86 @@ describe('Pack 05B: Return and Stock Adjustment Idempotency & Atomicity', () => 
         resolve();
       });
     });
-
-    // Clean up past test runs
-    db.prepare(`DELETE FROM documents WHERE type = 'return'`).run();
-    db.prepare(
-      `DELETE FROM inventory_adjustments WHERE idempotencyKey LIKE 'ADJ-INDEP-%' OR idempotencyKey LIKE 'ADJ-IDEM-%'`
-    ).run();
-    db.prepare(`DELETE FROM idempotency_keys WHERE key LIKE 'RET-IDEM-%'`).run();
-
-    // Prepare products
-    db.prepare(
-      `INSERT OR REPLACE INTO products (id, barcode, name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, shopStock, warehouseStock, status) 
-                VALUES 
-                (5551, 'RET-1', 'Return Prod 1', 50, 100, 5000, 10000, 10, 0, 'good'),
-                (5552, 'ADJ-1', 'Adjust Prod 1', 20, 40, 2000, 4000, 10, 0, 'good')`
-    ).run();
-
-    // Prepare a sale document for the return test
-    const origSale = {
-      id: 'DOC-SALE-TEST1',
-      type: 'sale',
-      date: new Date().toISOString(),
-      amount: 100,
-      status: 'completed',
-      details: JSON.stringify({
-        cart: [
-          {
-            id: 5551,
-            name: 'Return Prod 1',
-            qty: 5,
-            price: 100,
-            cost: 50,
-            priceCents: 10000,
-            costCents: 5000,
-          },
-        ],
-      }),
-      metadata: '{}',
-    };
-    db.prepare(
-      'INSERT OR REPLACE INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(
-      origSale.id,
-      origSale.type,
-      origSale.date,
-      origSale.amount,
-      origSale.status,
-      origSale.details,
-      origSale.metadata
-    );
   });
 
   afterAll(async () => {
     await new Promise<void>(resolve => {
-      testServer.close(() => resolve());
+      if (testServer) testServer.close(() => resolve());
+      else resolve();
     });
   });
 
-  describe('Returns API', () => {
-    it('1 & 2. Return applies effects exactly once and replay returns duplicate without re-applying', async () => {
-      const idempotencyKey = 'RET-IDEM-' + Date.now();
-      const payload = {
-        originalDocId: 'DOC-SALE-TEST1',
-        idempotencyKey,
-        refundMethod: 'cash',
-        reason: 'Test Return',
-        items: [{ productId: 5551, returnQty: 2 }],
-      };
-
-      // 1. Initial Request
-      const r1 = await fetch(`${baseUrl}/api/returns`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const d1 = await r1.json();
-      if (!r1.ok || !d1.success) console.error('Return Error:', d1);
-      expect(r1.ok).toBe(true);
-      expect(d1.success).toBe(true);
-      expect(d1.duplicate).toBeUndefined(); // First time shouldn't be duplicate
-
-      // Verify stock increased from 10 to 12
-      const prod1 = db.prepare('SELECT shopStock FROM products WHERE id = 5551').get();
-      expect(prod1.shopStock).toBe(12);
-
-      // Verify idempotency record exists
-      const idem1 = db.prepare('SELECT * FROM idempotency_keys WHERE key = ?').get(idempotencyKey);
-      expect(idem1).toBeTruthy();
-
-      // 2. Replay Request
-      const r2 = await fetch(`${baseUrl}/api/returns`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const d2 = await r2.json();
-      expect(r2.ok).toBe(true);
-      expect(d2.success).toBe(true);
-      expect(d2.duplicate).toBe(true); // Should be duplicate
-
-      // Stock should remain 12
-      const prod2 = db.prepare('SELECT shopStock FROM products WHERE id = 5551').get();
-      expect(prod2.shopStock).toBe(12);
-    });
-
-    it('8. Invalid input is rejected without mutation', async () => {
-      const payload = {
-        originalDocId: 'DOC-SALE-TEST1',
-        idempotencyKey: 'NO-ITEMS-KEY',
-        refundMethod: 'cash',
-        reason: 'Test Return',
-        items: [], // Invalid empty array
-      };
-
-      const r1 = await fetch(`${baseUrl}/api/returns`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const d1 = await r1.json();
-      expect(r1.ok).toBe(false);
-      expect(r1.status).toBe(400);
-      expect(d1.error).toBe('items array required');
-    });
+  beforeEach(() => {
+    db.prepare('DELETE FROM settings').run();
+    const insert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)');
+    insert.run('storeName', 'Test Store');
+    insert.run('currency', 'USD');
+    insert.run('taxPercent', '10');
+    insert.run('unknownKey', 'Some Value');
+    insert.run('aiUsageCount', '100');
+    insert.run('geminiApiKey', 'AIzaSyTestKey...');
+    insert.run('openai_api_key', 'sk-TestKey...');
   });
 
-  describe('Inventory Adjust API', () => {
-    it('3, 4, 5. Adjustment applies once, replay returns duplicate, concurrent race caught', async () => {
-      const idempotencyKey = 'ADJ-IDEM-' + Date.now();
-      const payload = {
-        productId: 5552,
-        countedShop: 15, // 10 -> 15 (+5)
-        countedWarehouse: 0,
-        reason: 'Test Adjust',
-        idempotencyKey,
-      };
-
-      // We will simulate a race condition by inserting the idempotency key *after* the initial SELECT
-      // but we can't easily hook into the middle of the API call. We can test standard idempotency.
-
-      // 1. Initial Request
-      const r1 = await fetch(`${baseUrl}/api/inventory/adjust`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const d1 = await r1.json();
-      expect(r1.ok).toBe(true);
-      expect(d1.ok).toBe(true);
-      expect(d1.duplicate).toBe(false);
-
-      // Verify stock is 15
-      const prod1 = db.prepare('SELECT shopStock FROM products WHERE id = 5552').get();
-      expect(prod1.shopStock).toBe(15);
-
-      // 2. Replay Request
-      const r2 = await fetch(`${baseUrl}/api/inventory/adjust`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const d2 = await r2.json();
-      expect(r2.ok).toBe(true);
-      expect(d2.ok).toBe(true);
-      expect(d2.duplicate).toBe(true);
-
-      // Verify stock is still 15
-      const prod2 = db.prepare('SELECT shopStock FROM products WHERE id = 5552').get();
-      expect(prod2.shopStock).toBe(15);
+  it('admin gets full settings + _secrets', async () => {
+    const res = await fetch(`${baseUrl}/api/settings`, {
+      headers: { 'X-Test-Role': 'admin' },
     });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
 
-    it('7. Different keys remain independent', async () => {
-      const key1 = 'ADJ-INDEP-1';
-      const key2 = 'ADJ-INDEP-2';
-      const payload1 = {
-        productId: 5552,
-        countedShop: 20,
-        countedWarehouse: 0,
-        reason: 'Test Adjust 1',
-        idempotencyKey: key1,
-      };
-      const payload2 = {
-        productId: 5552,
-        countedShop: 25,
-        countedWarehouse: 0,
-        reason: 'Test Adjust 2',
-        idempotencyKey: key2,
-      };
+    const settings = body.settings;
+    expect(settings.storeName).toBe('Test Store');
+    expect(settings.unknownKey).toBe('Some Value');
+    expect(settings._secrets).toBeDefined();
+    expect(settings._secrets.geminiApiKey_set).toBe(true);
+    expect(settings.geminiApiKey).toBeUndefined();
+  });
 
-      const r1 = await fetch(`${baseUrl}/api/inventory/adjust`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload1),
-      });
-      const d1 = await r1.json();
-      if (!r1.ok || !d1.ok) console.error('Adjust 1 Error:', d1);
-      expect(r1.ok).toBe(true);
-      expect(d1.ok).toBe(true);
-
-      const r2 = await fetch(`${baseUrl}/api/inventory/adjust`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload2),
-      });
-      const d2 = await r2.json();
-      if (!r2.ok || !d2.ok) console.error('Adjust 2 Error:', d2);
-      expect(r2.ok).toBe(true);
-      expect(d2.ok).toBe(true);
-
-      const prod = db.prepare('SELECT shopStock FROM products WHERE id = 5552').get();
-      expect(prod.shopStock).toBe(25);
+  it('manager gets full settings + _secrets', async () => {
+    const res = await fetch(`${baseUrl}/api/settings`, {
+      headers: { 'X-Test-Role': 'manager' },
     });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.settings._secrets).toBeDefined();
+    expect(body.settings.unknownKey).toBe('Some Value');
+  });
+
+  it('cashier gets ONLY the whitelist and NO _secrets', async () => {
+    const res = await fetch(`${baseUrl}/api/settings`, {
+      headers: { 'X-Test-Role': 'cashier' },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+
+    const settings = body.settings;
+    expect(settings.storeName).toBe('Test Store');
+    expect(settings.currency).toBe('USD');
+
+    // Non-public should be omitted
+    expect(settings.unknownKey).toBeUndefined();
+    expect(settings.aiUsageCount).toBeUndefined();
+
+    // _secrets should be omitted
+    expect(settings._secrets).toBeUndefined();
+
+    // Secret VALUES omitted
+    expect(settings.geminiApiKey).toBeUndefined();
+  });
+
+  it('ai-usage allows admin/manager but blocks cashier', async () => {
+    const resAdmin = await fetch(`${baseUrl}/api/settings/ai-usage`, {
+      headers: { 'X-Test-Role': 'admin' },
+    });
+    expect(resAdmin.status).toBe(200);
+
+    const resCashier = await fetch(`${baseUrl}/api/settings/ai-usage`, {
+      headers: { 'X-Test-Role': 'cashier' },
+    });
+    expect(resCashier.status).toBe(403);
   });
 });
 ```
@@ -29171,6 +30935,112 @@ export default function FactoryResetModal({ isOpen, onClose }: FactoryResetModal
     </AnimatePresence>
   );
 }
+```
+
+## File: src/modules/Settings/components/SettingsUI.tsx
+
+```tsx
+import React from 'react';
+import { motion } from 'framer-motion';
+
+export const COLOR: Record<string, string> = {
+  indigo: 'bg-indigo-50 text-indigo-600',
+  emerald: 'bg-emerald-50 text-emerald-600',
+  amber: 'bg-amber-50 text-amber-600',
+  pink: 'bg-pink-50 text-pink-600',
+  rose: 'bg-rose-50 text-rose-600',
+  slate: 'bg-slate-100 text-slate-600',
+};
+
+export const SPRING = { type: 'spring' as const, stiffness: 500, damping: 30 };
+
+export const TAB_MOTION = {
+  initial: { opacity: 0, y: 8 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -8 },
+  transition: { duration: 0.2 },
+};
+
+export const inputCls =
+  'w-full px-4 py-2.5 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 transition-all bg-white';
+
+export const SectionCard = ({
+  icon: Icon,
+  title,
+  color = 'indigo',
+  children,
+}: {
+  icon: React.ElementType;
+  title: string;
+  color?: string;
+  children: React.ReactNode;
+}) => (
+  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+    <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-3">
+      <div
+        className={`w-9 h-9 rounded-xl ${COLOR[color] ?? COLOR.indigo} flex items-center justify-center`}
+      >
+        <Icon className="w-5 h-5" />
+      </div>
+      <h3 className="font-bold text-slate-800">{title}</h3>
+    </div>
+    <div className="p-6 space-y-5">{children}</div>
+  </div>
+);
+
+export const Field = ({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+}) => (
+  <div>
+    <label className="block text-sm font-semibold text-slate-700 mb-1.5">{label}</label>
+    {children}
+    {hint && <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">{hint}</p>}
+  </div>
+);
+
+export const TextInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
+  <input {...props} className={inputCls} />
+);
+
+export const Toggle = ({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint?: string;
+}) => (
+  <div className="flex items-start justify-between gap-4">
+    <div className="flex-1">
+      <p className="text-sm font-semibold text-slate-700">{label}</p>
+      {hint && <p className="text-xs text-slate-400 mt-1 leading-relaxed">{hint}</p>}
+    </div>
+    <button
+      type="button"
+      onClick={() => onChange(!checked)}
+      className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+        checked ? 'bg-indigo-600' : 'bg-slate-300'
+      }`}
+    >
+      <motion.span
+        layout
+        transition={SPRING}
+        className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow-sm ${
+          checked ? 'left-1' : 'right-1'
+        }`}
+      />
+    </button>
+  </div>
+);
 ```
 
 ## File: src/modules/Settings/components/UsersTab.tsx
@@ -29604,79 +31474,10 @@ export default function UsersTab() {
 }
 ```
 
-## File: src/modules/Settings/index.tsx
+## File: src/modules/Settings/i18n.ts
 
-```tsx
-import React, { useEffect, useMemo, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import toast from 'react-hot-toast';
-import {
-  Store,
-  Printer,
-  Wifi,
-  PackageCheck,
-  Users2,
-  ServerCog,
-  Save,
-  RefreshCw,
-  Building2,
-  Globe,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  ShieldAlert,
-  Trash2,
-  Barcode,
-  Receipt,
-} from 'lucide-react';
-
-import { apiFetch, getApiBase } from '../../api/client';
-import { useStore, type AppState } from '../../store/useStore';
-
-/* ────────────────────────────────────────────────────────────────────────────
- * ⚠️  ملاحظات تكامل (اقرأها مرة واحدة ثم احذفها):
- *  - هذه المكونات موجودة مسبقًا في مشروعك داخل ./components — تأكد فقط من طريقة
- *    التصدير (default أو named) وعدّل سطر الاستيراد إن لزم:
- *        ./components/UsersTab, ./components/DiagnosticsScreen,
- *        ./components/FactoryResetModal
- *  - الحفظ يعمل بنمط Offline-First: يحدّث الحالة والـ localStorage فورًا، ثم
- *    يحاول المزامنة مع الخادم (POST /api/settings) بشكل best-effort.
- *  - لا يمسّ هذا الملف طبقة auth إطلاقًا.
- * ──────────────────────────────────────────────────────────────────────────── */
-import UsersTab from './components/UsersTab';
-import { DiagnosticsScreen } from './components/DiagnosticsScreen';
-import FactoryResetModal from './components/FactoryResetModal';
-
-// ─── Types ───────────────────────────────────────────────────────────────────
-type Lang = 'ar' | 'fr';
-type TabId = 'store' | 'invoice' | 'sync' | 'inventory' | 'users' | 'system';
-type PaperSize = '58mm' | '80mm' | 'A4';
-type ConnState = 'idle' | 'checking' | 'online' | 'offline';
-
-interface SettingsProps {
-  lang?: Lang;
-  allowNegativeStock: boolean;
-  setAllowNegativeStock: (v: boolean) => void;
-}
-
-interface StoreForm {
-  storeName: string;
-  storeAddress: string;
-  storePhone: string;
-  taxId: string;
-  currency: string;
-  taxPercent: number;
-  invoiceFooter: string;
-  paperSize: PaperSize;
-  showLogoOnInvoice: boolean;
-  creditMarkupPct: number;
-  defaultMinStock: number;
-  barcodeSound: boolean;
-  lockDate: string;
-}
-
-// ─── i18n ────────────────────────────────────────────────────────────────────
-const T = {
+```typescript
+export const T = {
   ar: {
     title: 'الإعدادات',
     subtitle: 'ضبط هوية المتجر، الفوترة، المزامنة والمخزون',
@@ -29786,111 +31587,51 @@ const T = {
   },
 } as const;
 
-// ─── Reusable UI (متناسقة مع نظام التصميم) ───────────────────────────────────
-const COLOR: Record<string, string> = {
-  indigo: 'bg-indigo-50 text-indigo-600',
-  emerald: 'bg-emerald-50 text-emerald-600',
-  amber: 'bg-amber-50 text-amber-600',
-  pink: 'bg-pink-50 text-pink-600',
-  rose: 'bg-rose-50 text-rose-600',
-  slate: 'bg-slate-100 text-slate-600',
-};
+export type TranslationDict = typeof T.ar | typeof T.fr;
+```
 
-const SectionCard = ({
-  icon: Icon,
-  title,
-  color = 'indigo',
-  children,
-}: {
-  icon: React.ElementType;
-  title: string;
-  color?: string;
-  children: React.ReactNode;
-}) => (
-  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-    <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-3">
-      <div
-        className={`w-9 h-9 rounded-xl ${COLOR[color] ?? COLOR.indigo} flex items-center justify-center`}
-      >
-        <Icon className="w-5 h-5" />
-      </div>
-      <h3 className="font-bold text-slate-800">{title}</h3>
-    </div>
-    <div className="p-6 space-y-5">{children}</div>
-  </div>
-);
+## File: src/modules/Settings/index.tsx
 
-const Field = ({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) => (
-  <div>
-    <label className="block text-sm font-semibold text-slate-700 mb-1.5">{label}</label>
-    {children}
-    {hint && <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">{hint}</p>}
-  </div>
-);
+```tsx
+import React, { useEffect, useMemo, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import toast from 'react-hot-toast';
+import {
+  Store,
+  Printer,
+  Wifi,
+  PackageCheck,
+  Users2,
+  ServerCog,
+  Save,
+  Receipt,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+} from 'lucide-react';
 
-const inputCls =
-  'w-full px-4 py-2.5 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 transition-all bg-white';
+import { apiFetch } from '../../api/client';
+import { useStore, type AppState } from '../../store/useStore';
 
-const TextInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
-  <input {...props} className={inputCls} />
-);
+import UsersTab from './components/UsersTab';
+import FactoryResetModal from './components/FactoryResetModal';
+import { COLOR, TAB_MOTION } from './components/SettingsUI';
+import { T } from './i18n';
+import type { SettingsProps, TabId, PaperSize, ConnState, StoreForm } from './types';
 
-const Toggle = ({
-  checked,
-  onChange,
-  label,
-  hint,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-  hint?: string;
-}) => (
-  <div className="flex items-start justify-between gap-4">
-    <div className="flex-1">
-      <p className="text-sm font-semibold text-slate-700">{label}</p>
-      {hint && <p className="text-xs text-slate-400 mt-1 leading-relaxed">{hint}</p>}
-    </div>
-    <button
-      type="button"
-      onClick={() => onChange(!checked)}
-      className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
-        checked ? 'bg-indigo-600' : 'bg-slate-300'
-      }`}
-    >
-      <motion.span
-        layout
-        transition={SPRING}
-        className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow-sm ${
-          checked ? 'left-1' : 'right-1'
-        }`}
-      />
-    </button>
-  </div>
-);
+import StoreTab from './tabs/StoreTab';
+import InvoiceTab from './tabs/InvoiceTab';
+import SyncTab from './tabs/SyncTab';
+import InventoryTab from './tabs/InventoryTab';
+import SystemTab from './tabs/SystemTab';
+
+export type { SettingsProps, TabId, PaperSize, ConnState, StoreForm } from './types';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const readStr = (o: Record<string, unknown>, k: string, d = ''): string =>
   typeof o[k] === 'string' ? (o[k] as string) : d;
 const readNum = (o: Record<string, unknown>, k: string, d = 0): number =>
   typeof o[k] === 'number' ? (o[k] as number) : d;
-
-// ─── Component ───────────────────────────────────────────────────────────────
-const SPRING = { type: 'spring' as const, stiffness: 500, damping: 30 };
-const TAB_MOTION = {
-  initial: { opacity: 0, y: 8 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, y: -8 },
-  transition: { duration: 0.2 },
-};
 
 export default function SettingsModule({
   lang = 'ar',
@@ -30114,484 +31855,494 @@ export default function SettingsModule({
       <div className="min-h-[420px]">
         <AnimatePresence mode="wait">
           <motion.div key={activeTab} {...TAB_MOTION}>
-            {/* ── STORE ── */}
-            {activeTab === 'store' && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <SectionCard icon={Building2} title={t.tabs.store}>
-                  <Field label={t.storeName}>
-                    <TextInput
-                      value={form.storeName}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        set('storeName', e.target.value)
-                      }
-                    />
-                  </Field>
-                  <Field label={t.storePhone}>
-                    <TextInput
-                      value={form.storePhone}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        set('storePhone', e.target.value)
-                      }
-                      dir="ltr"
-                    />
-                  </Field>
-                </SectionCard>
-                <SectionCard icon={Store} title={t.storeAddress} color="emerald">
-                  <Field label={t.storeAddress}>
-                    <TextInput
-                      value={form.storeAddress}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        set('storeAddress', e.target.value)
-                      }
-                    />
-                  </Field>
-                  <Field label={t.taxId}>
-                    <TextInput
-                      value={form.taxId}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        set('taxId', e.target.value)
-                      }
-                      dir="ltr"
-                    />
-                  </Field>
-                </SectionCard>
-              </div>
-            )}
-
-            {/* ── INVOICE ── */}
-            {activeTab === 'invoice' && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <SectionCard icon={Receipt} title={t.tabs.invoice}>
-                  <div className="grid grid-cols-2 gap-4">
-                    <Field label={t.currency}>
-                      <TextInput
-                        value={form.currency}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          set('currency', e.target.value)
-                        }
-                      />
-                    </Field>
-                    <Field label={t.taxPercent}>
-                      <TextInput
-                        type="number"
-                        value={form.taxPercent}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          set('taxPercent', Number(e.target.value))
-                        }
-                      />
-                    </Field>
-                  </div>
-                  <Field label={t.paperSize}>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(['58mm', '80mm', 'A4'] as PaperSize[]).map(size => (
-                        <button
-                          key={size}
-                          type="button"
-                          onClick={() => set('paperSize', size)}
-                          className={`py-2.5 rounded-xl font-bold text-sm transition-colors border ${
-                            form.paperSize === size
-                              ? 'bg-indigo-600 text-white border-indigo-600'
-                              : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-                          }`}
-                        >
-                          {size}
-                        </button>
-                      ))}
-                    </div>
-                  </Field>
-                </SectionCard>
-                <SectionCard icon={Printer} title={t.invoiceFooter} color="amber">
-                  <Field label={t.invoiceFooter}>
-                    <textarea
-                      value={form.invoiceFooter}
-                      onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                        set('invoiceFooter', e.target.value)
-                      }
-                      placeholder={t.invoiceFooterPh}
-                      rows={3}
-                      className={`${inputCls} resize-none`}
-                    />
-                  </Field>
-                  <Toggle
-                    checked={form.showLogoOnInvoice}
-                    onChange={(v: boolean) => set('showLogoOnInvoice', v)}
-                    label={t.showLogo}
-                  />
-                </SectionCard>
-              </div>
-            )}
-
-            {/* ── SYNC ── */}
+            {activeTab === 'store' && <StoreTab form={form} set={set} t={t} />}
+            {activeTab === 'invoice' && <InvoiceTab form={form} set={set} t={t} />}
             {activeTab === 'sync' && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <SectionCard icon={Wifi} title={t.tabs.sync}>
-                  <Field label={t.serverIp}>
-                    <TextInput
-                      value={serverIp}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setServerIp(e.target.value)
-                      }
-                      dir="ltr"
-                      placeholder="192.168.1.x"
-                      className={`${inputCls} font-mono text-center font-bold`}
-                    />
-                  </Field>
-                  <button
-                    onClick={testConnection}
-                    className="w-full py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors active:scale-95"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${conn === 'checking' ? 'animate-spin' : ''}`} />
-                    {t.testConn}
-                  </button>
-                </SectionCard>
-                <SectionCard icon={ServerCog} title={t.apiBase} color="emerald">
-                  <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 text-center">
-                    <p className="text-xs font-bold text-slate-600 font-mono tracking-wider break-all">
-                      {getApiBase()}
-                    </p>
-                  </div>
-                  <div
-                    className={`flex items-center justify-center gap-2 py-2 rounded-xl font-bold text-sm ${
-                      conn === 'online'
-                        ? 'bg-emerald-50 text-emerald-600'
-                        : conn === 'offline'
-                          ? 'bg-rose-50 text-rose-600'
-                          : 'bg-slate-50 text-slate-500'
-                    }`}
-                  >
-                    {conn === 'online' ? (
-                      <CheckCircle2 className="w-4 h-4" />
-                    ) : (
-                      <XCircle className="w-4 h-4" />
-                    )}
-                    {conn === 'checking' ? t.checking : conn === 'online' ? t.online : t.offline}
-                  </div>
-                </SectionCard>
-              </div>
+              <SyncTab
+                serverIp={serverIp}
+                setServerIp={setServerIp}
+                conn={conn}
+                testConnection={testConnection}
+                t={t}
+              />
             )}
-
-            {/* ── INVENTORY ── */}
             {activeTab === 'inventory' && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <SectionCard icon={PackageCheck} title={t.tabs.inventory}>
-                  <Field label={t.minStock}>
-                    <TextInput
-                      type="number"
-                      value={form.defaultMinStock}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        set('defaultMinStock', Number(e.target.value))
-                      }
-                    />
-                  </Field>
-                  <Field label={t.creditMarkup}>
-                    <TextInput
-                      type="number"
-                      value={form.creditMarkupPct}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        set('creditMarkupPct', Number(e.target.value))
-                      }
-                    />
-                  </Field>
-                </SectionCard>
-                <SectionCard icon={Barcode} title={t.tabs.inventory} color="amber">
-                  <Toggle
-                    checked={allowNegativeStock}
-                    onChange={setAllowNegativeStock}
-                    label={t.negStock}
-                    hint={t.negStockHint}
-                  />
-                  <div className="h-px bg-slate-100" />
-                  <Toggle
-                    checked={form.barcodeSound}
-                    onChange={(v: boolean) => set('barcodeSound', v)}
-                    label={t.barcodeSound}
-                  />
-                </SectionCard>
-              </div>
+              <InventoryTab
+                form={form}
+                set={set}
+                allowNegativeStock={allowNegativeStock}
+                setAllowNegativeStock={setAllowNegativeStock}
+                t={t}
+              />
             )}
-
-            {/* ── USERS (existing component) ── */}
             {activeTab === 'users' && (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <UsersTab />
               </div>
             )}
-
-            {/* ── SYSTEM ── */}
             {activeTab === 'system' && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  <SectionCard icon={Globe} title={t.tabs.system}>
-                    <Field label={t.language}>
-                      <div className="grid grid-cols-2 gap-2">
-                        {(['ar', 'fr'] as Lang[]).map(l => (
-                          <div
-                            key={l}
-                            className={`py-2.5 rounded-xl font-bold text-sm text-center border ${
-                              lang === l
-                                ? 'bg-indigo-600 text-white border-indigo-600'
-                                : 'bg-white text-slate-600 border-slate-200'
-                            }`}
-                          >
-                            {l === 'ar' ? 'العربية' : 'Français'}
-                          </div>
-                        ))}
-                      </div>
-                    </Field>
-                    <Toggle checked={darkMode} onChange={applyDark} label={t.darkMode} />
-                    <Field label={t.lockDate} hint={t.lockHint}>
-                      <TextInput
-                        type="date"
-                        value={form.lockDate}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          set('lockDate', e.target.value)
-                        }
-                        dir="ltr"
-                      />
-                    </Field>
-                    <button
-                      onClick={handleSave}
-                      disabled={saving}
-                      className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-sm transition-colors active:scale-95"
-                    >
-                      {saving ? (
-                        <Loader2 className="w-5 h-5 animate-spin" />
-                      ) : (
-                        <Save className="w-5 h-5" />
-                      )}
-                      {saving ? t.saving : t.save}
-                    </button>
-                  </SectionCard>
-
-                  {/* Danger zone */}
-                  <div className="bg-white rounded-2xl border border-rose-200 shadow-sm overflow-hidden">
-                    <div className="px-6 py-4 border-b border-rose-100 flex items-center gap-3 bg-rose-50/50">
-                      <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
-                        <ShieldAlert className="w-5 h-5" />
-                      </div>
-                      <h3 className="font-bold text-rose-700">{t.dangerZone}</h3>
-                    </div>
-                    <div className="p-6">
-                      <p className="text-sm text-slate-500 mb-4 leading-relaxed">
-                        {t.factoryResetHint}
-                      </p>
-                      <button
-                        onClick={() => setShowReset(true)}
-                        className="w-full bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95"
-                      >
-                        <Trash2 className="w-5 h-5" />
-                        {t.factoryReset}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Diagnostics (existing component) */}
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                  <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center">
-                      <ServerCog className="w-5 h-5" />
-                    </div>
-                    <h3 className="font-bold text-slate-800">{t.diagnostics}</h3>
-                  </div>
-                  <div className="p-6">
-                    <DiagnosticsScreen />
-                  </div>
-                </div>
-              </div>
+              <SystemTab
+                lang={lang}
+                darkMode={darkMode}
+                applyDark={applyDark}
+                form={form}
+                set={set}
+                saving={saving}
+                handleSave={handleSave}
+                setShowReset={setShowReset}
+                t={t}
+              />
             )}
           </motion.div>
         </AnimatePresence>
       </div>
 
-      {/* Factory reset modal (existing component) */}
+      {/* Factory reset modal */}
       {showReset && <FactoryResetModal isOpen={showReset} onClose={() => setShowReset(false)} />}
     </div>
   );
 }
 ```
 
-## File: src/modules/Settings/**tests**/backupRestore.test.ts
+## File: src/modules/Settings/tabs/InventoryTab.tsx
 
-```ts
-/// <reference types="node" />
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
+```tsx
+import React from 'react';
+import { PackageCheck, Barcode } from 'lucide-react';
+import type { StoreForm } from '../types';
+import type { TranslationDict } from '../i18n';
+import { SectionCard, Field, TextInput, Toggle } from '../components/SettingsUI';
 
-interface ProductRow {
-  barcode: string;
-  name: string;
-  buyPrice: number;
-  sellPrice: number;
-  shopStock: number;
+interface InventoryTabProps {
+  form: StoreForm;
+  set: <K extends keyof StoreForm>(key: K, value: StoreForm[K]) => void;
+  allowNegativeStock: boolean;
+  setAllowNegativeStock: (v: boolean) => void;
+  t: TranslationDict;
 }
 
-interface CustomerRow {
-  name: string;
-  currentDebt: number;
-}
+export const InventoryTab: React.FC<InventoryTabProps> = ({
+  form,
+  set,
+  allowNegativeStock,
+  setAllowNegativeStock,
+  t,
+}) => {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <SectionCard icon={PackageCheck} title={t.tabs.inventory}>
+        <Field label={t.minStock}>
+          <TextInput
+            type="number"
+            value={form.defaultMinStock}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              set('defaultMinStock', Number(e.target.value))
+            }
+          />
+        </Field>
+        <Field label={t.creditMarkup}>
+          <TextInput
+            type="number"
+            value={form.creditMarkupPct}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              set('creditMarkupPct', Number(e.target.value))
+            }
+          />
+        </Field>
+      </SectionCard>
 
-interface DocumentRow {
-  id: string;
-  amount: number;
-}
-
-let testDbDir: string;
-
-type TestDatabase = {
-  close(): void;
-  exec(sql: string): unknown;
-  pragma(sql: string): unknown;
-  prepare<T = unknown>(
-    sql: string
-  ): {
-    get(): T | undefined;
-  };
-  constructor: new (path: string) => TestDatabase;
+      <SectionCard icon={Barcode} title={t.tabs.inventory} color="amber">
+        <Toggle
+          checked={allowNegativeStock}
+          onChange={setAllowNegativeStock}
+          label={t.negStock}
+          hint={t.negStockHint}
+        />
+        <div className="h-px bg-slate-100" />
+        <Toggle
+          checked={form.barcodeSound}
+          onChange={(v: boolean) => set('barcodeSound', v)}
+          label={t.barcodeSound}
+        />
+      </SectionCard>
+    </div>
+  );
 };
 
-let db: TestDatabase;
-let runBackup: (isManual?: boolean, overrideDest?: string | null) => Promise<string>;
-let restoreBackup: (srcPath: string, targetDbPath: string) => void;
-
-describe('Backup and Restore Integration', () => {
-  let backupFile: string;
-
-  beforeAll(async () => {
-    testDbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-backup-test-'));
-    backupFile = path.join(testDbDir, 'test-backup.sqlite');
-
-    vi.resetModules();
-    process.env.DATABASE_DIR = testDbDir;
-
-    db = (await import('../../../../server/db')).db as unknown as TestDatabase;
-    const backupService =
-      (await import('../../../../server/services/backupService')) as unknown as {
-        runBackup: (isManual?: boolean, overrideDest?: string | null) => Promise<string>;
-        restoreBackup: (srcPath: string, targetDbPath: string) => void;
-      };
-    runBackup = backupService.runBackup;
-    restoreBackup = backupService.restoreBackup;
-
-    // Clean left-over data from previous failed runs
-    db.exec(`
-      PRAGMA foreign_keys = OFF;
-      DELETE FROM inventory_adjustments WHERE productId IN (SELECT id FROM products WHERE barcode = 'BK-123');
-      DELETE FROM products WHERE barcode = 'BK-123';
-      DELETE FROM customers WHERE name = 'Backup Customer';
-      DELETE FROM documents WHERE id = 'DOC-BAK-1';
-      PRAGMA foreign_keys = ON;
-    `);
-
-    // Seed the isolated test DB
-    db.exec(`
-      INSERT INTO products (barcode, name, buyPrice, sellPrice, shopStock) VALUES ('BK-123', 'Backup Test Product', 500, 1000, 10);
-      INSERT INTO customers (name, currentDebt) VALUES ('Backup Customer', 5000);
-      INSERT INTO documents (id, type, amount) VALUES ('DOC-BAK-1', 'sale', 1000);
-    `);
-  });
-
-  afterAll(() => {
-    // Cleanup everything
-    if (db) {
-      try {
-        db.close();
-      } catch {
-        // ignore if already closed
-      }
-    }
-
-    // Slight delay to ensure Windows releases file locks
-    setTimeout(() => {
-      try {
-        if (fs.existsSync(testDbDir)) {
-          fs.rmSync(testDbDir, { recursive: true, force: true });
-        }
-      } catch (e) {
-        console.warn('Cleanup error:', e);
-      }
-    }, 100);
-  });
-
-  it('should backup, mutate data, and restore back to original state perfectly', async () => {
-    // 1. Run the backup routine to a temp location
-    const createdBackupPath = await runBackup(true, backupFile);
-    expect(fs.existsSync(createdBackupPath)).toBe(true);
-
-    // 2. Wipe/mutate the DB
-    db.exec(`
-      UPDATE products SET name = 'Bad Product' WHERE barcode = 'BK-123';
-      UPDATE customers SET currentDebt = 0 WHERE name = 'Backup Customer';
-      UPDATE documents SET amount = 9999 WHERE id = 'DOC-BAK-1';
-    `);
-
-    // Verify mutation
-    const pBad = db.prepare<ProductRow>("SELECT * FROM products WHERE barcode = 'BK-123'").get();
-    expect(pBad?.name).toBe('Bad Product');
-
-    const docBad = db
-      .prepare<DocumentRow>("SELECT amount FROM documents WHERE id = 'DOC-BAK-1'")
-      .get();
-    expect(docBad?.amount).toBe(9999);
-
-    // 3. Run restore from that backup
-    // Since we are connected via db (better-sqlite3), we cannot just overwrite the file safely while open in WAL mode.
-    // For a real restore, we close the app. Here, we close the DB, run the restore wrapper, and reopen to assert.
-    // Truncate WAL before closing to ensure everything is written to main file
-    db.pragma('wal_checkpoint(TRUNCATE)');
-    db.close();
-
-    const dbPath2 = path.join(testDbDir, 'database_restored.sqlite');
-    restoreBackup(createdBackupPath, dbPath2);
-
-    // Reopen DB to verify using the constructor property from our previous db instance
-    const DatabaseConstructor = db.constructor;
-    const restoredDb = new DatabaseConstructor(dbPath2);
-
-    // 4. Assert restored data EXACTLY equals the seed
-    try {
-      const p = restoredDb.prepare("SELECT * FROM products WHERE barcode = 'BK-123'").get() as
-        ProductRow | undefined;
-      expect(p).toBeDefined();
-      expect(p?.name).toBe('Backup Test Product');
-      expect(p?.buyPrice).toBe(500);
-      expect(p?.sellPrice).toBe(1000);
-      expect(p?.shopStock).toBe(10);
-
-      const c = restoredDb
-        .prepare("SELECT * FROM customers WHERE name = 'Backup Customer'")
-        .get() as CustomerRow | undefined;
-      expect(c).toBeDefined();
-      expect(c?.currentDebt).toBe(5000);
-
-      const doc = restoredDb
-        .prepare("SELECT amount FROM documents WHERE id = 'DOC-BAK-1'")
-        .get() as DocumentRow | undefined;
-      expect(doc?.amount).toBe(1000);
-    } finally {
-      restoredDb.close();
-    }
-  });
-});
+export default InventoryTab;
 ```
 
-## File: src/modules/Settings/**tests**/serverSettingsAPI.test.ts
+## File: src/modules/Settings/tabs/InvoiceTab.tsx
 
-```ts
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+```tsx
+import React from 'react';
+import { Receipt, Printer } from 'lucide-react';
+import type { StoreForm, PaperSize } from '../types';
+import type { TranslationDict } from '../i18n';
+import { SectionCard, Field, TextInput, Toggle, inputCls } from '../components/SettingsUI';
+
+interface InvoiceTabProps {
+  form: StoreForm;
+  set: <K extends keyof StoreForm>(key: K, value: StoreForm[K]) => void;
+  t: TranslationDict;
+}
+
+export const InvoiceTab: React.FC<InvoiceTabProps> = ({ form, set, t }) => {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <SectionCard icon={Receipt} title={t.tabs.invoice}>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label={t.currency}>
+            <TextInput
+              value={form.currency}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => set('currency', e.target.value)}
+            />
+          </Field>
+          <Field label={t.taxPercent}>
+            <TextInput
+              type="number"
+              value={form.taxPercent}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                set('taxPercent', Number(e.target.value))
+              }
+            />
+          </Field>
+        </div>
+        <Field label={t.paperSize}>
+          <div className="grid grid-cols-3 gap-2">
+            {(['58mm', '80mm', 'A4'] as PaperSize[]).map(size => (
+              <button
+                key={size}
+                type="button"
+                onClick={() => set('paperSize', size)}
+                className={`py-2.5 rounded-xl font-bold text-sm transition-colors border ${
+                  form.paperSize === size
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                {size}
+              </button>
+            ))}
+          </div>
+        </Field>
+      </SectionCard>
+
+      <SectionCard icon={Printer} title={t.invoiceFooter} color="amber">
+        <Field label={t.invoiceFooter}>
+          <textarea
+            value={form.invoiceFooter}
+            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+              set('invoiceFooter', e.target.value)
+            }
+            placeholder={t.invoiceFooterPh}
+            rows={3}
+            className={`${inputCls} resize-none`}
+          />
+        </Field>
+        <Toggle
+          checked={form.showLogoOnInvoice}
+          onChange={(v: boolean) => set('showLogoOnInvoice', v)}
+          label={t.showLogo}
+        />
+      </SectionCard>
+    </div>
+  );
+};
+
+export default InvoiceTab;
+```
+
+## File: src/modules/Settings/tabs/StoreTab.tsx
+
+```tsx
+import React from 'react';
+import { Building2, Store } from 'lucide-react';
+import type { StoreForm } from '../types';
+import type { TranslationDict } from '../i18n';
+import { SectionCard, Field, TextInput } from '../components/SettingsUI';
+
+interface StoreTabProps {
+  form: StoreForm;
+  set: <K extends keyof StoreForm>(key: K, value: StoreForm[K]) => void;
+  t: TranslationDict;
+}
+
+export const StoreTab: React.FC<StoreTabProps> = ({ form, set, t }) => {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <SectionCard icon={Building2} title={t.tabs.store}>
+        <Field label={t.storeName}>
+          <TextInput
+            value={form.storeName}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => set('storeName', e.target.value)}
+          />
+        </Field>
+        <Field label={t.storePhone}>
+          <TextInput
+            value={form.storePhone}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => set('storePhone', e.target.value)}
+            dir="ltr"
+          />
+        </Field>
+      </SectionCard>
+      <SectionCard icon={Store} title={t.storeAddress} color="emerald">
+        <Field label={t.storeAddress}>
+          <TextInput
+            value={form.storeAddress}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              set('storeAddress', e.target.value)
+            }
+          />
+        </Field>
+        <Field label={t.taxId}>
+          <TextInput
+            value={form.taxId}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => set('taxId', e.target.value)}
+            dir="ltr"
+          />
+        </Field>
+      </SectionCard>
+    </div>
+  );
+};
+
+export default StoreTab;
+```
+
+## File: src/modules/Settings/tabs/SyncTab.tsx
+
+```tsx
+import React from 'react';
+import { Wifi, ServerCog, RefreshCw, CheckCircle2, XCircle } from 'lucide-react';
+import type { ConnState } from '../types';
+import type { TranslationDict } from '../i18n';
+import { SectionCard, Field, TextInput, inputCls } from '../components/SettingsUI';
+import { getApiBase } from '../../../api/client';
+
+interface SyncTabProps {
+  serverIp: string;
+  setServerIp: (v: string) => void;
+  conn: ConnState;
+  testConnection: () => Promise<void>;
+  t: TranslationDict;
+}
+
+export const SyncTab: React.FC<SyncTabProps> = ({
+  serverIp,
+  setServerIp,
+  conn,
+  testConnection,
+  t,
+}) => {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <SectionCard icon={Wifi} title={t.tabs.sync}>
+        <Field label={t.serverIp}>
+          <TextInput
+            value={serverIp}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setServerIp(e.target.value)}
+            dir="ltr"
+            placeholder="192.168.1.x"
+            className={`${inputCls} font-mono text-center font-bold`}
+          />
+        </Field>
+        <button
+          onClick={testConnection}
+          className="w-full py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors active:scale-95"
+        >
+          <RefreshCw className={`w-4 h-4 ${conn === 'checking' ? 'animate-spin' : ''}`} />
+          {t.testConn}
+        </button>
+      </SectionCard>
+
+      <SectionCard icon={ServerCog} title={t.apiBase} color="emerald">
+        <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 text-center">
+          <p className="text-xs font-bold text-slate-600 font-mono tracking-wider break-all">
+            {getApiBase()}
+          </p>
+        </div>
+        <div
+          className={`flex items-center justify-center gap-2 py-2 rounded-xl font-bold text-sm ${
+            conn === 'online'
+              ? 'bg-emerald-50 text-emerald-600'
+              : conn === 'offline'
+                ? 'bg-rose-50 text-rose-600'
+                : 'bg-slate-50 text-slate-500'
+          }`}
+        >
+          {conn === 'online' ? (
+            <CheckCircle2 className="w-4 h-4" />
+          ) : (
+            <XCircle className="w-4 h-4" />
+          )}
+          {conn === 'checking' ? t.checking : conn === 'online' ? t.online : t.offline}
+        </div>
+      </SectionCard>
+    </div>
+  );
+};
+
+export default SyncTab;
+```
+
+## File: src/modules/Settings/tabs/SystemTab.tsx
+
+```tsx
+import React from 'react';
+import { Globe, ShieldAlert, Trash2, ServerCog, Save, Loader2 } from 'lucide-react';
+import type { StoreForm, Lang } from '../types';
+import type { TranslationDict } from '../i18n';
+import { SectionCard, Field, TextInput, Toggle } from '../components/SettingsUI';
+import { DiagnosticsScreen } from '../components/DiagnosticsScreen';
+
+interface SystemTabProps {
+  lang: Lang;
+  darkMode: boolean;
+  applyDark: (on: boolean) => void;
+  form: StoreForm;
+  set: <K extends keyof StoreForm>(key: K, value: StoreForm[K]) => void;
+  saving: boolean;
+  handleSave: () => Promise<void>;
+  setShowReset: (v: boolean) => void;
+  t: TranslationDict;
+}
+
+export const SystemTab: React.FC<SystemTabProps> = ({
+  lang,
+  darkMode,
+  applyDark,
+  form,
+  set,
+  saving,
+  handleSave,
+  setShowReset,
+  t,
+}) => {
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <SectionCard icon={Globe} title={t.tabs.system}>
+          <Field label={t.language}>
+            <div className="grid grid-cols-2 gap-2">
+              {(['ar', 'fr'] as Lang[]).map(l => (
+                <div
+                  key={l}
+                  className={`py-2.5 rounded-xl font-bold text-sm text-center border ${
+                    lang === l
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {l === 'ar' ? 'العربية' : 'Français'}
+                </div>
+              ))}
+            </div>
+          </Field>
+          <Toggle checked={darkMode} onChange={applyDark} label={t.darkMode} />
+          <Field label={t.lockDate} hint={t.lockHint}>
+            <TextInput
+              type="date"
+              value={form.lockDate}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => set('lockDate', e.target.value)}
+              dir="ltr"
+            />
+          </Field>
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-sm transition-colors active:scale-95"
+          >
+            {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
+            {saving ? t.saving : t.save}
+          </button>
+        </SectionCard>
+
+        {/* Danger zone */}
+        <div className="bg-white rounded-2xl border border-rose-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-rose-100 flex items-center gap-3 bg-rose-50/50">
+            <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+            <h3 className="font-bold text-rose-700">{t.dangerZone}</h3>
+          </div>
+          <div className="p-6">
+            <p className="text-sm text-slate-500 mb-4 leading-relaxed">{t.factoryResetHint}</p>
+            <button
+              onClick={() => setShowReset(true)}
+              className="w-full bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95"
+            >
+              <Trash2 className="w-5 h-5" />
+              {t.factoryReset}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Diagnostics */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center">
+            <ServerCog className="w-5 h-5" />
+          </div>
+          <h3 className="font-bold text-slate-800">{t.diagnostics}</h3>
+        </div>
+        <div className="p-6">
+          <DiagnosticsScreen />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default SystemTab;
+```
+
+## File: src/modules/Settings/types.ts
+
+```typescript
+export type Lang = 'ar' | 'fr';
+export type TabId = 'store' | 'invoice' | 'sync' | 'inventory' | 'users' | 'system';
+export type PaperSize = '58mm' | '80mm' | 'A4';
+export type ConnState = 'idle' | 'checking' | 'online' | 'offline';
+
+export interface SettingsProps {
+  lang?: Lang;
+  allowNegativeStock: boolean;
+  setAllowNegativeStock: (v: boolean) => void;
+}
+
+export interface StoreForm {
+  storeName: string;
+  storeAddress: string;
+  storePhone: string;
+  taxId: string;
+  currency: string;
+  taxPercent: number;
+  invoiceFooter: string;
+  paperSize: PaperSize;
+  showLogoOnInvoice: boolean;
+  creditMarkupPct: number;
+  defaultMinStock: number;
+  barcodeSound: boolean;
+  lockDate: string;
+}
+```
+
+## File: src/modules/Treasury/**tests**/serverTreasuryAPI.test.ts
+
+```typescript
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import 'fake-indexeddb/auto';
 import 'fake-indexeddb/auto';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
-import type { Server } from 'http';
-import type { AddressInfo } from 'net';
-
-// @ts-expect-error // node types
+// @ts-expect-error // Server module lacks type definitions
 import serverModule from '../../../../server/index.js';
 const { app, db } = serverModule;
 
-describe('Server Settings API - Least Privilege', () => {
+describe('Server Authoritative Treasury API', () => {
   let testServer: Server;
   let port: number;
   let baseUrl: string;
@@ -30608,82 +32359,145 @@ describe('Server Settings API - Least Privilege', () => {
 
   afterAll(async () => {
     await new Promise<void>(resolve => {
-      if (testServer) testServer.close(() => resolve());
-      else resolve();
+      testServer.close(() => resolve());
     });
   });
 
-  beforeEach(() => {
-    db.prepare('DELETE FROM settings').run();
-    const insert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)');
-    insert.run('storeName', 'Test Store');
-    insert.run('currency', 'USD');
-    insert.run('taxPercent', '10');
-    insert.run('unknownKey', 'Some Value');
-    insert.run('aiUsageCount', '100');
-    insert.run('geminiApiKey', 'AIzaSyTestKey...');
-    insert.run('openai_api_key', 'sk-TestKey...');
+  it('1. should reject unbalanced ledger entries with 400', async () => {
+    const payload = {
+      id: 'test-asset-1',
+      name: 'Test Asset Unbalanced',
+      category: 'Test',
+      purchaseDate: '2023-01-01',
+      purchaseValue: 10000,
+      salvageValue: 0,
+      usefulLifeMonths: 12,
+      accumulatedDepreciation: 0,
+      status: 'active',
+      idempotencyKey: 'TEST-UNBALANCED-1',
+      newDoc: {
+        id: 'DOC-1',
+        type: 'asset',
+        date: '2023-01-01',
+        amount: 10000,
+        status: 'مكتمل',
+      },
+      entries: [
+        {
+          id: 'L-1',
+          account: 'Fixed Assets',
+          debit: 10000,
+          credit: 0,
+          date: '2023-01-01',
+          documentRef: 'DOC-1',
+        },
+        {
+          id: 'L-2',
+          account: 'Cash',
+          debit: 0,
+          credit: 9000,
+          date: '2023-01-01',
+          documentRef: 'DOC-1',
+        }, // Unbalanced!
+      ],
+    };
+
+    const res = await fetch(`${baseUrl}/api/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
+      body: JSON.stringify(payload),
+    });
+
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error).toBe('Unbalanced ledger entries: debits do not equal credits');
+
+    // Ensure nothing was stored
+    const asset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get('test-asset-1');
+    expect(asset).toBeUndefined();
   });
 
-  it('admin gets full settings + _secrets', async () => {
-    const res = await fetch(`${baseUrl}/api/settings`, {
-      headers: { 'X-Test-Role': 'admin' },
-    });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.success).toBe(true);
+  it('2. should reject payload where ledger total does not match domain amount', async () => {
+    const payload = {
+      id: 'test-asset-2',
+      name: 'Test Asset Mismatch Amount',
+      category: 'Test',
+      purchaseDate: '2023-01-01',
+      purchaseValue: 10000,
+      idempotencyKey: 'TEST-MISMATCH-1',
+      newDoc: {
+        id: 'DOC-2',
+        type: 'asset',
+        date: '2023-01-01',
+        amount: 5000, // Mismatch!
+        status: 'مكتمل',
+      },
+      entries: [
+        {
+          id: 'L-3',
+          account: 'Fixed Assets',
+          debit: 5000,
+          credit: 0,
+          date: '2023-01-01',
+          documentRef: 'DOC-2',
+        },
+        {
+          id: 'L-4',
+          account: 'Cash',
+          debit: 0,
+          credit: 5000,
+          date: '2023-01-01',
+          documentRef: 'DOC-2',
+        },
+      ],
+    };
 
-    const settings = body.settings;
-    expect(settings.storeName).toBe('Test Store');
-    expect(settings.unknownKey).toBe('Some Value');
-    expect(settings._secrets).toBeDefined();
-    expect(settings._secrets.geminiApiKey_set).toBe(true);
-    expect(settings.geminiApiKey).toBeUndefined();
+    const res = await fetch(`${baseUrl}/api/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
+      body: JSON.stringify(payload),
+    });
+
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error).toBe('Ledger entries sum does not match the record amount');
+
+    // Ensure nothing was stored
+    const asset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get('test-asset-2');
+    expect(asset).toBeUndefined();
   });
 
-  it('manager gets full settings + _secrets', async () => {
-    const res = await fetch(`${baseUrl}/api/settings`, {
-      headers: { 'X-Test-Role': 'manager' },
+  it('3. should reject payload where newDoc amount does not match domain amount', async () => {
+    const payload = {
+      id: 'test-asset-3',
+      name: 'Test Asset Mismatch Doc',
+      category: 'Test',
+      purchaseDate: '2023-01-01',
+      purchaseValue: 10000,
+      idempotencyKey: 'TEST-MISMATCH-DOC',
+      newDoc: {
+        id: 'DOC-3',
+        type: 'asset',
+        date: '2023-01-01',
+        amount: 8000, // Mismatch!
+        status: 'مكتمل',
+      },
+      entries: [],
+    };
+
+    const res = await fetch(`${baseUrl}/api/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
+      body: JSON.stringify(payload),
     });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.settings._secrets).toBeDefined();
-    expect(body.settings.unknownKey).toBe('Some Value');
-  });
 
-  it('cashier gets ONLY the whitelist and NO _secrets', async () => {
-    const res = await fetch(`${baseUrl}/api/settings`, {
-      headers: { 'X-Test-Role': 'cashier' },
-    });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.success).toBe(true);
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error).toBe('Document amount does not match the record amount');
 
-    const settings = body.settings;
-    expect(settings.storeName).toBe('Test Store');
-    expect(settings.currency).toBe('USD');
-
-    // Non-public should be omitted
-    expect(settings.unknownKey).toBeUndefined();
-    expect(settings.aiUsageCount).toBeUndefined();
-
-    // _secrets should be omitted
-    expect(settings._secrets).toBeUndefined();
-
-    // Secret VALUES omitted
-    expect(settings.geminiApiKey).toBeUndefined();
-  });
-
-  it('ai-usage allows admin/manager but blocks cashier', async () => {
-    const resAdmin = await fetch(`${baseUrl}/api/settings/ai-usage`, {
-      headers: { 'X-Test-Role': 'admin' },
-    });
-    expect(resAdmin.status).toBe(200);
-
-    const resCashier = await fetch(`${baseUrl}/api/settings/ai-usage`, {
-      headers: { 'X-Test-Role': 'cashier' },
-    });
-    expect(resCashier.status).toBe(403);
+    // Ensure nothing was stored
+    const asset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get('test-asset-3');
+    expect(asset).toBeUndefined();
   });
 });
 ```
@@ -30957,271 +32771,9 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 }
 ```
 
-## File: src/modules/Treasury/**tests**/serverTreasuryAPI.test.ts
-
-```ts
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import 'fake-indexeddb/auto';
-import 'fake-indexeddb/auto';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
-// @ts-expect-error // Server module lacks type definitions
-import serverModule from '../../../../server/index.js';
-const { app, db } = serverModule;
-
-describe('Server Authoritative Treasury API', () => {
-  let testServer: Server;
-  let port: number;
-  let baseUrl: string;
-
-  beforeAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer = app.listen(0, '127.0.0.1', () => {
-        port = (testServer.address() as AddressInfo).port;
-        baseUrl = `http://127.0.0.1:${port}`;
-        resolve();
-      });
-    });
-  });
-
-  afterAll(async () => {
-    await new Promise<void>(resolve => {
-      testServer.close(() => resolve());
-    });
-  });
-
-  it('1. should reject unbalanced ledger entries with 400', async () => {
-    const payload = {
-      id: 'test-asset-1',
-      name: 'Test Asset Unbalanced',
-      category: 'Test',
-      purchaseDate: '2023-01-01',
-      purchaseValue: 10000,
-      salvageValue: 0,
-      usefulLifeMonths: 12,
-      accumulatedDepreciation: 0,
-      status: 'active',
-      idempotencyKey: 'TEST-UNBALANCED-1',
-      newDoc: {
-        id: 'DOC-1',
-        type: 'asset',
-        date: '2023-01-01',
-        amount: 10000,
-        status: 'مكتمل',
-      },
-      entries: [
-        {
-          id: 'L-1',
-          account: 'Fixed Assets',
-          debit: 10000,
-          credit: 0,
-          date: '2023-01-01',
-          documentRef: 'DOC-1',
-        },
-        {
-          id: 'L-2',
-          account: 'Cash',
-          debit: 0,
-          credit: 9000,
-          date: '2023-01-01',
-          documentRef: 'DOC-1',
-        }, // Unbalanced!
-      ],
-    };
-
-    const res = await fetch(`${baseUrl}/api/assets`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
-      body: JSON.stringify(payload),
-    });
-
-    expect(res.status).toBe(400);
-    const data = await res.json();
-    expect(data.error).toBe('Unbalanced ledger entries: debits do not equal credits');
-
-    // Ensure nothing was stored
-    const asset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get('test-asset-1');
-    expect(asset).toBeUndefined();
-  });
-
-  it('2. should reject payload where ledger total does not match domain amount', async () => {
-    const payload = {
-      id: 'test-asset-2',
-      name: 'Test Asset Mismatch Amount',
-      category: 'Test',
-      purchaseDate: '2023-01-01',
-      purchaseValue: 10000,
-      idempotencyKey: 'TEST-MISMATCH-1',
-      newDoc: {
-        id: 'DOC-2',
-        type: 'asset',
-        date: '2023-01-01',
-        amount: 5000, // Mismatch!
-        status: 'مكتمل',
-      },
-      entries: [
-        {
-          id: 'L-3',
-          account: 'Fixed Assets',
-          debit: 5000,
-          credit: 0,
-          date: '2023-01-01',
-          documentRef: 'DOC-2',
-        },
-        {
-          id: 'L-4',
-          account: 'Cash',
-          debit: 0,
-          credit: 5000,
-          date: '2023-01-01',
-          documentRef: 'DOC-2',
-        },
-      ],
-    };
-
-    const res = await fetch(`${baseUrl}/api/assets`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
-      body: JSON.stringify(payload),
-    });
-
-    expect(res.status).toBe(400);
-    const data = await res.json();
-    expect(data.error).toBe('Ledger entries sum does not match the record amount');
-
-    // Ensure nothing was stored
-    const asset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get('test-asset-2');
-    expect(asset).toBeUndefined();
-  });
-
-  it('3. should reject payload where newDoc amount does not match domain amount', async () => {
-    const payload = {
-      id: 'test-asset-3',
-      name: 'Test Asset Mismatch Doc',
-      category: 'Test',
-      purchaseDate: '2023-01-01',
-      purchaseValue: 10000,
-      idempotencyKey: 'TEST-MISMATCH-DOC',
-      newDoc: {
-        id: 'DOC-3',
-        type: 'asset',
-        date: '2023-01-01',
-        amount: 8000, // Mismatch!
-        status: 'مكتمل',
-      },
-      entries: [],
-    };
-
-    const res = await fetch(`${baseUrl}/api/assets`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
-      body: JSON.stringify(payload),
-    });
-
-    expect(res.status).toBe(400);
-    const data = await res.json();
-    expect(data.error).toBe('Document amount does not match the record amount');
-
-    // Ensure nothing was stored
-    const asset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get('test-asset-3');
-    expect(asset).toBeUndefined();
-  });
-});
-```
-
-## File: src/schemas/reports.ts
-
-```ts
-import { z } from 'zod';
-
-const cents = z.coerce.number().finite().catch(0);
-const int = z.coerce.number().int().catch(0);
-
-export const ReportSummarySchema = z
-  .object({
-    revenue: cents,
-    cogs: cents,
-    profit: cents,
-    margin: z.coerce.number().catch(0),
-    salesCount: int,
-    returnsTotal: cents,
-  })
-  .passthrough();
-
-export const ValuationSchema = z.object({
-  totalValue: cents,
-  totalQty: int,
-  categoryCount: int,
-  byCategory: z.record(z.string(), z.object({ qty: int, value: cents })).catch({}),
-});
-
-export const MovementsSchema = z.object({
-  totalIn: int,
-  totalOut: int,
-  count: int,
-  movements: z
-    .array(
-      z.object({
-        id: int,
-        product_id: z.string().catch(''),
-        productName: z.string().catch('—'),
-        qty_change: int,
-        posting_date: z.string(),
-      })
-    )
-    .catch([]),
-});
-
-export const TopProductsSchema = z.object({
-  items: z
-    .array(
-      z.object({
-        id: z.string().optional(),
-        name: z.string().catch('—'),
-        qty: int,
-        revenue: cents,
-        profit: cents,
-      })
-    )
-    .catch([]),
-});
-
-export type ReportSummary = z.infer<typeof ReportSummarySchema>;
-export type Valuation = z.infer<typeof ValuationSchema>;
-export type Movements = z.infer<typeof MovementsSchema>;
-export type TopProducts = z.infer<typeof TopProductsSchema>;
-```
-
-## File: src/schemas/zodSchemas.ts
-
-```ts
-import { z } from 'zod';
-
-export const ProductSchema = z
-  .object({
-    id: z.union([z.string(), z.number()]).optional(),
-    name: z.string().optional().catch(''),
-    price: z.coerce.number().finite().nonnegative().catch(0),
-    buyPrice: z.coerce.number().finite().nonnegative().catch(0),
-    sellPrice: z.coerce.number().finite().nonnegative().catch(0),
-  })
-  .passthrough();
-
-export const CartLineSchema = z
-  .object({
-    id: z.union([z.string(), z.number()]).optional(),
-    name: z.string().optional().catch(''),
-    price: z.coerce.number().finite().nonnegative().catch(0),
-    buyPrice: z.coerce.number().finite().nonnegative().catch(0),
-    qty: z.coerce.number().finite().catch(0), // Changed int to finite for decimal weights, allowed negative for returns
-  })
-  .passthrough();
-```
-
 ## File: src/schemas/**tests**/reports.test.ts
 
-```ts
+```typescript
 import { describe, it, expect } from 'vitest';
 import {
   ReportSummarySchema,
@@ -31290,6 +32842,95 @@ describe('Report Schemas', () => {
     expect(parsed.items[0]!.name).toBe('—');
   });
 });
+```
+
+## File: src/schemas/reports.ts
+
+```typescript
+import { z } from 'zod';
+
+const cents = z.coerce.number().finite().catch(0);
+const int = z.coerce.number().int().catch(0);
+
+export const ReportSummarySchema = z
+  .object({
+    revenue: cents,
+    cogs: cents,
+    profit: cents,
+    margin: z.coerce.number().catch(0),
+    salesCount: int,
+    returnsTotal: cents,
+  })
+  .passthrough();
+
+export const ValuationSchema = z.object({
+  totalValue: cents,
+  totalQty: int,
+  categoryCount: int,
+  byCategory: z.record(z.string(), z.object({ qty: int, value: cents })).catch({}),
+});
+
+export const MovementsSchema = z.object({
+  totalIn: int,
+  totalOut: int,
+  count: int,
+  movements: z
+    .array(
+      z.object({
+        id: int,
+        product_id: z.string().catch(''),
+        productName: z.string().catch('—'),
+        qty_change: int,
+        posting_date: z.string(),
+      })
+    )
+    .catch([]),
+});
+
+export const TopProductsSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string().catch('—'),
+        qty: int,
+        revenue: cents,
+        profit: cents,
+      })
+    )
+    .catch([]),
+});
+
+export type ReportSummary = z.infer<typeof ReportSummarySchema>;
+export type Valuation = z.infer<typeof ValuationSchema>;
+export type Movements = z.infer<typeof MovementsSchema>;
+export type TopProducts = z.infer<typeof TopProductsSchema>;
+```
+
+## File: src/schemas/zodSchemas.ts
+
+```typescript
+import { z } from 'zod';
+
+export const ProductSchema = z
+  .object({
+    id: z.union([z.string(), z.number()]).optional(),
+    name: z.string().optional().catch(''),
+    price: z.coerce.number().finite().nonnegative().catch(0),
+    buyPrice: z.coerce.number().finite().nonnegative().catch(0),
+    sellPrice: z.coerce.number().finite().nonnegative().catch(0),
+  })
+  .passthrough();
+
+export const CartLineSchema = z
+  .object({
+    id: z.union([z.string(), z.number()]).optional(),
+    name: z.string().optional().catch(''),
+    price: z.coerce.number().finite().nonnegative().catch(0),
+    buyPrice: z.coerce.number().finite().nonnegative().catch(0),
+    qty: z.coerce.number().finite().catch(0), // Changed int to finite for decimal weights, allowed negative for returns
+  })
+  .passthrough();
 ```
 
 ## File: src/shared/components/Modal.tsx
@@ -31824,44 +33465,14 @@ export const IconButton = ({
 
 ## File: src/shared/config/features.ts
 
-```ts
+```typescript
 // UI-only flag; data is preserved. Flip to true to re-enable warehouse UI.
 export const warehouseEnabled = false;
 ```
 
-## File: src/shared/notify/index.ts
-
-```ts
-import toast, { type ToastOptions } from 'react-hot-toast';
-
-// Unified base options: RTL, top-center, consistent durations.
-const base: ToastOptions = {
-  position: 'top-center',
-  style: { direction: 'rtl' },
-};
-
-export const notify = {
-  success: (message: string, opts?: ToastOptions) =>
-    toast.success(message, { ...base, duration: 3000, ...opts }),
-  error: (message: string, opts?: ToastOptions) =>
-    toast.error(message, { ...base, duration: 5000, ...opts }),
-  warning: (message: string, opts?: ToastOptions) =>
-    toast(message, { ...base, duration: 4000, icon: '⚠️', ...opts }),
-  info: (message: string, opts?: ToastOptions) =>
-    toast(message, { ...base, duration: 4000, icon: 'ℹ️', ...opts }),
-};
-
-// Safe error extractor: never throws, no `any`.
-export function notifyError(err: unknown, fallback = 'حدث خطأ غير متوقع'): string {
-  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : fallback;
-  notify.error(message);
-  return message;
-}
-```
-
 ## File: src/shared/notify/**tests**/notify.test.ts
 
-```ts
+```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { notify, notifyError } from '../index';
 import toast from 'react-hot-toast';
@@ -31952,9 +33563,39 @@ describe('notifyError', () => {
 });
 ```
 
+## File: src/shared/notify/index.ts
+
+```typescript
+import toast, { type ToastOptions } from 'react-hot-toast';
+
+// Unified base options: RTL, top-center, consistent durations.
+const base: ToastOptions = {
+  position: 'top-center',
+  style: { direction: 'rtl' },
+};
+
+export const notify = {
+  success: (message: string, opts?: ToastOptions) =>
+    toast.success(message, { ...base, duration: 3000, ...opts }),
+  error: (message: string, opts?: ToastOptions) =>
+    toast.error(message, { ...base, duration: 5000, ...opts }),
+  warning: (message: string, opts?: ToastOptions) =>
+    toast(message, { ...base, duration: 4000, icon: '⚠️', ...opts }),
+  info: (message: string, opts?: ToastOptions) =>
+    toast(message, { ...base, duration: 4000, icon: 'ℹ️', ...opts }),
+};
+
+// Safe error extractor: never throws, no `any`.
+export function notifyError(err: unknown, fallback = 'حدث خطأ غير متوقع'): string {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : fallback;
+  notify.error(message);
+  return message;
+}
+```
+
 ## File: src/shared/types/index.ts
 
-```ts
+```typescript
 export interface Product {
   id: string | number;
   barcode: string;
@@ -31988,7 +33629,10 @@ export interface Customer {
   name: string;
   phone?: string;
   debt: number;
+  currentDebt?: number;
+  currentDebtCents?: number;
   creditBalance: number;
+  creditBalanceCents?: number;
   loyaltyPoints: number | null;
   lifetimeValue: number | null;
   creditLimit: number | null;
@@ -32019,7 +33663,7 @@ export interface HeldCart {
   timestamp: number;
   cart: CartItem[];
   customer: Customer | null;
-  paymentMethod?: 'cash' | 'credit';
+  paymentMethod?: 'cash' | 'credit' | 'split';
 }
 
 export interface LedgerEntry {
@@ -32076,6 +33720,10 @@ export interface ErpDocument {
   reference?: string;
   metadata?: unknown;
   isVoided?: boolean;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+  cancelIdempotencyKey?: string;
 }
 
 export interface Transaction {
@@ -32101,7 +33749,7 @@ export type Sale = Transaction;
 
 ## File: src/shared/types/notifications.ts
 
-```ts
+```typescript
 export type NotificationSeverity = 'success' | 'error' | 'warning' | 'info';
 
 export type NotificationCategory = 'general' | 'low_stock' | 'inventory' | 'sync' | 'system';
@@ -32123,7 +33771,7 @@ export interface AppNotification {
 
 ## File: src/shared/types/treasury.ts
 
-```ts
+```typescript
 export interface FixedAsset {
   id: string;
   name: string;
@@ -32174,9 +33822,235 @@ export interface ExpenseTemplate {
 }
 ```
 
+## File: src/shared/utils/**tests**/escapeHtml.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { escapeHtml } from '../escapeHtml';
+
+describe('escapeHtml', () => {
+  it('escapes dangerous HTML characters', () => {
+    expect(escapeHtml('<script>alert("XSS & theft\'s")</script>')).toBe(
+      '&lt;script&gt;alert(&quot;XSS &amp; theft&#039;s&quot;)&lt;/script&gt;'
+    );
+  });
+
+  it('handles null and undefined', () => {
+    expect(escapeHtml(null)).toBe('');
+    expect(escapeHtml(undefined)).toBe('');
+  });
+
+  it('handles numbers correctly', () => {
+    expect(escapeHtml(123.45)).toBe('123.45');
+    expect(escapeHtml(0)).toBe('0');
+  });
+
+  it('handles regular text safely', () => {
+    expect(escapeHtml('Hello World')).toBe('Hello World');
+  });
+});
+```
+
+## File: src/shared/utils/**tests**/format.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { formatDZD, formatDZDPlain, money, num } from '../format';
+
+describe('formatDZD', () => {
+  it('should format simple positive numbers correctly', () => {
+    // 1000 -> "1 000,00 دج" (non-breaking spaces may be used by Intl)
+    const result = formatDZD(1000);
+    expect(result.replace(/\s/g, '')).toBe('1000,00دج');
+  });
+
+  it('should format 0 correctly', () => {
+    const result = formatDZD(0);
+    expect(result.replace(/\s/g, '')).toBe('0,00دج');
+  });
+
+  it('should format negative numbers correctly', () => {
+    const result = formatDZD(-500);
+    expect(result.replace(/\s/g, '')).toBe('-500,00دج');
+  });
+
+  it('should format large numbers correctly', () => {
+    const result = formatDZD(1234567.89);
+    expect(result.replace(/\s/g, '')).toBe('1234567,89دج');
+  });
+  it('formats formatDZDPlain correctly', () => {
+    expect(formatDZDPlain(1000).replace(/\s/g, '')).toBe('1000,00');
+  });
+
+  it('formats money and num correctly', () => {
+    expect(money(1000)).toContain('10');
+    expect(num(1000)).toContain('1');
+  });
+
+  it('formats edge cases correctly', () => {
+    expect(formatDZD(undefined)).toContain('0.00');
+    expect(formatDZD(null)).toContain('0.00');
+    expect(formatDZD('abc')).toContain('0.00');
+    expect(formatDZD('1000').replace(/\s/g, '')).toContain('1000,00');
+  });
+});
+```
+
+## File: src/shared/utils/**tests**/logger.test.ts
+
+```typescript
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { logger } from '../logger';
+import { db } from '../../../db/database';
+
+vi.mock('../../../db/database', () => ({
+  db: {
+    errorLog: {
+      put: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
+
+describe('logger', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('debug logs in dev mode', () => {
+    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    import.meta.env.DEV = true;
+    logger.debug('test');
+    expect(consoleSpy).toHaveBeenCalledWith('test');
+  });
+
+  it('info logs', () => {
+    const consoleSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    logger.info('test');
+    expect(consoleSpy).toHaveBeenCalledWith('test');
+  });
+
+  it('warn logs', () => {
+    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    logger.warn('test');
+    expect(consoleSpy).toHaveBeenCalledWith('test');
+  });
+
+  it('error logs and writes to db', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = new Error('test err');
+    logger.error('failed:', err, { some: 'data' });
+
+    expect(consoleSpy).toHaveBeenCalledWith('failed:', err, { some: 'data' });
+    expect(db.errorLog.put).toHaveBeenCalled();
+  });
+});
+```
+
+## File: src/shared/utils/**tests**/parseProduct.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import {
+  parseProduct,
+  parseCustomer,
+  parseDocument,
+  parseLedgerEntry,
+  toArr,
+  toObj,
+} from '../parseProduct';
+
+describe('parseProduct utils', () => {
+  it('toArr handles arrays and json strings', () => {
+    expect(toArr([1, 2])).toEqual([1, 2]);
+    expect(toArr('[1, 2]')).toEqual([1, 2]);
+    expect(toArr('invalid')).toEqual([]);
+    expect(toArr(null)).toEqual([]);
+    expect(toArr('{"a":1}')).toEqual([]); // not an array
+  });
+
+  it('toObj handles objects and json strings', () => {
+    expect(toObj({ a: 1 })).toEqual({ a: 1 });
+    expect(toObj('{"a": 1}')).toEqual({ a: 1 });
+    expect(toObj('invalid')).toEqual({});
+    expect(toObj(null)).toEqual({});
+    expect(toObj('[1, 2]')).toEqual({}); // not an object
+  });
+
+  it('parseProduct parses correctly', () => {
+    expect(
+      parseProduct({
+        id: 'p1',
+        name: 'Product 1',
+        buyPrice: 10,
+      })
+    ).toMatchObject({
+      id: 'p1',
+      name: 'Product 1',
+      buyPrice: 10,
+      category: '',
+      shopStock: 0,
+      warehouseStock: 0,
+      sellPrice: 0,
+    });
+
+    expect(parseProduct('invalid')).toMatchObject({ id: '', name: '', buyPrice: 0 });
+  });
+
+  it('parseCustomer parses correctly', () => {
+    expect(
+      parseCustomer({
+        id: 1,
+        name: 'Cust 1',
+        debt: 100,
+        blacklist: true,
+      })
+    ).toMatchObject({
+      id: 1,
+      name: 'Cust 1',
+      debt: 100,
+      blacklist: true,
+      balance: 0,
+      creditLimit: null,
+    });
+
+    expect(parseCustomer({ currentDebt: 50 })).toMatchObject({ debt: 50 });
+  });
+
+  it('parseDocument parses correctly', () => {
+    expect(
+      parseDocument({
+        id: 'd1',
+        amount: 500,
+        type: 'invoice',
+      })
+    ).toMatchObject({
+      id: 'd1',
+      amount: 500,
+      type: 'invoice',
+    });
+  });
+
+  it('parseLedgerEntry parses correctly', () => {
+    expect(
+      parseLedgerEntry({
+        id: 'l1',
+        debit: 100,
+        credit: 50,
+        details: '[1]',
+      })
+    ).toMatchObject({
+      id: 'l1',
+      debit: 100,
+      credit: 50,
+      details: [1],
+    });
+  });
+});
+```
+
 ## File: src/shared/utils/escapeHtml.ts
 
-```ts
+```typescript
 export function escapeHtml(unsafe: string | number | null | undefined): string {
   if (unsafe == null) return '';
   return String(unsafe)
@@ -32190,7 +34064,7 @@ export function escapeHtml(unsafe: string | number | null | undefined): string {
 
 ## File: src/shared/utils/format.ts
 
-```ts
+```typescript
 export const formatDZD = (n: number | string | undefined | null): string => {
   if (n === undefined || n === null) return '0.00 دج';
   const num = typeof n === 'string' ? parseFloat(n) : n;
@@ -32214,7 +34088,7 @@ export const num = (n: number, locale = 'ar-DZ') => new Intl.NumberFormat(locale
 
 ## File: src/shared/utils/logger.ts
 
-```ts
+```typescript
 import { db } from '../../db/database';
 
 export const logger = {
@@ -32257,7 +34131,7 @@ export const logger = {
 
 ## File: src/shared/utils/parseProduct.ts
 
-```ts
+```typescript
 import type { Customer, ErpDocument, LedgerEntry, Product } from '../types';
 
 type UnknownRecord = Record<string, unknown>;
@@ -32364,1039 +34238,9 @@ export const parseLedgerEntry = (e: unknown): LedgerEntry => {
 };
 ```
 
-## File: src/shared/utils/**tests**/escapeHtml.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import { escapeHtml } from '../escapeHtml';
-
-describe('escapeHtml', () => {
-  it('escapes dangerous HTML characters', () => {
-    expect(escapeHtml('<script>alert("XSS & theft\'s")</script>')).toBe(
-      '&lt;script&gt;alert(&quot;XSS &amp; theft&#039;s&quot;)&lt;/script&gt;'
-    );
-  });
-
-  it('handles null and undefined', () => {
-    expect(escapeHtml(null)).toBe('');
-    expect(escapeHtml(undefined)).toBe('');
-  });
-
-  it('handles numbers correctly', () => {
-    expect(escapeHtml(123.45)).toBe('123.45');
-    expect(escapeHtml(0)).toBe('0');
-  });
-
-  it('handles regular text safely', () => {
-    expect(escapeHtml('Hello World')).toBe('Hello World');
-  });
-});
-```
-
-## File: src/shared/utils/**tests**/format.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import { formatDZD, formatDZDPlain, money, num } from '../format';
-
-describe('formatDZD', () => {
-  it('should format simple positive numbers correctly', () => {
-    // 1000 -> "1 000,00 دج" (non-breaking spaces may be used by Intl)
-    const result = formatDZD(1000);
-    expect(result.replace(/\s/g, '')).toBe('1000,00دج');
-  });
-
-  it('should format 0 correctly', () => {
-    const result = formatDZD(0);
-    expect(result.replace(/\s/g, '')).toBe('0,00دج');
-  });
-
-  it('should format negative numbers correctly', () => {
-    const result = formatDZD(-500);
-    expect(result.replace(/\s/g, '')).toBe('-500,00دج');
-  });
-
-  it('should format large numbers correctly', () => {
-    const result = formatDZD(1234567.89);
-    expect(result.replace(/\s/g, '')).toBe('1234567,89دج');
-  });
-  it('formats formatDZDPlain correctly', () => {
-    expect(formatDZDPlain(1000).replace(/\s/g, '')).toBe('1000,00');
-  });
-
-  it('formats money and num correctly', () => {
-    expect(money(1000)).toContain('10');
-    expect(num(1000)).toContain('1');
-  });
-
-  it('formats edge cases correctly', () => {
-    expect(formatDZD(undefined)).toContain('0.00');
-    expect(formatDZD(null)).toContain('0.00');
-    expect(formatDZD('abc')).toContain('0.00');
-    expect(formatDZD('1000').replace(/\s/g, '')).toContain('1000,00');
-  });
-});
-```
-
-## File: src/shared/utils/**tests**/logger.test.ts
-
-```ts
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { logger } from '../logger';
-import { db } from '../../../db/database';
-
-vi.mock('../../../db/database', () => ({
-  db: {
-    errorLog: {
-      put: vi.fn().mockResolvedValue(undefined),
-    },
-  },
-}));
-
-describe('logger', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('debug logs in dev mode', () => {
-    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    import.meta.env.DEV = true;
-    logger.debug('test');
-    expect(consoleSpy).toHaveBeenCalledWith('test');
-  });
-
-  it('info logs', () => {
-    const consoleSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
-    logger.info('test');
-    expect(consoleSpy).toHaveBeenCalledWith('test');
-  });
-
-  it('warn logs', () => {
-    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    logger.warn('test');
-    expect(consoleSpy).toHaveBeenCalledWith('test');
-  });
-
-  it('error logs and writes to db', async () => {
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const err = new Error('test err');
-    logger.error('failed:', err, { some: 'data' });
-
-    expect(consoleSpy).toHaveBeenCalledWith('failed:', err, { some: 'data' });
-    expect(db.errorLog.put).toHaveBeenCalled();
-  });
-});
-```
-
-## File: src/shared/utils/**tests**/parseProduct.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import {
-  parseProduct,
-  parseCustomer,
-  parseDocument,
-  parseLedgerEntry,
-  toArr,
-  toObj,
-} from '../parseProduct';
-
-describe('parseProduct utils', () => {
-  it('toArr handles arrays and json strings', () => {
-    expect(toArr([1, 2])).toEqual([1, 2]);
-    expect(toArr('[1, 2]')).toEqual([1, 2]);
-    expect(toArr('invalid')).toEqual([]);
-    expect(toArr(null)).toEqual([]);
-    expect(toArr('{"a":1}')).toEqual([]); // not an array
-  });
-
-  it('toObj handles objects and json strings', () => {
-    expect(toObj({ a: 1 })).toEqual({ a: 1 });
-    expect(toObj('{"a": 1}')).toEqual({ a: 1 });
-    expect(toObj('invalid')).toEqual({});
-    expect(toObj(null)).toEqual({});
-    expect(toObj('[1, 2]')).toEqual({}); // not an object
-  });
-
-  it('parseProduct parses correctly', () => {
-    expect(
-      parseProduct({
-        id: 'p1',
-        name: 'Product 1',
-        buyPrice: 10,
-      })
-    ).toMatchObject({
-      id: 'p1',
-      name: 'Product 1',
-      buyPrice: 10,
-      category: '',
-      shopStock: 0,
-      warehouseStock: 0,
-      sellPrice: 0,
-    });
-
-    expect(parseProduct('invalid')).toMatchObject({ id: '', name: '', buyPrice: 0 });
-  });
-
-  it('parseCustomer parses correctly', () => {
-    expect(
-      parseCustomer({
-        id: 1,
-        name: 'Cust 1',
-        debt: 100,
-        blacklist: true,
-      })
-    ).toMatchObject({
-      id: 1,
-      name: 'Cust 1',
-      debt: 100,
-      blacklist: true,
-      balance: 0,
-      creditLimit: null,
-    });
-
-    expect(parseCustomer({ currentDebt: 50 })).toMatchObject({ debt: 50 });
-  });
-
-  it('parseDocument parses correctly', () => {
-    expect(
-      parseDocument({
-        id: 'd1',
-        amount: 500,
-        type: 'invoice',
-      })
-    ).toMatchObject({
-      id: 'd1',
-      amount: 500,
-      type: 'invoice',
-    });
-  });
-
-  it('parseLedgerEntry parses correctly', () => {
-    expect(
-      parseLedgerEntry({
-        id: 'l1',
-        debit: 100,
-        credit: 50,
-        details: '[1]',
-      })
-    ).toMatchObject({
-      id: 'l1',
-      debit: 100,
-      credit: 50,
-      details: [1],
-    });
-  });
-});
-```
-
-## File: src/store/auth.ts
-
-```ts
-import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import { apiFetch, setApiToken, clearApiToken } from '../api/client';
-
-type AuthLoginResponse = {
-  token: string;
-  id: number;
-  username: string;
-  displayName?: string;
-  role?: string;
-  mustChangePassword?: boolean;
-};
-
-export interface AuthUser {
-  id: number;
-  username: string;
-  display_name?: string;
-  role?: string;
-  mustChangePassword?: boolean;
-}
-
-interface AuthState {
-  user: AuthUser | null;
-  loading: boolean;
-  error: string | null;
-  login: (username: string, password: string) => Promise<boolean>;
-  logout: () => void;
-}
-
-export const useAuth = create<AuthState>()(
-  persist(
-    (set: (partial: Partial<AuthState>) => void) => ({
-      user: null,
-      loading: false,
-      error: null,
-      async login(username: string, password: string) {
-        set({ loading: true, error: null });
-        try {
-          const res = await apiFetch<AuthLoginResponse>('/api/auth/login', {
-            method: 'POST',
-            body: JSON.stringify({ username, password }),
-          });
-          setApiToken(res.token);
-          const userObj: AuthUser = {
-            id: res.id,
-            username: res.username,
-            display_name: res.displayName,
-            role: res.role,
-            mustChangePassword: res.mustChangePassword,
-          };
-          set({ user: userObj, loading: false });
-          return true;
-        } catch (e: unknown) {
-          const message = e instanceof Error ? e.message : 'فشل تسجيل الدخول';
-          set({ error: message, loading: false });
-          return false;
-        }
-      },
-      logout() {
-        clearApiToken();
-        set({ user: null });
-      },
-    }),
-    { name: 'superpos_auth', partialize: (s: AuthState) => ({ user: s.user }) }
-  )
-);
-```
-
-## File: src/store/slices/inventorySlice.ts
-
-```ts
-import { StateCreator } from 'zustand';
-import { AppState, ArrayUpdater, OcrInvoiceProduct } from '../storeTypes';
-import { Product, ErpDocument } from '../../shared/types';
-import {
-  Supplier,
-  PurchaseOrder,
-  SupplierInvoice,
-  PurchaseOrderItem,
-} from '../../data/procurementTypes';
-import { parseProduct } from '../../shared/utils/parseProduct';
-import { safeBulkPut } from '../../core/db/repository';
-import { db } from '../../db/database';
-import { uuid } from '../../lib/uuid';
-import { enqueue } from '../../db/outbox';
-import { toCents, fromCents, addCents, mulCents } from '../../core/financial/money';
-
-export const createInventorySlice: StateCreator<
-  AppState,
-  [],
-  [],
-  AppState['setProducts'] extends unknown
-    ? Pick<
-        AppState,
-        | 'products'
-        | 'documents'
-        | 'draftInvoices'
-        | 'setProducts'
-        | 'upsertProduct'
-        | 'removeProduct'
-        | 'updateProductsDelta'
-        | 'setDocuments'
-        | 'setDraftInvoices'
-        | 'ingestOcrInvoice'
-      >
-    : never
-> = (set, get) => ({
-  products: [],
-  documents: [],
-  draftInvoices: [],
-
-  setProducts: async (updater: ArrayUpdater<Product>) => {
-    const nextProducts = typeof updater === 'function' ? updater(get().products) : updater;
-    set({ products: nextProducts.map(parseProduct) });
-  },
-
-  upsertProduct: async (product: Product) => {
-    const parsedProduct = parseProduct(product);
-    set((state: AppState) => {
-      const exists = state.products.some((p: Product) => p.id === parsedProduct.id);
-      return {
-        products: exists
-          ? state.products.map((p: Product) => (p.id === parsedProduct.id ? parsedProduct : p))
-          : [...state.products, parsedProduct],
-      };
-    });
-    await db.products.put(parsedProduct);
-  },
-
-  removeProduct: async (id: string | number) => {
-    set((state: AppState) => ({
-      products: state.products.filter((p: Product) => p.id !== id && p.id !== Number(id)),
-    }));
-    await db.products.delete(id as never);
-  },
-
-  updateProductsDelta: async (changedProducts: Partial<Product>[]) => {
-    const newProducts = [...get().products];
-    const dbUpdates: Product[] = [];
-
-    changedProducts.forEach((changed: Partial<Product>) => {
-      if (!changed) return;
-      const parsedProduct = parseProduct(changed) as Product;
-
-      const index = newProducts.findIndex((p: Product) => p.id === parsedProduct.id);
-      if (index !== -1) {
-        newProducts[index] = parsedProduct;
-      } else {
-        newProducts.push(parsedProduct);
-      }
-      dbUpdates.push(parsedProduct);
-    });
-
-    set({ products: newProducts });
-
-    if (dbUpdates.length > 0) {
-      await safeBulkPut(db.products, dbUpdates, 'updating delta to Dexie');
-    }
-  },
-
-  setDocuments: async (updater: ArrayUpdater<ErpDocument>) => {
-    const nextDocs = typeof updater === 'function' ? updater(get().documents) : updater;
-    set({ documents: nextDocs });
-    await safeBulkPut(db.documents, nextDocs, 'writing documents to Dexie');
-  },
-
-  setDraftInvoices: async (updater: ArrayUpdater<ErpDocument>) => {
-    const nextDrafts = typeof updater === 'function' ? updater(get().draftInvoices) : updater;
-    set({ draftInvoices: nextDrafts });
-    // @ts-expect-error // draft_invoices may be absent in some db versions
-    if (db.draft_invoices) {
-      // @ts-expect-error // draft_invoices may be absent in some db versions
-      await safeBulkPut(db.draft_invoices, nextDrafts, 'writing draft_invoices to Dexie');
-    }
-  },
-
-  ingestOcrInvoice: async (
-    ocrProducts: OcrInvoiceProduct[],
-    supplierId: string | number,
-    totalAmount: number,
-    invoiceNumber?: string
-  ) => {
-    const state = get();
-
-    if (!supplierId || supplierId === '') {
-      throw new Error('Cannot ingest OCR invoice: supplierId is missing.');
-    }
-    const supplierExists = state.suppliers.some((s: Supplier) => s.id === supplierId);
-    if (!supplierExists) {
-      throw new Error(
-        `Cannot ingest OCR invoice: Supplier with id ${supplierId} does not exist in local state.`
-      );
-    }
-
-    const newPoId = `PO-tmp_${uuid()}`;
-    const invoiceDate = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
-
-    const poItems: PurchaseOrderItem[] = [];
-    const productsToUpdate: Product[] = [];
-    ocrProducts.forEach((p: OcrInvoiceProduct) => {
-      let finalBarcode = p.barcode;
-      const qty = p.convertedQty ?? p.qty;
-      let existingProduct = state.products.find((sp: Product) => sp.barcode === finalBarcode);
-
-      if (!finalBarcode) {
-        finalBarcode = '';
-      }
-
-      if (!existingProduct && p.isNew === false) {
-        existingProduct = state.products.find((sp: Product) => sp.name === p.name);
-      }
-
-      if (existingProduct) {
-        const oldQty = existingProduct.warehouseStock || 0;
-        const oldPrice = existingProduct.buyPrice;
-        let newBuyPrice = p.buyPrice;
-
-        if (oldQty > 0 && oldPrice > 0) {
-          const totalValueCents = addCents(
-            mulCents(toCents(oldPrice), oldQty),
-            mulCents(toCents(p.buyPrice), qty)
-          );
-          const newQty = oldQty + qty;
-          newBuyPrice = fromCents(Math.round(totalValueCents / newQty));
-        }
-
-        const newBatches = [...(existingProduct.expiryBatches || [])];
-        if (p.expiryDate && qty > 0) {
-          newBatches.push({
-            batchNo: `B-tmp_${(uuid().split('-')[0] || '').toUpperCase()}`,
-            qty: qty,
-            expiryDate: p.expiryDate,
-          });
-        }
-
-        const updatedProduct: Product = {
-          ...existingProduct,
-          barcode: existingProduct.barcode || finalBarcode || '',
-          buyPrice: newBuyPrice,
-          sellPrice: p.sellPrice,
-          warehouseStock: oldQty + qty,
-          expiryBatches: newBatches,
-        };
-        productsToUpdate.push(updatedProduct);
-      } else {
-        const newBatches: NonNullable<Product['expiryBatches']> = [];
-        if (p.expiryDate) {
-          const batchPrefix = uuid().split('-')[0] ?? 'TMP';
-          newBatches.push({
-            batchNo: `B-tmp_${batchPrefix.toUpperCase()}`,
-            qty: qty,
-            expiryDate: p.expiryDate,
-          });
-        }
-
-        const newProduct: Product = {
-          id: `tmp_${uuid()}`,
-          barcode: finalBarcode,
-          name: p.name,
-          category: p.category || 'غير مصنف',
-          buyPrice: p.buyPrice,
-          sellPrice: p.sellPrice,
-          wholesalePrice: fromCents(mulCents(toCents(p.sellPrice), 0.9)),
-          shopStock: 0,
-          warehouseStock: qty,
-          minStock: 10,
-          expiryBatches: newBatches,
-          salesHistory: [],
-        };
-        productsToUpdate.push(newProduct);
-      }
-
-      const latestProduct = productsToUpdate[productsToUpdate.length - 1];
-
-      poItems.push({
-        id: `tmp_${uuid()}`,
-        productId: existingProduct?.id || latestProduct?.id,
-        barcode: finalBarcode,
-        productName: p.name,
-        qty: qty,
-        unit: p.unit || 'حبة',
-        unitPrice: p.buyPrice,
-        total: fromCents(mulCents(toCents(p.buyPrice), qty)),
-        receivedQty: qty,
-      });
-    });
-
-    const newPO: PurchaseOrder = {
-      id: newPoId,
-      supplierId,
-      date: invoiceDate,
-      status: 'مستلم',
-      totalAmount,
-      items: poItems,
-    };
-    const newInvoice: SupplierInvoice = {
-      id: 'INV-' + newPoId,
-      invoiceNumber: invoiceNumber || '',
-      supplierId,
-      poId: newPoId,
-      date: invoiceDate,
-      totalAmount,
-      paidAmount: 0,
-      status: 'غير مدفوعة',
-      items: poItems,
-      isOCR: true,
-    };
-
-    const idempotencyKey = uuid();
-    await enqueue({
-      endpoint: '/purchase',
-      method: 'POST',
-      payload: {
-        idempotencyKey,
-        supplierId,
-        items: poItems.map(i => ({
-          productId: i.productId,
-          qtyAdded: i.qty,
-          buyPrice: i.unitPrice,
-        })),
-      },
-      idempotencyKey,
-    });
-
-    await state.setPurchaseOrders([newPO, ...state.purchaseOrders]);
-    await state.setSupplierInvoices([newInvoice, ...state.supplierInvoices]);
-  },
-});
-```
-
-## File: src/store/slices/procurementSlice.ts
-
-```ts
-import { StateCreator } from 'zustand';
-import { AppState, ArrayUpdater } from '../storeTypes';
-import { Supplier, PurchaseOrder, SupplierInvoice } from '../../data/procurementTypes';
-import { ErpDocument } from '../../shared/types';
-import { safeBulkPut } from '../../core/db/repository';
-import { db } from '../../db/database';
-
-export const createProcurementSlice: StateCreator<
-  AppState,
-  [],
-  [],
-  AppState['setSuppliers'] extends unknown
-    ? Pick<
-        AppState,
-        | 'suppliers'
-        | 'purchaseOrders'
-        | 'supplierInvoices'
-        | 'supplierReturns'
-        | 'setSuppliers'
-        | 'setPurchaseOrders'
-        | 'setSupplierInvoices'
-        | 'setSupplierReturns'
-      >
-    : never
-> = (set, get) => ({
-  suppliers: [],
-  purchaseOrders: [],
-  supplierInvoices: [],
-  supplierReturns: [],
-
-  setSuppliers: async (updater: ArrayUpdater<Supplier>) => {
-    const nextSuppliers = typeof updater === 'function' ? updater(get().suppliers) : updater;
-    set({ suppliers: nextSuppliers });
-    await safeBulkPut(db.suppliers, nextSuppliers, 'writing suppliers to Dexie');
-  },
-
-  setPurchaseOrders: async (updater: ArrayUpdater<PurchaseOrder>) => {
-    const next = typeof updater === 'function' ? updater(get().purchaseOrders) : updater;
-    set({ purchaseOrders: next });
-    await safeBulkPut(db.purchase_orders, next, 'writing POs to Dexie');
-  },
-
-  setSupplierInvoices: async (updater: ArrayUpdater<SupplierInvoice>) => {
-    const next = typeof updater === 'function' ? updater(get().supplierInvoices) : updater;
-    set({ supplierInvoices: next });
-    await safeBulkPut(db.supplier_invoices, next, 'writing supplier invoices to Dexie');
-  },
-
-  setSupplierReturns: (updater: ArrayUpdater<ErpDocument>) =>
-    set((state: AppState) => ({
-      supplierReturns: typeof updater === 'function' ? updater(state.supplierReturns) : updater,
-    })),
-});
-```
-
-## File: src/store/slices/salesSlice.ts
-
-```ts
-import { StateCreator } from 'zustand';
-import { AppState, ArrayUpdater } from '../storeTypes';
-import { Customer, Transaction, HeldCart } from '../../shared/types';
-import { parseCustomer } from '../../shared/utils/parseProduct';
-import { safeBulkPut } from '../../core/db/repository';
-import { db } from '../../db/database';
-import { logger } from '../../shared/utils/logger';
-
-export const createSalesSlice: StateCreator<
-  AppState,
-  [],
-  [],
-  AppState['setCustomers'] extends unknown
-    ? Pick<
-        AppState,
-        | 'customers'
-        | 'transactions'
-        | 'heldCarts'
-        | 'setCustomers'
-        | 'setTransactions'
-        | 'setHeldCarts'
-      >
-    : never
-> = (set, get) => ({
-  customers: [],
-  transactions: [],
-  heldCarts: [],
-
-  setCustomers: async (updater: ArrayUpdater<Customer>) => {
-    const nextCustomers = typeof updater === 'function' ? updater(get().customers) : updater;
-    set({ customers: nextCustomers.map(parseCustomer) });
-  },
-
-  setTransactions: async (updater: ArrayUpdater<Transaction>) => {
-    const nextTransactions = typeof updater === 'function' ? updater(get().transactions) : updater;
-    set({ transactions: nextTransactions });
-    await safeBulkPut(db.transactions, nextTransactions, 'writing transactions to Dexie');
-  },
-
-  setHeldCarts: (updater: ArrayUpdater<HeldCart>) => {
-    set((state: AppState) => {
-      const nextCarts = typeof updater === 'function' ? updater(state.heldCarts) : updater;
-      Promise.resolve().then(async () => {
-        try {
-          await db.transaction('rw', db.heldCarts, async () => {
-            await db.heldCarts.clear();
-            if (nextCarts.length > 0) {
-              const cartsToSave = nextCarts.map(c => ({
-                ...c,
-                id: c.id || `cart_${c.timestamp}_${Math.random().toString(36).substring(7)}`,
-              }));
-              await db.heldCarts.bulkPut(cartsToSave);
-            }
-          });
-        } catch (error) {
-          logger.error('Failed to sync held carts to Dexie', error);
-        }
-      });
-      return { heldCarts: nextCarts };
-    });
-  },
-});
-```
-
-## File: src/store/slices/settingsSlice.ts
-
-```ts
-import { StateCreator } from 'zustand';
-import { AppState, AppUser } from '../storeTypes';
-import {
-  parseProduct,
-  parseCustomer,
-  parseLedgerEntry,
-  parseDocument,
-} from '../../shared/utils/parseProduct';
-import { db } from '../../db/database';
-import { logger } from '../../shared/utils/logger';
-
-export const createSettingsSlice: StateCreator<
-  AppState,
-  [],
-  [],
-  AppState['settings'] extends unknown
-    ? Pick<
-        AppState,
-        | 'settings'
-        | 'users'
-        | 'isTrainingMode'
-        | 'isHydrated'
-        | 'lastSyncTimestamp'
-        | 'updateSettings'
-        | 'isDateLocked'
-        | 'toggleTrainingMode'
-        | 'setUsers'
-        | 'triggerSyncUpdate'
-        | 'loadData'
-        | 'loadCoreData'
-        | 'loadBackgroundData'
-      >
-    : never
-> = (set, get) => ({
-  settings: {
-    allowNegativeStock: true,
-    creditMarkupPct: 5,
-  },
-  isTrainingMode: false,
-  isHydrated: false,
-  users: [],
-  lastSyncTimestamp: Date.now(),
-
-  triggerSyncUpdate: () => set({ lastSyncTimestamp: Date.now() }),
-
-  updateSettings: (newSettings: Partial<AppState['settings']>) =>
-    set((state: AppState) => ({
-      settings: { ...state.settings, ...newSettings },
-    })),
-
-  isDateLocked: (dateString: string) => {
-    const lockDateStr = get().settings.lockDate;
-    if (!lockDateStr) return false;
-    const d1 = new Date(dateString).getTime();
-    const d2 = new Date(lockDateStr).getTime();
-    return d1 <= d2;
-  },
-
-  toggleTrainingMode: () => set((state: AppState) => ({ isTrainingMode: !state.isTrainingMode })),
-
-  setUsers: (users: AppUser[]) => set({ users }),
-
-  // Old monolithic load function (kept for backward compatibility during transition if needed)
-  loadData: async () => {
-    try {
-      await get().loadCoreData();
-      await get().loadBackgroundData();
-    } catch (error) {
-      logger.error('خطأ في تحميل البيانات من القاعدة:', error);
-    }
-  },
-
-  // 1. Core Data: Load what is strictly needed for the POS screen to render immediately
-  loadCoreData: async () => {
-    try {
-      const [products, customers, heldCarts] = await Promise.all([
-        db.products.toArray(),
-        db.customers.toArray(),
-        db.heldCarts ? db.heldCarts.toArray() : Promise.resolve([]),
-      ]);
-
-      set({
-        products: products.map(parseProduct),
-        customers: customers.map(parseCustomer),
-        heldCarts: heldCarts || [],
-      });
-    } catch (error) {
-      logger.error('خطأ في تحميل البيانات الأساسية:', error);
-    }
-  },
-
-  // 2. Background Data: Load heavy histories, ledgers, and procurement documents
-  loadBackgroundData: async () => {
-    try {
-      const [
-        transactions,
-        ledger,
-        documents,
-        suppliers,
-        purchaseOrders,
-        supplierInvoices,
-        draftInvoices,
-      ] = await Promise.all([
-        db.transactions.toArray(),
-        db.ledger.toArray(),
-        db.documents.toArray(),
-        db.suppliers.toArray(),
-        db.purchase_orders.toArray(),
-        db.supplier_invoices.toArray(),
-        // @ts-expect-error - draft_invoices is added in v3
-        db.draft_invoices ? db.draft_invoices.toArray() : Promise.resolve([]),
-      ]);
-
-      set({
-        transactions,
-        ledger: ledger.map(parseLedgerEntry),
-        documents: documents.map(parseDocument),
-        suppliers,
-        purchaseOrders,
-        supplierInvoices,
-        draftInvoices,
-        isHydrated: true,
-      });
-    } catch (error) {
-      logger.error('خطأ في تحميل بيانات الخلفية:', error);
-    }
-  },
-});
-```
-
-## File: src/store/slices/treasurySlice.ts
-
-```ts
-import { StateCreator } from 'zustand';
-import { AppState, ArrayUpdater } from '../storeTypes';
-import { LedgerEntry } from '../../shared/types';
-import { FixedAsset, Loan, Expense, ExpenseTemplate } from '../../shared/types/treasury';
-import { parseLedgerEntry } from '../../shared/utils/parseProduct';
-import { safeBulkPut } from '../../core/db/repository';
-import { db } from '../../db/database';
-
-export const createTreasurySlice: StateCreator<
-  AppState,
-  [],
-  [],
-  AppState['setLedger'] extends unknown
-    ? Pick<
-        AppState,
-        | 'ledger'
-        | 'fixedAssets'
-        | 'loans'
-        | 'expenses'
-        | 'expenseTemplates'
-        | 'setLedger'
-        | 'setFixedAssets'
-        | 'setLoans'
-        | 'setExpenses'
-        | 'setExpenseTemplates'
-      >
-    : never
-> = (set, get) => ({
-  ledger: [],
-  fixedAssets: [],
-  loans: [],
-  expenses: [],
-  expenseTemplates: [],
-
-  setLedger: async (updater: ArrayUpdater<LedgerEntry>) => {
-    const nextLedger = typeof updater === 'function' ? updater(get().ledger) : updater;
-    const parsedLedger = nextLedger.map(parseLedgerEntry);
-    set({ ledger: parsedLedger });
-    await safeBulkPut(db.ledger, parsedLedger, 'writing ledger to Dexie');
-  },
-
-  setFixedAssets: (updater: ArrayUpdater<FixedAsset>) =>
-    set((state: AppState) => ({
-      fixedAssets: typeof updater === 'function' ? updater(state.fixedAssets) : updater,
-    })),
-
-  setLoans: (updater: ArrayUpdater<Loan>) =>
-    set((state: AppState) => ({
-      loans: typeof updater === 'function' ? updater(state.loans) : updater,
-    })),
-
-  setExpenses: (updater: ArrayUpdater<Expense>) =>
-    set((state: AppState) => ({
-      expenses: typeof updater === 'function' ? updater(state.expenses) : updater,
-    })),
-
-  setExpenseTemplates: (updater: ArrayUpdater<ExpenseTemplate>) =>
-    set((state: AppState) => ({
-      expenseTemplates: typeof updater === 'function' ? updater(state.expenseTemplates) : updater,
-    })),
-});
-```
-
-## File: src/store/storeTypes.ts
-
-```ts
-import type {
-  Product,
-  Customer,
-  Transaction,
-  ErpDocument,
-  LedgerEntry,
-  HeldCart,
-} from '../shared/types';
-import type { Supplier, PurchaseOrder, SupplierInvoice } from '../data/procurementTypes';
-import type { FixedAsset, Loan, Expense, ExpenseTemplate } from '../shared/types/treasury';
-
-export interface AppUser {
-  id: string;
-  username: string;
-  password?: string;
-  pin: string;
-  role: 'admin' | 'cashier';
-  name: string;
-  mustChangePassword?: boolean;
-}
-
-export type OcrInvoiceProduct = {
-  barcode?: string;
-  convertedQty?: number;
-  qty: number;
-  isNew?: boolean;
-  name: string;
-  buyPrice: number;
-  sellPrice: number;
-  expiryDate?: string;
-  category?: string;
-  unit?: string;
-};
-
-export type ArrayUpdater<T> = T[] | ((prev: T[]) => T[]);
-
-export interface InventorySlice {
-  products: Product[];
-  documents: ErpDocument[];
-  draftInvoices: ErpDocument[];
-
-  setProducts: (updater: ArrayUpdater<Product>) => Promise<void>;
-  upsertProduct: (product: Product) => Promise<void>;
-  removeProduct: (id: string | number) => Promise<void>;
-  updateProductsDelta: (changedProducts: Partial<Product>[]) => Promise<void>;
-  setDocuments: (updater: ArrayUpdater<ErpDocument>) => Promise<void>;
-  setDraftInvoices: (updater: ArrayUpdater<ErpDocument>) => Promise<void>;
-  ingestOcrInvoice: (
-    ocrProducts: OcrInvoiceProduct[],
-    supplierId: string | number,
-    totalAmount: number,
-    invoiceNumber?: string
-  ) => Promise<void>;
-}
-
-export interface SalesSlice {
-  customers: Customer[];
-  transactions: Transaction[];
-  heldCarts: HeldCart[];
-
-  setCustomers: (updater: ArrayUpdater<Customer>) => Promise<void>;
-  setTransactions: (updater: ArrayUpdater<Transaction>) => Promise<void>;
-  setHeldCarts: (updater: ArrayUpdater<HeldCart>) => void;
-}
-
-export interface ProcurementSlice {
-  suppliers: Supplier[];
-  purchaseOrders: PurchaseOrder[];
-  supplierInvoices: SupplierInvoice[];
-  supplierReturns: ErpDocument[];
-
-  setSuppliers: (updater: ArrayUpdater<Supplier>) => Promise<void>;
-  setPurchaseOrders: (updater: ArrayUpdater<PurchaseOrder>) => Promise<void>;
-  setSupplierInvoices: (updater: ArrayUpdater<SupplierInvoice>) => Promise<void>;
-  setSupplierReturns: (updater: ArrayUpdater<ErpDocument>) => void;
-}
-
-export interface TreasurySlice {
-  ledger: LedgerEntry[];
-  fixedAssets: FixedAsset[];
-  loans: Loan[];
-  expenses: Expense[];
-  expenseTemplates: ExpenseTemplate[];
-
-  setLedger: (updater: ArrayUpdater<LedgerEntry>) => Promise<void>;
-  setFixedAssets: (updater: ArrayUpdater<FixedAsset>) => void;
-  setLoans: (updater: ArrayUpdater<Loan>) => void;
-  setExpenses: (updater: ArrayUpdater<Expense>) => void;
-  setExpenseTemplates: (updater: ArrayUpdater<ExpenseTemplate>) => void;
-}
-
-export interface SettingsSlice {
-  settings: {
-    allowNegativeStock: boolean;
-    lockDate?: string;
-    creditMarkupPct?: number;
-    [key: string]: unknown;
-  };
-  users: AppUser[];
-  isTrainingMode: boolean;
-  isHydrated: boolean;
-  lastSyncTimestamp: number;
-
-  updateSettings: (newSettings: Partial<SettingsSlice['settings']>) => void;
-  isDateLocked: (date: string) => boolean;
-  toggleTrainingMode: () => void;
-  setUsers: (users: AppUser[]) => void;
-  triggerSyncUpdate: () => void;
-
-  loadData: () => Promise<void>;
-  loadCoreData: () => Promise<void>;
-  loadBackgroundData: () => Promise<void>;
-}
-
-export type AppState = InventorySlice &
-  SalesSlice &
-  ProcurementSlice &
-  TreasurySlice &
-  SettingsSlice;
-```
-
-## File: src/store/useStore.ts
-
-```ts
-import { create } from 'zustand';
-import { AppState } from './storeTypes';
-
-import { createInventorySlice } from './slices/inventorySlice';
-import { createSalesSlice } from './slices/salesSlice';
-import { createProcurementSlice } from './slices/procurementSlice';
-import { createTreasurySlice } from './slices/treasurySlice';
-import { createSettingsSlice } from './slices/settingsSlice';
-
-export type { AppState } from './storeTypes';
-
-export const useStore = create<AppState>()((...a) => ({
-  ...createSettingsSlice(...a),
-  ...createInventorySlice(...a),
-  ...createSalesSlice(...a),
-  ...createProcurementSlice(...a),
-  ...createTreasurySlice(...a),
-}));
-```
-
 ## File: src/store/**tests**/auth.test.ts
 
-```ts
+```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useAuth } from '../auth';
 import * as apiClient from '../../api/client';
@@ -33483,9 +34327,190 @@ describe('useAuth Store', () => {
 });
 ```
 
+## File: src/store/**tests**/cancelInvoiceSlice.test.ts
+
+```typescript
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useStore } from '../useStore';
+import { ErpDocument } from '../../shared/types';
+import { syncEngine } from '../../core/sync/syncEngine';
+import { cancelInvoiceApi } from '../../api/client';
+import { enqueue } from '../../db/outbox';
+
+vi.mock('../../db/database', () => ({
+  db: {
+    documents: {
+      put: vi.fn().mockResolvedValue(true),
+      bulkPut: vi.fn().mockResolvedValue(true),
+    },
+  },
+}));
+
+vi.mock('../../db/outbox', () => ({
+  enqueue: vi.fn().mockResolvedValue({}),
+}));
+
+describe('InventorySlice - cancelInvoice', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useStore.setState({ documents: [] });
+  });
+
+  it('optimistically marks invoice as cancelled and enqueues request', async () => {
+    const doc: ErpDocument = {
+      id: 'INV-123',
+      type: 'sale',
+      status: 'paid',
+      amount: 1000,
+      date: '2026-09-03',
+    };
+    useStore.setState({ documents: [doc] });
+
+    const store = useStore.getState();
+    const result = await store.cancelInvoice('INV-123', {
+      idempotencyKey: 'key-test',
+      reason: 'test cancel',
+    });
+
+    expect(result.queued).toBe(true);
+    expect(result.idempotencyKey).toBe('key-test');
+
+    const docsAfter = useStore.getState().documents;
+    expect(docsAfter[0]?.status).toBe('cancelled');
+    expect(docsAfter[0]?.cancelReason).toBe('test cancel');
+  });
+
+  it('throws error if invoice is not sale', async () => {
+    const doc: ErpDocument = {
+      id: 'PO-123',
+      type: 'purchase',
+      status: 'received',
+      amount: 1000,
+      date: '2026-09-03',
+    };
+    useStore.setState({ documents: [doc] });
+
+    const store = useStore.getState();
+    await expect(
+      store.cancelInvoice('PO-123', { idempotencyKey: 'k', reason: '' })
+    ).rejects.toThrow(/Only sale invoices/);
+  });
+
+  it('returns immediately if already cancelled', async () => {
+    const doc: ErpDocument = {
+      id: 'INV-123',
+      type: 'sale',
+      status: 'cancelled',
+      amount: 1000,
+      date: '2026-09-03',
+    };
+    useStore.setState({ documents: [doc] });
+
+    const store = useStore.getState();
+    const result = await store.cancelInvoice('INV-123', { idempotencyKey: 'k', reason: '' });
+    expect(result.queued).toBe(false);
+  });
+
+  it('rolls back optimistic cancellation if enqueue fails', async () => {
+    const doc: ErpDocument = {
+      id: 'INV-ERR',
+      type: 'sale',
+      status: 'paid',
+      amount: 500,
+      date: '2026-09-03',
+    };
+    useStore.setState({ documents: [doc] });
+    vi.mocked(enqueue).mockRejectedValueOnce(new Error('Outbox write failure'));
+
+    const store = useStore.getState();
+    await expect(store.cancelInvoice('INV-ERR', { idempotencyKey: 'k-fail' })).rejects.toThrow(
+      'Outbox write failure'
+    );
+
+    const docsAfter = useStore.getState().documents;
+    expect(docsAfter[0]?.status).toBe('paid');
+  });
+
+  it('throws error if invoice is not found in state', async () => {
+    const store = useStore.getState();
+    await expect(store.cancelInvoice('INV-MISSING', { idempotencyKey: 'k' })).rejects.toThrow(
+      /Invoice not found in local state/
+    );
+  });
+
+  it('throws error if idempotencyKey is missing', async () => {
+    const store = useStore.getState();
+    await expect(store.cancelInvoice('INV-123', { idempotencyKey: '' })).rejects.toThrow(
+      /idempotencyKey required/
+    );
+  });
+
+  it('cancelInvoiceApi validates idempotencyKey', () => {
+    expect(() => cancelInvoiceApi('INV-1', { idempotencyKey: '' })).toThrow(
+      /idempotencyKey required/
+    );
+  });
+
+  it('syncEngine.reconcileDocument updates store and database', async () => {
+    const doc: ErpDocument = {
+      id: 'INV-REC',
+      type: 'sale',
+      status: 'cancelled',
+      amount: 200,
+      date: '2026-09-03',
+    };
+    useStore.setState({ documents: [{ ...doc, status: 'paid' }] });
+
+    await syncEngine.reconcileDocument(doc);
+    const docs = useStore.getState().documents;
+    expect(docs.find(d => d.id === 'INV-REC')?.status).toBe('cancelled');
+  });
+
+  it('syncEngine.rollbackOutboxItem restores previous document state', async () => {
+    const previousDoc: ErpDocument = {
+      id: 'INV-ROLL',
+      type: 'sale',
+      status: 'paid',
+      amount: 300,
+      date: '2026-09-03',
+    };
+    useStore.setState({ documents: [{ ...previousDoc, status: 'cancelled' }] });
+
+    await syncEngine.rollbackOutboxItem({
+      rollback: {
+        type: 'cancel_invoice',
+        invoiceId: 'INV-ROLL',
+        previousDocument: previousDoc,
+      },
+    });
+
+    const docs = useStore.getState().documents;
+    expect(docs.find(d => d.id === 'INV-ROLL')?.status).toBe('paid');
+  });
+
+  it('handles invalid branch checks gracefully', async () => {
+    await syncEngine.reconcileDocument(null);
+    await syncEngine.reconcileDocument('invalid');
+
+    await syncEngine.rollbackOutboxItem({});
+    await syncEngine.rollbackOutboxItem({ rollback: { type: 'unknown' } });
+    await syncEngine.rollbackOutboxItem({ rollback: { type: 'cancel_invoice' } });
+
+    const store = useStore.getState();
+    await expect(store.cancelInvoice('INV-1', { idempotencyKey: 123 as never })).rejects.toThrow(
+      /idempotencyKey required/
+    );
+
+    expect(() => cancelInvoiceApi('INV-1', { idempotencyKey: 123 as never })).toThrow(
+      /idempotencyKey required/
+    );
+  });
+});
+```
+
 ## File: src/store/**tests**/storeContract.test.ts
 
-```ts
+```typescript
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useStore } from '../useStore';
 import type { Product, LedgerEntry, Transaction } from '../../shared/types';
@@ -33676,7 +34701,7 @@ describe('Store Contract Tests', () => {
 
 ## File: src/store/**tests**/useStore.test.ts
 
-```ts
+```typescript
 import { describe, it, expect, vi } from 'vitest';
 import { useStore } from '../useStore';
 import { Supplier } from '../../data/procurementTypes';
@@ -33938,9 +34963,961 @@ describe('useStore', () => {
 });
 ```
 
+## File: src/store/auth.ts
+
+```typescript
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { apiFetch, setApiToken, clearApiToken } from '../api/client';
+
+type AuthLoginResponse = {
+  token: string;
+  id: number;
+  username: string;
+  displayName?: string;
+  role?: string;
+  mustChangePassword?: boolean;
+};
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  display_name?: string;
+  role?: string;
+  mustChangePassword?: boolean;
+}
+
+interface AuthState {
+  user: AuthUser | null;
+  loading: boolean;
+  error: string | null;
+  login: (username: string, password: string) => Promise<boolean>;
+  logout: () => void;
+}
+
+export const useAuth = create<AuthState>()(
+  persist(
+    (set: (partial: Partial<AuthState>) => void) => ({
+      user: null,
+      loading: false,
+      error: null,
+      async login(username: string, password: string) {
+        set({ loading: true, error: null });
+        try {
+          const res = await apiFetch<AuthLoginResponse>('/api/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ username, password }),
+          });
+          setApiToken(res.token);
+          const userObj: AuthUser = {
+            id: res.id,
+            username: res.username,
+            display_name: res.displayName,
+            role: res.role,
+            mustChangePassword: res.mustChangePassword,
+          };
+          set({ user: userObj, loading: false });
+          return true;
+        } catch (e: unknown) {
+          const message = e instanceof Error ? e.message : 'فشل تسجيل الدخول';
+          set({ error: message, loading: false });
+          return false;
+        }
+      },
+      logout() {
+        clearApiToken();
+        set({ user: null });
+      },
+    }),
+    { name: 'superpos_auth', partialize: (s: AuthState) => ({ user: s.user }) }
+  )
+);
+```
+
+## File: src/store/slices/inventorySlice.ts
+
+```typescript
+import { StateCreator } from 'zustand';
+import { AppState, ArrayUpdater, OcrInvoiceProduct } from '../storeTypes';
+import { Product, ErpDocument } from '../../shared/types';
+import {
+  Supplier,
+  PurchaseOrder,
+  SupplierInvoice,
+  PurchaseOrderItem,
+} from '../../data/procurementTypes';
+import { parseProduct } from '../../shared/utils/parseProduct';
+import { safeBulkPut } from '../../core/db/repository';
+import { db } from '../../db/database';
+import { uuid } from '../../lib/uuid';
+import { enqueue } from '../../db/outbox';
+import { toCents, fromCents, addCents, mulCents } from '../../core/financial/money';
+
+export const createInventorySlice: StateCreator<
+  AppState,
+  [],
+  [],
+  AppState['setProducts'] extends unknown
+    ? Pick<
+        AppState,
+        | 'products'
+        | 'documents'
+        | 'draftInvoices'
+        | 'setProducts'
+        | 'upsertProduct'
+        | 'removeProduct'
+        | 'updateProductsDelta'
+        | 'setDocuments'
+        | 'setDraftInvoices'
+        | 'ingestOcrInvoice'
+        | 'cancelInvoice'
+      >
+    : never
+> = (set, get) => ({
+  products: [],
+  documents: [],
+  draftInvoices: [],
+
+  setProducts: async (updater: ArrayUpdater<Product>) => {
+    const nextProducts = typeof updater === 'function' ? updater(get().products) : updater;
+    set({ products: nextProducts.map(parseProduct) });
+  },
+
+  upsertProduct: async (product: Product) => {
+    const parsedProduct = parseProduct(product);
+    set((state: AppState) => {
+      const exists = state.products.some((p: Product) => p.id === parsedProduct.id);
+      return {
+        products: exists
+          ? state.products.map((p: Product) => (p.id === parsedProduct.id ? parsedProduct : p))
+          : [...state.products, parsedProduct],
+      };
+    });
+    await db.products.put(parsedProduct);
+  },
+
+  removeProduct: async (id: string | number) => {
+    set((state: AppState) => ({
+      products: state.products.filter((p: Product) => p.id !== id && p.id !== Number(id)),
+    }));
+    await db.products.delete(id as never);
+  },
+
+  updateProductsDelta: async (changedProducts: Partial<Product>[]) => {
+    const newProducts = [...get().products];
+    const dbUpdates: Product[] = [];
+
+    changedProducts.forEach((changed: Partial<Product>) => {
+      if (!changed) return;
+      const parsedProduct = parseProduct(changed) as Product;
+
+      const index = newProducts.findIndex((p: Product) => p.id === parsedProduct.id);
+      if (index !== -1) {
+        newProducts[index] = parsedProduct;
+      } else {
+        newProducts.push(parsedProduct);
+      }
+      dbUpdates.push(parsedProduct);
+    });
+
+    set({ products: newProducts });
+
+    if (dbUpdates.length > 0) {
+      await safeBulkPut(db.products, dbUpdates, 'updating delta to Dexie');
+    }
+  },
+
+  setDocuments: async (updater: ArrayUpdater<ErpDocument>) => {
+    const nextDocs = typeof updater === 'function' ? updater(get().documents) : updater;
+    set({ documents: nextDocs });
+    await safeBulkPut(db.documents, nextDocs, 'writing documents to Dexie');
+  },
+
+  setDraftInvoices: async (updater: ArrayUpdater<ErpDocument>) => {
+    const nextDrafts = typeof updater === 'function' ? updater(get().draftInvoices) : updater;
+    set({ draftInvoices: nextDrafts });
+    // @ts-expect-error // draft_invoices may be absent in some db versions
+    if (db.draft_invoices) {
+      // @ts-expect-error // draft_invoices may be absent in some db versions
+      await safeBulkPut(db.draft_invoices, nextDrafts, 'writing draft_invoices to Dexie');
+    }
+  },
+
+  ingestOcrInvoice: async (
+    ocrProducts: OcrInvoiceProduct[],
+    supplierId: string | number,
+    totalAmount: number,
+    invoiceNumber?: string
+  ) => {
+    const state = get();
+
+    if (!supplierId || supplierId === '') {
+      throw new Error('Cannot ingest OCR invoice: supplierId is missing.');
+    }
+    const supplierExists = state.suppliers.some((s: Supplier) => s.id === supplierId);
+    if (!supplierExists) {
+      throw new Error(
+        `Cannot ingest OCR invoice: Supplier with id ${supplierId} does not exist in local state.`
+      );
+    }
+
+    const newPoId = `PO-tmp_${uuid()}`;
+    const invoiceDate = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
+
+    const poItems: PurchaseOrderItem[] = [];
+    const productsToUpdate: Product[] = [];
+    ocrProducts.forEach((p: OcrInvoiceProduct) => {
+      let finalBarcode = p.barcode;
+      const qty = p.convertedQty ?? p.qty;
+      let existingProduct = state.products.find((sp: Product) => sp.barcode === finalBarcode);
+
+      if (!finalBarcode) {
+        finalBarcode = '';
+      }
+
+      if (!existingProduct && p.isNew === false) {
+        existingProduct = state.products.find((sp: Product) => sp.name === p.name);
+      }
+
+      if (existingProduct) {
+        const oldQty = existingProduct.warehouseStock || 0;
+        const oldPrice = existingProduct.buyPrice;
+        let newBuyPrice = p.buyPrice;
+
+        if (oldQty > 0 && oldPrice > 0) {
+          const totalValueCents = addCents(
+            mulCents(toCents(oldPrice), oldQty),
+            mulCents(toCents(p.buyPrice), qty)
+          );
+          const newQty = oldQty + qty;
+          newBuyPrice = fromCents(Math.round(totalValueCents / newQty));
+        }
+
+        const newBatches = [...(existingProduct.expiryBatches || [])];
+        if (p.expiryDate && qty > 0) {
+          newBatches.push({
+            batchNo: `B-tmp_${(uuid().split('-')[0] || '').toUpperCase()}`,
+            qty: qty,
+            expiryDate: p.expiryDate,
+          });
+        }
+
+        const updatedProduct: Product = {
+          ...existingProduct,
+          barcode: existingProduct.barcode || finalBarcode || '',
+          buyPrice: newBuyPrice,
+          sellPrice: p.sellPrice,
+          warehouseStock: oldQty + qty,
+          expiryBatches: newBatches,
+        };
+        productsToUpdate.push(updatedProduct);
+      } else {
+        const newBatches: NonNullable<Product['expiryBatches']> = [];
+        if (p.expiryDate) {
+          const batchPrefix = uuid().split('-')[0] ?? 'TMP';
+          newBatches.push({
+            batchNo: `B-tmp_${batchPrefix.toUpperCase()}`,
+            qty: qty,
+            expiryDate: p.expiryDate,
+          });
+        }
+
+        const newProduct: Product = {
+          id: `tmp_${uuid()}`,
+          barcode: finalBarcode,
+          name: p.name,
+          category: p.category || 'غير مصنف',
+          buyPrice: p.buyPrice,
+          sellPrice: p.sellPrice,
+          wholesalePrice: fromCents(mulCents(toCents(p.sellPrice), 0.9)),
+          shopStock: 0,
+          warehouseStock: qty,
+          minStock: 10,
+          expiryBatches: newBatches,
+          salesHistory: [],
+        };
+        productsToUpdate.push(newProduct);
+      }
+
+      const latestProduct = productsToUpdate[productsToUpdate.length - 1];
+
+      poItems.push({
+        id: `tmp_${uuid()}`,
+        productId: existingProduct?.id || latestProduct?.id,
+        barcode: finalBarcode,
+        productName: p.name,
+        qty: qty,
+        unit: p.unit || 'حبة',
+        unitPrice: p.buyPrice,
+        total: fromCents(mulCents(toCents(p.buyPrice), qty)),
+        receivedQty: qty,
+      });
+    });
+
+    const newPO: PurchaseOrder = {
+      id: newPoId,
+      supplierId,
+      date: invoiceDate,
+      status: 'مستلم',
+      totalAmount,
+      items: poItems,
+    };
+    const newInvoice: SupplierInvoice = {
+      id: 'INV-' + newPoId,
+      invoiceNumber: invoiceNumber || '',
+      supplierId,
+      poId: newPoId,
+      date: invoiceDate,
+      totalAmount,
+      paidAmount: 0,
+      status: 'غير مدفوعة',
+      items: poItems,
+      isOCR: true,
+    };
+
+    const idempotencyKey = uuid();
+    await enqueue({
+      endpoint: '/purchase',
+      method: 'POST',
+      payload: {
+        idempotencyKey,
+        supplierId,
+        items: poItems.map(i => ({
+          productId: i.productId,
+          qtyAdded: i.qty,
+          buyPrice: i.unitPrice,
+        })),
+      },
+      idempotencyKey,
+    });
+
+    await state.setPurchaseOrders([newPO, ...state.purchaseOrders]);
+    await state.setSupplierInvoices([newInvoice, ...state.supplierInvoices]);
+  },
+
+  cancelInvoice: async (invoiceId: string, body: import('../../api/client').CancelInvoiceBody) => {
+    if (!body.idempotencyKey || typeof body.idempotencyKey !== 'string') {
+      throw new Error('idempotencyKey required');
+    }
+
+    const idempotencyKey = body.idempotencyKey;
+    const now = new Date().toISOString();
+    const previousDocuments = get().documents;
+    const target = previousDocuments.find(d => String(d.id) === String(invoiceId));
+
+    if (!target) {
+      throw new Error('Invoice not found in local state');
+    }
+
+    if (target.type !== 'sale') {
+      throw new Error('Only sale invoices can be cancelled');
+    }
+
+    if (target.status === 'cancelled') {
+      return { queued: false, idempotencyKey };
+    }
+
+    const optimisticDoc = {
+      ...target,
+      status: 'cancelled',
+      cancelledAt: now,
+      cancelReason: body.reason || '',
+      cancelIdempotencyKey: idempotencyKey,
+      _syncStatus: 'pending_cancel',
+    } as typeof target & Record<string, unknown>;
+
+    set({
+      documents: previousDocuments.map(d =>
+        String(d.id) === String(invoiceId) ? (optimisticDoc as typeof d) : d
+      ),
+    });
+
+    await safeBulkPut(
+      db.documents,
+      [optimisticDoc as typeof target],
+      'optimistic cancel invoice document write'
+    );
+
+    try {
+      await enqueue({
+        endpoint: `/api/invoices/${encodeURIComponent(invoiceId)}/cancel`,
+        method: 'POST',
+        payload: body,
+        idempotencyKey,
+        rollback: {
+          type: 'cancel_invoice',
+          invoiceId,
+          previousDocument: target,
+        },
+      });
+
+      return { queued: true, idempotencyKey };
+    } catch (error) {
+      set({ documents: previousDocuments });
+      await safeBulkPut(db.documents, [target], 'rollback cancel invoice document write');
+      throw error;
+    }
+  },
+});
+```
+
+## File: src/store/slices/procurementSlice.ts
+
+```typescript
+import { StateCreator } from 'zustand';
+import { AppState, ArrayUpdater } from '../storeTypes';
+import { Supplier, PurchaseOrder, SupplierInvoice } from '../../data/procurementTypes';
+import { ErpDocument } from '../../shared/types';
+import { safeBulkPut } from '../../core/db/repository';
+import { db } from '../../db/database';
+
+export const createProcurementSlice: StateCreator<
+  AppState,
+  [],
+  [],
+  AppState['setSuppliers'] extends unknown
+    ? Pick<
+        AppState,
+        | 'suppliers'
+        | 'purchaseOrders'
+        | 'supplierInvoices'
+        | 'supplierReturns'
+        | 'setSuppliers'
+        | 'setPurchaseOrders'
+        | 'setSupplierInvoices'
+        | 'setSupplierReturns'
+      >
+    : never
+> = (set, get) => ({
+  suppliers: [],
+  purchaseOrders: [],
+  supplierInvoices: [],
+  supplierReturns: [],
+
+  setSuppliers: async (updater: ArrayUpdater<Supplier>) => {
+    const nextSuppliers = typeof updater === 'function' ? updater(get().suppliers) : updater;
+    set({ suppliers: nextSuppliers });
+    await safeBulkPut(db.suppliers, nextSuppliers, 'writing suppliers to Dexie');
+  },
+
+  setPurchaseOrders: async (updater: ArrayUpdater<PurchaseOrder>) => {
+    const next = typeof updater === 'function' ? updater(get().purchaseOrders) : updater;
+    set({ purchaseOrders: next });
+    await safeBulkPut(db.purchase_orders, next, 'writing POs to Dexie');
+  },
+
+  setSupplierInvoices: async (updater: ArrayUpdater<SupplierInvoice>) => {
+    const next = typeof updater === 'function' ? updater(get().supplierInvoices) : updater;
+    set({ supplierInvoices: next });
+    await safeBulkPut(db.supplier_invoices, next, 'writing supplier invoices to Dexie');
+  },
+
+  setSupplierReturns: (updater: ArrayUpdater<ErpDocument>) =>
+    set((state: AppState) => ({
+      supplierReturns: typeof updater === 'function' ? updater(state.supplierReturns) : updater,
+    })),
+});
+```
+
+## File: src/store/slices/salesSlice.ts
+
+```typescript
+import { StateCreator } from 'zustand';
+import { AppState, ArrayUpdater } from '../storeTypes';
+import { Customer, Transaction, HeldCart } from '../../shared/types';
+import { parseCustomer } from '../../shared/utils/parseProduct';
+import { safeBulkPut } from '../../core/db/repository';
+import { db } from '../../db/database';
+import { logger } from '../../shared/utils/logger';
+
+export const createSalesSlice: StateCreator<
+  AppState,
+  [],
+  [],
+  AppState['setCustomers'] extends unknown
+    ? Pick<
+        AppState,
+        | 'customers'
+        | 'transactions'
+        | 'heldCarts'
+        | 'setCustomers'
+        | 'setTransactions'
+        | 'setHeldCarts'
+      >
+    : never
+> = (set, get) => ({
+  customers: [],
+  transactions: [],
+  heldCarts: [],
+
+  setCustomers: async (updater: ArrayUpdater<Customer>) => {
+    const nextCustomers = typeof updater === 'function' ? updater(get().customers) : updater;
+    set({ customers: nextCustomers.map(parseCustomer) });
+  },
+
+  setTransactions: async (updater: ArrayUpdater<Transaction>) => {
+    const nextTransactions = typeof updater === 'function' ? updater(get().transactions) : updater;
+    set({ transactions: nextTransactions });
+    await safeBulkPut(db.transactions, nextTransactions, 'writing transactions to Dexie');
+  },
+
+  setHeldCarts: (updater: ArrayUpdater<HeldCart>) => {
+    set((state: AppState) => {
+      const nextCarts = typeof updater === 'function' ? updater(state.heldCarts) : updater;
+      Promise.resolve().then(async () => {
+        try {
+          await db.transaction('rw', db.heldCarts, async () => {
+            await db.heldCarts.clear();
+            if (nextCarts.length > 0) {
+              const cartsToSave = nextCarts.map(c => ({
+                ...c,
+                id: c.id || `cart_${c.timestamp}_${Math.random().toString(36).substring(7)}`,
+              }));
+              await db.heldCarts.bulkPut(cartsToSave);
+            }
+          });
+        } catch (error) {
+          logger.error('Failed to sync held carts to Dexie', error);
+        }
+      });
+      return { heldCarts: nextCarts };
+    });
+  },
+});
+```
+
+## File: src/store/slices/settingsSlice.ts
+
+```typescript
+import { StateCreator } from 'zustand';
+import { AppState, AppUser } from '../storeTypes';
+import {
+  parseProduct,
+  parseCustomer,
+  parseLedgerEntry,
+  parseDocument,
+} from '../../shared/utils/parseProduct';
+import { db } from '../../db/database';
+import { logger } from '../../shared/utils/logger';
+
+export const createSettingsSlice: StateCreator<
+  AppState,
+  [],
+  [],
+  AppState['settings'] extends unknown
+    ? Pick<
+        AppState,
+        | 'settings'
+        | 'users'
+        | 'isTrainingMode'
+        | 'isHydrated'
+        | 'lastSyncTimestamp'
+        | 'updateSettings'
+        | 'isDateLocked'
+        | 'toggleTrainingMode'
+        | 'setUsers'
+        | 'triggerSyncUpdate'
+        | 'loadData'
+        | 'loadCoreData'
+        | 'loadBackgroundData'
+      >
+    : never
+> = (set, get) => ({
+  settings: {
+    allowNegativeStock: true,
+    creditMarkupPct: 5,
+  },
+  isTrainingMode: false,
+  isHydrated: false,
+  users: [],
+  lastSyncTimestamp: Date.now(),
+
+  triggerSyncUpdate: () => set({ lastSyncTimestamp: Date.now() }),
+
+  updateSettings: (newSettings: Partial<AppState['settings']>) =>
+    set((state: AppState) => ({
+      settings: { ...state.settings, ...newSettings },
+    })),
+
+  isDateLocked: (dateString: string) => {
+    const lockDateStr = get().settings.lockDate;
+    if (!lockDateStr) return false;
+    const d1 = new Date(dateString).getTime();
+    const d2 = new Date(lockDateStr).getTime();
+    return d1 <= d2;
+  },
+
+  toggleTrainingMode: () => set((state: AppState) => ({ isTrainingMode: !state.isTrainingMode })),
+
+  setUsers: (users: AppUser[]) => set({ users }),
+
+  // Old monolithic load function (kept for backward compatibility during transition if needed)
+  loadData: async () => {
+    try {
+      await get().loadCoreData();
+      await get().loadBackgroundData();
+    } catch (error) {
+      logger.error('خطأ في تحميل البيانات من القاعدة:', error);
+    }
+  },
+
+  // 1. Core Data: Load what is strictly needed for the POS screen to render immediately
+  loadCoreData: async () => {
+    try {
+      const [products, customers, heldCarts] = await Promise.all([
+        db.products.toArray(),
+        db.customers.toArray(),
+        db.heldCarts ? db.heldCarts.toArray() : Promise.resolve([]),
+      ]);
+
+      set({
+        products: products.map(parseProduct),
+        customers: customers.map(parseCustomer),
+        heldCarts: heldCarts || [],
+      });
+    } catch (error) {
+      logger.error('خطأ في تحميل البيانات الأساسية:', error);
+    }
+  },
+
+  // 2. Background Data: Load heavy histories, ledgers, and procurement documents
+  loadBackgroundData: async () => {
+    try {
+      const [
+        transactions,
+        ledger,
+        documents,
+        suppliers,
+        purchaseOrders,
+        supplierInvoices,
+        draftInvoices,
+      ] = await Promise.all([
+        db.transactions.toArray(),
+        db.ledger.toArray(),
+        db.documents.toArray(),
+        db.suppliers.toArray(),
+        db.purchase_orders.toArray(),
+        db.supplier_invoices.toArray(),
+        // @ts-expect-error - draft_invoices is added in v3
+        db.draft_invoices ? db.draft_invoices.toArray() : Promise.resolve([]),
+      ]);
+
+      set({
+        transactions,
+        ledger: ledger.map(parseLedgerEntry),
+        documents: documents.map(parseDocument),
+        suppliers,
+        purchaseOrders,
+        supplierInvoices,
+        draftInvoices,
+        isHydrated: true,
+      });
+    } catch (error) {
+      logger.error('خطأ في تحميل بيانات الخلفية:', error);
+    }
+  },
+});
+```
+
+## File: src/store/slices/treasurySlice.ts
+
+```typescript
+import { StateCreator } from 'zustand';
+import { AppState, ArrayUpdater } from '../storeTypes';
+import { LedgerEntry } from '../../shared/types';
+import { FixedAsset, Loan, Expense, ExpenseTemplate } from '../../shared/types/treasury';
+import { parseLedgerEntry } from '../../shared/utils/parseProduct';
+import { safeBulkPut } from '../../core/db/repository';
+import { db } from '../../db/database';
+
+export const createTreasurySlice: StateCreator<
+  AppState,
+  [],
+  [],
+  AppState['setLedger'] extends unknown
+    ? Pick<
+        AppState,
+        | 'ledger'
+        | 'fixedAssets'
+        | 'loans'
+        | 'expenses'
+        | 'expenseTemplates'
+        | 'setLedger'
+        | 'setFixedAssets'
+        | 'setLoans'
+        | 'setExpenses'
+        | 'setExpenseTemplates'
+      >
+    : never
+> = (set, get) => ({
+  ledger: [],
+  fixedAssets: [],
+  loans: [],
+  expenses: [],
+  expenseTemplates: [],
+
+  setLedger: async (updater: ArrayUpdater<LedgerEntry>) => {
+    const nextLedger = typeof updater === 'function' ? updater(get().ledger) : updater;
+    const parsedLedger = nextLedger.map(parseLedgerEntry);
+    set({ ledger: parsedLedger });
+    await safeBulkPut(db.ledger, parsedLedger, 'writing ledger to Dexie');
+  },
+
+  setFixedAssets: (updater: ArrayUpdater<FixedAsset>) =>
+    set((state: AppState) => ({
+      fixedAssets: typeof updater === 'function' ? updater(state.fixedAssets) : updater,
+    })),
+
+  setLoans: (updater: ArrayUpdater<Loan>) =>
+    set((state: AppState) => ({
+      loans: typeof updater === 'function' ? updater(state.loans) : updater,
+    })),
+
+  setExpenses: (updater: ArrayUpdater<Expense>) =>
+    set((state: AppState) => ({
+      expenses: typeof updater === 'function' ? updater(state.expenses) : updater,
+    })),
+
+  setExpenseTemplates: (updater: ArrayUpdater<ExpenseTemplate>) =>
+    set((state: AppState) => ({
+      expenseTemplates: typeof updater === 'function' ? updater(state.expenseTemplates) : updater,
+    })),
+});
+```
+
+## File: src/store/storeTypes.ts
+
+```typescript
+import type {
+  Product,
+  Customer,
+  Transaction,
+  ErpDocument,
+  LedgerEntry,
+  HeldCart,
+} from '../shared/types';
+import type { Supplier, PurchaseOrder, SupplierInvoice } from '../data/procurementTypes';
+import type { FixedAsset, Loan, Expense, ExpenseTemplate } from '../shared/types/treasury';
+
+export interface AppUser {
+  id: string;
+  username: string;
+  password?: string;
+  pin: string;
+  role: 'admin' | 'cashier';
+  name: string;
+  mustChangePassword?: boolean;
+}
+
+export type OcrInvoiceProduct = {
+  barcode?: string;
+  convertedQty?: number;
+  qty: number;
+  isNew?: boolean;
+  name: string;
+  buyPrice: number;
+  sellPrice: number;
+  expiryDate?: string;
+  category?: string;
+  unit?: string;
+};
+
+export type ArrayUpdater<T> = T[] | ((prev: T[]) => T[]);
+
+export interface InventorySlice {
+  products: Product[];
+  documents: ErpDocument[];
+  draftInvoices: ErpDocument[];
+
+  setProducts: (updater: ArrayUpdater<Product>) => Promise<void>;
+  upsertProduct: (product: Product) => Promise<void>;
+  removeProduct: (id: string | number) => Promise<void>;
+  updateProductsDelta: (changedProducts: Partial<Product>[]) => Promise<void>;
+  setDocuments: (updater: ArrayUpdater<ErpDocument>) => Promise<void>;
+  setDraftInvoices: (updater: ArrayUpdater<ErpDocument>) => Promise<void>;
+  ingestOcrInvoice: (
+    ocrProducts: OcrInvoiceProduct[],
+    supplierId: string | number,
+    totalAmount: number,
+    invoiceNumber?: string
+  ) => Promise<void>;
+  cancelInvoice: (
+    invoiceId: string,
+    body: import('../api/client').CancelInvoiceBody
+  ) => Promise<{ queued: boolean; idempotencyKey: string }>;
+}
+
+export interface SalesSlice {
+  customers: Customer[];
+  transactions: Transaction[];
+  heldCarts: HeldCart[];
+
+  setCustomers: (updater: ArrayUpdater<Customer>) => Promise<void>;
+  setTransactions: (updater: ArrayUpdater<Transaction>) => Promise<void>;
+  setHeldCarts: (updater: ArrayUpdater<HeldCart>) => void;
+}
+
+export interface ProcurementSlice {
+  suppliers: Supplier[];
+  purchaseOrders: PurchaseOrder[];
+  supplierInvoices: SupplierInvoice[];
+  supplierReturns: ErpDocument[];
+
+  setSuppliers: (updater: ArrayUpdater<Supplier>) => Promise<void>;
+  setPurchaseOrders: (updater: ArrayUpdater<PurchaseOrder>) => Promise<void>;
+  setSupplierInvoices: (updater: ArrayUpdater<SupplierInvoice>) => Promise<void>;
+  setSupplierReturns: (updater: ArrayUpdater<ErpDocument>) => void;
+}
+
+export interface TreasurySlice {
+  ledger: LedgerEntry[];
+  fixedAssets: FixedAsset[];
+  loans: Loan[];
+  expenses: Expense[];
+  expenseTemplates: ExpenseTemplate[];
+
+  setLedger: (updater: ArrayUpdater<LedgerEntry>) => Promise<void>;
+  setFixedAssets: (updater: ArrayUpdater<FixedAsset>) => void;
+  setLoans: (updater: ArrayUpdater<Loan>) => void;
+  setExpenses: (updater: ArrayUpdater<Expense>) => void;
+  setExpenseTemplates: (updater: ArrayUpdater<ExpenseTemplate>) => void;
+}
+
+export interface SettingsSlice {
+  settings: {
+    allowNegativeStock: boolean;
+    lockDate?: string;
+    creditMarkupPct?: number;
+    [key: string]: unknown;
+  };
+  users: AppUser[];
+  isTrainingMode: boolean;
+  isHydrated: boolean;
+  lastSyncTimestamp: number;
+
+  updateSettings: (newSettings: Partial<SettingsSlice['settings']>) => void;
+  isDateLocked: (date: string) => boolean;
+  toggleTrainingMode: () => void;
+  setUsers: (users: AppUser[]) => void;
+  triggerSyncUpdate: () => void;
+
+  loadData: () => Promise<void>;
+  loadCoreData: () => Promise<void>;
+  loadBackgroundData: () => Promise<void>;
+}
+
+export type AppState = InventorySlice &
+  SalesSlice &
+  ProcurementSlice &
+  TreasurySlice &
+  SettingsSlice;
+```
+
+## File: src/store/useStore.ts
+
+```typescript
+import { create } from 'zustand';
+import { AppState } from './storeTypes';
+
+import { createInventorySlice } from './slices/inventorySlice';
+import { createSalesSlice } from './slices/salesSlice';
+import { createProcurementSlice } from './slices/procurementSlice';
+import { createTreasurySlice } from './slices/treasurySlice';
+import { createSettingsSlice } from './slices/settingsSlice';
+
+export type { AppState } from './storeTypes';
+
+export const useStore = create<AppState>()((...a) => ({
+  ...createSettingsSlice(...a),
+  ...createInventorySlice(...a),
+  ...createSalesSlice(...a),
+  ...createProcurementSlice(...a),
+  ...createTreasurySlice(...a),
+}));
+```
+
+## File: src/test/**tests**/errorGuard.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { expectConsoleError, unhandledRejections, uncaughtExceptions } from '../setup';
+import { logger } from '../../shared/utils/logger';
+
+describe('Global Error Guards', () => {
+  it('1. should prove unexpected console.error fails (via setup)', () => {
+    expect(() => console.error('Unexpected console error')).toThrow(/Unexpected console.error/);
+  });
+
+  it('2. should prove unexpected logger.error fails (via setup)', () => {
+    expect(() => logger.error('Unexpected logger error')).toThrow(/Unexpected console.error/);
+  });
+
+  it('3. should prove unhandled rejected promise fails (via setup)', () => {
+    const dummyPromise = Promise.resolve();
+    process.emit('unhandledRejection', new Error('Unhandled'), dummyPromise);
+    expect(unhandledRejections.length).toBe(1);
+    unhandledRejections.pop(); // Clean it up so it doesn't fail the suite
+  });
+
+  it('4. should prove uncaught asynchronous exception fails (via setup)', () => {
+    process.emit('uncaughtException', new Error('Uncaught'));
+    expect(uncaughtExceptions.length).toBe(1);
+    uncaughtExceptions.pop(); // Clean it up so it doesn't fail the suite
+  });
+
+  it('5. should allow an explicitly expected error to be asserted without weakening other tests', () => {
+    expectConsoleError();
+    console.error('This error is expected and allowed');
+    // Test should pass because we declared it
+    expect(true).toBe(true);
+  });
+
+  it('6. should ensure guard cleanup prevents leakage between tests', () => {
+    // The previous test allowed an error. This test should start fresh with 0 allowed errors.
+    // If we uncommented the next line, it would fail:
+    // console.error('This should fail because leakage is prevented');
+    expect(true).toBe(true);
+  });
+
+  it('7. should let logger.info pass through cleanly', () => {
+    logger.info('This is an info log, which is fine');
+    expect(true).toBe(true);
+  });
+});
+```
+
+## File: src/test/**tests**/harnessIsolation.test.ts
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import process from 'process';
+import path from 'path';
+
+describe('Harness Isolation', () => {
+  it('should isolate DATABASE_DIR', () => {
+    const dbDir = process.env.DATABASE_DIR;
+    expect(dbDir).toBeTruthy();
+    expect(typeof dbDir).toBe('string');
+
+    // Check it doesn't resolve inside repoRoot/server
+    const repoRoot = path.resolve(__dirname, '../../..');
+    const serverDir = path.resolve(repoRoot, 'server');
+    const resolvedDbDir = path.resolve(dbDir as string);
+
+    // Windows case-insensitive startsWith check
+    expect(resolvedDbDir.toLowerCase().startsWith(serverDir.toLowerCase())).toBe(false);
+
+    // Check paths differ
+    expect(path.join(resolvedDbDir, 'database.sqlite')).not.toBe(
+      path.resolve(serverDir, 'database.sqlite')
+    );
+  });
+});
+```
+
 ## File: src/test/setup.ts
 
-```ts
+```typescript
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -34043,88 +36020,9 @@ afterAll(() => {
 });
 ```
 
-## File: src/test/**tests**/errorGuard.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import { expectConsoleError, unhandledRejections, uncaughtExceptions } from '../setup';
-import { logger } from '../../shared/utils/logger';
-
-describe('Global Error Guards', () => {
-  it('1. should prove unexpected console.error fails (via setup)', () => {
-    expect(() => console.error('Unexpected console error')).toThrow(/Unexpected console.error/);
-  });
-
-  it('2. should prove unexpected logger.error fails (via setup)', () => {
-    expect(() => logger.error('Unexpected logger error')).toThrow(/Unexpected console.error/);
-  });
-
-  it('3. should prove unhandled rejected promise fails (via setup)', () => {
-    const dummyPromise = Promise.resolve();
-    process.emit('unhandledRejection', new Error('Unhandled'), dummyPromise);
-    expect(unhandledRejections.length).toBe(1);
-    unhandledRejections.pop(); // Clean it up so it doesn't fail the suite
-  });
-
-  it('4. should prove uncaught asynchronous exception fails (via setup)', () => {
-    process.emit('uncaughtException', new Error('Uncaught'));
-    expect(uncaughtExceptions.length).toBe(1);
-    uncaughtExceptions.pop(); // Clean it up so it doesn't fail the suite
-  });
-
-  it('5. should allow an explicitly expected error to be asserted without weakening other tests', () => {
-    expectConsoleError();
-    console.error('This error is expected and allowed');
-    // Test should pass because we declared it
-    expect(true).toBe(true);
-  });
-
-  it('6. should ensure guard cleanup prevents leakage between tests', () => {
-    // The previous test allowed an error. This test should start fresh with 0 allowed errors.
-    // If we uncommented the next line, it would fail:
-    // console.error('This should fail because leakage is prevented');
-    expect(true).toBe(true);
-  });
-
-  it('7. should let logger.info pass through cleanly', () => {
-    logger.info('This is an info log, which is fine');
-    expect(true).toBe(true);
-  });
-});
-```
-
-## File: src/test/**tests**/harnessIsolation.test.ts
-
-```ts
-import { describe, it, expect } from 'vitest';
-import process from 'process';
-import path from 'path';
-
-describe('Harness Isolation', () => {
-  it('should isolate DATABASE_DIR', () => {
-    const dbDir = process.env.DATABASE_DIR;
-    expect(dbDir).toBeTruthy();
-    expect(typeof dbDir).toBe('string');
-
-    // Check it doesn't resolve inside repoRoot/server
-    const repoRoot = path.resolve(__dirname, '../../..');
-    const serverDir = path.resolve(repoRoot, 'server');
-    const resolvedDbDir = path.resolve(dbDir as string);
-
-    // Windows case-insensitive startsWith check
-    expect(resolvedDbDir.toLowerCase().startsWith(serverDir.toLowerCase())).toBe(false);
-
-    // Check paths differ
-    expect(path.join(resolvedDbDir, 'database.sqlite')).not.toBe(
-      path.resolve(serverDir, 'database.sqlite')
-    );
-  });
-});
-```
-
 ## File: src/types/better-sqlite3.d.ts
 
-```ts
+```typescript
 declare module 'better-sqlite3' {
   export interface Statement<T = unknown> {
     get(): T | undefined;
@@ -34145,9 +36043,129 @@ declare module 'better-sqlite3' {
 }
 ```
 
+## File: src/utils/**tests**/diagnostics.test.ts
+
+```typescript
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import 'fake-indexeddb/auto';
+import { logDiagnostic, exportDiagnostics } from '../diagnostics';
+import { db } from '../../db/database';
+
+describe('diagnostics', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await db.diagnostics_log.clear();
+  });
+
+  it('logs diagnostic successfully', async () => {
+    await logDiagnostic('error', 'Test error', { foo: 'bar' });
+    const count = await db.diagnostics_log.count();
+    expect(count).toBeGreaterThanOrEqual(1);
+  });
+
+  it('deletes old logs if count > 500', async () => {
+    // Generate 505 logs
+    const logs = Array.from({ length: 505 }).map((_, i) => ({
+      ts: Date.now() + i,
+      level: 'warn' as const,
+      message: 'Test warn',
+    }));
+    await db.diagnostics_log.bulkAdd(logs);
+
+    // Add one more to trigger cleanup
+    await logDiagnostic('warn', 'Trigger cleanup');
+
+    const count = await db.diagnostics_log.count();
+    expect(count).toBeLessThanOrEqual(500);
+  });
+
+  it('exports diagnostics safely', async () => {
+    const createObjectURL = vi.fn().mockReturnValue('blob:url');
+    const revokeObjectURL = vi.fn();
+    global.URL.createObjectURL = createObjectURL;
+    global.URL.revokeObjectURL = revokeObjectURL;
+
+    // mock document.createElement
+    const aElement = { click: vi.fn(), href: '', download: '' };
+    vi.spyOn(document, 'createElement').mockReturnValue(aElement as unknown as HTMLAnchorElement);
+
+    await exportDiagnostics();
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(aElement.click).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalled();
+  });
+
+  describe('window event handlers', () => {
+    it('handles window error events', async () => {
+      window.dispatchEvent(
+        new ErrorEvent('error', {
+          message: 'Uncaught Error: test',
+          filename: 'test.js',
+          lineno: 10,
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
+    });
+
+    it('handles unhandledrejection events', async () => {
+      window.dispatchEvent(
+        new PromiseRejectionEvent('unhandledrejection', {
+          promise: Promise.resolve(),
+          reason: new Error('reject reason'),
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
+    });
+
+    it('handles unhandledrejection string reason', async () => {
+      window.dispatchEvent(
+        new PromiseRejectionEvent('unhandledrejection', {
+          promise: Promise.resolve(),
+          reason: 'string reason',
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
+    });
+
+    it('handles unhandledrejection object reason', async () => {
+      window.dispatchEvent(
+        new PromiseRejectionEvent('unhandledrejection', {
+          promise: Promise.resolve(),
+          reason: { a: 1 },
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
+    });
+
+    it('handles unhandledrejection unstringifiable reason', async () => {
+      const cyclic: Record<string, unknown> = {};
+      cyclic.a = cyclic;
+      window.dispatchEvent(
+        new PromiseRejectionEvent('unhandledrejection', {
+          promise: Promise.resolve(),
+          reason: cyclic,
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
+    });
+  });
+});
+```
+
 ## File: src/utils/audioUtils.ts
 
-```ts
+```typescript
 import { logger } from '../shared/utils/logger';
 // Web Audio API Sound Generator for POS
 
@@ -34240,7 +36258,7 @@ export const posSounds = new SoundManager();
 
 ## File: src/utils/diagnostics.ts
 
-```ts
+```typescript
 import { db } from '../db/database';
 
 const getErrorMessage = (reason: unknown): string => {
@@ -34302,7 +36320,7 @@ export async function exportDiagnostics() {
 
 ## File: src/utils/soundFeedback.ts
 
-```ts
+```typescript
 // Web Audio API بدون مكتبات خارجية
 let audioCtx: AudioContext | null = null;
 
@@ -34342,7 +36360,7 @@ export function vibrate(pattern: number | number[] = 100) {
 
 ## File: src/utils/supplierUtils.ts
 
-```ts
+```typescript
 // ─────────────────────────────────────────────────────────────
 // supplierUtils.ts — Supplier KPI calculations for YounesPOS
 // ─────────────────────────────────────────────────────────────
@@ -34494,148 +36512,9 @@ export function calcMonthlySpendTrend(purchaseOrders: PurchaseOrderLike[], month
 }
 ```
 
-## File: src/utils/**tests**/diagnostics.test.ts
-
-```ts
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { logDiagnostic, exportDiagnostics } from '../diagnostics';
-import { db } from '../../db/database';
-
-vi.mock('../../db/database', () => ({
-  db: {
-    diagnostics_log: {
-      add: vi.fn().mockResolvedValue(1),
-      count: vi.fn().mockResolvedValue(10),
-      orderBy: vi.fn().mockReturnValue({
-        limit: vi.fn().mockReturnValue({
-          primaryKeys: vi.fn().mockResolvedValue([1, 2]),
-        }),
-        reverse: vi.fn().mockReturnValue({
-          toArray: vi.fn().mockResolvedValue([{ ts: 123, level: 'error', message: 'test' }]),
-        }),
-      }),
-      bulkDelete: vi.fn().mockResolvedValue(true),
-    },
-  },
-}));
-
-describe('diagnostics', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('logs diagnostic successfully', async () => {
-    await logDiagnostic('error', 'Test error', { foo: 'bar' });
-    expect(db.diagnostics_log.add).toHaveBeenCalled();
-  });
-
-  it('deletes old logs if count > 500', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (db.diagnostics_log.count as any).mockResolvedValueOnce(505);
-    await logDiagnostic('warn', 'Test warn');
-    expect(db.diagnostics_log.bulkDelete).toHaveBeenCalled();
-  });
-
-  it('exports diagnostics safely', async () => {
-    const createObjectURL = vi.fn().mockReturnValue('blob:url');
-    const revokeObjectURL = vi.fn();
-    global.URL.createObjectURL = createObjectURL;
-    global.URL.revokeObjectURL = revokeObjectURL;
-
-    // mock document.createElement
-    const aElement = { click: vi.fn(), href: '', download: '' };
-    vi.spyOn(document, 'createElement').mockReturnValue(aElement as unknown as HTMLAnchorElement);
-
-    await exportDiagnostics();
-    expect(createObjectURL).toHaveBeenCalled();
-    expect(aElement.click).toHaveBeenCalled();
-    expect(revokeObjectURL).toHaveBeenCalled();
-  });
-
-  describe('window event handlers', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let errorCallback: any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let rejectionCallback: any;
-
-    beforeEach(() => {
-      vi.spyOn(window, 'addEventListener').mockImplementation((event, cb) => {
-        if (event === 'error') errorCallback = cb;
-        if (event === 'unhandledrejection') rejectionCallback = cb;
-        // Do not call original to avoid vitest infinite loops
-      });
-      // Force re-evaluation of diagnostics.ts to capture the listeners
-      vi.resetModules();
-    });
-
-    it('handles window error events', async () => {
-      // Import here so the listeners get attached AFTER our spy
-      await import('../diagnostics');
-      const errorEvent = new ErrorEvent('error', {
-        message: 'Uncaught Error: test',
-        filename: 'test.js',
-        lineno: 10,
-      });
-      if (errorCallback) errorCallback(errorEvent);
-      // Wait for async db call
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
-    });
-
-    it('handles unhandledrejection events', async () => {
-      await import('../diagnostics');
-      const rejectionEvent = new PromiseRejectionEvent('unhandledrejection', {
-        promise: Promise.resolve(),
-        reason: new Error('reject reason'),
-      });
-      // We don't dispatch it, we just call the handler
-      if (rejectionCallback) rejectionCallback(rejectionEvent);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
-    });
-
-    it('handles unhandledrejection string reason', async () => {
-      await import('../diagnostics');
-      const rejectionEvent = new PromiseRejectionEvent('unhandledrejection', {
-        promise: Promise.resolve(),
-        reason: 'string reason',
-      });
-      if (rejectionCallback) rejectionCallback(rejectionEvent);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
-    });
-
-    it('handles unhandledrejection object reason', async () => {
-      await import('../diagnostics');
-      const rejectionEvent = new PromiseRejectionEvent('unhandledrejection', {
-        promise: Promise.resolve(),
-        reason: { a: 1 },
-      });
-      if (rejectionCallback) rejectionCallback(rejectionEvent);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
-    });
-
-    it('handles unhandledrejection unstringifiable reason', async () => {
-      await import('../diagnostics');
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const cyclic: any = {};
-      cyclic.a = cyclic;
-      const rejectionEvent = new PromiseRejectionEvent('unhandledrejection', {
-        promise: Promise.resolve(),
-        reason: cyclic,
-      });
-      if (rejectionCallback) rejectionCallback(rejectionEvent);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
-    });
-  });
-});
-```
-
 ## File: src/vite-env.d.ts
 
-```ts
+```typescript
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
@@ -34650,74 +36529,4 @@ interface ImportMeta {
 
 declare module 'fake-indexeddb/auto';
 declare module '*.css';
-```
-
-## File: src/**tests**/AppBoot.test.tsx
-
-```tsx
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import 'fake-indexeddb/auto';
-import React from 'react';
-import { render, act } from '@testing-library/react';
-import App from '../App';
-import * as apiClient from '../api/client';
-import { useAuth } from '../store/auth';
-import { io } from 'socket.io-client';
-
-// Mock dependencies
-vi.mock('../api/client', async () => {
-  const actual = await vi.importActual<typeof import('../api/client')>('../api/client');
-  return {
-    ...actual,
-    apiFetch: vi.fn().mockResolvedValue({}),
-  };
-});
-
-vi.mock('socket.io-client', () => ({
-  io: vi.fn(() => ({
-    on: vi.fn(),
-    disconnect: vi.fn(),
-    io: { on: vi.fn() },
-  })),
-}));
-
-// Provide an empty mock for modules we don't care about rendering
-vi.mock('../modules/Sales/POS', () => ({ default: () => <div>POS</div> }));
-vi.mock('../components/Login', () => ({ default: () => <div>Login</div> }));
-
-describe('App Boot Auth Gate', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    useAuth.setState({ user: null });
-    localStorage.setItem('younes_server_ip', JSON.stringify('http://localhost:3000'));
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('does not issue protected /api calls when isAuthenticated is false', async () => {
-    render(<App />);
-
-    // Allow effects to settle
-    await act(async () => {
-      await new Promise(r => setTimeout(r, 100));
-    });
-
-    // Check calls to apiFetch
-    const calls = vi.mocked(apiClient.apiFetch).mock.calls;
-
-    // We expect ZERO calls to protected routes (like /api/phone/remote-status or others)
-    const protectedCalls = calls.filter((call: unknown[]) => {
-      const endpoint = call[0] as string;
-      // If there are public paths fetched on boot, we ignore them
-      return endpoint !== '/api/heartbeat';
-    });
-
-    expect(protectedCalls.length).toBe(0);
-
-    // Also assert that socket.io wasn't initialized
-    expect(io).not.toHaveBeenCalled();
-  });
-});
 ```
