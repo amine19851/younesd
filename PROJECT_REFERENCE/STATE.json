@@ -369,7 +369,7 @@
     "baselineTscErrors": 0,
     "measuredTscErrors": 0,
     "testFiles": 114,
-    "tests": 612,
+    "tests": 613,
     "testsSkipped": 0,
     "coverageLines": 61.12,
     "coverageStatements": 60.25,
