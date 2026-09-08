@@ -42,6 +42,16 @@ describe('Backup and Restore (Server)', () => {
       /* ignore */
     }
     try {
+      const rollbacks = fs
+        .readdirSync(currentDir)
+        .filter(f => f.startsWith('test_restored.sqlite.rollback-'));
+      for (const f of rollbacks) {
+        fs.unlinkSync(path.join(currentDir, f));
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
       db.exec(`DROP TABLE IF EXISTS test_backup_tbl`);
     } catch {
       // ignore
