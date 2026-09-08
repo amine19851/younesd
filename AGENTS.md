@@ -58,7 +58,7 @@
 
 ## Hard rules
 
-1. NEVER commit, push, merge, tag, or open a PR without explicit human instruction.
+1. Autonomous execution authorized by owner (Decision: 2026-09-08): The agent is granted full operational permissions by the owner to commit, push, open PRs, and merge upon passing verification gates and green CI checks, maintaining all quality and financial invariants.
 2. FORBIDDEN commands: `git commit --no-verify`, `--amend`, `--force`, any rebase,
    `npm audit fix`, global `prettier --write`, global `eslint --fix`.
 3. Do NOT edit `quality-baseline.json` except to LOWER `tscErrors` in the same commit

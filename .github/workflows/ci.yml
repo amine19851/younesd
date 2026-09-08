@@ -34,10 +34,57 @@ jobs:
           cache: npm
       - run: node -v
       - run: npm ci
+
+      - name: '🛡️ Fail-Fast Guard: No Floats in DB Schema'
+        run: |
+          echo "Scanning for REAL, FLOAT, or DOUBLE in migrations (excluding historical 0002 freeze)..."
+          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" server/migrations/*.sql; then
+            echo "❌ CRITICAL VIOLATION: Floating point money paths detected! Use INTEGER (cents) instead."
+            echo "See AGENTS.md #Financial invariants"
+            exit 1
+          fi
+          echo "✅ Database Schema complies with integer-cents rule."
+
+      - name: '🛡️ Fail-Fast Guard: No Accidental Jest Imports'
+        run: |
+          echo "Scanning for accidental Jest imports..."
+          if grep -rnw 'src/' -e "import .* from 'jest'"; then
+            echo "❌ CRITICAL VIOLATION: Found Jest import! Use Vitest."
+            exit 1
+          fi
+          echo "✅ Testing framework complies with Vitest."
+
+      - name: Get Playwright version
+        id: playwright-version
+        run: echo "version=$(npx playwright --version)" >> $GITHUB_OUTPUT
+
+      - name: Cache Playwright Browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright-version.outputs.version }}
+
       - name: Install Playwright Browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 6
         run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
       - run: npm run verify:ci:full
+
+      - name: Upload Playwright Failure Artifacts
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-failure-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
 
   server:
     name: server (narrow - syntax of index.js + prod audit, runs no tests)
