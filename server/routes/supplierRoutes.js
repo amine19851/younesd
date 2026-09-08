@@ -3,6 +3,20 @@ const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { randomUUID: uuidv4 } = require('crypto');
+const { idem } = require('../services/idempotencyService');
+const { fromCents } = require('../money');
+const { rejectNonWholeDinars } = require('./treasuryRoutes');
+
+// Real-time socket emitter shim
+let _io = null;
+router.setIo = instance => {
+  _io = instance;
+};
+const io = {
+  emit: (...args) => {
+    if (_io) _io.emit(...args);
+  },
+};
 
 // Ensure only authorized users can access suppliers
 router.use(requireRole('admin', 'manager'));
@@ -151,12 +165,143 @@ router.patch('/:id/archive', (req, res) => {
 router.post('/:id/payment', (req, res) => {
   try {
     const { id } = req.params;
-    const { amountCents: _amountCents, reference } = req.body;
-    const docId = req.headers['idempotency-key'] || uuidv4();
+    const { reference } = req.body;
+    const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
 
-    db.prepare("UPDATE suppliers SET updated_at = datetime('now') WHERE id = ?").run(id);
+    let paymentAmountCents = req.body.amountCents;
+    if (paymentAmountCents == null && typeof req.body.amount === 'number' && req.body.amount > 0) {
+      paymentAmountCents = Math.round(req.body.amount * 100);
+    }
 
-    res.json({ success: true, docId, reference });
+    if (
+      typeof paymentAmountCents !== 'number' ||
+      !Number.isInteger(paymentAmountCents) ||
+      paymentAmountCents <= 0
+    ) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'amountCents must be a positive integer' });
+    }
+
+    const rejected = rejectNonWholeDinars(res, {
+      amount: req.body.amount,
+      amountCents: paymentAmountCents,
+    });
+    if (rejected) return;
+
+    if (idempotencyKey) {
+      const seenOp = idem.findOp(idempotencyKey);
+      if (seenOp) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(seenOp.result_payload) });
+      }
+    }
+
+    const supplier = db
+      .prepare('SELECT id, name, balanceCents FROM suppliers WHERE id = ?')
+      .get(id);
+    if (!supplier) {
+      return res.status(404).json({ success: false, error: 'Supplier not found' });
+    }
+
+    const docId = idempotencyKey || 'DOC-SPAY-' + uuidv4();
+    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const totalAmount = fromCents(paymentAmountCents);
+
+    const details = {
+      source: 'Supplier Payment',
+      amountCents: paymentAmountCents,
+      amount: totalAmount,
+      reference: reference || null,
+      supplierId: id,
+      supplierName: supplier.name,
+    };
+
+    const resultPayload = {
+      docId,
+      reference: reference || null,
+      supplierId: id,
+      amountCents: paymentAmountCents,
+    };
+
+    db.transaction(() => {
+      // 1. Update supplier balance (reduce debt)
+      db.prepare(
+        `
+        UPDATE suppliers 
+        SET balanceCents = balanceCents - ?, updated_at = datetime('now') 
+        WHERE id = ?
+      `
+      ).run(paymentAmountCents, id);
+
+      // 2. Insert document
+      db.prepare(
+        `
+        INSERT INTO documents (id, type, date, amount, status, details, metadata)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `
+      ).run(
+        docId,
+        'payment',
+        nowStr,
+        totalAmount,
+        'posted',
+        JSON.stringify(details),
+        JSON.stringify({ supplierId: id })
+      );
+
+      // 3. Insert ledger entries (Debit AccountsPayable, Credit Cash)
+      const insertLedger = db.prepare(`
+        INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      const desc = `تسديد دفعة مورد - ${supplier.name} - ${docId}`;
+
+      insertLedger.run(
+        `LED-${docId}-1`,
+        nowStr,
+        'AccountsPayable',
+        totalAmount,
+        0,
+        paymentAmountCents,
+        0,
+        desc,
+        docId
+      );
+
+      insertLedger.run(
+        `LED-${docId}-2`,
+        nowStr,
+        'Cash',
+        0,
+        totalAmount,
+        0,
+        paymentAmountCents,
+        desc,
+        docId
+      );
+
+      if (idempotencyKey) {
+        idem.record(idempotencyKey, docId);
+        idem.recordOp(idempotencyKey, JSON.stringify(resultPayload));
+      }
+    })();
+
+    const updatedSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+
+    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
+    io.emit('suppliers_updated', db.prepare('SELECT * FROM suppliers WHERE isArchived = 0').all());
+
+    res.json({
+      success: true,
+      docId,
+      reference,
+      supplier: updatedSupplier,
+    });
   } catch (err) {
     console.error('Error recording payment:', err);
     res.status(500).json({ success: false, error: err.message });
@@ -167,12 +312,143 @@ router.post('/:id/payment', (req, res) => {
 router.post('/:id/return', (req, res) => {
   try {
     const { id } = req.params;
-    const { amountCents: _amountCents, reference } = req.body;
-    const docId = req.headers['idempotency-key'] || uuidv4();
+    const { reference } = req.body;
+    const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
 
-    db.prepare("UPDATE suppliers SET updated_at = datetime('now') WHERE id = ?").run(id);
+    let returnAmountCents = req.body.amountCents;
+    if (returnAmountCents == null && typeof req.body.amount === 'number' && req.body.amount > 0) {
+      returnAmountCents = Math.round(req.body.amount * 100);
+    }
 
-    res.json({ success: true, docId, reference });
+    if (
+      typeof returnAmountCents !== 'number' ||
+      !Number.isInteger(returnAmountCents) ||
+      returnAmountCents <= 0
+    ) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'amountCents must be a positive integer' });
+    }
+
+    const rejected = rejectNonWholeDinars(res, {
+      amount: req.body.amount,
+      amountCents: returnAmountCents,
+    });
+    if (rejected) return;
+
+    if (idempotencyKey) {
+      const seenOp = idem.findOp(idempotencyKey);
+      if (seenOp) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(seenOp.result_payload) });
+      }
+    }
+
+    const supplier = db
+      .prepare('SELECT id, name, balanceCents FROM suppliers WHERE id = ?')
+      .get(id);
+    if (!supplier) {
+      return res.status(404).json({ success: false, error: 'Supplier not found' });
+    }
+
+    const docId = idempotencyKey || 'DOC-SRET-' + uuidv4();
+    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const totalAmount = fromCents(returnAmountCents);
+
+    const details = {
+      source: 'Supplier Return',
+      amountCents: returnAmountCents,
+      amount: totalAmount,
+      reference: reference || null,
+      supplierId: id,
+      supplierName: supplier.name,
+    };
+
+    const resultPayload = {
+      docId,
+      reference: reference || null,
+      supplierId: id,
+      amountCents: returnAmountCents,
+    };
+
+    db.transaction(() => {
+      // 1. Update supplier balance (reduce debt)
+      db.prepare(
+        `
+        UPDATE suppliers 
+        SET balanceCents = balanceCents - ?, updated_at = datetime('now') 
+        WHERE id = ?
+      `
+      ).run(returnAmountCents, id);
+
+      // 2. Insert document
+      db.prepare(
+        `
+        INSERT INTO documents (id, type, date, amount, status, details, metadata)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `
+      ).run(
+        docId,
+        'return',
+        nowStr,
+        totalAmount,
+        'posted',
+        JSON.stringify(details),
+        JSON.stringify({ supplierId: id })
+      );
+
+      // 3. Insert ledger entries (Debit AccountsPayable, Credit Inventory)
+      const insertLedger = db.prepare(`
+        INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      const desc = `مرتجع مشتريات مورد - ${supplier.name} - ${docId}`;
+
+      insertLedger.run(
+        `LED-${docId}-1`,
+        nowStr,
+        'AccountsPayable',
+        totalAmount,
+        0,
+        returnAmountCents,
+        0,
+        desc,
+        docId
+      );
+
+      insertLedger.run(
+        `LED-${docId}-2`,
+        nowStr,
+        'Inventory',
+        0,
+        totalAmount,
+        0,
+        returnAmountCents,
+        desc,
+        docId
+      );
+
+      if (idempotencyKey) {
+        idem.record(idempotencyKey, docId);
+        idem.recordOp(idempotencyKey, JSON.stringify(resultPayload));
+      }
+    })();
+
+    const updatedSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+
+    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
+    io.emit('suppliers_updated', db.prepare('SELECT * FROM suppliers WHERE isArchived = 0').all());
+
+    res.json({
+      success: true,
+      docId,
+      reference,
+      supplier: updatedSupplier,
+    });
   } catch (err) {
     console.error('Error recording return:', err);
     res.status(500).json({ success: false, error: err.message });

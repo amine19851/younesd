@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 114,
-  "tests": 603,
+  "testFiles": 115,
+  "tests": 606,
   "coverage": {
-    "lines": 61,
-    "statements": 60.11,
-    "functions": 55.28,
-    "branches": 49.14
+    "lines": 61.44,
+    "statements": 60.57,
+    "functions": 55.35,
+    "branches": 49.24
   },
   "coverageTolerance": 0.75,
-  "note": "tests use numTotalTests; tolerance 0.75 comes from measured cross-machine drift 0.65 between Windows dev and Ubuntu CI runners; tightened after Safe DB Restore"
+  "note": "tests use numTotalTests; tolerance 0.75 comes from measured cross-machine drift 0.65 between Windows dev and Ubuntu CI runners; tightened after Supplier Management (Phases 1 & 2) merged with Safe DB Restore"
 }

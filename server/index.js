@@ -104,6 +104,7 @@ reportRoutes.setIo(io);
 app.use('/api', reportRoutes.router);
 
 const supplierRoutes = require('./routes/supplierRoutes');
+if (supplierRoutes.setIo) supplierRoutes.setIo(io);
 app.use('/api/suppliers', supplierRoutes);
 
 const authRoutes = require('./routes/authRoutes');

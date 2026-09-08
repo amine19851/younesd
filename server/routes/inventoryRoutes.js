@@ -840,8 +840,11 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
 // 6. تسجيل فاتورة توريد من مورد (Purchase Invoice)
 // ==========================================
 router.post('/purchase', requireRole('admin'), (req, res) => {
-  const { products: items, idempotencyKey } = req.body;
+  const { products, items, idempotencyKey, supplierId } = req.body;
+  const productsList = products || items;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+  if (!productsList || !Array.isArray(productsList))
+    return res.status(400).json({ error: 'products/items array required' });
   const seenOp = idem.findOp(idempotencyKey);
   if (seenOp)
     return res.json({ success: true, duplicate: true, ...JSON.parse(seenOp.result_payload) });
@@ -854,12 +857,24 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
       let totalAmountCents = 0;
 
+      // Early supplier validation
+      let supplierName = '';
+      if (supplierId) {
+        const supplier = db.prepare('SELECT id, name FROM suppliers WHERE id = ?').get(supplierId);
+        if (!supplier) throw new Error(`Supplier ${supplierId} not found`);
+        supplierName = supplier.name;
+      }
+
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
       const updateProductStmt = db.prepare(
         'UPDATE products SET buyPrice=?, shopStock=?, expiryBatches=? WHERE id=?'
       );
 
-      items.forEach(p => {
+      productsList.forEach(p => {
+        if (p.buyPrice !== undefined && p.buyPrice !== null && Number(p.buyPrice) < 0) {
+          throw new Error('buyPrice cannot be negative');
+        }
+
         const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
           productId: p.productId || p.id,
           isScale: p.isScale === true,
@@ -898,15 +913,14 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
             docId
           );
         }
-
-        if (p.id && typeof p.id === 'string' && p.id.startsWith('tmp_')) {
-          idMap[p.id] = existing.id;
-        }
       });
 
-      const totalAmount = fromCents(ceilToDinarCents(totalAmountCents));
+      const roundedTotalCents = ceilToDinarCents(totalAmountCents);
+      const totalAmount = fromCents(roundedTotalCents);
 
-      const details = { source: 'Server-Authoritative Purchase', itemsCount: items.length };
+      const details = { source: 'Server-Authoritative Purchase', itemsCount: productsList.length };
+      const metadata = supplierId ? { supplierId } : {};
+
       resultDoc = {
         id: docId,
         type: 'purchase',
@@ -918,7 +932,15 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
 
       db.prepare(
         'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
-      ).run(docId, 'purchase', nowStr, totalAmount, 'posted', JSON.stringify(details), '{}');
+      ).run(
+        docId,
+        'purchase',
+        nowStr,
+        totalAmount,
+        'posted',
+        JSON.stringify(details),
+        JSON.stringify(metadata)
+      );
 
       const insertLedger = db.prepare(
         'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
@@ -929,18 +951,22 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
         'Inventory',
         totalAmount,
         0,
-        `زيادة مخزون مشتريات - ${docId}`,
+        `وصل استلام مشتريات - ${docId}`,
         docId
       );
-      insertLedger.run(
-        `LED-${docId}-2`,
-        nowStr,
-        'AccountsPayable',
-        0,
-        totalAmount,
-        `ذمم موردين - ${docId}`,
-        docId
-      );
+
+      const apDesc = supplierName
+        ? `ذمم موردين - ${supplierName} - ${docId}`
+        : `ذمم موردين - ${docId}`;
+
+      insertLedger.run(`LED-${docId}-2`, nowStr, 'AccountsPayable', 0, totalAmount, apDesc, docId);
+
+      if (supplierId) {
+        db.prepare('UPDATE suppliers SET balanceCents = balanceCents + ? WHERE id = ?').run(
+          roundedTotalCents,
+          supplierId
+        );
+      }
 
       idem.record(idempotencyKey, docId);
       idem.recordOp(idempotencyKey, JSON.stringify({ document: resultDoc, idMap }));
