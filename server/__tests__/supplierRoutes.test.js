@@ -71,10 +71,12 @@ describe('Supplier Routes', () => {
   });
 
   beforeEach(() => {
-    // Clear suppliers before each test
+    // Clear suppliers, documents, and ledger before each test
     db.prepare('DELETE FROM supplier_invoices').run();
     db.prepare('DELETE FROM purchase_orders').run();
     db.prepare('DELETE FROM suppliers').run();
+    db.prepare('DELETE FROM documents').run();
+    db.prepare('DELETE FROM ledger').run();
   });
 
   it('GET /api/suppliers returns empty array in suppliers key if no suppliers', async () => {
@@ -149,11 +151,11 @@ describe('Supplier Routes', () => {
     expect(body.id).toBe('supp_3');
   });
 
-  it('POST /api/suppliers/:id/payment records a payment', async () => {
+  it('POST /api/suppliers/:id/payment records a payment with correct accounting and balance decrement', async () => {
     db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
       'supp_4',
       'Supplier C',
-      0
+      10000
     );
     const res = await fetch(`${baseUrl}/api/suppliers/supp_4/payment`, {
       method: 'POST',
@@ -170,13 +172,102 @@ describe('Supplier Routes', () => {
     const body = await res.json();
     expect(body.success).toBe(true);
     expect(body.reference).toBe('PAY123');
+    expect(body.docId).toBeDefined();
+
+    // Verify balance in DB
+    const supplier = db.prepare('SELECT balanceCents FROM suppliers WHERE id = ?').get('supp_4');
+    expect(supplier.balanceCents).toBe(5000);
+
+    // Verify document
+    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(body.docId);
+    expect(doc).toBeDefined();
+    expect(doc.type).toBe('payment');
+    expect(doc.amount).toBe(50);
+    expect(JSON.parse(doc.metadata)).toEqual({ supplierId: 'supp_4' });
+
+    // Verify ledger entries
+    const ledger = db.prepare('SELECT * FROM ledger WHERE documentRef = ?').all(body.docId);
+    expect(ledger.length).toBe(2);
+    const apEntry = ledger.find(e => e.account === 'AccountsPayable');
+    const cashEntry = ledger.find(e => e.account === 'Cash');
+    expect(apEntry.debitCents).toBe(5000);
+    expect(apEntry.creditCents).toBe(0);
+    expect(cashEntry.debitCents).toBe(0);
+    expect(cashEntry.creditCents).toBe(5000);
   });
 
-  it('POST /api/suppliers/:id/return records a return', async () => {
+  it('POST /api/suppliers/:id/payment respects idempotency', async () => {
+    db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
+      'supp_idem',
+      'Supplier Idem',
+      10000
+    );
+    const idemKey = 'idem-pay-123';
+    const sendReq = () =>
+      fetch(`${baseUrl}/api/suppliers/supp_idem/payment`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idemKey,
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          amountCents: 4000,
+          reference: 'IDEM_PAY',
+        }),
+      });
+
+    const res1 = await sendReq();
+    expect(res1.status).toBe(200);
+    const body1 = await res1.json();
+    expect(body1.success).toBe(true);
+
+    const res2 = await sendReq();
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json();
+    expect(body2.success).toBe(true);
+    expect(body2.duplicate).toBe(true);
+
+    // Ensure balance was only deducted once
+    const supplier = db.prepare('SELECT balanceCents FROM suppliers WHERE id = ?').get('supp_idem');
+    expect(supplier.balanceCents).toBe(6000);
+  });
+
+  it('POST /api/suppliers/:id/payment rejects invalid amounts or missing supplier', async () => {
+    db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
+      'supp_val',
+      'Supplier Val',
+      5000
+    );
+
+    // Negative amount
+    const resNegative = await fetch(`${baseUrl}/api/suppliers/supp_val/payment`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ amountCents: -500 }),
+    });
+    expect(resNegative.status).toBe(400);
+
+    // Non-existent supplier
+    const resNotFound = await fetch(`${baseUrl}/api/suppliers/non_existent_supplier/payment`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ amountCents: 1000 }),
+    });
+    expect(resNotFound.status).toBe(404);
+  });
+
+  it('POST /api/suppliers/:id/return records a return with correct accounting and balance decrement', async () => {
     db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
       'supp_5',
       'Supplier D',
-      0
+      8000
     );
     const res = await fetch(`${baseUrl}/api/suppliers/supp_5/return`, {
       method: 'POST',
@@ -193,6 +284,28 @@ describe('Supplier Routes', () => {
     const body = await res.json();
     expect(body.success).toBe(true);
     expect(body.reference).toBe('RET123');
+    expect(body.docId).toBeDefined();
+
+    // Verify balance in DB
+    const supplier = db.prepare('SELECT balanceCents FROM suppliers WHERE id = ?').get('supp_5');
+    expect(supplier.balanceCents).toBe(6000);
+
+    // Verify document
+    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(body.docId);
+    expect(doc).toBeDefined();
+    expect(doc.type).toBe('return');
+    expect(doc.amount).toBe(20);
+    expect(JSON.parse(doc.metadata)).toEqual({ supplierId: 'supp_5' });
+
+    // Verify ledger entries
+    const ledger = db.prepare('SELECT * FROM ledger WHERE documentRef = ?').all(body.docId);
+    expect(ledger.length).toBe(2);
+    const apEntry = ledger.find(e => e.account === 'AccountsPayable');
+    const invEntry = ledger.find(e => e.account === 'Inventory');
+    expect(apEntry.debitCents).toBe(2000);
+    expect(apEntry.creditCents).toBe(0);
+    expect(invEntry.debitCents).toBe(0);
+    expect(invEntry.creditCents).toBe(2000);
   });
 
   it('POST /api/suppliers returns 400 if name is missing', async () => {
