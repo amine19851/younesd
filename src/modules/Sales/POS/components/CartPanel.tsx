@@ -29,7 +29,7 @@ const PaymentPill = ({
   setPaymentMethod,
 }: {
   method: string;
-  setPaymentMethod: (m: 'cash' | 'credit') => void;
+  setPaymentMethod: (m: 'cash' | 'credit' | 'split') => void;
 }) => {
   const opts = [
     {
@@ -37,6 +37,12 @@ const PaymentPill = ({
       label: 'كاش',
       icon: Banknote,
       cls: 'text-emerald-700 border-emerald-300 bg-emerald-50',
+    },
+    {
+      id: 'split',
+      label: 'مختلط',
+      icon: RotateCcw,
+      cls: 'text-blue-700 border-blue-300 bg-blue-50',
     },
     { id: 'credit', label: 'آجل', icon: BookOpen, cls: 'text-rose-700 border-rose-300 bg-rose-50' },
   ];
@@ -56,7 +62,7 @@ const PaymentPill = ({
           return (
             <button
               key={o.id}
-              onClick={() => setPaymentMethod(o.id as 'cash' | 'credit')}
+              onClick={() => setPaymentMethod(o.id as 'cash' | 'credit' | 'split')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${method === o.id ? o.cls : 'text-slate-600 hover:bg-slate-50'}`}
             >
               <OIcon size={12} /> {o.label}
@@ -95,8 +101,8 @@ interface CartPanelProps {
   selectedCustomer: Customer | null;
   onClearCustomer: () => void;
   onOpenCustomerSelect: () => void;
-  paymentMethod: 'cash' | 'credit';
-  setPaymentMethod: (m: 'cash' | 'credit') => void;
+  paymentMethod: 'cash' | 'credit' | 'split';
+  setPaymentMethod: (m: 'cash' | 'credit' | 'split') => void;
   onConfirmSale: () => void;
   onOpenCheckout: () => void;
   onOpenHold: () => void;

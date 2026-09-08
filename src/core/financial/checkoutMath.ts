@@ -4,7 +4,7 @@ export interface CheckoutInput {
   cartTotal: number;
   amountPaid: number;
   hasCustomer: boolean;
-  paymentMethod: 'cash' | 'credit';
+  paymentMethod: 'cash' | 'credit' | 'split';
   creditMarkupPct: number;
   customerDebt?: number;
   customerCreditBalance?: number;
@@ -89,6 +89,24 @@ export function calculateCheckout(input: CheckoutInput): CheckoutResult {
     if (moneyGte(amountPaid, effectiveTotal)) {
       // Overpaid on a credit sale? Goes to surplus/credit balance
       surplusToCredit = subMoney(amountPaid, effectiveTotal);
+    } else {
+      let remainingToPay = subMoney(effectiveTotal, amountPaid);
+
+      if (moneyGt(customerCreditBalance, 0)) {
+        if (moneyGte(customerCreditBalance, remainingToPay)) {
+          usedCreditBalance = remainingToPay;
+          remainingToPay = 0;
+        } else {
+          usedCreditBalance = customerCreditBalance;
+          remainingToPay = subMoney(remainingToPay, usedCreditBalance);
+        }
+      }
+
+      newDebtFromSale = remainingToPay;
+    }
+  } else if (paymentMethod === 'split') {
+    if (moneyGte(amountPaid, effectiveTotal)) {
+      changeDue = subMoney(amountPaid, effectiveTotal);
     } else {
       let remainingToPay = subMoney(effectiveTotal, amountPaid);
 

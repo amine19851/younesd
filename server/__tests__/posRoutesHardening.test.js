@@ -45,4 +45,9 @@ describe('posRoutes hardening regression checks', () => {
     expect(source).not.toContain('const lineRefund = returnQty * (saleItem.price || 0);');
     expect(source).not.toContain('const lineCogs = returnQty * (saleItem.cost || 0);');
   });
+
+  test('checkout guards against card overpayment in split payments', () => {
+    expect(source).toContain('CARD_PAYMENT_EXCEEDS_TOTAL');
+    expect(source).toContain('resolvedCardPaidCents > settledTotalCents');
+  });
 });

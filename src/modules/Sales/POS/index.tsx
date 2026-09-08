@@ -481,6 +481,8 @@ export default function POSModule({
         total={cartLogic.total}
         cashReceived={cartLogic.cashReceived}
         setCashReceived={cartLogic.setCashReceived}
+        cardReceived={cartLogic.cardReceived}
+        setCardReceived={cartLogic.setCardReceived}
         paymentMethod={cartLogic.paymentMethod}
         setPaymentMethod={cartLogic.setPaymentMethod}
         onConfirmSale={handleConfirmSale}

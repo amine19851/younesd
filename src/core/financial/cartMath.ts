@@ -26,7 +26,7 @@ export function calculateCartTotals(
   globalDiscount: number,
   isReturnMode: boolean,
   cashReceived: number,
-  paymentMethod: 'cash' | 'card' | 'credit'
+  paymentMethod: 'cash' | 'card' | 'credit' | 'split'
 ): CartCalculationResult {
   const lineSubsCents: number[] = [];
   const lineBuysCents: number[] = [];
@@ -65,7 +65,7 @@ export function calculateCartTotals(
   // Rule 3: Change Due
   const cashReceivedCents = toCents(cashReceived);
   const changeCents =
-    paymentMethod === 'cash' && cashReceivedCents > finalTotalCents
+    (paymentMethod === 'cash' || paymentMethod === 'split') && cashReceivedCents > finalTotalCents
       ? subCents(cashReceivedCents, finalTotalCents)
       : 0;
 
