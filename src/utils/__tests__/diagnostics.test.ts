@@ -1,40 +1,35 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import 'fake-indexeddb/auto';
 import { logDiagnostic, exportDiagnostics } from '../diagnostics';
 import { db } from '../../db/database';
 
-vi.mock('../../db/database', () => ({
-  db: {
-    diagnostics_log: {
-      add: vi.fn().mockResolvedValue(1),
-      count: vi.fn().mockResolvedValue(10),
-      orderBy: vi.fn().mockReturnValue({
-        limit: vi.fn().mockReturnValue({
-          primaryKeys: vi.fn().mockResolvedValue([1, 2]),
-        }),
-        reverse: vi.fn().mockReturnValue({
-          toArray: vi.fn().mockResolvedValue([{ ts: 123, level: 'error', message: 'test' }]),
-        }),
-      }),
-      bulkDelete: vi.fn().mockResolvedValue(true),
-    },
-  },
-}));
-
 describe('diagnostics', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    await db.diagnostics_log.clear();
   });
 
   it('logs diagnostic successfully', async () => {
     await logDiagnostic('error', 'Test error', { foo: 'bar' });
-    expect(db.diagnostics_log.add).toHaveBeenCalled();
+    const count = await db.diagnostics_log.count();
+    expect(count).toBeGreaterThanOrEqual(1);
   });
 
   it('deletes old logs if count > 500', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (db.diagnostics_log.count as any).mockResolvedValueOnce(505);
-    await logDiagnostic('warn', 'Test warn');
-    expect(db.diagnostics_log.bulkDelete).toHaveBeenCalled();
+    // Generate 505 logs
+    const logs = Array.from({ length: 505 }).map((_, i) => ({
+      ts: Date.now() + i,
+      level: 'warn' as const,
+      message: 'Test warn',
+    }));
+    await db.diagnostics_log.bulkAdd(logs);
+
+    // Add one more to trigger cleanup
+    await logDiagnostic('warn', 'Trigger cleanup');
+
+    const count = await db.diagnostics_log.count();
+    expect(count).toBeLessThanOrEqual(500);
   });
 
   it('exports diagnostics safely', async () => {
@@ -54,81 +49,67 @@ describe('diagnostics', () => {
   });
 
   describe('window event handlers', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let errorCallback: any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let rejectionCallback: any;
-
-    beforeEach(() => {
-      vi.spyOn(window, 'addEventListener').mockImplementation((event, cb) => {
-        if (event === 'error') errorCallback = cb;
-        if (event === 'unhandledrejection') rejectionCallback = cb;
-        // Do not call original to avoid vitest infinite loops
-      });
-      // Force re-evaluation of diagnostics.ts to capture the listeners
-      vi.resetModules();
-    });
-
     it('handles window error events', async () => {
-      // Import here so the listeners get attached AFTER our spy
-      await import('../diagnostics');
-      const errorEvent = new ErrorEvent('error', {
-        message: 'Uncaught Error: test',
-        filename: 'test.js',
-        lineno: 10,
-      });
-      if (errorCallback) errorCallback(errorEvent);
-      // Wait for async db call
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
+      window.dispatchEvent(
+        new ErrorEvent('error', {
+          message: 'Uncaught Error: test',
+          filename: 'test.js',
+          lineno: 10,
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
     });
 
     it('handles unhandledrejection events', async () => {
-      await import('../diagnostics');
-      const rejectionEvent = new PromiseRejectionEvent('unhandledrejection', {
-        promise: Promise.resolve(),
-        reason: new Error('reject reason'),
-      });
-      // We don't dispatch it, we just call the handler
-      if (rejectionCallback) rejectionCallback(rejectionEvent);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
+      window.dispatchEvent(
+        new PromiseRejectionEvent('unhandledrejection', {
+          promise: Promise.resolve(),
+          reason: new Error('reject reason'),
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
     });
 
     it('handles unhandledrejection string reason', async () => {
-      await import('../diagnostics');
-      const rejectionEvent = new PromiseRejectionEvent('unhandledrejection', {
-        promise: Promise.resolve(),
-        reason: 'string reason',
-      });
-      if (rejectionCallback) rejectionCallback(rejectionEvent);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
+      window.dispatchEvent(
+        new PromiseRejectionEvent('unhandledrejection', {
+          promise: Promise.resolve(),
+          reason: 'string reason',
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
     });
 
     it('handles unhandledrejection object reason', async () => {
-      await import('../diagnostics');
-      const rejectionEvent = new PromiseRejectionEvent('unhandledrejection', {
-        promise: Promise.resolve(),
-        reason: { a: 1 },
-      });
-      if (rejectionCallback) rejectionCallback(rejectionEvent);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
+      window.dispatchEvent(
+        new PromiseRejectionEvent('unhandledrejection', {
+          promise: Promise.resolve(),
+          reason: { a: 1 },
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
     });
 
     it('handles unhandledrejection unstringifiable reason', async () => {
-      await import('../diagnostics');
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const cyclic: any = {};
+      const cyclic: Record<string, unknown> = {};
       cyclic.a = cyclic;
-      const rejectionEvent = new PromiseRejectionEvent('unhandledrejection', {
-        promise: Promise.resolve(),
-        reason: cyclic,
-      });
-      if (rejectionCallback) rejectionCallback(rejectionEvent);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(db.diagnostics_log.add).toHaveBeenCalled();
+      window.dispatchEvent(
+        new PromiseRejectionEvent('unhandledrejection', {
+          promise: Promise.resolve(),
+          reason: cyclic,
+        })
+      );
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const count = await db.diagnostics_log.count();
+      expect(count).toBeGreaterThanOrEqual(1);
     });
   });
 });

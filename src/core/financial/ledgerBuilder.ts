@@ -7,18 +7,20 @@ export interface LedgerBuilderInput {
   isDebtSettlement: boolean;
   isNetReturn: boolean;
   advancePayment: number;
-  paymentMethod: 'cash' | 'credit';
+  paymentMethod: 'cash' | 'credit' | 'split';
   addChangeToCredit: boolean;
   effectiveTotal: number;
   newDebtFromSale: number;
   usedCreditBalance: number;
   surplusToCredit: number;
+  cardAmount?: number;
 }
 
 export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   const { now, newDocId, isDebtSettlement, isNetReturn, paymentMethod, addChangeToCredit } = input;
 
   const advancePayment = roundMoney(input.advancePayment);
+  const cardAmount = roundMoney(input.cardAmount || 0);
   const effectiveTotal = roundMoney(input.effectiveTotal);
   const newDebtFromSale = roundMoney(input.newDebtFromSale);
   const usedCreditBalance = roundMoney(input.usedCreditBalance);
@@ -26,9 +28,14 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   let surplusToCredit = roundMoney(input.surplusToCredit);
 
   // Adjust for addChangeToCredit
-  if (!isNetReturn && !isDebtSettlement && paymentMethod === 'cash') {
-    if (moneyGt(advancePayment, effectiveTotal) && addChangeToCredit) {
-      surplusToCredit = subMoney(advancePayment, effectiveTotal);
+  if (
+    !isNetReturn &&
+    !isDebtSettlement &&
+    (paymentMethod === 'cash' || paymentMethod === 'split')
+  ) {
+    const totalPaid = advancePayment + cardAmount;
+    if (moneyGt(totalPaid, effectiveTotal) && addChangeToCredit) {
+      surplusToCredit = subMoney(totalPaid, effectiveTotal);
     }
   }
 
@@ -84,9 +91,15 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   } else {
     // Normal Sale
     let cashAmount = advancePayment;
+    const totalPaid = cashAmount + cardAmount;
 
-    if (paymentMethod === 'cash' && !addChangeToCredit && moneyGt(cashAmount, effectiveTotal)) {
-      cashAmount = effectiveTotal;
+    if (
+      (paymentMethod === 'cash' || paymentMethod === 'split') &&
+      !addChangeToCredit &&
+      moneyGt(totalPaid, effectiveTotal)
+    ) {
+      const overpaid = subMoney(totalPaid, effectiveTotal);
+      cashAmount = Math.max(0, subMoney(cashAmount, overpaid));
     }
 
     entries.push({
@@ -107,6 +120,18 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
         debit: cashAmount,
         credit: 0,
         description: 'مبيعات نقدي',
+        documentRef: newDocId,
+      });
+    }
+
+    if (moneyGt(cardAmount, 0)) {
+      entries.push({
+        id: `LED-${now}-CRD`,
+        date: dateStr,
+        account: 'Bank',
+        debit: cardAmount,
+        credit: 0,
+        description: 'مبيعات بطاقة بنكية / بريدي موب',
         documentRef: newDocId,
       });
     }

@@ -1,7 +1,7 @@
 import { logger } from '../../../../shared/utils/logger';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 export type PriceMode = 'retail' | 'wholesale';
-export type PaymentMethod = 'cash' | 'credit';
+export type PaymentMethod = 'cash' | 'credit' | 'split';
 import type { Product, CartItem } from '../../../../shared/types';
 import { calculateCartTotals } from '../../../../core/financial/cartMath';
 import { CartLineSchema } from '../../../../schemas/zodSchemas';
@@ -31,6 +31,7 @@ export const useCartLogic = () => {
   const [globalDiscount, setGlobalDiscount] = useState(0);
   const [isReturnMode, setIsReturnMode] = useState(false);
   const [cashReceived, setCashReceived] = useState(0);
+  const [cardReceived, setCardReceived] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const creditMarkupPct = (settings.creditMarkupPct || 0) / 100;
 
@@ -131,6 +132,7 @@ export const useCartLogic = () => {
     setCart([]);
     setGlobalDiscount(0);
     setCashReceived(0);
+    setCardReceived(0);
     setIsReturnMode(false);
     setPaymentMethod('cash');
   }, []);
@@ -143,8 +145,14 @@ export const useCartLogic = () => {
   }, []);
 
   const { subtotal, total, itemCount, changeDue, appliedDiscount } = useMemo(() => {
-    return calculateCartTotals(cart, globalDiscount, isReturnMode, cashReceived, paymentMethod);
-  }, [cart, globalDiscount, isReturnMode, cashReceived, paymentMethod]);
+    return calculateCartTotals(
+      cart,
+      globalDiscount,
+      isReturnMode,
+      cashReceived + cardReceived,
+      paymentMethod
+    );
+  }, [cart, globalDiscount, isReturnMode, cashReceived, cardReceived, paymentMethod]);
 
   // Broadcast to Customer Display
   useEffect(() => {
@@ -164,11 +172,13 @@ export const useCartLogic = () => {
     toggleItemPriceMode,
     isReturnMode,
     cashReceived,
+    cardReceived,
     paymentMethod,
     creditMarkupPct,
     setGlobalDiscount,
     setIsReturnMode,
     setCashReceived,
+    setCardReceived,
     setPaymentMethod,
     addToCart,
     updateQty,

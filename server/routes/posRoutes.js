@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const router = express.Router();
 const EPS = 1e-6;
 const { db, recordStockLedgerEntry } = require('../db');
-const { requireRole } = require('../middleware/auth');
+const { requireRole, requireAuth } = require('../middleware/auth');
 const { validateCheckout } = require('../middleware/validate');
 const { idem } = require('../services/idempotencyService');
 const { logAudit } = require('../services/auditService');
@@ -32,6 +32,7 @@ const {
   ledgerAmountFields,
   validateFinancials,
 } = require('./treasuryRoutes');
+const { parseSaleTimestampUtc } = require('../utils/time');
 
 const safeJsonParse = (value, fallback) => {
   if (value === null || value === undefined || value === '') return fallback;
@@ -42,6 +43,26 @@ const safeJsonParse = (value, fallback) => {
     return fallback;
   }
 };
+
+function parseDocJsonFields(doc) {
+  if (!doc) return doc;
+  const out = { ...doc };
+  if (typeof out.details === 'string') out.details = safeJsonParse(out.details, {});
+  if (typeof out.metadata === 'string') out.metadata = safeJsonParse(out.metadata, {});
+  return out;
+}
+
+function isCancelableInvoice(doc) {
+  if (!doc) return false;
+  // Scope is Sales Invoice cancellation only. Returns/payments/cashflow/purchases use their own workflows.
+  return doc.type === 'sale';
+}
+
+function normalizeCancelReason(reason) {
+  if (reason === undefined || reason === null) return '';
+  const s = String(reason).trim();
+  return s.length > 500 ? s.slice(0, 500) : s;
+}
 
 // io shim so moved handlers keep calling io.emit(...) verbatim
 let _io = null;
@@ -94,10 +115,179 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
 
 // voice-command moved to aiRoutes.js
 
+const { lockDateGuard } = require('../middleware/lockDateGuard');
+
+// ==========================================
+// ❌ إلغاء فاتورة مبيعات (Cancel Sale Invoice)
+// ==========================================
+router.post(
+  '/invoices/:invoiceId/cancel',
+  requireAuth,
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  (req, res) => {
+    const { invoiceId } = req.params;
+    const { idempotencyKey, reason } = req.body || {};
+
+    if (!idempotencyKey || typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
+      return res.status(400).json({
+        success: false,
+        code: 'VALIDATION_ERROR',
+        error: 'idempotencyKey required',
+      });
+    }
+
+    const normalizedKey = idempotencyKey.trim();
+    const normalizedReason = normalizeCancelReason(reason);
+
+    const respondDuplicate = cancellation => {
+      const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(cancellation.invoiceId);
+      return res.json({
+        success: true,
+        duplicate: true,
+        invoice: parseDocJsonFields(doc),
+        cancellation,
+      });
+    };
+
+    const seen = db
+      .prepare('SELECT * FROM invoice_cancellations WHERE idempotencyKey = ?')
+      .get(normalizedKey);
+    if (seen) return respondDuplicate(seen);
+
+    try {
+      let updatedDoc;
+      let cancellation;
+
+      db.transaction(() => {
+        const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
+        if (!doc) {
+          const err = new Error('Invoice not found');
+          err.status = 404;
+          err.code = 'INVOICE_NOT_FOUND';
+          throw err;
+        }
+
+        if (!isCancelableInvoice(doc)) {
+          const err = new Error('Only sale invoices can be cancelled');
+          err.status = 400;
+          err.code = 'INVOICE_NOT_CANCELABLE';
+          throw err;
+        }
+
+        if (doc.status === 'cancelled' || doc.cancelledAt) {
+          const existingForInvoice = db
+            .prepare(
+              'SELECT * FROM invoice_cancellations WHERE invoiceId = ? ORDER BY cancelledAt ASC LIMIT 1'
+            )
+            .get(invoiceId);
+
+          if (existingForInvoice) {
+            cancellation = existingForInvoice;
+            updatedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
+            return;
+          }
+
+          const err = new Error('Invoice already cancelled');
+          err.status = 409;
+          err.code = 'INVOICE_ALREADY_CANCELLED';
+          throw err;
+        }
+
+        const cancellationId = 'CANCEL-' + crypto.randomUUID();
+        const nowStr = new Date().toISOString();
+        const actor = req.user?.username || 'unknown';
+        const metadata = {
+          ip: req.ip || null,
+          userRole: req.user?.role || null,
+          userId: req.user?.uid || null,
+        };
+
+        db.prepare(
+          `INSERT INTO invoice_cancellations
+            (id, invoiceId, idempotencyKey, reason, cancelledBy, cancelledAt, previousStatus, metadata)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          cancellationId,
+          invoiceId,
+          normalizedKey,
+          normalizedReason,
+          actor,
+          nowStr,
+          doc.status || null,
+          JSON.stringify(metadata)
+        );
+
+        db.prepare(
+          `UPDATE documents
+           SET status = 'cancelled',
+               cancelledAt = ?,
+               cancelledBy = ?,
+               cancelReason = ?,
+               cancelIdempotencyKey = ?
+           WHERE id = ?`
+        ).run(nowStr, actor, normalizedReason, normalizedKey, invoiceId);
+
+        updatedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
+        cancellation = db
+          .prepare('SELECT * FROM invoice_cancellations WHERE id = ?')
+          .get(cancellationId);
+      })();
+
+      logAudit(
+        req.user ? req.user.username : 'system',
+        'INVOICE_CANCEL',
+        'document',
+        invoiceId,
+        {
+          idempotencyKey: normalizedKey,
+          reason: normalizedReason,
+          cancellationId: cancellation?.id,
+          previousStatus: cancellation?.previousStatus,
+        },
+        req.ip
+      );
+
+      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+      io.emit('invoice_cancelled', {
+        invoiceId,
+        cancellation,
+        document: updatedDoc,
+      });
+      if (broadcastLiveTicker) broadcastLiveTicker();
+
+      return res.json({
+        success: true,
+        duplicate: false,
+        invoice: parseDocJsonFields(updatedDoc),
+        cancellation,
+      });
+    } catch (error) {
+      if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+        const again = db
+          .prepare('SELECT * FROM invoice_cancellations WHERE idempotencyKey = ?')
+          .get(normalizedKey);
+        if (again) return respondDuplicate(again);
+      }
+
+      if (error.status) {
+        return res.status(error.status).json({
+          success: false,
+          code: error.code,
+          error: error.message,
+        });
+      }
+
+      console.error('Cancel Invoice Error:', error);
+      return res.status(500).json({ success: false, error: 'Cancel invoice failed' });
+    }
+  }
+);
+
 // 🚀 نقطة الدفع (ACID Transaction + Delta Sync)
 // [NEW ENDPOINT FOR PHASE 5]
-router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
-  const { originalDocId, items, refundMethod, reason, idempotencyKey } = req.body;
+router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
+  let { originalDocId, items, refundMethod, reason, idempotencyKey } = req.body;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
   if (!originalDocId) return res.status(400).json({ error: 'originalDocId required' });
   if (!Array.isArray(items) || items.length === 0)
@@ -129,6 +319,39 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         .prepare('SELECT * FROM documents WHERE id = ? AND type = ?')
         .get(originalDocId, 'sale');
       if (!origDoc) throw new Error('Original sale document not found or invalid');
+
+      // 2.1) 24-Hour Time Limit Check (Fail-Closed, Deterministic UTC)
+      const rawDate = origDoc.date || origDoc.createdAt;
+      const saleDate = parseSaleTimestampUtc(rawDate);
+      const now = Date.now();
+      const oneDayMs = 24 * 60 * 60 * 1000;
+      if (isNaN(saleDate) || saleDate <= 0 || now - saleDate > oneDayMs) {
+        const err = new Error(
+          'Return period expired: returns are only allowed within 24 hours of purchase'
+        );
+        err.code = 'RETURN_PERIOD_EXPIRED';
+        throw err;
+      }
+
+      const origMetadata = safeJsonParse(origDoc.metadata, {});
+      let forcedCreditOverride = false;
+      let targetCustomer = null;
+      if (origMetadata.customerId) {
+        targetCustomer = db
+          .prepare(
+            'SELECT currentDebt, currentDebtCents, creditBalance, creditBalanceCents FROM customers WHERE id = ?'
+          )
+          .get(origMetadata.customerId);
+        const debt = targetCustomer
+          ? readMoneyCents(targetCustomer, 'currentDebtCents', 'currentDebt')
+          : 0;
+        if (debt > 0) {
+          if (refundMethod !== 'credit') {
+            forcedCreditOverride = true;
+          }
+          refundMethod = 'credit'; // Force credit deduction if customer has outstanding debt
+        }
+      }
       const _parsed = safeJsonParse(origDoc.details, {});
       const origItems = Array.isArray(_parsed) ? _parsed : _parsed.cart || [];
 
@@ -368,7 +591,11 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
         amount: refundAmount,
         status: 'completed',
         details: docDetails,
-        metadata: safeJsonParse(origDoc.metadata, {}),
+        metadata: {
+          ...safeJsonParse(origDoc.metadata, {}),
+          refundMethod,
+          forcedCreditOverride: Boolean(forcedCreditOverride),
+        },
       };
 
       db.prepare(
@@ -384,18 +611,42 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
       );
 
       // 7) Adjust Customer Balances if AR
-      if (refundMethod === 'credit') {
-        const metadata = safeJsonParse(origDoc.metadata, {});
-        if (metadata.customerId) {
-          // If refund is credited, currentDebt decreases OR creditBalance increases
+      if (refundMethod === 'credit' && origMetadata.customerId) {
+        const freshCust = db
+          .prepare(
+            'SELECT currentDebt, currentDebtCents, creditBalance, creditBalanceCents FROM customers WHERE id = ?'
+          )
+          .get(origMetadata.customerId);
+        if (freshCust) {
+          const currentDebtCents = readMoneyCents(freshCust, 'currentDebtCents', 'currentDebt');
+          const currentCreditBalanceCents = readMoneyCents(
+            freshCust,
+            'creditBalanceCents',
+            'creditBalance'
+          );
+
+          const debtDeductionCents = Math.min(refundAmountCents, currentDebtCents);
+          const excessCreditCents = refundAmountCents - debtDeductionCents;
+
+          const newDebtCents = currentDebtCents - debtDeductionCents;
+          const newCreditBalanceCents = currentCreditBalanceCents + excessCreditCents;
+
           db.prepare(
             `
             UPDATE customers
-            SET creditBalance = creditBalance + MAX(0, ? - currentDebt),
-                currentDebt   = MAX(0, currentDebt - ?)
+            SET currentDebtCents   = ?,
+                currentDebt        = ?,
+                creditBalanceCents = ?,
+                creditBalance      = ?
             WHERE id = ?
           `
-          ).run(refundAmount, refundAmount, metadata.customerId);
+          ).run(
+            newDebtCents,
+            fromCents(newDebtCents),
+            newCreditBalanceCents,
+            fromCents(newCreditBalanceCents),
+            origMetadata.customerId
+          );
         }
       }
 
@@ -407,7 +658,12 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
       io.emit('products_delta', updatedProducts);
     }
 
-    return res.json({ success: true, document: resultDoc, products: updatedProducts });
+    return res.json({
+      success: true,
+      document: resultDoc,
+      products: updatedProducts,
+      forcedCreditOverride: Boolean(resultDoc.metadata?.forcedCreditOverride),
+    });
   } catch (error) {
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
       const again = idem.find(idempotencyKey);
@@ -419,12 +675,17 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
       'Original sale line missing cost',
     ];
     if (
+      error.code === 'RETURN_PERIOD_EXPIRED' ||
       validationMsgs.includes(error.message) ||
       /^Product .* was not in original sale$/.test(error.message) ||
       /^Cannot return more than sold/.test(error.message) ||
       /^Cumulative return exceeds sold/.test(error.message)
     ) {
-      return res.status(400).json({ success: false, error: error.message });
+      return res.status(400).json({
+        success: false,
+        code: error.code || 'VALIDATION_ERROR',
+        error: error.message,
+      });
     }
     console.error('Return Error:', error);
     return res.status(500).json({ success: false, error: error.message });
@@ -434,6 +695,7 @@ router.post('/returns', requireRole('admin', 'manager'), (req, res) => {
 router.post(
   '/checkout',
   requireRole('admin', 'manager', 'cashier'),
+  lockDateGuard,
   validateCheckout,
   asyncHandler(async (req, res) => {
     const {
@@ -441,15 +703,43 @@ router.post(
       customerId,
       paymentMethod,
       amountPaid,
+      amountPaidCents,
+      cardPaid,
+      cardPaidCents,
       addChangeToCredit,
       idempotencyKey,
       clientTotal,
+      clientTotalCents,
       globalDiscount, // M2: order-level discount in currency units (default 0)
+      globalDiscountCents,
       creditMarkupPct = 0, // M4: apply credit markup on backend
       newDoc,
       entries,
     } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+
+    // Phase 4.0: Cents transition support
+    const resolvedAmountPaidCents =
+      amountPaidCents !== undefined
+        ? amountPaidCents
+        : amountPaid !== undefined && amountPaid !== null
+          ? toCents(amountPaid)
+          : undefined;
+    const resolvedCardPaidCents =
+      cardPaidCents !== undefined
+        ? cardPaidCents
+        : cardPaid !== undefined && cardPaid !== null
+          ? toCents(cardPaid)
+          : 0;
+    const resolvedGlobalDiscountCents =
+      globalDiscountCents !== undefined ? globalDiscountCents : toCents(globalDiscount || 0);
+    const resolvedClientTotalCents =
+      clientTotalCents !== undefined
+        ? clientTotalCents
+        : clientTotal !== undefined && clientTotal !== null
+          ? toCents(clientTotal)
+          : undefined;
+
     const respondDuplicate = documentId => {
       const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId);
       if (doc && typeof doc.details === 'string') {
@@ -474,7 +764,11 @@ router.post(
     const rejected = rejectNonWholeDinars(res, ledgerAmountFields(newDoc, entries));
     if (rejected) return;
 
-    const cartRejected = rejectNonWholeDinars(res, { amountPaid, globalDiscount });
+    const cartRejected = rejectNonWholeDinars(res, {
+      amountPaid:
+        resolvedAmountPaidCents !== undefined ? fromCents(resolvedAmountPaidCents) : undefined,
+      globalDiscount: fromCents(resolvedGlobalDiscountCents),
+    });
     if (cartRejected) return;
 
     // CASHFLOW INTERCEPT
@@ -584,8 +878,9 @@ router.post(
             if (wsCents > 0) lineSellCents = wsCents;
           }
 
-          if (item.price !== undefined) {
-            const customCents = toCents(item.price);
+          if (item.priceCents !== undefined || item.price !== undefined) {
+            const customCents =
+              item.priceCents !== undefined ? item.priceCents : toCents(item.price);
             if (customCents < lineBuyCents) {
               throw new Error(
                 `السعر المدخل للمنتج ${prod.name} (${fromCents(customCents)}) يقل عن سعر الشراء (${fromCents(lineBuyCents)})!`
@@ -658,7 +953,7 @@ router.post(
 
         // === M2: server-authoritative order-level discount ===
         const subtotalCents = cartTotalCents;
-        const discountCents = toCents(globalDiscount || 0);
+        const discountCents = resolvedGlobalDiscountCents;
         if (discountCents < 0) {
           const err = new Error('discount cannot be negative');
           err.code = 'NEGATIVE_DISCOUNT';
@@ -712,7 +1007,22 @@ router.post(
         }
 
         let amountPaidCents =
-          amountPaid !== undefined && amountPaid !== null ? toCents(amountPaid) : settledTotalCents;
+          resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
+            ? resolvedAmountPaidCents
+            : settledTotalCents;
+
+        if (paymentMethod === 'split') {
+          const cashCents =
+            resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
+              ? resolvedAmountPaidCents
+              : 0;
+          if (settledTotalCents > 0 && resolvedCardPaidCents > settledTotalCents) {
+            const err = new Error('CARD_PAYMENT_EXCEEDS_TOTAL');
+            err.code = 'CARD_PAYMENT_EXCEEDS_TOTAL';
+            throw err;
+          }
+          amountPaidCents = cashCents + resolvedCardPaidCents;
+        }
 
         if (amountPaidCents < 0) {
           const err = new Error('amountPaid cannot be negative');
@@ -777,10 +1087,11 @@ router.post(
           belowCogs,
         };
 
-        if (clientTotal !== undefined && clientTotal !== null) {
-          const diff = Math.abs(clientTotal - effectiveTotal);
-          if (diff > 0.01) {
-            details.auditNote = `clientTotal (${clientTotal}) vs serverTotal (${effectiveTotal})`;
+        if (resolvedClientTotalCents !== undefined && resolvedClientTotalCents !== null) {
+          const diffCents = Math.abs(resolvedClientTotalCents - calcCents.effectiveTotal);
+          if (diffCents > 1) {
+            // more than 1 cent diff
+            details.auditNote = `clientTotal (${fromCents(resolvedClientTotalCents)}) vs serverTotal (${effectiveTotal})`;
           }
         }
 
@@ -821,7 +1132,10 @@ router.post(
           newDocId: docId,
           isDebtSettlement: cartTotalCents === 0 && amountPaidCents > 0,
           isNetReturn: isReturn,
-          advancePayment: fromCents(amountPaidCents),
+          advancePayment: fromCents(
+            paymentMethod === 'split' ? resolvedAmountPaidCents || 0 : amountPaidCents
+          ),
+          cardAmount: fromCents(resolvedCardPaidCents),
           paymentMethod,
           addChangeToCredit,
           effectiveTotal: Math.abs(effectiveTotal),
@@ -937,6 +1251,14 @@ router.post(
 
       if (error && error.code === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
         return res.status(400).json({ error: 'discount cannot exceed subtotal' });
+      }
+
+      if (error && error.code === 'CARD_PAYMENT_EXCEEDS_TOTAL') {
+        return res.status(400).json({
+          success: false,
+          code: 'CARD_PAYMENT_EXCEEDS_TOTAL',
+          error: 'مبلغ الدفع بالبطاقة لا يمكن أن يتجاوز إجمالي الفاتورة',
+        });
       }
 
       if (error.message === 'UNDERPAID_ANONYMOUS') {

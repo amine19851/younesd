@@ -51,4 +51,4 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { authMiddleware, requireRole };
+module.exports = { authMiddleware, requireRole, requireAuth: authMiddleware };

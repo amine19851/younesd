@@ -77,7 +77,7 @@ describe('Backup and Restore Integration', () => {
     `);
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     // Cleanup everything
     if (db) {
       try {
@@ -88,15 +88,15 @@ describe('Backup and Restore Integration', () => {
     }
 
     // Slight delay to ensure Windows releases file locks
-    setTimeout(() => {
-      try {
-        if (fs.existsSync(testDbDir)) {
-          fs.rmSync(testDbDir, { recursive: true, force: true });
-        }
-      } catch (e) {
-        console.warn('Cleanup error:', e);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      if (fs.existsSync(testDbDir)) {
+        fs.rmSync(testDbDir, { recursive: true, force: true, maxRetries: 3 });
       }
-    }, 100);
+    } catch (e) {
+      // Ignore EPERM on Windows
+      console.warn('Cleanup error ignored:', e);
+    }
   });
 
   it('should backup, mutate data, and restore back to original state perfectly', async () => {

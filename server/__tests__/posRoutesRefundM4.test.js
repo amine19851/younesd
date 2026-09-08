@@ -706,4 +706,49 @@ describe('M4 Refund Parity', () => {
       .get(productId).shopStock;
     expect(stockAfterReplay).toBe(stockAfterFirstReturn);
   });
+
+  it('15. Customer with outstanding debt -> return forces credit and reduces debtCents without ReferenceError', async () => {
+    const custInfo = db
+      .prepare(
+        'INSERT INTO customers (name, phone, currentDebt, currentDebtCents, creditBalance, creditBalanceCents) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('Debtor Customer', '0555000000', 50, 5000, 0, 0);
+    const debtorId = custInfo.lastInsertRowid;
+
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1, isScale: false, subtotal: 20 }],
+        amountPaid: 20,
+        customerId: debtorId,
+        idempotencyKey: 'chk-debtor-' + Date.now(),
+      }),
+    });
+    expect(checkoutRes.status).toBe(200);
+    const checkoutBody = await checkoutRes.json();
+    const saleId = checkoutBody.document.id;
+
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 1 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'IDEM-DEBT-RETURN-' + Date.now(),
+      }),
+    });
+
+    const body = await returnRes.json();
+    expect(returnRes.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.forcedCreditOverride).toBe(true);
+
+    const updatedCust = db
+      .prepare('SELECT currentDebtCents, currentDebt FROM customers WHERE id = ?')
+      .get(debtorId);
+    expect(updatedCust.currentDebtCents).toBe(3000);
+    expect(updatedCust.currentDebt).toBe(30);
+  });
 });

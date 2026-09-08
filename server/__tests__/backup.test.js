@@ -25,9 +25,32 @@ describe('Backup and Restore (Server)', () => {
   });
 
   afterAll(() => {
-    if (fs.existsSync(backupDest)) fs.unlinkSync(backupDest);
-    if (fs.existsSync(backupDest + '.manifest.json')) fs.unlinkSync(backupDest + '.manifest.json');
-    if (fs.existsSync(tempRestoreDbPath)) fs.unlinkSync(tempRestoreDbPath);
+    try {
+      if (fs.existsSync(backupDest)) fs.unlinkSync(backupDest);
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (fs.existsSync(backupDest + '.manifest.json'))
+        fs.unlinkSync(backupDest + '.manifest.json');
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (fs.existsSync(tempRestoreDbPath)) fs.unlinkSync(tempRestoreDbPath);
+    } catch {
+      /* ignore */
+    }
+    try {
+      const rollbacks = fs
+        .readdirSync(currentDir)
+        .filter(f => f.startsWith('test_restored.sqlite.rollback-'));
+      for (const f of rollbacks) {
+        fs.unlinkSync(path.join(currentDir, f));
+      }
+    } catch {
+      /* ignore */
+    }
     try {
       db.exec(`DROP TABLE IF EXISTS test_backup_tbl`);
     } catch {
@@ -75,7 +98,11 @@ describe('Backup and Restore (Server)', () => {
       verifyBackupFile(tinyPath, db, 1024);
     }).toThrow(/BACKUP_TOO_SMALL/);
 
-    if (fs.existsSync(tinyPath)) fs.unlinkSync(tinyPath);
+    try {
+      if (fs.existsSync(tinyPath)) fs.unlinkSync(tinyPath);
+    } catch {
+      /* ignore */
+    }
   });
 
   it('T3: Corrupt byte throws in verify', async () => {
@@ -102,7 +129,11 @@ describe('Backup and Restore (Server)', () => {
       verifyBackupFile(corruptPath, db, 0);
     }).toThrow(/BACKUP_VERIFY_FAILED|file is not a database|database disk image is malformed/);
 
-    if (fs.existsSync(corruptPath)) fs.unlinkSync(corruptPath);
+    try {
+      if (fs.existsSync(corruptPath)) fs.unlinkSync(corruptPath);
+    } catch {
+      /* ignore */
+    }
   });
 
   it('T4: restoreBackup verified source and integrity', () => {

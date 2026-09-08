@@ -51,6 +51,10 @@ export interface InventorySlice {
     totalAmount: number,
     invoiceNumber?: string
   ) => Promise<void>;
+  cancelInvoice: (
+    invoiceId: string,
+    body: import('../api/client').CancelInvoiceBody
+  ) => Promise<{ queued: boolean; idempotencyKey: string }>;
 }
 
 export interface SalesSlice {

@@ -31,7 +31,10 @@ export interface Customer {
   name: string;
   phone?: string;
   debt: number;
+  currentDebt?: number;
+  currentDebtCents?: number;
   creditBalance: number;
+  creditBalanceCents?: number;
   loyaltyPoints: number | null;
   lifetimeValue: number | null;
   creditLimit: number | null;
@@ -62,7 +65,7 @@ export interface HeldCart {
   timestamp: number;
   cart: CartItem[];
   customer: Customer | null;
-  paymentMethod?: 'cash' | 'credit';
+  paymentMethod?: 'cash' | 'credit' | 'split';
 }
 
 export interface LedgerEntry {
@@ -119,6 +122,10 @@ export interface ErpDocument {
   reference?: string;
   metadata?: unknown;
   isVoided?: boolean;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+  cancelIdempotencyKey?: string;
 }
 
 export interface Transaction {

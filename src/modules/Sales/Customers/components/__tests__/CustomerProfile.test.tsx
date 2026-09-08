@@ -1,0 +1,107 @@
+import React from 'react';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { CustomerProfile } from '../CustomerProfile';
+import type { LedgerEntry } from '../CustomerLedger';
+
+vi.mock('../../../../shared/utils/format', () => ({
+  formatDZD: (n: number) => `DZD ${n}`,
+}));
+
+vi.mock('../../../../api/client', () => ({
+  api: {
+    customers: {
+      getLedger: vi.fn().mockResolvedValue([]),
+    },
+  },
+}));
+
+describe('CustomerProfile', () => {
+  it('renders customer info and handles reconcile click', () => {
+    const customer = {
+      id: '1',
+      name: 'Test Customer',
+      debt: 0,
+      creditBalanceCents: 500,
+      creditBalance: 5,
+      loyaltyPoints: null,
+      lifetimeValue: null,
+      creditLimit: null,
+      balance: 0,
+    };
+
+    render(
+      <CustomerProfile
+        customer={customer}
+        ledgerEntries={[]}
+        onBack={vi.fn()}
+        onEdit={vi.fn()}
+        onCollectPayment={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Test Customer')).toBeDefined();
+
+    const reconcileBtn = screen.getByText('تسوية الرصيد');
+    expect(reconcileBtn).toBeDefined();
+
+    // Test that the modal opens (it might throw or just log, but the state should update)
+    fireEvent.click(reconcileBtn);
+  });
+
+  it('renders ledger entries correctly', () => {
+    const customer = {
+      id: '2',
+      name: 'Ledger Customer',
+      debt: 100,
+      creditBalanceCents: 0,
+      creditBalance: 0,
+      loyaltyPoints: null,
+      lifetimeValue: null,
+      creditLimit: null,
+      balance: 100,
+    };
+
+    const ledgerEntries = [
+      {
+        id: 'e1',
+        documentRef: 'doc-sale-1',
+        date: '2023-01-01T10:00:00.000Z',
+        type: 'credit_sale',
+        amount: 100,
+        description: 'Test sale',
+        balanceAfter: 100,
+      },
+      {
+        id: 'e2',
+        documentRef: 'doc-pay-1',
+        date: '2023-01-02T10:00:00.000Z',
+        type: 'payment',
+        amount: 50,
+        description: 'Test payment',
+        balanceAfter: 50,
+      },
+    ];
+
+    render(
+      <CustomerProfile
+        customer={customer}
+        ledgerEntries={ledgerEntries as LedgerEntry[]}
+        onBack={vi.fn()}
+        onEdit={vi.fn()}
+        onCollectPayment={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Ledger Customer')).toBeDefined();
+    expect(screen.getByText('2023-01-01T10:00:00.000Z')).toBeDefined();
+    expect(screen.getByText('2023-01-02T10:00:00.000Z')).toBeDefined();
+
+    // Click the receipt button for the payment entry to open ReceiptVoucherModal
+    const receiptBtn = screen.getAllByText('doc-pay-1')[0]!;
+    fireEvent.click(receiptBtn);
+
+    // ReceiptVoucherModal should be opened
+    expect(screen.getAllByText('doc-pay-1').length).toBeGreaterThan(1);
+  });
+});
