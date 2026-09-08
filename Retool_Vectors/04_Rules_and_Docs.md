@@ -1,8 +1,186 @@
-# Rules, State & Documentation
+# Rules & Documentation
+
+<!-- vector-sync: commit=c3c3d97 | date=2026-09-08T09:49:49.132Z | branch=shop/settings-refactor-01 -->
+
+## File: .github/workflows/ci.yml
+
+```text
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# CI-TEETH-01 — ما تحرسه كل وظيفة، مقيسًا لا مفترضًا:
+#   desktop → الحارس الحقيقي: typecheck:ratchet + lint + format:check + test:cov ثم build.
+#   server  → حارس ضيّق جدًا: فحص نحوي لـ index.js وحده + npm audit على قفل الخادم الإنتاجي.
+#             لا يشغّل أي اختبار إطلاقًا. خضرته ليست دليلًا على سلامة المنطق.
+# main غير محمي حتى الآن ⇒ لا وظيفة إلزامية. جعل desktop إلزاميًا يتم من إعدادات جيتهب لا من هذا الملف.
+
+jobs:
+  desktop:
+    name: desktop (real gate - typecheck, lint, format, tests, coverage, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      JWT_SECRET: ci-dummy-secret-not-real-min-32-characters
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: node -v
+      - run: npm ci
+      - name: Install Playwright Browsers
+        timeout-minutes: 6
+        run: npx playwright install --with-deps chromium
+      - run: npm run verify:ci:full
+
+  server:
+    name: server (narrow - syntax of index.js + prod audit, runs no tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: node -v
+      - run: npm ci
+      - run: npm run check
+        env:
+          JWT_SECRET: ci-dummy-secret-not-real-min-32-characters
+```
+
+## File: .github/workflows/main-guard.yml
+
+```text
+name: main-guard
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-guard-${{ github.ref }}
+  cancel-in-progress: false
+
+# PRO-GUARD-01 — الطبقة التي لا تُتجاوز بـ --no-verify.
+# حماية الفروع غير متاحة لهذا المستودع الخاص على الخطة الحالية (مقيس 2026-08-20: protected=false)،
+# فهذه الوظيفة تكشف أي التزام وصل إلى main بغير Pull Request وتفشل بصوت عالٍ.
+# تنبيه صريح: هذه كشف بعد الوقوع لا منع قبله. المنع الحقيقي يحتاج خطة مدفوعة.
+
+jobs:
+  no-direct-push:
+    name: main-guard (rejects commits that did not arrive through a pull request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify the new head arrived through a pull request
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          subject="$(git log -1 --format=%s "$HEAD_SHA")"
+          parents="$(git log -1 --format=%P "$HEAD_SHA" | wc -w)"
+          echo "head:     $HEAD_SHA"
+          echo "subject:  $subject"
+          echo "parents:  $parents"
+          if [ "$parents" -ge 2 ] && printf '%s' "$subject" | grep -Eq '^Merge pull request #[0-9]+'; then
+            echo "OK: merge commit produced by a pull request."
+            exit 0
+          fi
+          if printf '%s' "$subject" | grep -Eq '\(#[0-9]+\)$'; then
+            echo "OK: squash merge produced by a pull request."
+            exit 0
+          fi
+          echo "BLOCKED: this commit reached main without a pull request."
+          echo "Revert it, or reland the change through a pull request with two green checks."
+          exit 1
+```
+
+## File: .github/workflows/sentinel.yml
+
+```text
+name: Proactive Sentinel 👁️
+
+on:
+  push:
+    branches:
+      - 'dev/**'
+      - 'main'
+
+jobs:
+  sentinel-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install Playwright Browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: '🛡️ Rule Check: No Floats in DB Schema'
+        run: |
+          echo "Scanning for REAL or FLOAT or DOUBLE in migrations (excluding historical 0002 freeze)..."
+          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" server/migrations/*.sql; then
+            echo "❌ CRITICAL VIOLATION: Floating point money paths detected! Use INTEGER (cents) instead."
+            echo "See AGENTS.md #Financial invariants"
+            exit 1
+          fi
+          echo "✅ Database Schema complies with integer-cents rule."
+
+      - name: '🛡️ Rule Check: Jest vs Vitest'
+        run: |
+          echo "Scanning for accidental Jest imports..."
+          if grep -rnw 'src/' -e "import .* from 'jest'"; then
+            echo "❌ CRITICAL VIOLATION: Found Jest import! Use Vitest."
+            exit 1
+          fi
+          echo "✅ Testing framework complies with Vitest."
+
+      - name: '🧪 Gate: Run CI Ratchet'
+        run: npm run verify:ci
+        env:
+          JWT_SECRET: 'ci-sentinel-secret-key-123'
+
+      - name: 📢 Report Sentinel Success
+        if: success()
+        run: echo "Sentinel Audit Passed! The project architecture is safe."
+```
 
 ## File: AGENTS.md
 
-```md
+```markdown
 # AGENTS.md — SuperPOS (pos_system)
 
 ## Source of truth
@@ -85,6 +263,11 @@
     commit with a new SHA; it cannot be restored. Tracked as `GREEN-CHANNEL-CLOSED-01`.
 12. A pull request is merged only after its own head SHA has both checks `success`. Read
     the checks and the `merged` field in the same turn as the decision.
+13. Strict Arabic RTL Communication: All conversations, responses, summaries,
+    walkthroughs, and user interactions MUST be strictly in Arabic with Right-to-Left (RTL)
+    direction. Never communicate in English unless providing specific code symbols,
+    file paths, terminal commands, or technical IDs. This rule is durable and applies
+    across all sessions and after any application restart.
 
 ## Repository map
 
@@ -144,229 +327,117 @@
 - The change landed through a pull request whose own head SHA showed both checks `success`.
 ```
 
-## File: audit-report/AUDIT_REPORT.md
+## File: docs/ADR-001_Backend_Cents_Refactoring.md
 
-````md
-# YounesPOS Codebase Audit Report
+```markdown
+# ADR-001: Backend Cents Refactoring
 
-## 1) Executive Summary
+**Date**: 2026-09-05
+**Status**: Accepted (CTO Approved)
+**Context**: The database integer-cents migration (Wave 1.1) is complete via `0009_migrate_real_to_cents.sql`. However, the backend still reads/writes to legacy REAL columns (`amount`, `buyPrice`, etc.). The shop is not in production, allowing us to refactor safely without breaking live cashiers.
+**Decision**: We will update all Express routes to exclusively use the new `*Cents` columns and abandon the REAL columns.
+**Consequences**: The old REAL columns will become dead code and will be dropped in `0010_drop_real_columns.sql`. This ensures 100% financial accuracy (DZD Centimes).
+```
 
-The YounesPOS codebase demonstrates a strong architectural foundation (e.g., Electron hardening, integer-cent math logic). However, the backend is highly monolithic with `server/index.js` stretching over 2,500 lines. The biggest immediate risk is a security flaw where missing environment variables cause the API to default to an open, unauthenticated state. The system is close to prod-ready but requires separating backend concerns, locking down CORS/Auth, and completing strict TypeScript typings before wide deployment.
+## File: docs/CODE_AUDIT.md
 
-## 2) Metrics Table
+```markdown
+# YounesPOS Code Audit Report
 
-| Metric              | Count | Notes                                                        |
-| ------------------- | ----- | ------------------------------------------------------------ |
-| raw `fetch('/api`   | 18    | Direct fetch calls instead of centralized API clients.       |
-| `: any`             | 201   | High volume of untyped interfaces.                           |
-| `@ts-ignore`        | 12    | TypeScript compiler overrides.                               |
-| `Table<any>`        | 0     | Dexie tables are well-typed.                                 |
-| `console.`          | 156   | Lack of centralized logging mechanism.                       |
-| money `Math.round(` | 82    | Legacy math rounding still used in UI/Reports.               |
-| files > 500 lines   | 8     | Top: `server/index.js` (2582), `Suppliers/index.tsx` (1202). |
-| `TODO` / `FIXME`    | 0     | Clean slate, no inline tracker tags.                         |
+## 1. Summary
 
-## 3) Findings
+- **Total Analyzed Files:** 146 (TS/TSX/JS/JSX)
+- **Dead/Unused Files:** 30 (Identified by Knip. Primarily legacy UI components in `src/components/`, entire `src/modules/MobileApp`, and unused settings tabs).
+- **Duplicate Folders/Logic:** `src/components/Settings` vs `src/modules/Settings`. The `src/modules` architecture is the active one; `src/components` contains legacy, unused files.
+- **Typing Health:** 219 usages of `any` across the codebase.
+- **Logging Health:** 50 usages of `console.*` (mostly for errors and debugging).
+- **Giant Files (>400 lines):** 17 files, most notably:
+  - `server/index.js` (2466 lines) - MASSIVE backend monolith.
+  - `src/modules/Purchases/Suppliers/index.tsx` (1202 lines).
+  - `src/data/translations.ts` (757 lines).
+  - `src/modules/Sales/POS/index.tsx` (711 lines).
+  - `src/modules/Inventory/components/StockOperations.tsx` (657 lines).
+- **Unused Dependencies:** 14 (mostly `@capacitor/*` mobile packages, `@zxing/*`, `localtunnel`, `xlsx`, `clsx`, `tailwind-merge`).
 
-### **P0 - Critical Risks**
-
-- **ID:** P0-1
-- **Title:** API Authentication Bypass Default
-- **Area:** security
-- **Evidence:** `server/index.js:50`
-  ```javascript
-  if (!API_TOKEN) return next(); // المصادقة غير مفعّلة
-  ```
-````
-
-- **Impact:** If `API_TOKEN` is unset in `.env`, all endpoints become public and unauthenticated, allowing arbitrary DB writes.
-- **Recommended fix:** Fail server startup if `API_TOKEN` is missing, or strictly require it.
-- **Roadmap phase:** 7
-- **Status:** not-started
-
-### **P1 - Correctness & Reliability Risks**
-
-- **ID:** P1-1
-- **Title:** God Object / Monolithic Server File
-- **Area:** architecture
-- **Evidence:** `server/index.js` lines 1-2582
-- **Impact:** Mixes Express setup, Socket.io, Gemini AI, SQLite schemas, checkout math, and file systems in one file.
-- **Recommended fix:** Split into modular routes and controllers.
-- **Roadmap phase:** 4
-- **Status:** not-started
-
-- **ID:** P1-2
-- **Title:** Permissive CORS Default
-- **Area:** security
-- **Evidence:** `server/index.js:18`
-  ```javascript
-  const corsOptions = ALLOWED_ORIGINS.length > 0 ? { origin: ALLOWED_ORIGINS } : { origin: '*' };
-  ```
-- **Impact:** Network attacks can target the backend if the config is omitted in production.
-- **Recommended fix:** Enforce strict origins natively without fallback to `*`.
-- **Roadmap phase:** 7
-- **Status:** not-started
-
-- **ID:** P1-3
-- **Title:** Hard-coded Arabic Strings in Server
-- **Area:** i18n
-- **Evidence:** `server/index.js:521`
-  ```javascript
-  insertLedger.run(
-    `LED-${txTime}-SR`,
-    nowStr,
-    'SalesRevenue',
-    refundAmount,
-    0,
-    'إرجاع مبيعات',
-    docId
-  );
-  ```
-- **Impact:** Ledger descriptions are hard-coded in Arabic, preventing clean translations in multi-lingual reporting.
-- **Recommended fix:** Store enum codes (e.g., `RETURN_SALES`) in the DB and translate on the client.
-- **Roadmap phase:** 6
-- **Status:** not-started
-
-- **ID:** P1-4
-- **Title:** UI formatting uses raw `.toFixed`
-- **Area:** money
-- **Evidence:** `src/modules/Reports/views/ProfitAndLossReport.tsx:245`
-  ```tsx
-  { category: 'الإيرادات (Income)', amount: plData.income.toFixed(2) },
-  ```
-- **Impact:** Money display ignores the standard `formatMoney` utility, leading to localization and rounding bugs.
-- **Recommended fix:** Use central `formatDZD()` formatter across all reports.
-- **Roadmap phase:** 3
-- **Status:** not-started
-
-### **P2 - Code Quality & Polish**
-
-- **ID:** P2-1
-- **Title:** Extensive use of raw 'any'
-- **Area:** types
-- **Evidence:** 201 matches repo-wide.
-- **Impact:** Degrades TypeScript safety, increasing the chance of runtime errors during refactoring.
-- **Recommended fix:** Incrementally replace `any` with strict Zod schemas and TS interfaces.
-- **Roadmap phase:** 4
-- **Status:** not-started
-
-- **ID:** P2-2
-- **Title:** Direct API Fetches
-- **Area:** architecture
-- **Evidence:** 18 instances of `fetch('/api...')`
-- **Impact:** Makes global error handling, token injection, and retries extremely difficult.
-- **Recommended fix:** Abstract all fetches into an API client/service wrapper.
-- **Roadmap phase:** 8
-- **Status:** not-started
-
-## 4) What looks GOOD
-
-- **Electron Hardening:** `electron-main.cjs` has `nodeIntegration: false`, `contextIsolation: true`, and `webSecurity: true` perfectly configured.
-- **Money Math Isolation:** The core financial calculations operate safely in integer cents, converting to float only at boundaries.
-- **Database Engine Optimization:** SQLite is configured with WAL journal mode (`journal_mode = WAL`) and optimized synchronous settings.
-- **Clean Idempotency Checks:** Excellent idempotency patterns found inside `/api/checkout` and `/api/returns` using `idem.record` safely within the SQLite transaction.
-
-## 5) Top 5 priorities (ordered)
-
-1. **Fix Default API Auth Bypass:** Prevent unauthenticated writes if `.env` config is omitted.
-2. **Restrict CORS:** Disable `*` wildcard origin fallback.
-3. **Deconstruct `server/index.js`:** Split the 2,500-line monolith into dedicated route/controller services.
-4. **Remove direct `fetch()` calls:** Consolidate network requests into a typed API client.
-5. **Migrate UI `.toFixed` usages:** Ensure all money formatting goes through `formatMoney`/`formatDZD`.
-
-````
-
-## File: CHANGES_AR.md
-```md
-# سجل التنظيف والإصلاحات — YounesPOS
-
-> أُجري هذا التنظيف على نسخة المشروع الكاملة. الإصلاحات أدناه آمنة وذات أثر محدود (contained)،
-> وتم التحقق منها بالفحص الثابت (static) لأن بيئة التنفيذ كانت بلا إنترنت (تعذّر `npm install` / `npm run build`).
-> **مطلوب منك:** شغّل `npm install` مرة واحدة في الجذر وفي مجلد `server/`، ثم `npm run build`.
+_Note: Knip falsely flags server entry points (`server/index.js`, `server/db.js`, `electron-main.cjs`, `preload.js`) as unused because they are not imported by the Vite frontend graph. Do NOT delete these._
 
 ---
 
-## 🔒 إصلاحات أمنية حرجة (P0)
+## 2. Full Inventory Table (Key Directories Summarized)
 
-1. **منع تسريب مفتاح Gemini إلى العميل**
-   - حُذف الاعتماد على `import.meta.env.VITE_GEMINI_API_KEY` في الواجهة.
-   - `GeminiProvider` صار يمرّ عبر مسار خادم جديد `POST /api/ai/generate` يستخدم مفتاح الخادم فقط.
-   - الملفات: `src/ai/providers/GeminiProvider.ts`، `src/ai/components/ChatWidget.tsx`، `server/index.js`.
-
-2. **تقييد CORS (قابل للضبط)**
-   - `cors()` و Socket.io صارا يقرآن `ALLOWED_ORIGINS` من `.env` (مفصولة بفواصل).
-   - فارغ = يسمح بالكل (سلوك متوافق مع الحالي حتى لا ينكسر وصول الهاتف على الشبكة المحلية).
-   - الملف: `server/index.js`.
-
-3. **مصادقة اختيارية على الـ API**
-   - عيّن `API_TOKEN` في `.env` لتفعيل التحقق (Bearer أو `x-api-token`) على كل `/api`.
-   - مساران عامان: `/api/heartbeat`، `/api/ip`. غير مفعّل افتراضيًا (متوافق مع الحالي).
-   - الملف: `server/index.js`.
-
-4. **تفعيل حماية الويب في Electron**
-   - `webSecurity: false` → `true` (الأصول المحلية تُحمّل من `dist`).
-   - الملف: `electron-main.cjs`.
-
-5. **إزالة مسار النص الصريح في كلمات المرور**
-   - `verifyPassword` لم يعد يرجع `plain === hash`؛ الآن يرفض أي hash غير bcrypt.
-   - الملف: `src/core/auth/password.ts`.
-
-6. **إزالة IP مثبّت في Capacitor**
-   - حُذف `server.url: 'http://192.168.1.8:5173'` لمنع الكسر على شبكات أخرى؛ العنوان يُضبط ديناميكيًا.
-   - الملف: `capacitor.config.ts`.
+| Path                              | Purpose                                          | Approx Lines | Dead Code? | Risk if removed                    |
+| --------------------------------- | ------------------------------------------------ | ------------ | ---------- | ---------------------------------- |
+| `server/index.js`                 | Express server, Websockets, Monolith backend     | 2466         | No*        | **High**                           |
+| `server/db.js`                    | SQLite schema and initialization                 | 150          | No*        | **High**                           |
+| `server/routes/*`                 | Backend route controllers (Inventory, POS, etc.) | ~600         | No*        | **High**                           |
+| `src/modules/Sales/POS`           | Core Point of Sale, Cart, Checkout               | ~2500        | No         | **High**                           |
+| `src/modules/Sales/Customers`     | CRM, Debts, Customer Ledger                      | ~1200        | No         | **High**                           |
+| `src/modules/Inventory`           | Product management, AI Reorder, Stock Operations | ~3000        | No         | **High**                           |
+| `src/modules/Reports`             | Financial analytics, P&L, Sales Register         | ~1500        | No         | **Medium** (Some reports unneeded) |
+| `src/modules/Purchases/Suppliers` | Supplier management, POs, OCR Invoices           | ~3500        | No         | **Low** (Out of scope for v1)      |
+| `src/modules/MobileApp`           | Companion app views (Scanner, POS)               | ~1500        | **Yes**    | **Low**                            |
+| `src/modules/Settings`            | App configuration, Users, Backup                 | ~800         | No         | **High**                           |
+| `src/components/Settings`         | Legacy settings architecture                     | ~500         | **Yes**    | **Low**                            |
+| `src/modules/Loans` & `Assets`    | Treasury and Asset management                    | ~700         | No         | **Low** (Out of scope for v1)      |
+| `src/shared/utils`                | Shared formatters, parsers (`parseProduct.ts`)   | ~2000        | No         | **High**                           |
+| `src/core/financial`              | Core math (Cart, Ledger, Taxes)                  | ~500         | No         | **High**                           |
+| `src/ai`                          | Gemini AI Agents (Restock, Assistant)            | ~500         | No         | **Low** (Nice to have)             |
 
 ---
 
-## 🧹 تنظيف الهيكل
+## 3. Structural Problems
 
-- نُقلت سكربتات الصيانة والتجارب من الجذر و`server/` إلى مجلد `scripts/`.
-- نُقلت الملفات الثقيلة/غير اللازمة (cloudflared.exe، ملفات .xlsx، AI_STUDIO_CONTEXT.md، ملفات سجلات JSON) إلى `scripts/_archive/` (لم تُحذف نهائيًا).
-- جذر المشروع صار يحتوي فقط على ملفات الإعداد والمصدر الأساسية.
+1. **Architecture Schism:** The app shifted from a standard `src/components/*` structure to a domain-driven `src/modules/*` structure. Legacy code (like `src/components/Settings` and `src/components/Invoices.tsx`) was left behind and is now dead.
+2. **God File Anti-Pattern:** `server/index.js` handles Express setup, WebSocket connections, raw AI processing, and embedded database queries in 2,400+ lines. It should eventually be split into `server/routes/`.
+3. **Mobile App Abandonment:** The entire `src/modules/MobileApp` and all Capacitor dependencies are sitting unused in the browser build.
+4. **Over-Engineering in Suppliers:** The `Suppliers` module includes a complex OCR extraction system for invoices, which is massive overkill for a simple v1 supermarket.
+5. **Typescript `any` Leaks:** `src/api/client.ts` has 28 uses of `any`, defeating type safety at the network boundary.
 
 ---
 
-## 📌 ملاحظات للمراجعة لاحقًا (تتطلب بناء/تحقق)
+## 4. Feature Decision Matrix (For Single-Store Supermarket V1)
 
-- **مسارات `server/routes/*.js` غير مركّبة** (الخادم يستخدم مسارات مدمجة داخل `index.js`) — يُنصح بحذفها أو تركيبها لتفادي الازدواج.
-- ازدواج عميل الـ API: `src/api/client.ts` (مستخدم بكثرة) مقابل `src/core/api/interceptors.ts` — يُفضّل التوحيد بعد توفّر البناء.
-- ازدواج `src/components/Settings` مقابل `src/modules/Settings`، و`src/utils`↔`src/shared/utils`، و`src/db`↔`src/core/db`.
-- إزالة `: any` (122 موضعًا) و`@ts-ignore` (6) وتقسيم الملفات الضخمة — تتطلب `tsc` للتحقق.
+| Feature/Module             | Files                                                | Status  | Decision           | Reason                                     | Risk   |
+| -------------------------- | ---------------------------------------------------- | ------- | ------------------ | ------------------------------------------ | ------ |
+| **POS / Sales**            | `src/modules/Sales/POS`                              | works   | **KEEP**           | Essential for checkout operations.         | High   |
+| **Products & Stock**       | `src/modules/Inventory`                              | works   | **KEEP**           | Core item management.                      | High   |
+| **Customers & Debts**      | `src/modules/Sales/Customers`                        | works   | **KEEP**           | Credit sales are crucial for local stores. | High   |
+| **Returns**                | `src/modules/Returns`                                | works   | **KEEP**           | Basic retail requirement.                  | High   |
+| **Profit & Sales Reports** | `ProfitAndLossReport.tsx`, `SalesRegisterReport.tsx` | works   | **KEEP**           | Minimum required analytics.                | High   |
+| **Settings Core**          | `src/modules/Settings`                               | works   | **KEEP**           | App configuration and backups.             | High   |
+| **Gemini AI Restock**      | `src/ai/agents/RestockAgent.ts`                      | works   | **KEEP**           | Simple implementation; requested by user.  | Low    |
+| **Mobile App (Scanner)**   | `src/modules/MobileApp`                              | dead    | **DELETE-LATER**   | Unused; out of scope for V1.               | Low    |
+| **Suppliers / POs**        | `src/modules/Purchases`                              | bloated | **HIDE**           | Too complex for simple V1.                 | Low    |
+| **Supplier Invoice OCR**   | `.../components/OCR`                                 | bloated | **DELETE-LATER**   | Massive overkill for simple store.         | Low    |
+| **Extra Reports**          | `TreasuryReport`, `Assets...`                        | works   | **HIDE**           | Clutters UI for simple operations.         | Low    |
+| **Loans & Assets**         | `src/modules/Loans`, `Assets`                        | works   | **HIDE**           | Not needed for basic supermarket.          | Low    |
+| **Loyalty Points**         | In Customer Profiles                                 | works   | **HIDE**           | Out of scope for V1.                       | Low    |
+| **Multi-tier Pricing**     | DB Schema / UI                                       | works   | **NEEDS DECISION** | Deeply tied to the DB Schema.              | Medium |
 
-راجع صفحة التدقيق الكاملة في Notion للحصول على الخطة وبرومبتات Antigravity 2 الجاهزة.
+---
 
-## المرحلة P1 — التنظيم الاحترافي (نُفّذت)
+## 5. Recommended Safe Deletion Order (Later Phase, NOT NOW)
 
-### 1) توحيد عميل الـ API (مصدر واحد للحقيقة)
+When we are ready to trim the fat, we should follow this sequence to avoid breaking the build:
 
-- دُمجت مزايا المعالجة المتقدّمة داخل `src/api/client.ts` على دالة `apiFetch`:
-  - **مهلة (Timeout)** 8 ثوانٍ عبر `AbortController`.
-  - **إعادة محاولة تلقائية (Retry)** عند رمز 429/503 (محاولتان).
-  - **معالجة أخطاء موحّدة** عبر `AppError` + `ErrorCode` (NOT_FOUND / SERVER_UNAVAILABLE / AUTH_ERROR / VALIDATION_ERROR / NETWORK_ERROR) مع رسائل عربية واضحة للمستخدم.
-  - استُخدم `catch (error: unknown)` بدل `any` (أكثر أمانًا للأنواع).
-- حُذف الملف المكرّر الميت `src/core/api/interceptors.ts` (لم يكن يستورده أي ملف)، وأُزيل المجلد الفارغ `src/core/api`.
-- لم تتغيّر الـ14 ملفًا المستوردة من `api/client` — لا حاجة لأي تعديل عليها.
+1. Uninstall unused mobile and utility packages (`npm uninstall @capacitor/core @capacitor/camera ... xlsx localtunnel`).
+2. Delete `src/components/Settings` and other dead files flagged by Knip.
+3. Delete `src/modules/MobileApp` entirely.
+4. Remove OCR logic (`src/modules/Purchases/Suppliers/components/OCR`).
+5. (Optional) Fully remove `Loans`, `Assets`, and `Purchases` if decided they will never return.
 
-### 2) استبدال console بالـ logger الموحّد
+---
 
-- استُبدلت كل عبارات `console.log/info/debug/warn/error` بـ `logger.debug/warn/error` في 24 ملفًا، مع إضافة استيراد `logger` تلقائيًا حيث لزم.
-- `logger.debug` يطبع في وضع التطوير فقط (أنظف في الإنتاج)، بينما `warn`/`error` يبقيان دائمًا.
-- استثناءات مقصودة بقيت كما هي: اعتراض `console.warn` في `App.tsx`، ومرجع `.catch(console.error)` في شاشة البيع.
+## 6. Open Questions / NEEDS DECISION
 
-### 3) تصنيف جداول Dexie (أنواع حقيقية بدل any)
-
-- في `src/db/database.ts` صُنّفت الجداول الأساسية الخمسة:
-  `products: Product` ، `customers: Customer` ، `transactions: Transaction` ، `ledger: LedgerEntry` ، `documents: ErpDocument` — متوافقة تمامًا مع `salesRepository`.
-
-### ملاحظات التحقق
-
-- البيئة هنا بلا إنترنت، لذا التعديلات فُحِصت فحصًا ثابتًا (grep) ولم تُبنَ. **شغّل محليًا** `npm run typecheck` للتأكيد النهائي.
-- بنود مؤجّلة (تحتاج المُصرِّف محليًا): إزالة بقية `: any`/`@ts-ignore`، وbackoff تصاعدي لإعادة اتصال المزامنة، وبنود P2 (دمج Settings، توحيد utils/db، modules→features، تقسيم الملفات العملاقة).
-
-````
+- **Multi-tier Pricing:** The database and models support `wholesalePrice`, `semiWholesalePrice`, and `creditPrice`. For a simple supermarket, this is visual clutter. Do we _hide_ these fields in the UI, or do we _remove_ them entirely from the DB schema and Typescript interfaces? (Hiding is safer; removing requires DB migrations).
+- **Loans / Assets / Treasury:** Currently marked to HIDE. Should we completely strip `src/modules/Loans` and `src/modules/Assets` from the codebase, or just hide their sidebar navigation links?
+- **Server Monolith (`server/index.js`):** It's 2,466 lines. Should we invest time later to extract its routes into `server/routes/`, or leave it alone since it works?
+```
 
 ## File: docs/CODEBASE_EXPORT/01-core-financial.md
 
-````md
+````markdown
 ===== FILE: src/core/financial/**tests**/cartMath.test.ts (147 lines) =====
 
 ```typescript
@@ -1506,7 +1577,8 @@ export function pctOf(amount: number, pct: number): number {
 ````
 
 ## File: docs/CODEBASE_EXPORT/02-core-sync.md
-```md
+
+```markdown
 
 
 ===== FILE: src/core/sync/syncEngine.ts (120 lines) =====
@@ -1636,7 +1708,8 @@ export const syncEngine = new SyncEngine();
 ````
 
 ## File: docs/CODEBASE_EXPORT/03-store-shared.md
-```md
+
+```markdown
 
 
 ===== FILE: src/shared/components/Modal.tsx (75 lines) =====
@@ -2882,7 +2955,8 @@ export const useStore = create<AppState>((set, get) => ({
 ````
 
 ## File: docs/CODEBASE_EXPORT/04-sales-pos-part1.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Sales/POS/__tests__/atomicSale.test.ts (106 lines) =====
@@ -4161,7 +4235,8 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
 ````
 
 ## File: docs/CODEBASE_EXPORT/04-sales-pos-part2.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Sales/POS/components/CheckoutModal.tsx (523 lines) =====
@@ -5636,7 +5711,8 @@ export const ProductGrid = ({
 ````
 
 ## File: docs/CODEBASE_EXPORT/04-sales-pos-part3.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Sales/POS/components/QuickEditProductModal.tsx (232 lines) =====
@@ -6894,7 +6970,8 @@ export default function POSModule({
 ````
 
 ## File: docs/CODEBASE_EXPORT/05-customers-part1.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Sales/Customers/__tests__/customerPaymentMath.test.ts (21 lines) =====
@@ -8391,7 +8468,8 @@ export const DebtKPICards: React.FC<DebtKPICardsProps> = ({ customers }) => {
 ````
 
 ## File: docs/CODEBASE_EXPORT/05-customers-part2.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Sales/Customers/components/QuickPaymentModal.tsx (245 lines) =====
@@ -8918,7 +8996,8 @@ export default function CustomersModule({
 ````
 
 ## File: docs/CODEBASE_EXPORT/06-inventory-part1.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Inventory/__tests__/serverInventoryAdjustAPI.test.ts (119 lines) =====
@@ -10077,7 +10156,8 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
 ````
 
 ## File: docs/CODEBASE_EXPORT/06-inventory-part2.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Inventory/components/ProductList.tsx (412 lines) =====
@@ -11516,7 +11596,8 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
 ````
 
 ## File: docs/CODEBASE_EXPORT/06-inventory-part3.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Inventory/components/tools/DataDoctorTab.tsx (722 lines) =====
@@ -12781,7 +12862,8 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 ````
 
 ## File: docs/CODEBASE_EXPORT/06-inventory-part4.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Inventory/index.tsx (276 lines) =====
@@ -13067,7 +13149,8 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 ````
 
 ## File: docs/CODEBASE_EXPORT/07-reports.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Reports/__tests__/ReportsPage.test.tsx (78 lines) =====
@@ -13837,7 +13920,8 @@ export const printReport = (elementId: string = 'report-content') => {
 ````
 
 ## File: docs/CODEBASE_EXPORT/08-suppliers-part1.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Purchases/Suppliers/OCRInvoicesTab.tsx (414 lines) =====
@@ -15269,7 +15353,8 @@ export default SupplierKPIStrip;
 ````
 
 ## File: docs/CODEBASE_EXPORT/08-suppliers-part2.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Purchases/Suppliers/SupplierKPIs.tsx (151 lines) =====
@@ -16723,7 +16808,8 @@ export function OCRMetadataPanel({
 ````
 
 ## File: docs/CODEBASE_EXPORT/08-suppliers-part3.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Purchases/Suppliers/components/OCR/OCRQueueSidebar.tsx (116 lines) =====
@@ -17967,7 +18053,8 @@ export function useSeedSuppliersDev() {
 ````
 
 ## File: docs/CODEBASE_EXPORT/08-suppliers-part4.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Purchases/Suppliers/index.tsx (445 lines) =====
@@ -19349,7 +19436,8 @@ export function migrateDocumentSupplierIds<
 ````
 
 ## File: docs/CODEBASE_EXPORT/09-settings-returns-part1.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Returns/components/ReturnResultView.tsx (107 lines) =====
@@ -20495,7 +20583,8 @@ export default function UsersTab() {
 ````
 
 ## File: docs/CODEBASE_EXPORT/09-settings-returns-part2.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Settings/index.tsx (596 lines) =====
@@ -21101,7 +21190,8 @@ export default function Settings({
 ````
 
 ## File: docs/CODEBASE_EXPORT/10-api-ai.md
-```md
+
+```markdown
 
 
 ===== FILE: src/ai/agents/AssistantAgent.ts (43 lines) =====
@@ -21948,7 +22038,8 @@ export const fetchTopProducts = async (f: ReportFilters) =>
 ````
 
 ## File: docs/CODEBASE_EXPORT/11-server-part1.md
-```md
+
+```markdown
 
 
 ===== FILE: server/checkoutLogic.js (255 lines) =====
@@ -22817,7 +22908,8 @@ module.exports = { app, server, db };
 ````
 
 ## File: docs/CODEBASE_EXPORT/11-server-part2.md
-```md
+
+```markdown
 
 
 ===== FILE: server/routes/aiRoutes.js (1040 lines) =====
@@ -23962,7 +24054,8 @@ module.exports = router;
 ````
 
 ## File: docs/CODEBASE_EXPORT/11-server-part3.md
-```md
+
+```markdown
 
 
 ===== FILE: server/routes/inventoryRoutes.js (1152 lines) =====
@@ -25316,7 +25409,8 @@ module.exports = { router, setIo };
 ````
 
 ## File: docs/CODEBASE_EXPORT/11-server-part4.md
-```md
+
+```markdown
 
 
 ===== FILE: server/routes/posRoutes.js (622 lines) =====
@@ -26671,7 +26765,8 @@ try {
 ````
 
 ## File: docs/CODEBASE_EXPORT/12-app-shell-part1.md
-```md
+
+```markdown
 
 
 ===== FILE: capacitor.config.ts (21 lines) =====
@@ -27550,7 +27645,8 @@ export default App;
 ````
 
 ## File: docs/CODEBASE_EXPORT/12-app-shell-part2.md
-```md
+
+```markdown
 
 
 ===== FILE: src/data/translations.ts (776 lines) =====
@@ -28524,7 +28620,8 @@ export default defineConfig({
 ````
 
 ## File: docs/CODEBASE_EXPORT/13-treasury-assets-loans-expenses-part1.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Assets/index.tsx (433 lines) =====
@@ -29979,7 +30076,8 @@ export default function Loans() {
 ````
 
 ## File: docs/CODEBASE_EXPORT/13-treasury-assets-loans-expenses-part2.md
-```md
+
+```markdown
 
 
 ===== FILE: src/modules/Treasury/index.tsx (251 lines) =====
@@ -30240,7 +30338,8 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 ````
 
 ## File: docs/CODEBASE_EXPORT/15-core-foundation.md
-```md
+
+```markdown
 
 
 ===== FILE: src/core/auth/migratePasswords.ts (40 lines) =====
@@ -31440,7 +31539,8 @@ export function calcMonthlySpendTrend(purchaseOrders: PurchaseOrderLike[], month
 ````
 
 ## File: docs/CODEBASE_EXPORT/INDEX.md
-```md
+
+```markdown
 # SuperPOS Codebase Export
 
 ## CHANGES SINCE LAST EXPORT
@@ -32177,108 +32277,11 @@ SuperPOS/
 | tsconfig.json | json | 5 | 12-app-shell |
 | tsconfig.node.json | json | 25 | 12-app-shell |
 | vite.config.ts | typescript | 73 | 12-app-shell |
-
-```
-
-## File: docs/CODE_AUDIT.md
-
-```md
-# YounesPOS Code Audit Report
-
-## 1. Summary
-
-- **Total Analyzed Files:** 146 (TS/TSX/JS/JSX)
-- **Dead/Unused Files:** 30 (Identified by Knip. Primarily legacy UI components in `src/components/`, entire `src/modules/MobileApp`, and unused settings tabs).
-- **Duplicate Folders/Logic:** `src/components/Settings` vs `src/modules/Settings`. The `src/modules` architecture is the active one; `src/components` contains legacy, unused files.
-- **Typing Health:** 219 usages of `any` across the codebase.
-- **Logging Health:** 50 usages of `console.*` (mostly for errors and debugging).
-- **Giant Files (>400 lines):** 17 files, most notably:
-  - `server/index.js` (2466 lines) - MASSIVE backend monolith.
-  - `src/modules/Purchases/Suppliers/index.tsx` (1202 lines).
-  - `src/data/translations.ts` (757 lines).
-  - `src/modules/Sales/POS/index.tsx` (711 lines).
-  - `src/modules/Inventory/components/StockOperations.tsx` (657 lines).
-- **Unused Dependencies:** 14 (mostly `@capacitor/*` mobile packages, `@zxing/*`, `localtunnel`, `xlsx`, `clsx`, `tailwind-merge`).
-
-_Note: Knip falsely flags server entry points (`server/index.js`, `server/db.js`, `electron-main.cjs`, `preload.js`) as unused because they are not imported by the Vite frontend graph. Do NOT delete these._
-
----
-
-## 2. Full Inventory Table (Key Directories Summarized)
-
-| Path                              | Purpose                                          | Approx Lines | Dead Code? | Risk if removed                    |
-| --------------------------------- | ------------------------------------------------ | ------------ | ---------- | ---------------------------------- |
-| `server/index.js`                 | Express server, Websockets, Monolith backend     | 2466         | No*        | **High**                           |
-| `server/db.js`                    | SQLite schema and initialization                 | 150          | No*        | **High**                           |
-| `server/routes/*`                 | Backend route controllers (Inventory, POS, etc.) | ~600         | No*        | **High**                           |
-| `src/modules/Sales/POS`           | Core Point of Sale, Cart, Checkout               | ~2500        | No         | **High**                           |
-| `src/modules/Sales/Customers`     | CRM, Debts, Customer Ledger                      | ~1200        | No         | **High**                           |
-| `src/modules/Inventory`           | Product management, AI Reorder, Stock Operations | ~3000        | No         | **High**                           |
-| `src/modules/Reports`             | Financial analytics, P&L, Sales Register         | ~1500        | No         | **Medium** (Some reports unneeded) |
-| `src/modules/Purchases/Suppliers` | Supplier management, POs, OCR Invoices           | ~3500        | No         | **Low** (Out of scope for v1)      |
-| `src/modules/MobileApp`           | Companion app views (Scanner, POS)               | ~1500        | **Yes**    | **Low**                            |
-| `src/modules/Settings`            | App configuration, Users, Backup                 | ~800         | No         | **High**                           |
-| `src/components/Settings`         | Legacy settings architecture                     | ~500         | **Yes**    | **Low**                            |
-| `src/modules/Loans` & `Assets`    | Treasury and Asset management                    | ~700         | No         | **Low** (Out of scope for v1)      |
-| `src/shared/utils`                | Shared formatters, parsers (`parseProduct.ts`)   | ~2000        | No         | **High**                           |
-| `src/core/financial`              | Core math (Cart, Ledger, Taxes)                  | ~500         | No         | **High**                           |
-| `src/ai`                          | Gemini AI Agents (Restock, Assistant)            | ~500         | No         | **Low** (Nice to have)             |
-
----
-
-## 3. Structural Problems
-
-1. **Architecture Schism:** The app shifted from a standard `src/components/*` structure to a domain-driven `src/modules/*` structure. Legacy code (like `src/components/Settings` and `src/components/Invoices.tsx`) was left behind and is now dead.
-2. **God File Anti-Pattern:** `server/index.js` handles Express setup, WebSocket connections, raw AI processing, and embedded database queries in 2,400+ lines. It should eventually be split into `server/routes/`.
-3. **Mobile App Abandonment:** The entire `src/modules/MobileApp` and all Capacitor dependencies are sitting unused in the browser build.
-4. **Over-Engineering in Suppliers:** The `Suppliers` module includes a complex OCR extraction system for invoices, which is massive overkill for a simple v1 supermarket.
-5. **Typescript `any` Leaks:** `src/api/client.ts` has 28 uses of `any`, defeating type safety at the network boundary.
-
----
-
-## 4. Feature Decision Matrix (For Single-Store Supermarket V1)
-
-| Feature/Module             | Files                                                | Status  | Decision           | Reason                                     | Risk   |
-| -------------------------- | ---------------------------------------------------- | ------- | ------------------ | ------------------------------------------ | ------ |
-| **POS / Sales**            | `src/modules/Sales/POS`                              | works   | **KEEP**           | Essential for checkout operations.         | High   |
-| **Products & Stock**       | `src/modules/Inventory`                              | works   | **KEEP**           | Core item management.                      | High   |
-| **Customers & Debts**      | `src/modules/Sales/Customers`                        | works   | **KEEP**           | Credit sales are crucial for local stores. | High   |
-| **Returns**                | `src/modules/Returns`                                | works   | **KEEP**           | Basic retail requirement.                  | High   |
-| **Profit & Sales Reports** | `ProfitAndLossReport.tsx`, `SalesRegisterReport.tsx` | works   | **KEEP**           | Minimum required analytics.                | High   |
-| **Settings Core**          | `src/modules/Settings`                               | works   | **KEEP**           | App configuration and backups.             | High   |
-| **Gemini AI Restock**      | `src/ai/agents/RestockAgent.ts`                      | works   | **KEEP**           | Simple implementation; requested by user.  | Low    |
-| **Mobile App (Scanner)**   | `src/modules/MobileApp`                              | dead    | **DELETE-LATER**   | Unused; out of scope for V1.               | Low    |
-| **Suppliers / POs**        | `src/modules/Purchases`                              | bloated | **HIDE**           | Too complex for simple V1.                 | Low    |
-| **Supplier Invoice OCR**   | `.../components/OCR`                                 | bloated | **DELETE-LATER**   | Massive overkill for simple store.         | Low    |
-| **Extra Reports**          | `TreasuryReport`, `Assets...`                        | works   | **HIDE**           | Clutters UI for simple operations.         | Low    |
-| **Loans & Assets**         | `src/modules/Loans`, `Assets`                        | works   | **HIDE**           | Not needed for basic supermarket.          | Low    |
-| **Loyalty Points**         | In Customer Profiles                                 | works   | **HIDE**           | Out of scope for V1.                       | Low    |
-| **Multi-tier Pricing**     | DB Schema / UI                                       | works   | **NEEDS DECISION** | Deeply tied to the DB Schema.              | Medium |
-
----
-
-## 5. Recommended Safe Deletion Order (Later Phase, NOT NOW)
-
-When we are ready to trim the fat, we should follow this sequence to avoid breaking the build:
-
-1. Uninstall unused mobile and utility packages (`npm uninstall @capacitor/core @capacitor/camera ... xlsx localtunnel`).
-2. Delete `src/components/Settings` and other dead files flagged by Knip.
-3. Delete `src/modules/MobileApp` entirely.
-4. Remove OCR logic (`src/modules/Purchases/Suppliers/components/OCR`).
-5. (Optional) Fully remove `Loans`, `Assets`, and `Purchases` if decided they will never return.
-
----
-
-## 6. Open Questions / NEEDS DECISION
-
-- **Multi-tier Pricing:** The database and models support `wholesalePrice`, `semiWholesalePrice`, and `creditPrice`. For a simple supermarket, this is visual clutter. Do we _hide_ these fields in the UI, or do we _remove_ them entirely from the DB schema and Typescript interfaces? (Hiding is safer; removing requires DB migrations).
-- **Loans / Assets / Treasury:** Currently marked to HIDE. Should we completely strip `src/modules/Loans` and `src/modules/Assets` from the codebase, or just hide their sidebar navigation links?
-- **Server Monolith (`server/index.js`):** It's 2,466 lines. Should we invest time later to extract its routes into `server/routes/`, or leave it alone since it works?
 ```
 
 ## File: docs/money-cents-migration-audit.md
 
-```md
+```markdown
 # SuperPOS Money Cents Migration Audit
 
 ## Current status
@@ -32488,7 +32491,7 @@ The Money Cents migration is now **safely closed** under Option A (Legacy REAL D
 
 ## File: docs/QUALITY_GATE_MAP.md
 
-```md
+```markdown
 # SuperPOS Quality Gate Map
 
 This document outlines how the existing quality checks should be used across different stages of development.
@@ -32531,57 +32534,9 @@ This document outlines how the existing quality checks should be used across dif
 - Do not mix refactor, tests, CI, and features in one patch.
 ```
 
-## File: project_handoff.md
-
-```md
-# تقرير حالة المشروع 🚀 (YounesPOS Handoff)
-
-هذا الملف مخصص لتأخذه معك للمنزل. يحتوي على ملخص لما تم إنجازه، معمارية النظام الحالية، وكيفية تشغيل المشروع وإكماله على أي جهاز آخر.
-
-## 1. ما تم إنجازه مؤخراً (النظام الحالي) ✅
-
-النظام الآن يحتوي على **محرك محاسبة وإدخال متطور جداً (OCR Pro)**، وتم تجهيزه بالميزات التالية:
-
-- **نظام معالجة الفواتير (OCR Invoices Tab):**
-  - دعم قراءة الصور وملفات الـ PDF.
-  - استخراج ذكي للأصناف، الكميات، والأسعار.
-- **جدار حماية المخزون الثلاثي:**
-  - **الاعتماد بالسطر:** نظام Checkboxes لاختيار المنتجات المراد ترحيلها فقط.
-  - **مدير المسودات (Draft Manager):** حفظ الفواتير للعودة إليها لاحقاً (تم تحديث قاعدة بيانات Dexie للإصدار 3 لتشمل `draft_invoices`).
-  - **حظر الهامش الإلزامي:** النظام يمنعك من ترحيل فاتورة إذا كان هناك صنف ارتفع سعر شرائه ولم تقم بتحديث سعر البيع لمعالجة الخسارة.
-- **نظام محاسبة القيد المزدوج المدمج:** عند ترحيل الفاتورة، النظام تلقائياً يضيف "قيد مدين" للمخزون، و"قيد دائن" لحساب المورد (الذمم الدائنة).
-
-## 2. متطلبات التشغيل في المنزل 💻
-
-بمجرد نسخ هذا المجلد (`YounesPOS_Complete`) إلى جهازك في المنزل، اتبع هذه الخطوات البسيطة لتشغيله:
-
-1. **تثبيت الحزم (إذا كان الجهاز جديداً):**
-   - افتح موجه الأوامر (Terminal) داخل المجلد الرئيسي واكتب: `npm install`
-   - افتح موجه الأوامر داخل مجلد الخادم `cd server` واكتب: `npm install`
-2. **تشغيل الخادم الخلفي (Backend):**
-   - في المجلد الرئيسي، ادخل لمجلد الخادم `cd server` ثم قم بتشغيل: `node index.js`
-3. **تشغيل واجهة المستخدم (Frontend):**
-   - في المجلد الرئيسي (Terminal آخر)، قم بتشغيل: `npm run dev`
-
-_(البيانات الحالية محفوظة في متصفحك الحالي عبر `Dexie IndexedDB`، لذا عند فتح التطبيق في متصفح جديد بالمنزل قد تجد المخزن فارغاً، وهذا طبيعي لأنه سيُنشئ قاعدة بيانات محلية جديدة جاهزة للتجارب)._
-
-## 3. خطة العمل القادمة (Next Steps) 📋
-
-هنا نضع خارطة الطريق للأشياء التي سنركز عليها عند العودة للعمل:
-
-- [ ] **تحسين التقارير (Reports):** دمج قراءات الفواتير الآلية (OCR) لتظهر في تقارير "التدفق النقدي" و"أرباح وخسائر الموردين".
-- [ ] **إدارة الموردين:** تصميم شاشة عرض مفصلة لكل مورد توضح: الفواتير السابقة، الديون المتبقية، وتاريخ تغير الأسعار لديه.
-- [ ] **تحسين نقطة البيع (POS):** ربط نقطة البيع بقاعدة بيانات المنتجات الجديدة التي يتم إدخالها عبر الـ OCR للتأكد من المزامنة الفورية للكميات.
-- [ ] **تصدير إكسيل:** إضافة ميزة تصدير الفواتير والمسودات إلى ملفات Excel للمحاسب الخارجي.
-
----
-
-**تم الإنشاء في:** 19 جوان 2026
-```
-
 ## File: PROJECT_REFERENCE/00_OVERVIEW.md
 
-```md
+```markdown
 # SuperPOS Project Overview
 
 ## 1. What is SuperPOS?
@@ -32636,7 +32591,7 @@ The system incorporates AI assistants for natural language processing (Voice Com
 
 ## File: PROJECT_REFERENCE/01_ARCHITECTURE.md
 
-````md
+````markdown
 # Architecture
 
 ## High-Level Diagram
@@ -32707,7 +32662,8 @@ The system incorporates AI assistants for natural language processing (Voice Com
 ````
 
 ## File: PROJECT_REFERENCE/02_FOLDER_STRUCTURE.md
-```md
+
+```markdown
 # Folder Structure
 
 ## A. Backend Server (`D:\SUPERPOS\server`)
@@ -32780,7 +32736,8 @@ D:\SUPERPOS-MOBILE
 ````
 
 ## File: PROJECT_REFERENCE/03_BACKEND_API.md
-```md
+
+```markdown
 # Backend API Reference
 
 ## Authentication (`routes/authRoutes.js`)
@@ -32841,12 +32798,11 @@ D:\SUPERPOS-MOBILE
 | `GET`  | `/api/reports/top-products` | Yes (Admin) | No         | Best selling products.                   |
 
 > **Note on Authentication:** All routes under `/api/*` are globally protected by `authMiddleware` in `index.js`. Role-based access control (RBAC) is applied specifically per route using `requireRole('admin', 'manager')`.
-
 ````
 
 ## File: PROJECT_REFERENCE/04_DATABASE_SCHEMA.md
 
-````md
+````markdown
 # Database Schema (SQLite)
 
 The backend uses `better-sqlite3` in WAL (Write-Ahead Logging) mode.
@@ -32964,7 +32920,8 @@ if (!cols.includes('must_change_password')) {
 ````
 
 ## File: PROJECT_REFERENCE/05_FRONTEND_DESKTOP.md
-```md
+
+```markdown
 # Frontend Desktop Reference
 
 ## Overview
@@ -33008,12 +32965,11 @@ The Zustand store acts as the memory layer, preventing UI blocks during slow loc
 - **`ReportFilterBar`**: Reusable date and category filter for all report views.
 - **`FactoryResetModal`**: High-security modal requiring "DELETE" confirmation to clear Dexie and reset the client state.
 - **`DiagnosticsScreen`**: Internal UI to view Sync status, Outbox queue length, and WebSocket connection state.
-
 ````
 
 ## File: PROJECT_REFERENCE/06_FRONTEND_MOBILE.md
 
-```md
+```markdown
 # Frontend Mobile Reference
 
 ## Overview
@@ -33052,7 +33008,7 @@ _Note: Currently, the Mobile app is structurally setup (packages, routing, lock 
 
 ## File: PROJECT_REFERENCE/07_AI_AGENTS.md
 
-```md
+```markdown
 # AI Agents & Automation
 
 SuperPOS utilizes Google's Gemini API (`@google/generative-ai`) and local ML solutions to augment operations.
@@ -33089,7 +33045,7 @@ SuperPOS utilizes Google's Gemini API (`@google/generative-ai`) and local ML sol
 
 ## File: PROJECT_REFERENCE/08_ENV_AND_CONFIG.md
 
-```md
+```markdown
 # Environment Variables & Configuration
 
 > **CRITICAL:** Real values must never be documented here or committed. Use `<REDACTED>` for keys.
@@ -33124,7 +33080,7 @@ The `dev` scripts use Vite's `--strictPort` flag to ensure environments don't ac
 
 ## File: PROJECT_REFERENCE/09_KNOWN_ISSUES.md
 
-```md
+```markdown
 # Known Issues & Technical Debt
 
 ## 1. Missing Client Sync Loop (Medium Risk)
@@ -33150,7 +33106,7 @@ The `dev` scripts use Vite's `--strictPort` flag to ensure environments don't ac
 
 ## File: PROJECT_REFERENCE/10_GLOSSARY.md
 
-```md
+```markdown
 # Glossary
 
 | Term                            | Definition                                                                                                                                                                                                                           |
@@ -33167,7 +33123,7 @@ The `dev` scripts use Vite's `--strictPort` flag to ensure environments don't ac
 
 ## File: PROJECT_REFERENCE/11_DECISIONS.md
 
-````md
+````markdown
 # 11 — Decision log (ADR)
 
 This file is the source of truth for **decisions**. `STATE.json` is the source of truth for
@@ -33461,82 +33417,608 @@ deliberate and is recorded here so it is not later mistaken for an inconsistency
 
 ````
 
-## File: README.md
-```md
-# React + TypeScript + Vite
+## File: PROJECT_REFERENCE/AI_CONTEXT.md
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+```markdown
+# AI_CONTEXT.md (Auto-maintained)
 
-Currently, two official plugins are available:
+## Last Updated: 2026-09-05 (Tag: v0.2.0)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## 📌 Active Decisions & Status:
 
-## React Compiler
+- **Phase 2 Complete (v0.2.0)**: Returns Management implemented with 24-hour limit, forced credit deduction for debtor sales, and auto-restock.
+- **Single-Store Mandate**: Target is strictly a single store. No multi-tenant, no branch_id columns, no remote syncing complexity. Local SQLite speed & offline reliability are prioritized.
+- **Pre-Production Freedom**: System is not yet in live production. Full permission for aggressive refactorings (e.g. integer cents migration, removing legacy REAL columns).
+- **Hard Financial Rule**: NEVER write floating-point money values (REAL, DOUBLE) to the database. Use integer cents (DZD) or Basis Points (BPS) for tax/discount percentages.
+- **Testing & Gate**: 110 test files, 591+ tests enforced via Vitest CI Ratchet.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## 🚀 Active Roadmap:
 
-## Expanding the ESLint configuration
+1. **Closing the Loop (RFC)**: Implement automated post-implementation review (Review_Implementation) and memory synchronization.
+2. **Phase 3 Feature Target**: Customer Ledger (Kridi - دفتر الديون) or Tax Engine (G50 / TVA with BPS).
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## 🗄️ Archived Milestones:
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-]);
+- 2026-09-04: Multi-agent Retool workflow stabilized (Architect V1 + Auditor + Self-Healing).
+- 2026-09-05: Returns Management backend & frontend completed; tag `v0.2.0` created; PR template and CODEOWNERS added.
 ````
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## File: PROJECT_REFERENCE/STATE.json
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x';
-import reactDom from 'eslint-plugin-react-dom';
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
+```json
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-08-20T10:32:00Z",
+  "sourceOfTruth": {
+    "codeState": "github",
+    "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
+    "authority": "owner",
+    "agentClaims": "none",
+    "machineTruthFile": "PROJECT_REFERENCE/STATE.json",
+    "precedence": [
+      "[REMOTE@sha]",
+      "[LOCAL-RAW]",
+      "[NOTION-DECISION]",
+      "[AGENT-CLAIM] weightless",
+      "[UNMEASURED] declared"
     ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
+    "note": "STATE.json is the single machine source of truth for repo facts and paths; PROJECT_REFERENCE/11_DECISIONS.md is the single source of truth for decisions. The Notion registers are retired and frozen by ADR-RESET-01 (pull request 37); the Notion pages are a human mirror written from GitHub and are never read back as truth. AGENTS.md was trimmed and unlocked to pull_request_only in pull request 36; docs/CODE_AUDIT.md is not yet trimmed."
   },
-]);
+  "remote": {
+    "repo": "amine19851/younesd",
+    "repoPrivate": true,
+    "repoOwnerType": "Organization",
+    "defaultBranch": "main",
+    "mainSha": "0d4bcb7427bd80e920a17b0ea59134caf3ecacdd",
+    "mainShaMeasuredAt": "2026-08-20T10:19:00Z",
+    "mainProtected": false,
+    "mainProtectedMeasuredAt": "2026-08-20T10:19:00Z",
+    "mainProtectedNote": "Server-side protection and rulesets are unavailable for a private repository on the current plan. The authenticated collaborator was measured with admin: true, so this is a plan limit, not a permissions problem. Compensated in-repo by PRO-GUARD-01.",
+    "openPullRequests": 0,
+    "openPullRequestsMeasuredAt": "2026-08-20T10:20:00Z",
+    "remoteBranchCount": 11,
+    "branchListMeasuredAt": "2026-08-20T10:19:00Z",
+    "lastMerge": {
+      "pr": 94,
+      "mergeCommit": "0d4bcb7427bd80e920a17b0ea59134caf3ecacdd",
+      "base": "0ecf732f1130fa82df5ad43b6b8d8e33794010b0",
+      "head": "361e84a7c3ab64371a91405b7d84797cedf73d9f",
+      "mergedAt": "2026-08-20T10:14:52Z",
+      "mergedBy": "phonebip17-hash",
+      "title": "PRO-GUARD-01 in-repo git guard plus main-guard workflow",
+      "changedFiles": 5,
+      "additions": 152,
+      "deletions": 1,
+      "runId": 32356650706,
+      "desktopCiConclusion": "success",
+      "serverCiConclusion": "success",
+      "checksCompletedAt": "2026-08-20T10:02:36Z",
+      "mergeConditionRespected": true
+    },
+    "previousMerges": [
+      {
+        "pr": 93,
+        "mergeCommit": "0ecf732f1130fa82df5ad43b6b8d8e33794010b0",
+        "head": "9064981a5d0fe013d01b9d064b3b5d091c758601",
+        "mergedAt": "2026-08-20T09:25:46Z",
+        "mergedBy": "phonebip17-hash",
+        "title": "GATE-BOOTSTRAP-02, rebuild of the content of closed pull request 92",
+        "changedFiles": 5,
+        "additions": 71,
+        "deletions": 9,
+        "runId": 32352983390,
+        "desktopCiConclusion": "success",
+        "serverCiConclusion": "success"
+      },
+      {
+        "pr": 90,
+        "mergeCommit": "1ae70900e51ff18962790612e47d4e15b3b30c6a",
+        "title": "Salvage/full recovery 2026 08 18",
+        "mergedAt": "2026-08-18T22:18:20Z",
+        "included": "STORE refactor, AUTH token-version work, migrations 0007/0008 and tests"
+      },
+      {
+        "pr": 74,
+        "mergeCommit": "1942537127e05c8df1372c171efdf682e29e75ff",
+        "mergedAt": "2026-08-08T10:15:21Z",
+        "title": "feat(db): freeze effective schema with independent parity proof",
+        "size": "5 files, +907 -192"
+      },
+      {
+        "pr": 73,
+        "mergeCommit": "559899759c1aa63f73035eac13f055075cfdf34f",
+        "size": "PR #73 merge commit"
+      },
+      {
+        "pr": 72,
+        "mergeCommit": "9fc2ec141c369a0e0a7aba9a060237a53b2b05e5",
+        "mergedAt": "2026-08-07T22:09:00Z",
+        "title": "test(db): measure effective fresh schema",
+        "size": "2 files, +287 -0"
+      },
+      {
+        "pr": 71,
+        "mergeCommit": "85e96b9dc5fec38700184649875384eccedfba97",
+        "size": "W3-A0 static schema audit"
+      },
+      {
+        "pr": 70,
+        "mergeCommit": "92e6a2c49e2360a0f8a838d85641177041873908",
+        "size": "whole-dinar settled return lines"
+      },
+      {
+        "pr": 69,
+        "mergeCommit": "b07ec149c931abb978e479ac8b58be07d16fed9e",
+        "size": "platform-stable test ratchet"
+      },
+      {
+        "pr": 68,
+        "mergeCommit": "c142fbc0608e4b51f3eac3302bc298d922f24087",
+        "size": "versioned SQLite migration runner"
+      },
+      {
+        "pr": 67,
+        "mergeCommit": "731031ec6d236ca202463d7b9e957f76fa7a3ed0",
+        "size": "multidimensional quality ratchet"
+      },
+      {
+        "pr": 66,
+        "mergeCommit": "d141b7b0d9ed53f7a61ec783e8e1efe814e2c251",
+        "size": "STATE sync through #65"
+      },
+      {
+        "pr": 64,
+        "mergeCommit": "4d67bb5b6f306d298874e33908ec9c2ad9e72a65",
+        "mergedAt": "2026-08-06T12:27:01Z",
+        "size": "STATE sync Wave D through PR #62"
+      },
+      {
+        "pr": 62,
+        "mergeCommit": "d7a768f4921353ec06c625085e5fd3511fbea82a",
+        "mergedAt": "2026-08-06T11:23:32Z",
+        "size": "2 files, +8 -8"
+      },
+      {
+        "pr": 61,
+        "mergeCommit": "d7698442683a5f6ea46f9cfc80b51fe01ed0fb4d",
+        "mergedAt": "2026-08-06T10:16:00Z",
+        "size": "4 files, +206 -2"
+      },
+      {
+        "pr": 60,
+        "mergeCommit": "bb629e5dd6264cf7713451d9e6fe347bafbba050",
+        "mergedAt": "2026-08-06T09:00:44Z",
+        "size": "2 files, +274 -1"
+      },
+      {
+        "pr": 59,
+        "mergeCommit": "0be7b0cc918590fe7771e2a56dfa3d405e45eeb4",
+        "mergedAt": "2026-08-06T06:28:55Z",
+        "size": "1 file, +208 -58"
+      },
+      {
+        "pr": 58,
+        "mergeCommit": "e97d7a6635ed55e61eca9cd57158519e12b6007d",
+        "mergedAt": "2026-08-05T22:24:46Z",
+        "size": "8 files, +317 -20"
+      },
+      {
+        "pr": 57,
+        "mergeCommit": "7d01917a8ef0a97b6f16733819c3d4810476ee18",
+        "mergedAt": "2026-08-05T11:26:55Z",
+        "size": "6 files, +282 -10"
+      },
+      {
+        "pr": 56,
+        "mergeCommit": "f4077ad9e5060fa1c0ed1ae96ccefe449338f4e8",
+        "mergedAt": "2026-08-05T09:23:52Z",
+        "size": "2 files, +113 -3"
+      },
+      {
+        "pr": 55,
+        "mergeCommit": "509e7c0602ec80ff505df836d5d31013e2d0a404",
+        "mergedAt": "2026-08-04T21:30:59Z",
+        "size": "1 file, +6 -6"
+      },
+      {
+        "pr": 54,
+        "mergeCommit": "ea4ea135ddc543e391a7c0046d78f2880e499870",
+        "mergedAt": "2026-08-04T17:53:23Z",
+        "size": "2 files, +102 -1"
+      },
+      {
+        "pr": 53,
+        "mergeCommit": "5c5ab32fd3b8f1b585b07373a6c9ac7a4348fd40",
+        "mergedAt": "2026-08-03T12:10:56Z",
+        "size": "4 files, +266 -3"
+      },
+      {
+        "pr": 52,
+        "mergeCommit": "51ca92e601f3fbc4146d2a86cb6fc9091202f8b9",
+        "mergedAt": "2026-08-02T22:00:38Z",
+        "size": "3 files, +372 -1"
+      },
+      {
+        "pr": 51,
+        "mergeCommit": "cc62486bd20b2d7a14ce8c539b0b7524d575a167",
+        "mergedAt": "2026-08-02T12:00:41Z",
+        "size": "1 file, +223 -96"
+      },
+      {
+        "pr": 50,
+        "mergeCommit": "faa2addbd444c59db1cc288a84f7ae8eaf07c93d",
+        "mergedAt": "2026-08-02T08:34:18Z",
+        "size": "3 files, +150 -1"
+      }
+    ],
+    "closedUnmerged": [
+      {
+        "pr": 92,
+        "branch": "chore/gate-bootstrap-01",
+        "head": "b836a0dd695da8be725ec61d9394656f47e8e8e6",
+        "closedAt": "2026-08-20T08:52:26Z",
+        "checksAtClose": "both success",
+        "branchDeleted": true,
+        "rebuiltIn": 93
+      },
+      {
+        "pr": 91,
+        "branch": "chore/pro-reset-01-r1",
+        "head": "f684531a6130ea9a588d229075abc0610df53323",
+        "closedAt": "2026-08-19T19:10:51Z",
+        "checksAtClose": "success",
+        "branchDeleted": true,
+        "rebuiltIn": "this revision (PRO-RESET-01-R7)"
+      },
+      {
+        "pr": 89,
+        "branch": "chore/truth-reset-2026-08-18",
+        "head": "77a4914f654344b9462fb48ead6d9b7f26741443",
+        "branchDeleted": false
+      }
+    ],
+    "mergedButUndeletedBranches": [],
+    "remoteBranches": {
+      "main": "0d4bcb7427bd80e920a17b0ea59134caf3ecacdd",
+      "chore/handoff": "12b4b5dca951676aa3e8ca3ad31fddda5f5f95d6",
+      "chore/state-sync-pr74": "dbb43830d8a8f8ad5fe6d0dc480aa89daed65e98",
+      "chore/truth-reset-2026-08-18": "77a4914f654344b9462fb48ead6d9b7f26741443",
+      "fix/pricing-safety-override": "998b79072baaeeb50560c94427a4fc3d0b01c413",
+      "rescue/ad42bb80-audited-baseline": "ad42bb80d63d8345f1279a4216d73531c16e06db",
+      "rescue/c66287b-a1-plus-test-isolation": "c66287b6357e2e2407de87f584dc992e992aaaff",
+      "rescue/db-whole-dinar-check-s2": "ebc840ce06ce6fbc118ffcddf3d2e7b0e454b222",
+      "rescue/shop-good-inventory-2026-07-09": "91aebfe73ddc2d27ddf48a8734e56f859b72a689",
+      "rescue/467de9d-app-factory": "467de9dfdaff6b64e27b996131b1551ac9bbc2b6",
+      "rescue/8732f51-a1-candidate": "8732f51d8de7475aa6ee6db9261bda79cf32b4e4"
+    },
+    "stateSyncPr": {
+      "id": "PRO-RESET-01-R7",
+      "number": "[UNMEASURED]",
+      "mergeCommit": "[UNMEASURED]",
+      "note": "This revision cannot contain its own pull request number or its future merge SHA (STATE-SELF-LAG-01). It rebuilds the content of closed pull request 91 on top of main@0d4bcb7."
+    }
+  },
+  "identity": {
+    "scope": "local",
+    "userName": "phonebip17-hash",
+    "userEmail": "297226945+phonebip17-hash@users.noreply.github.com",
+    "setAt": "2026-07-28T22:09:00+01:00"
+  },
+  "repoLayout": {
+    "measuredAt": "2026-08-08T11:29:04+01:00",
+    "measuredFrom": "[LOCAL-RAW@3adec22]",
+    "routesDir": "server/routes/",
+    "routeFiles": {
+      "reportRoutes": "server/routes/reportRoutes.js",
+      "treasuryRoutes": "server/routes/treasuryRoutes.js",
+      "posRoutes": "server/routes/posRoutes.js",
+      "inventoryRoutes": "server/routes/inventoryRoutes.js"
+    },
+    "serverTestDirs": ["server/tests/", "server/__tests__/"],
+    "serverPackageScripts": ["check"],
+    "serverEntryPoint": "server/index.js",
+    "schemaDirExists": false,
+    "note": "0001 is the historical marker migration. 0002_full_schema.sql is the full-schema freeze merged through PR #74. PR #72 measured the pre-freeze marker_plus_legacy_bootstrap state.",
+    "migrationsDir": "server/migrations/",
+    "migrationFiles": [
+      "server/migrations/0001_baseline.sql",
+      "server/migrations/0002_full_schema.sql",
+      "server/migrations/0003_money_cents_extensions.sql",
+      "server/migrations/0004_suppliers_purchases.sql",
+      "server/migrations/0005_database_integrity.sql",
+      "server/migrations/0006_audit_logs.sql",
+      "server/migrations/0007_performance_indexes.sql",
+      "server/migrations/0008_user_token_version.sql"
+    ],
+    "migrationRunner": "server/migrate.js",
+    "schemaAuditScripts": [
+      "scripts/w3a0-schema-audit.mjs",
+      "scripts/w3a0-effective-schema-audit.mjs"
+    ],
+    "gateScriptsOnMain": {
+      "measuredAt": "2026-08-20T10:20:00Z",
+      "measuredFrom": "[REMOTE@0d4bcb7]",
+      "scripts/guard-git.mjs": "5fa8c17d7fb8b7ef84f1107450a314bbbba813a4",
+      "scripts/with-gate-env.mjs": "13d3c7e8d47df07822358c2f15827b32e94cb938",
+      "scripts/check-merge-state.mjs": "dfe9002a589ba66c14ecb6a5ccac456067105ed8",
+      "scripts/typecheck-ratchet.mjs": "091e9f6dfc39ce669a0884aba49a39fd59413486",
+      "scripts/w3a0-schema-audit.mjs": "6b03e55732e9c6a8cfe0e7b779d94f431cce8244",
+      ".github/workflows/ci.yml": "68cc245c83e52f403917852399525972db1f28f8",
+      ".github/workflows/main-guard.yml": "c9048c30e3918706b93eb1241ecac2edfb86da1e"
+    }
+  },
+  "agentWriteChannel": {
+    "provider": "notion-github-mcp",
+    "unlockedAt": "2026-07-30T07:09:00+01:00",
+    "tokenScope": "contents:write, pull_requests:write, metadata:read",
+    "workflowsPermission": "write (proven by pull request 94)",
+    "gateRunsLocally": false,
+    "gateRunsInCiOnPr": true,
+    "toolLimits": [
+      "no tool can read or set branch protection or rulesets; only list_branches.protected is readable",
+      "no tool can read workflow runs outside a pull request context",
+      "a deleted branch cannot be restored; lost work must be re-pushed as a new commit"
+    ],
+    "limits": [
+      "one branch per fix; zero direct commits to main",
+      "human presses merge; agent never merges without explicit owner word",
+      "declared file/line/ETA/CONFIDENCE budget before each PR",
+      "on failure: relay raw failing lines and stop; zero self-fix retries",
+      "never touch ci.yml, .husky, or quality-baseline.json without a separate explicit order",
+      "verify every fact against GitHub before writing it into a Notion page",
+      "never state that a pull request is awaiting merge without reading its merged field in the same turn",
+      "re-read the pull request state in the same turn that a measurement order naming its branch is issued (MERGE-RACE-01)",
+      "one open channel at a time; merged or refused in writing before the next is opened",
+      "never close a green pull request or delete an unmerged branch without a written decision"
+    ]
+  },
+  "guard": {
+    "id": "PRO-GUARD-01",
+    "reason": "server-side branch protection is unavailable on the current plan (PROT-MAIN-01)",
+    "mergedInPr": 94,
+    "mergeCommit": "0d4bcb7427bd80e920a17b0ea59134caf3ecacdd",
+    "mergedAt": "2026-08-20T10:14:52Z",
+    "script": "scripts/guard-git.mjs",
+    "scriptBlob": "5fa8c17d7fb8b7ef84f1107450a314bbbba813a4",
+    "workflow": ".github/workflows/main-guard.yml",
+    "workflowBlob": "c9048c30e3918706b93eb1241ecac2edfb86da1e",
+    "protectedBranches": ["main"],
+    "npmScripts": ["guard:commit", "guard:push"],
+    "preCommitHook": "node scripts/guard-git.mjs commit, then npm run verify:precommit",
+    "prePushHook": "node scripts/guard-git.mjs push, then npm run verify:prepush",
+    "blocks": [
+      "commit while HEAD is on a protected branch",
+      "direct push to a protected branch",
+      "deletion of a protected branch",
+      "non-fast-forward push to a protected branch"
+    ],
+    "declaredLimits": [
+      "the hooks are local; --no-verify, a fresh clone without npm install, or the web UI bypass them",
+      "the workflow reports after the push and cannot reject it",
+      "no required status check is configurable while rulesets are unavailable",
+      "no unit test covers scripts/guard-git.mjs yet (GUARD-UNTESTED-01)",
+      "prepush:stages is narrower than gate:stages, so a clean push is not a clean gate"
+    ],
+    "firstRunOnMainResult": "[UNMEASURED]",
+    "firstRunOnMainNote": "the first main-guard run is the merge commit of pull request 94; no available tool can read it (CI-MAIN-UNREADABLE-01)"
+  },
+  "gate": {
+    "command": "npm run verify:ci",
+    "ciCommand": "npm run verify:ci:full",
+    "stages": "lint && format:check && test:cov && typecheck:ratchet && e2e",
+    "prepushStages": "typecheck:ratchet && test",
+    "envInjector": "scripts/with-gate-env.mjs",
+    "preCommitHook": "node scripts/guard-git.mjs commit, then npm run verify:precommit",
+    "prePushHook": "node scripts/guard-git.mjs push, then npm run verify:prepush",
+    "hooksPath": ".husky/_",
+    "prePushShimPresent": true,
+    "gitInvocationProven": true,
+    "provenOnMainAt": "2026-07-28T22:11:00+01:00",
+    "baselineTscErrors": 0,
+    "measuredTscErrors": 0,
+    "testFiles": 115,
+    "tests": 616,
+    "testsSkipped": 0,
+    "coverageLines": 61.01,
+    "coverageStatements": 60.12,
+    "coverageFunctions": 55.19,
+    "coverageBranches": 49.18,
+    "durationMs": 180000,
+    "machine": "AGENT",
+    "timestamp": "2026-09-08T01:25:00.000Z",
+    "coverageMeasuredAtSha": "[LOCAL-RAW]",
+    "coverageNote": "Tightened after Split Payments merged with Suppliers PR 111",
+    "lastVerifyCiExit": 0,
+    "lastMeasuredAt": "2026-09-07T19:56:41.000Z",
+    "lastMeasuredOn": "[LOCAL-RAW]",
+    "lastMeasuredSha": "[LOCAL-RAW]",
+    "note": "local verify:ci passed cleanly (exit code 0) across all stages: lint, format:check, test:cov, typecheck:ratchet, e2e. Implemented Split Payments and Safe DB Restore with rollback protection.",
+    "coverageTolerance": 0.15,
+    "e2eTestsPassed": 3,
+    "e2eDurationSeconds": 36.0,
+    "ciBrowsers": "chromium only (npx playwright install --with-deps chromium)"
+  },
+  "rules": {
+    "file": "AGENTS.md",
+    "neverBypass": ["--no-verify", "--force", "--amend", "rebase"],
+    "globalFormattersForbidden": true,
+    "agentMayEditThisFile": "pull_request_only",
+    "agentMayEditThisFileGrantedAt": "2026-07-30T10:15:00+01:00",
+    "agentMayEditThisFileGrantedBy": "owner",
+    "noDirectMainCommit": true,
+    "noJqInPowershell": true,
+    "adrBeforeOrderChange": true,
+    "neverRaiseQualityBaseline": true,
+    "oneOpenChannelAtATime": true,
+    "neverDeleteUnmergedBranch": true,
+    "mergeOnlyAfterHeadShaChecksSuccess": true
+  },
+  "blockers": [
+    {
+      "id": "STATE-STALE-02",
+      "detail": "STATE.json must be written from measured GitHub output only",
+      "status": "MITIGATING",
+      "mitigation": "this revision measured main@0d4bcb7, the 11-branch list, zero open pull requests, the states and checks of pull requests 93 and 94, and the guard blobs on main",
+      "measuredAt": "2026-08-20T10:20:00Z"
+    },
+    {
+      "id": "PROT-MAIN-01",
+      "detail": "main protected: false, measured 2026-08-20T10:19:00Z",
+      "status": "COMPENSATED_PLAN_LIMIT",
+      "rootCause": "branch protection and rulesets are unavailable for a private repository on the current plan; the collaborator has admin: true, so it is not a permissions problem",
+      "mitigation": "PRO-GUARD-01 merged through pull request 94; see the guard section and its declared limits",
+      "resolutionOptions": [
+        "upgrade to a paid plan that allows rulesets on private repositories",
+        "make the repository public, where protection is free"
+      ]
+    },
+    {
+      "id": "CI-MAIN-UNREADABLE-01",
+      "detail": "the agent cannot read a workflow run triggered by a push to main; check runs are only readable through a pull request",
+      "status": "STRUCTURAL_LIMIT",
+      "consequence": "the main-guard result on 0d4bcb7 is [UNMEASURED] and must be reported by the owner"
+    },
+    {
+      "id": "GREEN-CHANNEL-CLOSED-01",
+      "detail": "pull requests 89, 91 and 92 were closed unmerged and their branches deleted while their checks were green; the work had to be rebuilt as new commits",
+      "status": "MITIGATING",
+      "mitigation": "one open channel at a time; merged or refused in writing; never delete an unmerged branch. Pull requests 93 and 94 both landed under this rule."
+    },
+    {
+      "id": "GUARD-UNTESTED-01",
+      "detail": "no unit test covers scripts/guard-git.mjs",
+      "status": "OPEN"
+    },
+    {
+      "id": "PREPUSH-NARROWER-01",
+      "detail": "prepush:stages runs typecheck:ratchet and test only, so a clean push does not prove a clean gate",
+      "status": "OPEN"
+    },
+    {
+      "id": "E2E-CHROMIUM-ONLY-01",
+      "detail": "CI installs chromium only, so cross-browser end-to-end coverage is lost",
+      "status": "OPEN"
+    },
+    {
+      "id": "LOCAL-GATE-ENV-BOOTSTRAP-01",
+      "detail": "local gate execution must use an explicitly injected process-scoped JWT_SECRET and stay fail-closed when it is missing",
+      "status": "FIXED_ON_MAIN",
+      "evidence": "scripts/with-gate-env.mjs, blob 13d3c7e8d47df07822358c2f15827b32e94cb938 on main@0d4bcb7, merged through pull request 93"
+    },
+    {
+      "id": "TREASURY-UNSAFE-RESTORE-01",
+      "detail": "backup generation is verified; restore remains unsafe until a dedicated closure pack",
+      "status": "OPEN"
+    },
+    {
+      "id": "SERVER-CI-DEPTH-01",
+      "detail": "the server CI job checks the syntax of index.js and runs a production audit; it runs no tests",
+      "status": "OPEN"
+    },
+    {
+      "id": "DB-SINGLETON-01",
+      "detail": "the database is still a singleton; DB injection is a future target",
+      "status": "OPEN"
+    },
+    {
+      "id": "TREASURY-NO-CENTS-01",
+      "detail": "The integer-cents migration is INCOMPLETE. Treasury, loans, assets, expenses and the debit/credit ledger still hold raw decimals.",
+      "status": "OPEN"
+    },
+    {
+      "id": "MONEY-FLOAT-EQ-01",
+      "detail": "Never compare money with === or !== on floating-point sums.",
+      "status": "OPEN"
+    }
+  ],
+  "unmeasured": [
+    "live database user_version",
+    "the main-guard workflow result on the merge commit 0d4bcb7 (CI-MAIN-UNREADABLE-01)",
+    "gate numbers on main@0d4bcb7; the recorded coverage and test counts are [LOCAL-RAW@3adec22]",
+    "the pull request number and merge SHA of this state sync (STATE-SELF-LAG-01)"
+  ],
+  "schema": {
+    "migrationRunner": "server/migrate.js",
+    "migrationsDir": "server/migrations/",
+    "staticAudit": "scripts/w3a0-schema-audit.mjs",
+    "effectiveAudit": "scripts/w3a0-effective-schema-audit.mjs",
+    "pr72Measured": {
+      "baselineKind": "marker_plus_legacy_bootstrap",
+      "tables": 19,
+      "explicitIndexes": 12,
+      "triggers": 34,
+      "moneyMirrorTriggers": 32,
+      "centsColumns": 16,
+      "realColumns": 17,
+      "integrityCheck": "ok",
+      "foreignKeyViolations": 0
+    },
+    "decisions": [
+      "ADR-D1 keeps MINOR=100 for storage and computation.",
+      "Whole dinars are enforced at user boundaries.",
+      "Integer-dinar storage (MINOR=1) was rejected.",
+      "Do NOT say that *Cents columns or mirror triggers should be deleted."
+    ],
+    "migrationFiles": [
+      "server/migrations/0001_baseline.sql",
+      "server/migrations/0002_full_schema.sql",
+      "server/migrations/0003_money_cents_extensions.sql",
+      "server/migrations/0004_suppliers_purchases.sql",
+      "server/migrations/0005_database_integrity.sql",
+      "server/migrations/0006_audit_logs.sql",
+      "server/migrations/0007_performance_indexes.sql",
+      "server/migrations/0008_user_token_version.sql"
+    ],
+    "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
+    "pr74Measured": {
+      "baselineKind": "full_schema_migration",
+      "tables": 19,
+      "explicitIndexes": 12,
+      "triggers": 34,
+      "moneyMirrorTriggers": 32,
+      "centsColumns": 16,
+      "realColumns": 17,
+      "integrityCheck": "ok",
+      "foreignKeyViolations": 0,
+      "independentLegacyParity": true
+    },
+    "latestMigrationFile": "server/migrations/0008_user_token_version.sql",
+    "freshSchemaExpectedUserVersion": 8,
+    "liveDatabaseUserVersion": "[UNMEASURED]"
+  },
+  "dirtyLocalRepository": {
+    "status": "[LOCAL-RAW][PRESERVED]",
+    "branch": "feat/advanced-inventory-ai",
+    "head": "9e7c6bdf50a0c2b6c8df58f7036890cf57c45857",
+    "preserveRoot": "C:\\Users\\amine\\SuperPOS_PRESERVE_20260819_110043"
+  },
+  "remoteSnapshot": {
+    "measuredAt": "2026-08-20T10:20:00Z",
+    "measuredFrom": "github",
+    "mainSha": "0d4bcb7427bd80e920a17b0ea59134caf3ecacdd",
+    "mainProtected": false,
+    "openPullRequests": 0,
+    "remoteBranchCount": 11,
+    "lastMergedPr": 94
+  }
+}
 ```
 
-```
+## File: quality-baseline.json
 
+```json
+{
+  "schemaVersion": 2,
+  "tscErrors": 0,
+  "testFiles": 115,
+  "tests": 616,
+  "coverage": {
+    "lines": 61.01,
+    "statements": 60.12,
+    "functions": 55.19,
+    "branches": 49.18
+  },
+  "coverageTolerance": 0.85,
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after Split Payments merged with Suppliers PR 111"
+}
 ```
