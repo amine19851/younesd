@@ -159,6 +159,11 @@ const PUBLIC_SETTING_KEYS = new Set([
   'barcodeSound', // Needed to toggle sounds on barcode scan in POS
   'lockDate', // Needed to prevent cashiers from editing old records
   'allowNegativeStock', // Needed to allow/block checkout when stock is 0
+  'printMode', // ESC/POS print mode (browser, escpos_network, escpos_usb)
+  'printerIp', // Network printer IP address
+  'printerPort', // Network printer TCP port (default 9100)
+  'autoOpenDrawer', // Automatically kick open cash drawer on cash payment
+  'autoPrintInvoice', // Automatically print receipt upon checkout
 ]);
 
 // 1. Get all settings

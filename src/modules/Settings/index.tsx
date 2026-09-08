@@ -22,7 +22,7 @@ import UsersTab from './components/UsersTab';
 import FactoryResetModal from './components/FactoryResetModal';
 import { COLOR, TAB_MOTION } from './components/SettingsUI';
 import { T } from './i18n';
-import type { SettingsProps, TabId, PaperSize, ConnState, StoreForm } from './types';
+import type { SettingsProps, TabId, PaperSize, PrintMode, ConnState, StoreForm } from './types';
 
 import StoreTab from './tabs/StoreTab';
 import InvoiceTab from './tabs/InvoiceTab';
@@ -30,7 +30,7 @@ import SyncTab from './tabs/SyncTab';
 import InventoryTab from './tabs/InventoryTab';
 import SystemTab from './tabs/SystemTab';
 
-export type { SettingsProps, TabId, PaperSize, ConnState, StoreForm } from './types';
+export type { SettingsProps, TabId, PaperSize, PrintMode, ConnState, StoreForm } from './types';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const readStr = (o: Record<string, unknown>, k: string, d = ''): string =>
@@ -80,6 +80,11 @@ export default function SettingsModule({
     defaultMinStock: readNum(settings, 'defaultMinStock', 10),
     barcodeSound: settings.barcodeSound !== false,
     lockDate: readStr(settings, 'lockDate'),
+    printMode: (readStr(settings, 'printMode', 'browser') as PrintMode) || 'browser',
+    printerIp: readStr(settings, 'printerIp', '192.168.1.100'),
+    printerPort: readNum(settings, 'printerPort', 9100),
+    autoOpenDrawer: settings.autoOpenDrawer !== false,
+    autoPrintInvoice: settings.autoPrintInvoice !== false,
   }));
 
   const set = <K extends keyof StoreForm>(key: K, value: StoreForm[K]) =>

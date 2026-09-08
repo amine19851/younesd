@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 116,
-  "tests": 622,
+  "testFiles": 119,
+  "tests": 651,
   "coverage": {
-    "lines": 62.24,
-    "statements": 61.32,
-    "functions": 55.74,
-    "branches": 49.54
+    "lines": 63.18,
+    "statements": 62.27,
+    "functions": 56.61,
+    "branches": 50.27
   },
   "coverageTolerance": 0.85,
-  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after Wave 1: supplier sync hardening and outbox idempotency"
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after ESC/POS thermal printing and drawer kick"
 }

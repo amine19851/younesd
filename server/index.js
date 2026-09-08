@@ -116,6 +116,10 @@ app.use('/api', usersRoutes);
 const syncRoutes = require('./routes/syncRoutes');
 app.use('/api', syncRoutes);
 
+const hardwareRoutes = require('./routes/hardwareRoutes');
+if (hardwareRoutes.setIo) hardwareRoutes.setIo(io);
+app.use('/api/hardware', hardwareRoutes.router);
+
 // db.js initialises the database, runs migrations, and seeds pragmas.
 // Routes above pull it via require('../db') — this line gets the same cached instance.
 const { db } = require('./db');

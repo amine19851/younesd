@@ -7,9 +7,17 @@ import { calculateCheckout } from '../../../../core/financial/checkoutMath';
 import { updateInventoryAfterSale } from '../../../../core/financial/inventoryMath';
 import { formatDZD } from '../../../../shared/utils/format';
 import { buildLedgerEntries } from '../../../../core/financial/ledgerBuilder';
-import { lineTotal as calcLine, roundMoney, subMoney } from '../../../../core/financial/money';
+import {
+  lineTotal as calcLine,
+  roundMoney,
+  subMoney,
+  toCents,
+} from '../../../../core/financial/money';
 import { enqueue } from '../../../../db/outbox';
 import { uuid } from '../../../../lib/uuid';
+import { useStore } from '../../../../store/useStore';
+import { printerService, type PrinterConfig } from '../../../../core/hardware/printerService';
+import type { ReceiptData, ReceiptItem } from '../../../../core/hardware/escpos';
 import type {
   Customer,
   CartItem,
@@ -278,6 +286,40 @@ export function useCheckoutSubmit({
           }
         }
 
+        // 🖨️ Prepare receipt data before cart is cleared
+        const receiptItems: ReceiptItem[] = cartLogic.cart.map((item: CartItem) => ({
+          name: item.name,
+          quantity: item.qty || 1,
+          unitPriceCents: toCents(item.price || item.sellPrice || 0),
+          totalCents: toCents((item.price || item.sellPrice || 0) * (item.qty || 1)),
+          barcode: item.barcode,
+        }));
+
+        const receiptData: ReceiptData = {
+          invoiceNumber: newDocId,
+          date: new Date(now),
+          cashierName,
+          customerName: selectedCustomer?.name,
+          customerPhone: selectedCustomer?.phone,
+          items: receiptItems,
+          subtotalCents: toCents(Math.abs(cartLogic.total) + (cartLogic.globalDiscount || 0)),
+          discountCents: toCents(cartLogic.globalDiscount || 0),
+          totalCents: toCents(Math.abs(finalAmount)),
+          payments: {
+            cashCents: toCents(advancePayment || 0),
+            cardCents: toCents(cardPaid || 0),
+            creditCents: toCents(newDebtFromSale || 0),
+            changeCents: toCents(mathResult.changeDue || 0),
+          },
+          remainingDebtCents: selectedCustomer
+            ? toCents((selectedCustomer.debt || 0) + newDebtFromSale)
+            : undefined,
+          isTrainingMode: false,
+        };
+
+        const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
+        const shouldPrint = storeSettings.autoPrintInvoice !== false;
+
         cartLogic.clearCart();
         setSelectedCustomerId(null);
         cartLogic.setPaymentMethod('cash');
@@ -286,7 +328,12 @@ export function useCheckoutSubmit({
         setShowSuccessToast(true);
         setTimeout(() => setShowSuccessToast(false), 2000);
 
-        window.print();
+        if (shouldPrint) {
+          void printerService.printReceipt(receiptData, storeSettings as unknown as PrinterConfig);
+        } else if (storeSettings.autoOpenDrawer !== false && (advancePayment || 0) > 0) {
+          void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
+        }
+
         setCartSessionId(uuid());
       } catch (err: unknown) {
         posSounds.playError();
