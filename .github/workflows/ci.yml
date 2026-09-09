@@ -68,11 +68,17 @@ jobs:
       - name: Install Playwright Browsers
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 6
-        run: npx playwright install --with-deps chromium
+        run: |
+          sudo apt-get clean
+          sudo apt-get update -o Acquire::Retries=3 || true
+          npx playwright install --with-deps chromium
 
       - name: Install Playwright system dependencies
         if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: npx playwright install-deps chromium
+        run: |
+          sudo apt-get clean
+          sudo apt-get update -o Acquire::Retries=3 || true
+          npx playwright install-deps chromium
 
       - run: npm run verify:ci:full
 
