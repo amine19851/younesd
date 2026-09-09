@@ -4,6 +4,7 @@ import { Building2, Wallet, ArrowRightLeft, History, Building } from 'lucide-rea
 import { formatDZD } from '../../shared/utils/format';
 import type { LedgerEntry, ErpDocument } from '../../shared/types';
 
+import { toCents, fromCents, addCents, subCents, isWholeDinars } from '../../core/financial/money';
 import { uuid } from '../../lib/uuid';
 import { notify } from '../../shared/notify';
 
@@ -18,16 +19,29 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [depositType, setDepositType] = useState<'cash_deposit' | 'check_deposit'>('cash_deposit');
   const [depositNotes, setDepositNotes] = useState('');
 
-  // Calculate balances
+  // Calculate balances using strict integer cents
   const { cashBalance, bankBalance } = useMemo(() => {
-    let cash = 0;
-    let bank = 0;
+    let cashCents = 0;
+    let bankCents = 0;
     ledger.forEach((entry: LedgerEntry) => {
-      // For asset accounts (cash, bank), balance = debit - credit
-      if (entry.account === 'cash') cash += entry.debit - entry.credit;
-      if (entry.account === 'bank') bank += entry.debit - entry.credit;
+      const acc = (entry.account || '').toLowerCase();
+      const debitCents =
+        typeof entry.debitCents === 'number' ? entry.debitCents : toCents(Number(entry.debit) || 0);
+      const creditCents =
+        typeof entry.creditCents === 'number'
+          ? entry.creditCents
+          : toCents(Number(entry.credit) || 0);
+
+      if (acc === 'cash') {
+        cashCents = addCents(cashCents, subCents(debitCents, creditCents));
+      } else if (acc === 'bank') {
+        bankCents = addCents(bankCents, subCents(debitCents, creditCents));
+      }
     });
-    return { cashBalance: cash, bankBalance: bank };
+    return {
+      cashBalance: fromCents(cashCents),
+      bankBalance: fromCents(bankCents),
+    };
   }, [ledger]);
 
   // Filter deposit documents
@@ -40,16 +54,18 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   }, [documents]);
 
   const handleDeposit = async () => {
-    const amount = Number(depositAmount);
-    if (!amount || amount <= 0) {
+    const amountNum = Number(depositAmount);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
       notify.warning('يرجى إدخال مبلغ صحيح');
       return;
     }
-    if (!Number.isInteger(amount)) {
+    const amountCents = toCents(amountNum);
+    if (!isWholeDinars(amountCents)) {
       notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
       return;
     }
-    if (depositType === 'cash_deposit' && amount > cashBalance) {
+    const wholeAmount = fromCents(amountCents);
+    if (depositType === 'cash_deposit' && wholeAmount > cashBalance) {
       if (!window.confirm('المبلغ أكبر من الرصيد المتوفر في الصندوق. هل تريد المتابعة؟')) return;
     }
 
@@ -60,7 +76,9 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       id: docId,
       type: depositType,
       date: nowStr,
-      amount,
+      amount: wholeAmount,
+      amountCents,
+      totalCents: amountCents,
       status: 'مكتملة',
       details:
         depositNotes || (depositType === 'cash_deposit' ? 'إيداع نقدي للبنك' : 'إيداع شيك للبنك'),
@@ -71,8 +89,10 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         id: `TX-${docId}-1`,
         date: nowStr,
         account: 'bank',
-        debit: amount,
+        debit: wholeAmount,
+        debitCents: amountCents,
         credit: 0,
+        creditCents: 0,
         description: newDoc.details as string,
         documentRef: docId,
       },
@@ -81,7 +101,9 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         date: nowStr,
         account: 'cash',
         debit: 0,
-        credit: amount,
+        debitCents: 0,
+        credit: wholeAmount,
+        creditCents: amountCents,
         description: newDoc.details as string,
         documentRef: docId,
       },
