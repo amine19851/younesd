@@ -73,8 +73,12 @@ function validateFinancials(domainAmount, newDoc, entries) {
     let debitCents = 0;
     let creditCents = 0;
     for (const e of entries) {
-      debitCents = addCents(debitCents, toCents(Number(e.debit) || 0));
-      creditCents = addCents(creditCents, toCents(Number(e.credit) || 0));
+      const dCents =
+        typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
+      const cCents =
+        typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+      debitCents = addCents(debitCents, dCents);
+      creditCents = addCents(creditCents, cCents);
     }
     if (debitCents !== creditCents) {
       return { valid: false, error: 'Unbalanced ledger entries: debits do not equal credits' };
@@ -85,7 +89,11 @@ function validateFinancials(domainAmount, newDoc, entries) {
   }
 
   if (newDoc) {
-    if (toCents(Number(newDoc.amount) || 0) !== amountCents) {
+    const docCents =
+      typeof newDoc.amountCents === 'number'
+        ? newDoc.amountCents
+        : toCents(Number(newDoc.amount) || 0);
+    if (docCents !== amountCents) {
       return { valid: false, error: 'Document amount does not match the record amount' };
     }
   }

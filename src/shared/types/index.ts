@@ -87,7 +87,9 @@ export interface LedgerEntry {
     | 'loans_receivable'
     | string;
   debit: number;
+  debitCents?: number;
   credit: number;
+  creditCents?: number;
   description: string;
   documentRef?: string;
 }
@@ -112,6 +114,8 @@ export interface ErpDocument {
     | string;
   date: string;
   amount: number;
+  amountCents?: number;
+  totalCents?: number;
   cashier?: string;
   details?: unknown;
   status?: 'draft' | 'posted' | 'cancelled' | 'ملغاة' | 'مكتملة' | 'معلقة' | string;
