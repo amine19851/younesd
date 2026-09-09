@@ -555,5 +555,37 @@
     "openPullRequests": 0,
     "remoteBranchCount": 11,
     "lastMergedPr": 94
+  },
+  "handoffLog": {
+    "sessionDate": "2026-09-09T13:55:00+01:00",
+    "location": "shop",
+    "targetLocation": "home",
+    "activeBranch": "shop/blueprint-and-handoff",
+    "baseMainCommit": "1551473",
+    "gateStatus": {
+      "testFiles": 120,
+      "tests": 655,
+      "allPassed": true,
+      "tscErrors": 0,
+      "dbUserVersion": 12,
+      "dbIntegrity": "ok",
+      "formatCheck": "clean",
+      "lintCheck": "clean"
+    },
+    "completedInShop": [
+      "Merged PR #113 (Settings refactoring into tabs/ and Retool_Vectors sync)",
+      "Synchronized shop local main with origin/main at commit 1551473 (PRs #114-#117)",
+      "Verified all 655 tests pass cleanly across 120 files (0 errors, full ratchet pass)",
+      "Drafted and saved Master Audit & Blueprint v1.0 in PROJECT_REFERENCE/BLUEPRINT.md"
+    ],
+    "nextStepsForHome": [
+      "1. git fetch origin && git checkout main && git pull origin main",
+      "2. Review PROJECT_REFERENCE/BLUEPRINT.md for the 3-phase master roadmap",
+      "3. Start Phase 1 items (Hardware ESC/POS direct receipt verification, Settings UI modern tabs, or Z-report shift closing)"
+    ],
+    "warningsForHome": [
+      "Database schema is at user_version 12. Do NOT create new migrations (0013+) without explicit sync.",
+      "All financial code must strictly preserve integer cents invariant."
+    ]
   }
 }
