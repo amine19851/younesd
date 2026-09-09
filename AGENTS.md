@@ -4,8 +4,13 @@
 
 - `PROJECT_REFERENCE/STATE.json` is the single machine source of truth for repo facts,
   paths, gate numbers and the blocker registry. This file must NOT duplicate them.
+- `PROJECT_REFERENCE/BLUEPRINT.md` is the master architectural constitution and the
+  live feature roadmap. Read it before proposing any new feature or wave of work.
+- `PROJECT_REFERENCE/11_DECISIONS.md` is the single source of truth for all project
+  decisions. Notion registers are retired and frozen by `ADR-RESET-01`; Notion pages
+  are a human mirror and are never read back as truth.
 - This file holds only durable rules: things that stay true when a commit lands.
-- Precedence: `[REMOTE@sha]` > `[LOCAL-RAW]` > `[NOTION-DECISION]`. `[AGENT-CLAIM]` carries
+- Precedence: `[REMOTE@sha]` > `[LOCAL-RAW]` > `[LOCAL-DECISION@11_DECISIONS.md]`. `[AGENT-CLAIM]` carries
   no weight. Anything not measured must be written as `[UNMEASURED]`, never estimated.
 - Never re-derive a number here. Read it from STATE.json, or measure it and say where.
 
@@ -86,6 +91,19 @@
     file paths, terminal commands, or technical IDs. This rule is durable and applies
     across all sessions and after any application restart.
 
+## Dependency security governance (Dependabot)
+
+- `npm audit fix` is permanently FORBIDDEN (Rule 2). Dependabot pull requests do NOT
+  bypass this prohibition.
+- Dependabot alerts are handled exclusively via manual `overrides` entries in
+  `package.json` (root and/or `server/package.json`), bumping the vulnerable transitive
+  dependency to a safe version without modifying the lock file directly.
+- Every security fix MUST pass the full gate (`npm run verify:ci` exit 0) before merging.
+- A manual compatibility audit is required before accepting any Dependabot update: verify
+  the bumped version does not introduce a breaking API change in the affected package.
+- Never auto-merge Dependabot PRs blindly. Each alert must be triaged and resolved as a
+  deliberate, tested code change on a dedicated branch.
+
 ## Repository map
 
 - `src/` React 19 + Vite 8 + TypeScript ~6 frontend (Tailwind 4, Zustand, Dexie offline).
@@ -102,11 +120,10 @@
 
 ## Financial invariants (highest risk area)
 
-- The integer-cents migration is INCOMPLETE. Sales and reporting paths convert through
-  `server/money.js`; treasury, loans, assets, expenses and the debit/credit ledger still
-  hold raw decimals. Never assume a money value is already cents — check the module you
-  are editing. Tracked as `TREASURY-NO-CENTS-01` in STATE.json.
-- Never introduce a new float money path. New code converts at the boundary and computes
+- The integer-cents migration is COMPLETE as of PR #117. ALL paths — sales, treasury,
+  loans, assets, expenses and the debit/credit ledger — now compute in integer cents
+  through `server/money.js`. `TREASURY-NO-CENTS-01` is closed.
+- Never introduce a new float money path. All code converts at the boundary and computes
   in integer cents.
 - Never compare money with `===` or `!==` on floating-point sums; a balanced entry can be
   rejected and an unbalanced one accepted. Tracked as `MONEY-FLOAT-EQ-01`.
@@ -123,11 +140,14 @@
 - There is no `server/schema/` directory; versioned schema changes live in
   `server/migrations/`.
 - `0002_full_schema.sql` is the committed full-schema freeze.
-- Migrations currently present run through `0008_user_token_version.sql`.
+- Migration files run through a numbered sequence. The current live `user_version` is
+  always measured and stored in STATE.json — never hard-code it here.
 - Presence of a migration file proves repository schema intent, not that a specific
   production database has applied it; live `user_version` must be measured.
 - The database is currently still a singleton; DB injection is a future target, not implemented reality.
-- Backup creation and restore safety are different: backup generation is verified, but restore remains unsafe until a dedicated closure pack.
+- Database restore is safe as of PR #110: the restore path uses `PRAGMA integrity_check`
+  before and after, closes the handle, replaces atomically (temp + rename), and keeps a
+  rollback snapshot. `TREASURY-UNSAFE-RESTORE-01` is closed.
 - Never modify a schema file that has already been applied. New change = new numbered file.
 - Any DB operation must run `PRAGMA integrity_check` before and after, close the handle,
   replace atomically (temp + rename), and keep a rollback snapshot. No silent catch.
