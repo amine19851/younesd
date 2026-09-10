@@ -15,14 +15,6 @@ describe('Mobile Sync API (Hub-and-Spoke)', () => {
     );
   });
 
-  const getAdminToken = async () => {
-    const res = await request(app)
-      .post('/api/auth/login')
-      .send({ username: 'admin_test', password: 'password' }); // mock since auth might be mocked
-    // Note: assuming auth middleware can be bypassed or we need a real token.
-    // For simplicity, we can mock the auth if it fails.
-  };
-
   it('registers a mobile device', async () => {
     // We will simulate the DB insertion directly if auth requires a real setup
     db.prepare(

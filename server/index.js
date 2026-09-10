@@ -212,8 +212,12 @@ process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
 if (process.env.NODE_ENV !== 'test') {
   const HOST = process.env.HOST || '0.0.0.0';
   server.listen(PORT, HOST, () => {
-    console.log(`🚀 Ferrari Backend Engine running on ${HOST}:${PORT}`);
+    console.log('Ferrari Backend Engine running on ' + HOST + ':' + PORT);
   });
+
+  // Start the background worker for Mobile App Event Sourcing
+  const { startSyncProcessor } = require('./services/mobileSyncProcessorService');
+  startSyncProcessor(5000); // Poll every 5 seconds
 
   server.on('error', e => {
     if (e.code === 'EADDRINUSE') {
