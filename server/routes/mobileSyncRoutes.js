@@ -7,6 +7,10 @@ const { requireRole } = require('../middleware/auth');
  * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
  */
 
+router.get('/health', (req, res) => {
+  res.json({ success: true, message: 'SuperPOS Mobile API is running', version: 1 });
+});
+
 router.post('/register', requireRole('admin'), (req, res) => {
   try {
     const { device_id, device_name } = req.body;
