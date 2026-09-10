@@ -1,8 +1,15 @@
-﻿import { useInventoryStore } from '../store/inventoryStore';
-
-const API_URL = 'http://192.168.1.100:5000/api/mobile/sync/push'; // TODO: Update this to dynamic local IP later
+import { useInventoryStore } from '../store/inventoryStore';
+import { useSettingsStore } from '../store/settingsStore';
 
 export const pushUnsyncedItems = async () => {
+  const settings = useSettingsStore.getState();
+  if (!settings.isConfigured()) {
+    console.warn('Sync failed: Server URL or API Token is not configured.');
+    return;
+  }
+
+  const API_URL = settings.serverUrl + '/api/mobile/sync/push';
+
   const state = useInventoryStore.getState();
   const unsyncedItems = state.scannedItems.filter(item => !item.isSynced);
 
@@ -13,9 +20,10 @@ export const pushUnsyncedItems = async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${settings.apiToken}`,
       },
       body: JSON.stringify({
-        deviceId: 'device-expo-1', // Default ID for now
+        deviceId: settings.deviceId || 'device-expo-unknown',
         events: unsyncedItems.map(item => ({
           entity_type: 'inventory_count',
           entity_id: item.barcode,
@@ -29,6 +37,8 @@ export const pushUnsyncedItems = async () => {
       const syncedIds = unsyncedItems.map(item => item.id);
       state.markAsSynced(syncedIds);
       console.log('Synced successfully!');
+    } else {
+      console.error('Sync failed with status:', response.status);
     }
   } catch (error) {
     console.error('Sync failed:', error);

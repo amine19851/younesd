@@ -12,6 +12,7 @@ interface InventoryState {
   scannedItems: ScannedItem[];
   addItem: (barcode: string, quantity: number) => void;
   markAsSynced: (ids: string[]) => void;
+  clearSyncedItems: () => void;
 }
 
 export const useInventoryStore = create<InventoryState>(set => ({
@@ -32,5 +33,9 @@ export const useInventoryStore = create<InventoryState>(set => ({
       scannedItems: state.scannedItems.map(item =>
         ids.includes(item.id) ? { ...item, isSynced: true } : item
       ),
+    })),
+  clearSyncedItems: () =>
+    set(state => ({
+      scannedItems: state.scannedItems.filter(item => !item.isSynced),
     })),
 }));
