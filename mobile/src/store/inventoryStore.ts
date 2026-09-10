@@ -1,0 +1,36 @@
+﻿import { create } from 'zustand';
+
+interface ScannedItem {
+  id: string; // UUID
+  barcode: string;
+  quantity: number;
+  timestamp: string;
+  isSynced: boolean;
+}
+
+interface InventoryState {
+  scannedItems: ScannedItem[];
+  addItem: (barcode: string, quantity: number) => void;
+  markAsSynced: (ids: string[]) => void;
+}
+
+export const useInventoryStore = create<InventoryState>(set => ({
+  scannedItems: [],
+  addItem: (barcode, quantity) =>
+    set(state => {
+      const newItem: ScannedItem = {
+        id: Math.random().toString(36).substring(7), // Pseudo-UUID
+        barcode,
+        quantity,
+        timestamp: new Date().toISOString(),
+        isSynced: false,
+      };
+      return { scannedItems: [...state.scannedItems, newItem] };
+    }),
+  markAsSynced: ids =>
+    set(state => ({
+      scannedItems: state.scannedItems.map(item =>
+        ids.includes(item.id) ? { ...item, isSynced: true } : item
+      ),
+    })),
+}));

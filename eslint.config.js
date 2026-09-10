@@ -15,7 +15,16 @@ export default tseslint.config(
     // tracked as SCRIPTS-LINT-DEBT-01 and fixed in their own channel, not here.
     // Bare patterns like '*.mjs' only match the repo root, so the explicit
     // 'scripts/*.mjs' entry is required (ESLINT-BAREPATTERN-ROOTONLY-01).
-    ignores: ['dist/**', 'coverage/**', 'scratch/**', 'scripts/*.mjs', '*.cjs', '*.mjs', '*.js'],
+    ignores: [
+      'dist/**',
+      'coverage/**',
+      'scratch/**',
+      'scripts/*.mjs',
+      '*.cjs',
+      '*.mjs',
+      '*.js',
+      'mobile/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

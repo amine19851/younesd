@@ -116,6 +116,9 @@ app.use('/api', usersRoutes);
 const syncRoutes = require('./routes/syncRoutes');
 app.use('/api', syncRoutes);
 
+const mobileSyncRoutes = require('./routes/mobileSyncRoutes');
+app.use('/api/mobile', mobileSyncRoutes);
+
 const hardwareRoutes = require('./routes/hardwareRoutes');
 if (hardwareRoutes.setIo) hardwareRoutes.setIo(io);
 app.use('/api/hardware', hardwareRoutes.router);
@@ -209,8 +212,12 @@ process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
 if (process.env.NODE_ENV !== 'test') {
   const HOST = process.env.HOST || '0.0.0.0';
   server.listen(PORT, HOST, () => {
-    console.log(`🚀 Ferrari Backend Engine running on ${HOST}:${PORT}`);
+    console.log('Ferrari Backend Engine running on ' + HOST + ':' + PORT);
   });
+
+  // Start the background worker for Mobile App Event Sourcing
+  const { startSyncProcessor } = require('./services/mobileSyncProcessorService');
+  startSyncProcessor(5000); // Poll every 5 seconds
 
   server.on('error', e => {
     if (e.code === 'EADDRINUSE') {
