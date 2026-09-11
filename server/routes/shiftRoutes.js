@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express');
 const router = express.Router();
-const { v4: uuidv4 } = require('uuid');
+const crypto = require('crypto');
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
@@ -45,7 +45,7 @@ router.post(
         .json({ success: false, error: 'openingCash يجب أن يكون رقماً موجباً بالدينار' });
     }
 
-    const shiftId = 'SHIFT-' + uuidv4();
+    const shiftId = 'SHIFT-' + crypto.randomUUID();
     const openedAt = new Date().toISOString();
 
     db.prepare(
