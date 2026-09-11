@@ -11,7 +11,6 @@ import {
   RotateCcw,
   XCircle,
   BookOpen,
-  ChevronDown,
   Maximize2,
   Minimize2,
   Clock,
@@ -22,57 +21,6 @@ import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZD, formatDZDPlain } from '../../../../shared/utils/format';
 
 import { Customer, CartItem } from '../../../../shared/types';
-
-// ── Payment method pill ───────────────────────────────────────────────────────
-const PaymentPill = ({
-  method,
-  setPaymentMethod,
-}: {
-  method: string;
-  setPaymentMethod: (m: 'cash' | 'credit' | 'split') => void;
-}) => {
-  const opts = [
-    {
-      id: 'cash',
-      label: 'كاش',
-      icon: Banknote,
-      cls: 'text-emerald-700 border-emerald-300 bg-emerald-50',
-    },
-    {
-      id: 'split',
-      label: 'مختلط',
-      icon: RotateCcw,
-      cls: 'text-blue-700 border-blue-300 bg-blue-50',
-    },
-    { id: 'credit', label: 'آجل', icon: BookOpen, cls: 'text-rose-700 border-rose-300 bg-rose-50' },
-  ];
-  const current = opts.find(o => o.id === method) ?? opts[0]!;
-  const Icon = current.icon;
-
-  return (
-    <div className="relative group">
-      <button
-        className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-black ${current.cls} transition-all`}
-      >
-        <Icon size={11} /> {current.label} <ChevronDown size={9} />
-      </button>
-      <div className="absolute top-full mt-1 right-0 bg-white border border-slate-100 rounded-xl shadow-xl p-1 z-20 hidden group-hover:flex flex-col gap-0.5 min-w-[90px]">
-        {opts.map(o => {
-          const OIcon = o.icon;
-          return (
-            <button
-              key={o.id}
-              onClick={() => setPaymentMethod(o.id as 'cash' | 'credit' | 'split')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${method === o.id ? o.cls : 'text-slate-600 hover:bg-slate-50'}`}
-            >
-              <OIcon size={12} /> {o.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
 
 // Color generator for product avatars
 const getAvatarColor = (name: string) => {
@@ -126,7 +74,6 @@ export const CartPanel = ({
   selectedCustomer,
   onClearCustomer,
   onOpenCustomerSelect,
-  paymentMethod,
   setPaymentMethod,
   onConfirmSale,
   onOpenCheckout,
@@ -303,86 +250,71 @@ export const CartPanel = ({
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.9 }}
                     onClick={() => setActiveCartItemId(item.cartItemId)}
-                    className={`rounded-lg flex items-center gap-1.5 relative group cursor-grab active:cursor-grabbing transition-colors border select-none ${isCompact ? 'px-1.5 py-1' : 'px-2 py-1.5'} ${
+                    className={`rounded-xl flex items-center gap-3 relative group cursor-grab active:cursor-grabbing transition-colors border select-none min-h-[72px] px-3 py-2.5 ${
                       isActive
                         ? 'bg-blue-50/95 border-blue-500 ring-2 ring-blue-500/15 shadow-sm'
                         : isOutStock
                           ? 'bg-rose-50/60 border-rose-200'
                           : isLowStock
                             ? 'bg-amber-50/60 border-amber-200'
-                            : 'bg-white/60 border-white/80 hover:bg-white/85 hover:shadow-sm'
+                            : 'bg-white border-slate-100 hover:bg-slate-50 hover:shadow-sm'
                     }`}
                   >
                     {/* Low/Out stock indicator */}
                     {(isLowStock || isOutStock) && !isActive && (
                       <div
-                        className={`absolute top-1 left-1 w-1.5 h-1.5 rounded-full ${isOutStock ? 'bg-rose-500' : 'bg-amber-400'}`}
+                        className={`absolute top-2 right-2 w-2 h-2 rounded-full ${isOutStock ? 'bg-rose-500' : 'bg-amber-400'}`}
                       />
                     )}
 
                     {/* Product Avatar (First Letter) */}
-                    {!isCompact && (
-                      <div
-                        className={`w-8 h-8 rounded-lg flex items-center justify-center text-white font-black text-xs shrink-0 shadow-inner ${avatarColor}`}
-                      >
-                        {item.name ? item.name.charAt(0).toUpperCase() : '?'}
-                      </div>
-                    )}
+                    <div
+                      className={`w-11 h-11 rounded-full flex items-center justify-center text-white font-black text-lg shrink-0 shadow-inner ${avatarColor}`}
+                    >
+                      {item.name ? item.name.charAt(0).toUpperCase() : '?'}
+                    </div>
 
-                    <div className="flex-1 min-w-0 flex items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1 min-w-0 flex-1">
-                        <span
-                          className={`font-bold text-slate-800 truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}
-                        >
+                    <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="font-bold text-slate-800 text-[14px] truncate">
                           {item.name}
                         </span>
-                        {item.isScale && <Tag size={9} className="text-slate-400 shrink-0" />}
+                        {item.isScale && <Tag size={12} className="text-slate-400 shrink-0" />}
                         {isOutStock && (
-                          <span className="text-[8px] font-black text-rose-600 bg-rose-100 px-1 rounded shrink-0">
+                          <span className="text-[9px] font-black text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded shrink-0">
                             نفد
                           </span>
                         )}
-                        {isLowStock && !isOutStock && (
-                          <span className="text-[8px] font-black text-amber-600 bg-amber-100 px-1 rounded shrink-0">
-                            قليل
-                          </span>
-                        )}
                       </div>
-                      <div className="flex flex-col items-end gap-0.5 shrink-0">
-                        <span
-                          className={`font-black text-blue-700 bg-blue-100/50 px-1.5 py-0.5 rounded border border-blue-200 ${isCompact ? 'text-[9px]' : 'text-[10px]'}`}
-                        >
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-500 text-[12px]">
                           {formatDZD(item.price)}
                         </span>
                         {item.qty !== 1 && (
-                          <span
-                            className={`font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 ${isCompact ? 'text-[8px]' : 'text-[9px]'}`}
-                          >
-                            ={formatDZD(item.price * item.qty)}
+                          <span className="font-black text-emerald-600 text-[13px]">
+                            = {formatDZD(item.price * item.qty)}
                           </span>
                         )}
                       </div>
                     </div>
 
                     {/* Hover actions (Swipe-like) */}
-                    <div
-                      className={`absolute left-0 top-0 bottom-0 bg-white/90 backdrop-blur-sm px-2 flex items-center gap-1 rounded-l-lg border-r border-slate-100 shadow-sm opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-all translate-x-2 group-hover:translate-x-0 ${isCompact ? 'scale-90 origin-left' : ''}`}
-                    >
+                    <div className="absolute left-0 top-0 bottom-0 bg-white/95 backdrop-blur-sm px-3 flex items-center gap-2 rounded-l-xl border-r border-slate-100 shadow-sm opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-all translate-x-2 group-hover:translate-x-0">
                       <button
                         onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                           e.stopPropagation();
                           removeFromCart(item.cartItemId);
                           posSounds.playRemove();
                         }}
-                        className="text-red-500 hover:text-white bg-red-50 hover:bg-red-500 transition-colors p-1 rounded-md shrink-0 border border-red-100 hover:border-red-500 shadow-sm"
+                        className="text-rose-500 hover:text-white bg-rose-50 hover:bg-rose-500 transition-colors p-2 rounded-lg shrink-0 border border-rose-100 shadow-sm"
                       >
-                        <Trash2 size={12} />
+                        <Trash2 size={16} />
                       </button>
                     </div>
 
                     {/* Qty controls */}
                     <div
-                      className={`flex items-center bg-white border border-slate-200 rounded shadow-sm overflow-hidden shrink-0 ${isCompact ? 'h-5' : 'h-6'} ${item.isScale ? 'w-12' : ''}`}
+                      className="flex items-center bg-slate-50 border border-slate-200 rounded-lg shadow-sm overflow-hidden shrink-0 h-9"
                       onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
                     >
                       {!item.isScale && (
@@ -391,9 +323,9 @@ export const CartPanel = ({
                             updateQty(item.cartItemId, item.qty + 1);
                             posSounds.playAdd();
                           }}
-                          className="px-1.5 hover:bg-emerald-50 hover:text-emerald-600 text-slate-600 transition-colors h-full flex items-center justify-center border-l border-slate-100"
+                          className="px-2.5 hover:bg-emerald-100 hover:text-emerald-700 text-slate-600 transition-colors h-full flex items-center justify-center border-l border-slate-200 active:bg-emerald-200"
                         >
-                          <Plus size={isCompact ? 9 : 11} />
+                          <Plus size={14} strokeWidth={3} />
                         </button>
                       )}
                       <div
@@ -405,7 +337,7 @@ export const CartPanel = ({
                             title: `تعديل: ${item.name}`,
                           })
                         }
-                        className={`text-center font-black text-slate-800 cursor-pointer hover:bg-blue-50 hover:text-blue-700 transition-colors flex items-center justify-center h-full flex-1 ${isCompact ? 'text-[9px] px-1 w-5' : 'text-[10px] px-1.5 w-6'}`}
+                        className="text-center font-black text-slate-900 cursor-pointer hover:bg-blue-100 hover:text-blue-700 transition-colors flex items-center justify-center h-full min-w-[2.5rem] text-[13px]"
                       >
                         {item.isScale ? item.qty.toFixed(3) : item.qty}
                       </div>
@@ -415,9 +347,9 @@ export const CartPanel = ({
                             updateQty(item.cartItemId, item.qty - 1);
                             posSounds.playRemove();
                           }}
-                          className="px-1.5 hover:bg-rose-50 hover:text-rose-600 text-slate-600 transition-colors h-full flex items-center justify-center border-r border-slate-100"
+                          className="px-2.5 hover:bg-rose-100 hover:text-rose-700 text-slate-600 transition-colors h-full flex items-center justify-center border-r border-slate-200 active:bg-rose-200"
                         >
-                          <Minus size={isCompact ? 9 : 11} />
+                          <Minus size={14} strokeWidth={3} />
                         </button>
                       )}
                     </div>
@@ -446,47 +378,69 @@ export const CartPanel = ({
               <Tag size={11} />
               {globalDiscount > 0 ? `خصم: ${formatDZD(globalDiscount)}` : 'خصم'}
             </button>
-            <PaymentPill method={paymentMethod} setPaymentMethod={setPaymentMethod} />
           </div>
         </div>
 
-        {/* Pay button */}
-        <button
-          onClick={!selectedCustomer && cart.length > 0 ? onConfirmSale : onOpenCheckout}
-          data-testid="checkout-btn"
-          disabled={!isReadyToPay || (paymentMethod === 'credit' && !selectedCustomer)}
-          className={`w-full text-white font-black py-4 rounded-xl shadow-lg transition-all flex items-center justify-center gap-3 active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none text-base border-t border-white/20 dark:border-white/10 ${
-            isReturnMode
-              ? 'bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 shadow-rose-500/30 dark:shadow-rose-500/20'
-              : !selectedCustomer
-                ? 'bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 shadow-emerald-500/30 dark:shadow-emerald-500/20'
-                : 'bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 shadow-blue-500/30 dark:shadow-blue-500/20'
-          }`}
-        >
-          {isReturnMode ? (
-            <RotateCcw size={18} />
-          ) : !selectedCustomer ? (
-            <Banknote size={18} />
-          ) : cart.length === 0 ? (
-            <Banknote size={18} />
-          ) : (
-            <BookOpen size={18} />
-          )}
-          <span>
-            {isReturnMode
-              ? 'تأكيد الإرجاع'
-              : !selectedCustomer
-                ? 'دفع كاش'
-                : cart.length === 0
-                  ? 'تسديد دين'
-                  : 'تسجيل مبيعات'}
-          </span>
-          {cart.length > 0 && (
-            <span className="font-digital text-sm opacity-80" dir="ltr">
-              {formatDZD(Math.abs(total))}
-            </span>
-          )}
-        </button>
+        {/* 4 Big Payment Buttons Grid */}
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          {/* Cash Button */}
+          <button
+            onClick={() => {
+              setPaymentMethod('cash');
+              if (!selectedCustomer && cart.length > 0) onConfirmSale();
+              else onOpenCheckout();
+            }}
+            disabled={!isReadyToPay}
+            className="flex flex-col items-center justify-center gap-1.5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold shadow-[0_4px_12px_rgba(16,185,129,0.3)] disabled:opacity-50 disabled:shadow-none transition-all active:scale-[0.98]"
+          >
+            <Banknote size={20} />
+            <span className="text-[13px]">نقد (كاش)</span>
+          </button>
+
+          {/* Card Button */}
+          <button
+            onClick={() => {
+              // Assuming card is equivalent to cash logic for now, or opens checkout
+              setPaymentMethod('cash');
+              onOpenCheckout();
+            }}
+            disabled={!isReadyToPay}
+            className="flex flex-col items-center justify-center gap-1.5 py-3 rounded-xl bg-blue-500 hover:bg-blue-600 text-white font-bold shadow-[0_4px_12px_rgba(59,130,246,0.3)] disabled:opacity-50 disabled:shadow-none transition-all active:scale-[0.98]"
+          >
+            <BookOpen size={20} /> {/* Can use CreditCard icon if imported */}
+            <span className="text-[13px]">بطاقة</span>
+          </button>
+
+          {/* Split Button */}
+          <button
+            onClick={() => {
+              setPaymentMethod('split');
+              onOpenCheckout();
+            }}
+            disabled={!isReadyToPay}
+            className="flex flex-col items-center justify-center gap-1.5 py-3 rounded-xl bg-purple-500 hover:bg-purple-600 text-white font-bold shadow-[0_4px_12px_rgba(168,85,247,0.3)] disabled:opacity-50 disabled:shadow-none transition-all active:scale-[0.98]"
+          >
+            <RotateCcw size={20} />
+            <span className="text-[13px]">مختلط</span>
+          </button>
+
+          {/* Credit Button */}
+          <button
+            onClick={() => {
+              setPaymentMethod('credit');
+              if (!selectedCustomer) {
+                onOpenCustomerSelect(); // Must select customer for credit
+              } else {
+                onOpenCheckout();
+              }
+            }}
+            disabled={!isReadyToPay}
+            className="flex flex-col items-center justify-center gap-1.5 py-3 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold shadow-[0_4px_12px_rgba(244,63,94,0.3)] disabled:opacity-50 disabled:shadow-none transition-all active:scale-[0.98]"
+          >
+            <UserX size={20} />
+            <span className="text-[13px]">آجل</span>
+          </button>
+        </div>
       </div>
 
       {/* Numpads */}
