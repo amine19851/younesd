@@ -934,7 +934,7 @@ router.post(
           try {
             const { deductBatchFEFO } = require('../services/fefoService');
             deductBatchFEFO(db, item.id, qty);
-          } catch (_) {
+          } catch {
             // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
           }
 

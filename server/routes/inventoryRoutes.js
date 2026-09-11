@@ -1,6 +1,6 @@
 const express = require('express');
 const crypto = require('crypto');
-const { requireRole, requireAuth } = require('../middleware/auth');
+const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { validateProduct, validateCustomer } = require('../middleware/validate');
 const router = express.Router();
