@@ -105,11 +105,11 @@ export default function POSModule({
   useEffect(() => {
     if (!isDragging) return;
     const handleMouseMove = (e: MouseEvent) => {
-      // في وضع RTL السلة تكون على اليسار. تحريك الماوس لليمين (movementX موجب) يزيد من عرض السلة.
+      // في وضع RTL السلة الآن على اليمين. تحريك الماوس لليسار (movementX سالب) يزيد من عرض السلة.
       setCartWidth((prev: number) => {
-        const newWidth = prev + e.movementX;
-        if (newWidth < 320) return 320; // الحد الأدنى
-        if (newWidth > 700) return 700; // الحد الأقصى
+        const newWidth = prev - e.movementX;
+        if (newWidth < 350) return 350; // الحد الأدنى
+        if (newWidth > 800) return 800; // الحد الأقصى
         return newWidth;
       });
     };
@@ -417,30 +417,30 @@ export default function POSModule({
           <span>تم حفظ العملية محلياً — بانتظار المزامنة</span>
         </div>
       )}
-      {/* ── الجسم الرئيسي (شبكة + سلة) ── */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* ── شبكة المنتجات (تأخذ المساحة المتبقية) ── */}
-        <div className="flex-1 flex flex-col overflow-hidden">
-          <ProductGrid
-            products={products}
-            categories={categories}
-            onProductSelect={handleProductSelect}
-            allowNegativeStock={allowNegativeStock}
-            resetSignal={resetSignal}
-            cart={cartLogic.cart}
-          />
+      {/* ── شريط الوردية (Sprint 1) ── */}
+      <div className="w-full h-14 bg-white border-b border-slate-200 flex items-center justify-between px-6 shadow-sm z-20">
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-full font-medium text-sm border border-emerald-100">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            وردية مفتوحة 08:30
+          </div>
+          <span className="text-slate-600 font-medium text-sm border-r border-slate-200 pr-4">
+            الكاشير: {currentUser?.username || 'أحمد'}
+          </span>
         </div>
-        {/* ── مقبض السحب والتمدد (Resizer Handle) ── */}
+        <div className="flex items-center gap-4">
+          <span className="text-slate-900 font-bold font-mono text-lg tracking-tight">14:30</span>
+          <button className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg font-bold text-sm transition-colors">
+            إغلاق الوردية
+          </button>
+        </div>
+      </div>
+
+      {/* ── الجسم الرئيسي (سلة + شبكة) ── */}
+      <div className="flex flex-1 overflow-hidden bg-slate-50">
+        {/* ── لوحة السلة (عرض قابل للتعديل) - الآن على اليمين ── */}
         <div
-          onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          className={`w-1.5 flex-shrink-0 cursor-col-resize z-10 transition-colors hover:bg-blue-400/50 active:bg-blue-500/60 ${isDragging ? 'bg-blue-500/60' : 'bg-transparent'}`}
-        />
-        {/* ── لوحة السلة (عرض قابل للتعديل) ── */}
-        <div
-          className="flex-shrink-0 border-r border-slate-200/50 shadow-[-5px_0_30px_rgba(0,0,0,0.02)] flex flex-col"
+          className="flex-shrink-0 bg-white border-l border-slate-200 shadow-[5px_0_30px_rgba(0,0,0,0.03)] flex flex-col z-10"
           style={{ width: `${cartWidth}px` }}
         >
           <CartPanel
@@ -468,9 +468,29 @@ export default function POSModule({
             setActiveCartItemId={setActiveCartItemId}
             reorderCart={cartLogic.reorderCart}
           />
-        </div>{' '}
-        {/* end CartPanel wrapper */}
-      </div>{' '}
+        </div>
+
+        {/* ── مقبض السحب والتمدد (Resizer Handle) ── */}
+        <div
+          onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          className={`w-1.5 flex-shrink-0 cursor-col-resize z-20 transition-colors hover:bg-blue-400/50 active:bg-blue-500/60 ${isDragging ? 'bg-blue-500/60' : 'bg-transparent'}`}
+        />
+
+        {/* ── شبكة المنتجات (تأخذ المساحة المتبقية) - الآن على اليسار ── */}
+        <div className="flex-1 flex flex-col overflow-hidden bg-slate-50">
+          <ProductGrid
+            products={products}
+            categories={categories}
+            onProductSelect={handleProductSelect}
+            allowNegativeStock={allowNegativeStock}
+            resetSignal={resetSignal}
+            cart={cartLogic.cart}
+          />
+        </div>
+      </div>
       {/* end flex body */}
       {/* Modal - Checkout */}
       <CheckoutModal
