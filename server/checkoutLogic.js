@@ -1,4 +1,4 @@
-const { addCents, subCents, mulCents } = require('./money');
+const { addCents, subCents, mulCents, toCents } = require('./money');
 
 function calculateCheckout(input) {
   const { cartTotal, amountPaid, hasCustomer, paymentMethod, creditMarkupPct } = input;
@@ -280,10 +280,12 @@ function buildLedgerEntries(input) {
     }
   }
 
-  const totalDebit = entries.reduce((sum, e) => sum + e.debit, 0);
-  const totalCredit = entries.reduce((sum, e) => sum + e.credit, 0);
-  if (Math.abs(totalDebit - totalCredit) > 1e-6) {
-    throw new Error(`القيد غير متوازن: المدين ${totalDebit} والدائن ${totalCredit}`);
+  const totalDebitCents = entries.reduce((sum, e) => sum + toCents(e.debit || 0), 0);
+  const totalCreditCents = entries.reduce((sum, e) => sum + toCents(e.credit || 0), 0);
+  if (totalDebitCents !== totalCreditCents) {
+    throw new Error(
+      `القيد غير متوازن: المدين ${totalDebitCents} سنتيم، الدائن ${totalCreditCents} سنتيم`
+    );
   }
 
   return entries;
