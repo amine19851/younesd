@@ -287,3 +287,19 @@ deliberate and is recorded here so it is not later mistaken for an inconsistency
 - The ledger still stores dinars while the balance guard is cent-shaped (`LEDGER-UNIT-MIX-01`).
   `PR-D` must not silently widen into that repair; unifying the ledger on integer cents stays
   a separate wave and needs its own entry here.
+
+## ADR-POS-V2-AND-RATCHET-TIGHTEN-01
+
+**Date:** 2026-09-11
+**Decision:** Tighten the Ratchet Baseline and Re-architect POS UI (V2)
+**Context:**
+
+1. PR #124 and PR #123 successfully added comprehensive Shift backend features, FEFO batch systems, and mobile health endpoints. The test count naturally increased by 7 tests and 3 test files (to 668 tests and 126 test files).
+2. The CI gate (scripts/typecheck-ratchet.mjs) failed strictly on the symmetric fail-closed rule (RATCHET_TIGHTEN_REQUIRED), demonstrating the gate successfully prevents silent improvements from being lost.
+3. The current POS UI design was identified as needing an enterprise-grade UX/UI upgrade to match world-class SaaS solutions. The layout must switch to a right-aligned cart (RTL flipped), with large touch-friendly buttons, embedded Numpad, and prominent Shift integration.
+
+**Decision:**
+
+1. Update quality-baseline.json to lock in the new standard: 126 testFiles and 668 tests.
+2. Advance STATE.json to reflect user_version = 16.
+3. Adopt the POS V2 redesign concept (Sprint 1: Shift Bar, Flipped Layout, Big Payment Buttons) and execute it safely as the immediate next phase.
