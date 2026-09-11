@@ -7,7 +7,7 @@ describe('Shift Routes (Z-Report)', () => {
   let token;
 
   beforeAll(() => {
-    token = jwt.sign({ id: 'admin', role: 'admin' }, process.env.JWT_SECRET || 'testsecret');
+    token = jwt.sign({ id: 'cashier1', role: 'cashier' }, process.env.JWT_SECRET || 'testsecret');
   });
 
   beforeEach(() => {
@@ -18,6 +18,7 @@ describe('Shift Routes (Z-Report)', () => {
   it('opens a shift successfully', async () => {
     const res = await request(app)
       .post('/api/shifts/open')
+      .set('x-test-role', 'cashier')
       .set('Authorization', `Bearer ${token}`)
       .send({ cashier: 'younes', openingCash: 5000 });
     expect(res.status).toBe(200);
@@ -28,11 +29,13 @@ describe('Shift Routes (Z-Report)', () => {
   it('rejects opening a second shift while one is open', async () => {
     await request(app)
       .post('/api/shifts/open')
+      .set('x-test-role', 'cashier')
       .set('Authorization', `Bearer ${token}`)
       .send({ cashier: 'younes', openingCash: 5000 });
 
     const res = await request(app)
       .post('/api/shifts/open')
+      .set('x-test-role', 'cashier')
       .set('Authorization', `Bearer ${token}`)
       .send({ cashier: 'younes', openingCash: 3000 });
     expect(res.status).toBe(400);
@@ -41,11 +44,13 @@ describe('Shift Routes (Z-Report)', () => {
   it('closes a shift and returns zReport with correct cashDiff', async () => {
     await request(app)
       .post('/api/shifts/open')
+      .set('x-test-role', 'cashier')
       .set('Authorization', `Bearer ${token}`)
       .send({ cashier: 'younes', openingCash: 5000 });
 
     const res = await request(app)
       .post('/api/shifts/close')
+      .set('x-test-role', 'cashier')
       .set('Authorization', `Bearer ${token}`)
       .send({ closingCash: 7000 });
 

@@ -12,6 +12,9 @@ describe('Product Batches & FEFO', () => {
 
   beforeEach(() => {
     db.prepare('DELETE FROM product_batches').run();
+    db.prepare('DELETE FROM stock_ledger').run();
+    db.prepare('DELETE FROM documents').run();
+    db.prepare('DELETE FROM ledger').run();
     db.prepare('DELETE FROM products').run();
     db.prepare(
       `INSERT INTO products (id, name, buyPrice, sellPrice, shopStock) VALUES (1, 'Test', 10, 15, 0)`
