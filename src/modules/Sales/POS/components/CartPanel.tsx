@@ -87,12 +87,6 @@ export const CartPanel = ({
   reorderCart,
   onOpenCashflow,
 }: CartPanelProps) => {
-  const [numpadConfig, setNumpadConfig] = useState<{
-    isOpen: boolean;
-    targetId: string | null;
-    value: number;
-    title: string;
-  }>({ isOpen: false, targetId: null, value: 0, title: '' });
   const [discountNumpadOpen, setDiscountNumpadOpen] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
 
@@ -328,17 +322,7 @@ export const CartPanel = ({
                           <Plus size={14} strokeWidth={3} />
                         </button>
                       )}
-                      <div
-                        onClick={() =>
-                          setNumpadConfig({
-                            isOpen: true,
-                            targetId: item.cartItemId,
-                            value: item.qty,
-                            title: `تعديل: ${item.name}`,
-                          })
-                        }
-                        className="text-center font-black text-slate-900 cursor-pointer hover:bg-blue-100 hover:text-blue-700 transition-colors flex items-center justify-center h-full min-w-[2.5rem] text-[13px]"
-                      >
+                      <div className="text-center font-black text-slate-900 flex items-center justify-center h-full min-w-[2.5rem] text-[13px]">
                         {item.isScale ? item.qty.toFixed(3) : item.qty}
                       </div>
                       {!item.isScale && (
@@ -444,22 +428,6 @@ export const CartPanel = ({
       </div>
 
       {/* Numpads */}
-      <NumpadModal
-        isOpen={numpadConfig.isOpen}
-        onClose={() =>
-          setNumpadConfig(
-            (p: { isOpen: boolean; targetId: string | null; value: number; title: string }) => ({
-              ...p,
-              isOpen: false,
-            })
-          )
-        }
-        title={numpadConfig.title}
-        initialValue={numpadConfig.value}
-        onConfirm={(val: number) => {
-          if (numpadConfig.targetId) updateQty(numpadConfig.targetId, val);
-        }}
-      />
       <NumpadModal
         isOpen={discountNumpadOpen}
         onClose={() => setDiscountNumpadOpen(false)}
