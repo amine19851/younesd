@@ -1,6 +1,6 @@
 # Database & Migrations
 
-<!-- vector-sync: commit=2c41076 | date=2026-09-11T16:21:55.050Z | branch=docs/sync-retool-vectors -->
+<!-- vector-sync: commit=59c5ac3 | date=2026-09-11T16:55:13.192Z | branch=main -->
 
 ## File: server/db.js
 
