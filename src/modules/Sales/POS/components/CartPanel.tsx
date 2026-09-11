@@ -369,6 +369,7 @@ export const CartPanel = ({
         <div className="grid grid-cols-2 gap-2 mt-2">
           {/* Cash Button */}
           <button
+            data-testid="checkout-btn"
             onClick={() => {
               setPaymentMethod('cash');
               if (!selectedCustomer && cart.length > 0) onConfirmSale();

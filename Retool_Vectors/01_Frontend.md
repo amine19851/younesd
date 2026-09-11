@@ -1,6 +1,6 @@
 # Frontend Application
 
-<!-- vector-sync: commit=0aa1035 | date=2026-09-11T16:03:19.116Z | branch=docs/sync-retool-vectors -->
+<!-- vector-sync: commit=2c41076 | date=2026-09-11T16:21:55.050Z | branch=docs/sync-retool-vectors -->
 
 ## File: src/App.tsx
 
@@ -27833,6 +27833,7 @@ export const CartPanel = ({
         <div className="grid grid-cols-2 gap-2 mt-2">
           {/* Cash Button */}
           <button
+            data-testid="checkout-btn"
             onClick={() => {
               setPaymentMethod('cash');
               if (!selectedCustomer && cart.length > 0) onConfirmSale();

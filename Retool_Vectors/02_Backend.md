@@ -1,6 +1,6 @@
 # Backend & Services
 
-<!-- vector-sync: commit=0aa1035 | date=2026-09-11T16:03:19.116Z | branch=docs/sync-retool-vectors -->
+<!-- vector-sync: commit=2c41076 | date=2026-09-11T16:21:55.050Z | branch=docs/sync-retool-vectors -->
 
 ## File: eslint.config.js
 
