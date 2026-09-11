@@ -1,6 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
-const { requireRole } = require('../middleware/auth');
+const { requireRole, requireAuth } = require('../middleware/auth');
+const { asyncHandler } = require('../middleware/asyncHandler');
 const { validateProduct, validateCustomer } = require('../middleware/validate');
 const router = express.Router();
 const { db, recordStockLedgerEntry } = require('../db');
@@ -913,6 +914,26 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
             docId
           );
         }
+
+        if (p.batchNumber && p.expiryDate) {
+          const batchId = 'BATCH-' + require('crypto').randomUUID();
+          const qtyStored = Math.round((p.qtyAdded || 0) * 100);
+          const costC = toCents(p.buyPrice || 0);
+          db.prepare(
+            `
+            INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `
+          ).run(
+            batchId,
+            existing.id,
+            p.batchNumber,
+            p.expiryDate,
+            qtyStored,
+            costC,
+            new Date().toISOString()
+          );
+        }
       });
 
       const roundedTotalCents = ceilToDinarCents(totalAmountCents);
@@ -1489,5 +1510,49 @@ router.get('/inventory/low-stock', requireRole('admin', 'manager', 'cashier'), (
     res.status(500).json({ error: 'low-stock failed' });
   }
 });
+
+// GET /api/products/:id/batches — دفعات منتج مع تواريخ الصلاحية
+router.get(
+  '/products/:id/batches',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const batches = db
+      .prepare(
+        `
+    SELECT id, batchNumber, expiryDate,
+           quantityCents / 100.0 as quantity,
+           costCents
+    FROM product_batches
+    WHERE productId = ? AND quantityCents > 0
+    ORDER BY expiryDate ASC
+  `
+      )
+      .all(id);
+    res.json({ batches });
+  })
+);
+
+// GET /api/batches/expiring?days=30 — سلع تنتهي صلاحيتها قريباً
+router.get(
+  '/batches/expiring',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const days = parseInt(req.query.days) || 30;
+    const cutoff = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const batches = db
+      .prepare(
+        `
+    SELECT pb.*, p.name as productName
+    FROM product_batches pb
+    JOIN products p ON p.id = pb.productId
+    WHERE pb.expiryDate <= ? AND pb.quantityCents > 0
+    ORDER BY pb.expiryDate ASC
+  `
+      )
+      .all(cutoff);
+    res.json({ batches, cutoffDate: cutoff, daysAhead: days });
+  })
+);
 
 module.exports = { router, setIo };

@@ -929,6 +929,15 @@ router.post(
           }
 
           updateStock.run(qty, JSON.stringify(history), JSON.stringify(batches), item.id); // may go negative on purpose
+
+          // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
+          try {
+            const { deductBatchFEFO } = require('../services/fefoService');
+            deductBatchFEFO(db, item.id, qty);
+          } catch (_) {
+            // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
+          }
+
           const updated = getProduct.get(item.id);
           changedProducts.push(updated);
 
