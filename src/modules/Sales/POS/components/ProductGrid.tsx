@@ -93,19 +93,19 @@ const MemoizedProductCard = React.memo(
           else posSounds.playError();
         }}
         onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => e.preventDefault()}
-        className={`rounded-3xl shadow-[0_4px_15px_rgb(0,0,0,0.02)] dark:shadow-[0_4px_15px_rgb(0,0,0,0.3)] border flex flex-col h-[155px] cursor-pointer select-none relative group transition-all duration-300 active:scale-[0.97] hover:shadow-[0_8px_25px_rgb(0,0,0,0.06)] dark:hover:shadow-[0_8px_25px_rgb(0,0,0,0.5)]
+        className={`rounded-2xl border flex flex-col h-[162px] cursor-pointer select-none relative group transition-all duration-200 active:scale-[0.97]
         ${
           isFocused
-            ? 'border-indigo-500/80 ring-4 ring-indigo-500/20 scale-95 shadow-md bg-indigo-50/90 dark:bg-indigo-900/30 backdrop-blur-xl'
+            ? 'border-indigo-500/80 ring-4 ring-indigo-500/20 shadow-lg shadow-indigo-500/10 bg-indigo-50/90 dark:bg-indigo-900/30 backdrop-blur-xl -translate-y-0.5'
             : inCartQty > 0
-              ? 'border-indigo-400/80 ring-2 ring-indigo-500/10 bg-white/90 dark:bg-slate-800/90 backdrop-blur-xl'
+              ? 'border-indigo-400/80 ring-2 ring-indigo-500/15 shadow-md shadow-indigo-500/10 bg-white/95 dark:bg-slate-800/95 backdrop-blur-xl'
               : isDisabled
-                ? 'border-rose-200/50 dark:border-rose-900/30 bg-rose-50/40 dark:bg-rose-950/20 opacity-50 grayscale cursor-not-allowed backdrop-blur-sm'
+                ? 'border-rose-200/40 dark:border-rose-900/30 bg-rose-50/30 dark:bg-rose-950/20 opacity-50 grayscale cursor-not-allowed shadow-none'
                 : isOut
-                  ? 'border-rose-300/50 dark:border-rose-800/50 bg-rose-50/60 dark:bg-rose-950/40 hover:border-rose-400/80 backdrop-blur-md'
+                  ? 'border-rose-300/40 dark:border-rose-800/40 bg-rose-50/50 dark:bg-rose-950/30 hover:border-rose-400/70 hover:shadow-md hover:-translate-y-0.5'
                   : isLow
-                    ? 'border-amber-300/50 dark:border-amber-700/50 bg-amber-50/40 dark:bg-amber-950/30 hover:border-amber-400/80 backdrop-blur-md'
-                    : 'border-slate-200/60 dark:border-slate-700/50 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl'
+                    ? 'border-amber-300/40 dark:border-amber-700/40 bg-amber-50/30 dark:bg-amber-950/20 hover:border-amber-400/70 hover:shadow-md hover:-translate-y-0.5'
+                    : 'border-slate-200/70 dark:border-slate-800/80 bg-white dark:bg-slate-900/90 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.05)] dark:shadow-[0_4px_16px_-4px_rgba(0,0,0,0.3)] hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.5)] hover:-translate-y-0.5 hover:border-slate-300/80 dark:hover:border-slate-700'
         }`}
       >
         {/* Edit Quick Button */}
@@ -116,22 +116,23 @@ const MemoizedProductCard = React.memo(
               onEdit(product);
             }}
             onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.stopPropagation()}
-            className="absolute top-2 left-2 z-10 bg-white/60 dark:bg-slate-800/60 backdrop-blur-xl border border-white/50 dark:border-slate-700/50 shadow-sm p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white dark:hover:bg-slate-800 transition-all duration-300 opacity-0 group-hover:opacity-100 hover:shadow-md hover:scale-105"
+            className="absolute top-2 left-2 z-10 bg-white/80 dark:bg-slate-800/80 backdrop-blur-md border border-slate-200/60 dark:border-slate-700/60 shadow-sm p-1.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white dark:hover:bg-slate-800 transition-all duration-200 opacity-0 group-hover:opacity-100 hover:shadow-md hover:scale-105"
+            title="تعديل سريع"
           >
             <Edit3 className="w-3.5 h-3.5" />
           </button>
         )}
 
-        <div className="w-full h-20 flex items-center justify-center relative rounded-t-2xl overflow-hidden">
+        <div className="w-full h-20 flex items-center justify-center relative rounded-t-2xl overflow-hidden bg-slate-50/70 dark:bg-slate-800/40">
           {product.imageUrl ? (
             <img
               src={getAssetUrl(product.imageUrl)}
               alt={product.name}
-              className="w-full h-full object-contain p-1"
+              className="w-full h-full object-contain p-2 transition-transform duration-300 group-hover:scale-105"
             />
           ) : (
             <div
-              className={`w-full h-full flex items-center justify-center text-white text-3xl font-black ${getAvatarColor(product.name)} opacity-90`}
+              className={`w-12 h-12 rounded-xl flex items-center justify-center text-white text-xl font-black shadow-inner ${getAvatarColor(product.name)} opacity-90 transition-transform duration-300 group-hover:scale-105`}
             >
               {product.name.charAt(0).toUpperCase()}
             </div>
@@ -142,10 +143,10 @@ const MemoizedProductCard = React.memo(
             className={`absolute top-2 right-2 text-[10px] font-black px-2 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
           ${
             isOut
-              ? 'bg-rose-600/90 dark:bg-rose-600/80 text-white border-rose-500/50'
+              ? 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
               : isLow
-                ? 'bg-amber-400/90 dark:bg-amber-500/80 text-amber-950 dark:text-white border-amber-300/50'
-                : 'bg-white/70 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-white/50 dark:border-slate-700/50'
+                ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
+                : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
           }`}
           >
             {isOut ? 'نفد' : product.shopStock}
@@ -153,24 +154,24 @@ const MemoizedProductCard = React.memo(
 
           {/* Cart qty badge */}
           {inCartQty > 0 && (
-            <span className="absolute top-9 left-2 bg-indigo-600/90 dark:bg-indigo-500/90 backdrop-blur-md text-white text-[11px] font-black px-2 py-0.5 rounded-lg border border-indigo-400/50 shadow-sm animate-[bounce_0.5s_cubic-bezier(0.175,0.885,0.32,1.275)]">
+            <span className="absolute top-2 left-2 bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-[11px] font-black px-2 py-0.5 rounded-lg border border-white/20 shadow-md shadow-indigo-500/30 animate-[bounce_0.5s_cubic-bezier(0.175,0.885,0.32,1.275)]">
               ×{inCartQty}
             </span>
           )}
         </div>
 
-        <div className="px-3 pt-2 pb-2.5 flex flex-col flex-1 text-right bg-white/40 dark:bg-slate-900/40 backdrop-blur-md rounded-b-3xl">
-          <h3 className="font-bold text-slate-700 dark:text-slate-200 text-[11px] line-clamp-2 leading-tight">
+        <div className="px-3 py-2 flex flex-col flex-1 text-right bg-white dark:bg-slate-900/90 rounded-b-2xl border-t border-slate-100 dark:border-slate-800/50">
+          <h3 className="font-bold text-slate-800 dark:text-slate-100 text-xs line-clamp-2 leading-snug group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
             {product.name}
           </h3>
-          <div className="flex items-center justify-between mt-auto">
+          <div className="flex items-center justify-between mt-auto pt-1">
             <p
               className={`font-black text-[13px] tracking-tight ${isOut ? 'text-rose-500 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}
             >
               {formatDZD(price)}
             </p>
             {isLow && !isOut && (
-              <span className="text-[9px] font-black text-amber-600 dark:text-amber-500 bg-amber-50 dark:bg-amber-500/10 px-1.5 py-0.5 rounded-md">
+              <span className="text-[9px] font-black text-amber-700 dark:text-amber-400 bg-amber-500/10 dark:bg-amber-500/20 border border-amber-500/20 px-1.5 py-0.5 rounded-md">
                 ⚠️ قليل
               </span>
             )}
@@ -459,7 +460,7 @@ export const ProductGrid = ({
   };
 
   return (
-    <div className="flex flex-col h-full bg-slate-50 relative">
+    <div className="flex flex-col h-full bg-slate-50/60 dark:bg-slate-950 relative">
       {/* Quick Edit Modal */}
       {editingProduct && (
         <QuickEditProductModal
@@ -470,7 +471,7 @@ export const ProductGrid = ({
       )}
 
       {/* شريط البحث */}
-      <div className="px-5 py-4 bg-white border-b shrink-0 shadow-sm z-10 sticky top-0">
+      <div className="px-5 py-3.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
         <div className="relative mb-3">
           <input
             id="pos-product-search"
@@ -480,10 +481,10 @@ export const ProductGrid = ({
             onChange={handleInputChange}
             onKeyDown={handleSearchKeyDown}
             placeholder="ابحث بالاسم أو امسح الباركود..."
-            className="w-full h-12 pl-4 pr-12 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all outline-none text-base"
+            className="w-full h-11 pl-4 pr-11 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
           />
-          <div className="absolute right-4 top-1/2 -translate-y-1/2 p-1.5 bg-indigo-50 rounded-lg text-indigo-600">
-            <Search className="w-5 h-5" />
+          <div className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">
+            <Search className="w-4 h-4" />
           </div>
           {debouncedQuery && (
             <button
@@ -494,7 +495,7 @@ export const ProductGrid = ({
                 setTimeout(() => searchInputRef.current?.focus(), 10);
               }}
               onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold bg-slate-100 dark:bg-slate-700/70 px-2 py-0.5 rounded-lg transition-colors"
             >
               مسح
             </button>
