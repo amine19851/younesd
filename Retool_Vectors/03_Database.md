@@ -1,6 +1,6 @@
 # Database & Migrations
 
-<!-- vector-sync: commit=c3c3d97 | date=2026-09-08T09:49:49.132Z | branch=shop/settings-refactor-01 -->
+<!-- vector-sync: commit=2c41076 | date=2026-09-11T16:21:55.050Z | branch=docs/sync-retool-vectors -->
 
 ## File: server/db.js
 
@@ -117,6 +117,7 @@ module.exports = {
   db,
   recordStockLedgerEntry,
 };
+
 ```
 
 ## File: server/migrate.js
@@ -209,6 +210,7 @@ function runMigrations(db, opts = {}) {
 }
 
 module.exports = { runMigrations };
+
 ```
 
 ## File: server/migrations/0001_baseline.sql
@@ -221,6 +223,7 @@ CREATE TABLE IF NOT EXISTS _schema_baseline_marker (
 );
 INSERT OR IGNORE INTO _schema_baseline_marker (id, note)
 VALUES (1, 'h2-u2-0001');
+
 ```
 
 ## File: server/migrations/0002_full_schema.sql
@@ -788,6 +791,7 @@ CREATE TRIGGER IF NOT EXISTS "trg_money_cents_transactions_remainingDebt_au"
           END
         WHERE rowid = NEW.rowid;
       END;
+
 ```
 
 ## File: server/migrations/0003_money_cents_extensions.sql
@@ -908,6 +912,7 @@ BEGIN
   UPDATE fixed_assets SET accumulatedDepreciationCents = CASE WHEN NEW.accumulatedDepreciation IS NULL THEN NULL ELSE CAST(ROUND(NEW.accumulatedDepreciation * 100) AS INTEGER) END WHERE rowid = NEW.rowid;
 END;
 UPDATE fixed_assets SET accumulatedDepreciationCents = CAST(ROUND(accumulatedDepreciation * 100) AS INTEGER) WHERE accumulatedDepreciation IS NOT NULL;
+
 ```
 
 ## File: server/migrations/0004_suppliers_purchases.sql
@@ -962,23 +967,24 @@ CREATE TABLE IF NOT EXISTS supplier_invoices (
 );
 
 -- Triggers for auto-updating updated_at
-CREATE TRIGGER IF NOT EXISTS trigger_update_suppliers_time
-AFTER UPDATE ON suppliers
-BEGIN
-  UPDATE suppliers SET updated_at = datetime('now') WHERE id = NEW.id;
+CREATE TRIGGER IF NOT EXISTS trigger_update_suppliers_time 
+AFTER UPDATE ON suppliers 
+BEGIN 
+  UPDATE suppliers SET updated_at = datetime('now') WHERE id = NEW.id; 
 END;
 
-CREATE TRIGGER IF NOT EXISTS trigger_update_purchase_orders_time
-AFTER UPDATE ON purchase_orders
-BEGIN
-  UPDATE purchase_orders SET updated_at = datetime('now') WHERE id = NEW.id;
+CREATE TRIGGER IF NOT EXISTS trigger_update_purchase_orders_time 
+AFTER UPDATE ON purchase_orders 
+BEGIN 
+  UPDATE purchase_orders SET updated_at = datetime('now') WHERE id = NEW.id; 
 END;
 
-CREATE TRIGGER IF NOT EXISTS trigger_update_supplier_invoices_time
-AFTER UPDATE ON supplier_invoices
-BEGIN
-  UPDATE supplier_invoices SET updated_at = datetime('now') WHERE id = NEW.id;
+CREATE TRIGGER IF NOT EXISTS trigger_update_supplier_invoices_time 
+AFTER UPDATE ON supplier_invoices 
+BEGIN 
+  UPDATE supplier_invoices SET updated_at = datetime('now') WHERE id = NEW.id; 
 END;
+
 ```
 
 ## File: server/migrations/0005_database_integrity.sql
@@ -1004,6 +1010,7 @@ END;
 
 -- 3. Cleanup existing orphaned records just in case
 DELETE FROM ledger WHERE documentRef IS NOT NULL AND documentRef NOT IN (SELECT id FROM documents);
+
 ```
 
 ## File: server/migrations/0006_audit_logs.sql
@@ -1024,6 +1031,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor);
+
 ```
 
 ## File: server/migrations/0007_performance_indexes.sql
@@ -1038,6 +1046,7 @@ CREATE INDEX IF NOT EXISTS idx_loan_payments_loan_id ON loan_payments(loan_id);
 CREATE INDEX IF NOT EXISTS idx_inventory_adjustments_productId ON inventory_adjustments(productId);
 CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
 CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
+
 ```
 
 ## File: server/migrations/0008_user_token_version.sql
@@ -1048,6 +1057,7 @@ CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
 
 -- Add the token_version column (if not exists)
 ALTER TABLE app_users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;
+
 ```
 
 ## File: server/migrations/0009_update_suppliers_schema.sql
@@ -1063,6 +1073,7 @@ ALTER TABLE suppliers ADD COLUMN driverName TEXT;
 ALTER TABLE suppliers ADD COLUMN paymentTerms TEXT;
 ALTER TABLE suppliers ADD COLUMN internalNotes TEXT;
 ALTER TABLE suppliers ADD COLUMN isArchived INTEGER DEFAULT 0;
+
 ```
 
 ## File: server/migrations/0010_cancel_invoice.sql
@@ -1098,6 +1109,7 @@ CREATE INDEX IF NOT EXISTS idx_documents_cancelledAt
 CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_cancel_idem
   ON documents(cancelIdempotencyKey)
   WHERE cancelIdempotencyKey IS NOT NULL;
+
 ```
 
 ## File: server/migrations/0011_ai_token_optimization.sql
@@ -1124,6 +1136,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_prompt_cache_key
 
 CREATE INDEX IF NOT EXISTS idx_ai_prompt_cache_status
     ON ai_prompt_cache (status);
+
 ```
 
 ## File: server/migrations/0012_idempotency_log.sql
@@ -1140,4 +1153,116 @@ CREATE TABLE IF NOT EXISTS idempotency_log (
 
 CREATE INDEX IF NOT EXISTS idx_idempotency_created
   ON idempotency_log (created_at);
+
 ```
+
+## File: server/migrations/0013_mobile_sync.sql
+
+```sql
+﻿-- Migration: 0013_mobile_sync
+-- Purpose: Schema for Mobile App integration (Offline-First Event Sourcing)
+
+-- Table to register and authenticate mobile devices
+CREATE TABLE IF NOT EXISTS mobile_devices (
+    device_id TEXT PRIMARY KEY,
+    device_name TEXT NOT NULL,
+    auth_token_hash TEXT,
+    is_active INTEGER DEFAULT 1,
+    last_sync_at INTEGER,
+    created_at INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
+);
+
+-- Table for the Hub-and-Spoke Outbox Pattern
+CREATE TABLE IF NOT EXISTS sync_events (
+    event_id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    payload JSON NOT NULL,
+    created_at INTEGER NOT NULL,
+    sync_status TEXT DEFAULT 'pending',
+    processed_at INTEGER,
+    error_message TEXT,
+    FOREIGN KEY(device_id) REFERENCES mobile_devices(device_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_events_status ON sync_events(sync_status);
+CREATE INDEX IF NOT EXISTS idx_sync_events_device ON sync_events(device_id);
+CREATE INDEX IF NOT EXISTS idx_sync_events_created_at ON sync_events(created_at);
+
+
+```
+
+## File: server/migrations/0014_pending_mobile_counts.sql
+
+```sql
+﻿-- Migration: 0014_pending_mobile_counts
+-- Purpose: Store blind counts from mobile devices pending admin approval
+
+CREATE TABLE IF NOT EXISTS pending_mobile_counts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT UNIQUE NOT NULL,       -- Link back to sync_events.event_id
+    device_id TEXT NOT NULL,
+    barcode TEXT NOT NULL,               -- Product barcode
+    counted_quantity INTEGER NOT NULL,   -- The blind count from the phone
+    status TEXT DEFAULT 'pending',       -- 'pending', 'approved', 'rejected'
+    created_at INTEGER NOT NULL,         -- Unix timestamp
+    processed_at INTEGER,
+    
+    FOREIGN KEY(event_id) REFERENCES sync_events(event_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_mobile_counts_status ON pending_mobile_counts(status);
+
+
+```
+
+## File: server/migrations/0015_shifts.sql
+
+```sql
+﻿-- 0015_shifts.sql: Cash shift / Z-Report system
+PRAGMA user_version = 15;
+
+CREATE TABLE IF NOT EXISTS shifts (
+  id            TEXT    PRIMARY KEY,
+  cashier       TEXT    NOT NULL,
+  openedAt      TEXT    NOT NULL,
+  closedAt      TEXT,
+  openingCash   INTEGER NOT NULL DEFAULT 0,
+  closingCash   INTEGER,
+  expectedCash  INTEGER,
+  cashDiff      INTEGER,
+  status        TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  salesCount    INTEGER,
+  totalSalesCents INTEGER,
+  zReportJson   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_shifts_status   ON shifts(status);
+CREATE INDEX IF NOT EXISTS idx_shifts_cashier  ON shifts(cashier);
+CREATE INDEX IF NOT EXISTS idx_shifts_openedAt ON shifts(openedAt);
+
+```
+
+## File: server/migrations/0016_batches.sql
+
+```sql
+﻿-- 0016_batches.sql: Product batch & expiry tracking (FEFO)
+PRAGMA user_version = 16;
+
+CREATE TABLE IF NOT EXISTS product_batches (
+  id            TEXT    PRIMARY KEY,
+  productId     INTEGER NOT NULL REFERENCES products(id),
+  batchNumber   TEXT    NOT NULL,
+  expiryDate    TEXT    NOT NULL,
+  quantityCents INTEGER NOT NULL DEFAULT 0,
+  costCents     INTEGER NOT NULL DEFAULT 0,
+  createdAt     TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_batches_product ON product_batches(productId);
+CREATE INDEX IF NOT EXISTS idx_batches_expiry  ON product_batches(productId, expiryDate);
+
+```
+

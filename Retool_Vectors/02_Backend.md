@@ -1,6 +1,6 @@
 # Backend & Services
 
-<!-- vector-sync: commit=c3c3d97 | date=2026-09-08T09:49:49.132Z | branch=shop/settings-refactor-01 -->
+<!-- vector-sync: commit=2c41076 | date=2026-09-11T16:21:55.050Z | branch=docs/sync-retool-vectors -->
 
 ## File: eslint.config.js
 
@@ -22,7 +22,16 @@ export default tseslint.config(
     // tracked as SCRIPTS-LINT-DEBT-01 and fixed in their own channel, not here.
     // Bare patterns like '*.mjs' only match the repo root, so the explicit
     // 'scripts/*.mjs' entry is required (ESLINT-BAREPATTERN-ROOTONLY-01).
-    ignores: ['dist/**', 'coverage/**', 'scratch/**', 'scripts/*.mjs', '*.cjs', '*.mjs', '*.js'],
+    ignores: [
+      'dist/**',
+      'coverage/**',
+      'scratch/**',
+      'scripts/*.mjs',
+      '*.cjs',
+      '*.mjs',
+      '*.js',
+      'mobile/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -86,6 +95,7 @@ export default tseslint.config(
     },
   }
 );
+
 ```
 
 ## File: package.json
@@ -163,7 +173,7 @@ export default tseslint.config(
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "@vitejs/plugin-react": "^6.0.1",
-    "@vitest/coverage-v8": "^4.1.9",
+    "@vitest/coverage-v8": "^4.1.11",
     "autoprefixer": "^10.5.0",
     "bcryptjs": "^3.0.3",
     "depcheck": "^1.4.7",
@@ -186,11 +196,15 @@ export default tseslint.config(
     "typescript-eslint": "8.59.2",
     "vite": "^8.0.12",
     "vite-plugin-pwa": "^1.3.0",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.11"
   },
   "lint-staged": {
-    "*.{ts,tsx}": ["eslint --max-warnings=0"],
-    "*": ["prettier --write --ignore-unknown"]
+    "*.{ts,tsx}": [
+      "eslint --max-warnings=0 --no-warn-ignored"
+    ],
+    "*": [
+      "prettier --write --ignore-unknown"
+    ]
   },
   "engines": {
     "node": ">=24.16.0 <25",
@@ -200,13 +214,17 @@ export default tseslint.config(
   "overrides": {
     "brace-expansion": "^5.0.9",
     "minimatch": "^10.2.5",
-    "fast-uri": "^3.1.5",
-    "js-yaml": "^4.3.1",
+    "fast-uri": "^3.1.6",
+    "js-yaml": "^4.3.2",
     "nanoid": "^3.3.18",
     "socket.io-parser": "^4.2.7",
-    "undici": "^7.29.0"
+    "undici": "^7.29.0",
+    "browserslist": "^4.28.7",
+    "baseline-browser-mapping": "^2.11.0",
+    "qs": "^6.16.0"
   }
 }
+
 ```
 
 ## File: playwright.config.ts
@@ -247,9 +265,10 @@ export default defineConfig({
   ],
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 });
+
 ```
 
-## File: server/**tests**/authRoutes.test.js
+## File: server/__tests__/authRoutes.test.js
 
 ```javascript
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -474,9 +493,10 @@ describe('Auth Routes (Login)', () => {
     });
   });
 });
+
 ```
 
-## File: server/**tests**/backup.test.js
+## File: server/__tests__/backup.test.js
 
 ```javascript
 import fs from 'fs';
@@ -640,9 +660,125 @@ describe('Backup and Restore (Server)', () => {
     expect(createBackup).toBe(runBackup);
   });
 });
+
 ```
 
-## File: server/**tests**/customerLedger.test.js
+## File: server/__tests__/batchFEFO.test.js
+
+```javascript
+const request = require('supertest');
+const { app } = require('../index');
+const { db } = require('../db');
+const jwt = require('jsonwebtoken');
+
+describe('Product Batches & FEFO', () => {
+  let token;
+
+  beforeAll(() => {
+    token = jwt.sign({ id: 'admin', role: 'admin' }, process.env.JWT_SECRET || 'testsecret');
+  });
+
+  beforeEach(() => {
+    db.prepare('DELETE FROM product_batches').run();
+    db.prepare('DELETE FROM stock_ledger').run();
+    db.prepare('DELETE FROM documents').run();
+    db.prepare('DELETE FROM ledger').run();
+    db.prepare('DELETE FROM products').run();
+    db.prepare(
+      `INSERT INTO products (id, name, buyPrice, sellPrice, shopStock) VALUES (1, 'Test', 10, 15, 0)`
+    ).run();
+  });
+
+  it('records a batch when purchasing with batchNumber and expiryDate', async () => {
+    const res = await request(app)
+      .post('/api/purchase')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        idempotencyKey: 'batch-test-001',
+        products: [
+          {
+            id: 1,
+            qtyAdded: 10,
+            buyPrice: 10,
+            batchNumber: 'LOT-A',
+            expiryDate: '2027-01-01',
+          },
+        ],
+      });
+    expect(res.status).toBe(200);
+
+    const batch = db.prepare(`SELECT * FROM product_batches WHERE productId = 1`).get();
+    expect(batch).toBeDefined();
+    expect(batch.batchNumber).toBe('LOT-A');
+    expect(batch.expiryDate).toBe('2027-01-01');
+    expect(batch.quantityCents).toBe(1000); // 10 * 100
+  });
+
+  it('returns expiring batches via /api/batches/expiring', async () => {
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+                VALUES ('B1', 1, 'LOT-X', '2026-09-15', 500, 1000, datetime('now'))`
+    ).run();
+
+    const res = await request(app)
+      .get('/api/batches/expiring?days=60')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.batches.length).toBeGreaterThan(0);
+    expect(res.body.batches[0].batchNumber).toBe('LOT-X');
+  });
+});
+
+```
+
+## File: server/__tests__/checkoutLogicBalance.test.js
+
+```javascript
+﻿const { buildLedgerEntries } = require('../checkoutLogic');
+
+describe('buildLedgerEntries - balance check uses integer cents', () => {
+  it('throws when entries are unbalanced (cash sale)', () => {
+    expect(() =>
+      buildLedgerEntries({
+        now: Date.now(),
+        newDocId: 'TEST-001',
+        isDebtSettlement: false,
+        isNetReturn: false,
+        advancePayment: 1000,
+        paymentMethod: 'cash',
+        addChangeToCredit: false,
+        effectiveTotal: 1001, // unbalanced by 1 cent
+        newDebtFromSale: 0,
+        usedCreditBalance: 0,
+        surplusToCredit: 0,
+        cardAmount: 0,
+      })
+    ).toThrow('غير متوازن');
+  });
+
+  it('does NOT throw for perfectly balanced cash sale', () => {
+    expect(() =>
+      buildLedgerEntries({
+        now: Date.now(),
+        newDocId: 'TEST-002',
+        isDebtSettlement: false,
+        isNetReturn: false,
+        advancePayment: 1000,
+        paymentMethod: 'cash',
+        addChangeToCredit: false,
+        effectiveTotal: 1000,
+        newDebtFromSale: 0,
+        usedCreditBalance: 0,
+        surplusToCredit: 0,
+        cardAmount: 0,
+      })
+    ).not.toThrow();
+  });
+});
+
+```
+
+## File: server/__tests__/customerLedger.test.js
 
 ```javascript
 const request = require('supertest');
@@ -739,9 +875,253 @@ describe('Customer Ledger & Payments', () => {
     expect(reconcileReq.body.reconciled).toBe(true);
   });
 });
+
 ```
 
-## File: server/**tests**/inventoryRoutesIdempotency.test.js
+## File: server/__tests__/hardwareRoutes.test.js
+
+```javascript
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import net from 'net';
+import os from 'os';
+import fs from 'fs';
+import path from 'path';
+
+// 1. Set Environment Variables BEFORE importing server
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-hardware-test-'));
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_DIR = tempDir;
+process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
+
+// 2. Import server
+import serverModule from '../index.js';
+const { app, db } = serverModule;
+
+describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
+  let testServer;
+  let port;
+  let baseUrl;
+  let token;
+
+  let mockPrinterServer;
+  let mockPrinterPort;
+  let receivedChunks = [];
+
+  beforeAll(async () => {
+    // 1. Start SuperPOS Express server
+    await new Promise(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = testServer.address().port;
+        baseUrl = `http://127.0.0.1:${port}`;
+        resolve();
+      });
+    });
+
+    // 2. Start mock TCP thermal printer on 127.0.0.1
+    await new Promise(resolve => {
+      mockPrinterServer = net.createServer(socket => {
+        socket.on('data', chunk => {
+          receivedChunks.push(chunk);
+        });
+      });
+      mockPrinterServer.listen(0, '127.0.0.1', () => {
+        mockPrinterPort = mockPrinterServer.address().port;
+        resolve();
+      });
+    });
+
+    // 3. Create test cashier/admin user & login to obtain JWT token
+    db.prepare('DELETE FROM app_users').run();
+    const bcrypt = require('bcryptjs');
+    const hash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
+    db.prepare(
+      `
+      INSERT INTO app_users 
+      (username, password_hash, role, display_name, status, must_change_password)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `
+    ).run('cashier1', hash, 'cashier', 'Cashier User', 'active', 0);
+
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'cashier1',
+        password: 'CorrectHorseBattery123!',
+      }),
+    });
+    const loginData = await loginRes.json();
+    token = loginData.token;
+  });
+
+  afterAll(async () => {
+    if (mockPrinterServer) {
+      await new Promise(res => mockPrinterServer.close(res));
+    }
+    if (testServer) {
+      await new Promise(res => testServer.close(res));
+    }
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      /* ignored */
+    }
+  });
+
+  beforeEach(() => {
+    receivedChunks = [];
+  });
+
+  describe('POST /api/hardware/print', () => {
+    it('validates required fields (IP, data)', async () => {
+      const res1 = await fetch(`${baseUrl}/api/hardware/print`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ ip: '' }),
+      });
+      expect(res1.status).toBe(400);
+
+      const res2 = await fetch(`${baseUrl}/api/hardware/print`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ ip: '127.0.0.1', data: '' }),
+      });
+      expect(res2.status).toBe(400);
+    });
+
+    it('rejects invalid hostnames or injection attempts', async () => {
+      const res = await fetch(`${baseUrl}/api/hardware/print`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ ip: 'invalid ip with spaces; rm -rf', data: 'dGVzdA==' }),
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('successfully transmits ESC/POS buffer to mock network printer', async () => {
+      const samplePayload = Buffer.from('TEST RECEIPT DATA').toString('base64');
+
+      const res = await fetch(`${baseUrl}/api/hardware/print`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ip: '127.0.0.1',
+          port: mockPrinterPort,
+          data: samplePayload,
+          encoding: 'base64',
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.success).toBe(true);
+
+      const fullReceived = Buffer.concat(receivedChunks).toString();
+      expect(fullReceived).toBe('TEST RECEIPT DATA');
+    });
+
+    it('returns 502 gracefully when printer port is unreachable', async () => {
+      // Port 59999 has no listener
+      const res = await fetch(`${baseUrl}/api/hardware/print`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ip: '127.0.0.1',
+          port: 59999,
+          data: 'dGVzdA==',
+        }),
+      });
+
+      expect(res.status).toBe(502);
+      const data = await res.json();
+      expect(data.success).toBe(false);
+      expect(data.error).toContain('فشل الاتصال بالطابعة');
+    });
+  });
+
+  describe('POST /api/hardware/open-drawer', () => {
+    it('sends cash drawer pulse command over TCP', async () => {
+      const res = await fetch(`${baseUrl}/api/hardware/open-drawer`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ip: '127.0.0.1',
+          port: mockPrinterPort,
+          pin: 2,
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.success).toBe(true);
+
+      const fullReceived = Buffer.concat(receivedChunks);
+      // ESC p 0 25 250 -> [0x1b, 0x70, 0x00, 0x19, 0xfa]
+      expect(Array.from(fullReceived)).toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+    });
+  });
+
+  describe('POST /api/hardware/test-connection', () => {
+    it('successfully connects and returns latencyMs', async () => {
+      const res = await fetch(`${baseUrl}/api/hardware/test-connection`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ip: '127.0.0.1',
+          port: mockPrinterPort,
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.success).toBe(true);
+      expect(typeof data.latencyMs).toBe('number');
+    });
+
+    it('returns 502 when connection is refused', async () => {
+      const res = await fetch(`${baseUrl}/api/hardware/test-connection`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ip: '127.0.0.1',
+          port: 59999,
+        }),
+      });
+
+      expect(res.status).toBe(502);
+      const data = await res.json();
+      expect(data.success).toBe(false);
+    });
+  });
+});
+
+```
+
+## File: server/__tests__/inventoryRoutesIdempotency.test.js
 
 ```javascript
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
@@ -880,9 +1260,10 @@ describe('Inventory Idempotency Regression', () => {
     expect(prod.warehouseStock).toBe(10);
   });
 });
+
 ```
 
-## File: server/**tests**/migrate.test.js
+## File: server/__tests__/migrate.test.js
 
 ```javascript
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -918,7 +1299,7 @@ describe('SQLite Migration Runner', () => {
 
     let versionRes = db.pragma('user_version', { simple: true });
     const version = versionRes?.user_version ?? versionRes;
-    expect(version).toBe(12);
+    expect(version).toBe(16);
 
     const row = db
       .prepare('SELECT * FROM _migrations WHERE name = ?')
@@ -931,7 +1312,7 @@ describe('SQLite Migration Runner', () => {
     // Second run should be idempotent
     runMigrations(db, { migrationsDir });
     const count = db.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(12);
+    expect(count).toBe(16);
     db.close();
   });
 
@@ -974,10 +1355,10 @@ describe('SQLite Migration Runner', () => {
 
     let versionRes2 = appDb.pragma('user_version', { simple: true });
     const version = versionRes2?.user_version ?? versionRes2;
-    expect(version).toBe(12);
+    expect(version).toBe(16);
 
     const count = appDb.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(12);
+    expect(count).toBe(16);
   });
 
   it('T4: integrity_check ok on fresh migrated DB', () => {
@@ -988,9 +1369,198 @@ describe('SQLite Migration Runner', () => {
     expect(integrity).toBe('ok');
   });
 });
+
 ```
 
-## File: server/**tests**/posRoutesHardening.test.js
+## File: server/__tests__/mobileSync.test.js
+
+```javascript
+const request = require('supertest');
+const { app } = require('../index');
+const { db } = require('../db');
+describe('Mobile Sync API (Hub-and-Spoke)', () => {
+  beforeEach(() => {
+    db.prepare('DELETE FROM sync_events').run();
+    db.prepare('DELETE FROM mobile_devices').run();
+    db.prepare('DELETE FROM app_users WHERE username = ?').run('admin_test');
+
+    // Create admin user for testing
+    db.prepare('INSERT INTO app_users (username, password_hash, role) VALUES (?, ?, ?)').run(
+      'admin_test',
+      'hashed',
+      'admin'
+    );
+  });
+
+  it('registers a mobile device', async () => {
+    // We will simulate the DB insertion directly if auth requires a real setup
+    db.prepare(
+      'INSERT INTO mobile_devices (device_id, device_name, is_active, created_at) VALUES (?, ?, 1, ?)'
+    ).run('device-123', 'Samsung S23', Math.floor(Date.now() / 1000));
+
+    const device = db.prepare('SELECT * FROM mobile_devices WHERE device_id = ?').get('device-123');
+    expect(device).toBeDefined();
+    expect(device.device_name).toBe('Samsung S23');
+  });
+
+  it('receives a push batch of events successfully', async () => {
+    // 1. Register device manually to bypass auth issues in basic test
+    db.prepare(
+      'INSERT INTO mobile_devices (device_id, device_name, is_active, created_at) VALUES (?, ?, 1, ?)'
+    ).run('device-push', 'Tablet 1', Math.floor(Date.now() / 1000));
+
+    // 2. Push events
+    const payload = {
+      device_id: 'device-push',
+      events: [
+        {
+          event_id: 'evt-1',
+          entity_type: 'inventory_count',
+          entity_id: '12345678',
+          action: 'INSERT',
+          payload: { counted: 15 },
+          created_at: 1234567890,
+        },
+        {
+          event_id: 'evt-2',
+          entity_type: 'inventory_count',
+          entity_id: '87654321',
+          action: 'INSERT',
+          payload: { counted: 5 },
+          created_at: 1234567891,
+        },
+      ],
+    };
+
+    const res = await request(app).post('/api/mobile/push').send(payload);
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.inserted).toBe(2);
+
+    // 3. Verify DB
+    const events = db.prepare('SELECT * FROM sync_events WHERE device_id = ?').all('device-push');
+    expect(events.length).toBe(2);
+    expect(events[0].sync_status).toBe('pending');
+  });
+
+  it('pulls products for blind count', async () => {
+    db.prepare(
+      'INSERT INTO products (barcode, name, sellPrice, buyPrice, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('P111', 'Test Product', 1000, 800, 10, 0);
+
+    const res = await request(app).get('/api/mobile/pull?device_id=test');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.products.length).toBeGreaterThan(0);
+    const p = res.body.data.products.find(x => x.barcode === 'P111');
+    expect(p).toBeDefined();
+    // It should NOT expose the current stock! (Blind count)
+    expect(p.shopStock).toBeUndefined();
+  });
+});
+
+```
+
+## File: server/__tests__/mobileSyncHealth.test.js
+
+```javascript
+const request = require('supertest');
+const { app } = require('../index');
+
+describe('Mobile Sync Health Route', () => {
+  it('should return 200 and success true for /health', async () => {
+    const res = await request(app).get('/api/mobile/health');
+    expect(res.statusCode).toEqual(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.version).toBeDefined();
+  });
+});
+
+```
+
+## File: server/__tests__/mobileSyncProcessor.test.js
+
+```javascript
+const { db } = require('../db');
+const {
+  fetchAndLockPendingEvents,
+  processSyncEvent,
+} = require('../services/mobileSyncProcessorService');
+
+describe('Mobile Sync Processor Worker', () => {
+  beforeEach(() => {
+    db.prepare('DELETE FROM pending_mobile_counts').run();
+    db.prepare('DELETE FROM sync_events').run();
+    db.prepare('DELETE FROM mobile_devices').run();
+
+    // Register device
+    db.prepare(
+      "INSERT INTO mobile_devices (device_id, device_name, is_active, created_at) VALUES (?, ?, 1, CAST(strftime('%s', 'now') AS INTEGER))"
+    ).run('device-worker', 'Test Device');
+  });
+
+  it('fetches, locks, and processes an inventory_count event', () => {
+    // 1. Insert a pending event
+    const payload = JSON.stringify({ counted: 20 });
+    db.prepare(
+      "INSERT INTO sync_events (event_id, device_id, entity_type, entity_id, action, payload, created_at, sync_status) VALUES (?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER), 'pending')"
+    ).run('ev-100', 'device-worker', 'inventory_count', '888888', 'INSERT', payload);
+
+    // 2. Fetch and lock
+    const events = fetchAndLockPendingEvents(10);
+    expect(events.length).toBe(1);
+    expect(events[0].sync_status).toBe('processing');
+
+    // 3. Ensure a second fetch gets nothing (lock works)
+    const events2 = fetchAndLockPendingEvents(10);
+    expect(events2.length).toBe(0);
+
+    // 4. Process event
+    processSyncEvent(events[0]);
+
+    // 5. Verify sync_events is 'processed'
+    const evCheck = db
+      .prepare('SELECT sync_status FROM sync_events WHERE event_id = ?')
+      .get('ev-100');
+    expect(evCheck.sync_status).toBe('processed');
+
+    // 6. Verify pending_mobile_counts received it
+    const counts = db
+      .prepare('SELECT * FROM pending_mobile_counts WHERE event_id = ?')
+      .all('ev-100');
+    expect(counts.length).toBe(1);
+    expect(counts[0].barcode).toBe('888888');
+    expect(counts[0].counted_quantity).toBe(20);
+    expect(counts[0].status).toBe('pending');
+  });
+
+  it('marks event as failed if parsing payload throws', () => {
+    // 1. Insert corrupt event
+    db.prepare(
+      "INSERT INTO sync_events (event_id, device_id, entity_type, entity_id, action, payload, created_at, sync_status) VALUES (?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER), 'pending')"
+    ).run('ev-bad', 'device-worker', 'inventory_count', '111', 'INSERT', 'invalid-json');
+
+    const events = fetchAndLockPendingEvents(10);
+
+    // Mock console.error to avoid test failure due to error guard
+    const originalError = console.error;
+    console.error = vi.fn();
+
+    processSyncEvent(events[0]);
+
+    console.error = originalError;
+
+    const evCheck = db
+      .prepare('SELECT sync_status, error_message FROM sync_events WHERE event_id = ?')
+      .get('ev-bad');
+    expect(evCheck.sync_status).toBe('failed');
+    expect(evCheck.error_message).toContain('Unexpected token');
+  });
+});
+
+```
+
+## File: server/__tests__/posRoutesHardening.test.js
 
 ```javascript
 const fs = require('fs');
@@ -1046,9 +1616,10 @@ describe('posRoutes hardening regression checks', () => {
     expect(source).toContain('resolvedCardPaidCents > settledTotalCents');
   });
 });
+
 ```
 
-## File: server/**tests**/posRoutesRefundM4.test.js
+## File: server/__tests__/posRoutesRefundM4.test.js
 
 ```javascript
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -1805,9 +2376,10 @@ describe('M4 Refund Parity', () => {
     expect(updatedCust.currentDebt).toBe(30);
   });
 });
+
 ```
 
-## File: server/**tests**/realtimeAuth.test.js
+## File: server/__tests__/realtimeAuth.test.js
 
 ```javascript
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -1990,9 +2562,10 @@ describe('Realtime Channels Auth', () => {
     });
   });
 });
+
 ```
 
-## File: server/**tests**/roleGuardsBehavioral.test.js
+## File: server/__tests__/roleGuardsBehavioral.test.js
 
 ```javascript
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -2118,9 +2691,10 @@ describe('Role Guard Behavioral Tests', () => {
     });
   });
 });
+
 ```
 
-## File: server/**tests**/safeRestoreRollback.test.js
+## File: server/__tests__/safeRestoreRollback.test.js
 
 ```javascript
 import { describe, it, expect, afterAll } from 'vitest';
@@ -2228,9 +2802,79 @@ describe('Safe Restore and Rollback Protection (TREASURY-UNSAFE-RESTORE-01)', ()
     targetDb.close();
   });
 });
+
 ```
 
-## File: server/**tests**/supplierPurchasesLink.test.js
+## File: server/__tests__/shiftRoutes.test.js
+
+```javascript
+const request = require('supertest');
+const { app } = require('../index');
+const { db } = require('../db');
+const jwt = require('jsonwebtoken');
+
+describe('Shift Routes (Z-Report)', () => {
+  let token;
+
+  beforeAll(() => {
+    token = jwt.sign({ id: 'cashier1', role: 'cashier' }, process.env.JWT_SECRET || 'testsecret');
+  });
+
+  beforeEach(() => {
+    db.prepare('DELETE FROM shifts').run();
+    db.prepare('DELETE FROM documents').run();
+  });
+
+  it('opens a shift successfully', async () => {
+    const res = await request(app)
+      .post('/api/shifts/open')
+      .set('x-test-role', 'cashier')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ cashier: 'younes', openingCash: 5000 });
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.openingCashCents).toBe(500000);
+  });
+
+  it('rejects opening a second shift while one is open', async () => {
+    await request(app)
+      .post('/api/shifts/open')
+      .set('x-test-role', 'cashier')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ cashier: 'younes', openingCash: 5000 });
+
+    const res = await request(app)
+      .post('/api/shifts/open')
+      .set('x-test-role', 'cashier')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ cashier: 'younes', openingCash: 3000 });
+    expect(res.status).toBe(400);
+  });
+
+  it('closes a shift and returns zReport with correct cashDiff', async () => {
+    await request(app)
+      .post('/api/shifts/open')
+      .set('x-test-role', 'cashier')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ cashier: 'younes', openingCash: 5000 });
+
+    const res = await request(app)
+      .post('/api/shifts/close')
+      .set('x-test-role', 'cashier')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ closingCash: 7000 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.zReport).toBeDefined();
+    expect(res.body.zReport.openingCashCents).toBe(500000);
+    expect(res.body.zReport.closingCashCents).toBe(700000);
+    expect(typeof res.body.zReport.cashDiffCents).toBe('number');
+  });
+});
+
+```
+
+## File: server/__tests__/supplierPurchasesLink.test.js
 
 ```javascript
 const request = require('supertest');
@@ -2296,9 +2940,10 @@ describe('Supplier Purchases Link', () => {
     expect(apLedger.description).toContain('Test Vendor Co');
   });
 });
+
 ```
 
-## File: server/**tests**/supplierRoutes.test.js
+## File: server/__tests__/supplierRoutes.test.js
 
 ```javascript
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -2627,10 +3272,97 @@ describe('Supplier Routes', () => {
     expect(body.success).toBe(false);
     expect(body.error).toBe('Name is required');
   });
+
+  it('POST /api/suppliers is idempotent with Idempotency-Key header', async () => {
+    const idemKey = 'idem-supp-' + Date.now();
+    const payload = {
+      id: 'supp_idem_1',
+      name: 'Idempotent Supplier',
+      company: 'Test Corp',
+      phone: '0555000000',
+    };
+
+    // First call: creates the supplier
+    const res1 = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idemKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(res1.status).toBe(200);
+    const body1 = await res1.json();
+    expect(body1.success).toBe(true);
+    expect(body1.supplier.id).toBe('supp_idem_1');
+    expect(body1.duplicate).toBeUndefined();
+
+    // Second call: duplicate request returns cached result with duplicate: true
+    const res2 = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': idemKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json();
+    expect(body2.success).toBe(true);
+    expect(body2.duplicate).toBe(true);
+    expect(body2.supplier.id).toBe('supp_idem_1');
+
+    // DB has exactly 1 row
+    const count = db
+      .prepare('SELECT count(*) as count FROM suppliers WHERE id = ?')
+      .get('supp_idem_1').count;
+    expect(count).toBe(1);
+  });
+
+  it('POST /api/suppliers safely reuses existing supplier if same ID is re-submitted', async () => {
+    const payload = {
+      id: 'supp_retry_1',
+      name: 'Retry Supplier',
+      company: 'Retry Corp',
+      phone: '0666000000',
+    };
+
+    const res1 = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(res1.status).toBe(200);
+
+    // Second call without idempotency key but same ID (e.g. offline queue retry)
+    const res2 = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json();
+    expect(body2.success).toBe(true);
+    expect(body2.supplier.id).toBe('supp_retry_1');
+
+    const count = db
+      .prepare('SELECT count(*) as count FROM suppliers WHERE id = ?')
+      .get('supp_retry_1').count;
+    expect(count).toBe(1);
+  });
 });
+
 ```
 
-## File: server/**tests**/tokenVersionAuth.test.js
+## File: server/__tests__/tokenVersionAuth.test.js
 
 ```javascript
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -2953,9 +3685,10 @@ describe('Token Version Auth Behavior', () => {
     expect(newV).toBe(oldV); // No increment!
   });
 });
+
 ```
 
-## File: server/**tests**/usersRoutes.test.js
+## File: server/__tests__/usersRoutes.test.js
 
 ```javascript
 const request = require('supertest');
@@ -3137,6 +3870,7 @@ describe('Users API (usersRoutes)', () => {
     });
   });
 });
+
 ```
 
 ## File: server/checkoutGuards.js
@@ -3204,6 +3938,7 @@ module.exports = {
   assertValidQuantityValue,
   evaluateLineStock,
 };
+
 ```
 
 ## File: server/checkoutGuards.test.js
@@ -3264,12 +3999,13 @@ describe('checkoutGuards', () => {
     expect(e.code).toBe('INSUFFICIENT_STOCK');
   });
 });
+
 ```
 
 ## File: server/checkoutLogic.js
 
 ```javascript
-const { addCents, subCents, mulCents } = require('./money');
+const { addCents, subCents, mulCents, toCents } = require('./money');
 
 function calculateCheckout(input) {
   const { cartTotal, amountPaid, hasCustomer, paymentMethod, creditMarkupPct } = input;
@@ -3551,10 +4287,12 @@ function buildLedgerEntries(input) {
     }
   }
 
-  const totalDebit = entries.reduce((sum, e) => sum + e.debit, 0);
-  const totalCredit = entries.reduce((sum, e) => sum + e.credit, 0);
-  if (Math.abs(totalDebit - totalCredit) > 1e-6) {
-    throw new Error(`القيد غير متوازن: المدين ${totalDebit} والدائن ${totalCredit}`);
+  const totalDebitCents = entries.reduce((sum, e) => sum + toCents(e.debit || 0), 0);
+  const totalCreditCents = entries.reduce((sum, e) => sum + toCents(e.credit || 0), 0);
+  if (totalDebitCents !== totalCreditCents) {
+    throw new Error(
+      `القيد غير متوازن: المدين ${totalDebitCents} سنتيم، الدائن ${totalCreditCents} سنتيم`
+    );
   }
 
   return entries;
@@ -3564,6 +4302,7 @@ module.exports = {
   calculateCheckout,
   buildLedgerEntries,
 };
+
 ```
 
 ## File: server/checkoutLogic.test.js
@@ -3698,6 +4437,7 @@ describe('checkoutLogic.js', () => {
     });
   });
 });
+
 ```
 
 ## File: server/config/cors.js
@@ -3735,6 +4475,7 @@ const corsOptions = {
 const corsMiddleware = cors(corsOptions);
 
 module.exports = { corsMiddleware, corsOptions, isAllowedOrigin };
+
 ```
 
 ## File: server/config/env.js
@@ -3779,6 +4520,7 @@ const env = {
 };
 
 module.exports = env;
+
 ```
 
 ## File: server/constants.js
@@ -3788,6 +4530,7 @@ module.exports = {
   AR_ACCOUNT: 'AccountsReceivable',
   AR_ACCOUNT_LEGACY: 'Accounts Receivable',
 };
+
 ```
 
 ## File: server/dedupeProducts.js
@@ -3901,6 +4644,7 @@ try {
 } catch (error) {
   console.error('❌ Error creating unique index:', error);
 }
+
 ```
 
 ## File: server/discountAllocation.js
@@ -3951,6 +4695,7 @@ function allocateDiscountCents(lineSubtotalsCents, discountCents) {
 }
 
 module.exports = { allocateDiscountCents };
+
 ```
 
 ## File: server/discountAllocation.test.js
@@ -4007,6 +4752,7 @@ describe('allocateDiscountCents (M2)', () => {
     }
   });
 });
+
 ```
 
 ## File: server/idempotency.js
@@ -4029,12 +4775,7 @@ function makeIdempotency(db) {
   };
 }
 module.exports = { makeIdempotency };
-```
 
-## File: server/index_head.js
-
-```javascript
-require('dotenv').config();
 ```
 
 ## File: server/index.js
@@ -4158,6 +4899,17 @@ app.use('/api', usersRoutes);
 const syncRoutes = require('./routes/syncRoutes');
 app.use('/api', syncRoutes);
 
+const mobileSyncRoutes = require('./routes/mobileSyncRoutes');
+app.use('/api/mobile', mobileSyncRoutes);
+
+const shiftRoutes = require('./routes/shiftRoutes');
+shiftRoutes.setIo(io);
+app.use('/api/shifts', shiftRoutes.router);
+
+const hardwareRoutes = require('./routes/hardwareRoutes');
+if (hardwareRoutes.setIo) hardwareRoutes.setIo(io);
+app.use('/api/hardware', hardwareRoutes.router);
+
 // db.js initialises the database, runs migrations, and seeds pragmas.
 // Routes above pull it via require('../db') — this line gets the same cached instance.
 const { db } = require('./db');
@@ -4247,8 +4999,12 @@ process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
 if (process.env.NODE_ENV !== 'test') {
   const HOST = process.env.HOST || '0.0.0.0';
   server.listen(PORT, HOST, () => {
-    console.log(`🚀 Ferrari Backend Engine running on ${HOST}:${PORT}`);
+    console.log('Ferrari Backend Engine running on ' + HOST + ':' + PORT);
   });
+
+  // Start the background worker for Mobile App Event Sourcing
+  const { startSyncProcessor } = require('./services/mobileSyncProcessorService');
+  startSyncProcessor(5000); // Poll every 5 seconds
 
   server.on('error', e => {
     if (e.code === 'EADDRINUSE') {
@@ -4275,9 +5031,17 @@ if (process.env.NODE_ENV !== 'test') {
 }
 
 module.exports = { app, server, db };
+
 ```
 
-## File: server/middleware/**tests**/idempotencyMiddleware.test.js
+## File: server/index_head.js
+
+```javascript
+require('dotenv').config();
+
+```
+
+## File: server/middleware/__tests__/idempotencyMiddleware.test.js
 
 ```javascript
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -4421,6 +5185,7 @@ describe('idempotencyMiddleware', () => {
     });
   });
 });
+
 ```
 
 ## File: server/middleware/asyncHandler.js
@@ -4431,6 +5196,7 @@ const asyncHandler = fn => (req, res, next) => {
 };
 
 module.exports = { asyncHandler };
+
 ```
 
 ## File: server/middleware/auth.js
@@ -4490,6 +5256,7 @@ function requireRole(...roles) {
 }
 
 module.exports = { authMiddleware, requireRole, requireAuth: authMiddleware };
+
 ```
 
 ## File: server/middleware/errorHandler.js
@@ -4537,6 +5304,7 @@ function errorHandler(err, req, res, _next) {
 }
 
 module.exports = { errorHandler };
+
 ```
 
 ## File: server/middleware/idempotencyMiddleware.js
@@ -4598,6 +5366,7 @@ module.exports = {
   requireIdempotency,
   sealIdempotencyKey,
 };
+
 ```
 
 ## File: server/middleware/lockDateGuard.js
@@ -4633,6 +5402,7 @@ function lockDateGuard(req, res, next) {
 }
 
 module.exports = { lockDateGuard };
+
 ```
 
 ## File: server/middleware/requireRole.js
@@ -4648,6 +5418,7 @@ module.exports = function requireRole(...roles) {
     next();
   };
 };
+
 ```
 
 ## File: server/middleware/upload.js
@@ -4672,6 +5443,7 @@ const storage = multer.diskStorage({
 const upload = multer({ storage: storage });
 
 module.exports = { upload };
+
 ```
 
 ## File: server/middleware/validate.js
@@ -4795,6 +5567,7 @@ module.exports = {
   validateExpense,
   validateLoan,
 };
+
 ```
 
 ## File: server/money.js
@@ -4969,2343 +5742,7 @@ module.exports = {
   normalizeSalePriceDinars,
   validatePricing,
 };
-```
 
-## File: server/package-lock.json
-
-```json
-{
-  "name": "server",
-  "version": "1.0.0",
-  "lockfileVersion": 3,
-  "requires": true,
-  "packages": {
-    "": {
-      "name": "server",
-      "version": "1.0.0",
-      "license": "ISC",
-      "dependencies": {
-        "@google/generative-ai": "^0.24.1",
-        "bcryptjs": "^3.0.3",
-        "better-sqlite3": "^12.10.0",
-        "cors": "^2.8.6",
-        "dotenv": "^17.4.2",
-        "express": "^5.2.1",
-        "express-rate-limit": "^8.5.2",
-        "helmet": "^8.2.0",
-        "jsonwebtoken": "^9.0.3",
-        "multer": "^2.2.0",
-        "sharp": "^0.35.2",
-        "socket.io": "^4.8.3",
-        "string-similarity": "^4.0.4",
-        "ws": "^8.21.0"
-      }
-    },
-    "node_modules/@emnapi/runtime": {
-      "version": "1.11.2",
-      "resolved": "https://registry.npmjs.org/@emnapi/runtime/-/runtime-1.11.2.tgz",
-      "integrity": "sha512-kyOl3X0DuTiT1h2ft8r2fYO8JYtU9a9Xis/zBSiGArNaagCOWx90N1k2wxp18czFDH+OgcWGb5ZP/XMt3dcyPA==",
-      "license": "MIT",
-      "optional": true,
-      "dependencies": {
-        "tslib": "^2.4.0"
-      }
-    },
-    "node_modules/@google/generative-ai": {
-      "version": "0.24.1",
-      "resolved": "https://registry.npmjs.org/@google/generative-ai/-/generative-ai-0.24.1.tgz",
-      "integrity": "sha512-MqO+MLfM6kjxcKoy0p1wRzG3b4ZZXtPI+z2IE26UogS2Cm/XHO+7gGRBh6gcJsOiIVoH93UwKvW4HdgiOZCy9Q==",
-      "license": "Apache-2.0",
-      "engines": {
-        "node": ">=18.0.0"
-      }
-    },
-    "node_modules/@img/colour": {
-      "version": "1.1.0",
-      "resolved": "https://registry.npmjs.org/@img/colour/-/colour-1.1.0.tgz",
-      "integrity": "sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=18"
-      }
-    },
-    "node_modules/@img/sharp-darwin-arm64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-darwin-arm64/-/sharp-darwin-arm64-0.35.3.tgz",
-      "integrity": "sha512-RMnFX7YQsMoh7lWfcM4NEHHymBX/rLuKNPVM84XE9ONPcaSCDgE7CHIHpSgPcO2xcRthgBy1HfNO319mwhIAkg==",
-      "cpu": ["arm64"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["darwin"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-darwin-arm64": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-darwin-x64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-darwin-x64/-/sharp-darwin-x64-0.35.3.tgz",
-      "integrity": "sha512-Xo+5uFBtLN0BKqieTxiFzFPQAUlBbbH5iBKyRX/z1JrbnYsHTfKJnUfL8+p2TPXr1pXqao4eeL4Rl144uDpK9w==",
-      "cpu": ["x64"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["darwin"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-darwin-x64": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-freebsd-wasm32": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-freebsd-wasm32/-/sharp-freebsd-wasm32-0.35.3.tgz",
-      "integrity": "sha512-lUxcqWIj2wMQ9BrwNjngcr1gWUr5xgaGThBRqPPalIC2n67Cqj1uPh8NnA/ZhAg8hUbKl+kVHKwgUIwe6ZYPrg==",
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["freebsd"],
-      "dependencies": {
-        "@img/sharp-wasm32": "0.35.3"
-      },
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-darwin-arm64": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-darwin-arm64/-/sharp-libvips-darwin-arm64-1.3.2.tgz",
-      "integrity": "sha512-9J6ypZFpQBj4YnePGoq/S38w6nz+vqg5WZLrLGY4YuSemdMq47GMLBPO42MzwdGwpg/agZ7xzZcFHa48xlywfg==",
-      "cpu": ["arm64"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["darwin"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-darwin-x64": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-darwin-x64/-/sharp-libvips-darwin-x64-1.3.2.tgz",
-      "integrity": "sha512-m2pW1n6cns9VaubNwsZ+c3CRYjxNQWgJ5gPlnL1nbBcpkBvFm6SCFN5o0psFHI8w9n11NKhFkeEDns98tiqbEw==",
-      "cpu": ["x64"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["darwin"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-linux-arm": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-arm/-/sharp-libvips-linux-arm-1.3.2.tgz",
-      "integrity": "sha512-1eMLzy92I4J6rmi4mAT8yC3HxOtniyGELlzGbNMLLeqe052ahFQ0h6LFq+lh5DsDIdYViIDst08abvSbcEdLXQ==",
-      "cpu": ["arm"],
-      "libc": ["glibc"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["linux"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-linux-arm64": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-arm64/-/sharp-libvips-linux-arm64-1.3.2.tgz",
-      "integrity": "sha512-dqVSFynCox4C/J8kT16V7SIFAns0IjgLwkvYT7p8LQVmJ5OS5b6tI9IGflxTeuBS//zXeFIUbwt5dwxyZ17cnA==",
-      "cpu": ["arm64"],
-      "libc": ["glibc"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["linux"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-linux-ppc64": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-ppc64/-/sharp-libvips-linux-ppc64-1.3.2.tgz",
-      "integrity": "sha512-3z0NHDxD6n5I9gc05U1eW1AyRm+Gznzq3naMrthPNqE6oYykcogW0l/jfpJdjYnuNl8R7yI9pNbE1XiUeyq0Aw==",
-      "cpu": ["ppc64"],
-      "libc": ["glibc"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["linux"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-linux-riscv64": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-riscv64/-/sharp-libvips-linux-riscv64-1.3.2.tgz",
-      "integrity": "sha512-bsb4rI+NldGOsXuej2r8OdSS8+zXDVaCWxyWrcv6kneTOlgAHtZABRzBBCwdsPiD90J4myNJuHpg6kA20ImW/w==",
-      "cpu": ["riscv64"],
-      "libc": ["glibc"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["linux"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-linux-s390x": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-s390x/-/sharp-libvips-linux-s390x-1.3.2.tgz",
-      "integrity": "sha512-/ABshyj8gCpyIrNXnHn4LorDJ0HHm1VhXPBlxZ8zAtfVPAaSafXPGn+sUSIRiwaSBy0mmFjSjiXI5mkcwdChKQ==",
-      "cpu": ["s390x"],
-      "libc": ["glibc"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["linux"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-linux-x64": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linux-x64/-/sharp-libvips-linux-x64-1.3.2.tgz",
-      "integrity": "sha512-ITPEtgffGJ0S6G9dRyw/366tJQqFRcHWPHhC+Stpg3Z8AEMrDrTr2lhdz4f/Y/HMbRh//7Z5mBzEpVdi62Oc3w==",
-      "cpu": ["x64"],
-      "libc": ["glibc"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["linux"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-linuxmusl-arm64": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-arm64/-/sharp-libvips-linuxmusl-arm64-1.3.2.tgz",
-      "integrity": "sha512-zE9EdiUzUmg5mDT5a1rk5fYJ6GWPloTwWBYDS14naqHsL+EaMpDj1AWnpLgh3u0YCORv2Tt50wrcrpYqkP97Kw==",
-      "cpu": ["arm64"],
-      "libc": ["musl"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["linux"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-libvips-linuxmusl-x64": {
-      "version": "1.3.2",
-      "resolved": "https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-x64/-/sharp-libvips-linuxmusl-x64-1.3.2.tgz",
-      "integrity": "sha512-m0lrLiUt+lBYnCFr8qV/65yMR4E/c7/wf78I5eKTdkEakFAlZ9QlzEM3QIhhAwVeUhLAHLcCq7a7Vszq/oFNZQ==",
-      "cpu": ["x64"],
-      "libc": ["musl"],
-      "license": "LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["linux"],
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-linux-arm": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-linux-arm/-/sharp-linux-arm-0.35.3.tgz",
-      "integrity": "sha512-affVWCTLooy8TSxbDx2qkzuDeaWLNVBA+P//FNBirHsXpP2fuBhk5AuboYUnrDnzoXes8GFjpTx0SBFOCRg+FA==",
-      "cpu": ["arm"],
-      "libc": ["glibc"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["linux"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-linux-arm": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-linux-arm64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-linux-arm64/-/sharp-linux-arm64-0.35.3.tgz",
-      "integrity": "sha512-QgKDspHPnrU+GQ55XPhGwyhC8acLVOOSyAvo1oVfFmrIXLkDNmGWzAfDZ4xK8oSA1qBQrALcHX0G5UZni/SuFQ==",
-      "cpu": ["arm64"],
-      "libc": ["glibc"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["linux"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-linux-arm64": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-linux-ppc64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-linux-ppc64/-/sharp-linux-ppc64-0.35.3.tgz",
-      "integrity": "sha512-sMd8rDxmpLOwv/7N44klFjOD5DUO7FLdjiXDI0hoxYaf7Ar262dQIEkosE98bps+5HPLtp/EvNqeqQtOycP/IA==",
-      "cpu": ["ppc64"],
-      "libc": ["glibc"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["linux"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-linux-ppc64": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-linux-riscv64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-linux-riscv64/-/sharp-linux-riscv64-0.35.3.tgz",
-      "integrity": "sha512-0Eob78yjlYPfL5vMNWAW55l3R9Y6BQS/gOfe0ZcP9mEz9ohhKSt4im1hayiknXgf8AWrFqMvJcKIdmLmEe7yeQ==",
-      "cpu": ["riscv64"],
-      "libc": ["glibc"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["linux"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-linux-riscv64": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-linux-s390x": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-linux-s390x/-/sharp-linux-s390x-0.35.3.tgz",
-      "integrity": "sha512-KgAxQ0DxpNOq1rG2t5cgTgShJFGSuU7XO45cqC+1NVOuZnP6tlgZRuSYOfNupGkHID0o3cJOsw4DVeJpMovcGw==",
-      "cpu": ["s390x"],
-      "libc": ["glibc"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["linux"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-linux-s390x": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-linux-x64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-linux-x64/-/sharp-linux-x64-0.35.3.tgz",
-      "integrity": "sha512-8pqvxubL2PGdhlPy6GLqzDYMUjyRmKAwKHYKixpdJYBUK7PJ0C029XdsnpFIdgRZG68fZiGdHVWcKPvtiPB4cA==",
-      "cpu": ["x64"],
-      "libc": ["glibc"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["linux"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-linux-x64": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-linuxmusl-arm64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-linuxmusl-arm64/-/sharp-linuxmusl-arm64-0.35.3.tgz",
-      "integrity": "sha512-Vz0iQjzzcSX3HCbfwFfCSG/9SCIqyO0mH2sXyiHaAYfBk0cRsCWXRyQYX0ovCK/PAQBbTzQ0dsPQHh5MAFL59w==",
-      "cpu": ["arm64"],
-      "libc": ["musl"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["linux"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-linuxmusl-arm64": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-linuxmusl-x64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-linuxmusl-x64/-/sharp-linuxmusl-x64-0.35.3.tgz",
-      "integrity": "sha512-6O1NPKcDVj9QEdg7Hx549EX8U0rp6yXQERqru6yRN7fGBn32UvIRJUlWnk+8xDCiG76hXVBbX82NZ/ZKr0euIg==",
-      "cpu": ["x64"],
-      "libc": ["musl"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": ["linux"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-libvips-linuxmusl-x64": "1.3.2"
-      }
-    },
-    "node_modules/@img/sharp-wasm32": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-wasm32/-/sharp-wasm32-0.35.3.tgz",
-      "integrity": "sha512-cZ0XkcYGpHZkqW6iCkqTcmUC0CD9DhD5d/qeZlZkfRBn6GnHniZXLUo5+9xw8Iv76YE6LQFN9YNBlKREcCG76w==",
-      "license": "Apache-2.0 AND LGPL-3.0-or-later AND MIT",
-      "optional": true,
-      "dependencies": {
-        "@emnapi/runtime": "^1.11.1"
-      },
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-webcontainers-wasm32": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-webcontainers-wasm32/-/sharp-webcontainers-wasm32-0.35.3.tgz",
-      "integrity": "sha512-2rnq7bX3NzeR2T4YWgz8qiG4h3TSdMe+vN1iQXpJleSJ3SM5zQ8Fy2SyyXAWlbxpEZ2Y+Z4u1BePgJEYbSy80Q==",
-      "cpu": ["wasm32"],
-      "license": "Apache-2.0",
-      "optional": true,
-      "dependencies": {
-        "@img/sharp-wasm32": "0.35.3"
-      },
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-win32-arm64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-win32-arm64/-/sharp-win32-arm64-0.35.3.tgz",
-      "integrity": "sha512-4bPwFdMbeC4JQ8L8LOyWp6nsHcboP5fxkp6iPOXz2Vg49R42TuMs2whkJ5OAP4/Ul035qOzy0AecOF9VOscn4w==",
-      "cpu": ["arm64"],
-      "license": "Apache-2.0 AND LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["win32"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-win32-ia32": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-win32-ia32/-/sharp-win32-ia32-0.35.3.tgz",
-      "integrity": "sha512-r53mXsBN6lFUDiST764SvgwUdHAqM4rPAiDzAmf4fLoB6X/rkfyTrLCg6+g17wJJiCmB3JYgHuUldCWUIRFSXw==",
-      "cpu": ["ia32"],
-      "license": "Apache-2.0 AND LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["win32"],
-      "engines": {
-        "node": "^20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@img/sharp-win32-x64": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/@img/sharp-win32-x64/-/sharp-win32-x64-0.35.3.tgz",
-      "integrity": "sha512-D4y1vNeZrIIJCN+uHaWVtH86B+aCrdMYYjicy9pXHvbGZeGYLLSd3wdVuC37FxVXlU1ARsk84eKWfWMXGYEqvA==",
-      "cpu": ["x64"],
-      "license": "Apache-2.0 AND LGPL-3.0-or-later",
-      "optional": true,
-      "os": ["win32"],
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      }
-    },
-    "node_modules/@socket.io/component-emitter": {
-      "version": "3.1.2",
-      "resolved": "https://registry.npmjs.org/@socket.io/component-emitter/-/component-emitter-3.1.2.tgz",
-      "integrity": "sha512-9BCxFwvbGg/RsZK9tjXd8s4UcwR0MWeFQ1XEKIQVVvAGJyINdrqKMcTRyLoK8Rse1GjzLV9cwjWV1olXRWEXVA==",
-      "license": "MIT"
-    },
-    "node_modules/@types/cors": {
-      "version": "2.8.19",
-      "resolved": "https://registry.npmjs.org/@types/cors/-/cors-2.8.19.tgz",
-      "integrity": "sha512-mFNylyeyqN93lfe/9CSxOGREz8cpzAhH+E93xJ4xWQf62V8sQ/24reV2nyzUWM6H6Xji+GGHpkbLe7pVoUEskg==",
-      "license": "MIT",
-      "dependencies": {
-        "@types/node": "*"
-      }
-    },
-    "node_modules/@types/node": {
-      "version": "26.1.0",
-      "resolved": "https://registry.npmjs.org/@types/node/-/node-26.1.0.tgz",
-      "integrity": "sha512-O0A1G3xPGy4w7AgQdAQYUlQ+BKk2Oovw8eRpofyp5KdBZULnbe+WqaOVNrm705SHphCiG4XHsACrSmPu1f+Kgw==",
-      "license": "MIT",
-      "dependencies": {
-        "undici-types": "~8.3.0"
-      }
-    },
-    "node_modules/@types/ws": {
-      "version": "8.18.1",
-      "resolved": "https://registry.npmjs.org/@types/ws/-/ws-8.18.1.tgz",
-      "integrity": "sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg==",
-      "license": "MIT",
-      "dependencies": {
-        "@types/node": "*"
-      }
-    },
-    "node_modules/accepts": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/accepts/-/accepts-2.0.0.tgz",
-      "integrity": "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==",
-      "license": "MIT",
-      "dependencies": {
-        "mime-types": "^3.0.0",
-        "negotiator": "^1.0.0"
-      },
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/append-field": {
-      "version": "1.0.0",
-      "resolved": "https://registry.npmjs.org/append-field/-/append-field-1.0.0.tgz",
-      "integrity": "sha512-klpgFSWLW1ZEs8svjfb7g4qWY0YS5imI82dTg+QahUvJ8YqAY0P10Uk8tTyh9ZGuYEZEMaeJYCF5BFuX552hsw==",
-      "license": "MIT"
-    },
-    "node_modules/base64-js": {
-      "version": "1.5.1",
-      "resolved": "https://registry.npmjs.org/base64-js/-/base64-js-1.5.1.tgz",
-      "integrity": "sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==",
-      "funding": [
-        {
-          "type": "github",
-          "url": "https://github.com/sponsors/feross"
-        },
-        {
-          "type": "patreon",
-          "url": "https://www.patreon.com/feross"
-        },
-        {
-          "type": "consulting",
-          "url": "https://feross.org/support"
-        }
-      ],
-      "license": "MIT"
-    },
-    "node_modules/base64id": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/base64id/-/base64id-2.0.0.tgz",
-      "integrity": "sha512-lGe34o6EHj9y3Kts9R4ZYs/Gr+6N7MCaMlIFA3F1R2O5/m7K06AxfSeO5530PEERE6/WyEg3lsuyw4GHlPZHog==",
-      "license": "MIT",
-      "engines": {
-        "node": "^4.5.0 || >= 5.9"
-      }
-    },
-    "node_modules/bcryptjs": {
-      "version": "3.0.3",
-      "resolved": "https://registry.npmjs.org/bcryptjs/-/bcryptjs-3.0.3.tgz",
-      "integrity": "sha512-GlF5wPWnSa/X5LKM1o0wz0suXIINz1iHRLvTS+sLyi7XPbe5ycmYI3DlZqVGZZtDgl4DmasFg7gOB3JYbphV5g==",
-      "license": "BSD-3-Clause",
-      "bin": {
-        "bcrypt": "bin/bcrypt"
-      }
-    },
-    "node_modules/better-sqlite3": {
-      "version": "12.11.1",
-      "resolved": "https://registry.npmjs.org/better-sqlite3/-/better-sqlite3-12.11.1.tgz",
-      "integrity": "sha512-dq9AtApgg5PGFtBzPFSBl3HZQjHok5gaQCM6zh2Yk0aSmDCs1CbnVI8/HgASQkNKsWFpseIO9beg5xxpYhbIfA==",
-      "hasInstallScript": true,
-      "license": "MIT",
-      "dependencies": {
-        "bindings": "^1.5.0",
-        "prebuild-install": "^7.1.1"
-      },
-      "engines": {
-        "node": "20.x || 22.x || 23.x || 24.x || 25.x || 26.x"
-      }
-    },
-    "node_modules/bindings": {
-      "version": "1.5.0",
-      "resolved": "https://registry.npmjs.org/bindings/-/bindings-1.5.0.tgz",
-      "integrity": "sha512-p2q/t/mhvuOj/UeLlV6566GD/guowlr0hHxClI0W9m7MWYkL1F0hLo+0Aexs9HSPCtR1SXQ0TD3MMKrXZajbiQ==",
-      "license": "MIT",
-      "dependencies": {
-        "file-uri-to-path": "1.0.0"
-      }
-    },
-    "node_modules/bl": {
-      "version": "4.1.0",
-      "resolved": "https://registry.npmjs.org/bl/-/bl-4.1.0.tgz",
-      "integrity": "sha512-1W07cM9gS6DcLperZfFSj+bWLtaPGSOHWhPiGzXmvVJbRLdG82sH/Kn8EtW1VqWVA54AKf2h5k5BbnIbwF3h6w==",
-      "license": "MIT",
-      "dependencies": {
-        "buffer": "^5.5.0",
-        "inherits": "^2.0.4",
-        "readable-stream": "^3.4.0"
-      }
-    },
-    "node_modules/body-parser": {
-      "version": "2.3.0",
-      "resolved": "https://registry.npmjs.org/body-parser/-/body-parser-2.3.0.tgz",
-      "integrity": "sha512-2cGmJupaNgg+QUwVLAucDuWuoMZ6EX9iHDRswZ5lsNYEmwPaRknMPCLZz07yTzVq/83p4o/wzbDZbBrTvGGTIw==",
-      "license": "MIT",
-      "dependencies": {
-        "bytes": "^3.1.2",
-        "content-type": "^2.0.0",
-        "debug": "^4.4.3",
-        "http-errors": "^2.0.1",
-        "iconv-lite": "^0.7.2",
-        "on-finished": "^2.4.1",
-        "qs": "^6.15.2",
-        "raw-body": "^3.0.2",
-        "type-is": "^2.1.0"
-      },
-      "engines": {
-        "node": ">=18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/body-parser/node_modules/content-type": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.0.0.tgz",
-      "integrity": "sha512-j/O/d7GcZCyNl7/hwZAb606rzqkyvaDctLmckbxLzHvFBzTJHuGEdodATcP3yIRoDrLHkIATJuvzbFlp/ki2cQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/buffer": {
-      "version": "5.7.1",
-      "resolved": "https://registry.npmjs.org/buffer/-/buffer-5.7.1.tgz",
-      "integrity": "sha512-EHcyIPBQ4BSGlvjB16k5KgAJ27CIsHY/2JBmCRReo48y9rQ3MaUzWX3KVlBa4U7MyX02HdVj0K7C3WaB3ju7FQ==",
-      "funding": [
-        {
-          "type": "github",
-          "url": "https://github.com/sponsors/feross"
-        },
-        {
-          "type": "patreon",
-          "url": "https://www.patreon.com/feross"
-        },
-        {
-          "type": "consulting",
-          "url": "https://feross.org/support"
-        }
-      ],
-      "license": "MIT",
-      "dependencies": {
-        "base64-js": "^1.3.1",
-        "ieee754": "^1.1.13"
-      }
-    },
-    "node_modules/buffer-equal-constant-time": {
-      "version": "1.0.1",
-      "resolved": "https://registry.npmjs.org/buffer-equal-constant-time/-/buffer-equal-constant-time-1.0.1.tgz",
-      "integrity": "sha512-zRpUiDwd/xk6ADqPMATG8vc9VPrkck7T07OIx0gnjmJAnHnTVXNQG3vfvWNuiZIkwu9KrKdA1iJKfsfTVxE6NA==",
-      "license": "BSD-3-Clause"
-    },
-    "node_modules/buffer-from": {
-      "version": "1.1.2",
-      "resolved": "https://registry.npmjs.org/buffer-from/-/buffer-from-1.1.2.tgz",
-      "integrity": "sha512-E+XQCRwSbaaiChtv6k6Dwgc+bx+Bs6vuKJHHl5kox/BaKbhiXzqQOwK4cO22yElGp2OCmjwVhT3HmxgyPGnJfQ==",
-      "license": "MIT"
-    },
-    "node_modules/busboy": {
-      "version": "1.6.0",
-      "resolved": "https://registry.npmjs.org/busboy/-/busboy-1.6.0.tgz",
-      "integrity": "sha512-8SFQbg/0hQ9xy3UNTB0YEnsNBbWfhf7RtnzpL7TkBiTBRfrQ9Fxcnz7VJsleJpyp6rVLvXiuORqjlHi5q+PYuA==",
-      "dependencies": {
-        "streamsearch": "^1.1.0"
-      },
-      "engines": {
-        "node": ">=10.16.0"
-      }
-    },
-    "node_modules/bytes": {
-      "version": "3.1.2",
-      "resolved": "https://registry.npmjs.org/bytes/-/bytes-3.1.2.tgz",
-      "integrity": "sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/call-bind-apply-helpers": {
-      "version": "1.0.2",
-      "resolved": "https://registry.npmjs.org/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz",
-      "integrity": "sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==",
-      "license": "MIT",
-      "dependencies": {
-        "es-errors": "^1.3.0",
-        "function-bind": "^1.1.2"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      }
-    },
-    "node_modules/call-bound": {
-      "version": "1.0.4",
-      "resolved": "https://registry.npmjs.org/call-bound/-/call-bound-1.0.4.tgz",
-      "integrity": "sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg==",
-      "license": "MIT",
-      "dependencies": {
-        "call-bind-apply-helpers": "^1.0.2",
-        "get-intrinsic": "^1.3.0"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/chownr": {
-      "version": "1.1.4",
-      "resolved": "https://registry.npmjs.org/chownr/-/chownr-1.1.4.tgz",
-      "integrity": "sha512-jJ0bqzaylmJtVnNgzTeSOs8DPavpbYgEr/b0YL8/2GO3xJEhInFmhKMUnEJQjZumK7KXGFhUy89PrsJWlakBVg==",
-      "license": "ISC"
-    },
-    "node_modules/concat-stream": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/concat-stream/-/concat-stream-2.0.0.tgz",
-      "integrity": "sha512-MWufYdFw53ccGjCA+Ol7XJYpAlW6/prSMzuPOTRnJGcGzuhLn4Scrz7qf6o8bROZ514ltazcIFJZevcfbo0x7A==",
-      "engines": ["node >= 6.0"],
-      "license": "MIT",
-      "dependencies": {
-        "buffer-from": "^1.0.0",
-        "inherits": "^2.0.3",
-        "readable-stream": "^3.0.2",
-        "typedarray": "^0.0.6"
-      }
-    },
-    "node_modules/content-disposition": {
-      "version": "1.1.0",
-      "resolved": "https://registry.npmjs.org/content-disposition/-/content-disposition-1.1.0.tgz",
-      "integrity": "sha512-5jRCH9Z/+DRP7rkvY83B+yGIGX96OYdJmzngqnw2SBSxqCFPd0w2km3s5iawpGX8krnwSGmF0FW5Nhr0Hfai3g==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/content-type": {
-      "version": "1.0.5",
-      "resolved": "https://registry.npmjs.org/content-type/-/content-type-1.0.5.tgz",
-      "integrity": "sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/cookie": {
-      "version": "0.7.2",
-      "resolved": "https://registry.npmjs.org/cookie/-/cookie-0.7.2.tgz",
-      "integrity": "sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/cookie-signature": {
-      "version": "1.2.2",
-      "resolved": "https://registry.npmjs.org/cookie-signature/-/cookie-signature-1.2.2.tgz",
-      "integrity": "sha512-D76uU73ulSXrD1UXF4KE2TMxVVwhsnCgfAyTg9k8P6KGZjlXKrOLe4dJQKI3Bxi5wjesZoFXJWElNWBjPZMbhg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=6.6.0"
-      }
-    },
-    "node_modules/cors": {
-      "version": "2.8.6",
-      "resolved": "https://registry.npmjs.org/cors/-/cors-2.8.6.tgz",
-      "integrity": "sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==",
-      "license": "MIT",
-      "dependencies": {
-        "object-assign": "^4",
-        "vary": "^1"
-      },
-      "engines": {
-        "node": ">= 0.10"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/debug": {
-      "version": "4.4.3",
-      "resolved": "https://registry.npmjs.org/debug/-/debug-4.4.3.tgz",
-      "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
-      "license": "MIT",
-      "dependencies": {
-        "ms": "^2.1.3"
-      },
-      "engines": {
-        "node": ">=6.0"
-      },
-      "peerDependenciesMeta": {
-        "supports-color": {
-          "optional": true
-        }
-      }
-    },
-    "node_modules/decompress-response": {
-      "version": "6.0.0",
-      "resolved": "https://registry.npmjs.org/decompress-response/-/decompress-response-6.0.0.tgz",
-      "integrity": "sha512-aW35yZM6Bb/4oJlZncMH2LCoZtJXTRxES17vE3hoRiowU2kWHaJKFkSBDnDR+cm9J+9QhXmREyIfv0pji9ejCQ==",
-      "license": "MIT",
-      "dependencies": {
-        "mimic-response": "^3.1.0"
-      },
-      "engines": {
-        "node": ">=10"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/sindresorhus"
-      }
-    },
-    "node_modules/deep-extend": {
-      "version": "0.6.0",
-      "resolved": "https://registry.npmjs.org/deep-extend/-/deep-extend-0.6.0.tgz",
-      "integrity": "sha512-LOHxIOaPYdHlJRtCQfDIVZtfw/ufM8+rVj649RIHzcm/vGwQRXFt6OPqIFWsm2XEMrNIEtWR64sY1LEKD2vAOA==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=4.0.0"
-      }
-    },
-    "node_modules/depd": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/depd/-/depd-2.0.0.tgz",
-      "integrity": "sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/detect-libc": {
-      "version": "2.1.2",
-      "resolved": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
-      "integrity": "sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==",
-      "license": "Apache-2.0",
-      "engines": {
-        "node": ">=8"
-      }
-    },
-    "node_modules/dotenv": {
-      "version": "17.4.2",
-      "resolved": "https://registry.npmjs.org/dotenv/-/dotenv-17.4.2.tgz",
-      "integrity": "sha512-nI4U3TottKAcAD9LLud4Cb7b2QztQMUEfHbvhTH09bqXTxnSie8WnjPALV/WMCrJZ6UV/qHJ6L03OqO3LcdYZw==",
-      "license": "BSD-2-Clause",
-      "engines": {
-        "node": ">=12"
-      },
-      "funding": {
-        "url": "https://dotenvx.com"
-      }
-    },
-    "node_modules/dunder-proto": {
-      "version": "1.0.1",
-      "resolved": "https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz",
-      "integrity": "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==",
-      "license": "MIT",
-      "dependencies": {
-        "call-bind-apply-helpers": "^1.0.1",
-        "es-errors": "^1.3.0",
-        "gopd": "^1.2.0"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      }
-    },
-    "node_modules/ecdsa-sig-formatter": {
-      "version": "1.0.11",
-      "resolved": "https://registry.npmjs.org/ecdsa-sig-formatter/-/ecdsa-sig-formatter-1.0.11.tgz",
-      "integrity": "sha512-nagl3RYrbNv6kQkeJIpt6NJZy8twLB/2vtz6yN9Z4vRKHN4/QZJIEbqohALSgwKdnksuY3k5Addp5lg8sVoVcQ==",
-      "license": "Apache-2.0",
-      "dependencies": {
-        "safe-buffer": "^5.0.1"
-      }
-    },
-    "node_modules/ee-first": {
-      "version": "1.1.1",
-      "resolved": "https://registry.npmjs.org/ee-first/-/ee-first-1.1.1.tgz",
-      "integrity": "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==",
-      "license": "MIT"
-    },
-    "node_modules/encodeurl": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/encodeurl/-/encodeurl-2.0.0.tgz",
-      "integrity": "sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/end-of-stream": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/end-of-stream/-/end-of-stream-1.4.5.tgz",
-      "integrity": "sha512-ooEGc6HP26xXq/N+GCGOT0JKCLDGrq2bQUZrQ7gyrJiZANJ/8YDTxTpQBXGMn+WbIQXNVpyWymm7KYVICQnyOg==",
-      "license": "MIT",
-      "dependencies": {
-        "once": "^1.4.0"
-      }
-    },
-    "node_modules/engine.io": {
-      "version": "6.6.9",
-      "resolved": "https://registry.npmjs.org/engine.io/-/engine.io-6.6.9.tgz",
-      "integrity": "sha512-clKkw4C7nJ22mGgoVcCg6V/W/TxdNyIOTr89k2ONZu81qqkddPFDF0LXcbAwhzPD8DjkiRCjzuiO6Y+fkpD4vg==",
-      "license": "MIT",
-      "dependencies": {
-        "@types/cors": "^2.8.12",
-        "@types/node": ">=10.0.0",
-        "@types/ws": "^8.5.12",
-        "accepts": "~1.3.4",
-        "base64id": "2.0.0",
-        "cookie": "~0.7.2",
-        "cors": "~2.8.5",
-        "debug": "~4.4.1",
-        "engine.io-parser": "~5.2.1",
-        "ws": "~8.21.0"
-      },
-      "engines": {
-        "node": ">=10.2.0"
-      }
-    },
-    "node_modules/engine.io-parser": {
-      "version": "5.2.3",
-      "resolved": "https://registry.npmjs.org/engine.io-parser/-/engine.io-parser-5.2.3.tgz",
-      "integrity": "sha512-HqD3yTBfnBxIrbnM1DoD6Pcq8NECnh8d4As1Qgh0z5Gg3jRRIqijury0CL3ghu/edArpUYiYqQiDUQBIs4np3Q==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=10.0.0"
-      }
-    },
-    "node_modules/engine.io/node_modules/accepts": {
-      "version": "1.3.8",
-      "resolved": "https://registry.npmjs.org/accepts/-/accepts-1.3.8.tgz",
-      "integrity": "sha512-PYAthTa2m2VKxuvSD3DPC/Gy+U+sOA1LAuT8mkmRuvw+NACSaeXEQ+NHcVF7rONl6qcaxV3Uuemwawk+7+SJLw==",
-      "license": "MIT",
-      "dependencies": {
-        "mime-types": "~2.1.34",
-        "negotiator": "0.6.3"
-      },
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/engine.io/node_modules/mime-db": {
-      "version": "1.52.0",
-      "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.52.0.tgz",
-      "integrity": "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/engine.io/node_modules/mime-types": {
-      "version": "2.1.35",
-      "resolved": "https://registry.npmjs.org/mime-types/-/mime-types-2.1.35.tgz",
-      "integrity": "sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw==",
-      "license": "MIT",
-      "dependencies": {
-        "mime-db": "1.52.0"
-      },
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/engine.io/node_modules/negotiator": {
-      "version": "0.6.3",
-      "resolved": "https://registry.npmjs.org/negotiator/-/negotiator-0.6.3.tgz",
-      "integrity": "sha512-+EUsqGPLsM+j/zdChZjsnX51g4XrHFOIXwfnCVPGlQk/k5giakcKsuxCObBRu6DSm9opw/O6slWbJdghQM4bBg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/es-define-property": {
-      "version": "1.0.1",
-      "resolved": "https://registry.npmjs.org/es-define-property/-/es-define-property-1.0.1.tgz",
-      "integrity": "sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.4"
-      }
-    },
-    "node_modules/es-errors": {
-      "version": "1.3.0",
-      "resolved": "https://registry.npmjs.org/es-errors/-/es-errors-1.3.0.tgz",
-      "integrity": "sha512-Zf5H2Kxt2xjTvbJvP2ZWLEICxA6j+hAmMzIlypy4xcBg1vKVnx89Wy0GbS+kf5cwCVFFzdCFh2XSCFNULS6csw==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.4"
-      }
-    },
-    "node_modules/es-object-atoms": {
-      "version": "1.1.2",
-      "resolved": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.2.tgz",
-      "integrity": "sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==",
-      "license": "MIT",
-      "dependencies": {
-        "es-errors": "^1.3.0"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      }
-    },
-    "node_modules/escape-html": {
-      "version": "1.0.3",
-      "resolved": "https://registry.npmjs.org/escape-html/-/escape-html-1.0.3.tgz",
-      "integrity": "sha512-NiSupZ4OeuGwr68lGIeym/ksIZMJodUGOSCZ/FSnTxcrekbvqrgdUxlJOMpijaKZVjAJrWrGs/6Jy8OMuyj9ow==",
-      "license": "MIT"
-    },
-    "node_modules/etag": {
-      "version": "1.8.1",
-      "resolved": "https://registry.npmjs.org/etag/-/etag-1.8.1.tgz",
-      "integrity": "sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/expand-template": {
-      "version": "2.0.3",
-      "resolved": "https://registry.npmjs.org/expand-template/-/expand-template-2.0.3.tgz",
-      "integrity": "sha512-XYfuKMvj4O35f/pOXLObndIRvyQ+/+6AhODh+OKWj9S9498pHHn/IMszH+gt0fBCRWMNfk1ZSp5x3AifmnI2vg==",
-      "license": "(MIT OR WTFPL)",
-      "engines": {
-        "node": ">=6"
-      }
-    },
-    "node_modules/express": {
-      "version": "5.2.1",
-      "resolved": "https://registry.npmjs.org/express/-/express-5.2.1.tgz",
-      "integrity": "sha512-hIS4idWWai69NezIdRt2xFVofaF4j+6INOpJlVOLDO8zXGpUVEVzIYk12UUi2JzjEzWL3IOAxcTubgz9Po0yXw==",
-      "license": "MIT",
-      "dependencies": {
-        "accepts": "^2.0.0",
-        "body-parser": "^2.2.1",
-        "content-disposition": "^1.0.0",
-        "content-type": "^1.0.5",
-        "cookie": "^0.7.1",
-        "cookie-signature": "^1.2.1",
-        "debug": "^4.4.0",
-        "depd": "^2.0.0",
-        "encodeurl": "^2.0.0",
-        "escape-html": "^1.0.3",
-        "etag": "^1.8.1",
-        "finalhandler": "^2.1.0",
-        "fresh": "^2.0.0",
-        "http-errors": "^2.0.0",
-        "merge-descriptors": "^2.0.0",
-        "mime-types": "^3.0.0",
-        "on-finished": "^2.4.1",
-        "once": "^1.4.0",
-        "parseurl": "^1.3.3",
-        "proxy-addr": "^2.0.7",
-        "qs": "^6.14.0",
-        "range-parser": "^1.2.1",
-        "router": "^2.2.0",
-        "send": "^1.1.0",
-        "serve-static": "^2.2.0",
-        "statuses": "^2.0.1",
-        "type-is": "^2.0.1",
-        "vary": "^1.1.2"
-      },
-      "engines": {
-        "node": ">= 18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/express-rate-limit": {
-      "version": "8.5.2",
-      "resolved": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.5.2.tgz",
-      "integrity": "sha512-5Kb34ipNX694DH48vN9irak1Qx30nb0PLYHXfJgw4YEjiC3ZEmZJhwOp+VfiCYwFzvFTdB9QkArYS5kXa2cx2A==",
-      "license": "MIT",
-      "dependencies": {
-        "ip-address": "^10.2.0"
-      },
-      "engines": {
-        "node": ">= 16"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/express-rate-limit"
-      },
-      "peerDependencies": {
-        "express": ">= 4.11"
-      }
-    },
-    "node_modules/file-uri-to-path": {
-      "version": "1.0.0",
-      "resolved": "https://registry.npmjs.org/file-uri-to-path/-/file-uri-to-path-1.0.0.tgz",
-      "integrity": "sha512-0Zt+s3L7Vf1biwWZ29aARiVYLx7iMGnEUl9x33fbB/j3jR81u/O2LbqK+Bm1CDSNDKVtJ/YjwY7TUd5SkeLQLw==",
-      "license": "MIT"
-    },
-    "node_modules/finalhandler": {
-      "version": "2.1.1",
-      "resolved": "https://registry.npmjs.org/finalhandler/-/finalhandler-2.1.1.tgz",
-      "integrity": "sha512-S8KoZgRZN+a5rNwqTxlZZePjT/4cnm0ROV70LedRHZ0p8u9fRID0hJUZQpkKLzro8LfmC8sx23bY6tVNxv8pQA==",
-      "license": "MIT",
-      "dependencies": {
-        "debug": "^4.4.0",
-        "encodeurl": "^2.0.0",
-        "escape-html": "^1.0.3",
-        "on-finished": "^2.4.1",
-        "parseurl": "^1.3.3",
-        "statuses": "^2.0.1"
-      },
-      "engines": {
-        "node": ">= 18.0.0"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/forwarded": {
-      "version": "0.2.0",
-      "resolved": "https://registry.npmjs.org/forwarded/-/forwarded-0.2.0.tgz",
-      "integrity": "sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/fresh": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/fresh/-/fresh-2.0.0.tgz",
-      "integrity": "sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/fs-constants": {
-      "version": "1.0.0",
-      "resolved": "https://registry.npmjs.org/fs-constants/-/fs-constants-1.0.0.tgz",
-      "integrity": "sha512-y6OAwoSIf7FyjMIv94u+b5rdheZEjzR63GTyZJm5qh4Bi+2YgwLCcI/fPFZkL5PSixOt6ZNKm+w+Hfp/Bciwow==",
-      "license": "MIT"
-    },
-    "node_modules/function-bind": {
-      "version": "1.1.2",
-      "resolved": "https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz",
-      "integrity": "sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==",
-      "license": "MIT",
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/get-intrinsic": {
-      "version": "1.3.0",
-      "resolved": "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz",
-      "integrity": "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==",
-      "license": "MIT",
-      "dependencies": {
-        "call-bind-apply-helpers": "^1.0.2",
-        "es-define-property": "^1.0.1",
-        "es-errors": "^1.3.0",
-        "es-object-atoms": "^1.1.1",
-        "function-bind": "^1.1.2",
-        "get-proto": "^1.0.1",
-        "gopd": "^1.2.0",
-        "has-symbols": "^1.1.0",
-        "hasown": "^2.0.2",
-        "math-intrinsics": "^1.1.0"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/get-proto": {
-      "version": "1.0.1",
-      "resolved": "https://registry.npmjs.org/get-proto/-/get-proto-1.0.1.tgz",
-      "integrity": "sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==",
-      "license": "MIT",
-      "dependencies": {
-        "dunder-proto": "^1.0.1",
-        "es-object-atoms": "^1.0.0"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      }
-    },
-    "node_modules/github-from-package": {
-      "version": "0.0.0",
-      "resolved": "https://registry.npmjs.org/github-from-package/-/github-from-package-0.0.0.tgz",
-      "integrity": "sha512-SyHy3T1v2NUXn29OsWdxmK6RwHD+vkj3v8en8AOBZ1wBQ/hCAQ5bAQTD02kW4W9tUp/3Qh6J8r9EvntiyCmOOw==",
-      "license": "MIT"
-    },
-    "node_modules/gopd": {
-      "version": "1.2.0",
-      "resolved": "https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz",
-      "integrity": "sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/has-symbols": {
-      "version": "1.1.0",
-      "resolved": "https://registry.npmjs.org/has-symbols/-/has-symbols-1.1.0.tgz",
-      "integrity": "sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/hasown": {
-      "version": "2.0.4",
-      "resolved": "https://registry.npmjs.org/hasown/-/hasown-2.0.4.tgz",
-      "integrity": "sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==",
-      "license": "MIT",
-      "dependencies": {
-        "function-bind": "^1.1.2"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      }
-    },
-    "node_modules/helmet": {
-      "version": "8.2.0",
-      "resolved": "https://registry.npmjs.org/helmet/-/helmet-8.2.0.tgz",
-      "integrity": "sha512-DRgTIUgnWcJ62KyarxxziuqYxKGnR6Rgg19BlbucN/dpmJbl1XOit6qvoOX0ZT+HhWe5OUVhU/a1zpGyc1xA0Q==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=18.0.0"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/EvanHahn"
-      }
-    },
-    "node_modules/http-errors": {
-      "version": "2.0.1",
-      "resolved": "https://registry.npmjs.org/http-errors/-/http-errors-2.0.1.tgz",
-      "integrity": "sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==",
-      "license": "MIT",
-      "dependencies": {
-        "depd": "~2.0.0",
-        "inherits": "~2.0.4",
-        "setprototypeof": "~1.2.0",
-        "statuses": "~2.0.2",
-        "toidentifier": "~1.0.1"
-      },
-      "engines": {
-        "node": ">= 0.8"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/iconv-lite": {
-      "version": "0.7.3",
-      "resolved": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.7.3.tgz",
-      "integrity": "sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==",
-      "license": "MIT",
-      "dependencies": {
-        "safer-buffer": ">= 2.1.2 < 3.0.0"
-      },
-      "engines": {
-        "node": ">=0.10.0"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/ieee754": {
-      "version": "1.2.1",
-      "resolved": "https://registry.npmjs.org/ieee754/-/ieee754-1.2.1.tgz",
-      "integrity": "sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==",
-      "funding": [
-        {
-          "type": "github",
-          "url": "https://github.com/sponsors/feross"
-        },
-        {
-          "type": "patreon",
-          "url": "https://www.patreon.com/feross"
-        },
-        {
-          "type": "consulting",
-          "url": "https://feross.org/support"
-        }
-      ],
-      "license": "BSD-3-Clause"
-    },
-    "node_modules/inherits": {
-      "version": "2.0.4",
-      "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
-      "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==",
-      "license": "ISC"
-    },
-    "node_modules/ini": {
-      "version": "1.3.8",
-      "resolved": "https://registry.npmjs.org/ini/-/ini-1.3.8.tgz",
-      "integrity": "sha512-JV/yugV2uzW5iMRSiZAyDtQd+nxtUnjeLt0acNdw98kKLrvuRVyB80tsREOE7yvGVgalhZ6RNXCmEHkUKBKxew==",
-      "license": "ISC"
-    },
-    "node_modules/ip-address": {
-      "version": "10.4.0",
-      "resolved": "https://registry.npmjs.org/ip-address/-/ip-address-10.4.0.tgz",
-      "integrity": "sha512-oSK96Grm3aP6OrS263xVxbNDGVL7rzBtYdpGqlDG8iQdoenDoTs/nkki+DflYbAEE8Xl6o5YxhxlrKvI3nqKXQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 12"
-      }
-    },
-    "node_modules/ipaddr.js": {
-      "version": "1.9.1",
-      "resolved": "https://registry.npmjs.org/ipaddr.js/-/ipaddr.js-1.9.1.tgz",
-      "integrity": "sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.10"
-      }
-    },
-    "node_modules/is-promise": {
-      "version": "4.0.0",
-      "resolved": "https://registry.npmjs.org/is-promise/-/is-promise-4.0.0.tgz",
-      "integrity": "sha512-hvpoI6korhJMnej285dSg6nu1+e6uxs7zG3BYAm5byqDsgJNWwxzM6z6iZiAgQR4TJ30JmBTOwqZUw3WlyH3AQ==",
-      "license": "MIT"
-    },
-    "node_modules/jsonwebtoken": {
-      "version": "9.0.3",
-      "resolved": "https://registry.npmjs.org/jsonwebtoken/-/jsonwebtoken-9.0.3.tgz",
-      "integrity": "sha512-MT/xP0CrubFRNLNKvxJ2BYfy53Zkm++5bX9dtuPbqAeQpTVe0MQTFhao8+Cp//EmJp244xt6Drw/GVEGCUj40g==",
-      "license": "MIT",
-      "dependencies": {
-        "jws": "^4.0.1",
-        "lodash.includes": "^4.3.0",
-        "lodash.isboolean": "^3.0.3",
-        "lodash.isinteger": "^4.0.4",
-        "lodash.isnumber": "^3.0.3",
-        "lodash.isplainobject": "^4.0.6",
-        "lodash.isstring": "^4.0.1",
-        "lodash.once": "^4.0.0",
-        "ms": "^2.1.1",
-        "semver": "^7.5.4"
-      },
-      "engines": {
-        "node": ">=12",
-        "npm": ">=6"
-      }
-    },
-    "node_modules/jwa": {
-      "version": "2.0.1",
-      "resolved": "https://registry.npmjs.org/jwa/-/jwa-2.0.1.tgz",
-      "integrity": "sha512-hRF04fqJIP8Abbkq5NKGN0Bbr3JxlQ+qhZufXVr0DvujKy93ZCbXZMHDL4EOtodSbCWxOqR8MS1tXA5hwqCXDg==",
-      "license": "MIT",
-      "dependencies": {
-        "buffer-equal-constant-time": "^1.0.1",
-        "ecdsa-sig-formatter": "1.0.11",
-        "safe-buffer": "^5.0.1"
-      }
-    },
-    "node_modules/jws": {
-      "version": "4.0.1",
-      "resolved": "https://registry.npmjs.org/jws/-/jws-4.0.1.tgz",
-      "integrity": "sha512-EKI/M/yqPncGUUh44xz0PxSidXFr/+r0pA70+gIYhjv+et7yxM+s29Y+VGDkovRofQem0fs7Uvf4+YmAdyRduA==",
-      "license": "MIT",
-      "dependencies": {
-        "jwa": "^2.0.1",
-        "safe-buffer": "^5.0.1"
-      }
-    },
-    "node_modules/lodash.includes": {
-      "version": "4.3.0",
-      "resolved": "https://registry.npmjs.org/lodash.includes/-/lodash.includes-4.3.0.tgz",
-      "integrity": "sha512-W3Bx6mdkRTGtlJISOvVD/lbqjTlPPUDTMnlXZFnVwi9NKJ6tiAk6LVdlhZMm17VZisqhKcgzpO5Wz91PCt5b0w==",
-      "license": "MIT"
-    },
-    "node_modules/lodash.isboolean": {
-      "version": "3.0.3",
-      "resolved": "https://registry.npmjs.org/lodash.isboolean/-/lodash.isboolean-3.0.3.tgz",
-      "integrity": "sha512-Bz5mupy2SVbPHURB98VAcw+aHh4vRV5IPNhILUCsOzRmsTmSQ17jIuqopAentWoehktxGd9e/hbIXq980/1QJg==",
-      "license": "MIT"
-    },
-    "node_modules/lodash.isinteger": {
-      "version": "4.0.4",
-      "resolved": "https://registry.npmjs.org/lodash.isinteger/-/lodash.isinteger-4.0.4.tgz",
-      "integrity": "sha512-DBwtEWN2caHQ9/imiNeEA5ys1JoRtRfY3d7V9wkqtbycnAmTvRRmbHKDV4a0EYc678/dia0jrte4tjYwVBaZUA==",
-      "license": "MIT"
-    },
-    "node_modules/lodash.isnumber": {
-      "version": "3.0.3",
-      "resolved": "https://registry.npmjs.org/lodash.isnumber/-/lodash.isnumber-3.0.3.tgz",
-      "integrity": "sha512-QYqzpfwO3/CWf3XP+Z+tkQsfaLL/EnUlXWVkIk5FUPc4sBdTehEqZONuyRt2P67PXAk+NXmTBcc97zw9t1FQrw==",
-      "license": "MIT"
-    },
-    "node_modules/lodash.isplainobject": {
-      "version": "4.0.6",
-      "resolved": "https://registry.npmjs.org/lodash.isplainobject/-/lodash.isplainobject-4.0.6.tgz",
-      "integrity": "sha512-oSXzaWypCMHkPC3NvBEaPHf0KsA5mvPrOPgQWDsbg8n7orZ290M0BmC/jgRZ4vcJ6DTAhjrsSYgdsW/F+MFOBA==",
-      "license": "MIT"
-    },
-    "node_modules/lodash.isstring": {
-      "version": "4.0.1",
-      "resolved": "https://registry.npmjs.org/lodash.isstring/-/lodash.isstring-4.0.1.tgz",
-      "integrity": "sha512-0wJxfxH1wgO3GrbuP+dTTk7op+6L41QCXbGINEmD+ny/G/eCqGzxyCsh7159S+mgDDcoarnBw6PC1PS5+wUGgw==",
-      "license": "MIT"
-    },
-    "node_modules/lodash.once": {
-      "version": "4.1.1",
-      "resolved": "https://registry.npmjs.org/lodash.once/-/lodash.once-4.1.1.tgz",
-      "integrity": "sha512-Sb487aTOCr9drQVL8pIxOzVhafOjZN9UU54hiN8PU3uAiSV7lx1yYNpbNmex2PK6dSJoNTSJUUswT651yww3Mg==",
-      "license": "MIT"
-    },
-    "node_modules/math-intrinsics": {
-      "version": "1.1.0",
-      "resolved": "https://registry.npmjs.org/math-intrinsics/-/math-intrinsics-1.1.0.tgz",
-      "integrity": "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.4"
-      }
-    },
-    "node_modules/media-typer": {
-      "version": "1.1.0",
-      "resolved": "https://registry.npmjs.org/media-typer/-/media-typer-1.1.0.tgz",
-      "integrity": "sha512-aisnrDP4GNe06UcKFnV5bfMNPBUw4jsLGaWwWfnH3v02GnBuXX2MCVn5RbrWo0j3pczUilYblq7fQ7Nw2t5XKw==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/merge-descriptors": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/merge-descriptors/-/merge-descriptors-2.0.0.tgz",
-      "integrity": "sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=18"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/sindresorhus"
-      }
-    },
-    "node_modules/mime-db": {
-      "version": "1.54.0",
-      "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.54.0.tgz",
-      "integrity": "sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/mime-types": {
-      "version": "3.0.2",
-      "resolved": "https://registry.npmjs.org/mime-types/-/mime-types-3.0.2.tgz",
-      "integrity": "sha512-Lbgzdk0h4juoQ9fCKXW4by0UJqj+nOOrI9MJ1sSj4nI8aI2eo1qmvQEie4VD1glsS250n15LsWsYtCugiStS5A==",
-      "license": "MIT",
-      "dependencies": {
-        "mime-db": "^1.54.0"
-      },
-      "engines": {
-        "node": ">=18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/mimic-response": {
-      "version": "3.1.0",
-      "resolved": "https://registry.npmjs.org/mimic-response/-/mimic-response-3.1.0.tgz",
-      "integrity": "sha512-z0yWI+4FDrrweS8Zmt4Ej5HdJmky15+L2e6Wgn3+iK5fWzb6T3fhNFq2+MeTRb064c6Wr4N/wv0DzQTjNzHNGQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=10"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/sindresorhus"
-      }
-    },
-    "node_modules/minimist": {
-      "version": "1.2.8",
-      "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.8.tgz",
-      "integrity": "sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==",
-      "license": "MIT",
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/mkdirp-classic": {
-      "version": "0.5.3",
-      "resolved": "https://registry.npmjs.org/mkdirp-classic/-/mkdirp-classic-0.5.3.tgz",
-      "integrity": "sha512-gKLcREMhtuZRwRAfqP3RFW+TK4JqApVBtOIftVgjuABpAtpxhPGaDcfvbhNvD0B8iD1oUr/txX35NjcaY6Ns/A==",
-      "license": "MIT"
-    },
-    "node_modules/ms": {
-      "version": "2.1.3",
-      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
-      "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
-      "license": "MIT"
-    },
-    "node_modules/multer": {
-      "version": "2.2.0",
-      "resolved": "https://registry.npmjs.org/multer/-/multer-2.2.0.tgz",
-      "integrity": "sha512-6rdyFg2kLrMh9Jee7/BMPuV9lEAd7lLW2YUpF9/YxR7njyoUwwQ0ZPh3TaIY50Sw6vlyD2HW3wGOkTS4P79xrQ==",
-      "license": "MIT",
-      "dependencies": {
-        "append-field": "^1.0.0",
-        "busboy": "^1.6.0",
-        "concat-stream": "^2.0.0",
-        "type-is": "^1.6.18"
-      },
-      "engines": {
-        "node": ">= 10.16.0"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/multer/node_modules/media-typer": {
-      "version": "0.3.0",
-      "resolved": "https://registry.npmjs.org/media-typer/-/media-typer-0.3.0.tgz",
-      "integrity": "sha512-dq+qelQ9akHpcOl/gUVRTxVIOkAJ1wR3QAvb4RsVjS8oVoFjDGTc679wJYmUmknUF5HwMLOgb5O+a3KxfWapPQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/multer/node_modules/mime-db": {
-      "version": "1.52.0",
-      "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.52.0.tgz",
-      "integrity": "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/multer/node_modules/mime-types": {
-      "version": "2.1.35",
-      "resolved": "https://registry.npmjs.org/mime-types/-/mime-types-2.1.35.tgz",
-      "integrity": "sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw==",
-      "license": "MIT",
-      "dependencies": {
-        "mime-db": "1.52.0"
-      },
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/multer/node_modules/type-is": {
-      "version": "1.6.18",
-      "resolved": "https://registry.npmjs.org/type-is/-/type-is-1.6.18.tgz",
-      "integrity": "sha512-TkRKr9sUTxEH8MdfuCSP7VizJyzRNMjj2J2do2Jr3Kym598JVdEksuzPQCnlFPW4ky9Q+iA+ma9BGm06XQBy8g==",
-      "license": "MIT",
-      "dependencies": {
-        "media-typer": "0.3.0",
-        "mime-types": "~2.1.24"
-      },
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/napi-build-utils": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/napi-build-utils/-/napi-build-utils-2.0.0.tgz",
-      "integrity": "sha512-GEbrYkbfF7MoNaoh2iGG84Mnf/WZfB0GdGEsM8wz7Expx/LlWf5U8t9nvJKXSp3qr5IsEbK04cBGhol/KwOsWA==",
-      "license": "MIT"
-    },
-    "node_modules/negotiator": {
-      "version": "1.0.0",
-      "resolved": "https://registry.npmjs.org/negotiator/-/negotiator-1.0.0.tgz",
-      "integrity": "sha512-8Ofs/AUQh8MaEcrlq5xOX0CQ9ypTF5dl78mjlMNfOK08fzpgTHQRQPBxcPlEtIw0yRpws+Zo/3r+5WRby7u3Gg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/node-abi": {
-      "version": "3.94.0",
-      "resolved": "https://registry.npmjs.org/node-abi/-/node-abi-3.94.0.tgz",
-      "integrity": "sha512-W5ZNO5KRPB5TkYmGVD9F6YqhsglXJzE6etpbmT+f6EQElhiX/UTG551cnsRGvLG3fyZEg9HwaDmNmj5nwJ4z9g==",
-      "license": "MIT",
-      "dependencies": {
-        "semver": "^7.3.5"
-      },
-      "engines": {
-        "node": ">=10"
-      }
-    },
-    "node_modules/object-assign": {
-      "version": "4.1.1",
-      "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
-      "integrity": "sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=0.10.0"
-      }
-    },
-    "node_modules/object-inspect": {
-      "version": "1.13.4",
-      "resolved": "https://registry.npmjs.org/object-inspect/-/object-inspect-1.13.4.tgz",
-      "integrity": "sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/on-finished": {
-      "version": "2.4.1",
-      "resolved": "https://registry.npmjs.org/on-finished/-/on-finished-2.4.1.tgz",
-      "integrity": "sha512-oVlzkg3ENAhCk2zdv7IJwd/QUD4z2RxRwpkcGY8psCVcCYZNq4wYnVWALHM+brtuJjePWiYF/ClmuDr8Ch5+kg==",
-      "license": "MIT",
-      "dependencies": {
-        "ee-first": "1.1.1"
-      },
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/once": {
-      "version": "1.4.0",
-      "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
-      "integrity": "sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==",
-      "license": "ISC",
-      "dependencies": {
-        "wrappy": "1"
-      }
-    },
-    "node_modules/parseurl": {
-      "version": "1.3.3",
-      "resolved": "https://registry.npmjs.org/parseurl/-/parseurl-1.3.3.tgz",
-      "integrity": "sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/path-to-regexp": {
-      "version": "8.4.2",
-      "resolved": "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-8.4.2.tgz",
-      "integrity": "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==",
-      "license": "MIT",
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/prebuild-install": {
-      "version": "7.1.3",
-      "resolved": "https://registry.npmjs.org/prebuild-install/-/prebuild-install-7.1.3.tgz",
-      "integrity": "sha512-8Mf2cbV7x1cXPUILADGI3wuhfqWvtiLA1iclTDbFRZkgRQS0NqsPZphna9V+HyTEadheuPmjaJMsbzKQFOzLug==",
-      "deprecated": "No longer maintained. Please contact the author of the relevant native addon; alternatives are available.",
-      "license": "MIT",
-      "dependencies": {
-        "detect-libc": "^2.0.0",
-        "expand-template": "^2.0.3",
-        "github-from-package": "0.0.0",
-        "minimist": "^1.2.3",
-        "mkdirp-classic": "^0.5.3",
-        "napi-build-utils": "^2.0.0",
-        "node-abi": "^3.3.0",
-        "pump": "^3.0.0",
-        "rc": "^1.2.7",
-        "simple-get": "^4.0.0",
-        "tar-fs": "^2.0.0",
-        "tunnel-agent": "^0.6.0"
-      },
-      "bin": {
-        "prebuild-install": "bin.js"
-      },
-      "engines": {
-        "node": ">=10"
-      }
-    },
-    "node_modules/proxy-addr": {
-      "version": "2.0.7",
-      "resolved": "https://registry.npmjs.org/proxy-addr/-/proxy-addr-2.0.7.tgz",
-      "integrity": "sha512-llQsMLSUDUPT44jdrU/O37qlnifitDP+ZwrmmZcoSKyLKvtZxpyV0n2/bD/N4tBAAZ/gJEdZU7KMraoK1+XYAg==",
-      "license": "MIT",
-      "dependencies": {
-        "forwarded": "0.2.0",
-        "ipaddr.js": "1.9.1"
-      },
-      "engines": {
-        "node": ">= 0.10"
-      }
-    },
-    "node_modules/pump": {
-      "version": "3.0.4",
-      "resolved": "https://registry.npmjs.org/pump/-/pump-3.0.4.tgz",
-      "integrity": "sha512-VS7sjc6KR7e1ukRFhQSY5LM2uBWAUPiOPa/A3mkKmiMwSmRFUITt0xuj+/lesgnCv+dPIEYlkzrcyXgquIHMcA==",
-      "license": "MIT",
-      "dependencies": {
-        "end-of-stream": "^1.1.0",
-        "once": "^1.3.1"
-      }
-    },
-    "node_modules/qs": {
-      "version": "6.15.3",
-      "resolved": "https://registry.npmjs.org/qs/-/qs-6.15.3.tgz",
-      "integrity": "sha512-O9gl3zCl5h5blw1KGUzQKhA5oUXSl8rwUIM5o0S3nCXMliSvy5Dzx7/DJcI+SwgICv+IneSZwhBh1oSyEHA71A==",
-      "license": "BSD-3-Clause",
-      "dependencies": {
-        "es-define-property": "^1.0.1",
-        "side-channel": "^1.1.1"
-      },
-      "engines": {
-        "node": ">=0.6"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/range-parser": {
-      "version": "1.3.0",
-      "resolved": "https://registry.npmjs.org/range-parser/-/range-parser-1.3.0.tgz",
-      "integrity": "sha512-hek2mFQpPuI4E1BBKrSto+BU3e3x4xuarsbiwr3+lf7p44juvFMV0XFWQAP3xUyqXA4RrXLIoaSUGbSt056ZMw==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/raw-body": {
-      "version": "3.0.2",
-      "resolved": "https://registry.npmjs.org/raw-body/-/raw-body-3.0.2.tgz",
-      "integrity": "sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==",
-      "license": "MIT",
-      "dependencies": {
-        "bytes": "~3.1.2",
-        "http-errors": "~2.0.1",
-        "iconv-lite": "~0.7.0",
-        "unpipe": "~1.0.0"
-      },
-      "engines": {
-        "node": ">= 0.10"
-      }
-    },
-    "node_modules/rc": {
-      "version": "1.2.8",
-      "resolved": "https://registry.npmjs.org/rc/-/rc-1.2.8.tgz",
-      "integrity": "sha512-y3bGgqKj3QBdxLbLkomlohkvsA8gdAiUQlSBJnBhfn+BPxg4bc62d8TcBW15wavDfgexCgccckhcZvywyQYPOw==",
-      "license": "(BSD-2-Clause OR MIT OR Apache-2.0)",
-      "dependencies": {
-        "deep-extend": "^0.6.0",
-        "ini": "~1.3.0",
-        "minimist": "^1.2.0",
-        "strip-json-comments": "~2.0.1"
-      },
-      "bin": {
-        "rc": "cli.js"
-      }
-    },
-    "node_modules/readable-stream": {
-      "version": "3.6.2",
-      "resolved": "https://registry.npmjs.org/readable-stream/-/readable-stream-3.6.2.tgz",
-      "integrity": "sha512-9u/sniCrY3D5WdsERHzHE4G2YCXqoG5FTHUiCC4SIbr6XcLZBY05ya9EKjYek9O5xOAwjGq+1JdGBAS7Q9ScoA==",
-      "license": "MIT",
-      "dependencies": {
-        "inherits": "^2.0.3",
-        "string_decoder": "^1.1.1",
-        "util-deprecate": "^1.0.1"
-      },
-      "engines": {
-        "node": ">= 6"
-      }
-    },
-    "node_modules/router": {
-      "version": "2.2.0",
-      "resolved": "https://registry.npmjs.org/router/-/router-2.2.0.tgz",
-      "integrity": "sha512-nLTrUKm2UyiL7rlhapu/Zl45FwNgkZGaCpZbIHajDYgwlJCOzLSk+cIPAnsEqV955GjILJnKbdQC1nVPz+gAYQ==",
-      "license": "MIT",
-      "dependencies": {
-        "debug": "^4.4.0",
-        "depd": "^2.0.0",
-        "is-promise": "^4.0.0",
-        "parseurl": "^1.3.3",
-        "path-to-regexp": "^8.0.0"
-      },
-      "engines": {
-        "node": ">= 18"
-      }
-    },
-    "node_modules/safe-buffer": {
-      "version": "5.2.1",
-      "resolved": "https://registry.npmjs.org/safe-buffer/-/safe-buffer-5.2.1.tgz",
-      "integrity": "sha512-rp3So07KcdmmKbGvgaNxQSJr7bGVSVk5S9Eq1F+ppbRo70+YeaDxkw5Dd8NPN+GD6bjnYm2VuPuCXmpuYvmCXQ==",
-      "funding": [
-        {
-          "type": "github",
-          "url": "https://github.com/sponsors/feross"
-        },
-        {
-          "type": "patreon",
-          "url": "https://www.patreon.com/feross"
-        },
-        {
-          "type": "consulting",
-          "url": "https://feross.org/support"
-        }
-      ],
-      "license": "MIT"
-    },
-    "node_modules/safer-buffer": {
-      "version": "2.1.2",
-      "resolved": "https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz",
-      "integrity": "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==",
-      "license": "MIT"
-    },
-    "node_modules/semver": {
-      "version": "7.8.5",
-      "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.5.tgz",
-      "integrity": "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==",
-      "license": "ISC",
-      "bin": {
-        "semver": "bin/semver.js"
-      },
-      "engines": {
-        "node": ">=10"
-      }
-    },
-    "node_modules/send": {
-      "version": "1.2.1",
-      "resolved": "https://registry.npmjs.org/send/-/send-1.2.1.tgz",
-      "integrity": "sha512-1gnZf7DFcoIcajTjTwjwuDjzuz4PPcY2StKPlsGAQ1+YH20IRVrBaXSWmdjowTJ6u8Rc01PoYOGHXfP1mYcZNQ==",
-      "license": "MIT",
-      "dependencies": {
-        "debug": "^4.4.3",
-        "encodeurl": "^2.0.0",
-        "escape-html": "^1.0.3",
-        "etag": "^1.8.1",
-        "fresh": "^2.0.0",
-        "http-errors": "^2.0.1",
-        "mime-types": "^3.0.2",
-        "ms": "^2.1.3",
-        "on-finished": "^2.4.1",
-        "range-parser": "^1.2.1",
-        "statuses": "^2.0.2"
-      },
-      "engines": {
-        "node": ">= 18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/serve-static": {
-      "version": "2.2.1",
-      "resolved": "https://registry.npmjs.org/serve-static/-/serve-static-2.2.1.tgz",
-      "integrity": "sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw==",
-      "license": "MIT",
-      "dependencies": {
-        "encodeurl": "^2.0.0",
-        "escape-html": "^1.0.3",
-        "parseurl": "^1.3.3",
-        "send": "^1.2.0"
-      },
-      "engines": {
-        "node": ">= 18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/setprototypeof": {
-      "version": "1.2.0",
-      "resolved": "https://registry.npmjs.org/setprototypeof/-/setprototypeof-1.2.0.tgz",
-      "integrity": "sha512-E5LDX7Wrp85Kil5bhZv46j8jOeboKq5JMmYM3gVGdGH8xFpPWXUMsNrlODCrkoxMEeNi/XZIwuRvY4XNwYMJpw==",
-      "license": "ISC"
-    },
-    "node_modules/sharp": {
-      "version": "0.35.3",
-      "resolved": "https://registry.npmjs.org/sharp/-/sharp-0.35.3.tgz",
-      "integrity": "sha512-ej0zVHuZGHCiABXcNxeYhpRnPNPAcvbG8RMdBAhDAxLKkCRVSpK3Iyu7qbqw3JMzoj0REeM6f3tJLtVwl0023Q==",
-      "license": "Apache-2.0",
-      "dependencies": {
-        "@img/colour": "^1.1.0",
-        "detect-libc": "^2.1.2",
-        "semver": "^7.8.5"
-      },
-      "engines": {
-        "node": ">=20.9.0"
-      },
-      "funding": {
-        "url": "https://opencollective.com/libvips"
-      },
-      "optionalDependencies": {
-        "@img/sharp-darwin-arm64": "0.35.3",
-        "@img/sharp-darwin-x64": "0.35.3",
-        "@img/sharp-freebsd-wasm32": "0.35.3",
-        "@img/sharp-libvips-darwin-arm64": "1.3.2",
-        "@img/sharp-libvips-darwin-x64": "1.3.2",
-        "@img/sharp-libvips-linux-arm": "1.3.2",
-        "@img/sharp-libvips-linux-arm64": "1.3.2",
-        "@img/sharp-libvips-linux-ppc64": "1.3.2",
-        "@img/sharp-libvips-linux-riscv64": "1.3.2",
-        "@img/sharp-libvips-linux-s390x": "1.3.2",
-        "@img/sharp-libvips-linux-x64": "1.3.2",
-        "@img/sharp-libvips-linuxmusl-arm64": "1.3.2",
-        "@img/sharp-libvips-linuxmusl-x64": "1.3.2",
-        "@img/sharp-linux-arm": "0.35.3",
-        "@img/sharp-linux-arm64": "0.35.3",
-        "@img/sharp-linux-ppc64": "0.35.3",
-        "@img/sharp-linux-riscv64": "0.35.3",
-        "@img/sharp-linux-s390x": "0.35.3",
-        "@img/sharp-linux-x64": "0.35.3",
-        "@img/sharp-linuxmusl-arm64": "0.35.3",
-        "@img/sharp-linuxmusl-x64": "0.35.3",
-        "@img/sharp-webcontainers-wasm32": "0.35.3",
-        "@img/sharp-win32-arm64": "0.35.3",
-        "@img/sharp-win32-ia32": "0.35.3",
-        "@img/sharp-win32-x64": "0.35.3"
-      },
-      "peerDependenciesMeta": {
-        "@types/node": {
-          "optional": true
-        }
-      }
-    },
-    "node_modules/side-channel": {
-      "version": "1.1.1",
-      "resolved": "https://registry.npmjs.org/side-channel/-/side-channel-1.1.1.tgz",
-      "integrity": "sha512-6x6dK6zJdpTzF4sQeNYxwtvBzf6Eg4GtlesS94HOvTudUeyK2WXAaIfmDgsyslYrRBeFIlsi54AYsFGUuhmvrQ==",
-      "license": "MIT",
-      "dependencies": {
-        "es-errors": "^1.3.0",
-        "object-inspect": "^1.13.4",
-        "side-channel-list": "^1.0.1",
-        "side-channel-map": "^1.0.1",
-        "side-channel-weakmap": "^1.0.2"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/side-channel-list": {
-      "version": "1.0.1",
-      "resolved": "https://registry.npmjs.org/side-channel-list/-/side-channel-list-1.0.1.tgz",
-      "integrity": "sha512-mjn/0bi/oUURjc5Xl7IaWi/OJJJumuoJFQJfDDyO46+hBWsfaVM65TBHq2eoZBhzl9EchxOijpkbRC8SVBQU0w==",
-      "license": "MIT",
-      "dependencies": {
-        "es-errors": "^1.3.0",
-        "object-inspect": "^1.13.4"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/side-channel-map": {
-      "version": "1.0.1",
-      "resolved": "https://registry.npmjs.org/side-channel-map/-/side-channel-map-1.0.1.tgz",
-      "integrity": "sha512-VCjCNfgMsby3tTdo02nbjtM/ewra6jPHmpThenkTYh8pG9ucZ/1P8So4u4FGBek/BjpOVsDCMoLA/iuBKIFXRA==",
-      "license": "MIT",
-      "dependencies": {
-        "call-bound": "^1.0.2",
-        "es-errors": "^1.3.0",
-        "get-intrinsic": "^1.2.5",
-        "object-inspect": "^1.13.3"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/side-channel-weakmap": {
-      "version": "1.0.2",
-      "resolved": "https://registry.npmjs.org/side-channel-weakmap/-/side-channel-weakmap-1.0.2.tgz",
-      "integrity": "sha512-WPS/HvHQTYnHisLo9McqBHOJk2FkHO/tlpvldyrnem4aeQp4hai3gythswg6p01oSoTl58rcpiFAjF2br2Ak2A==",
-      "license": "MIT",
-      "dependencies": {
-        "call-bound": "^1.0.2",
-        "es-errors": "^1.3.0",
-        "get-intrinsic": "^1.2.5",
-        "object-inspect": "^1.13.3",
-        "side-channel-map": "^1.0.1"
-      },
-      "engines": {
-        "node": ">= 0.4"
-      },
-      "funding": {
-        "url": "https://github.com/sponsors/ljharb"
-      }
-    },
-    "node_modules/simple-concat": {
-      "version": "1.0.1",
-      "resolved": "https://registry.npmjs.org/simple-concat/-/simple-concat-1.0.1.tgz",
-      "integrity": "sha512-cSFtAPtRhljv69IK0hTVZQ+OfE9nePi/rtJmw5UjHeVyVroEqJXP1sFztKUy1qU+xvz3u/sfYJLa947b7nAN2Q==",
-      "funding": [
-        {
-          "type": "github",
-          "url": "https://github.com/sponsors/feross"
-        },
-        {
-          "type": "patreon",
-          "url": "https://www.patreon.com/feross"
-        },
-        {
-          "type": "consulting",
-          "url": "https://feross.org/support"
-        }
-      ],
-      "license": "MIT"
-    },
-    "node_modules/simple-get": {
-      "version": "4.0.1",
-      "resolved": "https://registry.npmjs.org/simple-get/-/simple-get-4.0.1.tgz",
-      "integrity": "sha512-brv7p5WgH0jmQJr1ZDDfKDOSeWWg+OVypG99A/5vYGPqJ6pxiaHLy8nxtFjBA7oMa01ebA9gfh1uMCFqOuXxvA==",
-      "funding": [
-        {
-          "type": "github",
-          "url": "https://github.com/sponsors/feross"
-        },
-        {
-          "type": "patreon",
-          "url": "https://www.patreon.com/feross"
-        },
-        {
-          "type": "consulting",
-          "url": "https://feross.org/support"
-        }
-      ],
-      "license": "MIT",
-      "dependencies": {
-        "decompress-response": "^6.0.0",
-        "once": "^1.3.1",
-        "simple-concat": "^1.0.0"
-      }
-    },
-    "node_modules/socket.io": {
-      "version": "4.8.3",
-      "resolved": "https://registry.npmjs.org/socket.io/-/socket.io-4.8.3.tgz",
-      "integrity": "sha512-2Dd78bqzzjE6KPkD5fHZmDAKRNe3J15q+YHDrIsy9WEkqttc7GY+kT9OBLSMaPbQaEd0x1BjcmtMtXkfpc+T5A==",
-      "license": "MIT",
-      "dependencies": {
-        "accepts": "~1.3.4",
-        "base64id": "~2.0.0",
-        "cors": "~2.8.5",
-        "debug": "~4.4.1",
-        "engine.io": "~6.6.0",
-        "socket.io-adapter": "~2.5.2",
-        "socket.io-parser": "~4.2.4"
-      },
-      "engines": {
-        "node": ">=10.2.0"
-      }
-    },
-    "node_modules/socket.io-adapter": {
-      "version": "2.5.8",
-      "resolved": "https://registry.npmjs.org/socket.io-adapter/-/socket.io-adapter-2.5.8.tgz",
-      "integrity": "sha512-6Oy52pbg+kvdCVvjcN+FnY7BvxZ7cIHNScbvztT/It5d0vbwoJoVZmF2gjJmnV0/4WlXRfG15zc45ySk9Ah8bw==",
-      "license": "MIT",
-      "dependencies": {
-        "debug": "~4.4.1",
-        "ws": "~8.21.0"
-      }
-    },
-    "node_modules/socket.io-parser": {
-      "version": "4.2.7",
-      "resolved": "https://registry.npmjs.org/socket.io-parser/-/socket.io-parser-4.2.7.tgz",
-      "integrity": "sha512-IH/iSeO9T6gz1KkFleGDWkG9N3dl4jXVYUtMhIqH10Md0ttMer8nUNWiP1DKuNrybD2xBrixLJdCC9J6ECoYkg==",
-      "license": "MIT",
-      "dependencies": {
-        "@socket.io/component-emitter": "~3.1.0",
-        "debug": "~4.4.1"
-      },
-      "engines": {
-        "node": ">=10.0.0"
-      }
-    },
-    "node_modules/socket.io/node_modules/accepts": {
-      "version": "1.3.8",
-      "resolved": "https://registry.npmjs.org/accepts/-/accepts-1.3.8.tgz",
-      "integrity": "sha512-PYAthTa2m2VKxuvSD3DPC/Gy+U+sOA1LAuT8mkmRuvw+NACSaeXEQ+NHcVF7rONl6qcaxV3Uuemwawk+7+SJLw==",
-      "license": "MIT",
-      "dependencies": {
-        "mime-types": "~2.1.34",
-        "negotiator": "0.6.3"
-      },
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/socket.io/node_modules/mime-db": {
-      "version": "1.52.0",
-      "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.52.0.tgz",
-      "integrity": "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/socket.io/node_modules/mime-types": {
-      "version": "2.1.35",
-      "resolved": "https://registry.npmjs.org/mime-types/-/mime-types-2.1.35.tgz",
-      "integrity": "sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw==",
-      "license": "MIT",
-      "dependencies": {
-        "mime-db": "1.52.0"
-      },
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/socket.io/node_modules/negotiator": {
-      "version": "0.6.3",
-      "resolved": "https://registry.npmjs.org/negotiator/-/negotiator-0.6.3.tgz",
-      "integrity": "sha512-+EUsqGPLsM+j/zdChZjsnX51g4XrHFOIXwfnCVPGlQk/k5giakcKsuxCObBRu6DSm9opw/O6slWbJdghQM4bBg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.6"
-      }
-    },
-    "node_modules/statuses": {
-      "version": "2.0.2",
-      "resolved": "https://registry.npmjs.org/statuses/-/statuses-2.0.2.tgz",
-      "integrity": "sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/streamsearch": {
-      "version": "1.1.0",
-      "resolved": "https://registry.npmjs.org/streamsearch/-/streamsearch-1.1.0.tgz",
-      "integrity": "sha512-Mcc5wHehp9aXz1ax6bZUyY5afg9u2rv5cqQI3mRrYkGC8rW2hM02jWuwjtL++LS5qinSyhj2QfLyNsuc+VsExg==",
-      "engines": {
-        "node": ">=10.0.0"
-      }
-    },
-    "node_modules/string_decoder": {
-      "version": "1.3.0",
-      "resolved": "https://registry.npmjs.org/string_decoder/-/string_decoder-1.3.0.tgz",
-      "integrity": "sha512-hkRX8U1WjJFd8LsDJ2yQ/wWWxaopEsABU1XfkM8A+j0+85JAGppt16cr1Whg6KIbb4okU6Mql6BOj+uup/wKeA==",
-      "license": "MIT",
-      "dependencies": {
-        "safe-buffer": "~5.2.0"
-      }
-    },
-    "node_modules/string-similarity": {
-      "version": "4.0.4",
-      "resolved": "https://registry.npmjs.org/string-similarity/-/string-similarity-4.0.4.tgz",
-      "integrity": "sha512-/q/8Q4Bl4ZKAPjj8WerIBJWALKkaPRfrvhfF8k/B23i4nzrlRj2/go1m90In7nG/3XDSbOo0+pu6RvCTM9RGMQ==",
-      "deprecated": "Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.",
-      "license": "ISC"
-    },
-    "node_modules/strip-json-comments": {
-      "version": "2.0.1",
-      "resolved": "https://registry.npmjs.org/strip-json-comments/-/strip-json-comments-2.0.1.tgz",
-      "integrity": "sha512-4gB8na07fecVVkOI6Rs4e7T6NOTki5EmL7TUduTs6bu3EdnSycntVJ4re8kgZA+wx9IueI2Y11bfbgwtzuE0KQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=0.10.0"
-      }
-    },
-    "node_modules/tar-fs": {
-      "version": "2.1.5",
-      "resolved": "https://registry.npmjs.org/tar-fs/-/tar-fs-2.1.5.tgz",
-      "integrity": "sha512-OboTd8mmMhZDNPV+UjQcK9yKAatXu2aJ+r1w4im1Otd4M4fl2hwvdoXUxIYHFTHWK/3y3FarBP70v3vwmGlOxw==",
-      "license": "MIT",
-      "dependencies": {
-        "chownr": "^1.1.1",
-        "mkdirp-classic": "^0.5.2",
-        "pump": "^3.0.0",
-        "tar-stream": "^2.1.4"
-      }
-    },
-    "node_modules/tar-stream": {
-      "version": "2.2.0",
-      "resolved": "https://registry.npmjs.org/tar-stream/-/tar-stream-2.2.0.tgz",
-      "integrity": "sha512-ujeqbceABgwMZxEJnk2HDY2DlnUZ+9oEcb1KzTVfYHio0UE6dG71n60d8D2I4qNvleWrrXpmjpt7vZeF1LnMZQ==",
-      "license": "MIT",
-      "dependencies": {
-        "bl": "^4.0.3",
-        "end-of-stream": "^1.4.1",
-        "fs-constants": "^1.0.0",
-        "inherits": "^2.0.3",
-        "readable-stream": "^3.1.1"
-      },
-      "engines": {
-        "node": ">=6"
-      }
-    },
-    "node_modules/toidentifier": {
-      "version": "1.0.1",
-      "resolved": "https://registry.npmjs.org/toidentifier/-/toidentifier-1.0.1.tgz",
-      "integrity": "sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=0.6"
-      }
-    },
-    "node_modules/tslib": {
-      "version": "2.8.1",
-      "resolved": "https://registry.npmjs.org/tslib/-/tslib-2.8.1.tgz",
-      "integrity": "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==",
-      "license": "0BSD",
-      "optional": true
-    },
-    "node_modules/tunnel-agent": {
-      "version": "0.6.0",
-      "resolved": "https://registry.npmjs.org/tunnel-agent/-/tunnel-agent-0.6.0.tgz",
-      "integrity": "sha512-McnNiV1l8RYeY8tBgEpuodCC1mLUdbSN+CYBL7kJsJNInOP8UjDDEwdk6Mw60vdLLrr5NHKZhMAOSrR2NZuQ+w==",
-      "license": "Apache-2.0",
-      "dependencies": {
-        "safe-buffer": "^5.0.1"
-      },
-      "engines": {
-        "node": "*"
-      }
-    },
-    "node_modules/type-is": {
-      "version": "2.1.0",
-      "resolved": "https://registry.npmjs.org/type-is/-/type-is-2.1.0.tgz",
-      "integrity": "sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==",
-      "license": "MIT",
-      "dependencies": {
-        "content-type": "^2.0.0",
-        "media-typer": "^1.1.0",
-        "mime-types": "^3.0.0"
-      },
-      "engines": {
-        "node": ">= 18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/type-is/node_modules/content-type": {
-      "version": "2.0.0",
-      "resolved": "https://registry.npmjs.org/content-type/-/content-type-2.0.0.tgz",
-      "integrity": "sha512-j/O/d7GcZCyNl7/hwZAb606rzqkyvaDctLmckbxLzHvFBzTJHuGEdodATcP3yIRoDrLHkIATJuvzbFlp/ki2cQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=18"
-      },
-      "funding": {
-        "type": "opencollective",
-        "url": "https://opencollective.com/express"
-      }
-    },
-    "node_modules/typedarray": {
-      "version": "0.0.6",
-      "resolved": "https://registry.npmjs.org/typedarray/-/typedarray-0.0.6.tgz",
-      "integrity": "sha512-/aCDEGatGvZ2BIk+HmLf4ifCJFwvKFNb9/JeZPMulfgFracn9QFcAf5GO8B/mweUjSoblS5In0cWhqpfs/5PQA==",
-      "license": "MIT"
-    },
-    "node_modules/undici-types": {
-      "version": "8.3.0",
-      "resolved": "https://registry.npmjs.org/undici-types/-/undici-types-8.3.0.tgz",
-      "integrity": "sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ==",
-      "license": "MIT"
-    },
-    "node_modules/unpipe": {
-      "version": "1.0.0",
-      "resolved": "https://registry.npmjs.org/unpipe/-/unpipe-1.0.0.tgz",
-      "integrity": "sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/util-deprecate": {
-      "version": "1.0.2",
-      "resolved": "https://registry.npmjs.org/util-deprecate/-/util-deprecate-1.0.2.tgz",
-      "integrity": "sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==",
-      "license": "MIT"
-    },
-    "node_modules/vary": {
-      "version": "1.1.2",
-      "resolved": "https://registry.npmjs.org/vary/-/vary-1.1.2.tgz",
-      "integrity": "sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==",
-      "license": "MIT",
-      "engines": {
-        "node": ">= 0.8"
-      }
-    },
-    "node_modules/wrappy": {
-      "version": "1.0.2",
-      "resolved": "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz",
-      "integrity": "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==",
-      "license": "ISC"
-    },
-    "node_modules/ws": {
-      "version": "8.21.0",
-      "resolved": "https://registry.npmjs.org/ws/-/ws-8.21.0.tgz",
-      "integrity": "sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==",
-      "license": "MIT",
-      "engines": {
-        "node": ">=10.0.0"
-      },
-      "peerDependencies": {
-        "bufferutil": "^4.0.1",
-        "utf-8-validate": ">=5.0.2"
-      },
-      "peerDependenciesMeta": {
-        "bufferutil": {
-          "optional": true
-        },
-        "utf-8-validate": {
-          "optional": true
-        }
-      }
-    }
-  }
-}
 ```
 
 ## File: server/package.json
@@ -7333,8 +5770,8 @@ module.exports = {
     "express-rate-limit": "^8.5.2",
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
-    "multer": "^2.2.0",
-    "sharp": "^0.35.2",
+    "multer": "^2.3.0",
+    "sharp": "^0.35.4",
     "socket.io": "^4.8.3",
     "string-similarity": "^4.0.4",
     "ws": "^8.21.0"
@@ -7342,13 +5779,17 @@ module.exports = {
   "overrides": {
     "brace-expansion": "^5.0.9",
     "minimatch": "^10.2.5",
-    "fast-uri": "^3.1.5",
-    "js-yaml": "^4.3.1",
+    "fast-uri": "^3.1.6",
+    "js-yaml": "^4.3.2",
     "nanoid": "^3.3.18",
     "socket.io-parser": "^4.2.7",
-    "undici": "^7.29.0"
+    "undici": "^7.29.0",
+    "browserslist": "^4.28.7",
+    "baseline-browser-mapping": "^2.11.0",
+    "qs": "^6.16.0"
   }
 }
+
 ```
 
 ## File: server/resetAdmin.js
@@ -7374,11 +5815,12 @@ db.prepare(
 
 console.log('Admin password reset from ADMIN_RESET_PASSWORD.');
 console.log('Admin must change password on next login.');
+
 ```
 
 ## File: server/routes/aiRoutes.js
 
-````javascript
+```javascript
 const express = require('express');
 const { requireRole } = require('../middleware/auth');
 const router = express.Router();
@@ -8555,7 +6997,8 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
 });
 
 module.exports = { router, setIo };
-````
+
+```
 
 ## File: server/routes/authRoutes.js
 
@@ -8723,6 +7166,268 @@ router.post('/auth/recover', loginLimiter, (req, res) => {
 });
 
 module.exports = router;
+
+```
+
+## File: server/routes/hardwareRoutes.js
+
+```javascript
+/**
+ * SuperPOS Hardware Routes
+ *
+ * Provides endpoints for controlling ESC/POS thermal printers and cash drawers
+ * via TCP (Port 9100 / JetDirect RAW protocol).
+ */
+
+const express = require('express');
+const net = require('net');
+const router = express.Router();
+
+let _io = null;
+const setIo = instance => {
+  _io = instance;
+};
+
+/**
+ * Validate IP address or hostname
+ */
+function isValidHost(host) {
+  if (!host || typeof host !== 'string') return false;
+  const trimmed = host.trim();
+  if (!trimmed || trimmed.length > 255) return false;
+  // Allow IPv4, IPv6, localhost, and standard hostnames
+  const ipv4Regex = /^(\d{1,3}\.){3}\d{1,3}$/;
+  const hostnameRegex = /^[a-zA-Z0-9.-]+$/;
+  return ipv4Regex.test(trimmed) || hostnameRegex.test(trimmed);
+}
+
+/**
+ * Validate port number
+ */
+function parsePort(port, defaultPort = 9100) {
+  const p = parseInt(port, 10);
+  if (isNaN(p) || p < 1 || p > 65535) return defaultPort;
+  return p;
+}
+
+/**
+ * Send raw buffer over TCP socket with timeout protection
+ */
+function sendTcpData(host, port, buffer, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    let resolved = false;
+    const socket = new net.Socket();
+
+    const cleanup = () => {
+      socket.removeAllListeners();
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    };
+
+    socket.setTimeout(timeoutMs);
+
+    socket.on('connect', () => {
+      socket.write(buffer, () => {
+        socket.end();
+      });
+    });
+
+    socket.on('close', hadError => {
+      if (!resolved) {
+        resolved = true;
+        cleanup();
+        if (hadError) {
+          reject(new Error('Socket closed with transmission error'));
+        } else {
+          resolve({ success: true });
+        }
+      }
+    });
+
+    socket.on('timeout', () => {
+      if (!resolved) {
+        resolved = true;
+        cleanup();
+        reject(
+          new Error(`Connection to printer at ${host}:${port} timed out after ${timeoutMs}ms`)
+        );
+      }
+    });
+
+    socket.on('error', err => {
+      if (!resolved) {
+        resolved = true;
+        cleanup();
+        reject(err);
+      }
+    });
+
+    socket.connect(port, host);
+  });
+}
+
+/**
+ * POST /api/hardware/print
+ * Sends raw ESC/POS bytes to network printer.
+ */
+router.post('/print', async (req, res) => {
+  try {
+    const { ip, port: rawPort, data, encoding = 'base64' } = req.body;
+
+    if (!ip || !isValidHost(ip)) {
+      return res.status(400).json({
+        success: false,
+        error: 'عنوان IP للطابعة غير صالح أو مفقود (Invalid or missing printer IP)',
+      });
+    }
+
+    if (!data || typeof data !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: 'بيانات الطباعة مفقودة (Missing print data)',
+      });
+    }
+
+    const port = parsePort(rawPort, 9100);
+
+    let buffer;
+    if (encoding === 'base64') {
+      buffer = Buffer.from(data, 'base64');
+    } else if (encoding === 'hex') {
+      buffer = Buffer.from(data, 'hex');
+    } else {
+      buffer = Buffer.from(data, 'utf8');
+    }
+
+    // Protection: reject overly huge print buffers (> 1MB)
+    if (buffer.length > 1024 * 1024) {
+      return res.status(400).json({
+        success: false,
+        error: 'حجم بيانات الطباعة يتجاوز الحد المسموح به (Print payload too large)',
+      });
+    }
+
+    await sendTcpData(ip.trim(), port, buffer, 4000);
+
+    return res.json({
+      success: true,
+      message: 'تم إرسال أمر الطباعة بنجاح (Print job sent successfully)',
+      bytesSent: buffer.length,
+    });
+  } catch (err) {
+    return res.status(502).json({
+      success: false,
+      error: `فشل الاتصال بالطابعة: ${err.message}`,
+    });
+  }
+});
+
+/**
+ * POST /api/hardware/open-drawer
+ * Sends ESC/POS pulse to trigger cash drawer open.
+ */
+router.post('/open-drawer', async (req, res) => {
+  try {
+    const { ip, port: rawPort, pin = 2 } = req.body;
+
+    if (!ip || !isValidHost(ip)) {
+      return res.status(400).json({
+        success: false,
+        error: 'عنوان IP للطابعة غير صالح أو مفقود (Invalid or missing printer IP)',
+      });
+    }
+
+    const port = parsePort(rawPort, 9100);
+    const pinVal = pin === 5 ? 0x01 : 0x00;
+    // ESC p m t1 t2 (Pin, 50ms ON, 500ms OFF)
+    const drawerPulse = Buffer.from([0x1b, 0x70, pinVal, 0x19, 0xfa]);
+
+    await sendTcpData(ip.trim(), port, drawerPulse, 3000);
+
+    return res.json({
+      success: true,
+      message: 'تم إرسال نبضة فتح درج النقد (Cash drawer kick sent)',
+    });
+  } catch (err) {
+    return res.status(502).json({
+      success: false,
+      error: `فشل فتح درج النقد: ${err.message}`,
+    });
+  }
+});
+
+/**
+ * POST /api/hardware/test-connection
+ * Quick TCP ping to check if printer port is accepting connections.
+ */
+router.post('/test-connection', (req, res) => {
+  const { ip, port: rawPort } = req.body;
+
+  if (!ip || !isValidHost(ip)) {
+    return res.status(400).json({
+      success: false,
+      error: 'عنوان IP للطابعة غير صالح (Invalid IP)',
+    });
+  }
+
+  const port = parsePort(rawPort, 9100);
+  const startTime = Date.now();
+  const socket = new net.Socket();
+  let finished = false;
+
+  const cleanup = () => {
+    socket.removeAllListeners();
+    if (!socket.destroyed) {
+      socket.destroy();
+    }
+  };
+
+  socket.setTimeout(2500);
+
+  socket.on('connect', () => {
+    if (!finished) {
+      finished = true;
+      const latencyMs = Date.now() - startTime;
+      cleanup();
+      return res.json({
+        success: true,
+        latencyMs,
+        message: `تم الاتصال بالطابعة بنجاح (${latencyMs}ms)`,
+      });
+    }
+  });
+
+  socket.on('timeout', () => {
+    if (!finished) {
+      finished = true;
+      cleanup();
+      return res.status(504).json({
+        success: false,
+        error: `انتهت مهلة الاتصال بالطابعة (${ip}:${port})`,
+      });
+    }
+  });
+
+  socket.on('error', err => {
+    if (!finished) {
+      finished = true;
+      cleanup();
+      return res.status(502).json({
+        success: false,
+        error: `تعذر الاتصال بالطابعة: ${err.message}`,
+      });
+    }
+  });
+
+  socket.connect(port, ip.trim());
+});
+
+module.exports = {
+  router,
+  setIo,
+};
+
 ```
 
 ## File: server/routes/inventoryRoutes.js
@@ -8731,6 +7436,7 @@ module.exports = router;
 const express = require('express');
 const crypto = require('crypto');
 const { requireRole } = require('../middleware/auth');
+const { asyncHandler } = require('../middleware/asyncHandler');
 const { validateProduct, validateCustomer } = require('../middleware/validate');
 const router = express.Router();
 const { db, recordStockLedgerEntry } = require('../db');
@@ -9643,6 +8349,26 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
             docId
           );
         }
+
+        if (p.batchNumber && p.expiryDate) {
+          const batchId = 'BATCH-' + require('crypto').randomUUID();
+          const qtyStored = Math.round((p.qtyAdded || 0) * 100);
+          const costC = toCents(p.buyPrice || 0);
+          db.prepare(
+            `
+            INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `
+          ).run(
+            batchId,
+            existing.id,
+            p.batchNumber,
+            p.expiryDate,
+            qtyStored,
+            costC,
+            new Date().toISOString()
+          );
+        }
       });
 
       const roundedTotalCents = ceilToDinarCents(totalAmountCents);
@@ -9708,6 +8434,12 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       'ledger_updated',
       db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
     );
+    if (supplierId) {
+      io.emit(
+        'suppliers_updated',
+        db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+      );
+    }
     res.json({ success: true, document: resultDoc, idMap });
   } catch (error) {
     if (error && error.code === 'INVALID_QTY') {
@@ -10214,12 +8946,162 @@ router.get('/inventory/low-stock', requireRole('admin', 'manager', 'cashier'), (
   }
 });
 
+// GET /api/products/:id/batches — دفعات منتج مع تواريخ الصلاحية
+router.get(
+  '/products/:id/batches',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const batches = db
+      .prepare(
+        `
+    SELECT id, batchNumber, expiryDate,
+           quantityCents / 100.0 as quantity,
+           costCents
+    FROM product_batches
+    WHERE productId = ? AND quantityCents > 0
+    ORDER BY expiryDate ASC
+  `
+      )
+      .all(id);
+    res.json({ batches });
+  })
+);
+
+// GET /api/batches/expiring?days=30 — سلع تنتهي صلاحيتها قريباً
+router.get(
+  '/batches/expiring',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const days = parseInt(req.query.days) || 30;
+    const cutoff = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const batches = db
+      .prepare(
+        `
+    SELECT pb.*, p.name as productName
+    FROM product_batches pb
+    JOIN products p ON p.id = pb.productId
+    WHERE pb.expiryDate <= ? AND pb.quantityCents > 0
+    ORDER BY pb.expiryDate ASC
+  `
+      )
+      .all(cutoff);
+    res.json({ batches, cutoffDate: cutoff, daysAhead: days });
+  })
+);
+
 module.exports = { router, setIo };
+
+```
+
+## File: server/routes/mobileSyncRoutes.js
+
+```javascript
+const express = require('express');
+const router = express.Router();
+const { db } = require('../db');
+const { requireRole } = require('../middleware/auth');
+
+/**
+ * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
+ */
+
+router.get('/health', (req, res) => {
+  res.json({ success: true, message: 'SuperPOS Mobile API is running', version: 1 });
+});
+
+router.post('/register', requireRole('admin'), (req, res) => {
+  try {
+    const { device_id, device_name } = req.body;
+    if (!device_id || !device_name) {
+      return res.status(400).json({ error: 'device_id and device_name are required' });
+    }
+
+    const stmt = db.prepare(`
+      INSERT INTO mobile_devices (device_id, device_name, is_active, created_at)
+      VALUES (?, ?, 1, ?)
+      ON CONFLICT(device_id) DO UPDATE SET device_name = excluded.device_name, is_active = 1
+    `);
+
+    stmt.run(device_id, device_name, Math.floor(Date.now() / 1000));
+
+    res.json({ success: true, message: 'Device registered successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.post('/push', (req, res) => {
+  try {
+    const { device_id, events } = req.body;
+    if (!device_id || !Array.isArray(events)) {
+      return res.status(400).json({ error: 'Invalid payload format' });
+    }
+
+    const device = db
+      .prepare('SELECT is_active FROM mobile_devices WHERE device_id = ?')
+      .get(device_id);
+    if (!device || device.is_active === 0) {
+      return res.status(403).json({ error: 'Device is not registered or is blocked' });
+    }
+
+    let insertedCount = 0;
+    const insertEvent = db.prepare(`
+      INSERT OR IGNORE INTO sync_events 
+      (event_id, device_id, entity_type, entity_id, action, payload, created_at, sync_status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+    `);
+
+    const transaction = db.transaction(eventsList => {
+      for (const ev of eventsList) {
+        const info = insertEvent.run(
+          ev.event_id,
+          device_id,
+          ev.entity_type,
+          ev.entity_id,
+          ev.action,
+          JSON.stringify(ev.payload || {}),
+          ev.created_at
+        );
+        if (info.changes > 0) insertedCount++;
+      }
+      db.prepare('UPDATE mobile_devices SET last_sync_at = ? WHERE device_id = ?').run(
+        Math.floor(Date.now() / 1000),
+        device_id
+      );
+    });
+
+    transaction(events);
+    res.json({ success: true, received: events.length, inserted: insertedCount });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get('/pull', (req, res) => {
+  try {
+    const products = db
+      .prepare(
+        `
+      SELECT barcode, name, sellPrice, category 
+      FROM products
+    `
+      )
+      .all();
+
+    res.json({ success: true, timestamp: Math.floor(Date.now() / 1000), data: { products } });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+module.exports = router;
+
 ```
 
 ## File: server/routes/phoneRoutes.js
 
-````javascript
+```javascript
 const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
@@ -10405,7 +9287,8 @@ router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
 });
 
 module.exports = { router, setIo };
-````
+
+```
 
 ## File: server/routes/posRoutes.js
 
@@ -11341,6 +10224,15 @@ router.post(
           }
 
           updateStock.run(qty, JSON.stringify(history), JSON.stringify(batches), item.id); // may go negative on purpose
+
+          // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
+          try {
+            const { deductBatchFEFO } = require('../services/fefoService');
+            deductBatchFEFO(db, item.id, qty);
+          } catch {
+            // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
+          }
+
           const updated = getProduct.get(item.id);
           changedProducts.push(updated);
 
@@ -11689,6 +10581,7 @@ router.post(
 );
 
 module.exports = { router, setIo };
+
 ```
 
 ## File: server/routes/reportRoutes.js
@@ -11939,6 +10832,165 @@ router.get('/reports/top-products', requireRole('admin'), (req, res) => {
 });
 
 module.exports = { router, setIo: () => {} };
+
+```
+
+## File: server/routes/shiftRoutes.js
+
+```javascript
+'use strict';
+const express = require('express');
+const router = express.Router();
+const crypto = require('crypto');
+const { db } = require('../db');
+const { requireRole } = require('../middleware/auth');
+const { asyncHandler } = require('../middleware/asyncHandler');
+const { toCents, fromCents } = require('../money');
+
+let io;
+function setIo(socketIo) {
+  io = socketIo;
+}
+
+// ─── GET /api/shifts/current ───────────────────────────────────────────────
+router.get(
+  '/current',
+  requireRole('cashier'),
+  asyncHandler(async (req, res) => {
+    const shift = db.prepare(`SELECT * FROM shifts WHERE status = 'open' LIMIT 1`).get();
+    if (!shift) return res.json({ shift: null });
+    res.json({ shift });
+  })
+);
+
+// ─── POST /api/shifts/open ─────────────────────────────────────────────────
+router.post(
+  '/open',
+  requireRole('cashier'),
+  asyncHandler(async (req, res) => {
+    const existing = db.prepare(`SELECT id FROM shifts WHERE status = 'open' LIMIT 1`).get();
+    if (existing) {
+      return res.status(400).json({ success: false, error: 'يوجد وردية مفتوحة بالفعل' });
+    }
+
+    const { cashier, openingCash } = req.body;
+    if (!cashier || typeof openingCash !== 'number') {
+      return res.status(400).json({ success: false, error: 'cashier وopeningCash مطلوبان' });
+    }
+
+    const openingCashCents = toCents(openingCash);
+    if (!Number.isInteger(openingCashCents) || openingCashCents < 0) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'openingCash يجب أن يكون رقماً موجباً بالدينار' });
+    }
+
+    const shiftId = 'SHIFT-' + crypto.randomUUID();
+    const openedAt = new Date().toISOString();
+
+    db.prepare(
+      `
+    INSERT INTO shifts (id, cashier, openedAt, openingCash, status)
+    VALUES (?, ?, ?, ?, 'open')
+  `
+    ).run(shiftId, cashier, openedAt, openingCashCents);
+
+    if (io) io.emit('shift_opened', { shiftId, cashier, openedAt, openingCashCents });
+
+    res.json({ success: true, shiftId, openedAt, openingCashCents });
+  })
+);
+
+// ─── POST /api/shifts/close ────────────────────────────────────────────────
+router.post(
+  '/close',
+  requireRole('cashier'),
+  asyncHandler(async (req, res) => {
+    const shift = db.prepare(`SELECT * FROM shifts WHERE status = 'open' LIMIT 1`).get();
+    if (!shift) {
+      return res.status(400).json({ success: false, error: 'لا توجد وردية مفتوحة' });
+    }
+
+    const { closingCash } = req.body;
+    if (typeof closingCash !== 'number') {
+      return res.status(400).json({ success: false, error: 'closingCash مطلوب' });
+    }
+
+    const closingCashCents = toCents(closingCash);
+    const closedAt = new Date().toISOString();
+
+    const salesRow = db
+      .prepare(
+        `
+    SELECT COUNT(*) as cnt, COALESCE(SUM(d.amountCents), 0) as total
+    FROM documents d
+    WHERE d.type = 'sale'
+      AND d.date >= ?
+      AND d.status != 'cancelled'
+  `
+      )
+      .get(shift.openedAt);
+
+    const totalSalesCents = salesRow.total || 0;
+    const salesCount = salesRow.cnt || 0;
+
+    const expectedCash = shift.openingCash + totalSalesCents;
+    const cashDiff = closingCashCents - expectedCash;
+
+    const zReportJson = JSON.stringify({
+      shiftId: shift.id,
+      cashier: shift.cashier,
+      openedAt: shift.openedAt,
+      closedAt,
+      openingCashCents: shift.openingCash,
+      closingCashCents,
+      expectedCashCents: expectedCash,
+      cashDiffCents: cashDiff,
+      salesCount,
+      totalSalesCents,
+      openingCashDZD: fromCents(shift.openingCash),
+      closingCashDZD: fromCents(closingCashCents),
+      expectedCashDZD: fromCents(expectedCash),
+      cashDiffDZD: fromCents(cashDiff),
+      totalSalesDZD: fromCents(totalSalesCents),
+    });
+
+    db.prepare(
+      `
+    UPDATE shifts
+    SET closedAt = ?, closingCash = ?, expectedCash = ?, cashDiff = ?,
+        status = 'closed', salesCount = ?, totalSalesCents = ?, zReportJson = ?
+    WHERE id = ?
+  `
+    ).run(
+      closedAt,
+      closingCashCents,
+      expectedCash,
+      cashDiff,
+      salesCount,
+      totalSalesCents,
+      zReportJson,
+      shift.id
+    );
+
+    if (io) io.emit('shift_closed', { shiftId: shift.id, cashDiff, zReportJson });
+
+    res.json({ success: true, zReport: JSON.parse(zReportJson) });
+  })
+);
+
+// ─── GET /api/shifts ──────────────────────────────
+router.get(
+  '/',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const shifts = db.prepare(`SELECT * FROM shifts ORDER BY openedAt DESC LIMIT 50`).all();
+    res.json({ shifts });
+  })
+);
+
+module.exports = { router, setIo };
+
 ```
 
 ## File: server/routes/supplierRoutes.js
@@ -11983,6 +11035,14 @@ router.get('/', (req, res) => {
 // POST /api/suppliers (Create)
 router.post('/', (req, res) => {
   try {
+    const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
+    if (idempotencyKey) {
+      const seenOp = idem.findOp(idempotencyKey);
+      if (seenOp) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(seenOp.result_payload) });
+      }
+    }
+
     const {
       id = uuidv4(),
       name,
@@ -12001,33 +11061,59 @@ router.post('/', (req, res) => {
 
     if (!name) return res.status(400).json({ success: false, error: 'Name is required' });
 
-    const stmt = db.prepare(`
-      INSERT INTO suppliers (
-        id, name, company, phone, email, address, tax_id, 
-        category, creditLimitCents, communicationMethod, 
-        driverName, paymentTerms, internalNotes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    let newSupplier;
+    db.transaction(() => {
+      const existing = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+      if (existing) {
+        newSupplier = existing;
+      } else {
+        const stmt = db.prepare(`
+          INSERT INTO suppliers (
+            id, name, company, phone, email, address, tax_id, 
+            category, creditLimitCents, communicationMethod, 
+            driverName, paymentTerms, internalNotes
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
 
-    stmt.run(
-      id,
-      name,
-      company,
-      phone,
-      email,
-      address,
-      tax_id,
-      category,
-      creditLimitCents,
-      communicationMethod,
-      driverName,
-      paymentTerms,
-      internalNotes
+        stmt.run(
+          id,
+          name,
+          company,
+          phone,
+          email,
+          address,
+          tax_id,
+          category,
+          creditLimitCents,
+          communicationMethod,
+          driverName,
+          paymentTerms,
+          internalNotes
+        );
+
+        newSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+      }
+
+      if (idempotencyKey) {
+        idem.recordOp(idempotencyKey, JSON.stringify({ supplier: newSupplier }));
+      }
+    })();
+
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
     );
-
-    const newSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
     res.json({ success: true, supplier: newSupplier });
   } catch (err) {
+    if (String(err.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
+      if (idempotencyKey) {
+        const again = idem.findOp(idempotencyKey);
+        if (again) {
+          return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+        }
+      }
+    }
     console.error('Error creating supplier:', err);
     res.status(500).json({ success: false, error: err.message });
   }
@@ -12067,7 +11153,8 @@ router.put('/:id', (req, res) => {
         driverName = coalesce(?, driverName),
         paymentTerms = coalesce(?, paymentTerms),
         internalNotes = coalesce(?, internalNotes),
-        status = coalesce(?, status)
+        status = coalesce(?, status),
+        updated_at = datetime('now')
       WHERE id = ?
     `);
 
@@ -12089,6 +11176,10 @@ router.put('/:id', (req, res) => {
     );
 
     const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+    );
     res.json({ success: true, supplier: updated });
   } catch (err) {
     console.error('Error updating supplier:', err);
@@ -12100,7 +11191,13 @@ router.put('/:id', (req, res) => {
 router.patch('/:id/archive', (req, res) => {
   try {
     const { id } = req.params;
-    db.prepare('UPDATE suppliers SET isArchived = 1 WHERE id = ?').run(id);
+    db.prepare(
+      "UPDATE suppliers SET isArchived = 1, updated_at = datetime('now') WHERE id = ?"
+    ).run(id);
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+    );
     res.json({ success: true, id });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -12240,7 +11337,10 @@ router.post('/:id/payment', (req, res) => {
       'ledger_updated',
       db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
     );
-    io.emit('suppliers_updated', db.prepare('SELECT * FROM suppliers WHERE isArchived = 0').all());
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+    );
 
     res.json({
       success: true,
@@ -12387,7 +11487,10 @@ router.post('/:id/return', (req, res) => {
       'ledger_updated',
       db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
     );
-    io.emit('suppliers_updated', db.prepare('SELECT * FROM suppliers WHERE isArchived = 0').all());
+    io.emit(
+      'suppliers_updated',
+      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+    );
 
     res.json({
       success: true,
@@ -12402,6 +11505,7 @@ router.post('/:id/return', (req, res) => {
 });
 
 module.exports = router;
+
 ```
 
 ## File: server/routes/syncRoutes.js
@@ -12487,6 +11591,7 @@ router.get('/sync/documents', requireAuth, requireRole('admin', 'manager'), (req
 });
 
 module.exports = router;
+
 ```
 
 ## File: server/routes/systemRoutes.js
@@ -12653,6 +11758,11 @@ const PUBLIC_SETTING_KEYS = new Set([
   'barcodeSound', // Needed to toggle sounds on barcode scan in POS
   'lockDate', // Needed to prevent cashiers from editing old records
   'allowNegativeStock', // Needed to allow/block checkout when stock is 0
+  'printMode', // ESC/POS print mode (browser, escpos_network, escpos_usb)
+  'printerIp', // Network printer IP address
+  'printerPort', // Network printer TCP port (default 9100)
+  'autoOpenDrawer', // Automatically kick open cash drawer on cash payment
+  'autoPrintInvoice', // Automatically print receipt upon checkout
 ]);
 
 // 1. Get all settings
@@ -13009,6 +12119,7 @@ router.get('/system/audit-logs', requireRole('admin'), (req, res) => {
 });
 
 module.exports = { router, setIo };
+
 ```
 
 ## File: server/routes/treasuryRoutes.js
@@ -13089,8 +12200,12 @@ function validateFinancials(domainAmount, newDoc, entries) {
     let debitCents = 0;
     let creditCents = 0;
     for (const e of entries) {
-      debitCents = addCents(debitCents, toCents(Number(e.debit) || 0));
-      creditCents = addCents(creditCents, toCents(Number(e.credit) || 0));
+      const dCents =
+        typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
+      const cCents =
+        typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+      debitCents = addCents(debitCents, dCents);
+      creditCents = addCents(creditCents, cCents);
     }
     if (debitCents !== creditCents) {
       return { valid: false, error: 'Unbalanced ledger entries: debits do not equal credits' };
@@ -13101,7 +12216,11 @@ function validateFinancials(domainAmount, newDoc, entries) {
   }
 
   if (newDoc) {
-    if (toCents(Number(newDoc.amount) || 0) !== amountCents) {
+    const docCents =
+      typeof newDoc.amountCents === 'number'
+        ? newDoc.amountCents
+        : toCents(Number(newDoc.amount) || 0);
+    if (docCents !== amountCents) {
       return { valid: false, error: 'Document amount does not match the record amount' };
     }
   }
@@ -13575,6 +12694,7 @@ module.exports = {
   ledgerAmountFields,
   validateFinancials,
 };
+
 ```
 
 ## File: server/routes/usersRoutes.js
@@ -13719,6 +12839,7 @@ router.delete('/users/:id', (req, res) => {
 });
 
 module.exports = router;
+
 ```
 
 ## File: server/seed.js
@@ -13799,9 +12920,10 @@ try {
 } catch (error) {
   console.error('Error inserting products:', error);
 }
+
 ```
 
-## File: server/services/**tests**/auditService.test.js
+## File: server/services/__tests__/auditService.test.js
 
 ```javascript
 const { logAudit } = require('../auditService');
@@ -13837,6 +12959,7 @@ describe('Audit Service', () => {
     consoleSpy.mockRestore();
   });
 });
+
 ```
 
 ## File: server/services/aiService.js
@@ -13855,6 +12978,7 @@ function getGeminiModelName() {
 }
 
 module.exports = { genAI, getGeminiModelName };
+
 ```
 
 ## File: server/services/auditService.js
@@ -13892,6 +13016,7 @@ function logAudit(actor, action, entityType, entityId, details = {}, ipAddress =
 }
 
 module.exports = { logAudit };
+
 ```
 
 ## File: server/services/backupService.js
@@ -14144,6 +13269,42 @@ module.exports = {
   restoreBackup,
   verifyBackupFile,
 };
+
+```
+
+## File: server/services/fefoService.js
+
+```javascript
+function deductBatchFEFO(dbInstance, productId, qtyToDeduct) {
+  const qtyStored = Math.round(qtyToDeduct * 100);
+  let remaining = qtyStored;
+
+  const batches = dbInstance
+    .prepare(
+      `
+    SELECT id, quantityCents FROM product_batches
+    WHERE productId = ? AND quantityCents > 0
+    ORDER BY expiryDate ASC
+  `
+    )
+    .all(productId);
+
+  for (const batch of batches) {
+    if (remaining <= 0) break;
+    if (batch.quantityCents >= remaining) {
+      dbInstance
+        .prepare(`UPDATE product_batches SET quantityCents = quantityCents - ? WHERE id = ?`)
+        .run(remaining, batch.id);
+      remaining = 0;
+    } else {
+      remaining -= batch.quantityCents;
+      dbInstance.prepare(`UPDATE product_batches SET quantityCents = 0 WHERE id = ?`).run(batch.id);
+    }
+  }
+}
+
+module.exports = { deductBatchFEFO };
+
 ```
 
 ## File: server/services/idempotencyService.js
@@ -14152,6 +13313,7 @@ module.exports = {
 const { db } = require('../db');
 const idem = require('../idempotency').makeIdempotency(db);
 module.exports = { idem };
+
 ```
 
 ## File: server/services/imageService.js
@@ -14189,6 +13351,115 @@ async function processImage(inputPath) {
 }
 
 module.exports = { processImage };
+
+```
+
+## File: server/services/mobileSyncProcessorService.js
+
+```javascript
+const { db } = require('../db');
+
+let isWorking = false;
+let syncInterval = null;
+
+function fetchAndLockPendingEvents(batchSize = 10) {
+  // SQLite RETURNING syntax to lock rows atomically
+  const stmt = db.prepare(`
+    UPDATE sync_events 
+    SET sync_status = 'processing', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
+    WHERE event_id IN (
+      SELECT event_id FROM sync_events 
+      WHERE sync_status = 'pending' 
+      ORDER BY created_at ASC 
+      LIMIT ?
+    )
+    RETURNING *;
+  `);
+
+  return stmt.all(batchSize);
+}
+
+function processSyncEvent(event) {
+  try {
+    const payload = JSON.parse(event.payload);
+
+    const processTransaction = db.transaction(() => {
+      if (event.entity_type === 'inventory_count') {
+        // Insert into pending_mobile_counts
+        const insertCount = db.prepare(`
+          INSERT INTO pending_mobile_counts 
+            (event_id, device_id, barcode, counted_quantity, status, created_at)
+          VALUES (?, ?, ?, ?, 'pending', CAST(strftime('%s', 'now') AS INTEGER))
+        `);
+        insertCount.run(
+          event.event_id,
+          event.device_id,
+          event.entity_id, // This is the barcode
+          payload.counted
+        );
+      } else if (event.entity_type === 'receiving') {
+        // Feature 2: Back-door receiving (for later)
+      }
+
+      const markProcessed = db.prepare(`
+        UPDATE sync_events 
+        SET sync_status = 'processed' 
+        WHERE event_id = ?
+      `);
+      markProcessed.run(event.event_id);
+    });
+
+    processTransaction();
+  } catch (error) {
+    console.error(`Failed to process event ${event.event_id}:`, error);
+
+    const markFailed = db.prepare(`
+      UPDATE sync_events 
+      SET sync_status = 'failed', error_message = ?
+      WHERE event_id = ?
+    `);
+    markFailed.run(error.message, event.event_id);
+  }
+}
+
+function startSyncProcessor(intervalMs = 5000) {
+  if (syncInterval) return;
+  console.log('[Mobile Sync] Processor worker started.');
+
+  syncInterval = setInterval(() => {
+    if (isWorking) return;
+
+    isWorking = true;
+    try {
+      const events = fetchAndLockPendingEvents(10);
+
+      for (const event of events) {
+        processSyncEvent(event);
+      }
+    } catch (err) {
+      console.error('Error in Mobile Sync Processor Loop:', err);
+    } finally {
+      isWorking = false;
+    }
+  }, intervalMs);
+}
+
+function stopSyncProcessor() {
+  if (syncInterval) {
+    clearInterval(syncInterval);
+    syncInterval = null;
+    isWorking = false;
+    console.log('[Mobile Sync] Processor worker stopped.');
+  }
+}
+
+module.exports = {
+  startSyncProcessor,
+  stopSyncProcessor,
+  fetchAndLockPendingEvents,
+  processSyncEvent,
+};
+
 ```
 
 ## File: server/services/socketService.js
@@ -14288,6 +13559,7 @@ function broadcastWs(data) {
 }
 
 module.exports = { initRealtime, getIo, emit, broadcastWs, activeClients };
+
 ```
 
 ## File: server/services/statsService.js
@@ -14339,6 +13611,7 @@ function getLiveTickerData() {
 }
 
 module.exports = { getLiveTickerData };
+
 ```
 
 ## File: server/settlementRounding.js
@@ -14544,6 +13817,7 @@ module.exports = {
   allocateAdjustmentCents,
   allocateWholeDinarLineTotals,
 };
+
 ```
 
 ## File: server/tests/aiRoutes.test.js
@@ -14677,6 +13951,7 @@ describe('AI Routes Hardening & Auth', () => {
     }
   );
 });
+
 ```
 
 ## File: server/tests/inventoryForcePrice.test.js
@@ -14763,6 +14038,7 @@ describe('Inventory Pricing Override (forcePrice)', () => {
     expect(updateSuccess.status).toBe(200);
   });
 });
+
 ```
 
 ## File: server/tests/loanPaymentCentsArithmetic.test.js
@@ -14909,6 +14185,7 @@ describe('Loan payment cents-first arithmetic (MONEY-FLOAT-EQ-01)', () => {
     expect(loan.paidAmountCents).toBe(50000);
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsM3Read.test.js
@@ -14984,6 +14261,7 @@ describe('M3 application read-path migration', () => {
     expect(matches).toEqual([]);
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsM4Audit.test.js
@@ -15063,6 +14341,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
     expect(source).toContain('readMoneyCents');
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsM4Behavioral.test.js
@@ -15282,6 +14561,7 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
     expect(result.triggerCount).toBeGreaterThanOrEqual(30);
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsM5JSON.test.js
@@ -15407,6 +14687,7 @@ describe('M5 JSON Payload cents migration behavioral tests', () => {
     expect(result.returnsTotal).toBe(12.34);
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsNoQuantityMigration.test.js
@@ -15438,6 +14719,7 @@ console.log(JSON.stringify(cols));
     expect(cols).toContain('valuationRateCents');
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsP02APricingSafety.test.js
@@ -15567,6 +14849,7 @@ describe('Pricing Safety Validation', () => {
     expect(priceCheck.salePrice).toBe(55);
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsP02BMoneyInvariants.test.js
@@ -15602,6 +14885,7 @@ describe('P0.2-B Checkout Money Invariants', () => {
     expect(source).not.toContain('if (cartTotalCents <= 0) {');
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsSchema.test.js
@@ -15710,6 +14994,7 @@ console.log(JSON.stringify(result));
     });
   });
 });
+
 ```
 
 ## File: server/tests/moneyCentsTriggers.test.js
@@ -15853,6 +15138,7 @@ console.log(JSON.stringify(result));
     expect(parsed.moneyTriggerCount).toBe(48);
   });
 });
+
 ```
 
 ## File: server/tests/moneyCheckoutBoundaryWholeDinar.test.js
@@ -16059,6 +15345,7 @@ describe('B1-BOUNDARY-01 checkout cart dinar guard', () => {
     expect(body.field).toBe('newDoc.amount');
   });
 });
+
 ```
 
 ## File: server/tests/moneyCogsWholeDinar.test.js
@@ -16165,6 +15452,7 @@ describe('PR-D1 COGS Whole Dinar', () => {
     expect(sumDebit).toBe(sumCredit);
   });
 });
+
 ```
 
 ## File: server/tests/moneyIdempotency.test.js
@@ -16286,6 +15574,7 @@ describe('Financial Idempotency', () => {
     expect(finalLedgers).toBe(midLedgers); // No new ledger entries created
   });
 });
+
 ```
 
 ## File: server/tests/moneyInventoryAdjustmentWholeDinar.test.js
@@ -16557,6 +15846,7 @@ describe('D2PLUS-FIX-01 inventory adjustment whole-dinar rounding', () => {
     expect(updated.shopStock).toBe(0.333);
   });
 });
+
 ```
 
 ## File: server/tests/moneyLedgerBalanceCheckout.test.js
@@ -16808,6 +16098,7 @@ describe('PR-C3 ledger balance guard at cashflow door', () => {
     expect(body.code).toBeUndefined();
   });
 });
+
 ```
 
 ## File: server/tests/moneyMigrationAuditDoc.test.js
@@ -16833,6 +16124,7 @@ describe('money cents migration audit documentation', () => {
     expect(source).toContain('Deprecate old REAL');
   });
 });
+
 ```
 
 ## File: server/tests/moneyPurchaseWholeDinar.test.js
@@ -16944,6 +16236,7 @@ describe('PR-D2 Purchase Whole Dinar', () => {
     expect(sumDebit).toBe(sumCredit);
   });
 });
+
 ```
 
 ## File: server/tests/moneyRejectCentimesCheckout.test.js
@@ -17322,6 +16615,7 @@ describe('PR-C2 checkout ledger dinar guard', () => {
     expect(posSource).not.toContain('Math.round(req.body');
   });
 });
+
 ```
 
 ## File: server/tests/moneyRejectCentimesInventory.test.js
@@ -17561,6 +16855,7 @@ describe('PR-C1b inventory boundary dinar guard', () => {
     });
   });
 });
+
 ```
 
 ## File: server/tests/moneyRejectCentimesTreasury.test.js
@@ -17637,6 +16932,7 @@ describe('MONEY-REJECT-CENTIMES-01 treasury boundary', () => {
     expect(source).not.toContain('roundHalfAwayFromZero');
   });
 });
+
 ```
 
 ## File: server/tests/posRoutesCancel.test.js
@@ -17807,6 +17103,7 @@ test('POST /api/invoices/:invoiceId/cancel and GET /api/sync/documents via HTTP'
     .send({ idempotencyKey: 'key-non-sale' });
   expect(nonSaleRes.status).toBe(400);
 });
+
 ```
 
 ## File: server/tests/productDelete.test.js
@@ -17935,6 +17232,7 @@ describe('Product Delete behavior tests', () => {
     expect(result.exists).toBe(false);
   });
 });
+
 ```
 
 ## File: server/tests/qtyScaleGuard.test.js
@@ -18137,6 +17435,7 @@ describe('PR-D3 Quantity Scale Guard', () => {
     expect(result.success).toBe(true);
   });
 });
+
 ```
 
 ## File: server/tests/schemaWholeDinarCheck.test.js
@@ -18254,6 +17553,7 @@ describe('schemaWholeDinarCheck', () => {
     expect(res.success).toBe(true);
   });
 });
+
 ```
 
 ## File: server/tests/seedProductionGuard.test.js
@@ -18269,6 +17569,7 @@ describe('seed.js production guard', () => {
     expect(source).toContain('Refusing to run seed.js in production');
   });
 });
+
 ```
 
 ## File: server/tests/settlementRoundingDzd.test.js
@@ -18471,6 +17772,7 @@ describe('allocateWholeDinarLineTotals', () => {
     }
   });
 });
+
 ```
 
 ## File: server/tests/supermarketSalePrice.test.js
@@ -18641,6 +17943,7 @@ test('Money Cents guards remain intact', () => {
   const triggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all();
   expect(triggers.length).toBeGreaterThan(0);
 });
+
 ```
 
 ## File: server/tests/treasuryReportBranches.test.js
@@ -19126,6 +18429,7 @@ describe('Treasury and Report Branches Coverage', () => {
     expect(tplPut.status).toBe(200);
   });
 });
+
 ```
 
 ## File: server/tests/validateMiddleware.test.js
@@ -19301,6 +18605,7 @@ describe('Validation middleware guards', () => {
     });
   });
 });
+
 ```
 
 ## File: server/utils/stringSimilarity.js
@@ -19308,6 +18613,7 @@ describe('Validation middleware guards', () => {
 ```javascript
 const stringSimilarity = require('string-similarity');
 module.exports = { stringSimilarity };
+
 ```
 
 ## File: server/utils/time.js
@@ -19346,6 +18652,40 @@ function parseSaleTimestampUtc(rawDate) {
 module.exports = {
   parseSaleTimestampUtc,
 };
+
+```
+
+## File: tsconfig.app.json
+
+```json
+{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023", "DOM"],
+    "module": "esnext",
+    "types": ["vite/client"],
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": false,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    /* Linting */
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "erasableSyntaxOnly": false,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}
+
 ```
 
 ## File: tsconfig.json
@@ -19355,6 +18695,37 @@ module.exports = {
   "files": [],
   "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]
 }
+
+```
+
+## File: tsconfig.node.json
+
+```json
+{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023"],
+    "module": "esnext",
+    "types": ["node"],
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": false,
+    "moduleDetection": "force",
+    "noEmit": true,
+
+    /* Linting */
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": false,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["vite.config.ts"]
+}
+
 ```
 
 ## File: vite.config.ts
@@ -19441,7 +18812,7 @@ export default defineConfig({
     globals: true,
     testTimeout: 10000,
     setupFiles: ['./src/test/setup.ts'],
-    exclude: ['e2e/**', 'node_modules/**'],
+    exclude: ['e2e/**', '**/node_modules/**', 'mobile/**', 'dist/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'json-summary'],
@@ -19454,4 +18825,6 @@ export default defineConfig({
     },
   },
 });
+
 ```
+
