@@ -92,6 +92,7 @@ export interface LedgerEntry {
   creditCents?: number;
   description: string;
   documentRef?: string;
+  pendingSync?: boolean;
 }
 
 export interface ErpDocument {
@@ -130,6 +131,7 @@ export interface ErpDocument {
   cancelledBy?: string;
   cancelReason?: string;
   cancelIdempotencyKey?: string;
+  pendingSync?: boolean;
 }
 
 export interface Transaction {

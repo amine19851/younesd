@@ -213,9 +213,11 @@ export const ProductGrid = ({
 
   const searchInputRef = React.useRef<HTMLInputElement>(null);
 
-  // 🚀 New Global Barcode Scanner Hook
+  // 🚀 New Global Barcode Scanner Hook with Smart Scale Support
   useBarcodeScanner(scannedCode => {
-    const matchedProduct = products.find((p: Product) => {
+    let qtyToAdd = 1;
+
+    let matchedProduct = products.find((p: Product) => {
       const additionalBarcodes = getAdditionalBarcodes(p);
       return (
         p.barcode === scannedCode ||
@@ -224,8 +226,38 @@ export const ProductGrid = ({
       );
     });
 
+    // Smart Scale Barcode Parser (Weights)
+    // Format: PP IIIII WWWWW C (13 digits, typically starts with 21 or 27)
+    // Example: 21 00123 00500 8 -> Item: 00123, Weight: 0.500 kg
+    if (
+      !matchedProduct &&
+      scannedCode.length === 13 &&
+      (scannedCode.startsWith('21') || scannedCode.startsWith('27'))
+    ) {
+      const itemCode = scannedCode.substring(2, 7);
+      const weightStr = scannedCode.substring(7, 12);
+      const weightGrams = parseInt(weightStr, 10);
+
+      if (!isNaN(weightGrams) && weightGrams > 0) {
+        // Find product by exact 5-digit item code, OR by a base scale barcode matching the item code
+        matchedProduct = products.find(p => {
+          const b = p.barcode || '';
+          return (
+            b === itemCode ||
+            (b.length === 13 &&
+              (b.startsWith('21') || b.startsWith('27')) &&
+              b.substring(2, 7) === itemCode)
+          );
+        });
+
+        if (matchedProduct) {
+          qtyToAdd = weightGrams / 1000; // Convert grams to KG
+        }
+      }
+    }
+
     if (matchedProduct) {
-      onProductSelect(matchedProduct, 1, false);
+      onProductSelect(matchedProduct, qtyToAdd, false);
       if (searchInputRef.current) searchInputRef.current.value = '';
       setDebouncedQuery('');
       setFocusedIndex(-1);
