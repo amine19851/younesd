@@ -388,27 +388,51 @@ export default function POSModule({
       className={`flex flex-col h-full w-full ${isDragging ? 'select-none cursor-col-resize' : ''}`}
       dir="rtl"
     >
-      <div className="fixed top-20 left-4 z-[9999]">
-        <span
-          data-testid="sync-indicator"
-          style={{
-            fontSize: 10,
-            fontWeight: 800,
-            padding: '4px 8px',
-            borderRadius: 8,
-            background: isOnline ? '#10b98115' : '#fef2f2',
-            color: isOnline ? '#10b981' : '#ef4444',
-            border: `1px solid ${isOnline ? '#10b98130' : '#fecaca'}`,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {isOnline
-            ? pendingOps > 0
-              ? `متصل (${pendingOps} معلّق)`
-              : 'متصل (0 متزامن)'
-            : `غير متصل (${pendingOps} معلّق)`}
-        </span>
+      {/* ── UNIFIED CASHIER MICRO-BAR (40px) ── */}
+      <div className="w-full h-[42px] shrink-0 bg-white border-b border-slate-200 flex items-center justify-between px-3 shadow-sm z-20">
+        {/* Right: Menu + Shift */}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => window.dispatchEvent(new Event('open-pos-drawer'))}
+            className="w-8 h-8 flex items-center justify-center rounded hover:bg-slate-100 text-slate-700 transition-colors"
+          >
+            <span className="text-xl leading-none font-bold">☰</span>
+          </button>
+          <div className="flex items-center gap-2 bg-emerald-50 text-emerald-700 px-2 py-1 rounded font-medium text-[11px] border border-emerald-100">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            وردية مفتوحة 08:30 | {currentUser?.username || 'admin'}
+          </div>
+        </div>
+
+        {/* Center: Sync Indicator */}
+        <div className="flex items-center justify-center flex-1">
+          <span
+            data-testid="sync-indicator"
+            className={`text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${
+              isOnline
+                ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
+                : 'bg-rose-50 text-rose-600 border-rose-200'
+            }`}
+          >
+            {isOnline
+              ? pendingOps > 0
+                ? `متصل (${pendingOps} معلّق)`
+                : 'متصل (0 متزامن)'
+              : `غير متصل (${pendingOps} معلّق)`}
+          </span>
+        </div>
+
+        {/* Left: Clock + Close Shift */}
+        <div className="flex items-center gap-3">
+          <span className="text-slate-600 font-bold font-mono text-[13px] tracking-tight">
+            {new Date().toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
+          </span>
+          <button className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200">
+            إغلاق الوردية
+          </button>
+        </div>
       </div>
+
       {showSuccessToast && (
         <div
           data-testid="sale-success"
@@ -417,24 +441,6 @@ export default function POSModule({
           <span>تم حفظ العملية محلياً — بانتظار المزامنة</span>
         </div>
       )}
-      {/* ── شريط الوردية (Sprint 1) ── */}
-      <div className="w-full h-14 bg-white border-b border-slate-200 flex items-center justify-between px-6 shadow-sm z-20">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-full font-medium text-sm border border-emerald-100">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            وردية مفتوحة 08:30
-          </div>
-          <span className="text-slate-600 font-medium text-sm border-r border-slate-200 pr-4">
-            الكاشير: {currentUser?.username || 'أحمد'}
-          </span>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="text-slate-900 font-bold font-mono text-lg tracking-tight">14:30</span>
-          <button className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg font-bold text-sm transition-colors">
-            إغلاق الوردية
-          </button>
-        </div>
-      </div>
 
       {/* ── الجسم الرئيسي (سلة + شبكة) ── */}
       <div className="flex flex-1 overflow-hidden bg-slate-50">

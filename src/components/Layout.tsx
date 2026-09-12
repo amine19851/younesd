@@ -66,6 +66,14 @@ export default function Layout({
     return () => clearInterval(id);
   }, []);
 
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    const handleOpenDrawer = () => setIsDrawerOpen(true);
+    window.addEventListener('open-pos-drawer', handleOpenDrawer);
+    return () => window.removeEventListener('open-pos-drawer', handleOpenDrawer);
+  }, []);
+
   const allowedMenuItems = menuItems.filter(item => {
     if (currentUser?.role === 'admin') return true;
     if (currentUser?.role === 'cashier') {
@@ -77,133 +85,135 @@ export default function Layout({
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-slate-50" dir={t.dir}>
       {/* ── UNIFIED TOP NAVIGATION BAR ──────────────────────────────────────── */}
-      <header
-        className="flex items-center justify-between px-4 shrink-0 shadow-sm z-50 border-b border-white/40"
-        style={{
-          height: 64,
-          background: 'rgba(255, 255, 255, 0.75)',
-          backdropFilter: 'blur(16px)',
-        }}
-      >
-        {/* Left Side: Logo & Navigation */}
-        <div className="flex items-center gap-6 h-full">
-          {/* Logo */}
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
-              <Zap size={20} className="text-white fill-white" />
+      {!isPos && (
+        <header
+          className="flex items-center justify-between px-4 shrink-0 shadow-sm z-50 border-b border-white/40"
+          style={{
+            height: 64,
+            background: 'rgba(255, 255, 255, 0.75)',
+            backdropFilter: 'blur(16px)',
+          }}
+        >
+          {/* Left Side: Logo & Navigation */}
+          <div className="flex items-center gap-6 h-full">
+            {/* Logo */}
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
+                <Zap size={20} className="text-white fill-white" />
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[15px] font-black text-slate-800 leading-none">يونس POS</span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
+                  ERP v2.0
+                </span>
+              </div>
             </div>
-            <div className="flex flex-col">
-              <span className="text-[15px] font-black text-slate-800 leading-none">يونس POS</span>
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
-                ERP v2.0
-              </span>
-            </div>
-          </div>
 
-          {/* Divider */}
-          <div className="w-px h-8 bg-slate-200/60 hidden md:block"></div>
+            {/* Divider */}
+            <div className="w-px h-8 bg-slate-200/60 hidden md:block"></div>
 
-          {/* Navigation Links */}
-          <nav className="hidden md:flex items-center gap-1 h-full">
-            {allowedMenuItems.map(item => {
-              const isActive = activeTab === item.id;
-              const label = t.menu[item.id as keyof typeof t.menu];
-              return (
-                <a
-                  key={item.id}
-                  href={`#/${item.id}`}
-                  onClick={() => setActiveTab(item.id)}
-                  className={`relative flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all duration-200 group ${
-                    isActive
-                      ? 'text-slate-900 font-bold'
-                      : 'text-slate-500 font-semibold hover:text-slate-800 hover:bg-slate-100/80'
-                  }`}
-                >
-                  {isActive && (
-                    <motion.div
-                      layoutId="active-nav-bg"
-                      className="absolute inset-0 rounded-xl"
-                      style={{ backgroundColor: `${item.color}15` }}
-                      transition={{ type: 'spring', bounce: 0.2, duration: 0.6 }}
+            {/* Navigation Links */}
+            <nav className="hidden md:flex items-center gap-1 h-full">
+              {allowedMenuItems.map(item => {
+                const isActive = activeTab === item.id;
+                const label = t.menu[item.id as keyof typeof t.menu];
+                return (
+                  <a
+                    key={item.id}
+                    href={`#/${item.id}`}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`relative flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all duration-200 group ${
+                      isActive
+                        ? 'text-slate-900 font-bold'
+                        : 'text-slate-500 font-semibold hover:text-slate-800 hover:bg-slate-100/80'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.div
+                        layoutId="active-nav-bg"
+                        className="absolute inset-0 rounded-xl"
+                        style={{ backgroundColor: `${item.color}15` }}
+                        transition={{ type: 'spring', bounce: 0.2, duration: 0.6 }}
+                      />
+                    )}
+                    <item.icon
+                      size={18}
+                      className="relative z-10 transition-transform duration-200 group-hover:scale-110"
+                      color={isActive ? item.color : 'currentColor'}
                     />
-                  )}
-                  <item.icon
-                    size={18}
-                    className="relative z-10 transition-transform duration-200 group-hover:scale-110"
-                    color={isActive ? item.color : 'currentColor'}
-                  />
-                  <span className="relative z-10 text-[13px]">{label}</span>
-                </a>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Right Side: Controls */}
-        <div className="flex items-center gap-3 h-full">
-          {/* Live Clock */}
-          <div className="hidden lg:flex items-center px-3 py-1.5 bg-white rounded-lg border border-slate-200/60 shadow-sm font-mono text-[11px] font-bold text-slate-500">
-            {time.toLocaleTimeString('fr-DZ')}
+                    <span className="relative z-10 text-[13px]">{label}</span>
+                  </a>
+                );
+              })}
+            </nav>
           </div>
 
-          {/* QR Code */}
-          <button
-            onClick={() => setShowQRModal(true)}
-            title="توصيل الهاتف"
-            className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 flex items-center justify-center transition-all shadow-sm"
-          >
-            <Smartphone size={16} className="text-indigo-600" />
-          </button>
-
-          {/* Language Switcher */}
-          <button
-            onClick={() => setLang(lang === 'ar' ? 'fr' : 'ar')}
-            title="تغيير اللغة"
-            className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center transition-all shadow-sm font-bold text-[11px] text-slate-500"
-          >
-            {lang === 'ar' ? 'FR' : 'ع'}
-          </button>
-
-          {/* Notifications */}
-          <button className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center relative transition-all shadow-sm">
-            <Bell size={16} className="text-slate-500" />
-            <span className="absolute top-2 right-2 w-2 h-2 bg-rose-500 rounded-full border border-white"></span>
-          </button>
-
-          {/* Divider */}
-          <div className="w-px h-6 bg-slate-200/60 mx-1"></div>
-
-          {/* User Profile & Logout */}
-          <div className="flex items-center gap-2 pl-2">
-            <div className="hidden sm:flex flex-col items-end">
-              <span className="text-xs font-bold text-slate-800 leading-tight">
-                {currentUser?.display_name || currentUser?.username || t.admin}
-              </span>
-              <span className="text-[10px] font-bold text-slate-400 capitalize">
-                {currentUser?.role || t.adminRole}
-              </span>
+          {/* Right Side: Controls */}
+          <div className="flex items-center gap-3 h-full">
+            {/* Live Clock */}
+            <div className="hidden lg:flex items-center px-3 py-1.5 bg-white rounded-lg border border-slate-200/60 shadow-sm font-mono text-[11px] font-bold text-slate-500">
+              {time.toLocaleTimeString('fr-DZ')}
             </div>
-            <div className="w-9 h-9 bg-slate-100 rounded-xl border border-slate-200/60 flex items-center justify-center text-slate-600 font-black text-sm uppercase shadow-sm">
-              {(currentUser?.display_name || currentUser?.username || 'A').charAt(0)}
-            </div>
+
+            {/* QR Code */}
             <button
-              onClick={onLogout}
-              title={t.logout}
-              className="w-9 h-9 ml-1 rounded-xl bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center justify-center transition-all shadow-sm group"
+              onClick={() => setShowQRModal(true)}
+              title="توصيل الهاتف"
+              className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 flex items-center justify-center transition-all shadow-sm"
             >
-              <LogOut
-                size={16}
-                className="text-rose-500 group-hover:scale-110 transition-transform"
-              />
+              <Smartphone size={16} className="text-indigo-600" />
             </button>
+
+            {/* Language Switcher */}
+            <button
+              onClick={() => setLang(lang === 'ar' ? 'fr' : 'ar')}
+              title="تغيير اللغة"
+              className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center transition-all shadow-sm font-bold text-[11px] text-slate-500"
+            >
+              {lang === 'ar' ? 'FR' : 'ع'}
+            </button>
+
+            {/* Notifications */}
+            <button className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center relative transition-all shadow-sm">
+              <Bell size={16} className="text-slate-500" />
+              <span className="absolute top-2 right-2 w-2 h-2 bg-rose-500 rounded-full border border-white"></span>
+            </button>
+
+            {/* Divider */}
+            <div className="w-px h-6 bg-slate-200/60 mx-1"></div>
+
+            {/* User Profile & Logout */}
+            <div className="flex items-center gap-2 pl-2">
+              <div className="hidden sm:flex flex-col items-end">
+                <span className="text-xs font-bold text-slate-800 leading-tight">
+                  {currentUser?.display_name || currentUser?.username || t.admin}
+                </span>
+                <span className="text-[10px] font-bold text-slate-400 capitalize">
+                  {currentUser?.role || t.adminRole}
+                </span>
+              </div>
+              <div className="w-9 h-9 bg-slate-100 rounded-xl border border-slate-200/60 flex items-center justify-center text-slate-600 font-black text-sm uppercase shadow-sm">
+                {(currentUser?.display_name || currentUser?.username || 'A').charAt(0)}
+              </div>
+              <button
+                onClick={onLogout}
+                title={t.logout}
+                className="w-9 h-9 ml-1 rounded-xl bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center justify-center transition-all shadow-sm group"
+              >
+                <LogOut
+                  size={16}
+                  className="text-rose-500 group-hover:scale-110 transition-transform"
+                />
+              </button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* ── PAGE CONTENT ─────────────────────────────────────────────────── */}
       <main
         className="flex-1 overflow-auto custom-scrollbar relative"
-        style={{ padding: isPos ? '8px' : '20px' }}
+        style={{ padding: isPos ? '0px' : '20px' }}
       >
         <motion.div
           key={activeTab}
@@ -258,6 +268,128 @@ export default function Layout({
       </AnimatePresence>
 
       <SyncIndicator />
+
+      {/* ── DRAWER (POS MENU) ─────────────────────────────────────────────── */}
+      <AnimatePresence>
+        {isDrawerOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsDrawerOpen(false)}
+              className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[9990]"
+            />
+            <motion.div
+              initial={{ x: t.dir === 'rtl' ? '100%' : '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: t.dir === 'rtl' ? '100%' : '-100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              className={`fixed top-0 bottom-0 ${t.dir === 'rtl' ? 'right-0' : 'left-0'} w-72 bg-white shadow-2xl z-[9991] flex flex-col`}
+            >
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
+                    <Zap size={20} className="text-white fill-white" />
+                  </div>
+                  <div className="flex flex-col">
+                    <span className="text-[15px] font-black text-slate-800 leading-none">
+                      يونس POS
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
+                      ERP v2.0
+                    </span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsDrawerOpen(false)}
+                  className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto py-4 px-3 custom-scrollbar">
+                <nav className="flex flex-col gap-1">
+                  {allowedMenuItems.map(item => {
+                    const isActive = activeTab === item.id;
+                    const label = t.menu[item.id as keyof typeof t.menu];
+                    return (
+                      <a
+                        key={item.id}
+                        href={`#/${item.id}`}
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setIsDrawerOpen(false);
+                        }}
+                        className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group ${
+                          isActive
+                            ? 'bg-slate-100 text-slate-900 font-bold'
+                            : 'text-slate-600 font-semibold hover:bg-slate-50 hover:text-slate-900'
+                        }`}
+                      >
+                        <item.icon
+                          size={20}
+                          className="transition-transform duration-200 group-hover:scale-110"
+                          color={isActive ? item.color : 'currentColor'}
+                        />
+                        <span className="text-sm">{label}</span>
+                      </a>
+                    );
+                  })}
+                </nav>
+              </div>
+
+              <div className="p-4 border-t border-slate-100 bg-slate-50 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-9 h-9 bg-white rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 font-black text-sm uppercase shadow-sm">
+                      {(currentUser?.display_name || currentUser?.username || 'A').charAt(0)}
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-xs font-bold text-slate-800 leading-tight">
+                        {currentUser?.display_name || currentUser?.username || t.admin}
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-400 capitalize">
+                        {currentUser?.role || t.adminRole}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={onLogout}
+                    title={t.logout}
+                    className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center justify-center transition-all shadow-sm group"
+                  >
+                    <LogOut
+                      size={16}
+                      className="text-rose-500 group-hover:scale-110 transition-transform"
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setLang(lang === 'ar' ? 'fr' : 'ar')}
+                    className="flex-1 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 transition-all font-bold text-xs text-slate-500"
+                  >
+                    {lang === 'ar' ? 'Français' : 'العربية'}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowQRModal(true);
+                      setIsDrawerOpen(false);
+                    }}
+                    className="flex-1 py-2 rounded-lg bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 transition-all font-bold text-xs text-indigo-600 flex items-center justify-center gap-2"
+                  >
+                    <Smartphone size={14} />
+                    الهاتف
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

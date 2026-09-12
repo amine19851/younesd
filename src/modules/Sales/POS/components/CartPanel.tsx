@@ -10,7 +10,6 @@ import {
   Banknote,
   RotateCcw,
   XCircle,
-  BookOpen,
   Maximize2,
   Minimize2,
   Clock,
@@ -74,6 +73,7 @@ export const CartPanel = ({
   selectedCustomer,
   onClearCustomer,
   onOpenCustomerSelect,
+  paymentMethod,
   setPaymentMethod,
   onConfirmSale,
   onOpenCheckout,
@@ -365,67 +365,67 @@ export const CartPanel = ({
           </div>
         </div>
 
-        {/* 4 Big Payment Buttons Grid */}
-        <div className="grid grid-cols-2 gap-2 mt-2">
-          {/* Cash Button */}
+        {/* ── Payment Pill ── */}
+        <div className="flex bg-slate-100 p-1 rounded-xl w-full mt-2 border border-slate-200/50">
           <button
-            data-testid="checkout-btn"
-            onClick={() => {
-              setPaymentMethod('cash');
-              if (!selectedCustomer && cart.length > 0) onConfirmSale();
-              else onOpenCheckout();
-            }}
-            disabled={!isReadyToPay}
-            className="flex flex-col items-center justify-center gap-1.5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold shadow-[0_4px_12px_rgba(16,185,129,0.3)] disabled:opacity-50 disabled:shadow-none transition-all active:scale-[0.98]"
+            onClick={() => setPaymentMethod('cash')}
+            className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${
+              paymentMethod === 'cash'
+                ? 'bg-white text-emerald-600 shadow-sm border border-emerald-100'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
           >
-            <Banknote size={20} />
-            <span className="text-[13px]">نقد (كاش)</span>
+            نقد (كاش)
           </button>
-
-          {/* Card Button */}
           <button
-            onClick={() => {
-              // Assuming card is equivalent to cash logic for now, or opens checkout
-              setPaymentMethod('cash');
-              onOpenCheckout();
-            }}
-            disabled={!isReadyToPay}
-            className="flex flex-col items-center justify-center gap-1.5 py-3 rounded-xl bg-blue-500 hover:bg-blue-600 text-white font-bold shadow-[0_4px_12px_rgba(59,130,246,0.3)] disabled:opacity-50 disabled:shadow-none transition-all active:scale-[0.98]"
+            onClick={() => setPaymentMethod('split')}
+            className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${
+              paymentMethod === 'split'
+                ? 'bg-white text-purple-600 shadow-sm border border-purple-100'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
           >
-            <BookOpen size={20} /> {/* Can use CreditCard icon if imported */}
-            <span className="text-[13px]">بطاقة</span>
+            مختلط
           </button>
-
-          {/* Split Button */}
-          <button
-            onClick={() => {
-              setPaymentMethod('split');
-              onOpenCheckout();
-            }}
-            disabled={!isReadyToPay}
-            className="flex flex-col items-center justify-center gap-1.5 py-3 rounded-xl bg-purple-500 hover:bg-purple-600 text-white font-bold shadow-[0_4px_12px_rgba(168,85,247,0.3)] disabled:opacity-50 disabled:shadow-none transition-all active:scale-[0.98]"
-          >
-            <RotateCcw size={20} />
-            <span className="text-[13px]">مختلط</span>
-          </button>
-
-          {/* Credit Button */}
           <button
             onClick={() => {
               setPaymentMethod('credit');
-              if (!selectedCustomer) {
-                onOpenCustomerSelect(); // Must select customer for credit
-              } else {
-                onOpenCheckout();
-              }
+              if (!selectedCustomer) onOpenCustomerSelect();
             }}
-            disabled={!isReadyToPay}
-            className="flex flex-col items-center justify-center gap-1.5 py-3 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold shadow-[0_4px_12px_rgba(244,63,94,0.3)] disabled:opacity-50 disabled:shadow-none transition-all active:scale-[0.98]"
+            className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${
+              paymentMethod === 'credit'
+                ? 'bg-white text-rose-600 shadow-sm border border-rose-100'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
           >
-            <UserX size={20} />
-            <span className="text-[13px]">آجل</span>
+            آجل (كريدي)
           </button>
         </div>
+
+        {/* ── Master Checkout Button ── */}
+        <button
+          data-testid="checkout-btn"
+          onClick={() => {
+            if (paymentMethod === 'cash' && !selectedCustomer && cart.length > 0 && !isReturnMode)
+              onConfirmSale();
+            else if (paymentMethod === 'credit' && !selectedCustomer) onOpenCustomerSelect();
+            else onOpenCheckout();
+          }}
+          disabled={!isReadyToPay}
+          className={`w-full flex items-center justify-center gap-3 py-4 mt-2 rounded-xl text-white font-black text-xl transition-all active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100 shadow-lg ${
+            isReturnMode
+              ? 'bg-rose-500 hover:bg-rose-600 shadow-rose-500/30'
+              : 'bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-600 hover:to-emerald-500 shadow-emerald-500/30'
+          }`}
+        >
+          {isReturnMode ? <RotateCcw size={24} /> : <Banknote size={24} />}
+          <span>
+            {isReturnMode ? 'تأكيد الإرجاع' : paymentMethod === 'credit' ? 'تسجيل دين' : 'دفع كاش'}
+          </span>
+          <span className="font-digital tracking-tight">
+            {formatDZD(Math.abs(total)).replace(' دج', '')}
+          </span>
+        </button>
       </div>
 
       {/* Numpads */}
