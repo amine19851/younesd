@@ -77,6 +77,8 @@ export function StockAdjustmentModal({
           productId: product.id,
           countedShop: newShop,
           countedWarehouse: newWarehouse,
+          baseShop: currentShop,
+          baseWarehouse: currentWarehouse,
           reason,
 
           idempotencyKey,
