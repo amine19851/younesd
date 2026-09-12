@@ -42,6 +42,38 @@ router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) =
     const products = db
       .prepare("SELECT * FROM products WHERE status IS NULL OR status != 'deleted'")
       .all();
+
+    try {
+      const batches = db
+        .prepare(
+          'SELECT productId, batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE quantityCents > 0'
+        )
+        .all();
+      const batchesByProd = {};
+      for (const b of batches) {
+        if (!batchesByProd[b.productId]) batchesByProd[b.productId] = [];
+        batchesByProd[b.productId].push({
+          batchNo: b.batchNo,
+          qty: b.qtyCents / 100,
+          expiryDate: b.expiryDate,
+        });
+      }
+
+      const sales = db.prepare('SELECT productId, date, qty FROM product_daily_sales').all();
+      const salesByProd = {};
+      for (const s of sales) {
+        if (!salesByProd[s.productId]) salesByProd[s.productId] = [];
+        salesByProd[s.productId].push({ date: s.date, qty: s.qty });
+      }
+
+      for (const p of products) {
+        p.expiryBatches = batchesByProd[p.id] ? JSON.stringify(batchesByProd[p.id]) : '[]';
+        p.salesHistory = salesByProd[p.id] ? JSON.stringify(salesByProd[p.id]) : '[]';
+      }
+    } catch {
+      /* ignore if tables not fully migrated yet */
+    }
+
     res.json(products);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -475,7 +507,15 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
 router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
   const idempotencyKey = req.body?.idempotencyKey || req.headers['idempotency-key'];
   try {
-    const { productId, countedShop, countedWarehouse, reason, sessionId } = req.body || {};
+    const {
+      productId,
+      countedShop,
+      countedWarehouse,
+      baseShop: reqBaseShop,
+      baseWarehouse: reqBaseWarehouse,
+      reason,
+      sessionId,
+    } = req.body || {};
     // Server-authoritative audit field: the actor comes from the authenticated
     // session (requireRole guarantees req.user), never from the client payload.
     const created_by = req.user?.username || 'unknown';
@@ -523,8 +563,10 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
         });
       }
     }
-    const diffShop = newShop - oldShop;
-    const diffWarehouse = newWarehouse - oldWarehouse;
+    const baseShop = reqBaseShop !== undefined ? Number(reqBaseShop) : oldShop;
+    const diffShop = newShop - baseShop;
+    const baseWarehouse = reqBaseWarehouse !== undefined ? Number(reqBaseWarehouse) : oldWarehouse;
+    const diffWarehouse = newWarehouse - baseWarehouse;
     const unitCost = readMoneyCents(product, 'buyPriceCents', 'buyPrice');
 
     // STEP 2: احسب الفارق والقيمة
@@ -541,11 +583,9 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
     // STEP 1: الذرّية (Transaction)
     const tx = db.transaction(() => {
       // تحديث الكميات
-      db.prepare('UPDATE products SET shopStock = ?, warehouseStock = ? WHERE id = ?').run(
-        newShop,
-        newWarehouse,
-        productId
-      );
+      db.prepare(
+        'UPDATE products SET shopStock = shopStock + ?, warehouseStock = warehouseStock + ? WHERE id = ?'
+      ).run(diffShop, diffWarehouse, productId);
 
       const info = db
         .prepare(
