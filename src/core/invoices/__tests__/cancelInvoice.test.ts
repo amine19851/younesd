@@ -31,7 +31,7 @@ describe('cancelInvoiceOffline', () => {
 
     const ledgerEntries = await db.ledger.toArray();
     expect(ledgerEntries.length).toBe(1);
-    expect(ledgerEntries[0].amount).toBe(-150);
+    expect((ledgerEntries[0] as unknown as { amount?: number }).amount).toBe(-150);
 
     expect(localStorage.getItem('younes_cancel_invoice_outbox')).toBeNull();
   });
@@ -62,7 +62,7 @@ describe('cancelInvoiceOffline', () => {
     const queue = JSON.parse(raw as string);
     expect(queue.length).toBe(0);
 
-    const doc = await db.documents.get('doc-1');
+    const doc = await db.documents.get('doc-1' as unknown as number);
     expect(doc?.pendingSync).toBe(false);
   });
 });

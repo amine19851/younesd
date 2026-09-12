@@ -100,7 +100,7 @@ export async function retryCancelOutbox(): Promise<void> {
         body: JSON.stringify({ reason: job.reason }),
       });
 
-      const doc = await db.documents.get(job.documentId);
+      const doc = await db.documents.get(job.documentId as unknown as number);
       if (doc) {
         await db.documents.put({ ...doc, pendingSync: false } as ErpDocument);
       }
