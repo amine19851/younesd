@@ -859,18 +859,48 @@ router.post(
           if (!prod) throw new Error(`Product ${item.id} not found`);
 
           const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
-          const { before, isOversold } = evaluateLineStock(prod, qty);
 
-          if (isOversold) {
-            throw new InsufficientStockError({
-              productId: prod.id,
-              productName: prod.name,
-              available: before,
-              requested: qty,
-            });
+          let meta = {};
+          try {
+            meta = prod.metadata ? JSON.parse(prod.metadata) : {};
+          } catch {
+            /* ignore */
           }
+          const isComposite = meta.isComposite === true && Array.isArray(meta.components);
 
-          const lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
+          let lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
+          let compositeComponents = [];
+
+          if (isComposite) {
+            lineBuyCents = 0; // Calculate dynamically from components
+            meta.components.forEach(comp => {
+              const subProd = getProduct.get(comp.productId);
+              if (!subProd) throw new Error(`Component ${comp.productId} not found`);
+              const reqQty = comp.quantity * qty;
+              const subBuyCents = readMoneyCents(subProd, 'buyPriceCents', 'buyPrice');
+              const { before, isOversold } = evaluateLineStock(subProd, reqQty);
+              if (isOversold) {
+                throw new InsufficientStockError({
+                  productId: subProd.id,
+                  productName: `[مكون] ${subProd.name}`,
+                  available: before,
+                  requested: reqQty,
+                });
+              }
+              lineBuyCents += Math.round(subBuyCents * comp.quantity);
+              compositeComponents.push({ subProd, reqQty, subBuyCents });
+            });
+          } else {
+            const { before, isOversold } = evaluateLineStock(prod, qty);
+            if (isOversold) {
+              throw new InsufficientStockError({
+                productId: prod.id,
+                productName: prod.name,
+                available: before,
+                requested: qty,
+              });
+            }
+          }
           let lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
 
           if (item.isWholesale) {
@@ -928,14 +958,36 @@ router.post(
             }
           }
 
-          updateStock.run(qty, JSON.stringify(history), JSON.stringify(batches), item.id); // may go negative on purpose
+          if (isComposite) {
+            compositeComponents.forEach(({ subProd, reqQty, subBuyCents }) => {
+              updateStock.run(reqQty, JSON.stringify([]), JSON.stringify([]), subProd.id);
+              try {
+                const { deductBatchFEFO } = require('../services/fefoService');
+                deductBatchFEFO(db, subProd.id, reqQty);
+              } catch {
+                /* ignore */
+              }
+              recordStockLedgerEntry(
+                subProd.id,
+                'shop',
+                -reqQty,
+                fromCents(subBuyCents),
+                'Sales Invoice - Composite Component',
+                docId
+              );
+            });
+            // Update main composite product history only, zero stock deduction
+            updateStock.run(0, JSON.stringify(history), JSON.stringify(batches), item.id);
+          } else {
+            updateStock.run(qty, JSON.stringify(history), JSON.stringify(batches), item.id); // may go negative on purpose
 
-          // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
-          try {
-            const { deductBatchFEFO } = require('../services/fefoService');
-            deductBatchFEFO(db, item.id, qty);
-          } catch {
-            // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
+            // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
+            try {
+              const { deductBatchFEFO } = require('../services/fefoService');
+              deductBatchFEFO(db, item.id, qty);
+            } catch {
+              // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
+            }
           }
 
           const updated = getProduct.get(item.id);
@@ -950,14 +1002,16 @@ router.post(
             costCents: lineBuyCents,
             name: prod.name,
           });
-          recordStockLedgerEntry(
-            item.id,
-            'shop',
-            -qty,
-            fromCents(lineBuyCents),
-            'Sales Invoice',
-            docId
-          );
+          if (!isComposite) {
+            recordStockLedgerEntry(
+              item.id,
+              'shop',
+              -qty,
+              fromCents(lineBuyCents),
+              'Sales Invoice',
+              docId
+            );
+          }
         });
 
         // === M2: server-authoritative order-level discount ===

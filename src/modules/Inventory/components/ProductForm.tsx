@@ -9,7 +9,11 @@ import { ProductsAPI } from '../../../api/client';
 import { uuid } from '../../../lib/uuid';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 
-type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
+type ProductMetadata = Record<string, unknown> & {
+  additionalBarcodes?: string[];
+  isComposite?: boolean;
+  components?: Array<{ productId: string | number; quantity: number }>;
+};
 type ProductFormData = {
   name: string;
   barcode: string;
@@ -30,6 +34,8 @@ type ProductFormData = {
   expiryDate: string;
   batchNo: string;
   imageUrl: string;
+  isComposite: boolean;
+  components: Array<{ productId: string | number; quantity: number }>;
 };
 
 const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
@@ -184,6 +190,8 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     expiryDate: '',
     batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
     imageUrl: '',
+    isComposite: false,
+    components: [],
   });
 
   useBarcodeScanner(scannedBarcode => {
@@ -253,6 +261,8 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
           name: p.name,
           barcode: p.barcode || '',
           additionalBarcodes: getAdditionalBarcodes(p.metadata),
+          isComposite: toProductMetadata(p.metadata).isComposite || false,
+          components: toProductMetadata(p.metadata).components || [],
           category: p.category,
           unitType: p.unitType || 'piece',
           unitsPerPack: p.unitsPerPack || 1,
@@ -278,6 +288,8 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
         name: '',
         barcode: '',
         additionalBarcodes: [],
+        isComposite: false,
+        components: [],
         category: 'مواد أساسية',
         unitType: 'piece',
         unitsPerPack: 1,
@@ -438,6 +450,8 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
         metadata: {
           ...toProductMetadata(existing.metadata),
           additionalBarcodes: normalizedFormData.additionalBarcodes,
+          isComposite: normalizedFormData.isComposite,
+          components: normalizedFormData.components,
         },
         status: (totalStock === 0
           ? 'out'
@@ -528,6 +542,8 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
         imageUrl: normalizedFormData.imageUrl || '',
         metadata: {
           additionalBarcodes: normalizedFormData.additionalBarcodes,
+          isComposite: normalizedFormData.isComposite,
+          components: normalizedFormData.components,
         },
       };
 
@@ -806,6 +822,122 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                   </div>
                 </div>
 
+                {/* ── Section: المنتج المركب ── */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50">
+                    <div className="w-8 h-8 rounded-lg bg-fuchsia-50 text-fuchsia-600 flex items-center justify-center text-sm font-black">
+                      🍔
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-slate-800">المنتج المركب (وجبات / تجميعات)</h3>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        هل هذا المنتج يتكون من منتجات أخرى؟
+                      </p>
+                    </div>
+                    <div className="flex-1 flex justify-end">
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="sr-only peer"
+                          checked={formData.isComposite}
+                          onChange={e =>
+                            setFormData({ ...formData, isComposite: e.target.checked })
+                          }
+                        />
+                        <div className="w-11 h-6 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-fuchsia-500"></div>
+                      </label>
+                    </div>
+                  </div>
+
+                  {formData.isComposite && (
+                    <div className="space-y-3">
+                      <div className="flex gap-2">
+                        <select
+                          id="comp-select"
+                          className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-fuchsia-400"
+                        >
+                          <option value="">-- اختر مكوناً --</option>
+                          {products.map(p => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          id="comp-qty"
+                          type="number"
+                          min="0.1"
+                          step="any"
+                          placeholder="الكمية"
+                          className="w-24 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-fuchsia-400"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pId = (
+                              document.getElementById('comp-select') as HTMLSelectElement
+                            ).value;
+                            const pQty = parseFloat(
+                              (document.getElementById('comp-qty') as HTMLInputElement).value
+                            );
+                            if (pId && pQty > 0) {
+                              setFormData({
+                                ...formData,
+                                components: [
+                                  ...formData.components,
+                                  { productId: pId, quantity: pQty },
+                                ],
+                              });
+                              (document.getElementById('comp-select') as HTMLSelectElement).value =
+                                '';
+                              (document.getElementById('comp-qty') as HTMLInputElement).value = '';
+                            }
+                          }}
+                          className="bg-fuchsia-100 text-fuchsia-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-fuchsia-200 transition-colors"
+                        >
+                          إضافة
+                        </button>
+                      </div>
+
+                      {formData.components.length > 0 && (
+                        <div className="bg-slate-50 rounded-xl border border-slate-100 overflow-hidden mt-3">
+                          {formData.components.map((c, i) => {
+                            const p = products.find(
+                              prod => String(prod.id) === String(c.productId)
+                            );
+                            return (
+                              <div
+                                key={i}
+                                className="flex items-center justify-between p-3 border-b border-slate-100 last:border-0"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-bold text-slate-700">
+                                    {p ? p.name : 'Unknown'}
+                                  </span>
+                                  <span className="text-[10px] bg-slate-200 px-2 py-0.5 rounded-full text-slate-600">
+                                    × {c.quantity}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const newComps = [...formData.components];
+                                    newComps.splice(i, 1);
+                                    setFormData({ ...formData, components: newComps });
+                                  }}
+                                  className="text-rose-400 hover:text-rose-600 p-1"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {/* ── Section: تواريخ وصلاحية (منتج جديد فقط) ── */}
                 {!productId && (
                   <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
@@ -1036,7 +1168,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                       <input
                         type="number"
                         required
-                        disabled={!!productId}
+                        disabled={!!productId || formData.isComposite}
                         value={formData.shopStock}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
@@ -1056,7 +1188,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                       <FieldLabel optional>مخزون المخزن</FieldLabel>
                       <input
                         type="number"
-                        disabled={!!productId}
+                        disabled={!!productId || formData.isComposite}
                         value={formData.warehouseStock}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
