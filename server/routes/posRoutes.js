@@ -491,30 +491,18 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
 
       // 4) Update Stock & Stock Ledger
       const updateStockStmt = db.prepare(
-        'UPDATE products SET shopStock = shopStock + ?, salesHistory = ? WHERE id = ?'
+        'UPDATE products SET shopStock = shopStock + ? WHERE id = ?'
+      );
+      const upsertDailySalesReturn = db.prepare(
+        'INSERT INTO product_daily_sales (productId, date, qty) VALUES (?, ?, ?) ON CONFLICT(productId, date) DO UPDATE SET qty = qty + excluded.qty'
       );
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
       const todayStr = nowStr.substring(0, 10);
 
       stockUpdates.forEach(update => {
-        const prod = getProductStmt.get(update.productId);
-        let history = [];
-        try {
-          history = JSON.parse(prod?.salesHistory || '[]');
-          if (!Array.isArray(history)) history = [];
-        } catch {
-          history = [];
-        }
+        updateStockStmt.run(update.returnQty, update.productId);
+        upsertDailySalesReturn.run(update.productId, todayStr, -update.returnQty);
 
-        const todayIdx = history.findIndex(h => h.date === todayStr);
-        if (todayIdx >= 0) {
-          history[todayIdx].qty -= update.returnQty;
-        } else {
-          history.push({ date: todayStr, qty: -update.returnQty });
-        }
-        if (history.length > 90) history = history.slice(-90);
-
-        updateStockStmt.run(update.returnQty, JSON.stringify(history), update.productId);
         recordStockLedgerEntry(
           update.productId,
           'shop',
@@ -846,7 +834,10 @@ router.post(
         let totalCOGSCents = 0;
         const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
         const updateStock = db.prepare(
-          'UPDATE products SET shopStock = shopStock - ?, salesHistory = ?, expiryBatches = ? WHERE id = ?'
+          'UPDATE products SET shopStock = shopStock - ? WHERE id = ?'
+        );
+        const upsertDailySales = db.prepare(
+          'INSERT INTO product_daily_sales (productId, date, qty) VALUES (?, ?, ?) ON CONFLICT(productId, date) DO UPDATE SET qty = qty + excluded.qty'
         );
         const docId = 'DOC-SAL-' + crypto.randomUUID();
         const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -922,45 +913,9 @@ router.post(
           cartTotalCents += mulCents(lineSellCents, qty);
           totalCOGSCents += mulCents(lineBuyCents, qty);
 
-          let history = [];
-          try {
-            history = JSON.parse(prod.salesHistory || '[]');
-            if (!Array.isArray(history)) history = [];
-          } catch {
-            history = [];
-          }
-          const todayIdx = history.findIndex(h => h.date === todayStr);
-          if (todayIdx >= 0) {
-            history[todayIdx].qty += qty;
-          } else {
-            history.push({ date: todayStr, qty });
-          }
-          if (history.length > 90) history = history.slice(-90);
-
-          let batches = [];
-          try {
-            batches = JSON.parse(prod.expiryBatches || '[]');
-            if (!Array.isArray(batches)) batches = [];
-          } catch {
-            batches = [];
-          }
-          if (batches.length > 0) {
-            batches.sort(
-              (a, b) => new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime()
-            );
-            let remainingToDeduct = qty;
-            for (let i = 0; i < batches.length && remainingToDeduct > 0; i++) {
-              if (batches[i].qty > 0) {
-                const deduct = Math.min(batches[i].qty, remainingToDeduct);
-                batches[i].qty -= deduct;
-                remainingToDeduct -= deduct;
-              }
-            }
-          }
-
           if (isComposite) {
             compositeComponents.forEach(({ subProd, reqQty, subBuyCents }) => {
-              updateStock.run(reqQty, JSON.stringify([]), JSON.stringify([]), subProd.id);
+              updateStock.run(reqQty, subProd.id);
               try {
                 const { deductBatchFEFO } = require('../services/fefoService');
                 deductBatchFEFO(db, subProd.id, reqQty);
@@ -977,9 +932,10 @@ router.post(
               );
             });
             // Update main composite product history only, zero stock deduction
-            updateStock.run(0, JSON.stringify(history), JSON.stringify(batches), item.id);
+            upsertDailySales.run(item.id, todayStr, qty);
           } else {
-            updateStock.run(qty, JSON.stringify(history), JSON.stringify(batches), item.id); // may go negative on purpose
+            updateStock.run(qty, item.id); // may go negative on purpose
+            upsertDailySales.run(item.id, todayStr, qty);
 
             // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
             try {
