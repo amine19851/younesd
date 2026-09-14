@@ -84,7 +84,7 @@ router.get('/pull', (req, res) => {
     const products = db
       .prepare(
         `
-      SELECT barcode, name, sellPrice, category 
+      SELECT barcode, name, sellPriceCents, wholesalePriceCents, category 
       FROM products
     `
       )

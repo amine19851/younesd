@@ -16,7 +16,7 @@ router.get('/tables/active', (req, res) => {
   try {
     const rows = db
       .prepare(
-        "SELECT id, date, status, details, amountCents FROM documents WHERE type = 'dine_in_order' AND status IN ('open','active') ORDER BY date DESC"
+        "SELECT id, date, status, details, amountCents FROM documents WHERE type = 'dine_in_order' AND status IN ('open','active') ORDER BY date DESC LIMIT 100"
       )
       .all();
     const tables = rows.map(r => ({
@@ -40,41 +40,91 @@ router.get('/tables/active', (req, res) => {
 });
 
 // POST /api/mobile/orders — create a new quick order (dine-in or takeaway)
-// STRICT: all monetary math happens in integer cents. The legacy `amount`
-// column only accepts whole-unit integers (CHECK constraint), so it is
-// derived via Math.round() for backward-compat display only — amountCents
-// remains the single source of financial truth.
+// STRICT Zero-Trust: the client-sent total is NEVER trusted. Prices are
+// resolved server-side from products.sellPriceCents for every line item.
+// Idempotency: pass `x-idempotency-key` (or `idempotency-key`) header to
+// safely retry without creating duplicate orders.
 router.post('/orders', (req, res) => {
   try {
-    const { tableId, items, totalCents, orderType } = req.body || {};
+    const { tableId, items, orderType } = req.body || {};
+    const idempotencyKey = req.get('x-idempotency-key') || req.get('idempotency-key');
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'items array is required' });
     }
-    if (!Number.isInteger(totalCents) || totalCents < 0) {
-      return res.status(400).json({ error: 'totalCents must be a non-negative integer' });
+    for (const item of items) {
+      if (!Number.isInteger(item?.productId) || item.productId <= 0) {
+        return res.status(400).json({ error: 'each item requires a valid integer productId' });
+      }
+      if (!Number.isInteger(item?.quantity) || item.quantity <= 0) {
+        return res.status(400).json({ error: 'each item requires a positive integer quantity' });
+      }
+    }
+
+    if (idempotencyKey) {
+      const existingKey = db
+        .prepare('SELECT document_id FROM idempotency_keys WHERE key = ?')
+        .get(idempotencyKey);
+      if (existingKey?.document_id) {
+        const existingDoc = db
+          .prepare('SELECT id, status, amountCents, date FROM documents WHERE id = ?')
+          .get(existingKey.document_id);
+        if (existingDoc) return res.status(200).json(existingDoc);
+      }
+    }
+
+    const priceStmt = db.prepare('SELECT sellPriceCents FROM products WHERE id = ?');
+    let totalCents = 0;
+    const resolvedItems = [];
+    for (const item of items) {
+      const product = priceStmt.get(item.productId);
+      if (!product) {
+        return res.status(400).json({ error: `product ${item.productId} not found` });
+      }
+      const unitPriceCents = product.sellPriceCents ?? 0;
+      const lineTotalCents = unitPriceCents * item.quantity;
+      totalCents += lineTotalCents;
+      resolvedItems.push({
+        productId: item.productId,
+        quantity: item.quantity,
+        unitPriceCents,
+        lineTotalCents,
+      });
     }
 
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    const details = JSON.stringify({ tableId: tableId || null, items });
+    const details = JSON.stringify({ tableId: tableId || null, items: resolvedItems });
     const cashier = req.user?.username || 'mobile';
-    // Legacy whole-unit column — rounded, never used for financial calc.
+    // Legacy whole-unit column — rounded to a strict integer for the DB
+    // CHECK constraint; never used for financial calc and never returned
+    // to clients. amountCents remains the single source of financial truth.
     const legacyAmountWhole = Math.round(totalCents / 100);
 
-    db.prepare(
-      `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      orderType === 'dine_in' ? 'dine_in_order' : 'mobile_order',
-      now,
-      legacyAmountWhole,
-      'open',
-      details,
-      JSON.stringify({ createdBy: cashier }),
-      totalCents
-    );
+    const createOrder = db.transaction(() => {
+      db.prepare(
+        `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        orderType === 'dine_in' ? 'dine_in_order' : 'mobile_order',
+        now,
+        legacyAmountWhole,
+        'open',
+        details,
+        JSON.stringify({ createdBy: cashier }),
+        totalCents
+      );
+
+      if (idempotencyKey) {
+        db.prepare('INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
+          idempotencyKey,
+          id
+        );
+      }
+    });
+
+    createOrder();
 
     res.status(201).json({ id, status: 'open', amountCents: totalCents, date: now });
   } catch (err) {
