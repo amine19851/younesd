@@ -22,7 +22,7 @@ import { useStore, type AppState } from '../../../store/useStore';
 import { useAuth } from '../../../store/auth';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { db } from '../../../db/database';
-import { CustomersAPI } from '../../../api/client';
+import { CustomersAPI, PosAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
 
@@ -130,13 +130,31 @@ export default function POSModule({
       setIsHoldOpen(true);
       return;
     }
-    const newHeldCart = {
+    const newHeldCart: HeldCart = {
+      id: `cart_${Date.now()}_${Math.random().toString(36).substring(7)}`,
       timestamp: Date.now(),
       cart: [...cartLogic.cart],
       customer: selectedCustomer,
       paymentMethod: cartLogic.paymentMethod,
     };
     setHeldCarts((prev: HeldCart[]) => [newHeldCart, ...prev]);
+
+    // Asynchronously push to server if online
+    PosAPI.parkSale({
+      customer: selectedCustomer,
+      cart: cartLogic.cart,
+    })
+      .then(res => {
+        if (res?.id) {
+          setHeldCarts((prev: HeldCart[]) =>
+            prev.map(c => (c.timestamp === newHeldCart.timestamp ? { ...c, id: res.id } : c))
+          );
+        }
+      })
+      .catch(() => {
+        // Safe offline fallback: already stored in Dexie/Zustand!
+      });
+
     cartLogic.clearCart();
     setSelectedCustomerId(null);
     setResetSignal((s: number) => s + 1);
@@ -162,8 +180,38 @@ export default function POSModule({
   };
 
   const handleDeleteHeldCart = (index: number) => {
+    const targetCart = heldCarts[index];
+    if (targetCart?.id && targetCart.id.startsWith('PARK-')) {
+      PosAPI.removeParkedSale(targetCart.id).catch(() => {});
+    }
     setHeldCarts((prev: HeldCart[]) => prev.filter((_, i) => i !== index));
   };
+
+  // Sync active parked sales from server whenever held cart modal opens
+  useEffect(() => {
+    if (!isHoldOpen) return;
+    PosAPI.getParkedSales()
+      .then(res => {
+        if (res?.success && Array.isArray(res.parkedSales)) {
+          setHeldCarts((prev: HeldCart[]) => {
+            const existingIds = new Set(prev.map(c => c.id).filter(Boolean));
+            const serverCarts: HeldCart[] = res.parkedSales
+              .filter(ps => !existingIds.has(ps.id) && ps.details?.cart)
+              .map(ps => ({
+                id: ps.id,
+                timestamp: new Date(ps.date).getTime(),
+                cart: (ps.details!.cart || []) as CartItem[],
+                customer: (ps.details!.customer as Customer) || null,
+                paymentMethod: 'cash',
+              }));
+            return serverCarts.length > 0 ? [...serverCarts, ...prev] : prev;
+          });
+        }
+      })
+      .catch(() => {
+        // Offline: rely on local Dexie state
+      });
+  }, [isHoldOpen, setHeldCarts]);
 
   const cashierName = currentUser?.display_name || currentUser?.username || 'System';
 
