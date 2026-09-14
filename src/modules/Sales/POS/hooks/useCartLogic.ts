@@ -17,7 +17,7 @@ function sanitizeCartItem(raw: CartItem): CartItem {
 
 const CART_STORAGE_KEY = 'younespos_cart';
 
-export const useCartLogic = () => {
+export const useCartLogic = (customerCategory?: string | null) => {
   const settings = useStore((state: AppState) => state.settings);
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -38,6 +38,39 @@ export const useCartLogic = () => {
   useEffect(() => {
     localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
   }, [cart]);
+
+  // Auto-apply pricing tier based on customer category (wholesale / semi-wholesale / retail)
+  useEffect(() => {
+    if (!customerCategory) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCart((prev: CartItem[]) =>
+      prev.map((item: CartItem) => {
+        if (item.isScale) return item;
+        if (customerCategory === 'تاجر جملة') {
+          return {
+            ...item,
+            isWholesale: true,
+            isSemiWholesale: false,
+            price: item.wholesalePrice || item.sellPrice,
+          };
+        }
+        if (customerCategory === 'شبه جملة') {
+          return {
+            ...item,
+            isWholesale: false,
+            isSemiWholesale: true,
+            price: item.semiWholesalePrice || item.wholesalePrice || item.sellPrice,
+          };
+        }
+        return {
+          ...item,
+          isWholesale: false,
+          isSemiWholesale: false,
+          price: item.sellPrice,
+        };
+      })
+    );
+  }, [customerCategory]);
 
   const addToCart = useCallback(
     (product: Product, qty: number = 1, isScale: boolean = false, customPrice?: number) => {
@@ -121,7 +154,26 @@ export const useCartLogic = () => {
           return {
             ...item,
             isWholesale: newIsWholesale,
+            isSemiWholesale: false,
             price: newIsWholesale ? item.wholesalePrice || item.sellPrice : item.sellPrice,
+          };
+        }
+        return item;
+      })
+    );
+  }, []);
+  const toggleItemSemiWholesale = useCallback((cartItemId: string) => {
+    setCart((prev: CartItem[]) =>
+      prev.map((item: CartItem) => {
+        if (item.cartItemId === cartItemId) {
+          const newIsSemiWholesale = !item.isSemiWholesale;
+          return {
+            ...item,
+            isSemiWholesale: newIsSemiWholesale,
+            isWholesale: false,
+            price: newIsSemiWholesale
+              ? item.semiWholesalePrice || item.wholesalePrice || item.sellPrice
+              : item.sellPrice,
           };
         }
         return item;
@@ -170,6 +222,7 @@ export const useCartLogic = () => {
     globalDiscount: appliedDiscount,
     itemCount,
     toggleItemPriceMode,
+    toggleItemSemiWholesale,
     isReturnMode,
     cashReceived,
     cardReceived,

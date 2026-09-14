@@ -843,6 +843,12 @@ router.post(
         const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
         const todayStr = nowStr.substring(0, 10);
 
+        let customerCategory = null;
+        if (customerId) {
+          const custRow = db.prepare('SELECT category FROM customers WHERE id = ?').get(customerId);
+          customerCategory = custRow?.category ?? null;
+        }
+
         const realCart = [];
 
         cart.forEach(item => {
@@ -894,7 +900,13 @@ router.post(
           }
           let lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
 
-          if (item.isWholesale) {
+          const wantsSemiWholesale = item.isSemiWholesale || customerCategory === 'شبه جملة';
+          const wantsWholesale = item.isWholesale || customerCategory === 'تاجر جملة';
+
+          if (wantsSemiWholesale) {
+            const swCents = readMoneyCents(prod, 'semiWholesalePriceCents', 'semiWholesalePrice');
+            if (swCents > 0) lineSellCents = swCents;
+          } else if (wantsWholesale) {
             const wsCents = readMoneyCents(prod, 'wholesalePriceCents', 'wholesalePrice');
             if (wsCents > 0) lineSellCents = wsCents;
           }

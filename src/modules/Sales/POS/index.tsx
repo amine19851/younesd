@@ -39,22 +39,22 @@ export default function POSModule({
     return !!value && typeof value === 'object' && 'id' in value && 'name' in value;
   };
 
-  const cartLogic = useCartLogic();
-  const products = useStore((state: AppState) => state.products);
-  const upsertProduct = useStore((state: AppState) => state.upsertProduct);
   const customers = useStore((state: AppState) => state.customers);
   const setCustomers = useStore((state: AppState) => state.setCustomers);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | number | null>(null);
+  const selectedCustomer = useMemo(() => {
+    return customers.find((c: Customer) => c.id === selectedCustomerId) || null;
+  }, [customers, selectedCustomerId]);
+
+  const cartLogic = useCartLogic(selectedCustomer?.category);
+  const products = useStore((state: AppState) => state.products);
+  const upsertProduct = useStore((state: AppState) => state.upsertProduct);
   const heldCarts = useStore((state: AppState) => state.heldCarts);
   const setHeldCarts = useStore((state: AppState) => state.setHeldCarts);
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
   const currentUser = useAuth(state => state.user);
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
-
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string | number | null>(null);
-  const selectedCustomer = useMemo(() => {
-    return customers.find((c: Customer) => c.id === selectedCustomerId) || null;
-  }, [customers, selectedCustomerId]);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isHoldOpen, setIsHoldOpen] = useState(false);

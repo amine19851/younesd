@@ -57,6 +57,7 @@ export interface CartItem extends Product {
   price: number;
   isScale?: boolean;
   isWholesale?: boolean;
+  isSemiWholesale?: boolean;
   isManualPrice?: boolean;
 }
 

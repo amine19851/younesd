@@ -7,6 +7,7 @@ import {
   toArr,
   toObj,
 } from '../parseProduct';
+import { parseBarcodeOrScale } from '../scaleBarcode';
 
 describe('parseProduct utils', () => {
   it('toArr handles arrays and json strings', () => {
@@ -43,6 +44,29 @@ describe('parseProduct utils', () => {
     });
 
     expect(parseProduct('invalid')).toMatchObject({ id: '', name: '', buyPrice: 0 });
+
+    // Scale barcode parser assertions
+    const water = parseProduct({ id: 'p1', name: 'Water', barcode: '123456789' });
+    const cheese = parseProduct({ id: 'p2', name: 'Cheese', barcode: '00123' });
+    const meat = parseProduct({ id: 'p3', name: 'Meat', barcode: '2000456000000' });
+    const prods = [water, cheese, meat];
+
+    expect(parseBarcodeOrScale('123456789', prods)).toEqual({
+      product: water,
+      qty: 1,
+      isScale: false,
+    });
+    expect(parseBarcodeOrScale('2100123005008', prods)).toEqual({
+      product: cheese,
+      qty: 0.5,
+      isScale: true,
+    });
+    expect(parseBarcodeOrScale('2000456012005', prods)).toEqual({
+      product: meat,
+      qty: 1.2,
+      isScale: true,
+    });
+    expect(parseBarcodeOrScale('9999999999999', prods)).toBeNull();
   });
 
   it('parseCustomer parses correctly', () => {
