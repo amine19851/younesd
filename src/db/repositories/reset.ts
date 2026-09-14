@@ -1,5 +1,5 @@
 import { logger } from '../../shared/utils/logger';
-import { db } from '../../db/database';
+import { db } from '../database';
 import { useStore } from '../../store/useStore';
 import { notify } from '../../shared/notify';
 

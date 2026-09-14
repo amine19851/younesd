@@ -8,7 +8,7 @@ import {
   PurchaseOrderItem,
 } from '../../data/procurementTypes';
 import { parseProduct } from '../../shared/utils/parseProduct';
-import { safeBulkPut } from '../../core/db/repository';
+import { safeBulkPut } from '../../db/repositories/repository';
 import { db } from '../../db/database';
 import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';

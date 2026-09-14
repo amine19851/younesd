@@ -1,4 +1,4 @@
-import { YounesPOSDatabase } from '../../db/database';
+import { YounesPOSDatabase } from '../database';
 import type { ErpDocument, LedgerEntry, Product, Customer } from '../../shared/types';
 
 export interface SalePayload {

@@ -24,7 +24,7 @@ vi.mock('socket.io-client', () => ({
   })),
 }));
 
-vi.mock('../../core/db/repository', () => ({
+vi.mock('../../db/repositories/repository', () => ({
   safeBulkPut: vi.fn().mockResolvedValue(true),
   safeClearAndBulkPut: vi.fn().mockResolvedValue(true),
 }));

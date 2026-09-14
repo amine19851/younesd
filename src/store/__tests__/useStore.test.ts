@@ -26,7 +26,7 @@ vi.mock('../../db/database', () => ({
   },
 }));
 
-vi.mock('../../core/db/repository', () => ({
+vi.mock('../../db/repositories/repository', () => ({
   safeClearAndBulkPut: vi.fn().mockResolvedValue(true),
   safeBulkPut: vi.fn().mockResolvedValue(true),
 }));
