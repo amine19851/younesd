@@ -5,7 +5,7 @@ import POSModule from '../index';
 import { apiFetch } from '../../../../api/client';
 
 // Mock audioUtils and outbox and useStore
-vi.mock('../../../../utils/audioUtils', () => ({
+vi.mock('../../../../shared/utils/audioUtils', () => ({
   posSounds: { playRemove: vi.fn(), playSuccess: vi.fn(), playError: vi.fn() },
 }));
 vi.mock('../../../../db/outbox', () => ({ enqueue: vi.fn() }));

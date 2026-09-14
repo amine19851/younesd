@@ -3,7 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion } from 'framer-motion';
 import { Search, Package } from 'lucide-react';
-import { posSounds } from '../../../../utils/audioUtils';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { getAssetUrl, ProductsAPI } from '../../../../api/client';
 import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';

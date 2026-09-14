@@ -1314,13 +1314,9 @@ router.post(
       }
 
       for (const item of cart) {
-        const hasProductId =
-          item !== null &&
-          item !== undefined &&
-          item.productId !== undefined &&
-          item.productId !== null &&
-          item.productId !== '';
-        const qty = item?.quantity;
+        const prodId = item?.productId || item?.id;
+        const hasProductId = prodId !== undefined && prodId !== null && prodId !== '';
+        const qty = item?.quantity ?? item?.qty;
         const hasValidQty = typeof qty === 'number' && Number.isFinite(qty) && qty > 0;
         if (!hasProductId || !hasValidQty) {
           return res.status(400).json({ success: false, error: 'invalid cart item' });
@@ -1332,14 +1328,14 @@ router.post(
       );
       let amountCents = 0;
       for (const item of cart) {
-        const prod = getProduct.get(item.productId);
+        const prodId = item.productId || item.id;
+        const qty = item.quantity ?? item.qty;
+        const prod = getProduct.get(prodId);
         if (!prod) {
-          return res
-            .status(400)
-            .json({ success: false, error: `Product ${item.productId} not found` });
+          return res.status(400).json({ success: false, error: `Product ${prodId} not found` });
         }
         const priceCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice') ?? 0;
-        amountCents += mulCents(priceCents, item.quantity);
+        amountCents += mulCents(priceCents, qty);
       }
 
       const id = 'PARK-' + crypto.randomUUID();

@@ -1,4 +1,4 @@
-import { logger } from '../shared/utils/logger';
+import { logger } from './logger';
 // Web Audio API Sound Generator for POS
 
 export class SoundManager {

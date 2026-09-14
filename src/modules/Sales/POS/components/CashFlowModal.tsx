@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ArrowDownUp } from 'lucide-react';
-import { posSounds } from '../../../../utils/audioUtils';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 
 interface CashFlowModalProps {
   isOpen: boolean;

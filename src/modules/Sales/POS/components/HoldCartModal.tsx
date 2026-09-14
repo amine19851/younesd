@@ -2,7 +2,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { Modal } from '../../../../shared/components/Modal';
 import { Clock, User, Package, PlayCircle, Trash2 } from 'lucide-react';
-import { posSounds } from '../../../../utils/audioUtils';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 import { HeldCart, CartItem } from '../../../../shared/types';
 import { lineTotal as calcLine, roundMoney } from '../../../../core/financial/money';
 import { formatDZD } from '../../../../shared/utils/format';

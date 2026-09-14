@@ -15,7 +15,7 @@ import {
   Clock,
   Wallet,
 } from 'lucide-react';
-import { posSounds } from '../../../../utils/audioUtils';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZD, formatDZDPlain } from '../../../../shared/utils/format';
 

@@ -1,4 +1,4 @@
-import { db } from '../db/database';
+import { db } from '../../db/database';
 
 const getErrorMessage = (reason: unknown): string => {
   if (reason instanceof Error) return reason.message;

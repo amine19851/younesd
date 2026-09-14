@@ -20,7 +20,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import type { Supplier } from '../../../data/procurementTypes';
-import { getSupplierStatusLabel } from '../../../utils/supplierUtils';
+import { getSupplierStatusLabel } from '../../../shared/utils/supplierUtils';
 import { formatDZD } from '../../../shared/utils/format';
 
 const CATEGORIES = [

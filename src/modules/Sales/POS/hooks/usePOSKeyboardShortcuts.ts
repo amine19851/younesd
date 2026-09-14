@@ -1,5 +1,5 @@
 import { useEffect, MutableRefObject } from 'react';
-import { posSounds } from '../../../../utils/audioUtils';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 import { apiFetch } from '../../../../api/client';
 import { db } from '../../../../db/database';
 import { formatDZD } from '../../../../shared/utils/format';

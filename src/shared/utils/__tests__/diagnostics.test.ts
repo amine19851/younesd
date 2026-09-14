@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
 import { logDiagnostic, exportDiagnostics } from '../diagnostics';
-import { db } from '../../db/database';
+import { db } from '../../../db/database';
 
 describe('diagnostics', () => {
   beforeEach(async () => {

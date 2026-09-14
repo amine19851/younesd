@@ -20,7 +20,7 @@ import { HoldCartModal } from './components/HoldCartModal';
 import { CashFlowModal } from './components/CashFlowModal';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useAuth } from '../../../store/auth';
-import { posSounds } from '../../../utils/audioUtils';
+import { posSounds } from '../../../shared/utils/audioUtils';
 import { db } from '../../../db/database';
 import { CustomersAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
