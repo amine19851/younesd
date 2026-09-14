@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Search, Plus, Barcode, X } from 'lucide-react';
-import { useStore, type AppState } from '../../../store/useStore';
+import { useStore, type AppState } from '../../../../store/useStore';
 import { useNewSessionStore, type NewSessionState } from '../store/useNewSessionStore';
-import type { Product } from '../../../shared/types';
+import type { Product } from '../../../../shared/types';
 import type { CountRow } from '../types';
 
 type ProductMetadata = { additionalBarcodes?: string[] };

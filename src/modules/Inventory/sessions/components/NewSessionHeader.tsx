@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Play, Save } from 'lucide-react';
 import { useNewSessionStore, type NewSessionState } from '../store/useNewSessionStore';
-import { useAuth } from '../../../store/auth';
+import { useAuth } from '../../../../store/auth';
 import type { CountRow } from '../types';
 
 interface Props {

@@ -1,4 +1,4 @@
-import type { Product } from '../../../shared/types';
+import type { Product } from '../../../../shared/types';
 import type { LowStockProduct } from '../types';
 
 export function isLowStock(product: Product): boolean {

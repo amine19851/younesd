@@ -22,7 +22,7 @@ import { ProductForm } from './components/ProductForm';
 import { StockOperations } from './components/StockOperations';
 import { BatchManager } from './components/BatchManager';
 import { InventoryToolsModal } from './components/InventoryToolsModal';
-import { InventoryReportsPage } from '../../features/inventory/pages/InventoryReportsPage';
+import { InventoryReportsPage } from './sessions/pages/InventoryReportsPage';
 
 export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const { stats, handleAddBatch } = useInventory(lang);

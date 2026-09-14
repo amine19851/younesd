@@ -1,7 +1,7 @@
 import React from 'react';
 import type { LowStockProduct } from '../types';
 import { AlertTriangle } from 'lucide-react';
-import { Badge } from '../../../shared/components/ui/Badge';
+import { Badge } from '../../../../shared/components/ui/Badge';
 import * as reactWindow from 'react-window';
 
 type FixedSizeListProps = {

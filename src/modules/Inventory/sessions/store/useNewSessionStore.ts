@@ -1,8 +1,8 @@
 import { create, type StateCreator } from 'zustand';
-import { uuid } from '../../../lib/uuid';
+import { uuid } from '../../../../lib/uuid';
 import type { NewSessionDraft, CountRow, SubmitSessionError } from '../types';
-import type { Product } from '../../../shared/types';
-import { db } from '../../../db/database';
+import type { Product } from '../../../../shared/types';
+import { db } from '../../../../db/database';
 import { inventoryApi } from '../api/inventoryApi';
 import { computeAdjustment } from '../logic/calcAdjustment';
 

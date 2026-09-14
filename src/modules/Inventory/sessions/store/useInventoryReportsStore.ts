@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { inventoryApi } from '../api/inventoryApi';
 import type { InventorySession, SessionDetail, LowStockProduct } from '../types';
-import { AppError } from '../../../core/errors/AppError';
+import { AppError } from '../../../../core/errors/AppError';
 
 interface InventoryReportsState {
   sessions: InventorySession[];

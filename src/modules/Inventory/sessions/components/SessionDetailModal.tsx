@@ -1,8 +1,8 @@
 import React from 'react';
-import { formatDZD } from '../../../shared/utils/format';
+import { formatDZD } from '../../../../shared/utils/format';
 import type { SessionDetail } from '../types';
 import { X, AlertTriangle } from 'lucide-react';
-import { Badge } from '../../../shared/components/ui/Badge';
+import { Badge } from '../../../../shared/components/ui/Badge';
 
 interface Props {
   detail: SessionDetail | null;

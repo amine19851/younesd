@@ -1,4 +1,4 @@
-import { apiFetch } from '../../../api/client';
+import { apiFetch } from '../../../../api/client';
 import type {
   InventorySession,
   SessionDetail,
@@ -8,7 +8,7 @@ import type {
   CountRow,
   SubmitSessionError,
 } from '../types';
-import { enqueue } from '../../../db/outbox';
+import { enqueue } from '../../../../db/outbox';
 
 export const inventoryApi = {
   getInventorySessions: async (): Promise<InventorySession[]> => {

@@ -1,8 +1,8 @@
 import React from 'react';
-import { formatDZD } from '../../../shared/utils/format';
+import { formatDZD } from '../../../../shared/utils/format';
 import type { InventorySession } from '../types';
-import { Badge } from '../../../shared/components/ui/Badge';
-import { CardBody } from '../../../shared/components/ui/Card';
+import { Badge } from '../../../../shared/components/ui/Badge';
+import { CardBody } from '../../../../shared/components/ui/Card';
 import { Clock, User } from 'lucide-react';
 
 interface Props {

@@ -20,7 +20,7 @@ type ReactWindowModule = {
 
 const reactWindowModule = reactWindow as unknown as ReactWindowModule;
 const List = reactWindowModule.FixedSizeList ?? reactWindowModule.default?.FixedSizeList;
-import { Badge } from '../../../shared/components/ui/Badge';
+import { Badge } from '../../../../shared/components/ui/Badge';
 
 const formatDZD = (num: number) => {
   return new Intl.NumberFormat('ar-DZ', {

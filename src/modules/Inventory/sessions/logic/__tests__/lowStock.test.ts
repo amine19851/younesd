@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { isLowStock, toLowStockRow } from '../lowStock';
-import type { Product } from '../../../../shared/types';
+import type { Product } from '../../../../../shared/types';
 
 describe('lowStock', () => {
   const baseProduct: Partial<Product> = {
