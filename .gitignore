@@ -72,6 +72,10 @@ test.json
 lint-results.json
 lint-clean.json
 SuperPOS_Claude_Export.md
+SuperPOS_Codebase.md
+.archive/
+.agents/
+run_retool_architect.bat
 
 # GITIGNORE-TESTS-01 (measured 2026-08-21): "scripts/*" hides every new file
 # under scripts/, and git never descends into an excluded directory. Source

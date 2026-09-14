@@ -1,3 +1,0 @@
-{
-  "query": "Based on world-class global POS systems (like Square, Toast, Shopify POS, Odoo), what are the radical, critical features missing from our local Offline-First React/SQLite POS system? We just rebuilt the UI with a side Drawer, Unified Cashier Micro-Bar, and a Master Checkout button. Please act as a Chief POS Architect, research global POS standards, and enlighten us with radical, game-changing architectural or feature suggestions that we overlooked in the core sales and checkout process."
-}

@@ -10,6 +10,17 @@
   decisions. Notion registers are retired and frozen by `ADR-RESET-01`; Notion pages
   are a human mirror and are never read back as truth.
 - This file holds only durable rules: things that stay true when a commit lands.
+
+## Antigravity Local Execution Protocol (Retool AI Delegation)
+
+- **Permanent Directive:** Whenever Antigravity (the local AI) is asked to build a major feature, it MUST NOT write the core feature code itself.
+- It MUST delegate the architectural design and code generation to the **Retool Pro Workflow** (which contains the Cloud Architect and Strict Auditor).
+- Antigravity's role is to act as the **Local Orchestrator**:
+  1. Gather the necessary context (files, schema, rules).
+  2. Write a highly detailed, professional Mega-Prompt.
+  3. Execute `node scripts/trigger-retool-pro.mjs` to invoke the Retool AI.
+  4. Verify the patched code locally using `npm run verify:ci`.
+  5. Commit and push the result.
 - Precedence: `[REMOTE@sha]` > `[LOCAL-RAW]` > `[LOCAL-DECISION@11_DECISIONS.md]`. `[AGENT-CLAIM]` carries
   no weight. Anything not measured must be written as `[UNMEASURED]`, never estimated.
 - Never re-derive a number here. Read it from STATE.json, or measure it and say where.

@@ -119,6 +119,9 @@ app.use('/api', syncRoutes);
 const mobileSyncRoutes = require('./routes/mobileSyncRoutes');
 app.use('/api/mobile', mobileSyncRoutes);
 
+const mobileRoutes = require('./routes/mobileRoutes');
+app.use('/api/mobile', mobileRoutes);
+
 const shiftRoutes = require('./routes/shiftRoutes');
 shiftRoutes.setIo(io);
 app.use('/api/shifts', shiftRoutes.router);
