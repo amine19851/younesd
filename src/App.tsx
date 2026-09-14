@@ -13,6 +13,7 @@ import Layout from './components/Layout';
 import SystemDiagnostic from './components/SystemDiagnostic';
 import ChangePasswordScreen from './components/ChangePasswordScreen';
 import { useAuth } from './store/auth';
+import { CommandPalette } from './components/CommandPalette';
 
 // تطبيق التحميل الكسول (Lazy Loading) للمكونات الثقيلة
 const Dashboard = lazy(() => import('./components/Dashboard'));
@@ -551,6 +552,7 @@ function App() {
   return (
     <ErrorBoundary>
       <DataDoctor />
+      <CommandPalette />
       <div className="relative min-h-screen bg-slate-50 text-slate-800">
         <Layout
           onLogout={() => useAuth.getState().logout()}
