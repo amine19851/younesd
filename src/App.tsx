@@ -18,6 +18,7 @@ import { CommandPalette } from './components/CommandPalette';
 // تطبيق التحميل الكسول (Lazy Loading) للمكونات الثقيلة
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const POSModule = lazy(() => import('./modules/Sales/POS'));
+const NewPOS = lazy(() => import('./modules/Sales/POS/NewPOS'));
 const Treasury = lazy(() => import('./modules/Treasury/index'));
 const Expenses = lazy(() => import('./modules/Expenses/index'));
 const Assets = lazy(() => import('./modules/Assets/index'));
@@ -575,6 +576,8 @@ function App() {
                   return <Dashboard lang={lang} setActiveTab={handleNavigate} />;
                 case 'pos':
                   return <POSModule lang={lang} allowNegativeStock={allowNegativeStock} />;
+                case 'newpos':
+                  return <NewPOS />;
                 case 'treasury':
                   return <Treasury lang={lang} />;
                 case 'expenses':
