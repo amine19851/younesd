@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { posSounds } from '../../../../utils/audioUtils';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 import { logger } from '../../../../shared/utils/logger';
 import { notify } from '../../../../shared/notify';
 import { calculateCustomerBalancesAfterSale } from '../../../../core/financial/customerMath';

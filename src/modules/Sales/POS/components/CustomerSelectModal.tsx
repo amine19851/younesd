@@ -3,7 +3,7 @@ import { notify } from '../../../../shared/notify';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Search, UserPlus, ShieldAlert } from 'lucide-react';
-import { posSounds } from '../../../../utils/audioUtils';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 
 import { Customer } from '../../../../shared/types';
 

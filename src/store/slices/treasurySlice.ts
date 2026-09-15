@@ -3,7 +3,7 @@ import { AppState, ArrayUpdater } from '../storeTypes';
 import { LedgerEntry } from '../../shared/types';
 import { FixedAsset, Loan, Expense, ExpenseTemplate } from '../../shared/types/treasury';
 import { parseLedgerEntry } from '../../shared/utils/parseProduct';
-import { safeBulkPut } from '../../core/db/repository';
+import { safeBulkPut } from '../../db/repositories/repository';
 import { db } from '../../db/database';
 
 export const createTreasurySlice: StateCreator<

@@ -42,3 +42,4 @@ server/package-lock.json
 server/__tests__/*.db*
 Retool_Vectors/
 mobile/**
+.agents/

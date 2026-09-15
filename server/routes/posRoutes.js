@@ -843,6 +843,12 @@ router.post(
         const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
         const todayStr = nowStr.substring(0, 10);
 
+        let customerCategory = null;
+        if (customerId) {
+          const custRow = db.prepare('SELECT category FROM customers WHERE id = ?').get(customerId);
+          customerCategory = custRow?.category ?? null;
+        }
+
         const realCart = [];
 
         cart.forEach(item => {
@@ -894,7 +900,13 @@ router.post(
           }
           let lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
 
-          if (item.isWholesale) {
+          const wantsSemiWholesale = item.isSemiWholesale || customerCategory === 'شبه جملة';
+          const wantsWholesale = item.isWholesale || customerCategory === 'تاجر جملة';
+
+          if (wantsSemiWholesale) {
+            const swCents = readMoneyCents(prod, 'semiWholesalePriceCents', 'semiWholesalePrice');
+            if (swCents > 0) lineSellCents = swCents;
+          } else if (wantsWholesale) {
             const wsCents = readMoneyCents(prod, 'wholesalePriceCents', 'wholesalePrice');
             if (wsCents > 0) lineSellCents = wsCents;
           }
@@ -1293,6 +1305,114 @@ router.post(
       throw error;
     }
   })
+);
+
+// ==========================================
+// 🅿️ السلال المعلقة (Parked Sales)
+// ==========================================
+router.post(
+  '/parked-sales',
+  requireAuth,
+  requireRole('admin', 'manager', 'cashier'),
+  (req, res) => {
+    try {
+      const body = req.body || {};
+      const customer = body.customer !== undefined ? body.customer : null;
+      const cart = Array.isArray(body.cart) ? body.cart : null;
+      const note = typeof body.note === 'string' ? body.note : '';
+
+      if (!cart || cart.length === 0) {
+        return res.status(400).json({ success: false, error: 'cart must be a non-empty array' });
+      }
+
+      for (const item of cart) {
+        const prodId = item?.productId || item?.id;
+        const hasProductId = prodId !== undefined && prodId !== null && prodId !== '';
+        const qty = item?.quantity ?? item?.qty;
+        const hasValidQty = typeof qty === 'number' && Number.isFinite(qty) && qty > 0;
+        if (!hasProductId || !hasValidQty) {
+          return res.status(400).json({ success: false, error: 'invalid cart item' });
+        }
+      }
+
+      const getProduct = db.prepare(
+        'SELECT id, sellPriceCents, sellPrice FROM products WHERE id = ?'
+      );
+      let amountCents = 0;
+      for (const item of cart) {
+        const prodId = item.productId || item.id;
+        const qty = item.quantity ?? item.qty;
+        const prod = getProduct.get(prodId);
+        if (!prod) {
+          return res.status(400).json({ success: false, error: `Product ${prodId} not found` });
+        }
+        const priceCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice') ?? 0;
+        amountCents += mulCents(priceCents, qty);
+      }
+
+      const id = 'PARK-' + crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      const details = JSON.stringify({ customer, cart, note });
+      const metadata = JSON.stringify({ cashier: req.user?.username || 'cashier' });
+      const amount = Math.round(amountCents / 100);
+
+      db.prepare(
+        `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents)
+         VALUES (?, 'parked_sale', ?, ?, 'open', ?, ?, ?)`
+      ).run(id, nowIso, amount, details, metadata, amountCents);
+
+      io.emit('parked_sale:created', { id, customer, amountCents, date: nowIso });
+
+      return res.status(201).json({ success: true, id, amountCents, date: nowIso });
+    } catch (error) {
+      console.error('Park Sale Error:', error);
+      return res.status(500).json({ success: false, error: error?.message || 'Park sale failed' });
+    }
+  }
+);
+
+router.get('/parked-sales', requireAuth, requireRole('admin', 'manager', 'cashier'), (req, res) => {
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id, type, date, status, details, metadata, amountCents FROM documents WHERE type = 'parked_sale' AND status = 'open' ORDER BY date DESC LIMIT 50`
+      )
+      .all();
+    return res.json({ success: true, parkedSales: (rows || []).map(parseDocJsonFields) });
+  } catch (error) {
+    console.error('Get Parked Sales Error:', error);
+    return res.status(500).json({ success: false, error: error?.message || 'Fetch failed' });
+  }
+});
+
+router.delete(
+  '/parked-sales/:id',
+  requireAuth,
+  requireRole('admin', 'manager', 'cashier'),
+  (req, res) => {
+    try {
+      const id = req.params?.id;
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'id required' });
+      }
+      // Soft-delete: transition status only, row is preserved for audit history.
+      const result = db
+        .prepare(
+          `UPDATE documents SET status = 'restored' WHERE id = ? AND type = 'parked_sale' AND status = 'open'`
+        )
+        .run(id);
+      if (!result || result.changes === 0) {
+        return res
+          .status(404)
+          .json({ success: false, error: 'Parked sale not found or already processed' });
+      }
+      io.emit('parked_sale:removed', { id });
+      return res.json({ success: true, id });
+    } catch (error) {
+      console.error('Remove Parked Sale Error:', error);
+      return res.status(500).json({ success: false, error: error?.message || 'Remove failed' });
+    }
+  }
 );
 
 module.exports = { router, setIo };

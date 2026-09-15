@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { db, type SyncFailureRow, type ErrorLogRow } from '../../../db/database';
 import { ServerCrash, Trash2, Download } from 'lucide-react';
-import { exportDiagnostics } from '../../../utils/diagnostics';
+import { exportDiagnostics } from '../../../shared/utils/diagnostics';
 import { useLiveQuery } from 'dexie-react-hooks';
 
 export const DiagnosticsScreen: React.FC = () => {

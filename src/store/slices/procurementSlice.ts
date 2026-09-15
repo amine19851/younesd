@@ -2,7 +2,7 @@ import { StateCreator } from 'zustand';
 import { AppState, ArrayUpdater } from '../storeTypes';
 import { Supplier, PurchaseOrder, SupplierInvoice } from '../../data/procurementTypes';
 import { ErpDocument } from '../../shared/types';
-import { safeBulkPut } from '../../core/db/repository';
+import { safeBulkPut } from '../../db/repositories/repository';
 import { db } from '../../db/database';
 
 export const createProcurementSlice: StateCreator<

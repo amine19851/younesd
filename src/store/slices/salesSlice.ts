@@ -2,7 +2,7 @@ import { StateCreator } from 'zustand';
 import { AppState, ArrayUpdater } from '../storeTypes';
 import { Customer, Transaction, HeldCart } from '../../shared/types';
 import { parseCustomer } from '../../shared/utils/parseProduct';
-import { safeBulkPut } from '../../core/db/repository';
+import { safeBulkPut } from '../../db/repositories/repository';
 import { db } from '../../db/database';
 import { logger } from '../../shared/utils/logger';
 

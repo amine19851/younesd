@@ -7,7 +7,7 @@ import {
   calcMonthlySpend,
   calcOverdueCount,
   calcMonthlySpendTrend,
-} from '../../../utils/supplierUtils';
+} from '../../../shared/utils/supplierUtils';
 import { useStore, type AppState } from '../../../store/useStore';
 import { formatDZD } from '../../../shared/utils/format';
 

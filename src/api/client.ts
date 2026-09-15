@@ -194,6 +194,31 @@ export const PosAPI = {
 
   scanBarcode: (barcode: string) =>
     apiFetch<unknown>('/api/phone/barcode', { method: 'POST', body: JSON.stringify({ barcode }) }),
+
+  parkSale: (body: { customer?: unknown; cart: unknown[]; note?: string }) =>
+    apiFetch<{ success: boolean; id: string; amountCents: number; date: string }>(
+      '/api/pos/parked-sales',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+
+  getParkedSales: () =>
+    apiFetch<{
+      success: boolean;
+      parkedSales: Array<{
+        id: string;
+        type: string;
+        date: string;
+        status: string;
+        details?: { customer?: unknown; cart?: unknown[]; note?: string };
+        metadata?: unknown;
+        amountCents: number;
+      }>;
+    }>('/api/pos/parked-sales'),
+
+  removeParkedSale: (id: string) =>
+    apiFetch<{ success: boolean; id: string }>(`/api/pos/parked-sales/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };
 
 export const ReturnsAPI = {
@@ -319,3 +344,17 @@ export function getAssetUrl(p?: string | null): string {
   if (!p) return '';
   return `${API_BASE}${p.startsWith('/') ? p : '/' + p}`;
 }
+
+export const ShiftsAPI = {
+  getCurrent: () => apiFetch<Record<string, unknown>>('/api/shifts/current'),
+  openShift: (cashier: string, openingCash: number) =>
+    apiFetch<Record<string, unknown>>('/api/shifts/open', {
+      method: 'POST',
+      body: JSON.stringify({ cashier, openingCash }),
+    }),
+  closeShift: (closingCash: number) =>
+    apiFetch<Record<string, unknown>>('/api/shifts/close', {
+      method: 'POST',
+      body: JSON.stringify({ closingCash }),
+    }),
+};

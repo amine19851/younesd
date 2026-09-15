@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, X, Download, Trash2 } from 'lucide-react';
-import { secureFactoryReset, generateBackupData, downloadBackup } from '../../../core/db/reset';
+import {
+  secureFactoryReset,
+  generateBackupData,
+  downloadBackup,
+} from '../../../db/repositories/reset';
 import { useStore } from '../../../store/useStore';
 
 interface FactoryResetModalProps {

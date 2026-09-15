@@ -5,13 +5,18 @@ import POSModule from '../index';
 import { apiFetch } from '../../../../api/client';
 
 // Mock audioUtils and outbox and useStore
-vi.mock('../../../../utils/audioUtils', () => ({
+vi.mock('../../../../shared/utils/audioUtils', () => ({
   posSounds: { playRemove: vi.fn(), playSuccess: vi.fn(), playError: vi.fn() },
 }));
 vi.mock('../../../../db/outbox', () => ({ enqueue: vi.fn() }));
 vi.mock('../../../../api/client', () => ({
   apiFetch: vi.fn(),
   CustomersAPI: { fetchAll: vi.fn().mockResolvedValue([]) },
+  ShiftsAPI: {
+    getCurrent: vi.fn().mockResolvedValue({}),
+    openShift: vi.fn().mockResolvedValue({}),
+    closeShift: vi.fn().mockResolvedValue({}),
+  },
 }));
 vi.mock('../../../../db/database', () => ({
   db: {

@@ -225,6 +225,42 @@ router.post('/settings', requireRole('admin'), (req, res) => {
   }
 });
 
+// 2b. Domain-scoped settings (Modular Settings Architecture)
+router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(req.params.domain);
+    if (!row) {
+      return res.json({ success: true, data: null });
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(row.value);
+    } catch {
+      parsed = row.value;
+    }
+    res.json({ success: true, data: parsed });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post('/settings/:domain', requireRole('admin'), (req, res) => {
+  try {
+    const valueToStore = JSON.stringify({
+      schemaVersion: 1,
+      data: req.body?.data,
+      updatedAt: new Date().toISOString(),
+    });
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      req.params.domain,
+      valueToStore
+    );
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // 3. Test Gemini API Key
 router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   const { modelName } = req.body;

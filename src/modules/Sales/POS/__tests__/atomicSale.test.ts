@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../db/database';
-import { persistSaleAtomic, type SalePayload } from '../../../../core/db/salesRepository';
+import { persistSaleAtomic, type SalePayload } from '../../../../db/repositories/salesRepository';
 import type { Customer, ErpDocument, LedgerEntry, Product } from '../../../../shared/types';
 
 describe('Atomic Sale POS Checkout with Dexie', () => {
