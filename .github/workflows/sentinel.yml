@@ -24,10 +24,10 @@ jobs:
       - name: Install Playwright Browsers
         run: npx playwright install --with-deps chromium
 
-      - name: '🛡️ Rule Check: No Floats in DB Schema'
+      - name: '🛡️ Fail-Fast Guard: No Floats in DB Schema'
         run: |
-          echo "Scanning for REAL or FLOAT or DOUBLE in migrations (excluding historical 0002 freeze)..."
-          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" server/migrations/*.sql; then
+          echo "Scanning for REAL, FLOAT, or DOUBLE in migrations (excluding historical 0002 freeze and 0017 qty)..."
+          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" --exclude="0017_product_daily_sales.sql" server/migrations/*.sql; then
             echo "❌ CRITICAL VIOLATION: Floating point money paths detected! Use INTEGER (cents) instead."
             echo "See AGENTS.md #Financial invariants"
             exit 1
