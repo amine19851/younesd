@@ -264,7 +264,7 @@ function App() {
   }, []);
 
   const [lang, setLang] = usePersistedState<'ar' | 'fr'>('younes_lang', 'ar');
-  const [allowNegativeStock, setAllowNegativeStock] = usePersistedState<boolean>(
+  const [allowNegativeStock, _setAllowNegativeStock] = usePersistedState<boolean>(
     'younes_negstock',
     false
   );
@@ -595,13 +595,7 @@ function App() {
                 case 'reports':
                   return <Reports lang={lang} />;
                 case 'settings':
-                  return (
-                    <Settings
-                      lang={lang}
-                      allowNegativeStock={allowNegativeStock}
-                      setAllowNegativeStock={setAllowNegativeStock}
-                    />
-                  );
+                  return <Settings />;
                 default:
                   return <POSModule lang={lang} allowNegativeStock={allowNegativeStock} />;
               }
