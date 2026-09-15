@@ -344,3 +344,17 @@ export function getAssetUrl(p?: string | null): string {
   if (!p) return '';
   return `${API_BASE}${p.startsWith('/') ? p : '/' + p}`;
 }
+
+export const ShiftsAPI = {
+  getCurrent: () => apiFetch<Record<string, unknown>>('/api/shifts/current'),
+  openShift: (cashier: string, openingCash: number) =>
+    apiFetch<Record<string, unknown>>('/api/shifts/open', {
+      method: 'POST',
+      body: JSON.stringify({ cashier, openingCash }),
+    }),
+  closeShift: (closingCash: number) =>
+    apiFetch<Record<string, unknown>>('/api/shifts/close', {
+      method: 'POST',
+      body: JSON.stringify({ closingCash }),
+    }),
+};

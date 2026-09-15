@@ -44,6 +44,7 @@ interface CartPanelProps {
   total: number;
   itemCount: number;
   updateQty: (id: string, qty: number) => void;
+  updatePrice: (id: string, price: number) => void;
   removeFromCart: (id: string) => void;
   selectedCustomer: Customer | null;
   onClearCustomer: () => void;
@@ -69,6 +70,7 @@ export const CartPanel = ({
   total,
   itemCount,
   updateQty,
+  updatePrice,
   removeFromCart,
   selectedCustomer,
   onClearCustomer,
@@ -88,6 +90,8 @@ export const CartPanel = ({
   onOpenCashflow,
 }: CartPanelProps) => {
   const [discountNumpadOpen, setDiscountNumpadOpen] = useState(false);
+  const [qtyEditItem, setQtyEditItem] = useState<{ id: string; qty: number } | null>(null);
+  const [priceEditItem, setPriceEditItem] = useState<{ id: string; price: number } | null>(null);
   const [isCompact, setIsCompact] = useState(false);
 
   // Allow pay if there are items, OR if there's an active customer (for debt settlement / advance payment)
@@ -281,9 +285,16 @@ export const CartPanel = ({
                         )}
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-500 text-[12px]">
+                        <button
+                          onClick={e => {
+                            e.stopPropagation();
+                            setPriceEditItem({ id: item.cartItemId, price: item.price / 100 });
+                          }}
+                          className="font-bold text-slate-500 text-[12px] hover:text-indigo-600 hover:bg-indigo-50 px-1 rounded transition-colors"
+                          title="تعديل السعر اليدوي"
+                        >
                           {formatDZD(item.price)}
-                        </span>
+                        </button>
                         {item.qty !== 1 && (
                           <span className="font-black text-emerald-600 text-[13px]">
                             = {formatDZD(item.price * item.qty)}
@@ -322,9 +333,12 @@ export const CartPanel = ({
                           <Plus size={14} strokeWidth={3} />
                         </button>
                       )}
-                      <div className="text-center font-black text-slate-900 flex items-center justify-center h-full min-w-[2.5rem] text-[13px]">
+                      <button
+                        onClick={() => setQtyEditItem({ id: item.cartItemId, qty: item.qty })}
+                        className="text-center font-black text-slate-900 hover:text-indigo-600 flex items-center justify-center h-full min-w-[2.5rem] text-[13px] hover:bg-slate-100 transition-colors"
+                      >
                         {item.isScale ? item.qty.toFixed(3) : item.qty}
-                      </div>
+                      </button>
                       {!item.isScale && (
                         <button
                           onClick={() => {
@@ -432,10 +446,39 @@ export const CartPanel = ({
       <NumpadModal
         isOpen={discountNumpadOpen}
         onClose={() => setDiscountNumpadOpen(false)}
-        title="قيمة الخصم (دج)"
+        title="تخفيض الفاتورة (دج)"
         initialValue={globalDiscount}
         onConfirm={(val: number) => setGlobalDiscount(val)}
       />
+
+      {qtyEditItem && (
+        <NumpadModal
+          isOpen={true}
+          onClose={() => setQtyEditItem(null)}
+          title="تعديل الكمية"
+          initialValue={qtyEditItem.qty}
+          onConfirm={(val: number) => {
+            if (val > 0) {
+              updateQty(qtyEditItem.id, val);
+              setQtyEditItem(null);
+            }
+          }}
+        />
+      )}
+      {priceEditItem && (
+        <NumpadModal
+          isOpen={true}
+          onClose={() => setPriceEditItem(null)}
+          title="تعديل السعر الخاص (دج)"
+          initialValue={priceEditItem.price}
+          onConfirm={(val: number) => {
+            if (val >= 0) {
+              updatePrice(priceEditItem.id, val * 100);
+              setPriceEditItem(null);
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

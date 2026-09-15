@@ -146,6 +146,14 @@ export const useCartLogic = (customerCategory?: string | null) => {
     },
     [removeFromCart]
   );
+
+  const updatePrice = useCallback((cartItemId: string, newPrice: number) => {
+    setCart((prev: CartItem[]) =>
+      prev.map((item: CartItem) =>
+        item.cartItemId === cartItemId ? { ...item, price: newPrice, isManualPrice: true } : item
+      )
+    );
+  }, []);
   const toggleItemPriceMode = useCallback((cartItemId: string) => {
     setCart((prev: CartItem[]) =>
       prev.map((item: CartItem) => {
@@ -235,6 +243,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
     setPaymentMethod,
     addToCart,
     updateQty,
+    updatePrice,
     removeFromCart,
     clearCart,
     restoreCart,

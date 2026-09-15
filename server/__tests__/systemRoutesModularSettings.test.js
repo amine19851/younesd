@@ -1,0 +1,99 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import os from 'os';
+import fs from 'fs';
+import path from 'path';
+import bcrypt from 'bcryptjs';
+
+// 1. Set Environment Variables BEFORE importing server
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-sys-test-'));
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_DIR = tempDir;
+process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
+
+// 2. Import server and db
+import serverModule from '../index.js';
+const { app, db } = serverModule;
+
+describe('Modular Settings API', () => {
+  let testServer;
+  let port;
+  let baseUrl;
+  let token;
+
+  beforeAll(async () => {
+    // Start the local test server
+    await new Promise(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = testServer.address().port;
+        baseUrl = `http://127.0.0.1:${port}`;
+        resolve();
+      });
+    });
+
+    db.prepare('DELETE FROM app_users').run();
+    const hash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
+    db.prepare(
+      `
+      INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password)
+      VALUES (?, ?, 'admin', 'Admin User', 'active', 0)
+    `
+    ).run('admin2', hash);
+
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin2', password: 'CorrectHorseBattery123!' }),
+    });
+    const data = await res.json();
+    token = data.token;
+  });
+
+  afterAll(async () => {
+    testServer.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    db.prepare('DELETE FROM settings').run();
+  });
+
+  it('GET /api/settings/:domain returns null if not found', async () => {
+    const res = await fetch(`${baseUrl}/api/settings/test.domain`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.data).toBe(null);
+  });
+
+  it('POST /api/settings/:domain saves JSON and GET retrieves it', async () => {
+    const postRes = await fetch(`${baseUrl}/api/settings/test.domain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ data: { foo: 'bar' } }),
+    });
+    const postBody = await postRes.json();
+    expect(postBody.success).toBe(true);
+
+    const getRes = await fetch(`${baseUrl}/api/settings/test.domain`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const getBody = await getRes.json();
+    expect(getBody.success).toBe(true);
+    expect(getBody.data.schemaVersion).toBe(1);
+    expect(getBody.data.data).toEqual({ foo: 'bar' });
+  });
+
+  it('GET /api/settings/:domain handles raw string gracefully', async () => {
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(
+      'raw.domain',
+      'some raw string'
+    );
+    const getRes = await fetch(`${baseUrl}/api/settings/raw.domain`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const getBody = await getRes.json();
+    expect(getBody.success).toBe(true);
+    expect(getBody.data).toBe('some raw string');
+  });
+});

@@ -12,6 +12,11 @@ vi.mock('../../../../db/outbox', () => ({ enqueue: vi.fn() }));
 vi.mock('../../../../api/client', () => ({
   apiFetch: vi.fn(),
   CustomersAPI: { fetchAll: vi.fn().mockResolvedValue([]) },
+  ShiftsAPI: {
+    getCurrent: vi.fn().mockResolvedValue({}),
+    openShift: vi.fn().mockResolvedValue({}),
+    closeShift: vi.fn().mockResolvedValue({}),
+  },
 }));
 vi.mock('../../../../db/database', () => ({
   db: {

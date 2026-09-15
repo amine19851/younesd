@@ -18,6 +18,9 @@ import { CheckoutModal } from './components/CheckoutModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
 import { HoldCartModal } from './components/HoldCartModal';
 import { CashFlowModal } from './components/CashFlowModal';
+import { ShiftOpenModal } from './components/ShiftOpenModal';
+import { ShiftCloseModal } from './components/ShiftCloseModal';
+import { ShiftsAPI } from '../../../api/client';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useAuth } from '../../../store/auth';
 import { posSounds } from '../../../shared/utils/audioUtils';
@@ -101,6 +104,22 @@ export default function POSModule({
   // منطق السحب والتمدد (Resizer Logic)
   const [cartWidth, setCartWidth] = useState(380); // العرض الافتراضي
   const [isDragging, setIsDragging] = useState(false);
+  const [currentShift, setCurrentShift] = useState<{
+    openedAt: string;
+    openingCash: number;
+    [key: string]: unknown;
+  } | null>(null);
+  const [isShiftOpenModalOpen, setIsShiftOpenModalOpen] = useState(false);
+  const [isShiftCloseModalOpen, setIsShiftCloseModalOpen] = useState(false);
+
+  useEffect(() => {
+    ShiftsAPI.getCurrent()
+      .then(res => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if (res?.shift) setCurrentShift(res.shift as any);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!isDragging) return;
@@ -123,8 +142,10 @@ export default function POSModule({
     };
   }, [isDragging]);
 
-  const categories = ['مواد أساسية', 'ألبان', 'مشروبات', 'قهوة وشاي', 'حلويات', 'منظفات'];
-
+  const categories = useMemo(() => {
+    const cats = new Set(products.map((p: Product) => p.category).filter(Boolean));
+    return Array.from(cats);
+  }, [products]);
   const handleHoldCart = useCallback(() => {
     if (cartLogic.cart.length === 0) {
       setIsHoldOpen(true);
@@ -249,7 +270,7 @@ export default function POSModule({
       if (!item) return;
 
       if (!allowNegativeStock && newQty > item.qty && item.barcode !== '999999999') {
-        const originalProduct = products.find((p: Product) => p.id === Number(item.id));
+        const originalProduct = products.find((p: Product) => String(p.id) === String(item.id));
         if (originalProduct && newQty > originalProduct.shopStock) {
           posSounds.playError();
           return;
@@ -446,10 +467,17 @@ export default function POSModule({
           >
             <span className="text-xl leading-none font-bold">☰</span>
           </button>
-          <div className="flex items-center gap-2 bg-emerald-50 text-emerald-700 px-2 py-1 rounded font-medium text-[11px] border border-emerald-100">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            وردية مفتوحة 08:30 | {currentUser?.username || 'admin'}
-          </div>
+          <button
+            onClick={() =>
+              currentShift ? setIsShiftCloseModalOpen(true) : setIsShiftOpenModalOpen(true)
+            }
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-100' : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-100'}`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${currentShift ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}
+            />
+            {currentShift ? `وردية: ${currentShift.cashier}` : 'اضغط لفتح وردية'}
+          </button>
         </div>
 
         {/* Center: Sync Indicator */}
@@ -502,6 +530,7 @@ export default function POSModule({
             total={cartLogic.total}
             itemCount={cartLogic.itemCount}
             updateQty={handleUpdateQty}
+            updatePrice={cartLogic.updatePrice}
             removeFromCart={cartLogic.removeFromCart}
             selectedCustomer={selectedCustomer}
             onClearCustomer={handleClearCustomer}
@@ -584,6 +613,37 @@ export default function POSModule({
         isOpen={isCashflowOpen}
         onClose={() => setIsCashflowOpen(false)}
         onConfirm={handleCashFlowConfirm}
+      />
+      <ShiftOpenModal
+        isOpen={isShiftOpenModalOpen}
+        onClose={() => setIsShiftOpenModalOpen(false)}
+        onOpenShift={cash => {
+          ShiftsAPI.openShift(currentUser?.username || 'admin', cash).then(res => {
+            if (res?.success) {
+              setCurrentShift({
+                id: res.shiftId,
+                cashier: currentUser?.username || 'admin',
+                openedAt: res.openedAt as string,
+                openingCash: res.openingCashCents as number,
+              });
+              setIsShiftOpenModalOpen(false);
+            }
+          });
+        }}
+      />
+      <ShiftCloseModal
+        isOpen={isShiftCloseModalOpen}
+        onClose={() => setIsShiftCloseModalOpen(false)}
+        shiftData={currentShift}
+        onCloseShift={cash => {
+          ShiftsAPI.closeShift(cash).then(res => {
+            if (res?.success) {
+              setCurrentShift(null);
+              setIsShiftCloseModalOpen(false);
+              alert('تم إغلاق الوردية وحفظ تقرير Z بنجاح!');
+            }
+          });
+        }}
       />
     </div>
   );
