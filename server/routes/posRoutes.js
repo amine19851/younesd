@@ -8,7 +8,7 @@ const { ceilToDinarCents } = require('../settlementRounding');
 const { db, recordStockLedgerEntry } = require('../db');
 const { requireRole, requireAuth } = require('../middleware/auth');
 const { validateCheckout } = require('../middleware/validate');
-const { idem } = require('../services/idempotencyService');
+
 const { logAudit } = require('../services/auditService');
 const { fromCents, mulCents, readMoneyCents, readJsonMoneyCents } = require('../money');
 const { asyncHandler } = require('../middleware/asyncHandler');
@@ -278,8 +278,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     return res.status(400).json({ error: 'items array required' });
 
   // 1) Idempotency check (short-circuit)
-  const seen = idem.find(idempotencyKey);
-  if (seen) return respondDuplicate(seen.document_id);
+  const seen = db.prepare('SELECT id FROM documents WHERE idempotencyKey = ?').get(idempotencyKey);
+  if (seen) return respondDuplicate(seen.id);
 
   function respondDuplicate(docId) {
     const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(docId);
@@ -571,7 +571,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       };
 
       db.prepare(
-        'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         resultDoc.id,
         resultDoc.type,
@@ -579,7 +579,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         resultDoc.amount,
         resultDoc.status,
         JSON.stringify(resultDoc.details),
-        JSON.stringify(resultDoc.metadata)
+        JSON.stringify(resultDoc.metadata),
+        idempotencyKey
       );
 
       // 7) Adjust Customer Balances if AR
@@ -622,7 +623,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         }
       }
 
-      idem.record(idempotencyKey, docId);
+      // idem.record(idempotencyKey, docId);
     })();
 
     // 8) Socket Emission
@@ -638,8 +639,10 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     });
   } catch (error) {
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      const again = idem.find(idempotencyKey);
-      if (again) return respondDuplicate(again.document_id);
+      const again = db
+        .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+        .get(idempotencyKey);
+      if (again) return respondDuplicate(again.id);
     }
     const validationMsgs = [
       'Original sale document not found or invalid',
@@ -671,7 +674,7 @@ router.post(
   validateCheckout,
   asyncHandler(async (req, res) => {
     try {
-      const result = posService.createSale(req.body, { db, req, idem, io, broadcastLiveTicker });
+      const result = posService.createSale(req.body, { db, req, io, broadcastLiveTicker });
       res.json(result);
     } catch (err) {
       if (err instanceof AppError) {

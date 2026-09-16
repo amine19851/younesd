@@ -26,10 +26,11 @@ CREATE TABLE IF NOT EXISTS documents (
     type TEXT,
     date TEXT,
     amount REAL CHECK (amount IS NULL OR amount = CAST(amount AS INTEGER)),
-    status TEXT,
-    details TEXT,
-    metadata TEXT DEFAULT '{}'
-  , "amountCents" INTEGER);
+      status TEXT,
+      details TEXT,
+      metadata TEXT DEFAULT '{}',
+      idempotencyKey TEXT UNIQUE
+    , "amountCents" INTEGER);
 CREATE TABLE IF NOT EXISTS expense_templates (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
