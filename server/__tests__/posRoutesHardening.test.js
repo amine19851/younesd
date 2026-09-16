@@ -47,7 +47,11 @@ describe('posRoutes hardening regression checks', () => {
   });
 
   test('checkout guards against card overpayment in split payments', () => {
-    expect(source).toContain('CARD_PAYMENT_EXCEEDS_TOTAL');
-    expect(source).toContain('resolvedCardPaidCents > settledTotalCents');
+    const posServiceSource = fs.readFileSync(
+      path.join(__dirname, '..', 'services', 'posService.js'),
+      'utf8'
+    );
+    expect(posServiceSource).toContain('CARD_PAYMENT_EXCEEDS_TOTAL');
+    expect(posServiceSource).toContain('resolvedCardPaidCents > settledTotalCents');
   });
 });

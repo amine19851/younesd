@@ -173,3 +173,10 @@
 - You reported the raw last lines of each command, not a summary.
 - STATE.json was updated from measured reads if the change moved any fact it records.
 - The change landed through a pull request whose own head SHA showed both checks `success`.
+
+## 🔒 قواعد معمارية إضافية (إلزامية بعد التدقيق الشامل)
+
+- قبل تعديل أي backend route يتعامل مع بيانات موجودة في Dexie، يجب التحقق أولاً من `PROJECT_REFERENCE/SYNC_MAP.md` وتحديثه عند الحاجة.
+- ممنوع كتابة منطق أعمال داخل `server/routes/*.js` — يجب استخدام/إنشاء service في `server/services/`.
+- أي حقل مالي جديد في SQLite يُنشأ بصيغة `*Cents` (INTEGER) حصرًا؛ ممنوع القراءة/الكتابة على الأعمدة المالية القديمة (REAL).
+- أي مكوّن React جديد يتعامل مع API يجب أن يمر عبر hook موحّد يتحقق من Dexie أولاً (offline-first)، لا استدعاء fetch/axios مباشر داخل المكوّنات.
