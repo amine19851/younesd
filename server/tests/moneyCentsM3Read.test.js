@@ -20,9 +20,9 @@ function collectSourceFiles(dir) {
 }
 
 describe('M3 application read-path migration', () => {
-  test('posRoutes.js prefers sellPriceCents and buyPriceCents', () => {
+  test('posService.js prefers sellPriceCents and buyPriceCents', () => {
     const posRoutes = fs.readFileSync(
-      path.join(process.cwd(), 'server', 'routes', 'posRoutes.js'),
+      path.join(process.cwd(), 'server', 'services', 'posService.js'),
       'utf8'
     );
     expect(posRoutes).toContain("readMoneyCents(prod, 'sellPriceCents', 'sellPrice')");

@@ -1,0 +1,660 @@
+const crypto = require('crypto');
+const AppError = require('../errors/AppError');
+const { toCents, fromCents, mulCents, subCents, readMoneyCents } = require('../money');
+const { allocateDiscountCents } = require('../discountAllocation');
+const {
+  settleTotalCents,
+  allocateWholeDinarLineTotals,
+  ceilToDinarCents,
+} = require('../settlementRounding');
+const checkoutLogic = require('../checkoutLogic');
+const { assertValidQty, evaluateLineStock, InsufficientStockError } = require('../checkoutGuards');
+const {
+  findNonWholeDinarField,
+  ledgerAmountFields,
+  validateFinancials,
+} = require('../routes/treasuryRoutes');
+const { logAudit } = require('../services/auditService');
+const { recordStockLedgerEntry } = require('../db');
+
+function createSale(payload, ctx) {
+  const { db, idem, req, io, broadcastLiveTicker } = ctx;
+
+  const {
+    cart,
+    customerId,
+    paymentMethod,
+    amountPaid,
+    amountPaidCents,
+    cardPaid,
+    cardPaidCents,
+    addChangeToCredit,
+    idempotencyKey,
+    clientTotal,
+    clientTotalCents,
+    globalDiscount, // M2: order-level discount in currency units (default 0)
+    globalDiscountCents,
+    creditMarkupPct = 0, // M4: apply credit markup on backend
+    newDoc,
+    entries,
+  } = payload;
+  if (!idempotencyKey) throw new AppError('idempotencyKey required', 400);
+
+  // Phase 4.0: Cents transition support
+  const resolvedAmountPaidCents =
+    amountPaidCents !== undefined
+      ? amountPaidCents
+      : amountPaid !== undefined && amountPaid !== null
+        ? toCents(amountPaid)
+        : undefined;
+  const resolvedCardPaidCents =
+    cardPaidCents !== undefined
+      ? cardPaidCents
+      : cardPaid !== undefined && cardPaid !== null
+        ? toCents(cardPaid)
+        : 0;
+  const resolvedGlobalDiscountCents =
+    globalDiscountCents !== undefined ? globalDiscountCents : toCents(globalDiscount || 0);
+  const resolvedClientTotalCents =
+    clientTotalCents !== undefined
+      ? clientTotalCents
+      : clientTotal !== undefined && clientTotal !== null
+        ? toCents(clientTotal)
+        : undefined;
+
+  const getDuplicate = documentId => {
+    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId);
+    if (doc && typeof doc.details === 'string') {
+      try {
+        doc.details = JSON.parse(doc.details);
+      } catch (e) {
+        void e;
+        /* ignore */
+      }
+    }
+    if (doc && typeof doc.metadata === 'string') {
+      try {
+        doc.metadata = JSON.parse(doc.metadata);
+      } catch (e) {
+        void e;
+        /* ignore */
+      }
+    }
+    return doc;
+  };
+  const seen = idem.find(idempotencyKey);
+  if (seen) return { success: true, duplicate: true, document: getDuplicate(seen.document_id) };
+
+  const bad1 = findNonWholeDinarField(ledgerAmountFields(newDoc, entries));
+  if (bad1) {
+    const err = new AppError(
+      'Amount must be a whole number of dinars: ' + bad1.field,
+      400,
+      'NON_WHOLE_DINARS',
+      bad1.field
+    );
+    err.value = bad1.value;
+    throw err;
+  }
+
+  const bad2 = findNonWholeDinarField({
+    amountPaid:
+      resolvedAmountPaidCents !== undefined ? fromCents(resolvedAmountPaidCents) : undefined,
+    globalDiscount: fromCents(resolvedGlobalDiscountCents),
+  });
+  if (bad2) {
+    const err = new AppError(
+      'Amount must be a whole number of dinars: ' + bad2.field,
+      400,
+      'NON_WHOLE_DINARS',
+      bad2.field
+    );
+    err.value = bad2.value;
+    throw err;
+  }
+
+  // CASHFLOW INTERCEPT
+  if (cart && cart.length === 0 && newDoc && entries) {
+    const val = validateFinancials(newDoc.amount, newDoc, entries);
+    if (!val.valid) throw new AppError(val.error, 400);
+    try {
+      db.transaction(() => {
+        db.prepare(
+          'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          newDoc.id,
+          newDoc.type,
+          newDoc.date,
+          newDoc.amount,
+          newDoc.status,
+          JSON.stringify(
+            typeof newDoc.details === 'string' ? { note: newDoc.details } : newDoc.details || {}
+          ),
+          newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}'
+        );
+
+        const insertLedger = db.prepare(
+          'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        );
+        entries.forEach(e =>
+          insertLedger.run(
+            e.id,
+            newDoc.date,
+            e.account,
+            e.debit,
+            e.credit,
+            e.description,
+            e.documentRef
+          )
+        );
+
+        idem.record(idempotencyKey, newDoc.id);
+
+        // Cash pull or deposit
+        if (newDoc.type === 'cashflow') {
+          logAudit(
+            req.user ? req.user.username : 'system',
+            'CASH_FLOW',
+            'document',
+            newDoc.id,
+            {
+              amount: newDoc.amount,
+              details: newDoc.details,
+            },
+            req.ip
+          );
+        }
+      })();
+
+      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+      io.emit(
+        'ledger_updated',
+        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+      );
+
+      return { success: true, document: newDoc };
+    } catch (err) {
+      throw new AppError(err.message, 500);
+    }
+  }
+
+  try {
+    let resultDoc;
+    let changedProducts = [];
+
+    // Policy: strictly reject negative selling to prevent partial stock mutation.
+    db.transaction(() => {
+      let cartTotalCents = 0;
+      let totalCOGSCents = 0;
+      const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
+      const updateStock = db.prepare('UPDATE products SET shopStock = shopStock - ? WHERE id = ?');
+      const upsertDailySales = db.prepare(
+        'INSERT INTO product_daily_sales (productId, date, qty) VALUES (?, ?, ?) ON CONFLICT(productId, date) DO UPDATE SET qty = qty + excluded.qty'
+      );
+      const docId = 'DOC-SAL-' + crypto.randomUUID();
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+      const todayStr = nowStr.substring(0, 10);
+
+      let customerCategory = null;
+      if (customerId) {
+        const custRow = db.prepare('SELECT category FROM customers WHERE id = ?').get(customerId);
+        customerCategory = custRow?.category ?? null;
+      }
+
+      const realCart = [];
+
+      cart.forEach(item => {
+        const prod = getProduct.get(item.id);
+        if (!prod) throw new Error(`Product ${item.id} not found`);
+
+        const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
+
+        let meta = {};
+        try {
+          meta = prod.metadata ? JSON.parse(prod.metadata) : {};
+        } catch (e) {
+          void e;
+          /* ignore */
+        }
+        const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+
+        let lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
+        let compositeComponents = [];
+
+        if (isComposite) {
+          lineBuyCents = 0; // Calculate dynamically from components
+          meta.components.forEach(comp => {
+            const subProd = getProduct.get(comp.productId);
+            if (!subProd) throw new Error(`Component ${comp.productId} not found`);
+            const reqQty = comp.quantity * qty;
+            const subBuyCents = readMoneyCents(subProd, 'buyPriceCents', 'buyPrice');
+            const { before, isOversold } = evaluateLineStock(subProd, reqQty);
+            if (isOversold) {
+              throw new InsufficientStockError({
+                productId: subProd.id,
+                productName: `[مكون] ${subProd.name}`,
+                available: before,
+                requested: reqQty,
+              });
+            }
+            lineBuyCents += Math.round(subBuyCents * comp.quantity);
+            compositeComponents.push({ subProd, reqQty, subBuyCents });
+          });
+        } else {
+          const { before, isOversold } = evaluateLineStock(prod, qty);
+          if (isOversold) {
+            throw new InsufficientStockError({
+              productId: prod.id,
+              productName: prod.name,
+              available: before,
+              requested: qty,
+            });
+          }
+        }
+        let lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
+
+        const wantsSemiWholesale = item.isSemiWholesale || customerCategory === 'شبه جملة';
+        const wantsWholesale = item.isWholesale || customerCategory === 'تاجر جملة';
+
+        if (wantsSemiWholesale) {
+          const swCents = readMoneyCents(prod, 'semiWholesalePriceCents', 'semiWholesalePrice');
+          if (swCents > 0) lineSellCents = swCents;
+        } else if (wantsWholesale) {
+          const wsCents = readMoneyCents(prod, 'wholesalePriceCents', 'wholesalePrice');
+          if (wsCents > 0) lineSellCents = wsCents;
+        }
+
+        if (item.priceCents !== undefined || item.price !== undefined) {
+          const customCents = item.priceCents !== undefined ? item.priceCents : toCents(item.price);
+          if (customCents < lineBuyCents) {
+            throw new Error(
+              `السعر المدخل للمنتج ${prod.name} (${fromCents(customCents)}) يقل عن سعر الشراء (${fromCents(lineBuyCents)})!`
+            );
+          }
+          lineSellCents = customCents;
+        }
+
+        cartTotalCents += mulCents(lineSellCents, qty);
+        totalCOGSCents += mulCents(lineBuyCents, qty);
+
+        if (isComposite) {
+          compositeComponents.forEach(({ subProd, reqQty, subBuyCents }) => {
+            updateStock.run(reqQty, subProd.id);
+            try {
+              const { deductBatchFEFO } = require('../services/fefoService');
+              deductBatchFEFO(db, subProd.id, reqQty);
+            } catch (e) {
+              void e;
+              /* ignore */
+            }
+            recordStockLedgerEntry(
+              subProd.id,
+              'shop',
+              -reqQty,
+              fromCents(subBuyCents),
+              'Sales Invoice - Composite Component',
+              docId
+            );
+          });
+          // Update main composite product history only, zero stock deduction
+          upsertDailySales.run(item.id, todayStr, qty);
+        } else {
+          updateStock.run(qty, item.id); // may go negative on purpose
+          upsertDailySales.run(item.id, todayStr, qty);
+
+          // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
+          try {
+            const { deductBatchFEFO } = require('../services/fefoService');
+            deductBatchFEFO(db, item.id, qty);
+          } catch (e) {
+            void e;
+            // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
+          }
+        }
+
+        const updated = getProduct.get(item.id);
+        changedProducts.push(updated);
+
+        realCart.push({
+          id: item.id,
+          qty,
+          price: fromCents(lineSellCents),
+          cost: fromCents(lineBuyCents),
+          priceCents: lineSellCents,
+          costCents: lineBuyCents,
+          name: prod.name,
+        });
+        if (!isComposite) {
+          recordStockLedgerEntry(
+            item.id,
+            'shop',
+            -qty,
+            fromCents(lineBuyCents),
+            'Sales Invoice',
+            docId
+          );
+        }
+      });
+
+      // === M2: server-authoritative order-level discount ===
+      const subtotalCents = cartTotalCents;
+      const discountCents = resolvedGlobalDiscountCents;
+      if (discountCents < 0) {
+        const err = new Error('discount cannot be negative');
+        err.code = 'NEGATIVE_DISCOUNT';
+        throw err;
+      }
+      if (discountCents > subtotalCents) {
+        const err = new Error('discount cannot exceed subtotal');
+        err.code = 'DISCOUNT_EXCEEDS_SUBTOTAL';
+        throw err; // keeps authoritative total >= 0
+      }
+      const authoritativeTotalCents = subCents(subtotalCents, discountCents);
+
+      // === PR-F: Algerian settlement rounding (DZD) ===
+      // A total that is already a whole number of dinars is left exactly as
+      // announced (59 DA stays 59 DA). A total carrying centimes — which can
+      // only come from weighed goods — is rounded to the nearest 5 DA,
+      // because no till in Algeria can settle 335.65 DA. The signed
+      // difference is recorded, never hidden.
+      const settlement = settleTotalCents(authoritativeTotalCents);
+      const settledTotalCents = settlement.settledTotalCents;
+      const roundingAdjustmentCents = settlement.roundingAdjustmentCents;
+
+      const belowCogs = settledTotalCents < totalCOGSCents; // allowed + logged (not blocked)
+
+      // Allocate discount across lines for return/report parity (M4/M6).
+      const lineSubtotalsCents = realCart.map(l => mulCents(l.priceCents, l.qty));
+      const lineDiscountsCents = allocateDiscountCents(lineSubtotalsCents, discountCents);
+      const discountedLineTotalsCents = lineSubtotalsCents.map((sub, i) =>
+        subCents(sub, lineDiscountsCents[i])
+      );
+      const allocatedWholeDinarTotals = allocateWholeDinarLineTotals(
+        discountedLineTotalsCents,
+        settledTotalCents
+      );
+      realCart.forEach((l, i) => {
+        l.discountAllocCents = lineDiscountsCents[i];
+        l.effectiveLineTotalCents = allocatedWholeDinarTotals[i];
+        l.roundingAllocCents = l.effectiveLineTotalCents - discountedLineTotalsCents[i];
+      });
+      // NOTE: per-line `priceCents`/`price` stay = catalog price (unchanged) so
+      // current refund/report reads are not silently altered before M4/M6.
+
+      let customerDebtCents = 0;
+      let customerCreditBalanceCents = 0;
+      if (customerId) {
+        const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+        if (c) {
+          customerDebtCents = readMoneyCents(c, 'currentDebtCents', 'currentDebt');
+          customerCreditBalanceCents = readMoneyCents(c, 'creditBalanceCents', 'creditBalance');
+        }
+      }
+
+      let amountPaidCents =
+        resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
+          ? resolvedAmountPaidCents
+          : settledTotalCents;
+
+      if (paymentMethod === 'split') {
+        const cashCents =
+          resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
+            ? resolvedAmountPaidCents
+            : 0;
+        if (settledTotalCents > 0 && resolvedCardPaidCents > settledTotalCents) {
+          const err = new Error('CARD_PAYMENT_EXCEEDS_TOTAL');
+          err.code = 'CARD_PAYMENT_EXCEEDS_TOTAL';
+          throw err;
+        }
+        amountPaidCents = cashCents + resolvedCardPaidCents;
+      }
+
+      if (amountPaidCents < 0) {
+        const err = new Error('amountPaid cannot be negative');
+        err.code = 'NEGATIVE_AMOUNT_PAID';
+        throw err;
+      }
+
+      if (!customerId && amountPaidCents < settledTotalCents) {
+        const err = new Error('UNDERPAID_ANONYMOUS');
+        err.shortfall = fromCents(settledTotalCents - amountPaidCents);
+        throw err;
+      }
+
+      const isReturn = settledTotalCents < 0;
+      const calcCents = checkoutLogic.calculateCheckout({
+        cartTotal: Math.abs(settledTotalCents),
+        amountPaid: amountPaidCents,
+        hasCustomer: !!customerId,
+        paymentMethod,
+        creditMarkupPct: creditMarkupPct,
+        customerDebt: customerDebtCents,
+        customerCreditBalance: customerCreditBalanceCents,
+        isReturn: isReturn,
+      });
+
+      const rawEffectiveTotal = fromCents(calcCents.effectiveTotal);
+      const effectiveTotal = isReturn ? -rawEffectiveTotal : rawEffectiveTotal;
+      const usedCreditBalance = isReturn ? 0 : fromCents(calcCents.usedCreditBalance);
+      const newDebtFromSale = isReturn ? 0 : fromCents(calcCents.newDebtFromSale);
+      const surplusToCredit = isReturn
+        ? Math.abs(effectiveTotal)
+        : fromCents(calcCents.surplusToCredit);
+      const totalCOGS = fromCents(ceilToDinarCents(totalCOGSCents));
+
+      if (customerId && (newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0)) {
+        db.prepare(
+          `UPDATE customers SET 
+          creditBalance = COALESCE(creditBalance,0) - ? + MAX(0, ? - currentDebt),
+          currentDebt = MAX(0, currentDebt - ?) + ?,
+          lifetimeValue = lifetimeValue + ?
+          WHERE id = ?`
+        ).run(
+          usedCreditBalance,
+          surplusToCredit,
+          surplusToCredit,
+          newDebtFromSale,
+          effectiveTotal,
+          customerId
+        );
+      }
+
+      const details = {
+        source: 'Server-Authoritative Checkout',
+        cart: realCart,
+        subtotalCents,
+        discountCents,
+        authoritativeTotalCents,
+        settledTotalCents,
+        roundingAdjustmentCents,
+        settlementRounded: settlement.rounded,
+        effectiveTotalCents: calcCents.effectiveTotal,
+        belowCogs,
+      };
+
+      if (resolvedClientTotalCents !== undefined && resolvedClientTotalCents !== null) {
+        const diffCents = Math.abs(resolvedClientTotalCents - calcCents.effectiveTotal);
+        if (diffCents > 1) {
+          // more than 1 cent diff
+          details.auditNote = `clientTotal (${fromCents(resolvedClientTotalCents)}) vs serverTotal (${effectiveTotal})`;
+        }
+      }
+
+      if (settlement.rounded) {
+        details.auditNote =
+          (details.auditNote ? details.auditNote + '; ' : '') +
+          `ROUNDED_TO_5DA: ${fromCents(authoritativeTotalCents)} -> ${fromCents(settledTotalCents)}`;
+      }
+
+      if (belowCogs) {
+        details.auditNote =
+          (details.auditNote ? details.auditNote + '; ' : '') +
+          `BELOW_COGS: total ${fromCents(settledTotalCents)} < COGS ${totalCOGS}`;
+      }
+
+      resultDoc = {
+        id: docId,
+        type: isReturn ? 'return' : 'sale',
+        date: nowStr,
+        amount: effectiveTotal,
+        status: 'posted',
+        details,
+      };
+      db.prepare(
+        'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        docId,
+        isReturn ? 'return' : 'sale',
+        nowStr,
+        effectiveTotal,
+        'posted',
+        JSON.stringify(details),
+        customerId ? JSON.stringify({ customerId: Number(customerId) }) : '{}'
+      );
+
+      const entries = checkoutLogic.buildLedgerEntries({
+        now: Date.now(),
+        newDocId: docId,
+        isDebtSettlement: cartTotalCents === 0 && amountPaidCents > 0,
+        isNetReturn: isReturn,
+        advancePayment: fromCents(
+          paymentMethod === 'split' ? resolvedAmountPaidCents || 0 : amountPaidCents
+        ),
+        cardAmount: fromCents(resolvedCardPaidCents),
+        paymentMethod,
+        addChangeToCredit,
+        effectiveTotal: Math.abs(effectiveTotal),
+        newDebtFromSale,
+        usedCreditBalance,
+        surplusToCredit,
+      });
+
+      const insertLedger = db.prepare(
+        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      entries.forEach(e =>
+        insertLedger.run(e.id, nowStr, e.account, e.debit, e.credit, e.description, e.documentRef)
+      );
+
+      const absCOGS = Math.abs(totalCOGS);
+      const cogsDebit = isReturn ? 0 : absCOGS;
+      const cogsCredit = isReturn ? absCOGS : 0;
+
+      insertLedger.run(
+        `LED-${docId}-COGS`,
+        nowStr,
+        'COGS',
+        cogsDebit,
+        cogsCredit,
+        isReturn ? 'Cost of Goods Returned' : 'Cost of Goods Sold',
+        docId
+      );
+      insertLedger.run(
+        `LED-${docId}-INV`,
+        nowStr,
+        'Inventory',
+        cogsCredit,
+        cogsDebit,
+        isReturn ? 'Inventory increase' : 'Inventory reduction',
+        docId
+      );
+
+      idem.record(idempotencyKey, docId);
+
+      if (isReturn) {
+        logAudit(
+          req.user ? req.user.username : 'system',
+          'RETURN',
+          'document',
+          docId,
+          {
+            amount: effectiveTotal,
+            items: realCart.map(i => ({ id: i.id, qty: i.qty })),
+          },
+          req.ip
+        );
+      } else if (discountCents > 0) {
+        logAudit(
+          req.user ? req.user.username : 'system',
+          'DISCOUNT_MANUAL',
+          'document',
+          docId,
+          {
+            amount: effectiveTotal,
+            discount: fromCents(discountCents),
+            items: realCart.map(i => ({ id: i.id, qty: i.qty })),
+          },
+          req.ip
+        );
+      }
+    })();
+
+    io.emit('products_delta', changedProducts);
+    if (broadcastLiveTicker) broadcastLiveTicker();
+    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
+    return { success: true, document: resultDoc };
+  } catch (error) {
+    if (error && error.code === 'INSUFFICIENT_STOCK') {
+      const e = new AppError(
+        `المخزون غير كافٍ للمنتج: ${error.productName} (متوفر ${error.available}, مطلوب ${error.requested})`,
+        409,
+        'INSUFFICIENT_STOCK'
+      );
+      e.productId = error.productId;
+      e.productName = error.productName;
+      e.available = error.available;
+      e.requested = error.requested;
+      throw e;
+    }
+
+    if (error && error.code === 'INVALID_QTY') {
+      const e = new AppError('كمية غير صالحة في السلة', 400, 'INVALID_QTY');
+      e.productId = error.productId;
+      throw e;
+    }
+
+    if (error && error.code === 'NEGATIVE_AMOUNT_PAID') {
+      throw new AppError('amountPaid cannot be negative', 400, 'NEGATIVE_AMOUNT_PAID');
+    }
+
+    if (error && error.code === 'NEGATIVE_CART_TOTAL') {
+      throw new AppError('cartTotal cannot be negative', 400, 'NEGATIVE_CART_TOTAL');
+    }
+
+    if (error && error.code === 'NEGATIVE_DISCOUNT') {
+      throw new AppError('discount cannot be negative', 400, 'NEGATIVE_DISCOUNT');
+    }
+
+    if (error && error.code === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
+      throw new AppError('discount cannot exceed subtotal', 400, 'DISCOUNT_EXCEEDS_SUBTOTAL');
+    }
+
+    if (error && error.code === 'CARD_PAYMENT_EXCEEDS_TOTAL') {
+      throw new AppError(
+        'مبلغ الدفع بالبطاقة لا يمكن أن يتجاوز إجمالي الفاتورة',
+        400,
+        'CARD_PAYMENT_EXCEEDS_TOTAL'
+      );
+    }
+
+    if (error.message === 'UNDERPAID_ANONYMOUS') {
+      const e = new AppError('UNDERPAID_ANONYMOUS', 409, 'UNDERPAID_ANONYMOUS');
+      e.shortfall = error.shortfall;
+      throw e;
+    }
+
+    if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const again = idem.find(idempotencyKey);
+      if (again) return getDuplicate(again.document_id);
+    }
+
+    // Bubble up unexpected errors to central middleware
+    throw error;
+  }
+}
+
+module.exports = { createSale };

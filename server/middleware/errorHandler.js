@@ -17,7 +17,7 @@ function sanitizePayload(body) {
 
 // 4-arg error handler ONLY (safe: runs only when next(err) is called).
 function errorHandler(err, req, res, _next) {
-  const status = err.status || 500;
+  const status = err.statusCode || err.status || 500;
 
   const errorLog = {
     timestamp: new Date().toISOString(),
@@ -33,6 +33,9 @@ function errorHandler(err, req, res, _next) {
   console.error('======================\n');
 
   const payload = { success: false, error: err.message || 'Internal Server Error' };
+  if (err.code) payload.code = err.code;
+  if (err.field) payload.field = err.field;
+
   if (!IS_PROD) payload.stack = err.stack;
   else payload.errorId = Date.now().toString(36);
 

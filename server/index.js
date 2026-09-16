@@ -107,6 +107,10 @@ const supplierRoutes = require('./routes/supplierRoutes');
 if (supplierRoutes.setIo) supplierRoutes.setIo(io);
 app.use('/api/suppliers', supplierRoutes);
 
+const importRoutes = require('./routes/importRoutes');
+if (importRoutes.setIo) importRoutes.setIo(io);
+app.use('/api/import', importRoutes);
+
 const authRoutes = require('./routes/authRoutes');
 app.use('/api', authRoutes);
 
