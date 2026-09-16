@@ -11,11 +11,21 @@ import {
 import toast from 'react-hot-toast';
 import { parseCSV } from '../../../shared/utils/csvParser';
 
+interface PreviewRow {
+  row: number;
+  name: string;
+  barcode: string;
+  price: number;
+  status: string;
+  error?: string;
+  raw: Record<string, string>;
+}
+
 export default function ImportCenterSettings() {
   const [activeTab, setActiveTab] = useState<'products' | 'customers'>('products');
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [previewData, setPreviewData] = useState<Record<string, string>[]>([]);
+  const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const processFile = (selected: File) => {
