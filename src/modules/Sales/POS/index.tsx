@@ -13,6 +13,7 @@ import type {
   ErpDocument,
 } from '../../../shared/types';
 import { CartPanel } from './components/CartPanel';
+import ShiftStatusBar from './components/ShiftStatusBar';
 import { ProductGrid } from './components/ProductGrid';
 import { CheckoutModal } from './components/CheckoutModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
@@ -457,31 +458,22 @@ export default function POSModule({
       className={`flex flex-col h-full w-full ${isDragging ? 'select-none cursor-col-resize' : ''}`}
       dir="rtl"
     >
-      {/* ── UNIFIED CASHIER MICRO-BAR (40px) ── */}
-      <div className="w-full h-[42px] shrink-0 bg-white border-b border-slate-200 flex items-center justify-between px-3 shadow-sm z-20">
-        {/* Right: Menu + Shift */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => window.dispatchEvent(new Event('open-pos-drawer'))}
-            className="w-8 h-8 flex items-center justify-center rounded hover:bg-slate-100 text-slate-700 transition-colors"
-          >
-            <span className="text-xl leading-none font-bold">☰</span>
-          </button>
-          <button
-            onClick={() =>
-              currentShift ? setIsShiftCloseModalOpen(true) : setIsShiftOpenModalOpen(true)
-            }
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-100' : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-100'}`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${currentShift ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}
-            />
-            {currentShift ? `وردية: ${currentShift.cashier}` : 'اضغط لفتح وردية'}
-          </button>
-        </div>
-
-        {/* Center: Sync Indicator */}
-        <div className="flex items-center justify-center flex-1">
+      <ShiftStatusBar
+        isShiftOpen={!!currentShift}
+        shiftOpenTime={
+          currentShift
+            ? new Date(currentShift.openedAt).toLocaleTimeString('ar-EG', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : ''
+        }
+        cashierName={cashierName}
+        onToggleShift={() =>
+          currentShift ? setIsShiftCloseModalOpen(true) : setIsShiftOpenModalOpen(true)
+        }
+        onMenuClick={() => window.dispatchEvent(new Event('open-pos-drawer'))}
+        syncIndicator={
           <span
             data-testid="sync-indicator"
             className={`text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${
@@ -496,18 +488,8 @@ export default function POSModule({
                 : 'متصل (0 متزامن)'
               : `غير متصل (${pendingOps} معلّق)`}
           </span>
-        </div>
-
-        {/* Left: Clock + Close Shift */}
-        <div className="flex items-center gap-3">
-          <span className="text-slate-600 font-bold font-mono text-[13px] tracking-tight">
-            {new Date().toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
-          </span>
-          <button className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200">
-            إغلاق الوردية
-          </button>
-        </div>
-      </div>
+        }
+      />
 
       {showSuccessToast && (
         <div
