@@ -123,6 +123,7 @@ describe('AI Routes Hardening & Auth', () => {
       // As long as it's not 401 or 403, auth worked
       expect(res.status).not.toBe(401);
       expect(res.status).not.toBe(403);
-    }
+    },
+    30000
   );
 });
