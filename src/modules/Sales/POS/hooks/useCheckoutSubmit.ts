@@ -194,7 +194,7 @@ export function useCheckoutSubmit({
       });
 
       try {
-        const idempotencyKey = cartSessionId;
+        const idempotencyKey = cartSessionId || crypto.randomUUID();
         await enqueue({
           endpoint: '/api/checkout',
           method: 'POST',

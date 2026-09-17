@@ -104,8 +104,10 @@ describe('Pack 05B: Return and Stock Adjustment Idempotency & Atomicity', () => 
       const prod1 = db.prepare('SELECT shopStock FROM products WHERE id = 5551').get();
       expect(prod1.shopStock).toBe(12);
 
-      // Verify idempotency record exists
-      const idem1 = db.prepare('SELECT * FROM idempotency_keys WHERE key = ?').get(idempotencyKey);
+      // Verify idempotency record exists in documents
+      const idem1 = db
+        .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+        .get(idempotencyKey);
       expect(idem1).toBeTruthy();
 
       // 2. Replay Request

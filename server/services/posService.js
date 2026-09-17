@@ -18,7 +18,7 @@ const { logAudit } = require('../services/auditService');
 const { recordStockLedgerEntry } = require('../db');
 
 function createSale(payload, ctx) {
-  const { db, idem, req, io, broadcastLiveTicker } = ctx;
+  const { db, req, io, broadcastLiveTicker } = ctx;
 
   const {
     cart,
@@ -82,8 +82,11 @@ function createSale(payload, ctx) {
     }
     return doc;
   };
-  const seen = idem.find(idempotencyKey);
-  if (seen) return { success: true, duplicate: true, document: getDuplicate(seen.document_id) };
+  const existingDoc = db
+    .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+    .get(idempotencyKey);
+  if (existingDoc)
+    return { success: true, duplicate: true, document: getDuplicate(existingDoc.id) };
 
   const bad1 = findNonWholeDinarField(ledgerAmountFields(newDoc, entries));
   if (bad1) {
@@ -120,7 +123,7 @@ function createSale(payload, ctx) {
     try {
       db.transaction(() => {
         db.prepare(
-          'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
           newDoc.id,
           newDoc.type,
@@ -130,7 +133,8 @@ function createSale(payload, ctx) {
           JSON.stringify(
             typeof newDoc.details === 'string' ? { note: newDoc.details } : newDoc.details || {}
           ),
-          newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}'
+          newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}',
+          idempotencyKey
         );
 
         const insertLedger = db.prepare(
@@ -148,7 +152,7 @@ function createSale(payload, ctx) {
           )
         );
 
-        idem.record(idempotencyKey, newDoc.id);
+        // idem.record(idempotencyKey, newDoc.id);
 
         // Cash pull or deposit
         if (newDoc.type === 'cashflow') {
@@ -501,7 +505,7 @@ function createSale(payload, ctx) {
         details,
       };
       db.prepare(
-        'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         docId,
         isReturn ? 'return' : 'sale',
@@ -509,7 +513,8 @@ function createSale(payload, ctx) {
         effectiveTotal,
         'posted',
         JSON.stringify(details),
-        customerId ? JSON.stringify({ customerId: Number(customerId) }) : '{}'
+        customerId ? JSON.stringify({ customerId: Number(customerId) }) : '{}',
+        idempotencyKey
       );
 
       const entries = checkoutLogic.buildLedgerEntries({
@@ -559,7 +564,7 @@ function createSale(payload, ctx) {
         docId
       );
 
-      idem.record(idempotencyKey, docId);
+      // idem.record(idempotencyKey, docId);
 
       if (isReturn) {
         logAudit(
@@ -648,8 +653,10 @@ function createSale(payload, ctx) {
     }
 
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      const again = idem.find(idempotencyKey);
-      if (again) return getDuplicate(again.document_id);
+      const again = db
+        .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+        .get(idempotencyKey);
+      if (again) return getDuplicate(again.id);
     }
 
     // Bubble up unexpected errors to central middleware
