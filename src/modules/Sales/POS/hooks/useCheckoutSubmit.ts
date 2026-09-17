@@ -5,7 +5,6 @@ import { notify } from '../../../../shared/notify';
 import { calculateCustomerBalancesAfterSale } from '../../../../core/financial/customerMath';
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
 import { updateInventoryAfterSale } from '../../../../core/financial/inventoryMath';
-import { formatDZD } from '../../../../shared/utils/format';
 import { buildLedgerEntries } from '../../../../core/financial/ledgerBuilder';
 import {
   lineTotal as calcLine,
@@ -254,33 +253,22 @@ export function useCheckoutSubmit({
         logger.debug('✅ Sale confirmed and saved locally.', { newDocId, total: cartLogic.total });
 
         if (sendWhatsApp) {
-          let text = `*فاتورة سوبربوس - YounesPOS*\\n\\n`;
-          cartLogic.cart.forEach((item: CartItem) => {
-            text += `🔹 ${item.name}: ${item.qty} x ${formatDZD(item.price)}\\n`;
-          });
+          const { generateReceiptLink } = await import('../../../../utils/whatsapp');
+          const url = generateReceiptLink(
+            cartLogic.cart,
+            finalAmount,
+            cartLogic.globalDiscount || 0,
+            newDocId,
+            selectedCustomer
+          );
 
-          text += `\\n*🧾 المجموع:* ${formatDZD(finalAmount)}`;
-          if (cartLogic.globalDiscount > 0)
-            text += `\\n*🎁 الخصم:* ${formatDZD(cartLogic.globalDiscount)}`;
-
-          const isCredit = cartLogic.paymentMethod === 'credit';
-          if (isCredit && selectedCustomer) {
-            text += `\\n*💳 الديون المتبقية:* ${formatDZD((selectedCustomer.debt || 0) + newDebtFromSale)}`;
-          }
-
-          text += `\\n\\nشكراً لتعاملكم معنا! 🤝`;
-
-          if (navigator.share) {
-            navigator
-              .share({
-                title: 'فاتورة مبيعات',
-                text: text,
-              })
-              .catch(console.error);
-          } else if (selectedCustomer && selectedCustomer.phone) {
-            const formattedPhone = selectedCustomer.phone.replace(/^0/, '213');
-            const url = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(text)}`;
+          if (selectedCustomer && selectedCustomer.phone) {
             window.open(url, '_blank');
+          } else if (navigator.share) {
+            // Extract the text parameter from the url to share it
+            const urlObj = new URL(url);
+            const text = urlObj.searchParams.get('text') || '';
+            navigator.share({ title: 'فاتورة مبيعات', text }).catch(console.error);
           } else {
             notify.warning('لا يدعم جهازك ميزة المشاركة، ولا يوجد هاتف للزبون لإرسال واتساب.');
           }
