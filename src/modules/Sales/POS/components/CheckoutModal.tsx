@@ -194,6 +194,18 @@ export const CheckoutModal = ({
     }
   }, [onConfirmSale]);
 
+  const handleConfirmWhatsApp = useCallback(async () => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
+    setConfirming(true);
+    try {
+      await onConfirmSale({ sendWhatsApp: true, addChangeToCredit: true });
+    } finally {
+      confirmingRef.current = false;
+      setConfirming(false);
+    }
+  }, [onConfirmSale]);
+
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => {
@@ -712,32 +724,58 @@ export const CheckoutModal = ({
                   </AnimatePresence>
                 </div>
 
-                {/* Giant Confirm Button */}
-                <button
-                  disabled={isConfirmDisabled || isSubmitting || confirming}
-                  onClick={handleConfirm}
-                  className={`mt-auto w-full py-6 rounded-[1.5rem] font-black text-2xl flex items-center justify-center gap-4 transition-all duration-300 shadow-2xl relative overflow-hidden group
-                      ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_40px_rgba(99,102,241,0.4)] active:scale-[0.98] border border-indigo-400/30'}`}
-                >
-                  {confirming || isSubmitting ? (
-                    <span className="animate-pulse">جاري التسجيل...</span>
-                  ) : (
-                    <>
-                      <CornerDownLeft
-                        size={28}
-                        strokeWidth={3}
-                        className={
-                          isConfirmDisabled
-                            ? 'opacity-30'
-                            : 'group-hover:-translate-y-1 group-hover:translate-x-1 transition-transform'
-                        }
-                      />
-                      <span>
-                        {total === 0 ? 'تأكيد عملية التسديد' : 'إتمام العملية وطباعة الفاتورة'}
-                      </span>
-                    </>
+                {/* Action Buttons */}
+                <div className="mt-auto flex flex-col gap-3">
+                  {hasCustomer && (
+                    <button
+                      disabled={isConfirmDisabled || isSubmitting || confirming}
+                      onClick={handleConfirmWhatsApp}
+                      className={`w-full py-4 rounded-[1.5rem] font-bold text-xl flex items-center justify-center gap-3 transition-all duration-300 shadow-xl
+                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-[#25D366] hover:bg-[#128C7E] text-white shadow-[#25D366]/30 border border-[#25D366]/50 active:scale-[0.98]'}`}
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        width="24"
+                        height="24"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        fill="none"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+                      </svg>
+                      إتمام وإرسال الفاتورة عبر WhatsApp
+                    </button>
                   )}
-                </button>
+
+                  {/* Giant Confirm Button */}
+                  <button
+                    disabled={isConfirmDisabled || isSubmitting || confirming}
+                    onClick={handleConfirm}
+                    className={`w-full py-6 rounded-[1.5rem] font-black text-2xl flex items-center justify-center gap-4 transition-all duration-300 shadow-2xl relative overflow-hidden group
+                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_40px_rgba(99,102,241,0.4)] active:scale-[0.98] border border-indigo-400/30'}`}
+                  >
+                    {confirming || isSubmitting ? (
+                      <span className="animate-pulse">جاري التسجيل...</span>
+                    ) : (
+                      <>
+                        <CornerDownLeft
+                          size={28}
+                          strokeWidth={3}
+                          className={
+                            isConfirmDisabled
+                              ? 'opacity-30'
+                              : 'group-hover:-translate-y-1 group-hover:translate-x-1 transition-transform'
+                          }
+                        />
+                        <span>
+                          {total === 0 ? 'تأكيد عملية التسديد' : 'إتمام العملية وطباعة الفاتورة'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           </motion.div>

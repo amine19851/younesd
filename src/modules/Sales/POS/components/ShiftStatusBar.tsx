@@ -1,5 +1,5 @@
 import React, { ReactNode } from 'react';
-import { Clock, User, LogOut, LogIn, Menu } from 'lucide-react';
+import { Clock, User, LogOut, LogIn, Menu, Monitor } from 'lucide-react';
 
 interface ShiftStatusBarProps {
   isShiftOpen: boolean;
@@ -45,6 +45,14 @@ const ShiftStatusBar: React.FC<ShiftStatusBarProps> = ({
       <div className="flex items-center justify-center flex-1">{syncIndicator}</div>
 
       <div className="flex items-center gap-4">
+        <button
+          onClick={() => window.open('/customer-display', '_blank', 'width=1024,height=768')}
+          className="flex items-center gap-2 px-3 py-2 rounded-lg font-bold text-sm bg-indigo-50 text-indigo-600 hover:bg-indigo-100 transition-colors"
+          title="فتح شاشة عرض الزبون"
+        >
+          <Monitor size={18} />
+          شاشة الزبون
+        </button>
         <div className="flex items-center gap-2 text-gray-500 font-medium">
           <Clock size={18} />
           {new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
