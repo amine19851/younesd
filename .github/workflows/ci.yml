@@ -37,8 +37,8 @@ jobs:
 
       - name: '🛡️ Fail-Fast Guard: No Floats in DB Schema'
         run: |
-          echo "Scanning for REAL, FLOAT, or DOUBLE in migrations (excluding historical 0002 freeze and 0017 qty)..."
-          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" --exclude="0017_product_daily_sales.sql" server/migrations/*.sql; then
+          echo "Scanning for REAL, FLOAT, or DOUBLE in migrations (excluding historical 0002 freeze and 0017/0020 qty)..."
+          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" --exclude="0017_product_daily_sales.sql" --exclude="0020_document_items_shadow_ledger.sql" server/migrations/*.sql; then
             echo "❌ CRITICAL VIOLATION: Floating point money paths detected! Use INTEGER (cents) instead."
             echo "See AGENTS.md #Financial invariants"
             exit 1
