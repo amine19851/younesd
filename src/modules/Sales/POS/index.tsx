@@ -20,6 +20,7 @@ import { HoldCartModal } from './components/HoldCartModal';
 import { CashFlowModal } from './components/CashFlowModal';
 import { ShiftOpenModal } from './components/ShiftOpenModal';
 import { ShiftCloseModal } from './components/ShiftCloseModal';
+import { ZReportModal, ZReportData } from './components/ZReportModal';
 import { ShiftsAPI } from '../../../api/client';
 import { useStore, type AppState } from '../../../store/useStore';
 import { posSounds } from '../../../shared/utils/audioUtils';
@@ -110,6 +111,7 @@ export default function POSModule({
   } | null>(null);
   const [isShiftOpenModalOpen, setIsShiftOpenModalOpen] = useState(false);
   const [isShiftCloseModalOpen, setIsShiftCloseModalOpen] = useState(false);
+  const [zReport, setZReport] = useState<ZReportData | null>(null);
 
   useEffect(() => {
     ShiftsAPI.getCurrent()
@@ -636,14 +638,18 @@ export default function POSModule({
         shiftData={currentShift}
         onCloseShift={cash => {
           ShiftsAPI.closeShift(cash).then(res => {
-            if (res?.success) {
+            if (res?.success && res.zReport) {
               setCurrentShift(null);
               setIsShiftCloseModalOpen(false);
-              alert('تم إغلاق الوردية وحفظ تقرير Z بنجاح!');
+              setZReport(res.zReport as ZReportData);
+            } else if (res?.success) {
+              setCurrentShift(null);
+              setIsShiftCloseModalOpen(false);
             }
           });
         }}
       />
+      <ZReportModal isOpen={!!zReport} onClose={() => setZReport(null)} zReport={zReport} />
     </div>
   );
 }
