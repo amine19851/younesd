@@ -14,7 +14,7 @@ CREATE TABLE users (
   created_at TEXT NOT NULL
 );
 
--- Backfill: existing free-text cashierId columns become real foreign keys.
+-- Backfill: existing free-text cashierId columns become actual foreign keys.
 ALTER TABLE documents ADD COLUMN cashier_user_id INTEGER REFERENCES users(id);
 ALTER TABLE shifts ADD COLUMN cashier_user_id INTEGER REFERENCES users(id);
 
