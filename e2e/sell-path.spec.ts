@@ -20,10 +20,11 @@ async function login(page) {
 }
 
 test.beforeAll(async ({ request }) => {
+  // Login with default migration PIN '1234'
   const loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
     data: {
       userId: 1,
-      pin: process.env.E2E_PASS || '0000',
+      pin: '1234',
     },
   });
   if (loginRes.ok()) {
@@ -42,8 +43,8 @@ test.beforeAll(async ({ request }) => {
     // Also, reset must_change_credentials to 0 so we can access POS screen
     await request.post('http://localhost:3000/api/auth/change-pin', {
       data: {
-        currentPin: '0000',
-        newPin: '0000',
+        currentPin: '1234',
+        newPin: process.env.E2E_PASS || '0000',
       },
     });
   } else {
