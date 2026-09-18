@@ -7,6 +7,23 @@ const authRouter = Router();
 const { requirePermission } = require('../middleware/requirePermission');
 const { attachSession } = require('../middleware/attachSession');
 
+authRouter.get('/api/auth/users', (req, res) => {
+  const users = db.prepare('SELECT id, full_name, role_id FROM users WHERE is_active = 1').all();
+  res.json(users.map(u => ({ id: u.id, fullName: u.full_name, roleId: u.role_id })));
+});
+
+authRouter.get('/api/auth/session', attachSession, (req, res) => {
+  if (!req.user) return res.status(401).json({ code: 'UNAUTHENTICATED' });
+  res.json({
+    user: {
+      id: req.user.id,
+      fullName: req.user.fullName,
+      mustChangeCredentials: req.user.mustChangeCredentials,
+      role: req.user.role,
+    },
+  });
+});
+
 authRouter.post('/api/auth/login-pin', async (req, res) => {
   const { userId, pin } = req.body;
   if (!userId || !pin) return res.status(400).json({ code: 'BAD_REQUEST' });

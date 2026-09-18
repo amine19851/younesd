@@ -2,23 +2,33 @@ import { test, expect } from './fixtures';
 
 async function login(page) {
   await page.goto('/');
-  await page.getByTestId('username').fill(process.env.E2E_USER || 'admin');
-  await page.getByTestId('password').fill(process.env.E2E_PASS || 'admin123');
-  await page.getByTestId('login-btn').click();
+
+  // Wait for PinLogin screen
+  await expect(page.getByText('اختر المستخدم')).toBeVisible();
+
+  // Click on the Admin user profile (ID 1)
+  await page.getByText('Admin').click();
+
+  // Enter the PIN (e.g., 0000 since beforeAll sets it to 0000)
+  const pin = process.env.E2E_PASS || '0000';
+  for (const digit of pin) {
+    await page.getByRole('button', { name: digit, exact: true }).click();
+  }
+
+  // Check if we hit the pos screen
   await expect(page.getByTestId('pos-screen')).toBeVisible();
 }
 
 test.beforeAll(async ({ request }) => {
-  const loginRes = await request.post('http://localhost:3000/api/auth/login', {
+  const loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
     data: {
-      username: process.env.E2E_USER || 'admin',
-      password: process.env.E2E_PASS || 'admin123',
+      userId: 1,
+      pin: process.env.E2E_PASS || '0000',
     },
   });
   if (loginRes.ok()) {
-    const { token } = await loginRes.json();
+    // The session cookie is automatically handled by Playwright request context
     await request.post('http://localhost:3000/api/products', {
-      headers: { Authorization: `Bearer ${token}` },
       data: {
         name: 'E2E Test Product',
         buyPrice: 100,
@@ -26,6 +36,14 @@ test.beforeAll(async ({ request }) => {
         barcode: 'E2E-999',
         shopStock: 1000,
         status: 'good',
+      },
+    });
+
+    // Also, reset must_change_credentials to 0 so we can access POS screen
+    await request.post('http://localhost:3000/api/auth/change-pin', {
+      data: {
+        currentPin: '0000',
+        newPin: '0000',
       },
     });
   } else {

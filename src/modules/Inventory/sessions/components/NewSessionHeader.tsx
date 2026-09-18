@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Play, Save } from 'lucide-react';
 import { useNewSessionStore, type NewSessionState } from '../store/useNewSessionStore';
-import { useAuth } from '../../../../store/auth';
+import { useStore } from '../../../../store/useStore';
 import type { CountRow } from '../types';
 
 interface Props {
@@ -13,14 +13,14 @@ export const NewSessionHeader = ({ onSessionComplete }: Props) => {
   const startSession = useNewSessionStore((state: NewSessionState) => state.startSession);
   const setReason = useNewSessionStore((state: NewSessionState) => state.setReason);
   const submitSession = useNewSessionStore((state: NewSessionState) => state.submitSession);
-  const user = useAuth((state: { user: { username?: string } | null }) => state.user);
+  const user = useStore(state => state.currentUser);
 
   const [inputReason, setInputReason] = useState('');
 
   // Auto-start session if none exists
   useEffect(() => {
     if (!draft) {
-      startSession(user?.username || 'unknown', 'جرد دوري');
+      startSession(user?.fullName || 'unknown', 'جرد دوري');
     } else {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setInputReason(draft.reason);

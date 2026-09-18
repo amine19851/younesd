@@ -116,8 +116,11 @@ export interface SettingsSlice {
   loadBackgroundData: () => Promise<void>;
 }
 
+import type { AuthSlice } from './authSlice';
+
 export type AppState = InventorySlice &
   SalesSlice &
   ProcurementSlice &
   TreasurySlice &
-  SettingsSlice;
+  SettingsSlice &
+  AuthSlice;

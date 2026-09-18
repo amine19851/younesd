@@ -169,7 +169,8 @@ const PUBLIC_SETTING_KEYS = new Set([
 // 1. Get all settings
 router.get('/settings', (req, res) => {
   try {
-    const isAdminOrManager = req.user && (req.user.role === 'admin' || req.user.role === 'manager');
+    const role = typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name;
+    const isAdminOrManager = role === 'admin' || role === 'manager';
     const rows = db.prepare('SELECT key, value FROM settings').all();
 
     const safe = {};

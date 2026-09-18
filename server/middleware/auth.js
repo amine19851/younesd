@@ -8,9 +8,19 @@ if (!JWT_SECRET || JWT_SECRET.length < 24) {
   );
 }
 
-const PUBLIC_PATHS = ['/auth/login', '/health', '/ip', '/heartbeat'];
+const PUBLIC_PATHS = [
+  '/auth/login',
+  '/auth/login-pin',
+  '/auth/users',
+  '/auth/logout',
+  '/auth/change-pin',
+  '/health',
+  '/ip',
+  '/heartbeat',
+];
 
 function authMiddleware(req, res, next) {
+  if (req.user) return next();
   if (process.env.NODE_ENV === 'test' && process.env.VITEST) {
     const role = req.headers['x-test-role'] || 'admin';
     req.user = { uid: 999, username: 'test_user', role };
@@ -44,7 +54,8 @@ function authMiddleware(req, res, next) {
 function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
-    if (!roles.includes(req.user.role)) {
+    const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name;
+    if (!roles.includes(role)) {
       return res.status(403).json({ error: 'Insufficient permission for this action' });
     }
     next();

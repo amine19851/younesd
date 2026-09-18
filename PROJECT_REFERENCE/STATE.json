@@ -290,7 +290,11 @@
       "server/migrations/0015_shifts.sql",
       "server/migrations/0016_batches.sql",
       "server/migrations/0017_product_daily_sales.sql",
-      "server/migrations/0018_idempotency.sql"
+      "server/migrations/0018_idempotency.sql",
+      "server/migrations/0019_users_roles.sql",
+      "server/migrations/0020_document_items_shadow_ledger.sql",
+      "server/migrations/0021_sessions.sql",
+      "server/migrations/0022_add_must_change_credentials.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -542,7 +546,11 @@
       "server/migrations/0015_shifts.sql",
       "server/migrations/0016_batches.sql",
       "server/migrations/0017_product_daily_sales.sql",
-      "server/migrations/0018_idempotency.sql"
+      "server/migrations/0018_idempotency.sql",
+      "server/migrations/0019_users_roles.sql",
+      "server/migrations/0020_document_items_shadow_ledger.sql",
+      "server/migrations/0021_sessions.sql",
+      "server/migrations/0022_add_must_change_credentials.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -557,9 +565,9 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0018_idempotency.sql",
+    "latestMigrationFile": "server/migrations/0022_add_must_change_credentials.sql",
     "freshSchemaExpectedUserVersion": 8,
-    "liveDatabaseUserVersion": 18
+    "liveDatabaseUserVersion": 22
   },
   "dirtyLocalRepository": {
     "status": "[LOCAL-RAW][PRESERVED]",

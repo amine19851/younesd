@@ -4,7 +4,7 @@ import React from 'react';
 import { render, act } from '@testing-library/react';
 import App from '../App';
 import * as apiClient from '../api/client';
-import { useAuth } from '../store/auth';
+import { useStore } from '../store/useStore';
 import { io } from 'socket.io-client';
 
 // Mock dependencies
@@ -24,14 +24,29 @@ vi.mock('socket.io-client', () => ({
   })),
 }));
 
-// Provide an empty mock for modules we don't care about rendering
-vi.mock('../modules/Sales/POS', () => ({ default: () => <div>POS</div> }));
-vi.mock('../components/Login', () => ({ default: () => <div>Login</div> }));
+vi.mock('../components/PinLogin', () => ({
+  default: () => <div data-testid="login-screen">PinLogin Screen</div>,
+}));
+vi.mock('../components/Layout', () => ({
+  default: () => <div data-testid="layout">App Layout</div>,
+}));
+vi.mock('../components/SystemDiagnostic', () => ({
+  default: () => <div data-testid="diagnostic">SystemDiagnostic</div>,
+}));
+vi.mock('../components/CommandPalette', () => ({
+  CommandPalette: () => null,
+}));
+vi.mock('../components/DataDoctor', () => ({
+  DataDoctor: () => null,
+}));
+vi.mock('../components/ErrorBoundary', () => ({
+  ErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
+}));
 
 describe('App Boot Auth Gate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useAuth.setState({ user: null });
+    useStore.setState({ currentUser: null });
     localStorage.setItem('younes_server_ip', JSON.stringify('http://localhost:3000'));
   });
 
