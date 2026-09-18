@@ -8,11 +8,10 @@ import toast from 'react-hot-toast';
 import { CustomersAPI, ProductsAPI, getApiBase, apiFetch } from './api/client';
 
 // استيراد المكونات الأساسية (التي يجب تحميلها فوراً)
-import Login from './components/Login';
+import PinLogin from './components/PinLogin';
 import Layout from './components/Layout';
 import SystemDiagnostic from './components/SystemDiagnostic';
-import ChangePasswordScreen from './components/ChangePasswordScreen';
-import { useAuth } from './store/auth';
+import ChangePinScreen from './components/ChangePinScreen';
 import { CommandPalette } from './components/CommandPalette';
 
 // تطبيق التحميل الكسول (Lazy Loading) للمكونات الثقيلة
@@ -192,7 +191,15 @@ function DataDoctor() {
 }
 
 function App() {
-  const { user } = useAuth();
+  const user = useStore(state => state.currentUser);
+  const logout = useStore(state => state.logout);
+  const fetchSession = useStore(state => state.fetchSession);
+
+  const [sessionInitialized, setSessionInitialized] = useState(false);
+
+  useEffect(() => {
+    fetchSession().then(() => setSessionInitialized(true));
+  }, [fetchSession]);
 
   const [forceCrash, setForceCrash] = useState(window.location.hash === '#/__crashtest');
 
@@ -256,7 +263,7 @@ function App() {
 
   useEffect(() => {
     const handleForceLogout = () => {
-      useAuth.getState().logout();
+      useStore.getState().logout();
       window.location.reload();
     };
     window.addEventListener('force-logout', handleForceLogout);
@@ -542,12 +549,20 @@ function App() {
     );
   }
 
-  if (!user) {
-    return <Login onLogin={() => {}} />;
+  if (!sessionInitialized) {
+    return (
+      <div className="h-[100dvh] flex flex-col items-center justify-center bg-slate-50 text-slate-500">
+        <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+      </div>
+    );
   }
 
-  if (user?.mustChangePassword) {
-    return <ChangePasswordScreen onSuccess={() => {}} />;
+  if (!user) {
+    return <PinLogin onLogin={() => {}} />;
+  }
+
+  if (user?.mustChangeCredentials) {
+    return <ChangePinScreen onSuccess={() => {}} />;
   }
 
   return (
@@ -556,7 +571,7 @@ function App() {
       <CommandPalette />
       <div className="relative min-h-screen bg-slate-50 text-slate-800">
         <Layout
-          onLogout={() => useAuth.getState().logout()}
+          onLogout={() => logout()}
           activeTab={activeTab}
           setActiveTab={handleNavigate}
           lang={lang}

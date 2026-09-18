@@ -14,7 +14,7 @@
     "typecheck": "tsc -b --force",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check .",
-    "test:cov": "vitest run --coverage --reporter=default --reporter=json --outputFile=coverage/vitest-report.json",
+    "test:cov": "node -e \"const fs = require('fs'); fs.rmSync('coverage', { recursive: true, force: true });\" && vitest run --coverage --reporter=default --reporter=json --outputFile=coverage/vitest-report.json",
     "build:check": "vite build",
     "deadcode": "knip",
     "deps:check": "depcheck",

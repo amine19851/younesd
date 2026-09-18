@@ -22,7 +22,6 @@ import { ShiftOpenModal } from './components/ShiftOpenModal';
 import { ShiftCloseModal } from './components/ShiftCloseModal';
 import { ShiftsAPI } from '../../../api/client';
 import { useStore, type AppState } from '../../../store/useStore';
-import { useAuth } from '../../../store/auth';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { db } from '../../../db/database';
 import { CustomersAPI, PosAPI } from '../../../api/client';
@@ -56,7 +55,7 @@ export default function POSModule({
   const setHeldCarts = useStore((state: AppState) => state.setHeldCarts);
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
-  const currentUser = useAuth(state => state.user);
+  const currentUser = useStore(state => state.currentUser);
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -234,7 +233,7 @@ export default function POSModule({
       });
   }, [isHoldOpen, setHeldCarts]);
 
-  const cashierName = currentUser?.display_name || currentUser?.username || 'System';
+  const cashierName = currentUser?.fullName || 'System';
 
   const handleConfirmSale = useCheckoutSubmit({
     cartLogic,
@@ -618,11 +617,11 @@ export default function POSModule({
         isOpen={isShiftOpenModalOpen}
         onClose={() => setIsShiftOpenModalOpen(false)}
         onOpenShift={cash => {
-          ShiftsAPI.openShift(currentUser?.username || 'admin', cash).then(res => {
+          ShiftsAPI.openShift(currentUser?.fullName || 'admin', cash).then(res => {
             if (res?.success) {
               setCurrentShift({
                 id: res.shiftId,
-                cashier: currentUser?.username || 'admin',
+                cashier: currentUser?.fullName || 'admin',
                 openedAt: res.openedAt as string,
                 openingCash: res.openingCashCents as number,
               });

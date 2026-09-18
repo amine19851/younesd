@@ -1,6 +1,6 @@
 # Database & Migrations
 
-<!-- vector-sync: commit=59c5ac3 | date=2026-09-11T16:55:13.192Z | branch=main -->
+<!-- vector-sync: commit=7a21798 | date=2026-09-17T17:03:00.865Z | branch=feat/pro-cart-panel-v2 -->
 
 ## File: server/db.js
 
@@ -1263,6 +1263,30 @@ CREATE TABLE IF NOT EXISTS product_batches (
 
 CREATE INDEX IF NOT EXISTS idx_batches_product ON product_batches(productId);
 CREATE INDEX IF NOT EXISTS idx_batches_expiry  ON product_batches(productId, expiryDate);
+
+```
+
+## File: server/migrations/0017_product_daily_sales.sql
+
+```sql
+PRAGMA user_version = 17;
+
+CREATE TABLE IF NOT EXISTS product_daily_sales (
+  productId INTEGER NOT NULL REFERENCES products(id),
+  date TEXT NOT NULL,
+  qty REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (productId, date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_sales_date ON product_daily_sales(date);
+
+```
+
+## File: server/migrations/0018_idempotency.sql
+
+```sql
+ALTER TABLE documents ADD COLUMN idempotencyKey TEXT;
+CREATE UNIQUE INDEX idx_documents_idem ON documents(idempotencyKey) WHERE idempotencyKey IS NOT NULL;
 
 ```
 

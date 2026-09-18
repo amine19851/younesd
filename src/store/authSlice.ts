@@ -1,0 +1,65 @@
+import type { StateCreator } from 'zustand';
+
+export type Role = { id: number; name: string; permissions: string[] };
+export type CurrentUser = {
+  id: number;
+  fullName: string;
+  role: Role;
+  mustChangeCredentials?: boolean;
+};
+
+export type AuthSlice = {
+  currentUser: CurrentUser | null;
+  loginWithPin: (userId: number, pin: string) => Promise<{ ok: boolean; code?: string }>;
+  logout: () => Promise<void>;
+  fetchSession: () => Promise<void>;
+  hasPermission: (permission: string) => boolean;
+};
+
+/**
+ * @contract UI-only mirror of the server session, for conditional rendering.
+ * @invariant Never persisted (no `persist` middleware) — a hard refresh always
+ *            re-derives this from the httpOnly cookie via a real network call,
+ *            never from localStorage. The cookie is the actual security boundary;
+ *            this state is purely a rendering convenience.
+ */
+export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
+  currentUser: null,
+
+  loginWithPin: async (userId, pin) => {
+    const res = await fetch('/api/auth/login-pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ userId, pin }),
+    });
+    if (!res.ok) {
+      const body = (await res.json()) as { code: string };
+      return { ok: false, code: body.code };
+    }
+    const body = (await res.json()) as { user: CurrentUser };
+    set({ currentUser: body.user });
+    return { ok: true };
+  },
+
+  logout: async () => {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    set({ currentUser: null });
+  },
+
+  fetchSession: async () => {
+    try {
+      const res = await fetch('/api/auth/session', { credentials: 'include' });
+      if (res.ok) {
+        const body = (await res.json()) as { user: CurrentUser };
+        set({ currentUser: body.user });
+      } else {
+        set({ currentUser: null });
+      }
+    } catch {
+      set({ currentUser: null });
+    }
+  },
+
+  hasPermission: permission => get().currentUser?.role.permissions.includes(permission) ?? false,
+});

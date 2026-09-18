@@ -83,7 +83,8 @@ router.post('/auth/change-password', authMiddleware, (req, res) => {
 
 // POST /api/auth/backup
 router.post('/auth/backup', authMiddleware, async (req, res) => {
-  if (req.user.role !== 'admin') {
+  const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name;
+  if (role !== 'admin') {
     return res.status(403).json({ error: 'forbidden: admins only' });
   }
   try {
@@ -96,7 +97,8 @@ router.post('/auth/backup', authMiddleware, async (req, res) => {
 });
 // POST /api/auth/recovery-key
 router.post('/auth/recovery-key', authMiddleware, (req, res) => {
-  if (req.user.role !== 'admin') {
+  const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name;
+  if (role !== 'admin') {
     return res.status(403).json({ error: 'forbidden: admins only' });
   }
   try {

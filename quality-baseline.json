@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 146,
-  "tests": 721,
+  "testFiles": 148,
+  "tests": 732,
   "coverage": {
-    "lines": 62.19,
-    "statements": 61.36,
-    "functions": 54.5,
-    "branches": 49.72
+    "lines": 62.83,
+    "statements": 62,
+    "functions": 56.09,
+    "branches": 50.6
   },
   "coverageTolerance": 0.85,
   "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after Treasury Cents Migration"

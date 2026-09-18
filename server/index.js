@@ -67,6 +67,8 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', time: Date.now(), version: process.env.APP_VERSION || 'dev' });
 });
 
+const { attachSession } = require('./middleware/attachSession');
+app.use(attachSession);
 app.use('/api', authMiddleware);
 
 // AI routes (ai/generate, ocr/*, predictive-restock, voice-command, upload-bulk, fetch-temp-image, bulk-auto-*)
@@ -111,8 +113,13 @@ const importRoutes = require('./routes/importRoutes');
 if (importRoutes.setIo) importRoutes.setIo(io);
 app.use('/api/import', importRoutes);
 
+// auth endpoints (JWT legacy)
 const authRoutes = require('./routes/authRoutes');
 app.use('/api', authRoutes);
+
+// session & identity (New V2 auth)
+const authRoutesV2 = require('./routes/auth.routes');
+app.use(authRoutesV2);
 
 const usersRoutes = require('./routes/usersRoutes');
 app.use('/api', usersRoutes);

@@ -1,9 +1,9 @@
 import type { Customer, ErpDocument, Product } from '../shared/types';
 
-const RAW_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000';
+const RAW_BASE = import.meta.env.VITE_API_URL || '';
 export const API_BASE = RAW_BASE.replace(/\/+$/, '');
 export function getApiBase(): string {
-  return API_BASE;
+  return API_BASE || window.location.origin;
 }
 
 export class AppError extends Error {
@@ -57,6 +57,7 @@ export async function apiFetch<T = unknown>(
         method,
         signal: controller.signal,
         headers: customHeaders,
+        credentials: 'include',
       });
       const contentType = res.headers.get('content-type') ?? '';
       const isJson = contentType.includes('application/json');

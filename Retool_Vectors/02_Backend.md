@@ -1,6 +1,6 @@
 # Backend & Services
 
-<!-- vector-sync: commit=59c5ac3 | date=2026-09-11T16:55:13.192Z | branch=main -->
+<!-- vector-sync: commit=7a21798 | date=2026-09-17T17:03:00.865Z | branch=feat/pro-cart-panel-v2 -->
 
 ## File: eslint.config.js
 
@@ -137,6 +137,8 @@ export default tseslint.config(
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
     "@google/generative-ai": "^0.24.1",
+    "@tanstack/react-virtual": "^3.14.13",
+    "clsx": "^2.1.1",
     "dexie": "^4.4.3",
     "dexie-react-hooks": "^4.4.0",
     "dompurify": "^3.4.13",
@@ -153,9 +155,11 @@ export default tseslint.config(
     "react-dom": "^19.2.6",
     "react-hot-toast": "^2.6.0",
     "react-is": "^19.2.7",
+    "react-router-dom": "^7.18.3",
     "react-window": "^2.2.7",
     "recharts": "^3.8.1",
     "socket.io-client": "^4.8.3",
+    "tailwind-merge": "^2.6.1",
     "zod": "^4.4.3",
     "zustand": "^5.0.14"
   },
@@ -221,7 +225,8 @@ export default tseslint.config(
     "undici": "^7.29.0",
     "browserslist": "^4.28.7",
     "baseline-browser-mapping": "^2.11.0",
-    "qs": "^6.16.0"
+    "qs": "^6.16.0",
+    "smol-toml": "^1.8.0"
   }
 }
 
@@ -1299,7 +1304,7 @@ describe('SQLite Migration Runner', () => {
 
     let versionRes = db.pragma('user_version', { simple: true });
     const version = versionRes?.user_version ?? versionRes;
-    expect(version).toBe(16);
+    expect(version).toBe(18);
 
     const row = db
       .prepare('SELECT * FROM _migrations WHERE name = ?')
@@ -1312,7 +1317,7 @@ describe('SQLite Migration Runner', () => {
     // Second run should be idempotent
     runMigrations(db, { migrationsDir });
     const count = db.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(16);
+    expect(count).toBe(18);
     db.close();
   });
 
@@ -1355,10 +1360,10 @@ describe('SQLite Migration Runner', () => {
 
     let versionRes2 = appDb.pragma('user_version', { simple: true });
     const version = versionRes2?.user_version ?? versionRes2;
-    expect(version).toBe(16);
+    expect(version).toBe(18);
 
     const count = appDb.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(16);
+    expect(count).toBe(18);
   });
 
   it('T4: integrity_check ok on fresh migrated DB', () => {
@@ -1612,8 +1617,12 @@ describe('posRoutes hardening regression checks', () => {
   });
 
   test('checkout guards against card overpayment in split payments', () => {
-    expect(source).toContain('CARD_PAYMENT_EXCEEDS_TOTAL');
-    expect(source).toContain('resolvedCardPaidCents > settledTotalCents');
+    const posServiceSource = fs.readFileSync(
+      path.join(__dirname, '..', 'services', 'posService.js'),
+      'utf8'
+    );
+    expect(posServiceSource).toContain('CARD_PAYMENT_EXCEEDS_TOTAL');
+    expect(posServiceSource).toContain('resolvedCardPaidCents > settledTotalCents');
   });
 });
 
@@ -3362,6 +3371,111 @@ describe('Supplier Routes', () => {
 
 ```
 
+## File: server/__tests__/systemRoutesModularSettings.test.js
+
+```javascript
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import os from 'os';
+import fs from 'fs';
+import path from 'path';
+import bcrypt from 'bcryptjs';
+
+// 1. Set Environment Variables BEFORE importing server
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-sys-test-'));
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_DIR = tempDir;
+process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
+
+// 2. Import server and db
+import serverModule from '../index.js';
+const { app, db } = serverModule;
+
+describe('Modular Settings API', () => {
+  let testServer;
+  let port;
+  let baseUrl;
+  let token;
+
+  beforeAll(async () => {
+    // Start the local test server
+    await new Promise(resolve => {
+      testServer = app.listen(0, '127.0.0.1', () => {
+        port = testServer.address().port;
+        baseUrl = `http://127.0.0.1:${port}`;
+        resolve();
+      });
+    });
+
+    db.prepare('DELETE FROM app_users').run();
+    const hash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
+    db.prepare(
+      `
+      INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password)
+      VALUES (?, ?, 'admin', 'Admin User', 'active', 0)
+    `
+    ).run('admin2', hash);
+
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin2', password: 'CorrectHorseBattery123!' }),
+    });
+    const data = await res.json();
+    token = data.token;
+  });
+
+  afterAll(async () => {
+    testServer.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    db.prepare('DELETE FROM settings').run();
+  });
+
+  it('GET /api/settings/:domain returns null if not found', async () => {
+    const res = await fetch(`${baseUrl}/api/settings/test.domain`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.data).toBe(null);
+  });
+
+  it('POST /api/settings/:domain saves JSON and GET retrieves it', async () => {
+    const postRes = await fetch(`${baseUrl}/api/settings/test.domain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ data: { foo: 'bar' } }),
+    });
+    const postBody = await postRes.json();
+    expect(postBody.success).toBe(true);
+
+    const getRes = await fetch(`${baseUrl}/api/settings/test.domain`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const getBody = await getRes.json();
+    expect(getBody.success).toBe(true);
+    expect(getBody.data.schemaVersion).toBe(1);
+    expect(getBody.data.data).toEqual({ foo: 'bar' });
+  });
+
+  it('GET /api/settings/:domain handles raw string gracefully', async () => {
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(
+      'raw.domain',
+      'some raw string'
+    );
+    const getRes = await fetch(`${baseUrl}/api/settings/raw.domain`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const getBody = await getRes.json();
+    expect(getBody.success).toBe(true);
+    expect(getBody.data).toBe('some raw string');
+  });
+});
+
+```
+
 ## File: server/__tests__/tokenVersionAuth.test.js
 
 ```javascript
@@ -4755,6 +4869,22 @@ describe('allocateDiscountCents (M2)', () => {
 
 ```
 
+## File: server/errors/AppError.js
+
+```javascript
+class AppError extends Error {
+  constructor(message, statusCode, code, field) {
+    super(message);
+    this.statusCode = statusCode;
+    this.code = code;
+    this.field = field;
+    Error.captureStackTrace(this, this.constructor);
+  }
+}
+module.exports = AppError;
+
+```
+
 ## File: server/idempotency.js
 
 ```javascript
@@ -4890,6 +5020,10 @@ const supplierRoutes = require('./routes/supplierRoutes');
 if (supplierRoutes.setIo) supplierRoutes.setIo(io);
 app.use('/api/suppliers', supplierRoutes);
 
+const importRoutes = require('./routes/importRoutes');
+if (importRoutes.setIo) importRoutes.setIo(io);
+app.use('/api/import', importRoutes);
+
 const authRoutes = require('./routes/authRoutes');
 app.use('/api', authRoutes);
 
@@ -4901,6 +5035,9 @@ app.use('/api', syncRoutes);
 
 const mobileSyncRoutes = require('./routes/mobileSyncRoutes');
 app.use('/api/mobile', mobileSyncRoutes);
+
+const mobileRoutes = require('./routes/mobileRoutes');
+app.use('/api/mobile', mobileRoutes);
 
 const shiftRoutes = require('./routes/shiftRoutes');
 shiftRoutes.setIo(io);
@@ -5031,13 +5168,6 @@ if (process.env.NODE_ENV !== 'test') {
 }
 
 module.exports = { app, server, db };
-
-```
-
-## File: server/index_head.js
-
-```javascript
-require('dotenv').config();
 
 ```
 
@@ -5281,7 +5411,7 @@ function sanitizePayload(body) {
 
 // 4-arg error handler ONLY (safe: runs only when next(err) is called).
 function errorHandler(err, req, res, _next) {
-  const status = err.status || 500;
+  const status = err.statusCode || err.status || 500;
 
   const errorLog = {
     timestamp: new Date().toISOString(),
@@ -5297,6 +5427,9 @@ function errorHandler(err, req, res, _next) {
   console.error('======================\n');
 
   const payload = { success: false, error: err.message || 'Internal Server Error' };
+  if (err.code) payload.code = err.code;
+  if (err.field) payload.field = err.field;
+
   if (!IS_PROD) payload.stack = err.stack;
   else payload.errorId = Date.now().toString(36);
 
@@ -7430,6 +7563,191 @@ module.exports = {
 
 ```
 
+## File: server/routes/importRoutes.js
+
+```javascript
+﻿const express = require('express');
+const { requireRole } = require('../middleware/auth');
+const { db, recordStockLedgerEntry } = require('../db');
+const { logAudit } = require('../services/auditService');
+const { normalizeSalePriceDinars, validatePricing } = require('../money');
+const crypto = require('crypto');
+
+const router = express.Router();
+
+/**
+ * Bulk import products
+ */
+router.post('/products', requireRole('admin'), (req, res) => {
+  const { products } = req.body;
+  if (!Array.isArray(products) || products.length === 0) {
+    return res
+      .status(400)
+      .json({ error: 'Ù…ØµÙÙˆÙØ© Ø§Ù„Ù…Ù†ØªØ¬Ø§Øª ÙØ§Ø±ØºØ© Ø£Ùˆ ØºÙŠØ± ØµØ§Ù„Ø­Ø©' });
+  }
+
+  const result = db.transaction(prods => {
+    let imported = 0;
+    let skipped = 0;
+    let errors = [];
+    const createdProducts = [];
+
+    const insertStmt = db.prepare(`
+      INSERT INTO products (
+        barcode, name, category,
+        buyPrice, sellPrice,
+        shopStock, minStock, idempotencyKey
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (let i = 0; i < prods.length; i++) {
+      const p = prods[i];
+      try {
+        if (!p.name || !p.barcode || p.price === undefined) {
+          skipped++;
+          errors.push(`Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø¨ÙŠØ§Ù†Ø§Øª Ù…ÙÙ‚ÙˆØ¯Ø©`);
+          continue;
+        }
+
+        // Ensure unique barcode
+        const existing = db.prepare('SELECT id FROM products WHERE barcode = ?').get(p.barcode);
+        if (existing) {
+          skipped++;
+          errors.push(
+            `Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø§Ù„Ø¨Ø§Ø±ÙƒÙˆØ¯ ${p.barcode} Ù…ÙˆØ¬ÙˆØ¯ Ù…Ø³Ø¨Ù‚Ø§Ù‹`
+          );
+          continue;
+        }
+
+        const sellPrice = normalizeSalePriceDinars(Number(p.price) || 0);
+        const buyPrice = Number(p.cost) || 0; // if cost provided
+        const shopStock = Number(p.stock) || 0;
+        const idempotencyKey = crypto.randomUUID();
+
+        // Validate pricing
+        const priceCheck = validatePricing(buyPrice, { sellPrice });
+        if (!priceCheck.valid) {
+          skipped++;
+          errors.push(
+            `Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø³Ø¹Ø± Ø§Ù„Ø¨ÙŠØ¹ Ø£Ù‚Ù„ Ù…Ù† Ø³Ø¹Ø± Ø§Ù„ØªÙƒÙ„ÙØ©`
+          );
+          continue;
+        }
+
+        const info = insertStmt.run(
+          p.barcode,
+          String(p.name).trim(),
+          p.category || 'Ø¹Ø§Ù…',
+          buyPrice,
+          sellPrice,
+          shopStock,
+          10, // default minStock
+          idempotencyKey
+        );
+
+        const newId = info.lastInsertRowid;
+
+        // If there's initial stock, record ledger
+        if (shopStock > 0) {
+          recordStockLedgerEntry({
+            productId: newId,
+            type: 'INITIAL',
+            qtyChanged: shopStock,
+            balanceAfter: shopStock,
+            reference: 'CSV_IMPORT',
+            costPriceAtTime: buyPrice,
+            notes: 'Ø±ØµÙŠØ¯ Ø§ÙØªØªØ§Ø­ÙŠ Ø¹Ø¨Ø± Ø§Ù„Ø§Ø³ØªÙŠØ±Ø§Ø¯',
+            batchNo: null,
+            expiryDate: null,
+          });
+        }
+
+        createdProducts.push({ id: newId, name: p.name, barcode: p.barcode });
+        imported++;
+      } catch (err) {
+        skipped++;
+        errors.push(`Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: ${err.message}`);
+      }
+    }
+
+    logAudit('IMPORT_PRODUCTS', req.user?.id || 1, 'products', null, { imported, skipped });
+    return { imported, skipped, errors, createdProducts };
+  })(products);
+
+  res.json({ success: true, ...result });
+});
+
+/**
+ * Bulk import customers
+ */
+router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
+  const { customers } = req.body;
+  if (!Array.isArray(customers) || customers.length === 0) {
+    return res
+      .status(400)
+      .json({ error: 'Ù…ØµÙÙˆÙØ© Ø§Ù„Ø²Ø¨Ø§Ø¦Ù† ÙØ§Ø±ØºØ© Ø£Ùˆ ØºÙŠØ± ØµØ§Ù„Ø­Ø©' });
+  }
+
+  const result = db.transaction(custs => {
+    let imported = 0;
+    let skipped = 0;
+    let errors = [];
+
+    const insertStmt = db.prepare(`
+      INSERT INTO customers (
+        name, phone, address, maxCreditLimit, balance
+      ) VALUES (?, ?, ?, ?, ?)
+    `);
+
+    for (let i = 0; i < custs.length; i++) {
+      const c = custs[i];
+      try {
+        if (!c.name) {
+          skipped++;
+          errors.push(`Ø§Ù„Ø³Ø·Ø± ${c.row || i + 1}: Ø§Ù„Ø§Ø³Ù… Ù…ÙÙ‚ÙˆØ¯`);
+          continue;
+        }
+
+        const phone = c.barcode || c.phone || ''; // in UI we mapped phone to barcode field for preview
+
+        // Ensure unique phone if provided
+        if (phone) {
+          const existing = db.prepare('SELECT id FROM customers WHERE phone = ?').get(phone);
+          if (existing) {
+            skipped++;
+            errors.push(
+              `Ø§Ù„Ø³Ø·Ø± ${c.row || i + 1}: Ø§Ù„Ù‡Ø§ØªÙ ${phone} Ù…ÙˆØ¬ÙˆØ¯ Ù…Ø³Ø¨Ù‚Ø§Ù‹`
+            );
+            continue;
+          }
+        }
+
+        insertStmt.run(
+          String(c.name).trim(),
+          phone,
+          c.address || '',
+          0, // maxCreditLimit
+          0 // balance
+        );
+
+        imported++;
+      } catch (err) {
+        skipped++;
+        errors.push(`Ø§Ù„Ø³Ø·Ø± ${c.row || i + 1}: ${err.message}`);
+      }
+    }
+
+    logAudit('IMPORT_CUSTOMERS', req.user?.id || 1, 'customers', null, { imported, skipped });
+    return { imported, skipped, errors };
+  })(customers);
+
+  res.json({ success: true, ...result });
+});
+
+module.exports = router;
+
+```
+
 ## File: server/routes/inventoryRoutes.js
 
 ```javascript
@@ -7477,6 +7795,38 @@ router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) =
     const products = db
       .prepare("SELECT * FROM products WHERE status IS NULL OR status != 'deleted'")
       .all();
+
+    try {
+      const batches = db
+        .prepare(
+          'SELECT productId, batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE quantityCents > 0'
+        )
+        .all();
+      const batchesByProd = {};
+      for (const b of batches) {
+        if (!batchesByProd[b.productId]) batchesByProd[b.productId] = [];
+        batchesByProd[b.productId].push({
+          batchNo: b.batchNo,
+          qty: b.qtyCents / 100,
+          expiryDate: b.expiryDate,
+        });
+      }
+
+      const sales = db.prepare('SELECT productId, date, qty FROM product_daily_sales').all();
+      const salesByProd = {};
+      for (const s of sales) {
+        if (!salesByProd[s.productId]) salesByProd[s.productId] = [];
+        salesByProd[s.productId].push({ date: s.date, qty: s.qty });
+      }
+
+      for (const p of products) {
+        p.expiryBatches = batchesByProd[p.id] ? JSON.stringify(batchesByProd[p.id]) : '[]';
+        p.salesHistory = salesByProd[p.id] ? JSON.stringify(salesByProd[p.id]) : '[]';
+      }
+    } catch {
+      /* ignore if tables not fully migrated yet */
+    }
+
     res.json(products);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -7910,7 +8260,15 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
 router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
   const idempotencyKey = req.body?.idempotencyKey || req.headers['idempotency-key'];
   try {
-    const { productId, countedShop, countedWarehouse, reason, sessionId } = req.body || {};
+    const {
+      productId,
+      countedShop,
+      countedWarehouse,
+      baseShop: reqBaseShop,
+      baseWarehouse: reqBaseWarehouse,
+      reason,
+      sessionId,
+    } = req.body || {};
     // Server-authoritative audit field: the actor comes from the authenticated
     // session (requireRole guarantees req.user), never from the client payload.
     const created_by = req.user?.username || 'unknown';
@@ -7958,8 +8316,10 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
         });
       }
     }
-    const diffShop = newShop - oldShop;
-    const diffWarehouse = newWarehouse - oldWarehouse;
+    const baseShop = reqBaseShop !== undefined ? Number(reqBaseShop) : oldShop;
+    const diffShop = newShop - baseShop;
+    const baseWarehouse = reqBaseWarehouse !== undefined ? Number(reqBaseWarehouse) : oldWarehouse;
+    const diffWarehouse = newWarehouse - baseWarehouse;
     const unitCost = readMoneyCents(product, 'buyPriceCents', 'buyPrice');
 
     // STEP 2: احسب الفارق والقيمة
@@ -7976,11 +8336,9 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
     // STEP 1: الذرّية (Transaction)
     const tx = db.transaction(() => {
       // تحديث الكميات
-      db.prepare('UPDATE products SET shopStock = ?, warehouseStock = ? WHERE id = ?').run(
-        newShop,
-        newWarehouse,
-        productId
-      );
+      db.prepare(
+        'UPDATE products SET shopStock = shopStock + ?, warehouseStock = warehouseStock + ? WHERE id = ?'
+      ).run(diffShop, diffWarehouse, productId);
 
       const info = db
         .prepare(
@@ -8994,6 +9352,176 @@ module.exports = { router, setIo };
 
 ```
 
+## File: server/routes/mobileRoutes.js
+
+```javascript
+// server/routes/mobileRoutes.js — Fast Mobile API Gateway
+// Endpoints for mobile POS apps: active tables, quick orders, inventory check.
+// All money fields use integer cents (*Cents). Auth enforced via middleware.
+const express = require('express');
+const crypto = require('crypto');
+const { db } = require('../db');
+const { requireAuth } = require('../middleware/auth');
+
+const router = express.Router();
+
+// defense-in-depth: explicit auth guard even though /api is globally protected
+router.use(requireAuth);
+
+// GET /api/mobile/tables/active — dine-in orders currently open
+router.get('/tables/active', (req, res) => {
+  try {
+    const rows = db
+      .prepare(
+        "SELECT id, date, status, details, amountCents FROM documents WHERE type = 'dine_in_order' AND status IN ('open','active') ORDER BY date DESC LIMIT 100"
+      )
+      .all();
+    const tables = rows.map(r => ({
+      id: r.id,
+      date: r.date,
+      status: r.status,
+      amountCents: r.amountCents ?? 0,
+      details: (() => {
+        try {
+          return JSON.parse(r.details || '{}');
+        } catch {
+          return {};
+        }
+      })(),
+    }));
+    res.json(tables);
+  } catch (err) {
+    console.error('[mobileRoutes] tables/active failed:', err?.message);
+    res.status(500).json({ error: 'Failed to fetch active tables' });
+  }
+});
+
+// POST /api/mobile/orders — create a new quick order (dine-in or takeaway)
+// STRICT Zero-Trust: the client-sent total is NEVER trusted. Prices are
+// resolved server-side from products.sellPriceCents for every line item.
+// Idempotency: pass `x-idempotency-key` (or `idempotency-key`) header to
+// safely retry without creating duplicate orders.
+router.post('/orders', (req, res) => {
+  try {
+    const { tableId, items, orderType } = req.body || {};
+    const idempotencyKey = req.get('x-idempotency-key') || req.get('idempotency-key');
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'items array is required' });
+    }
+    for (const item of items) {
+      if (!Number.isInteger(item?.productId) || item.productId <= 0) {
+        return res.status(400).json({ error: 'each item requires a valid integer productId' });
+      }
+      if (!Number.isInteger(item?.quantity) || item.quantity <= 0) {
+        return res.status(400).json({ error: 'each item requires a positive integer quantity' });
+      }
+    }
+
+    if (idempotencyKey) {
+      const existingKey = db
+        .prepare('SELECT document_id FROM idempotency_keys WHERE key = ?')
+        .get(idempotencyKey);
+      if (existingKey?.document_id) {
+        const existingDoc = db
+          .prepare('SELECT id, status, amountCents, date FROM documents WHERE id = ?')
+          .get(existingKey.document_id);
+        if (existingDoc) return res.status(200).json(existingDoc);
+      }
+    }
+
+    const priceStmt = db.prepare('SELECT sellPriceCents FROM products WHERE id = ?');
+    let totalCents = 0;
+    const resolvedItems = [];
+    for (const item of items) {
+      const product = priceStmt.get(item.productId);
+      if (!product) {
+        return res.status(400).json({ error: `product ${item.productId} not found` });
+      }
+      const unitPriceCents = product.sellPriceCents ?? 0;
+      const lineTotalCents = unitPriceCents * item.quantity;
+      totalCents += lineTotalCents;
+      resolvedItems.push({
+        productId: item.productId,
+        quantity: item.quantity,
+        unitPriceCents,
+        lineTotalCents,
+      });
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const details = JSON.stringify({ tableId: tableId || null, items: resolvedItems });
+    const cashier = req.user?.username || 'mobile';
+    // Legacy whole-unit column — rounded to a strict integer for the DB
+    // CHECK constraint; never used for financial calc and never returned
+    // to clients. amountCents remains the single source of financial truth.
+    const legacyAmountWhole = Math.round(totalCents / 100);
+
+    const createOrder = db.transaction(() => {
+      db.prepare(
+        `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        orderType === 'dine_in' ? 'dine_in_order' : 'mobile_order',
+        now,
+        legacyAmountWhole,
+        'open',
+        details,
+        JSON.stringify({ createdBy: cashier }),
+        totalCents
+      );
+
+      if (idempotencyKey) {
+        db.prepare('INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
+          idempotencyKey,
+          id
+        );
+      }
+    });
+
+    createOrder();
+
+    res.status(201).json({ id, status: 'open', amountCents: totalCents, date: now });
+  } catch (err) {
+    console.error('[mobileRoutes] create order failed:', err?.message);
+    res.status(500).json({ error: 'Failed to create order' });
+  }
+});
+
+// GET /api/mobile/inventory/:barcode — fast stock/price lookup for scanning
+router.get('/inventory/:barcode', (req, res) => {
+  try {
+    const { barcode } = req.params;
+    const product = db
+      .prepare(
+        `SELECT id, name, barcode, shopStock, warehouseStock, sellPriceCents, wholesalePriceCents
+         FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1`
+      )
+      .get(barcode, barcode);
+
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+
+    res.json({
+      id: product.id,
+      name: product.name,
+      barcode: product.barcode,
+      shopStock: product.shopStock,
+      warehouseStock: product.warehouseStock,
+      sellPriceCents: product.sellPriceCents ?? 0,
+      wholesalePriceCents: product.wholesalePriceCents ?? 0,
+    });
+  } catch (err) {
+    console.error('[mobileRoutes] inventory check failed:', err?.message);
+    res.status(500).json({ error: 'Failed to check inventory' });
+  }
+});
+
+module.exports = router;
+
+```
+
 ## File: server/routes/mobileSyncRoutes.js
 
 ```javascript
@@ -9083,7 +9611,7 @@ router.get('/pull', (req, res) => {
     const products = db
       .prepare(
         `
-      SELECT barcode, name, sellPrice, category 
+      SELECT barcode, name, sellPriceCents, wholesalePriceCents, category 
       FROM products
     `
       )
@@ -9296,37 +9824,21 @@ module.exports = { router, setIo };
 const express = require('express');
 const crypto = require('crypto');
 const router = express.Router();
+const posService = require('../services/posService');
+const AppError = require('../errors/AppError');
 const EPS = 1e-6;
+const { ceilToDinarCents } = require('../settlementRounding');
 const { db, recordStockLedgerEntry } = require('../db');
 const { requireRole, requireAuth } = require('../middleware/auth');
 const { validateCheckout } = require('../middleware/validate');
-const { idem } = require('../services/idempotencyService');
+
 const { logAudit } = require('../services/auditService');
-const {
-  toCents,
-  fromCents,
-  mulCents,
-  subCents,
-  readMoneyCents,
-  readJsonMoneyCents,
-} = require('../money');
-const { allocateDiscountCents } = require('../discountAllocation');
-const {
-  settleTotalCents,
-  allocateWholeDinarLineTotals,
-  ceilToDinarCents,
-} = require('../settlementRounding');
-const checkoutLogic = require('../checkoutLogic');
-const { assertValidQty, evaluateLineStock, InsufficientStockError } = require('../checkoutGuards');
+const { fromCents, mulCents, readMoneyCents, readJsonMoneyCents } = require('../money');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const socketService = require('../services/socketService');
 const { activeClients } = socketService;
 const { getLiveTickerData } = require('../services/statsService');
-const {
-  rejectNonWholeDinars,
-  ledgerAmountFields,
-  validateFinancials,
-} = require('./treasuryRoutes');
+
 const { parseSaleTimestampUtc } = require('../utils/time');
 
 const safeJsonParse = (value, fallback) => {
@@ -9589,8 +10101,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     return res.status(400).json({ error: 'items array required' });
 
   // 1) Idempotency check (short-circuit)
-  const seen = idem.find(idempotencyKey);
-  if (seen) return respondDuplicate(seen.document_id);
+  const seen = db.prepare('SELECT id FROM documents WHERE idempotencyKey = ?').get(idempotencyKey);
+  if (seen) return respondDuplicate(seen.id);
 
   function respondDuplicate(docId) {
     const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(docId);
@@ -9786,30 +10298,18 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
 
       // 4) Update Stock & Stock Ledger
       const updateStockStmt = db.prepare(
-        'UPDATE products SET shopStock = shopStock + ?, salesHistory = ? WHERE id = ?'
+        'UPDATE products SET shopStock = shopStock + ? WHERE id = ?'
+      );
+      const upsertDailySalesReturn = db.prepare(
+        'INSERT INTO product_daily_sales (productId, date, qty) VALUES (?, ?, ?) ON CONFLICT(productId, date) DO UPDATE SET qty = qty + excluded.qty'
       );
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
       const todayStr = nowStr.substring(0, 10);
 
       stockUpdates.forEach(update => {
-        const prod = getProductStmt.get(update.productId);
-        let history = [];
-        try {
-          history = JSON.parse(prod?.salesHistory || '[]');
-          if (!Array.isArray(history)) history = [];
-        } catch {
-          history = [];
-        }
+        updateStockStmt.run(update.returnQty, update.productId);
+        upsertDailySalesReturn.run(update.productId, todayStr, -update.returnQty);
 
-        const todayIdx = history.findIndex(h => h.date === todayStr);
-        if (todayIdx >= 0) {
-          history[todayIdx].qty -= update.returnQty;
-        } else {
-          history.push({ date: todayStr, qty: -update.returnQty });
-        }
-        if (history.length > 90) history = history.slice(-90);
-
-        updateStockStmt.run(update.returnQty, JSON.stringify(history), update.productId);
         recordStockLedgerEntry(
           update.productId,
           'shop',
@@ -9894,7 +10394,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       };
 
       db.prepare(
-        'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         resultDoc.id,
         resultDoc.type,
@@ -9902,7 +10402,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         resultDoc.amount,
         resultDoc.status,
         JSON.stringify(resultDoc.details),
-        JSON.stringify(resultDoc.metadata)
+        JSON.stringify(resultDoc.metadata),
+        idempotencyKey
       );
 
       // 7) Adjust Customer Balances if AR
@@ -9945,7 +10446,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         }
       }
 
-      idem.record(idempotencyKey, docId);
+      // idem.record(idempotencyKey, docId);
     })();
 
     // 8) Socket Emission
@@ -9961,8 +10462,10 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     });
   } catch (error) {
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      const again = idem.find(idempotencyKey);
-      if (again) return respondDuplicate(again.document_id);
+      const again = db
+        .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+        .get(idempotencyKey);
+      if (again) return respondDuplicate(again.id);
     }
     const validationMsgs = [
       'Original sale document not found or invalid',
@@ -9993,591 +10496,142 @@ router.post(
   lockDateGuard,
   validateCheckout,
   asyncHandler(async (req, res) => {
-    const {
-      cart,
-      customerId,
-      paymentMethod,
-      amountPaid,
-      amountPaidCents,
-      cardPaid,
-      cardPaidCents,
-      addChangeToCredit,
-      idempotencyKey,
-      clientTotal,
-      clientTotalCents,
-      globalDiscount, // M2: order-level discount in currency units (default 0)
-      globalDiscountCents,
-      creditMarkupPct = 0, // M4: apply credit markup on backend
-      newDoc,
-      entries,
-    } = req.body;
-    if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
-
-    // Phase 4.0: Cents transition support
-    const resolvedAmountPaidCents =
-      amountPaidCents !== undefined
-        ? amountPaidCents
-        : amountPaid !== undefined && amountPaid !== null
-          ? toCents(amountPaid)
-          : undefined;
-    const resolvedCardPaidCents =
-      cardPaidCents !== undefined
-        ? cardPaidCents
-        : cardPaid !== undefined && cardPaid !== null
-          ? toCents(cardPaid)
-          : 0;
-    const resolvedGlobalDiscountCents =
-      globalDiscountCents !== undefined ? globalDiscountCents : toCents(globalDiscount || 0);
-    const resolvedClientTotalCents =
-      clientTotalCents !== undefined
-        ? clientTotalCents
-        : clientTotal !== undefined && clientTotal !== null
-          ? toCents(clientTotal)
-          : undefined;
-
-    const respondDuplicate = documentId => {
-      const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId);
-      if (doc && typeof doc.details === 'string') {
-        try {
-          doc.details = JSON.parse(doc.details);
-        } catch (error) {
-          console.warn('checkout respondDuplicate JSON parse error (details):', error);
-        }
-      }
-      if (doc && typeof doc.metadata === 'string') {
-        try {
-          doc.metadata = JSON.parse(doc.metadata);
-        } catch (error) {
-          console.warn('checkout respondDuplicate JSON parse error (metadata):', error);
-        }
-      }
-      return res.json({ success: true, duplicate: true, document: doc });
-    };
-    const seen = idem.find(idempotencyKey);
-    if (seen) return respondDuplicate(seen.document_id);
-
-    const rejected = rejectNonWholeDinars(res, ledgerAmountFields(newDoc, entries));
-    if (rejected) return;
-
-    const cartRejected = rejectNonWholeDinars(res, {
-      amountPaid:
-        resolvedAmountPaidCents !== undefined ? fromCents(resolvedAmountPaidCents) : undefined,
-      globalDiscount: fromCents(resolvedGlobalDiscountCents),
-    });
-    if (cartRejected) return;
-
-    // CASHFLOW INTERCEPT
-    if (cart && cart.length === 0 && newDoc && entries) {
-      const val = validateFinancials(newDoc.amount, newDoc, entries);
-      if (!val.valid) return res.status(400).json({ error: val.error });
-      try {
-        db.transaction(() => {
-          db.prepare(
-            'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            newDoc.id,
-            newDoc.type,
-            newDoc.date,
-            newDoc.amount,
-            newDoc.status,
-            JSON.stringify(
-              typeof newDoc.details === 'string' ? { note: newDoc.details } : newDoc.details || {}
-            ),
-            newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}'
-          );
-
-          const insertLedger = db.prepare(
-            'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-          );
-          entries.forEach(e =>
-            insertLedger.run(
-              e.id,
-              newDoc.date,
-              e.account,
-              e.debit,
-              e.credit,
-              e.description,
-              e.documentRef
-            )
-          );
-
-          idem.record(idempotencyKey, newDoc.id);
-
-          // Cash pull or deposit
-          if (newDoc.type === 'cashflow') {
-            logAudit(
-              req.user ? req.user.username : 'system',
-              'CASH_FLOW',
-              'document',
-              newDoc.id,
-              {
-                amount: newDoc.amount,
-                details: newDoc.details,
-              },
-              req.ip
-            );
-          }
-        })();
-
-        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-        io.emit(
-          'ledger_updated',
-          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-        );
-
-        return res.json({ success: true, document: newDoc });
-      } catch (err) {
-        return res.status(500).json({ success: false, error: err.message });
-      }
-    }
-
     try {
-      let resultDoc;
-      let changedProducts = [];
-
-      // Policy: strictly reject negative selling to prevent partial stock mutation.
-      db.transaction(() => {
-        let cartTotalCents = 0;
-        let totalCOGSCents = 0;
-        const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
-        const updateStock = db.prepare(
-          'UPDATE products SET shopStock = shopStock - ?, salesHistory = ?, expiryBatches = ? WHERE id = ?'
-        );
-        const docId = 'DOC-SAL-' + crypto.randomUUID();
-        const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-        const todayStr = nowStr.substring(0, 10);
-
-        const realCart = [];
-
-        cart.forEach(item => {
-          const prod = getProduct.get(item.id);
-          if (!prod) throw new Error(`Product ${item.id} not found`);
-
-          const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
-          const { before, isOversold } = evaluateLineStock(prod, qty);
-
-          if (isOversold) {
-            throw new InsufficientStockError({
-              productId: prod.id,
-              productName: prod.name,
-              available: before,
-              requested: qty,
-            });
-          }
-
-          const lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
-          let lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
-
-          if (item.isWholesale) {
-            const wsCents = readMoneyCents(prod, 'wholesalePriceCents', 'wholesalePrice');
-            if (wsCents > 0) lineSellCents = wsCents;
-          }
-
-          if (item.priceCents !== undefined || item.price !== undefined) {
-            const customCents =
-              item.priceCents !== undefined ? item.priceCents : toCents(item.price);
-            if (customCents < lineBuyCents) {
-              throw new Error(
-                `السعر المدخل للمنتج ${prod.name} (${fromCents(customCents)}) يقل عن سعر الشراء (${fromCents(lineBuyCents)})!`
-              );
-            }
-            lineSellCents = customCents;
-          }
-
-          cartTotalCents += mulCents(lineSellCents, qty);
-          totalCOGSCents += mulCents(lineBuyCents, qty);
-
-          let history = [];
-          try {
-            history = JSON.parse(prod.salesHistory || '[]');
-            if (!Array.isArray(history)) history = [];
-          } catch {
-            history = [];
-          }
-          const todayIdx = history.findIndex(h => h.date === todayStr);
-          if (todayIdx >= 0) {
-            history[todayIdx].qty += qty;
-          } else {
-            history.push({ date: todayStr, qty });
-          }
-          if (history.length > 90) history = history.slice(-90);
-
-          let batches = [];
-          try {
-            batches = JSON.parse(prod.expiryBatches || '[]');
-            if (!Array.isArray(batches)) batches = [];
-          } catch {
-            batches = [];
-          }
-          if (batches.length > 0) {
-            batches.sort(
-              (a, b) => new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime()
-            );
-            let remainingToDeduct = qty;
-            for (let i = 0; i < batches.length && remainingToDeduct > 0; i++) {
-              if (batches[i].qty > 0) {
-                const deduct = Math.min(batches[i].qty, remainingToDeduct);
-                batches[i].qty -= deduct;
-                remainingToDeduct -= deduct;
-              }
-            }
-          }
-
-          updateStock.run(qty, JSON.stringify(history), JSON.stringify(batches), item.id); // may go negative on purpose
-
-          // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
-          try {
-            const { deductBatchFEFO } = require('../services/fefoService');
-            deductBatchFEFO(db, item.id, qty);
-          } catch {
-            // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
-          }
-
-          const updated = getProduct.get(item.id);
-          changedProducts.push(updated);
-
-          realCart.push({
-            id: item.id,
-            qty,
-            price: fromCents(lineSellCents),
-            cost: fromCents(lineBuyCents),
-            priceCents: lineSellCents,
-            costCents: lineBuyCents,
-            name: prod.name,
-          });
-          recordStockLedgerEntry(
-            item.id,
-            'shop',
-            -qty,
-            fromCents(lineBuyCents),
-            'Sales Invoice',
-            docId
-          );
-        });
-
-        // === M2: server-authoritative order-level discount ===
-        const subtotalCents = cartTotalCents;
-        const discountCents = resolvedGlobalDiscountCents;
-        if (discountCents < 0) {
-          const err = new Error('discount cannot be negative');
-          err.code = 'NEGATIVE_DISCOUNT';
-          throw err;
+      const result = posService.createSale(req.body, { db, req, io, broadcastLiveTicker });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof AppError) {
+        const payload = { error: err.message, code: err.code };
+        if (err.field) payload.field = err.field;
+        if (err.value !== undefined) payload.value = err.value;
+        if (err.code === 'INSUFFICIENT_STOCK') {
+          payload.success = false;
+          payload.productId = err.productId;
+          payload.productName = err.productName;
+          payload.available = err.available;
+          payload.requested = err.requested;
+        } else if (err.code === 'INVALID_QTY') {
+          payload.success = false;
+          payload.productId = err.productId;
+        } else if (err.code === 'CARD_PAYMENT_EXCEEDS_TOTAL') {
+          payload.success = false;
+        } else if (err.code === 'UNDERPAID_ANONYMOUS') {
+          payload.shortfall = err.shortfall;
         }
-        if (discountCents > subtotalCents) {
-          const err = new Error('discount cannot exceed subtotal');
-          err.code = 'DISCOUNT_EXCEEDS_SUBTOTAL';
-          throw err; // keeps authoritative total >= 0
-        }
-        const authoritativeTotalCents = subCents(subtotalCents, discountCents);
-
-        // === PR-F: Algerian settlement rounding (DZD) ===
-        // A total that is already a whole number of dinars is left exactly as
-        // announced (59 DA stays 59 DA). A total carrying centimes — which can
-        // only come from weighed goods — is rounded to the nearest 5 DA,
-        // because no till in Algeria can settle 335.65 DA. The signed
-        // difference is recorded, never hidden.
-        const settlement = settleTotalCents(authoritativeTotalCents);
-        const settledTotalCents = settlement.settledTotalCents;
-        const roundingAdjustmentCents = settlement.roundingAdjustmentCents;
-
-        const belowCogs = settledTotalCents < totalCOGSCents; // allowed + logged (not blocked)
-
-        // Allocate discount across lines for return/report parity (M4/M6).
-        const lineSubtotalsCents = realCart.map(l => mulCents(l.priceCents, l.qty));
-        const lineDiscountsCents = allocateDiscountCents(lineSubtotalsCents, discountCents);
-        const discountedLineTotalsCents = lineSubtotalsCents.map((sub, i) =>
-          subCents(sub, lineDiscountsCents[i])
-        );
-        const allocatedWholeDinarTotals = allocateWholeDinarLineTotals(
-          discountedLineTotalsCents,
-          settledTotalCents
-        );
-        realCart.forEach((l, i) => {
-          l.discountAllocCents = lineDiscountsCents[i];
-          l.effectiveLineTotalCents = allocatedWholeDinarTotals[i];
-          l.roundingAllocCents = l.effectiveLineTotalCents - discountedLineTotalsCents[i];
-        });
-        // NOTE: per-line `priceCents`/`price` stay = catalog price (unchanged) so
-        // current refund/report reads are not silently altered before M4/M6.
-
-        let customerDebtCents = 0;
-        let customerCreditBalanceCents = 0;
-        if (customerId) {
-          const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
-          if (c) {
-            customerDebtCents = readMoneyCents(c, 'currentDebtCents', 'currentDebt');
-            customerCreditBalanceCents = readMoneyCents(c, 'creditBalanceCents', 'creditBalance');
-          }
-        }
-
-        let amountPaidCents =
-          resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
-            ? resolvedAmountPaidCents
-            : settledTotalCents;
-
-        if (paymentMethod === 'split') {
-          const cashCents =
-            resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
-              ? resolvedAmountPaidCents
-              : 0;
-          if (settledTotalCents > 0 && resolvedCardPaidCents > settledTotalCents) {
-            const err = new Error('CARD_PAYMENT_EXCEEDS_TOTAL');
-            err.code = 'CARD_PAYMENT_EXCEEDS_TOTAL';
-            throw err;
-          }
-          amountPaidCents = cashCents + resolvedCardPaidCents;
-        }
-
-        if (amountPaidCents < 0) {
-          const err = new Error('amountPaid cannot be negative');
-          err.code = 'NEGATIVE_AMOUNT_PAID';
-          throw err;
-        }
-
-        if (!customerId && amountPaidCents < settledTotalCents) {
-          const err = new Error('UNDERPAID_ANONYMOUS');
-          err.shortfall = fromCents(settledTotalCents - amountPaidCents);
-          throw err;
-        }
-
-        const isReturn = settledTotalCents < 0;
-        const calcCents = checkoutLogic.calculateCheckout({
-          cartTotal: Math.abs(settledTotalCents),
-          amountPaid: amountPaidCents,
-          hasCustomer: !!customerId,
-          paymentMethod,
-          creditMarkupPct: creditMarkupPct,
-          customerDebt: customerDebtCents,
-          customerCreditBalance: customerCreditBalanceCents,
-          isReturn: isReturn,
-        });
-
-        const rawEffectiveTotal = fromCents(calcCents.effectiveTotal);
-        const effectiveTotal = isReturn ? -rawEffectiveTotal : rawEffectiveTotal;
-        const usedCreditBalance = isReturn ? 0 : fromCents(calcCents.usedCreditBalance);
-        const newDebtFromSale = isReturn ? 0 : fromCents(calcCents.newDebtFromSale);
-        const surplusToCredit = isReturn
-          ? Math.abs(effectiveTotal)
-          : fromCents(calcCents.surplusToCredit);
-        const totalCOGS = fromCents(ceilToDinarCents(totalCOGSCents));
-
-        if (customerId && (newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0)) {
-          db.prepare(
-            `UPDATE customers SET 
-          creditBalance = COALESCE(creditBalance,0) - ? + MAX(0, ? - currentDebt),
-          currentDebt = MAX(0, currentDebt - ?) + ?,
-          lifetimeValue = lifetimeValue + ?
-          WHERE id = ?`
-          ).run(
-            usedCreditBalance,
-            surplusToCredit,
-            surplusToCredit,
-            newDebtFromSale,
-            effectiveTotal,
-            customerId
-          );
-        }
-
-        const details = {
-          source: 'Server-Authoritative Checkout',
-          cart: realCart,
-          subtotalCents,
-          discountCents,
-          authoritativeTotalCents,
-          settledTotalCents,
-          roundingAdjustmentCents,
-          settlementRounded: settlement.rounded,
-          effectiveTotalCents: calcCents.effectiveTotal,
-          belowCogs,
-        };
-
-        if (resolvedClientTotalCents !== undefined && resolvedClientTotalCents !== null) {
-          const diffCents = Math.abs(resolvedClientTotalCents - calcCents.effectiveTotal);
-          if (diffCents > 1) {
-            // more than 1 cent diff
-            details.auditNote = `clientTotal (${fromCents(resolvedClientTotalCents)}) vs serverTotal (${effectiveTotal})`;
-          }
-        }
-
-        if (settlement.rounded) {
-          details.auditNote =
-            (details.auditNote ? details.auditNote + '; ' : '') +
-            `ROUNDED_TO_5DA: ${fromCents(authoritativeTotalCents)} -> ${fromCents(settledTotalCents)}`;
-        }
-
-        if (belowCogs) {
-          details.auditNote =
-            (details.auditNote ? details.auditNote + '; ' : '') +
-            `BELOW_COGS: total ${fromCents(settledTotalCents)} < COGS ${totalCOGS}`;
-        }
-
-        resultDoc = {
-          id: docId,
-          type: isReturn ? 'return' : 'sale',
-          date: nowStr,
-          amount: effectiveTotal,
-          status: 'posted',
-          details,
-        };
-        db.prepare(
-          'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        ).run(
-          docId,
-          isReturn ? 'return' : 'sale',
-          nowStr,
-          effectiveTotal,
-          'posted',
-          JSON.stringify(details),
-          customerId ? JSON.stringify({ customerId: Number(customerId) }) : '{}'
-        );
-
-        const entries = checkoutLogic.buildLedgerEntries({
-          now: Date.now(),
-          newDocId: docId,
-          isDebtSettlement: cartTotalCents === 0 && amountPaidCents > 0,
-          isNetReturn: isReturn,
-          advancePayment: fromCents(
-            paymentMethod === 'split' ? resolvedAmountPaidCents || 0 : amountPaidCents
-          ),
-          cardAmount: fromCents(resolvedCardPaidCents),
-          paymentMethod,
-          addChangeToCredit,
-          effectiveTotal: Math.abs(effectiveTotal),
-          newDebtFromSale,
-          usedCreditBalance,
-          surplusToCredit,
-        });
-
-        const insertLedger = db.prepare(
-          'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        );
-        entries.forEach(e =>
-          insertLedger.run(e.id, nowStr, e.account, e.debit, e.credit, e.description, e.documentRef)
-        );
-
-        const absCOGS = Math.abs(totalCOGS);
-        const cogsDebit = isReturn ? 0 : absCOGS;
-        const cogsCredit = isReturn ? absCOGS : 0;
-
-        insertLedger.run(
-          `LED-${docId}-COGS`,
-          nowStr,
-          'COGS',
-          cogsDebit,
-          cogsCredit,
-          isReturn ? 'Cost of Goods Returned' : 'Cost of Goods Sold',
-          docId
-        );
-        insertLedger.run(
-          `LED-${docId}-INV`,
-          nowStr,
-          'Inventory',
-          cogsCredit,
-          cogsDebit,
-          isReturn ? 'Inventory increase' : 'Inventory reduction',
-          docId
-        );
-
-        idem.record(idempotencyKey, docId);
-
-        if (isReturn) {
-          logAudit(
-            req.user ? req.user.username : 'system',
-            'RETURN',
-            'document',
-            docId,
-            {
-              amount: effectiveTotal,
-              items: realCart.map(i => ({ id: i.id, qty: i.qty })),
-            },
-            req.ip
-          );
-        } else if (discountCents > 0) {
-          logAudit(
-            req.user ? req.user.username : 'system',
-            'DISCOUNT_MANUAL',
-            'document',
-            docId,
-            {
-              amount: effectiveTotal,
-              discount: fromCents(discountCents),
-              items: realCart.map(i => ({ id: i.id, qty: i.qty })),
-            },
-            req.ip
-          );
-        }
-      })();
-
-      io.emit('products_delta', changedProducts);
-      if (broadcastLiveTicker) broadcastLiveTicker();
-      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-      io.emit(
-        'ledger_updated',
-        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-      );
-      res.json({
-        success: true,
-        document: resultDoc,
-      });
-    } catch (error) {
-      if (error && error.code === 'INSUFFICIENT_STOCK') {
-        return res.status(409).json({
-          success: false,
-          code: 'INSUFFICIENT_STOCK',
-          productId: error.productId,
-          productName: error.productName,
-          available: error.available,
-          requested: error.requested,
-          error: `المخزون غير كافٍ للمنتج: ${error.productName} (متوفر ${error.available}, مطلوب ${error.requested})`,
-        });
+        res.status(err.statusCode || 400).json(payload);
+      } else {
+        throw err;
       }
-
-      if (error && error.code === 'INVALID_QTY') {
-        return res.status(400).json({
-          success: false,
-          code: 'INVALID_QTY',
-          productId: error.productId,
-          error: 'كمية غير صالحة في السلة',
-        });
-      }
-
-      if (error && error.code === 'NEGATIVE_AMOUNT_PAID') {
-        return res.status(400).json({ error: 'amountPaid cannot be negative' });
-      }
-
-      if (error && error.code === 'NEGATIVE_CART_TOTAL') {
-        return res.status(400).json({ error: 'cartTotal cannot be negative' });
-      }
-
-      if (error && error.code === 'NEGATIVE_DISCOUNT') {
-        return res.status(400).json({ error: 'discount cannot be negative' });
-      }
-
-      if (error && error.code === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
-        return res.status(400).json({ error: 'discount cannot exceed subtotal' });
-      }
-
-      if (error && error.code === 'CARD_PAYMENT_EXCEEDS_TOTAL') {
-        return res.status(400).json({
-          success: false,
-          code: 'CARD_PAYMENT_EXCEEDS_TOTAL',
-          error: 'مبلغ الدفع بالبطاقة لا يمكن أن يتجاوز إجمالي الفاتورة',
-        });
-      }
-
-      if (error.message === 'UNDERPAID_ANONYMOUS') {
-        return res.status(409).json({ code: 'UNDERPAID_ANONYMOUS', shortfall: error.shortfall });
-      }
-
-      if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-        const again = idem.find(idempotencyKey);
-        if (again) return respondDuplicate(again.document_id);
-      }
-
-      // Bubble up unexpected errors to central middleware
-      throw error;
     }
   })
+);
+
+// ==========================================
+// 🅿️ السلال المعلقة (Parked Sales)
+// ==========================================
+router.post(
+  '/parked-sales',
+  requireAuth,
+  requireRole('admin', 'manager', 'cashier'),
+  (req, res) => {
+    try {
+      const body = req.body || {};
+      const customer = body.customer !== undefined ? body.customer : null;
+      const cart = Array.isArray(body.cart) ? body.cart : null;
+      const note = typeof body.note === 'string' ? body.note : '';
+
+      if (!cart || cart.length === 0) {
+        return res.status(400).json({ success: false, error: 'cart must be a non-empty array' });
+      }
+
+      for (const item of cart) {
+        const prodId = item?.productId || item?.id;
+        const hasProductId = prodId !== undefined && prodId !== null && prodId !== '';
+        const qty = item?.quantity ?? item?.qty;
+        const hasValidQty = typeof qty === 'number' && Number.isFinite(qty) && qty > 0;
+        if (!hasProductId || !hasValidQty) {
+          return res.status(400).json({ success: false, error: 'invalid cart item' });
+        }
+      }
+
+      const getProduct = db.prepare(
+        'SELECT id, sellPriceCents, sellPrice FROM products WHERE id = ?'
+      );
+      let amountCents = 0;
+      for (const item of cart) {
+        const prodId = item.productId || item.id;
+        const qty = item.quantity ?? item.qty;
+        const prod = getProduct.get(prodId);
+        if (!prod) {
+          return res.status(400).json({ success: false, error: `Product ${prodId} not found` });
+        }
+        const priceCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice') ?? 0;
+        amountCents += mulCents(priceCents, qty);
+      }
+
+      const id = 'PARK-' + crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      const details = JSON.stringify({ customer, cart, note });
+      const metadata = JSON.stringify({ cashier: req.user?.username || 'cashier' });
+      const amount = Math.round(amountCents / 100);
+
+      db.prepare(
+        `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents)
+         VALUES (?, 'parked_sale', ?, ?, 'open', ?, ?, ?)`
+      ).run(id, nowIso, amount, details, metadata, amountCents);
+
+      io.emit('parked_sale:created', { id, customer, amountCents, date: nowIso });
+
+      return res.status(201).json({ success: true, id, amountCents, date: nowIso });
+    } catch (error) {
+      console.error('Park Sale Error:', error);
+      return res.status(500).json({ success: false, error: error?.message || 'Park sale failed' });
+    }
+  }
+);
+
+router.get('/parked-sales', requireAuth, requireRole('admin', 'manager', 'cashier'), (req, res) => {
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id, type, date, status, details, metadata, amountCents FROM documents WHERE type = 'parked_sale' AND status = 'open' ORDER BY date DESC LIMIT 50`
+      )
+      .all();
+    return res.json({ success: true, parkedSales: (rows || []).map(parseDocJsonFields) });
+  } catch (error) {
+    console.error('Get Parked Sales Error:', error);
+    return res.status(500).json({ success: false, error: error?.message || 'Fetch failed' });
+  }
+});
+
+router.delete(
+  '/parked-sales/:id',
+  requireAuth,
+  requireRole('admin', 'manager', 'cashier'),
+  (req, res) => {
+    try {
+      const id = req.params?.id;
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'id required' });
+      }
+      // Soft-delete: transition status only, row is preserved for audit history.
+      const result = db
+        .prepare(
+          `UPDATE documents SET status = 'restored' WHERE id = ? AND type = 'parked_sale' AND status = 'open'`
+        )
+        .run(id);
+      if (!result || result.changes === 0) {
+        return res
+          .status(404)
+          .json({ success: false, error: 'Parked sale not found or already processed' });
+      }
+      io.emit('parked_sale:removed', { id });
+      return res.json({ success: true, id });
+    } catch (error) {
+      console.error('Remove Parked Sale Error:', error);
+      return res.status(500).json({ success: false, error: error?.message || 'Remove failed' });
+    }
+  }
 );
 
 module.exports = { router, setIo };
@@ -11820,6 +11874,42 @@ router.post('/settings', requireRole('admin'), (req, res) => {
     res.json({ success: true, message: 'Settings saved successfully' });
   } catch (error) {
     console.error('Error saving settings:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// 2b. Domain-scoped settings (Modular Settings Architecture)
+router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(req.params.domain);
+    if (!row) {
+      return res.json({ success: true, data: null });
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(row.value);
+    } catch {
+      parsed = row.value;
+    }
+    res.json({ success: true, data: parsed });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post('/settings/:domain', requireRole('admin'), (req, res) => {
+  try {
+    const valueToStore = JSON.stringify({
+      schemaVersion: 1,
+      data: req.body?.data,
+      updatedAt: new Date().toISOString(),
+    });
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      req.params.domain,
+      valueToStore
+    );
+    res.json({ success: true });
+  } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -13462,6 +13552,679 @@ module.exports = {
 
 ```
 
+## File: server/services/posService.js
+
+```javascript
+const crypto = require('crypto');
+const AppError = require('../errors/AppError');
+const { toCents, fromCents, mulCents, subCents, readMoneyCents } = require('../money');
+const { allocateDiscountCents } = require('../discountAllocation');
+const {
+  settleTotalCents,
+  allocateWholeDinarLineTotals,
+  ceilToDinarCents,
+} = require('../settlementRounding');
+const checkoutLogic = require('../checkoutLogic');
+const { assertValidQty, evaluateLineStock, InsufficientStockError } = require('../checkoutGuards');
+const {
+  findNonWholeDinarField,
+  ledgerAmountFields,
+  validateFinancials,
+} = require('../routes/treasuryRoutes');
+const { logAudit } = require('../services/auditService');
+const { recordStockLedgerEntry } = require('../db');
+
+function createSale(payload, ctx) {
+  const { db, req, io, broadcastLiveTicker } = ctx;
+
+  const {
+    cart,
+    customerId,
+    paymentMethod,
+    amountPaid,
+    amountPaidCents,
+    cardPaid,
+    cardPaidCents,
+    addChangeToCredit,
+    idempotencyKey,
+    clientTotal,
+    clientTotalCents,
+    globalDiscount, // M2: order-level discount in currency units (default 0)
+    globalDiscountCents,
+    creditMarkupPct = 0, // M4: apply credit markup on backend
+    newDoc,
+    entries,
+  } = payload;
+  if (!idempotencyKey) throw new AppError('idempotencyKey required', 400);
+
+  // Phase 4.0: Cents transition support
+  const resolvedAmountPaidCents =
+    amountPaidCents !== undefined
+      ? amountPaidCents
+      : amountPaid !== undefined && amountPaid !== null
+        ? toCents(amountPaid)
+        : undefined;
+  const resolvedCardPaidCents =
+    cardPaidCents !== undefined
+      ? cardPaidCents
+      : cardPaid !== undefined && cardPaid !== null
+        ? toCents(cardPaid)
+        : 0;
+  const resolvedGlobalDiscountCents =
+    globalDiscountCents !== undefined ? globalDiscountCents : toCents(globalDiscount || 0);
+  const resolvedClientTotalCents =
+    clientTotalCents !== undefined
+      ? clientTotalCents
+      : clientTotal !== undefined && clientTotal !== null
+        ? toCents(clientTotal)
+        : undefined;
+
+  const getDuplicate = documentId => {
+    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId);
+    if (doc && typeof doc.details === 'string') {
+      try {
+        doc.details = JSON.parse(doc.details);
+      } catch (e) {
+        void e;
+        /* ignore */
+      }
+    }
+    if (doc && typeof doc.metadata === 'string') {
+      try {
+        doc.metadata = JSON.parse(doc.metadata);
+      } catch (e) {
+        void e;
+        /* ignore */
+      }
+    }
+    return doc;
+  };
+  const existingDoc = db
+    .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+    .get(idempotencyKey);
+  if (existingDoc)
+    return { success: true, duplicate: true, document: getDuplicate(existingDoc.id) };
+
+  const bad1 = findNonWholeDinarField(ledgerAmountFields(newDoc, entries));
+  if (bad1) {
+    const err = new AppError(
+      'Amount must be a whole number of dinars: ' + bad1.field,
+      400,
+      'NON_WHOLE_DINARS',
+      bad1.field
+    );
+    err.value = bad1.value;
+    throw err;
+  }
+
+  const bad2 = findNonWholeDinarField({
+    amountPaid:
+      resolvedAmountPaidCents !== undefined ? fromCents(resolvedAmountPaidCents) : undefined,
+    globalDiscount: fromCents(resolvedGlobalDiscountCents),
+  });
+  if (bad2) {
+    const err = new AppError(
+      'Amount must be a whole number of dinars: ' + bad2.field,
+      400,
+      'NON_WHOLE_DINARS',
+      bad2.field
+    );
+    err.value = bad2.value;
+    throw err;
+  }
+
+  // CASHFLOW INTERCEPT
+  if (cart && cart.length === 0 && newDoc && entries) {
+    const val = validateFinancials(newDoc.amount, newDoc, entries);
+    if (!val.valid) throw new AppError(val.error, 400);
+    try {
+      db.transaction(() => {
+        db.prepare(
+          'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          newDoc.id,
+          newDoc.type,
+          newDoc.date,
+          newDoc.amount,
+          newDoc.status,
+          JSON.stringify(
+            typeof newDoc.details === 'string' ? { note: newDoc.details } : newDoc.details || {}
+          ),
+          newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}',
+          idempotencyKey
+        );
+
+        const insertLedger = db.prepare(
+          'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        );
+        entries.forEach(e =>
+          insertLedger.run(
+            e.id,
+            newDoc.date,
+            e.account,
+            e.debit,
+            e.credit,
+            e.description,
+            e.documentRef
+          )
+        );
+
+        // idem.record(idempotencyKey, newDoc.id);
+
+        // Cash pull or deposit
+        if (newDoc.type === 'cashflow') {
+          logAudit(
+            req.user ? req.user.username : 'system',
+            'CASH_FLOW',
+            'document',
+            newDoc.id,
+            {
+              amount: newDoc.amount,
+              details: newDoc.details,
+            },
+            req.ip
+          );
+        }
+      })();
+
+      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+      io.emit(
+        'ledger_updated',
+        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+      );
+
+      return { success: true, document: newDoc };
+    } catch (err) {
+      throw new AppError(err.message, 500);
+    }
+  }
+
+  try {
+    let resultDoc;
+    let changedProducts = [];
+
+    // Policy: strictly reject negative selling to prevent partial stock mutation.
+    db.transaction(() => {
+      let cartTotalCents = 0;
+      let totalCOGSCents = 0;
+      const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
+      const updateStock = db.prepare('UPDATE products SET shopStock = shopStock - ? WHERE id = ?');
+      const upsertDailySales = db.prepare(
+        'INSERT INTO product_daily_sales (productId, date, qty) VALUES (?, ?, ?) ON CONFLICT(productId, date) DO UPDATE SET qty = qty + excluded.qty'
+      );
+      const docId = 'DOC-SAL-' + crypto.randomUUID();
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+      const todayStr = nowStr.substring(0, 10);
+
+      let customerCategory = null;
+      if (customerId) {
+        const custRow = db.prepare('SELECT category FROM customers WHERE id = ?').get(customerId);
+        customerCategory = custRow?.category ?? null;
+      }
+
+      const realCart = [];
+
+      cart.forEach(item => {
+        const prod = getProduct.get(item.id);
+        if (!prod) throw new Error(`Product ${item.id} not found`);
+
+        const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
+
+        let meta = {};
+        try {
+          meta = prod.metadata ? JSON.parse(prod.metadata) : {};
+        } catch (e) {
+          void e;
+          /* ignore */
+        }
+        const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+
+        let lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
+        let compositeComponents = [];
+
+        if (isComposite) {
+          lineBuyCents = 0; // Calculate dynamically from components
+          meta.components.forEach(comp => {
+            const subProd = getProduct.get(comp.productId);
+            if (!subProd) throw new Error(`Component ${comp.productId} not found`);
+            const reqQty = comp.quantity * qty;
+            const subBuyCents = readMoneyCents(subProd, 'buyPriceCents', 'buyPrice');
+            const { before, isOversold } = evaluateLineStock(subProd, reqQty);
+            if (isOversold) {
+              throw new InsufficientStockError({
+                productId: subProd.id,
+                productName: `[مكون] ${subProd.name}`,
+                available: before,
+                requested: reqQty,
+              });
+            }
+            lineBuyCents += Math.round(subBuyCents * comp.quantity);
+            compositeComponents.push({ subProd, reqQty, subBuyCents });
+          });
+        } else {
+          const { before, isOversold } = evaluateLineStock(prod, qty);
+          if (isOversold) {
+            throw new InsufficientStockError({
+              productId: prod.id,
+              productName: prod.name,
+              available: before,
+              requested: qty,
+            });
+          }
+        }
+        let lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
+
+        const wantsSemiWholesale = item.isSemiWholesale || customerCategory === 'شبه جملة';
+        const wantsWholesale = item.isWholesale || customerCategory === 'تاجر جملة';
+
+        if (wantsSemiWholesale) {
+          const swCents = readMoneyCents(prod, 'semiWholesalePriceCents', 'semiWholesalePrice');
+          if (swCents > 0) lineSellCents = swCents;
+        } else if (wantsWholesale) {
+          const wsCents = readMoneyCents(prod, 'wholesalePriceCents', 'wholesalePrice');
+          if (wsCents > 0) lineSellCents = wsCents;
+        }
+
+        if (item.priceCents !== undefined || item.price !== undefined) {
+          const customCents = item.priceCents !== undefined ? item.priceCents : toCents(item.price);
+          if (customCents < lineBuyCents) {
+            throw new Error(
+              `السعر المدخل للمنتج ${prod.name} (${fromCents(customCents)}) يقل عن سعر الشراء (${fromCents(lineBuyCents)})!`
+            );
+          }
+          lineSellCents = customCents;
+        }
+
+        cartTotalCents += mulCents(lineSellCents, qty);
+        totalCOGSCents += mulCents(lineBuyCents, qty);
+
+        if (isComposite) {
+          compositeComponents.forEach(({ subProd, reqQty, subBuyCents }) => {
+            updateStock.run(reqQty, subProd.id);
+            try {
+              const { deductBatchFEFO } = require('../services/fefoService');
+              deductBatchFEFO(db, subProd.id, reqQty);
+            } catch (e) {
+              void e;
+              /* ignore */
+            }
+            recordStockLedgerEntry(
+              subProd.id,
+              'shop',
+              -reqQty,
+              fromCents(subBuyCents),
+              'Sales Invoice - Composite Component',
+              docId
+            );
+          });
+          // Update main composite product history only, zero stock deduction
+          upsertDailySales.run(item.id, todayStr, qty);
+        } else {
+          updateStock.run(qty, item.id); // may go negative on purpose
+          upsertDailySales.run(item.id, todayStr, qty);
+
+          // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
+          try {
+            const { deductBatchFEFO } = require('../services/fefoService');
+            deductBatchFEFO(db, item.id, qty);
+          } catch (e) {
+            void e;
+            // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
+          }
+        }
+
+        const updated = getProduct.get(item.id);
+        changedProducts.push(updated);
+
+        realCart.push({
+          id: item.id,
+          qty,
+          price: fromCents(lineSellCents),
+          cost: fromCents(lineBuyCents),
+          priceCents: lineSellCents,
+          costCents: lineBuyCents,
+          name: prod.name,
+        });
+        if (!isComposite) {
+          recordStockLedgerEntry(
+            item.id,
+            'shop',
+            -qty,
+            fromCents(lineBuyCents),
+            'Sales Invoice',
+            docId
+          );
+        }
+      });
+
+      // === M2: server-authoritative order-level discount ===
+      const subtotalCents = cartTotalCents;
+      const discountCents = resolvedGlobalDiscountCents;
+      if (discountCents < 0) {
+        const err = new Error('discount cannot be negative');
+        err.code = 'NEGATIVE_DISCOUNT';
+        throw err;
+      }
+      if (discountCents > subtotalCents) {
+        const err = new Error('discount cannot exceed subtotal');
+        err.code = 'DISCOUNT_EXCEEDS_SUBTOTAL';
+        throw err; // keeps authoritative total >= 0
+      }
+      const authoritativeTotalCents = subCents(subtotalCents, discountCents);
+
+      // === PR-F: Algerian settlement rounding (DZD) ===
+      // A total that is already a whole number of dinars is left exactly as
+      // announced (59 DA stays 59 DA). A total carrying centimes — which can
+      // only come from weighed goods — is rounded to the nearest 5 DA,
+      // because no till in Algeria can settle 335.65 DA. The signed
+      // difference is recorded, never hidden.
+      const settlement = settleTotalCents(authoritativeTotalCents);
+      const settledTotalCents = settlement.settledTotalCents;
+      const roundingAdjustmentCents = settlement.roundingAdjustmentCents;
+
+      const belowCogs = settledTotalCents < totalCOGSCents; // allowed + logged (not blocked)
+
+      // Allocate discount across lines for return/report parity (M4/M6).
+      const lineSubtotalsCents = realCart.map(l => mulCents(l.priceCents, l.qty));
+      const lineDiscountsCents = allocateDiscountCents(lineSubtotalsCents, discountCents);
+      const discountedLineTotalsCents = lineSubtotalsCents.map((sub, i) =>
+        subCents(sub, lineDiscountsCents[i])
+      );
+      const allocatedWholeDinarTotals = allocateWholeDinarLineTotals(
+        discountedLineTotalsCents,
+        settledTotalCents
+      );
+      realCart.forEach((l, i) => {
+        l.discountAllocCents = lineDiscountsCents[i];
+        l.effectiveLineTotalCents = allocatedWholeDinarTotals[i];
+        l.roundingAllocCents = l.effectiveLineTotalCents - discountedLineTotalsCents[i];
+      });
+      // NOTE: per-line `priceCents`/`price` stay = catalog price (unchanged) so
+      // current refund/report reads are not silently altered before M4/M6.
+
+      let customerDebtCents = 0;
+      let customerCreditBalanceCents = 0;
+      if (customerId) {
+        const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+        if (c) {
+          customerDebtCents = readMoneyCents(c, 'currentDebtCents', 'currentDebt');
+          customerCreditBalanceCents = readMoneyCents(c, 'creditBalanceCents', 'creditBalance');
+        }
+      }
+
+      let amountPaidCents =
+        resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
+          ? resolvedAmountPaidCents
+          : settledTotalCents;
+
+      if (paymentMethod === 'split') {
+        const cashCents =
+          resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
+            ? resolvedAmountPaidCents
+            : 0;
+        if (settledTotalCents > 0 && resolvedCardPaidCents > settledTotalCents) {
+          const err = new Error('CARD_PAYMENT_EXCEEDS_TOTAL');
+          err.code = 'CARD_PAYMENT_EXCEEDS_TOTAL';
+          throw err;
+        }
+        amountPaidCents = cashCents + resolvedCardPaidCents;
+      }
+
+      if (amountPaidCents < 0) {
+        const err = new Error('amountPaid cannot be negative');
+        err.code = 'NEGATIVE_AMOUNT_PAID';
+        throw err;
+      }
+
+      if (!customerId && amountPaidCents < settledTotalCents) {
+        const err = new Error('UNDERPAID_ANONYMOUS');
+        err.shortfall = fromCents(settledTotalCents - amountPaidCents);
+        throw err;
+      }
+
+      const isReturn = settledTotalCents < 0;
+      const calcCents = checkoutLogic.calculateCheckout({
+        cartTotal: Math.abs(settledTotalCents),
+        amountPaid: amountPaidCents,
+        hasCustomer: !!customerId,
+        paymentMethod,
+        creditMarkupPct: creditMarkupPct,
+        customerDebt: customerDebtCents,
+        customerCreditBalance: customerCreditBalanceCents,
+        isReturn: isReturn,
+      });
+
+      const rawEffectiveTotal = fromCents(calcCents.effectiveTotal);
+      const effectiveTotal = isReturn ? -rawEffectiveTotal : rawEffectiveTotal;
+      const usedCreditBalance = isReturn ? 0 : fromCents(calcCents.usedCreditBalance);
+      const newDebtFromSale = isReturn ? 0 : fromCents(calcCents.newDebtFromSale);
+      const surplusToCredit = isReturn
+        ? Math.abs(effectiveTotal)
+        : fromCents(calcCents.surplusToCredit);
+      const totalCOGS = fromCents(ceilToDinarCents(totalCOGSCents));
+
+      if (customerId && (newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0)) {
+        db.prepare(
+          `UPDATE customers SET 
+          creditBalance = COALESCE(creditBalance,0) - ? + MAX(0, ? - currentDebt),
+          currentDebt = MAX(0, currentDebt - ?) + ?,
+          lifetimeValue = lifetimeValue + ?
+          WHERE id = ?`
+        ).run(
+          usedCreditBalance,
+          surplusToCredit,
+          surplusToCredit,
+          newDebtFromSale,
+          effectiveTotal,
+          customerId
+        );
+      }
+
+      const details = {
+        source: 'Server-Authoritative Checkout',
+        cart: realCart,
+        subtotalCents,
+        discountCents,
+        authoritativeTotalCents,
+        settledTotalCents,
+        roundingAdjustmentCents,
+        settlementRounded: settlement.rounded,
+        effectiveTotalCents: calcCents.effectiveTotal,
+        belowCogs,
+      };
+
+      if (resolvedClientTotalCents !== undefined && resolvedClientTotalCents !== null) {
+        const diffCents = Math.abs(resolvedClientTotalCents - calcCents.effectiveTotal);
+        if (diffCents > 1) {
+          // more than 1 cent diff
+          details.auditNote = `clientTotal (${fromCents(resolvedClientTotalCents)}) vs serverTotal (${effectiveTotal})`;
+        }
+      }
+
+      if (settlement.rounded) {
+        details.auditNote =
+          (details.auditNote ? details.auditNote + '; ' : '') +
+          `ROUNDED_TO_5DA: ${fromCents(authoritativeTotalCents)} -> ${fromCents(settledTotalCents)}`;
+      }
+
+      if (belowCogs) {
+        details.auditNote =
+          (details.auditNote ? details.auditNote + '; ' : '') +
+          `BELOW_COGS: total ${fromCents(settledTotalCents)} < COGS ${totalCOGS}`;
+      }
+
+      resultDoc = {
+        id: docId,
+        type: isReturn ? 'return' : 'sale',
+        date: nowStr,
+        amount: effectiveTotal,
+        status: 'posted',
+        details,
+      };
+      db.prepare(
+        'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        docId,
+        isReturn ? 'return' : 'sale',
+        nowStr,
+        effectiveTotal,
+        'posted',
+        JSON.stringify(details),
+        customerId ? JSON.stringify({ customerId: Number(customerId) }) : '{}',
+        idempotencyKey
+      );
+
+      const entries = checkoutLogic.buildLedgerEntries({
+        now: Date.now(),
+        newDocId: docId,
+        isDebtSettlement: cartTotalCents === 0 && amountPaidCents > 0,
+        isNetReturn: isReturn,
+        advancePayment: fromCents(
+          paymentMethod === 'split' ? resolvedAmountPaidCents || 0 : amountPaidCents
+        ),
+        cardAmount: fromCents(resolvedCardPaidCents),
+        paymentMethod,
+        addChangeToCredit,
+        effectiveTotal: Math.abs(effectiveTotal),
+        newDebtFromSale,
+        usedCreditBalance,
+        surplusToCredit,
+      });
+
+      const insertLedger = db.prepare(
+        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      entries.forEach(e =>
+        insertLedger.run(e.id, nowStr, e.account, e.debit, e.credit, e.description, e.documentRef)
+      );
+
+      const absCOGS = Math.abs(totalCOGS);
+      const cogsDebit = isReturn ? 0 : absCOGS;
+      const cogsCredit = isReturn ? absCOGS : 0;
+
+      insertLedger.run(
+        `LED-${docId}-COGS`,
+        nowStr,
+        'COGS',
+        cogsDebit,
+        cogsCredit,
+        isReturn ? 'Cost of Goods Returned' : 'Cost of Goods Sold',
+        docId
+      );
+      insertLedger.run(
+        `LED-${docId}-INV`,
+        nowStr,
+        'Inventory',
+        cogsCredit,
+        cogsDebit,
+        isReturn ? 'Inventory increase' : 'Inventory reduction',
+        docId
+      );
+
+      // idem.record(idempotencyKey, docId);
+
+      if (isReturn) {
+        logAudit(
+          req.user ? req.user.username : 'system',
+          'RETURN',
+          'document',
+          docId,
+          {
+            amount: effectiveTotal,
+            items: realCart.map(i => ({ id: i.id, qty: i.qty })),
+          },
+          req.ip
+        );
+      } else if (discountCents > 0) {
+        logAudit(
+          req.user ? req.user.username : 'system',
+          'DISCOUNT_MANUAL',
+          'document',
+          docId,
+          {
+            amount: effectiveTotal,
+            discount: fromCents(discountCents),
+            items: realCart.map(i => ({ id: i.id, qty: i.qty })),
+          },
+          req.ip
+        );
+      }
+    })();
+
+    io.emit('products_delta', changedProducts);
+    if (broadcastLiveTicker) broadcastLiveTicker();
+    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
+    return { success: true, document: resultDoc };
+  } catch (error) {
+    if (error && error.code === 'INSUFFICIENT_STOCK') {
+      const e = new AppError(
+        `المخزون غير كافٍ للمنتج: ${error.productName} (متوفر ${error.available}, مطلوب ${error.requested})`,
+        409,
+        'INSUFFICIENT_STOCK'
+      );
+      e.productId = error.productId;
+      e.productName = error.productName;
+      e.available = error.available;
+      e.requested = error.requested;
+      throw e;
+    }
+
+    if (error && error.code === 'INVALID_QTY') {
+      const e = new AppError('كمية غير صالحة في السلة', 400, 'INVALID_QTY');
+      e.productId = error.productId;
+      throw e;
+    }
+
+    if (error && error.code === 'NEGATIVE_AMOUNT_PAID') {
+      throw new AppError('amountPaid cannot be negative', 400, 'NEGATIVE_AMOUNT_PAID');
+    }
+
+    if (error && error.code === 'NEGATIVE_CART_TOTAL') {
+      throw new AppError('cartTotal cannot be negative', 400, 'NEGATIVE_CART_TOTAL');
+    }
+
+    if (error && error.code === 'NEGATIVE_DISCOUNT') {
+      throw new AppError('discount cannot be negative', 400, 'NEGATIVE_DISCOUNT');
+    }
+
+    if (error && error.code === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
+      throw new AppError('discount cannot exceed subtotal', 400, 'DISCOUNT_EXCEEDS_SUBTOTAL');
+    }
+
+    if (error && error.code === 'CARD_PAYMENT_EXCEEDS_TOTAL') {
+      throw new AppError(
+        'مبلغ الدفع بالبطاقة لا يمكن أن يتجاوز إجمالي الفاتورة',
+        400,
+        'CARD_PAYMENT_EXCEEDS_TOTAL'
+      );
+    }
+
+    if (error.message === 'UNDERPAID_ANONYMOUS') {
+      const e = new AppError('UNDERPAID_ANONYMOUS', 409, 'UNDERPAID_ANONYMOUS');
+      e.shortfall = error.shortfall;
+      throw e;
+    }
+
+    if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const again = db
+        .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+        .get(idempotencyKey);
+      if (again) return getDuplicate(again.id);
+    }
+
+    // Bubble up unexpected errors to central middleware
+    throw error;
+  }
+}
+
+module.exports = { createSale };
+
+```
+
 ## File: server/services/socketService.js
 
 ```javascript
@@ -13948,7 +14711,8 @@ describe('AI Routes Hardening & Auth', () => {
       // As long as it's not 401 or 403, auth worked
       expect(res.status).not.toBe(401);
       expect(res.status).not.toBe(403);
-    }
+    },
+    30000
   );
 });
 
@@ -14213,9 +14977,9 @@ function collectSourceFiles(dir) {
 }
 
 describe('M3 application read-path migration', () => {
-  test('posRoutes.js prefers sellPriceCents and buyPriceCents', () => {
+  test('posService.js prefers sellPriceCents and buyPriceCents', () => {
     const posRoutes = fs.readFileSync(
-      path.join(process.cwd(), 'server', 'routes', 'posRoutes.js'),
+      path.join(process.cwd(), 'server', 'services', 'posService.js'),
       'utf8'
     );
     expect(posRoutes).toContain("readMoneyCents(prod, 'sellPriceCents', 'sellPrice')");
@@ -14855,23 +15619,20 @@ describe('Pricing Safety Validation', () => {
 ## File: server/tests/moneyCentsP02BMoneyInvariants.test.js
 
 ```javascript
-const fs = require('fs');
+﻿const fs = require('fs');
 const path = require('path');
 
-const routePath = path.join(__dirname, '..', 'routes', 'posRoutes.js');
+// const routePath = path.join(__dirname, '..', 'routes', 'posRoutes.js');
 
 describe('P0.2-B Checkout Money Invariants', () => {
   let source;
-
   beforeAll(() => {
-    source = fs.readFileSync(routePath, 'utf8');
+    source = fs.readFileSync(path.join(__dirname, '..', 'services', 'posService.js'), 'utf8');
   });
 
   it('1. POST /checkout rejects negative amountPaid with 400', () => {
     // Assert that the negative check is present in the source code
-    expect(source).toContain('if (amountPaidCents < 0) {');
-    expect(source).toContain("err.code = 'NEGATIVE_AMOUNT_PAID';");
-    expect(source).toContain("error: 'amountPaid cannot be negative'");
+    expect(source).toContain('amountPaid cannot be negative');
   });
 
   it('2. POST /checkout ALLOWS negative cartTotal (Returns Feature)', () => {

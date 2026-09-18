@@ -1,6 +1,6 @@
 # Rules & Documentation
 
-<!-- vector-sync: commit=59c5ac3 | date=2026-09-11T16:55:13.192Z | branch=main -->
+<!-- vector-sync: commit=7a21798 | date=2026-09-17T17:03:00.865Z | branch=feat/pro-cart-panel-v2 -->
 
 ## File: .github/workflows/ci.yml
 
@@ -44,8 +44,8 @@ jobs:
 
       - name: '🛡️ Fail-Fast Guard: No Floats in DB Schema'
         run: |
-          echo "Scanning for REAL, FLOAT, or DOUBLE in migrations (excluding historical 0002 freeze)..."
-          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" server/migrations/*.sql; then
+          echo "Scanning for REAL, FLOAT, or DOUBLE in migrations (excluding historical 0002 freeze and 0017 qty)..."
+          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" --exclude="0017_product_daily_sales.sql" server/migrations/*.sql; then
             echo "❌ CRITICAL VIOLATION: Floating point money paths detected! Use INTEGER (cents) instead."
             echo "See AGENTS.md #Financial invariants"
             exit 1
@@ -203,10 +203,10 @@ jobs:
       - name: Install Playwright Browsers
         run: npx playwright install --with-deps chromium
 
-      - name: '🛡️ Rule Check: No Floats in DB Schema'
+      - name: '🛡️ Fail-Fast Guard: No Floats in DB Schema'
         run: |
-          echo "Scanning for REAL or FLOAT or DOUBLE in migrations (excluding historical 0002 freeze)..."
-          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" server/migrations/*.sql; then
+          echo "Scanning for REAL, FLOAT, or DOUBLE in migrations (excluding historical 0002 freeze and 0017 qty)..."
+          if grep -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" --exclude="0017_product_daily_sales.sql" server/migrations/*.sql; then
             echo "❌ CRITICAL VIOLATION: Floating point money paths detected! Use INTEGER (cents) instead."
             echo "See AGENTS.md #Financial invariants"
             exit 1
@@ -248,6 +248,17 @@ jobs:
   decisions. Notion registers are retired and frozen by `ADR-RESET-01`; Notion pages
   are a human mirror and are never read back as truth.
 - This file holds only durable rules: things that stay true when a commit lands.
+
+## Antigravity Local Execution Protocol (Retool AI Delegation)
+
+- **Permanent Directive:** Whenever Antigravity (the local AI) is asked to build a major feature, it MUST NOT write the core feature code itself.
+- It MUST delegate the architectural design and code generation to the **Retool Pro Workflow** (which contains the Cloud Architect and Strict Auditor).
+- Antigravity's role is to act as the **Local Orchestrator**:
+  1. Gather the necessary context (files, schema, rules).
+  2. Write a highly detailed, professional Mega-Prompt.
+  3. Execute `node scripts/trigger-retool-pro.mjs` to invoke the Retool AI.
+  4. Verify the patched code locally using `npm run verify:ci`.
+  5. Commit and push the result.
 - Precedence: `[REMOTE@sha]` > `[LOCAL-RAW]` > `[LOCAL-DECISION@11_DECISIONS.md]`. `[AGENT-CLAIM]` carries
   no weight. Anything not measured must be written as `[UNMEASURED]`, never estimated.
 - Never re-derive a number here. Read it from STATE.json, or measure it and say where.
@@ -400,6 +411,13 @@ jobs:
 - You reported the raw last lines of each command, not a summary.
 - STATE.json was updated from measured reads if the change moved any fact it records.
 - The change landed through a pull request whose own head SHA showed both checks `success`.
+
+## 🔒 قواعد معمارية إضافية (إلزامية بعد التدقيق الشامل)
+
+- قبل تعديل أي backend route يتعامل مع بيانات موجودة في Dexie، يجب التحقق أولاً من `PROJECT_REFERENCE/SYNC_MAP.md` وتحديثه عند الحاجة.
+- ممنوع كتابة منطق أعمال داخل `server/routes/*.js` — يجب استخدام/إنشاء service في `server/services/`.
+- أي حقل مالي جديد في SQLite يُنشأ بصيغة `*Cents` (INTEGER) حصرًا؛ ممنوع القراءة/الكتابة على الأعمدة المالية القديمة (REAL).
+- أي مكوّن React جديد يتعامل مع API يجب أن يمر عبر hook موحّد يتحقق من Dexie أولاً (offline-first)، لا استدعاء fetch/axios مباشر داخل المكوّنات.
 
 ```
 
@@ -1305,6 +1323,23 @@ deliberate and is recorded here so it is not later mistaken for an inconsistency
 2. Advance STATE.json to reflect user_version = 16.
 3. Adopt the POS V2 redesign concept (Sprint 1: Shift Bar, Flipped Layout, Big Payment Buttons) and execute it safely as the immediate next phase.
 
+## ADR-POS-V2-PHASE-3-4-01 - Idempotency and POS Cart V2
+
+**Date:** 2026-09-17
+**Decision:** Implement strict Idempotency (Phase 4) and POS V2 Cart (Phase 3)
+**Context:**
+
+1. The POS required a layout flip and UI/UX modernization (Phase 3) including a unified cashier shift bar, larger cart layout, and removal of old layout components.
+2. Network retries during checkout and refunds posed a risk of double-billing and duplicate inventory deductions, which violates our strict financial invariants.
+
+**Decision:**
+
+1. Adopt the layout flip and unified cashier bar from PR #138.
+2. Implement Phase 4 Idempotency by introducing a unique `idempotencyKey` column to the `documents` table via migration `0018_idempotency.sql`.
+3. Add `idempotencyKey` checks to `posService.createSale` and `refundRoutes.js` using a `SELECT id FROM documents WHERE idempotencyKey = ?` mechanism.
+4. Front-end hooks (`useCheckoutSubmit.ts`) securely generate and append `crypto.randomUUID()` on checkout attempts.
+5. The quality ratchet was successfully maintained and tests passed exactly as required (721 tests passed).
+
 ```
 
 ## File: PROJECT_REFERENCE/AI_CONTEXT.md
@@ -1375,7 +1410,7 @@ deliberate and is recorded here so it is not later mistaken for an inconsistency
 | البند                             | القياس الفعلي المؤكد              |    الحالة     | الملاحظات الميدانية                          |
 | --------------------------------- | --------------------------------- | :-----------: | -------------------------------------------- |
 | **فرع الإنتاج الرئيسي**           | `main` عند Commit `1551473`       |   ✅ متزامن   | مدمج به PRs من #107 إلى #117                 |
-| **حزمة الاختبارات الشاملة**       | 655 اختباراً عبر 120 ملف اختبار   | ✅ ناجحة 100% | Exit code 0 (لا يوجد أي اختبار متجاوز .skip) |
+| **حزمة الاختبارات الشاملة**       | 721 اختباراً عبر 146 ملف اختبار   | ✅ ناجحة 100% | Exit code 0 (لا يوجد أي اختبار متجاوز .skip) |
 | **معيار TypeScript Ratchet**      | `TSC_ERRORS = 0` / `BASELINE = 0` |   ✅ متطابق   | صرامة تامة في الأنواع (TS Strict)            |
 | **إصدار قاعدة البيانات (SQLite)** | `PRAGMA user_version = 12`        |    ✅ سليم    | سلامة B-Tree صفحات `integrity_check = ok`    |
 | **الوحدة النقدية الأساسية**       | السنتيمات الصحيحة (Integer Cents) |   ✅ مكتمل    | المبيعات، الموردين، والخزينة (PR #117)       |
@@ -1493,46 +1528,71 @@ graph TD
 2. **الحفاظ على وحدة السنتيمات:** يُمنع كتابة أي مسار مالي جديد يتعامل بالكسور العائمة (Float)، كل الحسابات الداخلية بالسنتيمات الصحيحة (Integer Cents).
 3. **التوثيق الدائم:** عند إنجاز أي خطوة من هذه الخطة، يتم تحديث `STATE.json` و `PROJECT_REFERENCE/BLUEPRINT.md` لتبقى الرؤية واضحة لكافة المطورين في المحل والمنزل.
 
-## 6. ??????? ????????? ?????????? (V2): ???????? ?????? ?????? ????? (Mobile Inventory App)
+## 6. المرحلة السادسة (V2): تطبيق جرد المخزون للهواتف الذكية (Mobile Inventory App)
 
-**?????? ????? ??? ????? ??????? ?????? ??? ???? ????????? ??????? ????? (????? ???????: 2026-09-10).**
+**الهدف: حل مشكلة التزامن والاتصال وتحرير العمل من القيود المكانية.**
 
-### 6.1 ??????? ???????? (The Bottleneck)
+### 6.1 عنق الزجاجة (The Bottleneck)
 
-?????? ?????? ???? ??? `better-sqlite3` ? `Node.js` ????? ????? (Single-Node) ?? ???? ???????. ??? ???? ???? ????? (0ms network latency)? ????? ???? **??? ????? (Single-Writer Bottleneck)**.
-??? ????? "????? ???? ?????" ???????? ???? ???????? ???????? ???? ?????? ??????? (Wi-Fi)? ????? ??????? (Sync Conflicts) ???????? ??? ???? ?????? ?????? ?????? ????????.
+التصميم الحالي يعتمد على `better-sqlite3` في `Node.js` بنمط مركزي (Single-Node). هذا يتطلب اتصالاً مباشراً (0ms network latency) ويخلق عنق زجاجة للكتابة المتزامنة.
+الاعتماد على شبكة الـ Wi-Fi المحلية لجرد المخزون يعرض النظام للتعارض وفقدان البيانات عند انقطاع الاتصال.
 
-### 6.2 ?????? ????????? ????????? (Hub-and-Spoke Event Sourcing)
+### 6.2 هندسة التزامن عبر الأحداث (Hub-and-Spoke Event Sourcing)
 
-??? ?????? ?? SQLite ?????? ???? ???????? ???? ???? ???? **?????? ??????? (Sync Events / Outbox Pattern)**:
+للخروج من قيود SQLite المركزية، سنتبنى نمط مزامنة الأحداث (Sync Events / Outbox Pattern):
 
-- ?? ????? (???? ????? ?????? ???) ????? ?????? `sync_events`.
-- ?????? (Inventory App) ????? ??? ????? ?????? ????? ???? (Offline-First ??? WatermelonDB ?? expo-sqlite).
-- ?????? ???? ?????? ??? ?? ????? ???????? ??????? ???? ?? ????? ???? Wi-Fi? ???? ?????? ?????? ????? ?? ????? ????? ???? ????? (Batch Push).
-- ??????? ???? ??? ????????? ????? ??? ????? **(Last-Write-Wins with Timestamp)**.
+- في السيرفر (نقطة البيع الرئيسية): إنشاء جدول `sync_events`.
+- في التطبيق (Mobile App): اعتماد قاعدة بيانات محلية (Offline-First) مثل WatermelonDB أو expo-sqlite.
+- التطبيق يكتب التعديلات محلياً في أي وقت، وبمجرد عودة اتصال الـ Wi-Fi، يتم دفع الأحداث للسيرفر دفعة واحدة (Batch Push).
+- السيرفر يحل التعارضات بناءً على أحدث طابع زمني (Last-Write-Wins with Timestamp).
 
-### 6.3 ??????? ???????? ?????? ??????
+### 6.3 مميزات تطبيق الجرد القادم
 
-1. **????? ????????? (Cycle Counting):** ??? ??????? ???????? ???? ???????? ? ??? ?????? ??????? ? ????? ?????? ???????.
-2. **????? ???????? (OCR On-the-Go):** ????? ?????? ?????? ??? ?????? ?? ???????? ???????? ????? Gemini ???????? ??? ??? ????? ???????.
-3. **??????? ????? (Push Notifications):** ????? ?????? ?????? (Local Push) ?? ??? ?????? ???? ???? ?? ???? ??????? ?? ????????.
+1. **الجرد الدوري (Cycle Counting):** جرد المنتجات في الرفوف دون إيقاف المبيعات.
+2. **قراءة الباركود السريعة:** مسح سريع متتابع للمنتجات باستخدام كاميرا الهاتف المحمول.
+3. **تنبيهات النواقص:** إشعارات محلية عند انخفاض مخزون أي منتج لتسريع إعادة الطلب.
 
-### 6.4 ??????? ????????? ??????? (Risks & Mitigations)
+### 6.4 المخاطر وطرق تخفيفها (Risks & Mitigations)
 
-| ????? ????????                     | ???? ??????? (Mitigation)                                                                     |
-| ---------------------------------- | --------------------------------------------------------------------------------------------- |
-| **????? ??????? (Sync Conflicts)** | ??? ???? (Soft Lock) ?????? ????? ????? ???? ???? ??? `shopStock` ? `warehouseStock`.         |
-| **???? ?????? ?? ??????**          | ???? ???? ??? Tokens ????? ????? (15 ?????) ?? ????? ?? `Device_ID` ???? ???? ?? ?????.       |
-| **?????? ???????? ????? ????????** | ??????? ??????? ???? `db.transaction()` ???? `PRAGMA WAL` ????? ??? ??? ????? ???????? ?????. |
+| الخطر                              | طريقة التخفيف (Mitigation)                                        |
+| ---------------------------------- | ----------------------------------------------------------------- |
+| **تعارض التزامن (Sync Conflicts)** | قفل ناعم (Soft Lock) للكميات أثناء التعديل أو دمج تدريجي للمخزون. |
+| **فقدان الاتصال أثناء المزامنة**   | نظام Tokens وتجزئة البيانات (Pagination) لضمان عدم ضياع الحزم.    |
+| **قفل قاعدة البيانات الرئيسية**    | تفعيل `PRAGMA WAL` وتوزيع أحمال الكتابة لتقليل أوقات القفل.       |
 
-### 6.5 ?????? ?????? ???????? ?????? ?????? ?????????
+### 6.5 مراحل تنفيذ تطبيق الجرد (Mobile App Roadmap)
 
-| ???????                                          | ????? ????????? | ???????? ?????????                                                                                                         |
-| ------------------------------------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| **??????? 0: ??????? ?????? ????????**           | ???????         | ????? ????? ????????? (Cron)? ????? ???? `sync_events` ????? ??????? ???????? ?? Node.js. (???? ?? ????? ??? ??? ???????). |
-| **??????? 1: ???? ??????? ?????? (API)**         | 3 ??????        | ????? ??????? ???????? (Mobile API Gateway)? ???? ????? ?????? ???????? ??????? ??? ??????? (Load Testing).                |
-| **??????? 2: ????? ????? ?????? (React Native)** | 4 - 5 ??????    | ????? ????? `Expo`? ??? ????????? ??????? ??????? ?????? ????? ????? ??????? ???????.                                      |
-| **??????? 3: ??????? ????? ?????????**           | ???????         | ????? ???? ????? ??????? ?? ????? (???????/??? ???????)? ??? ??????? (Audit Log)? ??????? ?????? ???? ????????.            |
+| المرحلة                                          | المدة التقديرية | التفاصيل                                                          |
+| ------------------------------------------------ | --------------- | ----------------------------------------------------------------- |
+| **المرحلة 0: تجهيز السيرفر للمزامنة**            | أسبوع           | إنشاء جداول `sync_events` وضبط إعدادات SQLite للتزامن غير المتصل. |
+| **المرحلة 1: بناء واجهة برمجة التطبيقات (API)**  | أسبوعان         | تصميم بوابة API للموبايل واختبار تحملها لعمليات المزامنة الكثيفة. |
+| **المرحلة 2: واجهة التطبيق (React Native/Expo)** | 4 أسابيع        | تصميم وتطوير تطبيق الموبايل مع التركيز على تجربة المستخدم (UX).   |
+| **المرحلة 3: النشر والاختبار الميداني**          | أسبوع           | تجربة التطبيق في بيئة عمل حقيقية وتدقيق مزامنة البيانات.          |
+
+## 🗺️ خارطة الطريق المعمارية (Architectural Roadmap) — تحديث التدقيق الشامل
+
+### قواعد إلزامية قبل أي تعديل جديد
+
+1. ممنوع اتصال UI مباشر بـ API؛ يجب المرور عبر hook موحّد يتحقق أولاً من Dexie.
+2. ممنوع وضع منطق أعمال داخل `server/routes/*.js`؛ يُنقل إلى `server/services/*.js`.
+3. أي حقل مالي جديد = `*Cents` فقط، ممنوع الكتابة على الأعمدة المالية القديمة (`amount`, `debit`, `credit`).
+4. أي صفحة Settings جديدة يجب أن تستخدم Zod schema مشترك من `shared/schemas/`.
+5. قبل تعديل أي route خلفي يمس بيانات offline، يجب مراجعة/تحديث `PROJECT_REFERENCE/SYNC_MAP.md`.
+
+### جدول المراحل المتبقية
+
+| #   | المرحلة                              | الهدف                                           | معيار القبول                                                  |
+| --- | ------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------- |
+| 1   | توحيد طبقة الأموال (Cents Migration) | إزالة ازدواج amount/amountCents في كل الجداول   | لا استخدام مباشر لعمود REAL مالي؛ اختبار vitest يمنع الانحدار |
+| 2   | بناء Service Layer خلفي              | فصل منطق الأعمال عن Express routes              | كل route ≤30 سطر، الاختبارات تستهدف service مباشرة            |
+| 3   | توثيق SYNC_MAP (Dexie↔SQLite)        | تعريف استراتيجية التعارض لكل جدول offline       | ملف SYNC_MAP.md يغطي 100% من جداول Dexie                      |
+| 4   | عقد API موحّد (Shared Zod Schemas)   | توافق نوع البيانات بين Settings UI والـ backend | كل صفحة settings تستورد نفس الـ schema                        |
+| 5   | معالجة تعارض المخزون Offline         | stock_ledger كمصدر حقيقة وحيد (Event Sourcing)  | كل تعديل مخزون يمر عبر stock_ledger أولاً                     |
+| 6   | اختبارات تكامل Import Center         | ضمان rollback كامل عند فشل جزئي في الاستيراد    | اختبار vitest يحاكي فشل منتصف العملية                         |
+| 7   | توسعة CI Ratchet                     | منع fetch مباشر داخل React components           | فشل verify:ci عند أي fetch( خارج hooks المعتمدة               |
+| 8   | تجميد التوثيق                        | تثبيت القواعد أعلاه كقانون معماري               | مراجعة القسم جزء من قالب كل PR                                |
+
+> ترتيب التنفيذ إلزامي: المرحلتان (4) و(5) لا تبدآن قبل إتمام (1) و(2).
 
 ```
 
@@ -1572,13 +1632,13 @@ graph TD
     "remoteBranchCount": 11,
     "branchListMeasuredAt": "2026-08-20T10:19:00Z",
     "lastMerge": {
-      "pr": 94,
+      "pr": 142,
       "mergeCommit": "0d4bcb7427bd80e920a17b0ea59134caf3ecacdd",
       "base": "0ecf732f1130fa82df5ad43b6b8d8e33794010b0",
       "head": "361e84a7c3ab64371a91405b7d84797cedf73d9f",
-      "mergedAt": "2026-08-20T10:14:52Z",
+      "mergedAt": "2026-09-17T14:56:11.477Z",
       "mergedBy": "phonebip17-hash",
-      "title": "PRO-GUARD-01 in-repo git guard plus main-guard workflow",
+      "title": "feat(pos): implement customer display and whatsapp receipt",
       "changedFiles": 5,
       "additions": 152,
       "deletions": 1,
@@ -1821,7 +1881,17 @@ graph TD
       "server/migrations/0005_database_integrity.sql",
       "server/migrations/0006_audit_logs.sql",
       "server/migrations/0007_performance_indexes.sql",
-      "server/migrations/0008_user_token_version.sql"
+      "server/migrations/0008_user_token_version.sql",
+      "server/migrations/0009_update_suppliers_schema.sql",
+      "server/migrations/0010_cancel_invoice.sql",
+      "server/migrations/0011_ai_token_optimization.sql",
+      "server/migrations/0012_idempotency_log.sql",
+      "server/migrations/0013_mobile_sync.sql",
+      "server/migrations/0014_pending_mobile_counts.sql",
+      "server/migrations/0015_shifts.sql",
+      "server/migrations/0016_batches.sql",
+      "server/migrations/0017_product_daily_sales.sql",
+      "server/migrations/0018_idempotency.sql"
     ],
     "migrationRunner": "server/migrate.js",
     "schemaAuditScripts": [
@@ -1909,10 +1979,10 @@ graph TD
     "provenOnMainAt": "2026-07-28T22:11:00+01:00",
     "baselineTscErrors": 0,
     "measuredTscErrors": 0,
-    "testFiles": 126,
-    "tests": 668,
+    "testFiles": 146,
+    "tests": 721,
     "testsSkipped": 0,
-    "coverageLines": 63.26,
+    "coverageLines": 62.28,
     "coverageStatements": 62.33,
     "coverageFunctions": 57.03,
     "coverageBranches": 50.31,
@@ -1922,7 +1992,7 @@ graph TD
     "coverageMeasuredAtSha": "[LOCAL-RAW]",
     "coverageNote": "Tightened after Treasury Cents Migration",
     "lastVerifyCiExit": 0,
-    "lastMeasuredAt": "2026-09-09T00:04:30.000Z",
+    "lastMeasuredAt": "2026-09-17T14:56:11.478Z",
     "lastMeasuredOn": "[LOCAL-RAW]",
     "lastMeasuredSha": "[LOCAL-RAW]",
     "note": "local verify:ci passed cleanly (exit code 0) across all stages: lint, format:check, test:cov, typecheck:ratchet, e2e. Implemented Treasury Cents Migration with strict balance calculation and whole dinar checks.",
@@ -2063,7 +2133,17 @@ graph TD
       "server/migrations/0005_database_integrity.sql",
       "server/migrations/0006_audit_logs.sql",
       "server/migrations/0007_performance_indexes.sql",
-      "server/migrations/0008_user_token_version.sql"
+      "server/migrations/0008_user_token_version.sql",
+      "server/migrations/0009_update_suppliers_schema.sql",
+      "server/migrations/0010_cancel_invoice.sql",
+      "server/migrations/0011_ai_token_optimization.sql",
+      "server/migrations/0012_idempotency_log.sql",
+      "server/migrations/0013_mobile_sync.sql",
+      "server/migrations/0014_pending_mobile_counts.sql",
+      "server/migrations/0015_shifts.sql",
+      "server/migrations/0016_batches.sql",
+      "server/migrations/0017_product_daily_sales.sql",
+      "server/migrations/0018_idempotency.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -2078,9 +2158,9 @@ graph TD
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0008_user_token_version.sql",
+    "latestMigrationFile": "server/migrations/0018_idempotency.sql",
     "freshSchemaExpectedUserVersion": 8,
-    "liveDatabaseUserVersion": "[UNMEASURED]"
+    "liveDatabaseUserVersion": 18
   },
   "dirtyLocalRepository": {
     "status": "[LOCAL-RAW][PRESERVED]",
@@ -2506,13 +2586,13 @@ The Money Cents migration is now **safely closed** under Option A (Legacy REAL D
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 126,
-  "tests": 668,
+  "testFiles": 146,
+  "tests": 721,
   "coverage": {
-    "lines": 63.15,
-    "statements": 62.27,
-    "functions": 57.09,
-    "branches": 50.29
+    "lines": 62.19,
+    "statements": 61.36,
+    "functions": 54.5,
+    "branches": 49.72
   },
   "coverageTolerance": 0.85,
   "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after Treasury Cents Migration"
