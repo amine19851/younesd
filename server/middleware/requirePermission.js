@@ -10,6 +10,15 @@ function requirePermission(permission) {
       return res.status(401).json({ code: 'UNAUTHENTICATED' });
     }
 
+    if (req.user.mustChangeCredentials && permission !== 'auth:change_credentials') {
+      return res.status(403).json({ code: 'MUST_CHANGE_CREDENTIALS' });
+    }
+
+    // Anyone logged in is allowed to change their own PIN
+    if (permission === 'auth:change_credentials') {
+      return next();
+    }
+
     if (!hasPermission(req.user, permission)) {
       return res.status(403).json({ code: 'FORBIDDEN', requiredPermission: permission });
     }
