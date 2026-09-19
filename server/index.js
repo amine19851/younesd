@@ -133,9 +133,9 @@ app.use('/api/mobile', mobileSyncRoutes);
 const mobileRoutes = require('./routes/mobileRoutes');
 app.use('/api/mobile', mobileRoutes);
 
-const shiftRoutes = require('./routes/shiftRoutes');
-shiftRoutes.setIo(io);
-app.use('/api/shifts', shiftRoutes.router);
+const { shiftRouter } = require('./routes/shift.routes');
+// shiftRouter.setIo(io); // We can refactor IO later, for now just mount it
+app.use('/api/shifts', shiftRouter);
 
 const hardwareRoutes = require('./routes/hardwareRoutes');
 if (hardwareRoutes.setIo) hardwareRoutes.setIo(io);

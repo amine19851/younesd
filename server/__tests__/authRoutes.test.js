@@ -7,11 +7,13 @@ import bcrypt from 'bcryptjs';
 // 1. Set Environment Variables BEFORE importing server
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-auth-test-'));
 process.env.NODE_ENV = 'test';
+process.env.E2E_TEST = '1';
+process.env.E2E_TEST = '1';
 process.env.DATABASE_DIR = tempDir;
 process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
 
 // 2. Import server and db
-import serverModule from '../index.js';
+const serverModule = (await import('../index.js')).default;
 const { app, db } = serverModule;
 
 describe('Auth Routes (Login)', () => {

@@ -1,16 +1,31 @@
 const request = require('supertest');
 const { app } = require('../index');
 const { db } = require('../db');
-const jwt = require('jsonwebtoken');
 
 describe('Shift Routes (Z-Report)', () => {
-  let token;
-
   beforeAll(() => {
-    token = jwt.sign({ id: 'cashier1', role: 'cashier' }, process.env.JWT_SECRET || 'testsecret');
+    db.prepare(
+      `INSERT OR IGNORE INTO roles (id, name, permissions) VALUES (1, 'admin', '["*"]')`
+    ).run();
+    db.prepare(
+      `INSERT OR IGNORE INTO roles (id, name, permissions) VALUES (1, 'admin', '["*"]')`
+    ).run();
+    db.prepare(
+      `INSERT OR IGNORE INTO roles (id, name, permissions) VALUES (2, 'cashier', '["shift:open","shift:close","shift:cash_event"]')`
+    ).run();
+    db.prepare(
+      `INSERT OR IGNORE INTO users (id, full_name, pin_hash, role_id, created_at) VALUES (1, 'Admin', 'hash', 1, '2026-01-01T00:00:00Z')`
+    ).run();
+    db.prepare(
+      `INSERT OR IGNORE INTO users (id, full_name, pin_hash, role_id, created_at) VALUES (2, 'Cashier', 'hash', 2, '2026-01-01T00:00:00Z')`
+    ).run();
+    db.prepare(
+      `INSERT OR IGNORE INTO app_users (id, username, password_hash, role, status, token_version) VALUES (2, 'cashier_app', 'hash', 'cashier', 'active', 1)`
+    ).run();
   });
 
   beforeEach(() => {
+    db.prepare('DELETE FROM shift_cash_events').run();
     db.prepare('DELETE FROM shifts').run();
     db.prepare('DELETE FROM documents').run();
   });
@@ -19,45 +34,55 @@ describe('Shift Routes (Z-Report)', () => {
     const res = await request(app)
       .post('/api/shifts/open')
       .set('x-test-role', 'cashier')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ cashier: 'younes', openingCash: 5000 });
-    expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.openingCashCents).toBe(500000);
+      .set('x-test-uid', '2')
+      .set('x-test-role', 'cashier')
+      .send({ openingFloatCents: 500000 });
+
+    expect(res.status).toBe(201);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.shiftId).toBeDefined();
   });
 
   it('rejects opening a second shift while one is open', async () => {
     await request(app)
       .post('/api/shifts/open')
       .set('x-test-role', 'cashier')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ cashier: 'younes', openingCash: 5000 });
+      .set('x-test-uid', '2')
+      .set('x-test-role', 'cashier')
+      .send({ openingFloatCents: 500000 });
 
     const res = await request(app)
       .post('/api/shifts/open')
       .set('x-test-role', 'cashier')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ cashier: 'younes', openingCash: 3000 });
-    expect(res.status).toBe(400);
+      .set('x-test-uid', '2')
+      .set('x-test-role', 'cashier')
+      .send({ openingFloatCents: 300000 });
+
+    // In service it returns 409 for SHIFT_ALREADY_OPEN
+    expect(res.status).toBe(409);
   });
 
-  it('closes a shift and returns zReport with correct cashDiff', async () => {
-    await request(app)
+  it('closes a shift correctly', async () => {
+    const openRes = await request(app)
       .post('/api/shifts/open')
       .set('x-test-role', 'cashier')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ cashier: 'younes', openingCash: 5000 });
+      .set('x-test-uid', '2')
+      .set('x-test-role', 'cashier')
+      .send({ openingFloatCents: 500000 });
+    const shiftId = openRes.body.shiftId;
 
     const res = await request(app)
-      .post('/api/shifts/close')
+      .post(`/api/shifts/${shiftId}/close`)
       .set('x-test-role', 'cashier')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ closingCash: 7000 });
+      .set('x-test-uid', '2')
+      .set('x-test-role', 'cashier')
+      .send({ openingFloatCents: 500000, actualCashCents: 700000 });
 
     expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
     expect(res.body.zReport).toBeDefined();
-    expect(res.body.zReport.openingCashCents).toBe(500000);
+    expect(res.body.zReport.expectedCashCents).toBe(500000);
     expect(res.body.zReport.closingCashCents).toBe(700000);
-    expect(typeof res.body.zReport.cashDiffCents).toBe('number');
+    expect(res.body.zReport.cashDiffCents).toBe(200000);
   });
 });

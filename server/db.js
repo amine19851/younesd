@@ -49,7 +49,8 @@ function seedInitialAdmin() {
     const initialPw = process.env.ADMIN_INITIAL_PASSWORD || 'admin123'; // ~12 chars, URL-safe
     const pwHash = hash(initialPw);
 
-    const mustChange = process.env.E2E_TEST === '1' ? 0 : 1;
+    const { isTestEnvironment } = require('./lib/isTestEnvironment');
+    const mustChange = isTestEnvironment() ? 0 : 1;
     db.prepare(
       `
         INSERT INTO app_users (username, password_hash, role, display_name, must_change_password)

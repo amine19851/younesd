@@ -105,8 +105,10 @@ export default function POSModule({
   const [cartWidth, setCartWidth] = useState(380); // العرض الافتراضي
   const [isDragging, setIsDragging] = useState(false);
   const [currentShift, setCurrentShift] = useState<{
+    id: string;
     openedAt: string;
     openingCash: number;
+    cashier: string;
     [key: string]: unknown;
   } | null>(null);
   const [isShiftOpenModalOpen, setIsShiftOpenModalOpen] = useState(false);
@@ -620,14 +622,16 @@ export default function POSModule({
         onClose={() => setIsShiftOpenModalOpen(false)}
         onOpenShift={cash => {
           ShiftsAPI.openShift(currentUser?.fullName || 'admin', cash).then(res => {
-            if (res?.success) {
+            if (res?.ok) {
               setCurrentShift({
-                id: res.shiftId,
+                id: res.shiftId as string,
                 cashier: currentUser?.fullName || 'admin',
-                openedAt: res.openedAt as string,
-                openingCash: res.openingCashCents as number,
+                openedAt: new Date().toISOString(),
+                openingCash: Math.round(cash * 100),
               });
               setIsShiftOpenModalOpen(false);
+            } else {
+              alert('Failed to open shift: ' + (res?.error || res?.code));
             }
           });
         }}
@@ -637,14 +641,14 @@ export default function POSModule({
         onClose={() => setIsShiftCloseModalOpen(false)}
         shiftData={currentShift}
         onCloseShift={cash => {
-          ShiftsAPI.closeShift(cash).then(res => {
+          if (!currentShift?.id) return;
+          ShiftsAPI.closeShift(currentShift.id, currentShift.openingCash, cash).then(res => {
             if (res?.success && res.zReport) {
-              setCurrentShift(null);
-              setIsShiftCloseModalOpen(false);
               setZReport(res.zReport as ZReportData);
-            } else if (res?.success) {
               setCurrentShift(null);
               setIsShiftCloseModalOpen(false);
+            } else {
+              alert('Failed to close shift: ' + (res?.error || res?.code));
             }
           });
         }}

@@ -351,11 +351,14 @@ export const ShiftsAPI = {
   openShift: (cashier: string, openingCash: number) =>
     apiFetch<Record<string, unknown>>('/api/shifts/open', {
       method: 'POST',
-      body: JSON.stringify({ cashier, openingCash }),
+      body: JSON.stringify({ openingFloatCents: Math.round(openingCash * 100) }),
     }),
-  closeShift: (closingCash: number) =>
-    apiFetch<Record<string, unknown>>('/api/shifts/close', {
+  closeShift: (shiftId: string, openingFloatCents: number, closingCash: number) =>
+    apiFetch<Record<string, unknown>>(`/api/shifts/${shiftId}/close`, {
       method: 'POST',
-      body: JSON.stringify({ closingCash }),
+      body: JSON.stringify({
+        openingFloatCents,
+        actualCashCents: Math.round(closingCash * 100),
+      }),
     }),
 };
