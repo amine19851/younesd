@@ -11,10 +11,10 @@ const cashier = {
 function seedDb() {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, shopStock INTEGER DEFAULT 0);
+    CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, shopStock INTEGER DEFAULT 0, branch_id INTEGER DEFAULT 1);
     CREATE TABLE documents (
       id TEXT PRIMARY KEY, type TEXT, date TEXT, amount REAL CHECK (amount IS NULL OR amount = CAST(amount AS INTEGER)), status TEXT,
-      details TEXT, metadata TEXT, amountCents INTEGER, idempotencyKey TEXT UNIQUE, cashier_user_id INTEGER
+      details TEXT, metadata TEXT, amountCents INTEGER, idempotencyKey TEXT UNIQUE, cashier_user_id INTEGER, branch_id INTEGER DEFAULT 1
     );
     CREATE TABLE document_items (id TEXT PRIMARY KEY, document_id TEXT, product_id INTEGER, quantity REAL, unit_price_cents INTEGER, total_cents INTEGER, created_at TEXT);
     CREATE TABLE ledger (id TEXT PRIMARY KEY, date TEXT, account TEXT, debit REAL, credit REAL, debitCents INTEGER, creditCents INTEGER, documentRef TEXT, description TEXT);
