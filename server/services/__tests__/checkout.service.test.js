@@ -11,10 +11,10 @@ const cashier = {
 function seedDb() {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, shopStock INTEGER DEFAULT 0);
+    CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, shopStock INTEGER DEFAULT 0, branch_id INTEGER DEFAULT 1);
     CREATE TABLE documents (
       id TEXT PRIMARY KEY, type TEXT, date TEXT, amount REAL CHECK (amount IS NULL OR amount = CAST(amount AS INTEGER)), status TEXT,
-      details TEXT, metadata TEXT, amountCents INTEGER, idempotencyKey TEXT UNIQUE, cashier_user_id INTEGER
+      details TEXT, metadata TEXT, amountCents INTEGER, idempotencyKey TEXT UNIQUE, cashier_user_id INTEGER, branch_id INTEGER DEFAULT 1
     );
     CREATE TABLE document_items (id TEXT PRIMARY KEY, document_id TEXT, product_id INTEGER, quantity REAL, unit_price_cents INTEGER, total_cents INTEGER, created_at TEXT);
     CREATE TABLE ledger (id TEXT PRIMARY KEY, date TEXT, account TEXT, debit REAL, credit REAL, debitCents INTEGER, creditCents INTEGER, documentRef TEXT, description TEXT);
@@ -171,5 +171,20 @@ describe('checkout.service (polymorphic documents + JSON cart)', () => {
     expect(succeeded).toBe(3); // 10 in stock / 3 per sale — the 4th must fail
     const stock = db.prepare('SELECT shopStock FROM products WHERE id = 1').get();
     expect(stock.shopStock).toBe(1);
+  });
+
+  it('applies branch_id = 1 automatically to new rows without any application code changes', () => {
+    const result = checkout(db, cashier, {
+      items: [{ productId: 1, qty: 1, unitPriceCents: 500 }],
+      paymentMethod: 'cash',
+      paidCents: 500,
+      shiftId: 'shift-1',
+      idempotencyKey: 'kbranch',
+    });
+    expect(result.ok).toBe(true);
+    const row = db
+      .prepare(`SELECT branch_id FROM documents WHERE idempotencyKey = 'kbranch'`)
+      .get();
+    expect(row.branch_id).toBe(1);
   });
 });

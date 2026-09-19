@@ -1,4 +1,4 @@
-import type { Customer, ErpDocument, Product } from '../shared/types';
+import type { Customer, ErpDocument, Product, CartItem } from '../shared/types';
 
 const RAW_BASE = import.meta.env.VITE_API_URL || '';
 export const API_BASE = RAW_BASE.replace(/\/+$/, '');
@@ -361,4 +361,35 @@ export const ShiftsAPI = {
         actualCashCents: Math.round(closingCash * 100),
       }),
     }),
+};
+
+export type SuspendedCartSummary = {
+  id: string;
+  createdAt: string;
+  cart: CartItem[];
+  note?: string;
+  customerId?: number | null;
+  cashierUserId?: number;
+};
+
+export const CartsAPI = {
+  suspend: (items: CartItem[], customerId?: number, note?: string) =>
+    apiFetch<{ ok: boolean; suspendedCartId?: string; code?: string }>('/api/carts/suspend', {
+      method: 'POST',
+      body: JSON.stringify({ items, customerId, note }),
+    }),
+
+  listSuspended: () =>
+    apiFetch<{ ok: boolean; carts?: SuspendedCartSummary[]; code?: string }>(
+      '/api/carts/suspended'
+    ),
+
+  resume: (id: string) =>
+    apiFetch<{ ok: boolean; cart?: SuspendedCartSummary; code?: string }>(
+      `/api/carts/${id}/resume`,
+      { method: 'POST' }
+    ),
+
+  cancel: (id: string) =>
+    apiFetch<{ ok: boolean; code?: string }>(`/api/carts/${id}/cancel`, { method: 'POST' }),
 };

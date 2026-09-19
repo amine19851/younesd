@@ -137,6 +137,9 @@ const { shiftRouter } = require('./routes/shift.routes');
 // shiftRouter.setIo(io); // We can refactor IO later, for now just mount it
 app.use('/api/shifts', shiftRouter);
 
+const { suspendedCartsRouter } = require('./routes/suspendedCarts.routes');
+app.use(suspendedCartsRouter);
+
 const hardwareRoutes = require('./routes/hardwareRoutes');
 if (hardwareRoutes.setIo) hardwareRoutes.setIo(io);
 app.use('/api/hardware', hardwareRoutes.router);

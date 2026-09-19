@@ -28,7 +28,7 @@ describe('SQLite Migration Runner', () => {
 
     const getVersion = db.prepare('PRAGMA user_version');
     const finalVersion = getVersion.get().user_version;
-    expect(finalVersion).toBe(25);
+    expect(finalVersion).toBe(26);
     db.close();
   });
 
@@ -39,19 +39,19 @@ describe('SQLite Migration Runner', () => {
     runMigrations(db, { migrationsDir });
     let versionRes = db.pragma('user_version', { simple: true });
     const version = versionRes?.user_version ?? versionRes;
-    expect(version).toBe(25);
+    expect(version).toBe(26);
 
     const row = db.prepare('SELECT * FROM _migrations WHERE name = ?').get('0001_baseline.sql');
     expect(row).toBeDefined();
 
     const countRes = db.prepare('SELECT COUNT(*) as c FROM _migrations').get();
     const count = countRes?.c ?? countRes;
-    expect(count).toBe(25);
+    expect(count).toBe(26);
 
     // Second run should be idempotent
     runMigrations(db, { migrationsDir });
     const count2 = db.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count2).toBe(25);
+    expect(count2).toBe(26);
     db.close();
   });
 
@@ -94,10 +94,10 @@ describe('SQLite Migration Runner', () => {
 
     let versionRes2 = appDb.pragma('user_version', { simple: true });
     const version = versionRes2?.user_version ?? versionRes2;
-    expect(version).toBe(25);
+    expect(version).toBe(26);
 
     const count = appDb.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(25);
+    expect(count).toBe(26);
   });
 
   it('T4: integrity_check ok on fresh migrated DB', () => {

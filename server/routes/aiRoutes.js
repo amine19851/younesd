@@ -58,7 +58,7 @@ function trackAiUsage() {
     );
     return newCount;
   } catch (e) {
-    console.error('Failed to track AI usage:', e);
+    if (process.env.NODE_ENV !== 'test') console.error('Failed to track AI usage:', e);
     return 0;
   }
 }
@@ -204,7 +204,7 @@ router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) =>
     const result = await model.generateContent(prompt);
     res.json({ success: true, text: result.response.text().trim() });
   } catch (e) {
-    console.error('AI generate error:', e);
+    if (process.env.NODE_ENV !== 'test') console.error('AI generate error:', e);
     res.status(500).json({ success: false, error: 'فشل مساعد الذكاء الاصطناعي.' });
   }
 });
@@ -284,7 +284,8 @@ Return ONLY valid JSON. Nothing else.`;
     }
 
     if (!result) {
-      console.error('All Gemini models failed. Last error:', lastError);
+      if (process.env.NODE_ENV !== 'test')
+        console.error('All Gemini models failed. Last error:', lastError);
       return res.status(500).json({
         success: false,
         error: 'فشل الذكاء الاصطناعي في تحليل الفاتورة.',
@@ -383,7 +384,7 @@ Return ONLY valid JSON. Nothing else.`;
           };
         }
       } catch (e) {
-        console.error('Enrichment error for item:', item, e);
+        if (process.env.NODE_ENV !== 'test') console.error('Enrichment error for item:', item, e);
       }
 
       // 4. No Match (Red confidence)
@@ -423,7 +424,7 @@ Return ONLY valid JSON. Nothing else.`;
       usedModel,
     });
   } catch (error) {
-    console.error('OCR Error:', error);
+    if (process.env.NODE_ENV !== 'test') console.error('OCR Error:', error);
     let errorMessage = 'فشل الذكاء الاصطناعي في تحليل الفاتورة.';
     if (
       error.status === 429 ||
@@ -454,7 +455,7 @@ router.post('/ocr/save-alias', requireRole('admin', 'manager'), (req, res) => {
     insertAlias.run(supplierItemName, internalProductId);
     res.json({ success: true });
   } catch (err) {
-    console.error('Save Alias Error:', err);
+    if (process.env.NODE_ENV !== 'test') console.error('Save Alias Error:', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -500,7 +501,8 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
 
     res.json({ success: true, recommendations: JSON.parse(jsonStr) });
   } catch (err) {
-    console.error('AI Restock Error, falling back to deterministic:', err);
+    if (process.env.NODE_ENV !== 'test')
+      console.error('AI Restock Error, falling back to deterministic:', err);
     try {
       const allProducts = db
         .prepare('SELECT name, warehouseStock, shopStock, minStock, salesHistory FROM products')
@@ -655,7 +657,7 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
 
     res.json({ success: true, command: JSON.parse(responseText) });
   } catch (error) {
-    console.error('Voice Command Error:', error);
+    if (process.env.NODE_ENV !== 'test') console.error('Voice Command Error:', error);
     res.status(500).json({ success: false, error: 'فشل تحليل الصوت.' });
   }
 });
@@ -700,7 +702,8 @@ router.post(
               imageUrl: imageUrl,
             });
           } catch (err) {
-            console.error('Error processing bulk upload image:', err);
+            if (process.env.NODE_ENV !== 'test')
+              console.error('Error processing bulk upload image:', err);
             results.push({
               file: file.originalname,
               status: 'failed',
@@ -724,7 +727,7 @@ router.post(
 
       res.json({ success: true, results });
     } catch (error) {
-      console.error('Bulk Upload Error:', error);
+      if (process.env.NODE_ENV !== 'test') console.error('Bulk Upload Error:', error);
       res.status(500).json({ error: error.message });
     }
   }
@@ -778,7 +781,7 @@ router.get('/fetch-temp-image', requireRole('admin', 'manager'), async (req, res
 
     res.json({ success: true, imageUrl: localImageUrl });
   } catch (error) {
-    console.error('Fetch Temp Image Error:', error);
+    if (process.env.NODE_ENV !== 'test') console.error('Fetch Temp Image Error:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -866,7 +869,8 @@ router.post(
                 }
               }
             } catch (err) {
-              console.error(`Error auto-fetching for product ${prod.name}:`, err.message);
+              if (process.env.NODE_ENV !== 'test')
+                console.error(`Error auto-fetching for product ${prod.name}:`, err.message);
             }
 
             io.emit('bulk_image_progress', {
@@ -879,13 +883,13 @@ router.post(
             });
           }
         } catch (err) {
-          console.error('Background bulk fetch error:', err);
+          if (process.env.NODE_ENV !== 'test') console.error('Background bulk fetch error:', err);
         } finally {
           isBulkFetching = false;
         }
       })();
     } catch (error) {
-      console.error('Bulk Auto Fetch Image Error:', error);
+      if (process.env.NODE_ENV !== 'test') console.error('Bulk Auto Fetch Image Error:', error);
       if (!res.headersSent) {
         res.status(500).json({ error: error.message });
       }
@@ -1030,7 +1034,8 @@ ${JSON.stringify(chunk)}
               }
             })();
           } catch (chunkError) {
-            console.error('Error processing chunk:', chunkError);
+            if (process.env.NODE_ENV !== 'test')
+              console.error('Error processing chunk:', chunkError);
             // Notify failure for this chunk
             for (const prod of chunk) {
               currentProcessed++;
@@ -1052,13 +1057,14 @@ ${JSON.stringify(chunk)}
         const updatedProducts = db.prepare('SELECT * FROM products').all();
         io.emit('products_updated', updatedProducts);
       } catch (err) {
-        console.error('Background bulk categorize error:', err);
+        if (process.env.NODE_ENV !== 'test')
+          console.error('Background bulk categorize error:', err);
       } finally {
         isBulkCategorizing = false;
       }
     })();
   } catch (error) {
-    console.error('Bulk Auto Categorize Error:', error);
+    if (process.env.NODE_ENV !== 'test') console.error('Bulk Auto Categorize Error:', error);
     if (!res.headersSent) {
       res.status(500).json({ error: error.message });
     }
@@ -1085,7 +1091,7 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     const thirtyStr = thirtyDaysAgo.toISOString().substring(0, 10);
 
-    const ledger = db.prepare('SELECT * FROM stock_ledger WHERE date >= ?').all(thirtyStr);
+    const ledger = db.prepare('SELECT * FROM stock_ledger WHERE posting_date >= ?').all(thirtyStr);
 
     let salesCount = 0;
     let returnsCount = 0;
@@ -1100,13 +1106,14 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
       .all();
     const lowStock = db
       .prepare(
-        'SELECT name, shopStock, minStockLevel FROM products WHERE shopStock <= minStockLevel AND minStockLevel > 0 LIMIT 5'
+        'SELECT name, shopStock, minStock FROM products WHERE shopStock <= minStock AND minStock > 0 LIMIT 5'
       )
       .all();
 
     const customersDebt =
-      db.prepare('SELECT SUM(balanceCents) as d FROM customers WHERE balanceCents > 0').get()?.d ||
-      0;
+      db
+        .prepare('SELECT SUM(currentDebtCents) as d FROM customers WHERE currentDebtCents > 0')
+        .get()?.d || 0;
     const suppliersCredit =
       db.prepare('SELECT SUM(balanceCents) as c FROM suppliers WHERE balanceCents < 0').get()?.c ||
       0;
@@ -1168,7 +1175,7 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
 
     res.json({ success: true, insights });
   } catch (error) {
-    console.error('Financial Insights Error:', error);
+    if (process.env.NODE_ENV !== 'test') console.error('Financial Insights Error:', error);
     res.status(500).json({ success: false, error: error.message });
   }
 });
