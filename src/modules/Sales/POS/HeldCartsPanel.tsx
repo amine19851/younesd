@@ -70,10 +70,7 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
 
         <div className="max-h-96 space-y-2 overflow-y-auto">
           {carts.map(cart => {
-            const totalCents = cart.cart.reduce(
-              (sum, item) => sum + item.qty * item.unitPriceCents,
-              0
-            );
+            const total = cart.cart.reduce((sum, item) => sum + item.qty * item.price, 0);
             return (
               <div
                 key={cart.id}
@@ -81,7 +78,7 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
               >
                 <div>
                   <p className="font-semibold">
-                    {cart.cart.length} صنف — {(totalCents / 100).toFixed(2)} دج
+                    {cart.cart.length} صنف — {total.toFixed(2)} دج
                   </p>
                   <p className="text-xs text-neutral-400">
                     {new Date(cart.createdAt).toLocaleTimeString('ar-DZ')}
