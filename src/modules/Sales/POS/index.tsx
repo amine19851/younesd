@@ -25,9 +25,10 @@ import { ShiftsAPI } from '../../../api/client';
 import { useStore, type AppState } from '../../../store/useStore';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { db } from '../../../db/database';
-import { CustomersAPI, PosAPI } from '../../../api/client';
+import { CustomersAPI, PosAPI, CartsAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
+import HeldCartsPanel from './HeldCartsPanel';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -61,6 +62,23 @@ export default function POSModule({
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isHoldOpen, setIsHoldOpen] = useState(false);
+  const [isHeldCartsOpen, setIsHeldCartsOpen] = useState(false);
+
+  const handleHoldSale = async () => {
+    if (cartLogic.cart.length === 0) return;
+    const res = await CartsAPI.suspend(
+      cartLogic.cart,
+      selectedCustomer?.id as number | undefined,
+      undefined
+    );
+    if (res?.ok) {
+      cartLogic.clearCart();
+      setSelectedCustomerId(null);
+    } else {
+      alert('تعذر تعليق السلة');
+    }
+  };
+
   const [isCashflowOpen, setIsCashflowOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cartSessionId, setCartSessionId] = useState<string>(uuid());
@@ -462,7 +480,7 @@ export default function POSModule({
     >
       {/* ── UNIFIED CASHIER MICRO-BAR (40px) ── */}
       <div className="w-full h-[42px] shrink-0 bg-white border-b border-slate-200 flex items-center justify-between px-3 shadow-sm z-20">
-        {/* Right: Menu + Shift */}
+        {/* Right: Menu + Shift + Held Carts */}
         <div className="flex items-center gap-3">
           <button
             onClick={() => window.dispatchEvent(new Event('open-pos-drawer'))}
@@ -479,7 +497,20 @@ export default function POSModule({
             <span
               className={`w-1.5 h-1.5 rounded-full ${currentShift ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}
             />
-            {currentShift ? `وردية: ${currentShift.cashier}` : 'اضغط لفتح وردية'}
+            {currentShift ? `الوردية: ${currentShift.cashier}` : 'افتح الوردية'}
+          </button>
+          <button
+            onClick={handleHoldSale}
+            disabled={cartLogic.cart.length === 0}
+            className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
+          >
+            تعليق السلة
+          </button>
+          <button
+            onClick={() => setIsHeldCartsOpen(true)}
+            className="rounded-lg bg-neutral-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
+          >
+            السلات المعلقة
           </button>
         </div>
 
@@ -611,6 +642,14 @@ export default function POSModule({
         heldCarts={heldCarts}
         onRestoreCart={handleRestoreCart}
         onDeleteCart={handleDeleteHeldCart}
+      />
+      <HeldCartsPanel
+        isOpen={isHeldCartsOpen}
+        onClose={() => setIsHeldCartsOpen(false)}
+        onResume={resumedCart => {
+          cartLogic.restoreCart(resumedCart.cart);
+          if (resumedCart.customerId) setSelectedCustomerId(resumedCart.customerId);
+        }}
       />
       <CashFlowModal
         isOpen={isCashflowOpen}
