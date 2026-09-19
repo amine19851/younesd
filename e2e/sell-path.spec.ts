@@ -20,13 +20,23 @@ async function login(page) {
 }
 
 test.beforeAll(async ({ request }) => {
-  // Login with default migration PIN '1234'
-  const loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
+  // Try default migration PIN '1234' first
+  let loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
     data: {
       userId: 1,
       pin: '1234',
     },
   });
+
+  // If already changed, try the new PIN
+  if (!loginRes.ok()) {
+    loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
+      data: {
+        userId: 1,
+        pin: process.env.E2E_PASS || '0000',
+      },
+    });
+  }
   if (loginRes.ok()) {
     // The session cookie is automatically handled by Playwright request context
     await request.post('http://localhost:3000/api/products', {
@@ -54,6 +64,7 @@ test.beforeAll(async ({ request }) => {
 
 test('online sale completes', async ({ page }) => {
   await login(page);
+  await page.locator('input[type="text"]').first().fill('E2E Test Product');
   await page
     .locator('[data-testid="product-tile"]', { hasText: 'E2E Test Product' })
     .first()
@@ -66,6 +77,7 @@ test('online sale completes', async ({ page }) => {
 test('offline sale queues then syncs', async ({ page, context }) => {
   await login(page);
   await context.setOffline(true);
+  await page.locator('input[type="text"]').first().fill('E2E Test Product');
   await page
     .locator('[data-testid="product-tile"]', { hasText: 'E2E Test Product' })
     .first()
