@@ -99,6 +99,22 @@ class ShiftsRepository {
     return { cashIn: row.cash_in, cashOut: row.cash_out };
   }
 
+  /** @param {string} shiftId @returns {number} */
+  countSalesForShift(shiftId) {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) as n FROM documents WHERE type='sale' AND status='posted' AND json_extract(metadata,'$.shiftId') = ?`
+      )
+      .get(shiftId);
+    return row.n;
+  }
+
+  /** @param {number} userId @returns {string} */
+  findCashierFullName(userId) {
+    const row = this.db.prepare(`SELECT full_name FROM users WHERE id = ?`).get(userId);
+    return row ? row.full_name : 'غير معروف';
+  }
+
   /**
    * @param {string} shiftId @param {number} expectedCashCents @param {number} actualCashCents
    * @param {number} differenceCents @param {string} closedAt

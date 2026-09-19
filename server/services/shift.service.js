@@ -55,7 +55,6 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
  * @param {import('better-sqlite3').Database} db @param {AuthenticatedUser} actor
  * @param {string} shiftId @param {number} openingFloatCents @param {number} actualCashCents
  * @param {{ clock?: () => Date }} [opts]
- * @returns {{ ok: true, expectedCashCents: number, actualCashCents: number, differenceCents: number, alreadyClosed: boolean } | { ok: false, code: 'FORBIDDEN' | 'SHIFT_NOT_FOUND' }}
  */
 function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts = {}) {
   if (!hasPermission(actor, 'shift:close')) return { ok: false, code: 'FORBIDDEN' };
@@ -65,47 +64,55 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
 
   const run = db.transaction(() => {
     const shift = repo.findById(shiftId);
-    if (!shift)
-      return {
-        ok: /** @type {false} */ (false),
-        code: /** @type {'SHIFT_NOT_FOUND'} */ ('SHIFT_NOT_FOUND'),
-      };
+    if (!shift) return { ok: false, code: 'SHIFT_NOT_FOUND' };
 
-    // Guard against double-close (double-click): if it's already closed, do nothing further —
-    // no re-computation, no second ledger entry. Mirrors the atomic guard pattern from checkout().
+    const salesCount = repo.countSalesForShift(shiftId);
+    const cashierFullName = repo.findCashierFullName(shift.cashier_user_id);
+    const cashSales = repo.sumCashSalesForShift(shiftId);
+
+    const buildReport = (expectedCashCents, actualCents, differenceCents, closedAt) => ({
+      shiftId,
+      cashier: cashierFullName,
+      openedAt: shift.opened_at || shift.openedAt || new Date().toISOString(),
+      closedAt,
+      openingCashCents: openingFloatCents,
+      closingCashCents: actualCents,
+      expectedCashCents,
+      cashDiffCents: differenceCents,
+      salesCount,
+      totalSalesCents: cashSales,
+    });
+
     if (shift.status !== 'open') {
       return {
-        ok: /** @type {true} */ (true),
-        expectedCashCents: /** @type {number} */ (
-          /** @type {any} */ (shift).expected_cash_cents ?? 0
-        ),
-        actualCashCents: /** @type {number} */ (/** @type {any} */ (shift).actual_cash_cents ?? 0),
-        differenceCents: /** @type {number} */ (/** @type {any} */ (shift).difference_cents ?? 0),
+        ok: true,
         alreadyClosed: true,
+        zReport: buildReport(
+          shift.expected_cash_cents ?? 0,
+          shift.actual_cash_cents ?? 0,
+          shift.difference_cents ?? 0,
+          shift.closed_at ?? clock().toISOString()
+        ),
       };
     }
 
-    const cashSales = repo.sumCashSalesForShift(shiftId);
     const { cashIn, cashOut } = repo.sumCashEvents(shiftId);
     const expectedCashCents = openingFloatCents + cashSales + cashIn - cashOut;
     const differenceCents = actualCashCents - expectedCashCents;
+    const closedAt = clock().toISOString();
 
     const changed = repo.closeShift(
       shiftId,
       expectedCashCents,
       actualCashCents,
       differenceCents,
-      clock().toISOString()
+      closedAt
     );
     if (changed === 0) {
-      // Lost a race with itself between the read above and this write — should not happen inside
-      // a synchronous better-sqlite3 transaction, but never post a ledger entry if it does.
       return {
-        ok: /** @type {true} */ (true),
-        expectedCashCents,
-        actualCashCents,
-        differenceCents,
+        ok: true,
         alreadyClosed: true,
+        zReport: buildReport(expectedCashCents, actualCashCents, differenceCents, closedAt),
       };
     }
 
@@ -128,21 +135,14 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
             description: 'Cash drawer adjustment to actual count',
           },
         ],
-        clock().toISOString().slice(0, 7)
+        closedAt.slice(0, 7)
       );
     }
 
-    // Return the aggregated data for the Z-report
     return {
-      ok: /** @type {true} */ (true),
-      expectedCashCents,
-      actualCashCents,
-      differenceCents,
-      cashSales,
-      cashIn,
-      cashOut,
-      openingFloatCents,
+      ok: true,
       alreadyClosed: false,
+      zReport: buildReport(expectedCashCents, actualCashCents, differenceCents, closedAt),
     };
   });
 

@@ -79,9 +79,10 @@ describe('Shift Routes (Z-Report)', () => {
       .send({ openingFloatCents: 500000, actualCashCents: 700000 });
 
     expect(res.status).toBe(200);
-    expect(res.body.ok).toBe(true);
-    expect(res.body.expectedCashCents).toBe(500000);
-    expect(res.body.actualCashCents).toBe(700000);
-    expect(res.body.differenceCents).toBe(200000);
+    expect(res.body.success).toBe(true);
+    expect(res.body.zReport).toBeDefined();
+    expect(res.body.zReport.expectedCashCents).toBe(500000);
+    expect(res.body.zReport.closingCashCents).toBe(700000);
+    expect(res.body.zReport.cashDiffCents).toBe(200000);
   });
 });

@@ -643,20 +643,8 @@ export default function POSModule({
         onCloseShift={cash => {
           if (!currentShift?.id) return;
           ShiftsAPI.closeShift(currentShift.id, currentShift.openingCash, cash).then(res => {
-            if (res?.ok) {
-              const closedAt = new Date().toISOString();
-              setZReport({
-                shiftId: currentShift.id,
-                cashier: currentShift.cashier,
-                openedAt: currentShift.openedAt,
-                closedAt,
-                openingCashCents: currentShift.openingCash,
-                closingCashCents: Math.round(cash * 100),
-                expectedCashCents: res.expectedCashCents as number,
-                cashDiffCents: res.differenceCents as number,
-                salesCount: 0, // We can add this to backend later if needed
-                totalSalesCents: res.cashSales as number,
-              });
+            if (res?.success && res.zReport) {
+              setZReport(res.zReport as ZReportData);
               setCurrentShift(null);
               setIsShiftCloseModalOpen(false);
             } else {

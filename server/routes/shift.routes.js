@@ -39,7 +39,7 @@ shiftRouter.post('/:id/close', requirePermission('shift:close'), (req, res) => {
   const { openingFloatCents, actualCashCents } = req.body;
   const result = closeShift(db, req.user, req.params.id, openingFloatCents, actualCashCents);
   if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 404).json(result);
-  res.status(200).json(result);
+  res.status(200).json({ success: true, zReport: result.zReport });
 });
 
 module.exports = { shiftRouter };

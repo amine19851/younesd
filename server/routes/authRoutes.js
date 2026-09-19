@@ -12,9 +12,10 @@ const router = express.Router();
 const { authMiddleware } = require('../middleware/auth');
 const JWT_EXPIRES_IN = '30d';
 
+const { isTestEnvironment } = require('../lib/isTestEnvironment');
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === 'test' || process.env.E2E_TEST === '1' ? 100 : 5,
+  max: isTestEnvironment() ? 100 : 5,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'too many login attempts' },
