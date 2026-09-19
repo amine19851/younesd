@@ -320,3 +320,19 @@ deliberate and is recorded here so it is not later mistaken for an inconsistency
 3. Add `idempotencyKey` checks to `posService.createSale` and `refundRoutes.js` using a `SELECT id FROM documents WHERE idempotencyKey = ?` mechanism.
 4. Front-end hooks (`useCheckoutSubmit.ts`) securely generate and append `crypto.randomUUID()` on checkout attempts.
 5. The quality ratchet was successfully maintained and tests passed exactly as required (721 tests passed).
+
+## ADR-SPRINT-2-HARDENING-01 - Checkout, Ledger, and Shift Security Hardening
+
+**Date:** 2026-09-19
+**Decision:** Close the loop on Sprint 2 with strict database-level invariants, security, and unified Z-Report architecture.
+**Context:**
+During the completion of the POS V2 Z-Report and Shift closing features, several major security and architectural gaps were identified. Relying solely on application-level code for concurrency and inventory was insufficient, and the backdoor for E2E testing posed a critical security risk.
+
+**Decision:**
+
+1. **Idempotency Guarantee:** Network retries must never double-bill. idempotencyKey is strictly enforced.
+2. **Database Triggers for Inventory:** Inventory adjustments (stock deduction/addition) are now strictly enforced via SQLite triggers (fter_sale_insert_update_stock, etc.) instead of application logic, guaranteeing atomicity at the engine level.
+3. **Rate Limiting:** Auth endpoints and critical checkout paths are protected by strict rate limiters (e.g., max 5 attempts for PIN login) to prevent brute-force attacks.
+4. **Environment Security Guard (Backdoor Closure):** The E2E_TEST backdoor that bypassed auth logic (e.g., mustChangeCredentials) was structurally disabled for production by reading it via a strict isTestEnvironment.js check rather than inline process.env.
+5. **Double-Close Shift Guard:** Closing a shift requires the strict matching of shiftId in the UPDATE statement. A blind status='open' update is forbidden, preventing cross-cashier accidental closures.
+6. **Unified Z-Report Contract:** The Z-Report response is standardized to compute expectedCashCents, closingCashCents, and cashDiffCents deterministically from the ledger/documents, avoiding ad-hoc calculations in the frontend.
