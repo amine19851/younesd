@@ -172,4 +172,18 @@ describe('checkout.service (polymorphic documents + JSON cart)', () => {
     const stock = db.prepare('SELECT shopStock FROM products WHERE id = 1').get();
     expect(stock.shopStock).toBe(1);
   });
+
+  it('applies branch_id = 1 automatically to new rows without any application code changes', () => {
+    const result = checkout(db, cashier, {
+      items: [{ productId: 1, qty: 1, unitPriceCents: 500 }],
+      paymentMethod: 'cash',
+      paidCents: 500,
+      shiftId: 1,
+      idempotencyKey: 'kbranch',
+    });
+    const row = db
+      .prepare(`SELECT branch_id FROM documents WHERE idempotencyKey = 'kbranch'`)
+      .get();
+    expect(row.branch_id).toBe(1);
+  });
 });
