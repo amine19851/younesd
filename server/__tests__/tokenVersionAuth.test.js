@@ -9,6 +9,7 @@ const { runMigrations } = require('../migrate');
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-token-test-'));
 process.env.DATABASE_DIR = tempDir;
 process.env.NODE_ENV = 'token-test';
+process.env.E2E_TEST = '1';
 process.env.ADMIN_INITIAL_PASSWORD = 'password123';
 
 const { authMiddleware } = require('../middleware/auth');
