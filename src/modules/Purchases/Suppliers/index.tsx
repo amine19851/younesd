@@ -1,12 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Plus, User } from 'lucide-react';
+import { Search, User } from 'lucide-react';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useMigrateSupplierRefs } from './hooks/useMigrateSupplierRefs';
 import PurchaseOrdersTab from './PurchaseOrdersTab';
 import SupplierProfile from './components/SupplierProfile';
 import type { Supplier, SupplierInvoice } from '../../../data/procurementTypes';
 import SupplierStatementView from './components/SupplierStatement';
-import { SupplierFormModal } from './components/SupplierFormModal';
 import {
   buildSupplierDocIndex,
   computeBalanceFromDocs,
@@ -16,13 +15,13 @@ import {
   type LedgerDocument,
 } from './utils/supplierLedger';
 import { formatDZD } from '../../../shared/utils/format';
-import { notify } from '../../../shared/notify';
 import type { ErpDocument } from '../../../shared/types';
 import { useSupplierAPI } from './hooks/useSupplierAPI';
-import { enqueue } from '../../../db/outbox';
 import { useEffect } from 'react';
 
 import { uuid } from '../../../lib/uuid';
+
+const noop = () => {};
 
 type View =
   | { mode: 'list' }
@@ -59,15 +58,6 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
   const [tab, setTab] = useState<'suppliers' | 'purchaseOrders'>('suppliers');
   const [search, setSearch] = useState('');
-  const [payFor, setPayFor] = useState<{ id: string | number; kind: 'payment' | 'return' } | null>(
-    null
-  );
-
-  const [isAddModalOpen, setAddModalOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [selectedEditSupplierId, setSelectedEditSupplierId] = useState<string | number | null>(
-    null
-  );
 
   // توحيد المستندات (فواتير، دفعات، مرتجعات) في بنية واحدة
   const unifiedDocs = useMemo(() => {
@@ -191,10 +181,6 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     view.mode !== 'list'
       ? suppliers.find((s: Supplier) => String(s.id) === String(view.id))
       : undefined;
-  const selectedEditSupplier =
-    isEditModalOpen && selectedEditSupplierId
-      ? suppliers.find((s: Supplier) => s.id === selectedEditSupplierId)
-      : null;
 
   return (
     <div dir="rtl" className="space-y-5 p-5 bg-slate-50 min-h-screen">
@@ -238,12 +224,6 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                     className="w-full rounded-xl border-slate-200 shadow-sm py-2 pr-10 pl-3 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
                   />
                 </div>
-                <button
-                  onClick={() => setAddModalOpen(true)}
-                  className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 transition-colors w-full sm:w-auto justify-center"
-                >
-                  <Plus size={18} /> مورد جديد
-                </button>
               </div>
 
               <div className="overflow-hidden rounded-2xl bg-white shadow-sm border border-slate-100">
@@ -330,12 +310,9 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               recentDocs={[...docsOf(selected.id)].sort(
                 (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
               )}
-              onEdit={() => {
-                setSelectedEditSupplierId(String(selected.id));
-                setIsEditModalOpen(true);
-              }}
+              onEdit={noop}
               onViewStatement={() => setView({ mode: 'statement', id: String(selected.id) })}
-              onMakePayment={() => setPayFor({ id: String(selected.id), kind: 'payment' })}
+              onMakePayment={noop}
             />
           )}
 
@@ -347,91 +324,9 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             />
           )}
 
-          {/* نافذة الدفع/المرتجع — مسار الكتابة الوحيد للدين */}
-          {payFor && selected && (
-            <PaymentModal
-              kind={payFor.kind}
-              supplierName={selected.name}
-              onClose={() => setPayFor(null)}
-              onSubmit={amount => {
-                const docId = uuid();
-                const doc: ErpDocument = {
-                  id: docId,
-                  type: payFor.kind, // 'payment' / 'return'
-                  supplierId: String(selected.id),
-                  supplierName: selected.name,
-                  amount: -Math.abs(amount), // Negative for ERP
-                  date: new Date().toISOString(),
-                  reference: payFor.kind === 'payment' ? `PAY-${Date.now()}` : `RET-${Date.now()}`,
-                };
+          {/* نافذة الدفع/المرتجع — معطلة في شاشة القراءة فقط */}
 
-                // 1. Offline-First Update
-                useStore.getState().setDocuments((prev: ErpDocument[]) => [doc, ...prev]);
-
-                // 2. Outbox Sync Queue
-                enqueue({
-                  endpoint: `/api/suppliers/${selected.id}/${payFor.kind}`,
-                  method: 'POST',
-                  payload: { amountCents: Math.round(amount * 100), reference: doc.reference },
-                  idempotencyKey: docId,
-                }).catch(console.error);
-
-                setPayFor(null);
-              }}
-            />
-          )}
-
-          {/* نافذة الإضافة والتعديل الموجودة مسبقاً */}
-          <SupplierFormModal
-            isOpen={isAddModalOpen || isEditModalOpen}
-            onClose={() => {
-              setAddModalOpen(false);
-              setIsEditModalOpen(false);
-            }}
-            editingSupplier={isEditModalOpen && selectedEditSupplier ? selectedEditSupplier : null}
-            onSave={(newSup: Partial<Supplier>) => {
-              const storeSuppliers = useStore.getState().suppliers;
-              if (isAddModalOpen) {
-                const newSupplier = { ...newSup, id: uuid() } as (typeof storeSuppliers)[0];
-
-                // Offline-first: Update UI immediately
-                useStore.getState().setSuppliers([newSupplier, ...storeSuppliers]);
-
-                // Sync via Outbox queue
-                enqueue({
-                  endpoint: '/api/suppliers',
-                  method: 'POST',
-                  payload: newSupplier,
-                  idempotencyKey: uuid(),
-                }).catch(console.error);
-
-                setAddModalOpen(false);
-              } else if (isEditModalOpen && selectedEditSupplierId) {
-                const updatedSupplier = { ...selectedEditSupplier, ...newSup };
-
-                // Offline-first: Update UI immediately
-                useStore
-                  .getState()
-                  .setSuppliers(
-                    storeSuppliers.map((s: Supplier) =>
-                      String(s.id) === String(selectedEditSupplierId)
-                        ? (updatedSupplier as Supplier)
-                        : s
-                    )
-                  );
-
-                // Sync via Outbox queue
-                enqueue({
-                  endpoint: `/api/suppliers/${selectedEditSupplierId}`,
-                  method: 'PUT',
-                  payload: updatedSupplier,
-                  idempotencyKey: uuid(),
-                }).catch(console.error);
-
-                setIsEditModalOpen(false);
-              }
-            }}
-          />
+          {/* نافذة الإضافة والتعديل — معطلة في شاشة القراءة فقط */}
         </>
       )}
     </div>
@@ -447,73 +342,6 @@ function Kpi({ label, value, accent }: { label: string; value: string; accent?: 
       >
         {value}
       </p>
-    </div>
-  );
-}
-
-function PaymentModal({
-  kind,
-  supplierName,
-  onClose,
-  onSubmit,
-}: {
-  kind: 'payment' | 'return';
-  supplierName: string;
-  onClose: () => void;
-  onSubmit: (amount: number) => void;
-}) {
-  const [val, setVal] = useState('');
-  const amount = Number(val);
-
-  return (
-    <div
-      dir="rtl"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl"
-        onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
-      >
-        <h3 className="mb-1 text-lg font-bold text-gray-900">
-          تسجيل {kind === 'payment' ? 'دفعة' : 'مرتجع'}
-        </h3>
-        <p className="text-sm text-gray-500 mb-5">
-          للمورد: <span className="font-bold text-indigo-600">{supplierName}</span>
-        </p>
-
-        <label className="block text-sm font-medium text-gray-700 mb-1">المبلغ (دج)</label>
-        <input
-          autoFocus
-          type="number"
-          value={val}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setVal(e.target.value)}
-          placeholder="0"
-          className="mb-6 w-full rounded-xl border-slate-200 p-3 text-lg font-mono focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-        />
-
-        <div className="flex justify-end gap-3">
-          <button
-            onClick={onClose}
-            className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-slate-50 transition-colors"
-          >
-            إلغاء
-          </button>
-          <button
-            disabled={!(amount > 0)}
-            onClick={() => {
-              if (!Number.isInteger(amount)) {
-                notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
-                return;
-              }
-              onSubmit(amount);
-            }}
-            className="rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-          >
-            حفظ وتأكيد
-          </button>
-        </div>
-      </div>
     </div>
   );
 }
