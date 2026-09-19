@@ -9,22 +9,23 @@ class SuspendedCartsRepository {
     this.db
       .prepare(
         `
-      INSERT INTO documents (id, type, date, status, details, metadata)
-      VALUES (?, 'suspended_sale', ?, 'suspended', ?, ?)
+      INSERT INTO documents (id, type, date, status, details, metadata, cashier_user_id)
+      VALUES (?, 'suspended_sale', ?, 'suspended', ?, ?, ?)
     `
       )
       .run(
         id,
         createdAt,
         JSON.stringify({ cart, note }),
-        JSON.stringify({ customerId, cashierUserId })
+        JSON.stringify({ customerId }),
+        cashierUserId
       );
   }
 
   listOpen() {
     return this.db
       .prepare(
-        `SELECT id, date, details, metadata FROM documents WHERE type='suspended_sale' AND status='suspended' ORDER BY date DESC`
+        `SELECT id, date, details, metadata, cashier_user_id FROM documents WHERE type='suspended_sale' AND status='suspended' ORDER BY date DESC`
       )
       .all();
   }
@@ -32,7 +33,7 @@ class SuspendedCartsRepository {
   findById(id) {
     return this.db
       .prepare(
-        `SELECT id, status, details, metadata FROM documents WHERE id = ? AND type='suspended_sale'`
+        `SELECT id, status, details, metadata, cashier_user_id FROM documents WHERE id = ? AND type='suspended_sale'`
       )
       .get(id);
   }

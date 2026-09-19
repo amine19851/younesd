@@ -30,16 +30,13 @@ function listSuspendedCarts(db, actor) {
   const rows = new SuspendedCartsRepository(db).listOpen();
   return {
     ok: true,
-    carts: rows.map(r => {
-      const meta = JSON.parse(r.metadata);
-      return {
-        id: r.id,
-        createdAt: r.date,
-        cashierUserId: meta.cashierUserId,
-        ...JSON.parse(r.details),
-        ...meta,
-      };
-    }),
+    carts: rows.map(r => ({
+      id: r.id,
+      createdAt: r.date,
+      cashierUserId: r.cashier_user_id,
+      ...JSON.parse(r.details),
+      ...JSON.parse(r.metadata),
+    })),
   };
 }
 
@@ -50,8 +47,15 @@ function resumeCart(db, actor, cartId) {
   if (!cart) return { ok: false, code: 'NOT_FOUND' };
   const changed = repo.markStatus(cartId, 'resumed', 'suspended');
   if (changed === 0) return { ok: false, code: 'ALREADY_RESOLVED' };
-  const meta = JSON.parse(cart.metadata);
-  return { ok: true, cart: { id: cart.id, ...JSON.parse(cart.details), ...meta } };
+  return {
+    ok: true,
+    cart: {
+      id: cart.id,
+      cashierUserId: cart.cashier_user_id,
+      ...JSON.parse(cart.details),
+      ...JSON.parse(cart.metadata),
+    },
+  };
 }
 
 function cancelSuspendedCart(db, actor, cartId) {
