@@ -21,8 +21,13 @@ const PUBLIC_PATHS = [
 function authMiddleware(req, res, next) {
   if (PUBLIC_PATHS.some(p => req.path.startsWith(p))) return next();
 
+  // Helper to check if a route is exempt from the mustChangeCredentials lockout
+  const isChangeCredentialsException = path => {
+    return ['/auth/change-pin', '/auth/logout', '/auth/session'].some(p => path.startsWith(p));
+  };
+
   if (req.user) {
-    if (req.user.mustChangeCredentials) {
+    if (req.user.mustChangeCredentials && !isChangeCredentialsException(req.path)) {
       return res.status(403).json({ error: 'MUST_CHANGE_CREDENTIALS' });
     }
     return next();
@@ -65,7 +70,7 @@ function authMiddleware(req, res, next) {
           req.user.uid = user.id;
           req.user.username = user.fullName;
 
-          if (req.user.mustChangeCredentials && !req.path.startsWith('/auth/change-pin')) {
+          if (req.user.mustChangeCredentials && !isChangeCredentialsException(req.path)) {
             return res.status(403).json({ error: 'MUST_CHANGE_CREDENTIALS' });
           }
           return next();
@@ -80,15 +85,17 @@ function authMiddleware(req, res, next) {
     try {
       const { db } = require('../db');
       const user = db
-        .prepare('SELECT status, token_version FROM app_users WHERE id = ?')
+        .prepare('SELECT status, token_version, must_change_password FROM app_users WHERE id = ?')
         .get(decoded.uid);
       if (!user || user.status !== 'active' || user.token_version !== decoded.tokenVersion) {
         return res.status(401).json({ error: 'Token revoked or account disabled' });
       }
       req.user = decoded;
+      req.user.mustChangeCredentials = user.must_change_password === 1;
 
-      // Fallback check since legacy token didn't carry it
-      // if (req.user.mustChangeCredentials ...) is handled at the top of the function
+      if (req.user.mustChangeCredentials && !isChangeCredentialsException(req.path)) {
+        return res.status(403).json({ error: 'MUST_CHANGE_CREDENTIALS' });
+      }
       return next();
     } catch {
       return res.status(503).json({ error: 'Authentication service unavailable' });
