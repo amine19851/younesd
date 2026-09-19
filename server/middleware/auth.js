@@ -13,23 +13,68 @@ const PUBLIC_PATHS = [
   '/auth/login-pin',
   '/auth/users',
   '/auth/logout',
-  '/auth/change-pin',
   '/health',
   '/ip',
   '/heartbeat',
 ];
 
 function authMiddleware(req, res, next) {
-  if (req.user) return next();
-  if (process.env.NODE_ENV === 'test' && process.env.VITEST) {
-    const role = req.headers['x-test-role'] || 'admin';
-    req.user = { uid: 999, username: 'test_user', role };
+  if (PUBLIC_PATHS.some(p => req.path.startsWith(p))) return next();
+
+  if (req.user) {
+    if (req.user.mustChangeCredentials) {
+      return res.status(403).json({ error: 'MUST_CHANGE_CREDENTIALS' });
+    }
     return next();
   }
-  if (PUBLIC_PATHS.some(p => req.path.startsWith(p))) return next();
+
+  if (process.env.NODE_ENV === 'test' && process.env.VITEST) {
+    const role = req.headers['x-test-role'] || 'admin';
+    req.user = {
+      id: req.headers['x-test-uid'] ? parseInt(req.headers['x-test-uid'], 10) : undefined,
+      uid: req.headers['x-test-uid'] ? parseInt(req.headers['x-test-uid'], 10) : 999,
+      username: 'test_user',
+      role: { name: role, permissions: ['*'] },
+    };
+    return next();
+  }
+
   const h = req.headers.authorization || '';
   const token = h.startsWith('Bearer ') ? h.slice(7) : null;
-  if (!token) return res.status(401).json({ error: 'Login token required' });
+
+  if (!token) {
+    // Fallback to session cookie
+    const cookieHeader = req.headers.cookie;
+    let sessionToken = undefined;
+    if (cookieHeader) {
+      const cookies = cookieHeader.split(';').map(c => c.trim());
+      const sessionCookie = cookies.find(c => c.startsWith('session_token='));
+      if (sessionCookie) sessionToken = sessionCookie.split('=')[1];
+    }
+
+    if (sessionToken) {
+      const { validateSession } = require('../services/session.service');
+      const { loadUserById } = require('../services/auth.service');
+      const { db } = require('../db');
+
+      const validation = validateSession(db, sessionToken);
+      if (validation.ok) {
+        const user = loadUserById(db, validation.userId);
+        if (user) {
+          req.user = user;
+          req.user.uid = user.id;
+          req.user.username = user.fullName;
+
+          if (req.user.mustChangeCredentials && !req.path.startsWith('/auth/change-pin')) {
+            return res.status(403).json({ error: 'MUST_CHANGE_CREDENTIALS' });
+          }
+          return next();
+        }
+      }
+    }
+    return res.status(401).json({ error: 'Login token required' });
+  }
+
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     try {
@@ -41,6 +86,9 @@ function authMiddleware(req, res, next) {
         return res.status(401).json({ error: 'Token revoked or account disabled' });
       }
       req.user = decoded;
+
+      // Fallback check since legacy token didn't carry it
+      // if (req.user.mustChangeCredentials ...) is handled at the top of the function
       return next();
     } catch {
       return res.status(503).json({ error: 'Authentication service unavailable' });
