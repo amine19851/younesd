@@ -178,9 +178,10 @@ describe('checkout.service (polymorphic documents + JSON cart)', () => {
       items: [{ productId: 1, qty: 1, unitPriceCents: 500 }],
       paymentMethod: 'cash',
       paidCents: 500,
-      shiftId: 1,
+      shiftId: 'shift-1',
       idempotencyKey: 'kbranch',
     });
+    expect(result.ok).toBe(true);
     const row = db
       .prepare(`SELECT branch_id FROM documents WHERE idempotencyKey = 'kbranch'`)
       .get();
