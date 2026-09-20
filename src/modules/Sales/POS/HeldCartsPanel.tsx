@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { CartsAPI } from '../../../api/client';
 import { useStore } from '../../../store/useStore';
 import type { HeldCart } from '../../../shared/types';
-
+import { toCents, fromCents, addCents, mulCents } from '../../../core/financial/money';
 type HeldCartsPanelProps = {
   isOpen: boolean;
   onClose: () => void;
@@ -83,7 +83,11 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
         ) : null}
         <div className="max-h-96 space-y-2 overflow-y-auto">
           {heldCarts.map(cart => {
-            const total = cart.cart.reduce((sum, item) => sum + item.qty * item.price, 0);
+            const totalCents = cart.cart.reduce(
+              (sum, item) => addCents(sum, mulCents(item.qty, toCents(item.price))),
+              0
+            );
+            const total = fromCents(totalCents);
             return (
               <div
                 key={cart.id}

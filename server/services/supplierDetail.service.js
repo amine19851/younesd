@@ -1,0 +1,70 @@
+const { randomUUID } = require('node:crypto');
+const { SuppliersDetailRepository } = require('../repositories/suppliersDetail.repository');
+
+function buildPriceHistory(rows) {
+  const byProduct = new Map();
+  for (const row of rows) {
+    const key = row.productId ?? row.productName;
+    if (!byProduct.has(key))
+      byProduct.set(key, { productId: row.productId, productName: row.productName, points: [] });
+    byProduct.get(key).points.push({ date: row.date, unitPriceCents: row.unitPriceCents });
+  }
+  return Array.from(byProduct.values()).map(entry => {
+    const { points } = entry;
+    const first = points[0];
+    const latest = points[points.length - 1];
+    let increased = false;
+    for (let i = 1; i < points.length; i += 1) {
+      if (points[i].unitPriceCents > points[i - 1].unitPriceCents) increased = true;
+    }
+    return {
+      productId: entry.productId,
+      productName: entry.productName,
+      points,
+      firstPriceCents: first?.unitPriceCents ?? 0,
+      latestPriceCents: latest?.unitPriceCents ?? 0,
+      increased,
+    };
+  });
+}
+
+function recordInvoiceItems(db, invoiceId, items) {
+  if (!Array.isArray(items) || items.length === 0) return { ok: false, code: 'EMPTY_ITEMS' };
+  const repo = new SuppliersDetailRepository(db);
+
+  const run = db.transaction(() => {
+    repo.addInvoiceItems(invoiceId, items, randomUUID);
+    const sumRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(lineTotalCents), 0) as total FROM supplier_invoice_items WHERE invoiceId = ?`
+      )
+      .get(invoiceId);
+    const invoice = db
+      .prepare(`SELECT paidAmountCents FROM supplier_invoices WHERE id = ?`)
+      .get(invoiceId);
+    const dueAmountCents = sumRow.total - (invoice?.paidAmountCents ?? 0);
+    db.prepare(
+      `UPDATE supplier_invoices SET totalAmountCents = ?, dueAmountCents = ? WHERE id = ?`
+    ).run(sumRow.total, dueAmountCents, invoiceId);
+  });
+  run();
+  return { ok: true };
+}
+
+function getSupplierDetail(db, supplierId) {
+  const repo = new SuppliersDetailRepository(db);
+  const supplier = repo.findById(supplierId);
+  if (!supplier) return { ok: false, code: 'NOT_FOUND' };
+
+  return {
+    ok: true,
+    supplier,
+    invoices: repo.listInvoices(supplierId),
+    purchaseOrders: repo.listPurchaseOrders(supplierId),
+    outstandingDebtCents: repo.sumOutstandingDebt(supplierId),
+    priceHistoryAvailable: true,
+    priceHistory: buildPriceHistory(repo.getPriceHistoryRows(supplierId)),
+  };
+}
+
+module.exports = { getSupplierDetail, recordInvoiceItems, buildPriceHistory };

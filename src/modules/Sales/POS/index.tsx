@@ -63,6 +63,12 @@ export default function POSModule({
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isHoldOpen, setIsHoldOpen] = useState(false);
   const [isHeldCartsOpen, setIsHeldCartsOpen] = useState(false);
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   const handleHoldSale = async () => {
     if (cartLogic.cart.length === 0) return;
@@ -325,10 +331,6 @@ export default function POSModule({
     handleHoldCartRef.current = handleHoldCart;
   }, [handleHoldCart]);
 
-  useEffect(() => {
-    // Removed redundant sync
-  }, [isSubmitting]);
-
   usePOSKeyboardShortcuts({
     cartLogicRef,
     activeCartItemIdRef,
@@ -544,9 +546,12 @@ export default function POSModule({
         {/* Left: Clock + Close Shift */}
         <div className="flex items-center gap-3">
           <span className="text-slate-600 font-bold font-mono text-[13px] tracking-tight">
-            {new Date().toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
+            {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
           </span>
-          <button className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200">
+          <button
+            onClick={() => setIsShiftCloseModalOpen(true)}
+            className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200"
+          >
             إغلاق الوردية
           </button>
         </div>
