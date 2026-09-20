@@ -47,6 +47,9 @@ const forbiddenTokens = ['console.log', 'test.only', 'test.skip', 'it.only', 'it
 let sanityFailed = false;
 
 for (const file of jsTsFiles) {
+  // Exclude the script itself from forbidden tokens check
+  if (file === 'scripts/fast-preflight.mjs') continue;
+
   const filePath = path.join(rootDir, file);
   if (!fs.existsSync(filePath)) continue;
 
