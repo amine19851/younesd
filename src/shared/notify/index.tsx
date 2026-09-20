@@ -14,7 +14,7 @@ export const notify = {
   warning: (message: string, opts?: ToastOptions) =>
     toast(message, { ...base, duration: 4000, icon: '⚠️', ...opts }),
   info: (message: string, opts?: ToastOptions) =>
-    toast(message, { ...base, duration: 4000, icon: '💡', ...opts }),
+    toast(message, { ...base, duration: 4000, icon: 'ℹ️', ...opts }),
   confirm: (message: string): Promise<boolean> =>
     new Promise(resolve => {
       toast(
@@ -49,7 +49,7 @@ export const notify = {
 };
 
 // Safe error extractor: never throws, no `any`.
-export function notifyError(err: unknown, fallback = 'خطأ غير متوقع'): string {
+export function notifyError(err: unknown, fallback = 'حدث خطأ غير متوقع'): string {
   const message = err instanceof Error ? err.message : typeof err === 'string' ? err : fallback;
   notify.error(message);
   return message;
