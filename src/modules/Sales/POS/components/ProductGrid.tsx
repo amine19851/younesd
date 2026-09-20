@@ -1,3 +1,4 @@
+import { notify } from '../../../../shared/notify';
 import type { Product, CartItem } from '../../../../shared/types';
 import React, { useState, useMemo } from 'react';
 import { formatDZD } from '../../../../shared/utils/format';
@@ -418,7 +419,7 @@ export const ProductGrid = ({
         err.name === 'AppError' &&
         (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
       ) {
-        const confirmed = window.confirm(
+        const confirmed = await notify.confirm(
           'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
         );
         if (confirmed) {
@@ -434,12 +435,12 @@ export const ProductGrid = ({
             }
           } catch (forceErr) {
             console.error('Error updating product (forced):', forceErr);
-            alert('حدث خطأ أثناء التحديث.');
+            notify.error('حدث خطأ أثناء التحديث.');
           }
         }
       } else {
         console.error('Error updating product:', err);
-        alert('حدث خطأ أثناء التحديث.');
+        notify.error('حدث خطأ أثناء التحديث.');
       }
     }
   };

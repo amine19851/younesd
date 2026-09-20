@@ -66,7 +66,8 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     }
     const wholeAmount = fromCents(amountCents);
     if (depositType === 'cash_deposit' && wholeAmount > cashBalance) {
-      if (!window.confirm('المبلغ أكبر من الرصيد المتوفر في الصندوق. هل تريد المتابعة؟')) return;
+      if (!(await notify.confirm('المبلغ أكبر من الرصيد المتوفر في الصندوق. هل تريد المتابعة؟')))
+        return;
     }
 
     const docId = `DEP-tmp_${uuid()}`;

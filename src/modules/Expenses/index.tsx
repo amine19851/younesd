@@ -157,8 +157,8 @@ export default function Expenses() {
     setTemplateForm({ name: '', amount: 0, category: '', frequency: 'adhoc', isFixed: false });
   };
 
-  const handleDeleteTemplate = (id: string) => {
-    if (window.confirm('هل أنت متأكد من حذف هذا القالب؟')) {
+  const handleDeleteTemplate = async (id: string) => {
+    if (await notify.confirm('هل أنت متأكد من حذف هذا القالب؟')) {
       setExpenseTemplates(templates.filter((t: ExpenseTemplate) => t.id !== id));
       enqueue({
         endpoint: `/api/expense-templates/${id}`,

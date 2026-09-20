@@ -1,3 +1,4 @@
+import { notify } from '../../../shared/notify';
 import React, { useState, useMemo, useCallback } from 'react';
 import {
   Search,
@@ -263,8 +264,8 @@ const SupplierSmartTable = React.memo(function SupplierSmartTable({
               <Download className="w-3.5 h-3.5" /> تصدير CSV
             </button>
             <button
-              onClick={() => {
-                if (window.confirm(`أرشفة ${selectedRows.size} موردين؟`))
+              onClick={async () => {
+                if (await notify.confirm(`أرشفة ${selectedRows.size} موردين؟`))
                   selectedRows.forEach(id => onDeleteClick(id));
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 border border-rose-100 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-100 transition-all"

@@ -1,3 +1,4 @@
+import { notify } from '../../../shared/notify';
 import { useEffect, useState } from 'react';
 import { CartsAPI } from '../../../api/client';
 import { useStore } from '../../../store/useStore';
@@ -46,7 +47,7 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
   const handleResume = async (cart: HeldCart) => {
     const res = await CartsAPI.resume(String(cart.id));
     if (!res?.ok) {
-      alert(
+      notify.error(
         res?.code === 'ALREADY_RESOLVED'
           ? 'تم استئناف أو إلغاء هذه السلة مسبقاً من جهاز آخر'
           : 'تعذر استئناف السلة'
@@ -60,7 +61,7 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
   };
 
   const handleCancel = async (cartId: HeldCart['id']) => {
-    if (!window.confirm('هل تريد إلغاء هذه السلة المعلقة نهائياً؟')) return;
+    if (!(await notify.confirm('هل تريد إلغاء هذه السلة المعلقة نهائياً؟'))) return;
     const res = await CartsAPI.cancel(String(cartId));
     if (res?.ok) setHeldCarts(prev => prev.filter(c => c.id !== cartId));
   };

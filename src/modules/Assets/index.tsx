@@ -125,7 +125,7 @@ export default function Assets() {
     notify.success('تم تسجيل الأصل بنجاح.');
   };
 
-  const handleRunDepreciation = () => {
+  const handleRunDepreciation = async () => {
     const today = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
     if (isDateLocked(today)) {
       notify.warning('اليوم يقع في فترة مقفلة محاسبياً، لا يمكن حساب الإهلاك.');
@@ -173,7 +173,9 @@ export default function Assets() {
     }
 
     if (
-      window.confirm(`سيتم تسجيل قسط إهلاك بقيمة ${formatDZD(totalDepreciationAmount)}. هل توافق؟`)
+      await notify.confirm(
+        `سيتم تسجيل قسط إهلاك بقيمة ${formatDZD(totalDepreciationAmount)}. هل توافق؟`
+      )
     ) {
       const docId = `DEP-tmp_${uuid()}`;
       // Value is already in float (DZD)
