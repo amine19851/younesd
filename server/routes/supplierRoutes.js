@@ -506,4 +506,20 @@ router.post('/:id/return', (req, res) => {
   }
 });
 
+const { getSupplierDetail, recordInvoiceItems } = require('../services/supplierDetail.service');
+
+// GET /api/suppliers/:id/detail
+router.get('/:id/detail', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+  const result = getSupplierDetail(db, req.params.id);
+  if (!result.ok) return res.status(404).json(result);
+  res.json(result);
+});
+
+// POST /api/suppliers/invoices/:invoiceId/items
+router.post('/invoices/:invoiceId/items', requireRole('admin', 'manager'), (req, res) => {
+  const result = recordInvoiceItems(db, req.params.invoiceId, req.body.items);
+  if (!result.ok) return res.status(400).json(result);
+  res.status(201).json(result);
+});
+
 module.exports = router;
