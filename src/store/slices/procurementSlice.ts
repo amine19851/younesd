@@ -46,8 +46,9 @@ export const createProcurementSlice: StateCreator<
     await safeBulkPut(db.supplier_invoices, next, 'writing supplier invoices to Dexie');
   },
 
-  setSupplierReturns: (updater: ArrayUpdater<ErpDocument>) =>
-    set((state: AppState) => ({
-      supplierReturns: typeof updater === 'function' ? updater(state.supplierReturns) : updater,
-    })),
+  setSupplierReturns: async (updater: ArrayUpdater<ErpDocument>) => {
+    const next = typeof updater === 'function' ? updater(get().supplierReturns) : updater;
+    set({ supplierReturns: next });
+    await safeBulkPut(db.documents, next, 'writing supplier returns to Dexie');
+  },
 });
