@@ -16,8 +16,6 @@ import {
 } from './utils/supplierLedger';
 import { formatDZD } from '../../../shared/utils/format';
 import type { ErpDocument } from '../../../shared/types';
-import { useSupplierAPI } from './hooks/useSupplierAPI';
-import { useEffect } from 'react';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -36,23 +34,10 @@ type SupplierRow = {
 
 export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   useMigrateSupplierRefs();
-  const { fetchSuppliers } = useSupplierAPI();
-
   const suppliers = useStore((s: AppState) => s.suppliers) as Supplier[];
   const rawDocuments = useStore((s: AppState) => s.documents) as ErpDocument[];
   const globalSupplierInvoices = useStore((s: AppState) => s.supplierInvoices) as SupplierInvoice[];
   const supplierReturns = useStore((s: AppState) => s.supplierReturns) as ErpDocument[];
-
-  useEffect(() => {
-    fetchSuppliers()
-      .then(data => {
-        if (data.success && data.suppliers) {
-          useStore.getState().setSuppliers(data.suppliers);
-        }
-      })
-      .catch(err => console.error('Failed to sync suppliers on mount', err));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Remove fetchSuppliers from dependencies to prevent render loops
 
   const [view, setView] = useState<View>({ mode: 'list' });
 
