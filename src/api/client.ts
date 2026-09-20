@@ -195,31 +195,6 @@ export const PosAPI = {
 
   scanBarcode: (barcode: string) =>
     apiFetch<unknown>('/api/phone/barcode', { method: 'POST', body: JSON.stringify({ barcode }) }),
-
-  parkSale: (body: { customer?: unknown; cart: unknown[]; note?: string }) =>
-    apiFetch<{ success: boolean; id: string; amountCents: number; date: string }>(
-      '/api/pos/parked-sales',
-      { method: 'POST', body: JSON.stringify(body) }
-    ),
-
-  getParkedSales: () =>
-    apiFetch<{
-      success: boolean;
-      parkedSales: Array<{
-        id: string;
-        type: string;
-        date: string;
-        status: string;
-        details?: { customer?: unknown; cart?: unknown[]; note?: string };
-        metadata?: unknown;
-        amountCents: number;
-      }>;
-    }>('/api/pos/parked-sales'),
-
-  removeParkedSale: (id: string) =>
-    apiFetch<{ success: boolean; id: string }>(`/api/pos/parked-sales/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
 };
 
 export const ReturnsAPI = {
