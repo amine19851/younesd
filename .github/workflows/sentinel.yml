@@ -25,14 +25,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: '🛡️ Fail-Fast Guard: No Floats in DB Schema'
-        run: |
-          echo "Scanning for REAL, FLOAT, or DOUBLE in migrations (excluding historical 0002 freeze and 0017 qty)..."
-          if grep -w -iE 'REAL|FLOAT|DOUBLE' --exclude="0002_full_schema.sql" --exclude="0017_product_daily_sales.sql" server/migrations/*.sql; then
-            echo "❌ CRITICAL VIOLATION: Floating point money paths detected! Use INTEGER (cents) instead."
-            echo "See AGENTS.md #Financial invariants"
-            exit 1
-          fi
-          echo "✅ Database Schema complies with integer-cents rule."
+        run: node scripts/guard-no-floats.mjs
 
       - name: '🛡️ Rule Check: Jest vs Vitest'
         run: |
