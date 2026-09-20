@@ -29,7 +29,9 @@
     "prepush:stages": "npm run typecheck:ratchet && npm run test",
     "verify:ci:full": "node scripts/with-gate-env.mjs npm run gate:stages && npm run build",
     "guard:commit": "node scripts/guard-git.mjs commit",
-    "guard:push": "node scripts/guard-git.mjs push"
+    "guard:push": "node scripts/guard-git.mjs push",
+    "check:fast": "node scripts/fast-preflight.mjs",
+    "check:merge": "node scripts/pre-merge-checklist.mjs"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
