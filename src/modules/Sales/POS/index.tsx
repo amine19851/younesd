@@ -71,7 +71,16 @@ export default function POSModule({
       selectedCustomer?.id as number | undefined,
       undefined
     );
-    if (res?.ok) {
+    if (res?.ok && res.suspendedCartId) {
+      setHeldCarts((prev: HeldCart[]) => [
+        ...prev,
+        {
+          id: res.suspendedCartId!,
+          timestamp: Date.now(),
+          cart: cartLogic.cart,
+          customer: selectedCustomer ?? null,
+        },
+      ]);
       cartLogic.clearCart();
       setSelectedCustomerId(null);
     } else {
@@ -648,7 +657,7 @@ export default function POSModule({
         onClose={() => setIsHeldCartsOpen(false)}
         onResume={resumedCart => {
           cartLogic.restoreCart(resumedCart.cart);
-          if (resumedCart.customerId) setSelectedCustomerId(resumedCart.customerId);
+          if (resumedCart.customer) setSelectedCustomerId(resumedCart.customer.id);
         }}
       />
       <CashFlowModal

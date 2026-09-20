@@ -1,14 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { CartsAPI, type SuspendedCartSummary } from '../../../api/client';
+import { useEffect, useState } from 'react';
+import { CartsAPI } from '../../../api/client';
+import { useStore } from '../../../store/useStore';
+import type { HeldCart } from '../../../shared/types';
 
 type HeldCartsPanelProps = {
   isOpen: boolean;
   onClose: () => void;
-  onResume: (cart: SuspendedCartSummary) => void;
+  onResume: (cart: HeldCart) => void;
 };
 
 export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsPanelProps) {
-  const [carts, setCarts] = useState<SuspendedCartSummary[]>([]);
+  const heldCarts = useStore(state => state.heldCarts);
+  const setHeldCarts = useStore(state => state.setHeldCarts);
+  const customers = useStore(state => state.customers);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,34 +24,45 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
     CartsAPI.listSuspended()
       .then(res => {
         if (!res?.ok) {
-          setError('تعذر جلب السلات المعلقة');
+          setError('تعذر التحديث من السيرفر — تُعرض آخر نسخة محفوظة محلياً');
           return;
         }
-        setCarts(res.carts ?? []);
+        const mapped: HeldCart[] = (res.carts ?? []).map(c => ({
+          id: c.id,
+          timestamp: new Date(c.createdAt).getTime(),
+          cart: c.cart,
+          customer: c.customerId
+            ? (customers.find(cust => cust.id === c.customerId) ?? null)
+            : null,
+          paymentMethod: undefined,
+        }));
+        setHeldCarts(mapped); // يستبدل الكاش المحلي كاملاً ويُخزَّن في Dexie تلقائياً عبر الشريحة
       })
-      .catch(() => setError('تعذر الاتصال بالسيرفر'))
+      .catch(() => setError('لا يوجد اتصال — تُعرض آخر نسخة محفوظة محلياً (Offline)'))
       .finally(() => setLoading(false));
-  }, [isOpen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, setHeldCarts]);
 
-  const handleResume = async (cart: SuspendedCartSummary) => {
-    const res = await CartsAPI.resume(cart.id);
+  const handleResume = async (cart: HeldCart) => {
+    const res = await CartsAPI.resume(String(cart.id));
     if (!res?.ok) {
       alert(
         res?.code === 'ALREADY_RESOLVED'
           ? 'تم استئناف أو إلغاء هذه السلة مسبقاً من جهاز آخر'
           : 'تعذر استئناف السلة'
       );
-      setCarts(prev => prev.filter(c => c.id !== cart.id));
+      setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
       return;
     }
-    onResume(res.cart ?? cart);
+    onResume(cart);
+    setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
     onClose();
   };
 
-  const handleCancel = async (cartId: string) => {
+  const handleCancel = async (cartId: HeldCart['id']) => {
     if (!window.confirm('هل تريد إلغاء هذه السلة المعلقة نهائياً؟')) return;
-    const res = await CartsAPI.cancel(cartId);
-    if (res?.ok) setCarts(prev => prev.filter(c => c.id !== cartId));
+    const res = await CartsAPI.cancel(String(cartId));
+    if (res?.ok) setHeldCarts(prev => prev.filter(c => c.id !== cartId));
   };
 
   if (!isOpen) return null;
@@ -61,15 +76,13 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
             ✕
           </button>
         </div>
-
-        {loading ? <p className="text-neutral-400">جارٍ التحميل...</p> : null}
-        {error ? <p className="text-red-400">{error}</p> : null}
-        {!loading && carts.length === 0 ? (
+        {loading ? <p className="text-neutral-400">جارٍ التحديث من السيرفر...</p> : null}
+        {error ? <p className="text-amber-400">{error}</p> : null}
+        {!loading && heldCarts.length === 0 ? (
           <p className="text-neutral-400">لا توجد سلات معلقة حالياً.</p>
         ) : null}
-
         <div className="max-h-96 space-y-2 overflow-y-auto">
-          {carts.map(cart => {
+          {heldCarts.map(cart => {
             const total = cart.cart.reduce((sum, item) => sum + item.qty * item.price, 0);
             return (
               <div
@@ -81,8 +94,7 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
                     {cart.cart.length} صنف — {total.toFixed(2)} دج
                   </p>
                   <p className="text-xs text-neutral-400">
-                    {new Date(cart.createdAt).toLocaleTimeString('ar-DZ')}
-                    {cart.note ? ` — ${cart.note}` : ''}
+                    {new Date(cart.timestamp).toLocaleTimeString('ar-DZ')}
                   </p>
                 </div>
                 <div className="flex gap-2">
