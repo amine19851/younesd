@@ -1,3 +1,4 @@
+import { notify } from '../../../shared/notify';
 import React from 'react';
 import { formatDZD } from '../../../shared/utils/format';
 import { X, Receipt, CornerDownLeft, CreditCard, Banknote, History } from 'lucide-react';
@@ -191,9 +192,9 @@ export function InvoiceDetailsModal({
 
           {!isReturn && !isCancelled && onRefund && (
             <button
-              onClick={() => {
+              onClick={async () => {
                 if (
-                  window.confirm(
+                  await notify.confirm(
                     'هل أنت متأكد من رغبتك في إرجاع هذه الفاتورة بالكامل؟ سيتم إعادة المنتجات للمخزون.'
                   )
                 ) {

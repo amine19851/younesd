@@ -144,7 +144,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         err.name === 'AppError' &&
         (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
       ) {
-        const confirmed = window.confirm(
+        const confirmed = await notify.confirm(
           'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
         );
         if (confirmed) {

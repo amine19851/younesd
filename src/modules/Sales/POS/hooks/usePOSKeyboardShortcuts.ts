@@ -1,3 +1,4 @@
+import { notify } from '../../../../shared/notify';
 import { useEffect, MutableRefObject } from 'react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { apiFetch } from '../../../../api/client';
@@ -41,7 +42,7 @@ export function usePOSKeyboardShortcuts({
   handleHoldSaleRef,
 }: UsePOSKeyboardShortcutsProps) {
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const handleKeyDown = async (e: KeyboardEvent) => {
       const currentCart = cartLogicRef.current?.cart || [];
       const activeId = activeCartItemIdRef.current;
       const getTargetItem = (): CartItem | null => {
@@ -110,7 +111,7 @@ export function usePOSKeyboardShortcuts({
         const cart = cartLogicRef.current?.cart || [];
         if (
           cart.length > 0 &&
-          !window.confirm('هناك مبيعات في السلة، هل تريد إغلاق الكاشير مع ترك السلة معلقة؟')
+          !(await notify.confirm('هناك مبيعات في السلة، هل تريد إغلاق الكاشير مع ترك السلة معلقة؟'))
         )
           return;
         if (cart.length > 0) handleHoldSaleRef.current();

@@ -93,7 +93,7 @@ export default function POSModule({
       cartLogic.clearCart();
       setSelectedCustomerId(null);
     } else {
-      alert('تعذر تعليق السلة');
+      notify.error('تعذر تعليق السلة');
     }
   }, [cartLogic, selectedCustomer, setHeldCarts]);
 
@@ -594,7 +594,7 @@ export default function POSModule({
               });
               setIsShiftOpenModalOpen(false);
             } else {
-              alert('Failed to open shift: ' + (res?.error || res?.code));
+              notify.error('Failed to open shift: ' + (res?.error || res?.code));
             }
           });
         }}
@@ -611,7 +611,7 @@ export default function POSModule({
               setCurrentShift(null);
               setIsShiftCloseModalOpen(false);
             } else {
-              alert('Failed to close shift: ' + (res?.error || res?.code));
+              notify.error('Failed to close shift: ' + (res?.error || res?.code));
             }
           });
         }}
