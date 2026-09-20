@@ -25,10 +25,10 @@ describe('M3 application read-path migration', () => {
       path.join(process.cwd(), 'server', 'services', 'posService.js'),
       'utf8'
     );
-    expect(posRoutes).toContain("readMoneyCents(prod, 'sellPriceCents', 'sellPrice')");
-    expect(posRoutes).toContain("readMoneyCents(prod, 'buyPriceCents', 'buyPrice')");
-    expect(posRoutes).toContain("readMoneyCents(c, 'currentDebtCents', 'currentDebt')");
-    expect(posRoutes).toContain("readMoneyCents(c, 'creditBalanceCents', 'creditBalance')");
+    expect(posRoutes).toContain("requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`)");
+    expect(posRoutes).toContain("requireCents(prod, 'buyPriceCents', `منتج ${prod.name}`)");
+    expect(posRoutes).toContain("requireCents(c, 'currentDebtCents', `زبون ${c.name}`)");
+    expect(posRoutes).toContain("requireCents(c, 'creditBalanceCents', `زبون ${c.name}`)");
   });
 
   test('inventoryRoutes.js ledger prefers debitCents and creditCents', () => {

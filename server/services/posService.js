@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const AppError = require('../errors/AppError');
-const { toCents, fromCents, mulCents, subCents, readMoneyCents } = require('../money');
+const { toCents, fromCents, mulCents, subCents, requireCents } = require('../money');
 const { allocateDiscountCents } = require('../discountAllocation');
 const {
   settleTotalCents,
@@ -222,7 +222,7 @@ function createSale(payload, ctx) {
         }
         const isComposite = meta.isComposite === true && Array.isArray(meta.components);
 
-        let lineBuyCents = readMoneyCents(prod, 'buyPriceCents', 'buyPrice');
+        let lineBuyCents = requireCents(prod, 'buyPriceCents', `منتج ${prod.name}`);
         let compositeComponents = [];
 
         if (isComposite) {
@@ -231,7 +231,7 @@ function createSale(payload, ctx) {
             const subProd = getProduct.get(comp.productId);
             if (!subProd) throw new Error(`Component ${comp.productId} not found`);
             const reqQty = comp.quantity * qty;
-            const subBuyCents = readMoneyCents(subProd, 'buyPriceCents', 'buyPrice');
+            const subBuyCents = requireCents(subProd, 'buyPriceCents', `مكوّن ${subProd.name}`);
             const { before, isOversold } = evaluateLineStock(subProd, reqQty);
             if (isOversold) {
               throw new InsufficientStockError({
@@ -255,16 +255,16 @@ function createSale(payload, ctx) {
             });
           }
         }
-        let lineSellCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice');
+        let lineSellCents = requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`);
 
         const wantsSemiWholesale = item.isSemiWholesale || customerCategory === 'شبه جملة';
         const wantsWholesale = item.isWholesale || customerCategory === 'تاجر جملة';
 
         if (wantsSemiWholesale) {
-          const swCents = readMoneyCents(prod, 'semiWholesalePriceCents', 'semiWholesalePrice');
+          const swCents = prod.semiWholesalePriceCents ?? 0;
           if (swCents > 0) lineSellCents = swCents;
         } else if (wantsWholesale) {
-          const wsCents = readMoneyCents(prod, 'wholesalePriceCents', 'wholesalePrice');
+          const wsCents = prod.wholesalePriceCents ?? 0;
           if (wsCents > 0) lineSellCents = wsCents;
         }
 
@@ -390,8 +390,8 @@ function createSale(payload, ctx) {
       if (customerId) {
         const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
         if (c) {
-          customerDebtCents = readMoneyCents(c, 'currentDebtCents', 'currentDebt');
-          customerCreditBalanceCents = readMoneyCents(c, 'creditBalanceCents', 'creditBalance');
+          customerDebtCents = requireCents(c, 'currentDebtCents', `زبون ${c.name}`);
+          customerCreditBalanceCents = requireCents(c, 'creditBalanceCents', `زبون ${c.name}`);
         }
       }
 

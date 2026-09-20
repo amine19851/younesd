@@ -19,10 +19,10 @@ describe('Pack 05A: Sale Stock Authority, Atomicity, and Idempotency', () => {
         baseUrl = `http://127.0.0.1:${port}`;
 
         db.prepare(
-          `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (5001, 'TS-1', 'Test Atomic 1', 1000, 10, 'good')`
+          `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status, buyPriceCents, sellPriceCents) VALUES (5001, 'TS-1', 'Test Atomic 1', 1000, 10, 'good', 50000, 100000)`
         ).run();
         db.prepare(
-          `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (5002, 'TS-2', 'Test Atomic 2', 500, 2, 'low')`
+          `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status, buyPriceCents, sellPriceCents) VALUES (5002, 'TS-2', 'Test Atomic 2', 500, 2, 'low', 25000, 50000)`
         ).run();
 
         resolve();

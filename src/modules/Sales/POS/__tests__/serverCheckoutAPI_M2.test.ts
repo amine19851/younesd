@@ -20,7 +20,7 @@ describe('M2 Checkout Discounts Behavioral Expectations', () => {
 
         // Ensure test product and customer exist
         db.prepare(
-          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, buyPrice, shopStock, status) VALUES (100, 'TEST-M2-1', 'Product M2', 100, 50, 50, 'good')`
+          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, buyPrice, shopStock, status, buyPriceCents, sellPriceCents) VALUES (100, 'TEST-M2-1', 'Product M2', 100, 50, 50, 'good', 5000, 10000)`
         ).run();
 
         resolve();
