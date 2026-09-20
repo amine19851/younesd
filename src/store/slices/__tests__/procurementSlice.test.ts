@@ -30,11 +30,11 @@ describe('offline treasury and procurement slices', () => {
       } as ErpDocument,
     ]);
 
-    const saleStillExists = await db.documents.get('sale-1');
+    const saleStillExists = await db.documents.get('sale-1' as unknown as number);
     expect(saleStillExists).toBeDefined();
     expect(saleStillExists?.id).toBe('sale-1');
 
-    const returnDoc = await db.documents.get('return-1');
+    const returnDoc = await db.documents.get('return-1' as unknown as number);
     expect(returnDoc).toBeDefined();
     expect(returnDoc?.type).toBe('supplier_return');
   });
