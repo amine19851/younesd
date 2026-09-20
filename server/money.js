@@ -114,6 +114,17 @@ function readMoneyCents(row, centsKey, legacyKey) {
   if (row[legacyKey] != null) return toCents(row[legacyKey]);
   return 0;
 }
+
+function requireCents(row, centsKey, label) {
+  const value = row[centsKey];
+  if (value === null || value === undefined) {
+    throw new Error(
+      `القيمة المالية ${centsKey} مفقودة لـ ${label} (id=${row.id}) — تحقق من ترحيل البيانات قبل البيع`
+    );
+  }
+  return value;
+}
+
 function readJsonMoneyCents(item, centsKey, legacyKey) {
   if (item && item[centsKey] != null && Number.isInteger(item[centsKey])) {
     return item[centsKey];
@@ -163,6 +174,7 @@ module.exports = {
   isWholeDinars,
   formatMoney,
   readMoneyCents,
+  requireCents,
   readJsonMoneyCents,
   normalizeSalePriceDinars,
   validatePricing,

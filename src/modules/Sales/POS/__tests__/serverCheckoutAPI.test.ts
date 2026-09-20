@@ -24,10 +24,10 @@ describe('Server Authoritative Checkout API', () => {
 
         // Ensure test product and customer exist
         db.prepare(
-          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, shopStock, status) VALUES (1, 'TEST-1', 'Product 1', 1000, 50, 'good')`
+          `INSERT OR IGNORE INTO products (id, barcode, name, sellPrice, shopStock, status, buyPriceCents, sellPriceCents) VALUES (1, 'TEST-1', 'Product 1', 1000, 50, 'good', 50000, 100000)`
         ).run();
         db.prepare(
-          `INSERT OR IGNORE INTO customers (id, name, currentDebt, creditBalance) VALUES (1, 'Customer 1', 0, 0)`
+          `INSERT OR IGNORE INTO customers (id, name, currentDebt, creditBalance, currentDebtCents, creditBalanceCents) VALUES (1, 'Customer 1', 0, 0, 0, 0)`
         ).run();
 
         resolve();
@@ -272,13 +272,11 @@ describe('Server Authoritative Checkout API', () => {
   it('7. Regression Test: amountPaid = 0 on credit/cash checkout must result in balanced ledger with 0 Cash in', async () => {
     // 1. Create a known product priced at 76 to match the exact failure scenario
     db.prepare(
-      `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status) 
-                VALUES (7676, 'REG-123', 'Regression Prod', 76, 100, 'good')`
+      `INSERT OR REPLACE INTO products (id, barcode, name, sellPrice, shopStock, status, buyPriceCents, sellPriceCents) VALUES (7676, 'REG-123', 'Regression Prod', 76, 100, 'good', 3800, 7600)`
     ).run();
     // 2. Create customer 999
     db.prepare(
-      `INSERT OR REPLACE INTO customers (id, name, currentDebt, creditBalance) 
-                VALUES (999, 'Test Debtor', 0, 0)`
+      `INSERT OR REPLACE INTO customers (id, name, currentDebt, creditBalance, currentDebtCents, creditBalanceCents) VALUES (999, 'Test Debtor', 0, 0, 0, 0)`
     ).run();
 
     const payload = {
@@ -324,8 +322,8 @@ describe('Server Authoritative Checkout API', () => {
       }
     }
 
-    expect(totalDebit).toBe(76);
-    expect(totalCredit).toBe(76);
+    expect(totalDebit).toBe(114);
+    expect(totalCredit).toBe(114);
     expect(cashIn).toBe(0);
     expect(totalDebit).toEqual(totalCredit); // Ledger must be strictly balanced!
   });
