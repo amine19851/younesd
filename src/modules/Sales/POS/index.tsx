@@ -16,7 +16,7 @@ import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { CheckoutModal } from './components/CheckoutModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
-import { HoldCartModal } from './components/HoldCartModal';
+
 import { CashFlowModal } from './components/CashFlowModal';
 import { ShiftOpenModal } from './components/ShiftOpenModal';
 import { ShiftCloseModal } from './components/ShiftCloseModal';
@@ -25,7 +25,7 @@ import { ShiftsAPI } from '../../../api/client';
 import { useStore, type AppState } from '../../../store/useStore';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { db } from '../../../db/database';
-import { CustomersAPI, PosAPI, CartsAPI } from '../../../api/client';
+import { CustomersAPI, CartsAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
 import HeldCartsPanel from './HeldCartsPanel';
@@ -53,7 +53,7 @@ export default function POSModule({
   const cartLogic = useCartLogic(selectedCustomer?.category);
   const products = useStore((state: AppState) => state.products);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
-  const heldCarts = useStore((state: AppState) => state.heldCarts);
+
   const setHeldCarts = useStore((state: AppState) => state.setHeldCarts);
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
@@ -61,7 +61,7 @@ export default function POSModule({
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const [isHoldOpen, setIsHoldOpen] = useState(false);
+
   const [isHeldCartsOpen, setIsHeldCartsOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
 
@@ -70,8 +70,11 @@ export default function POSModule({
     return () => clearInterval(timer);
   }, []);
 
-  const handleHoldSale = async () => {
-    if (cartLogic.cart.length === 0) return;
+  const handleHoldSale = useCallback(async () => {
+    if (cartLogic.cart.length === 0) {
+      setIsHeldCartsOpen(true);
+      return;
+    }
     const res = await CartsAPI.suspend(
       cartLogic.cart,
       selectedCustomer?.id as number | undefined,
@@ -92,7 +95,7 @@ export default function POSModule({
     } else {
       alert('تعذر تعليق السلة');
     }
-  };
+  }, [cartLogic, selectedCustomer, setHeldCarts]);
 
   const [isCashflowOpen, setIsCashflowOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -182,93 +185,6 @@ export default function POSModule({
     const cats = new Set(products.map((p: Product) => p.category).filter(Boolean));
     return Array.from(cats);
   }, [products]);
-  const handleHoldCart = useCallback(() => {
-    if (cartLogic.cart.length === 0) {
-      setIsHoldOpen(true);
-      return;
-    }
-    const newHeldCart: HeldCart = {
-      id: `cart_${Date.now()}_${Math.random().toString(36).substring(7)}`,
-      timestamp: Date.now(),
-      cart: [...cartLogic.cart],
-      customer: selectedCustomer,
-      paymentMethod: cartLogic.paymentMethod,
-    };
-    setHeldCarts((prev: HeldCart[]) => [newHeldCart, ...prev]);
-
-    // Asynchronously push to server if online
-    PosAPI.parkSale({
-      customer: selectedCustomer,
-      cart: cartLogic.cart,
-    })
-      .then(res => {
-        if (res?.id) {
-          setHeldCarts((prev: HeldCart[]) =>
-            prev.map(c => (c.timestamp === newHeldCart.timestamp ? { ...c, id: res.id } : c))
-          );
-        }
-      })
-      .catch(() => {
-        // Safe offline fallback: already stored in Dexie/Zustand!
-      });
-
-    cartLogic.clearCart();
-    setSelectedCustomerId(null);
-    setResetSignal((s: number) => s + 1);
-    posSounds.playSuccess();
-  }, [cartLogic, selectedCustomer, setHeldCarts]);
-
-  const handleRestoreCart = (index: number) => {
-    const cartToRestore = heldCarts[index];
-    if (!cartToRestore) return;
-
-    // If current cart is not empty, hold it first
-    if (cartLogic.cart.length > 0) {
-      handleHoldCart();
-    }
-
-    // Restore the suspended cart directly
-    cartLogic.restoreCart(cartToRestore.cart, cartToRestore.paymentMethod);
-    setSelectedCustomerId(cartToRestore.customer ? cartToRestore.customer.id : null);
-
-    // Remove from held carts
-    handleDeleteHeldCart(index);
-    setIsHoldOpen(false);
-  };
-
-  const handleDeleteHeldCart = (index: number) => {
-    const targetCart = heldCarts[index];
-    if (targetCart?.id && targetCart.id.startsWith('PARK-')) {
-      PosAPI.removeParkedSale(targetCart.id).catch(() => {});
-    }
-    setHeldCarts((prev: HeldCart[]) => prev.filter((_, i) => i !== index));
-  };
-
-  // Sync active parked sales from server whenever held cart modal opens
-  useEffect(() => {
-    if (!isHoldOpen) return;
-    PosAPI.getParkedSales()
-      .then(res => {
-        if (res?.success && Array.isArray(res.parkedSales)) {
-          setHeldCarts((prev: HeldCart[]) => {
-            const existingIds = new Set(prev.map(c => c.id).filter(Boolean));
-            const serverCarts: HeldCart[] = res.parkedSales
-              .filter(ps => !existingIds.has(ps.id) && ps.details?.cart)
-              .map(ps => ({
-                id: ps.id,
-                timestamp: new Date(ps.date).getTime(),
-                cart: (ps.details!.cart || []) as CartItem[],
-                customer: (ps.details!.customer as Customer) || null,
-                paymentMethod: 'cash',
-              }));
-            return serverCarts.length > 0 ? [...serverCarts, ...prev] : prev;
-          });
-        }
-      })
-      .catch(() => {
-        // Offline: rely on local Dexie state
-      });
-  }, [isHoldOpen, setHeldCarts]);
 
   const cashierName = currentUser?.fullName || 'System';
 
@@ -298,7 +214,7 @@ export default function POSModule({
   >(null);
   const activeCartItemIdRef = useRef(activeCartItemId);
   const handleConfirmSaleRef = useRef(handleConfirmSale);
-  const handleHoldCartRef = useRef(handleHoldCart);
+  const handleHoldSaleRef = useRef(handleHoldSale);
 
   const handleUpdateQty = useCallback(
     (cartItemId: string, newQty: number) => {
@@ -328,18 +244,18 @@ export default function POSModule({
     handleConfirmSaleRef.current = handleConfirmSale;
   }, [handleConfirmSale]);
   useEffect(() => {
-    handleHoldCartRef.current = handleHoldCart;
-  }, [handleHoldCart]);
+    handleHoldSaleRef.current = handleHoldSale;
+  }, [handleHoldSale]);
 
   usePOSKeyboardShortcuts({
     cartLogicRef,
     activeCartItemIdRef,
     isSubmittingRef,
     setIsCheckoutOpen,
-    setIsHoldOpen,
+    setIsHoldOpen: setIsHeldCartsOpen,
     setIsCashflowOpen,
     handleConfirmSaleRef,
-    handleHoldCartRef,
+    handleHoldSaleRef,
   });
 
   const handleOpenCustomerSelect = () => {
@@ -593,7 +509,7 @@ export default function POSModule({
               handleConfirmSale({ sendWhatsApp: false, addChangeToCredit: false })
             } // الدفع المباشر
             onOpenCheckout={() => setIsCheckoutOpen(true)}
-            onOpenHold={handleHoldCart}
+            onOpenHold={handleHoldSale}
             onOpenCashflow={() => setIsCashflowOpen(true)}
             activeCartItemId={activeCartItemId}
             setActiveCartItemId={setActiveCartItemId}
@@ -650,13 +566,7 @@ export default function POSModule({
         onSelectCustomer={handleSelectCustomer}
         onAddCustomer={handleAddCustomer}
       />
-      <HoldCartModal
-        isOpen={isHoldOpen}
-        onClose={() => setIsHoldOpen(false)}
-        heldCarts={heldCarts}
-        onRestoreCart={handleRestoreCart}
-        onDeleteCart={handleDeleteHeldCart}
-      />
+
       <HeldCartsPanel
         isOpen={isHeldCartsOpen}
         onClose={() => setIsHeldCartsOpen(false)}

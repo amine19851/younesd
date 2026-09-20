@@ -27,7 +27,7 @@ interface UsePOSKeyboardShortcutsProps {
       addChangeToCredit: boolean;
     }) => void
   >;
-  handleHoldCartRef: MutableRefObject<() => void>;
+  handleHoldSaleRef: MutableRefObject<() => void>;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -38,7 +38,7 @@ export function usePOSKeyboardShortcuts({
   setIsHoldOpen,
   setIsCashflowOpen,
   handleConfirmSaleRef,
-  handleHoldCartRef,
+  handleHoldSaleRef,
 }: UsePOSKeyboardShortcutsProps) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -96,7 +96,7 @@ export function usePOSKeyboardShortcuts({
       }
       if (e.key === 'F8') {
         e.preventDefault();
-        handleHoldCartRef.current();
+        handleHoldSaleRef.current();
         return;
       }
       if (e.key === 'F3') {
@@ -113,7 +113,7 @@ export function usePOSKeyboardShortcuts({
           !window.confirm('هناك مبيعات في السلة، هل تريد إغلاق الكاشير مع ترك السلة معلقة؟')
         )
           return;
-        if (cart.length > 0) handleHoldCartRef.current();
+        if (cart.length > 0) handleHoldSaleRef.current();
         const printWin = window.open('', '_blank', 'width=320,height=600');
         if (printWin) {
           Promise.all([
@@ -228,6 +228,6 @@ export function usePOSKeyboardShortcuts({
     setIsHoldOpen,
     setIsCashflowOpen,
     handleConfirmSaleRef,
-    handleHoldCartRef,
+    handleHoldSaleRef,
   ]);
 }
