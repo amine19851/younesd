@@ -35,7 +35,7 @@ if (foundOverride) {
 // 2. Check for exposed secrets
 console.log('\n🔑 2. التحقق من عدم وجود أسرار مكشوفة (Secrets)...');
 // Simple search in diff for potential hardcoded secrets
-const diffStr = run('git diff origin/main..HEAD', true).toLowerCase();
+const diffStr = run('git diff origin/main..HEAD -- . ":!scripts/pre-merge-checklist.mjs"', true).toLowerCase();
 const secretKeywords = ['jwt_secret=', 'api_key=', 'password=', 'token=', 'secret='];
 let foundSecret = false;
 for (const secret of secretKeywords) {
