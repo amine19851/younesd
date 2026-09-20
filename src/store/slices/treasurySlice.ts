@@ -39,23 +39,27 @@ export const createTreasurySlice: StateCreator<
     await safeBulkPut(db.ledger, parsedLedger, 'writing ledger to Dexie');
   },
 
-  setFixedAssets: (updater: ArrayUpdater<FixedAsset>) =>
-    set((state: AppState) => ({
-      fixedAssets: typeof updater === 'function' ? updater(state.fixedAssets) : updater,
-    })),
+  setFixedAssets: async (updater: ArrayUpdater<FixedAsset>) => {
+    const next = typeof updater === 'function' ? updater(get().fixedAssets) : updater;
+    set({ fixedAssets: next });
+    await safeBulkPut(db.fixedAssets, next, 'writing fixed assets to Dexie');
+  },
 
-  setLoans: (updater: ArrayUpdater<Loan>) =>
-    set((state: AppState) => ({
-      loans: typeof updater === 'function' ? updater(state.loans) : updater,
-    })),
+  setLoans: async (updater: ArrayUpdater<Loan>) => {
+    const next = typeof updater === 'function' ? updater(get().loans) : updater;
+    set({ loans: next });
+    await safeBulkPut(db.loans, next, 'writing loans to Dexie');
+  },
 
-  setExpenses: (updater: ArrayUpdater<Expense>) =>
-    set((state: AppState) => ({
-      expenses: typeof updater === 'function' ? updater(state.expenses) : updater,
-    })),
+  setExpenses: async (updater: ArrayUpdater<Expense>) => {
+    const next = typeof updater === 'function' ? updater(get().expenses) : updater;
+    set({ expenses: next });
+    await safeBulkPut(db.expenses, next, 'writing expenses to Dexie');
+  },
 
-  setExpenseTemplates: (updater: ArrayUpdater<ExpenseTemplate>) =>
-    set((state: AppState) => ({
-      expenseTemplates: typeof updater === 'function' ? updater(state.expenseTemplates) : updater,
-    })),
+  setExpenseTemplates: async (updater: ArrayUpdater<ExpenseTemplate>) => {
+    const next = typeof updater === 'function' ? updater(get().expenseTemplates) : updater;
+    set({ expenseTemplates: next });
+    await safeBulkPut(db.expenseTemplates, next, 'writing expense templates to Dexie');
+  },
 });

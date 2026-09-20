@@ -23,6 +23,16 @@ vi.mock('../../db/database', () => ({
       clear: vi.fn().mockResolvedValue(true),
       bulkPut: vi.fn().mockResolvedValue(true),
     },
+    fixedAssets: {
+      toArray: vi.fn().mockResolvedValue([]),
+      bulkPut: vi.fn().mockResolvedValue(true),
+    },
+    loans: { toArray: vi.fn().mockResolvedValue([]), bulkPut: vi.fn().mockResolvedValue(true) },
+    expenses: { toArray: vi.fn().mockResolvedValue([]), bulkPut: vi.fn().mockResolvedValue(true) },
+    expenseTemplates: {
+      toArray: vi.fn().mockResolvedValue([]),
+      bulkPut: vi.fn().mockResolvedValue(true),
+    },
   },
 }));
 
@@ -63,7 +73,7 @@ describe('useStore', () => {
     expect(isDateLocked('2025-12-31')).toBe(false);
   });
 
-  it('updates arrays using simple set functions', () => {
+  it('updates arrays using simple set functions', async () => {
     const {
       setFixedAssets,
       setLoans,
@@ -73,22 +83,22 @@ describe('useStore', () => {
       setSupplierReturns,
     } = useStore.getState();
 
-    setFixedAssets([]);
+    await setFixedAssets([]);
     expect(useStore.getState().fixedAssets.length).toBe(0);
 
-    setLoans([]);
+    await setLoans([]);
     expect(useStore.getState().loans.length).toBe(0);
 
-    setExpenses([]);
+    await setExpenses([]);
     expect(useStore.getState().expenses.length).toBe(0);
 
-    setExpenseTemplates([]);
+    await setExpenseTemplates([]);
     expect(useStore.getState().expenseTemplates.length).toBe(0);
 
-    setHeldCarts([]);
+    await setHeldCarts([]);
     expect(useStore.getState().heldCarts.length).toBe(0);
 
-    setSupplierReturns([]);
+    await setSupplierReturns([]);
     expect(useStore.getState().supplierReturns.length).toBe(0);
   });
 

@@ -8,6 +8,7 @@ import type {
   HeldCart,
 } from '../shared/types';
 import type { OutboxItem } from './outbox';
+import type { FixedAsset, Loan, Expense, ExpenseTemplate } from '../shared/types/treasury';
 
 type DiagnosticsLogRow = {
   id?: number;
@@ -61,6 +62,12 @@ export class YounesPOSDatabase extends Dexie {
   // السلال المعلقة (الجديد في v8)
   heldCarts!: Table<HeldCart, string>;
 
+  // جداول الخزينة (الجديد في v9)
+  fixedAssets!: Table<FixedAsset, string>;
+  loans!: Table<Loan, string>;
+  expenses!: Table<Expense, string>;
+  expenseTemplates!: Table<ExpenseTemplate, string>;
+
   constructor() {
     super('YounesPOS_DB'); // اسم قاعدة بيانات المحل
 
@@ -110,6 +117,14 @@ export class YounesPOSDatabase extends Dexie {
     // النسخة 8: إضافة السلال المعلقة لتجنب ضياعها
     this.version(8).stores({
       heldCarts: 'id, timestamp',
+    });
+
+    // النسخة 9: إضافة جداول الخزينة والأصول الثابتة المفقودة
+    this.version(9).stores({
+      fixedAssets: 'id',
+      loans: 'id',
+      expenses: 'id',
+      expenseTemplates: 'id',
     });
   }
 }
