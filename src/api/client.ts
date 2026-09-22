@@ -82,7 +82,12 @@ export async function apiFetch<T = unknown>(
         if (res.status === 401) {
           clearApiToken();
           if (typeof window !== 'undefined') {
-            window.dispatchEvent(new Event('force-logout'));
+            const isIdleTimeout = errorMessage === 'SESSION_IDLE_TIMEOUT';
+            window.dispatchEvent(
+              new CustomEvent('force-logout', {
+                detail: { reason: isIdleTimeout ? 'idle' : 'auth' },
+              })
+            );
           }
         }
         throw new AppError(errorMessage, res.status, data ?? text);

@@ -16,6 +16,18 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
 
   const loginWithPin = useStore(s => s.loginWithPin);
 
+  // عرض رسالة انتهاء الجلسة بسبب الخمول إن وُجدت
+  useEffect(() => {
+    const reason = sessionStorage.getItem('logout_reason');
+    if (reason === 'idle') {
+      sessionStorage.removeItem('logout_reason');
+      toast('انتهت جلستك تلقائياً بسبب عدم النشاط. يرجى تسجيل الدخول من جديد.', {
+        icon: '⏱️',
+        duration: 6000,
+      });
+    }
+  }, []);
+
   useEffect(() => {
     fetch('/api/auth/users')
       .then(res => res.json())
