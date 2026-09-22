@@ -116,18 +116,16 @@ describe('session.service — touchSession', () => {
   });
 
   it('يُحدِّث last_activity_at عند الاستدعاء', () => {
-    const before = db.prepare('SELECT last_activity_at FROM sessions WHERE token = ?').get(token);
-
-    // نتراجع بـ last_activity_at للخلف 60 ثانية لضمان شرط "30 seconds"
+    // نضع last_activity_at قديماً (60 ثانية في الماضي) لضمان شرط ">30 seconds"
     const old = new Date(Date.now() - 60_000).toISOString();
     db.prepare('UPDATE sessions SET last_activity_at = ? WHERE token = ?').run(old, token);
 
     touchSession(db, token);
 
     const after = db.prepare('SELECT last_activity_at FROM sessions WHERE token = ?').get(token);
-    expect(new Date(after.last_activity_at).getTime()).toBeGreaterThan(
-      new Date(before.last_activity_at).getTime()
-    );
+    // القيمة الجديدة يجب أن تكون أحدث من القيمة القديمة (60s ماضية)
+    // — لا نقارن بـ "before" لأن CI السريع قد يُعطي نفس الـ millisecond
+    expect(new Date(after.last_activity_at).getTime()).toBeGreaterThan(new Date(old).getTime());
   });
 
   it('لا يُحدِّث last_activity_at إن كانت أقل من 30 ثانية (throttle)', () => {
