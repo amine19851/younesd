@@ -1,4 +1,4 @@
-const { validateSession } = require('../services/session.service');
+const { validateSession, touchSession } = require('../services/session.service');
 const { loadUserById } = require('../services/auth.service');
 const { db } = require('../db'); // Assuming db is exported from here
 
@@ -16,8 +16,11 @@ const attachSession = (req, res, next) => {
   const validation = validateSession(db, token);
   if (!validation.ok) {
     res.clearCookie('session_token');
+    if (validation.code === 'EXPIRED_IDLE') req.sessionExpiredReason = 'idle';
     return next();
   }
+
+  touchSession(db, token);
 
   const user = loadUserById(db, validation.userId);
   if (user) {

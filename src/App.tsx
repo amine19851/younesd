@@ -261,8 +261,13 @@ function App() {
   }
 
   useEffect(() => {
-    const handleForceLogout = () => {
+    const handleForceLogout = (e: Event) => {
+      const reason = (e as CustomEvent<{ reason: string }>).detail?.reason;
       useStore.getState().logout();
+      if (reason === 'idle') {
+        // نحفظ السبب في sessionStorage ليُعرض في شاشة الدخول
+        sessionStorage.setItem('logout_reason', 'idle');
+      }
       window.location.reload();
     };
     window.addEventListener('force-logout', handleForceLogout);

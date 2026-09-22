@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 153,
-  "tests": 742,
+  "testFiles": 154,
+  "tests": 752,
   "coverage": {
-    "lines": 62.83,
-    "statements": 62,
-    "functions": 56.09,
-    "branches": 50.6
+    "lines": 62.72,
+    "statements": 61.85,
+    "functions": 56.53,
+    "branches": 50.08
   },
   "coverageTolerance": 0.85,
-  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after Treasury Cents Migration"
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js)"
 }

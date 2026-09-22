@@ -77,6 +77,11 @@ function authMiddleware(req, res, next) {
         }
       }
     }
+
+    if (req.sessionExpiredReason === 'idle') {
+      return res.status(401).json({ error: 'SESSION_IDLE_TIMEOUT' });
+    }
+
     return res.status(401).json({ error: 'Login token required' });
   }
 
