@@ -22,7 +22,6 @@ describe('Phase 2.1 Wholesale and Semi-Wholesale Pricing Regression', () => {
   };
 
   let productId;
-  let normalCustomerId;
   let wholesaleCustomerId;
   let semiWholesaleCustomerId;
 
@@ -55,8 +54,6 @@ describe('Phase 2.1 Wholesale and Semi-Wholesale Pricing Regression', () => {
       headers: adminHeaders,
       body: JSON.stringify({ name: 'Normal Cust', category: '\u062a\u062c\u0632\u0626\u0629' }), // تجزئة
     });
-    normalCustomerId = (await custRes1.json()).customer.id;
-
     const custRes2 = await fetch(`${baseUrl}/api/customers`, {
       method: 'POST',
       headers: adminHeaders,
