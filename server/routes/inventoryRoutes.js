@@ -13,7 +13,7 @@ const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
 const {
-  readMoneyCents,
+  requireCents,
   fromCents,
   toCents,
   addCents,
@@ -567,7 +567,7 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
     const diffShop = newShop - baseShop;
     const baseWarehouse = reqBaseWarehouse !== undefined ? Number(reqBaseWarehouse) : oldWarehouse;
     const diffWarehouse = newWarehouse - baseWarehouse;
-    const unitCost = readMoneyCents(product, 'buyPriceCents', 'buyPrice');
+    const unitCost = requireCents(product, 'buyPriceCents', 'سعر الشراء');
 
     // STEP 2: احسب الفارق والقيمة
     const qtyDiff = diffShop + diffWarehouse;
@@ -748,7 +748,7 @@ router.get('/inventory/adjustments', requireRole('admin', 'manager'), (req, res)
           .all(since)
       : db.prepare('SELECT * FROM inventory_adjustments ORDER BY created_at DESC LIMIT 200').all();
     const totalValueDiff = rows.reduce(
-      (s, r) => s + fromCents(readMoneyCents(r, 'valueDiffCents', 'valueDiff')),
+      (s, r) => s + fromCents(requireCents(r, 'valueDiffCents', 'فارق القيمة')),
       0
     );
     res.json({ count: rows.length, totalValueDiff, adjustments: rows });
@@ -855,7 +855,7 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
 
     products.forEach(p => {
       const qty = (p.shopStock || 0) + (p.warehouseStock || 0);
-      const valueCents = mulCents(readMoneyCents(p, 'buyPriceCents', 'buyPrice'), qty);
+      const valueCents = mulCents(requireCents(p, 'buyPriceCents', 'سعر الشراء'), qty);
       totalValueCents += valueCents;
       totalQty += qty;
 
@@ -1251,8 +1251,8 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
       const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
       if (!customer) throw new Error('Customer not found');
 
-      let currentDebtCents = readMoneyCents(customer, 'currentDebtCents', 'currentDebt') || 0;
-      let creditBalanceCents = readMoneyCents(customer, 'creditBalanceCents', 'creditBalance') || 0;
+      let currentDebtCents = requireCents(customer, 'currentDebtCents', 'الدين الحالي') || 0;
+      let creditBalanceCents = requireCents(customer, 'creditBalanceCents', 'الرصيد الدائن') || 0;
 
       let surplus = 0;
       if (paymentAmountCents > currentDebtCents) {
@@ -1371,8 +1371,8 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager'), (req, res) 
         if (row.account && row.account !== AR_ACCOUNT_LEGACY && row.account !== AR_ACCOUNT)
           return null;
 
-        const debitCents = readMoneyCents(row, 'debitCents', 'debit');
-        const creditCents = readMoneyCents(row, 'creditCents', 'credit');
+        const debitCents = requireCents(row, 'debitCents', 'مدين');
+        const creditCents = requireCents(row, 'creditCents', 'دائن');
 
         let type;
         if (debitCents > 0) {
@@ -1421,8 +1421,8 @@ router.get('/customers/:id/reconcile', requireRole('admin', 'manager'), (req, re
     const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
 
-    let currentDebtCents = readMoneyCents(customer, 'currentDebtCents', 'currentDebt') || 0;
-    let creditBalanceCents = readMoneyCents(customer, 'creditBalanceCents', 'creditBalance') || 0;
+    let currentDebtCents = requireCents(customer, 'currentDebtCents', 'الدين الحالي') || 0;
+    let creditBalanceCents = requireCents(customer, 'creditBalanceCents', 'الرصيد الدائن') || 0;
 
     const query = `
       SELECT l.debit, l.credit, l.debitCents, l.creditCents, l.account
@@ -1436,8 +1436,8 @@ router.get('/customers/:id/reconcile', requireRole('admin', 'manager'), (req, re
     let sumCredit = 0;
     rows.forEach(row => {
       if (row.account && row.account !== AR_ACCOUNT_LEGACY && row.account !== AR_ACCOUNT) return;
-      sumDebit += readMoneyCents(row, 'debitCents', 'debit');
-      sumCredit += readMoneyCents(row, 'creditCents', 'credit');
+      sumDebit += requireCents(row, 'debitCents', 'مدين');
+      sumCredit += requireCents(row, 'creditCents', 'دائن');
     });
 
     const calculatedDebt = sumDebit - sumCredit;
@@ -1520,7 +1520,7 @@ router.get('/inventory/sessions/:id', requireRole('admin', 'manager'), (req, res
       )
       .all(req.params.id);
     const totalValueDiff = rows.reduce(
-      (s, r) => s + fromCents(readMoneyCents(r, 'valueDiffCents', 'valueDiff')),
+      (s, r) => s + fromCents(requireCents(r, 'valueDiffCents', 'فارق القيمة')),
       0
     );
     res.json({ sessionId: req.params.id, count: rows.length, totalValueDiff, adjustments: rows });

@@ -9,7 +9,7 @@ function getLiveTickerData() {
     const revenueRow = db
       .prepare(
         `
-      SELECT COALESCE(SUM(COALESCE(amountCents, CAST(ROUND(amount * 100) AS INTEGER))), 0) as totalCents 
+      SELECT COALESCE(SUM(amountCents), 0) as totalCents 
       FROM documents 
       WHERE type = 'sale' AND date LIKE ?
     `

@@ -31,7 +31,7 @@ describe('parseProduct utils', () => {
       parseProduct({
         id: 'p1',
         name: 'Product 1',
-        buyPrice: 10,
+        buyPriceCents: 1000,
       })
     ).toMatchObject({
       id: 'p1',
@@ -74,7 +74,7 @@ describe('parseProduct utils', () => {
       parseCustomer({
         id: 1,
         name: 'Cust 1',
-        debt: 100,
+        currentDebtCents: 10000,
         blacklist: true,
       })
     ).toMatchObject({
@@ -86,14 +86,14 @@ describe('parseProduct utils', () => {
       creditLimit: null,
     });
 
-    expect(parseCustomer({ currentDebt: 50 })).toMatchObject({ debt: 50 });
+    expect(parseCustomer({ currentDebtCents: 5000 })).toMatchObject({ debt: 50 });
   });
 
   it('parseDocument parses correctly', () => {
     expect(
       parseDocument({
         id: 'd1',
-        amount: 500,
+        amountCents: 50000,
         type: 'invoice',
       })
     ).toMatchObject({
@@ -107,8 +107,8 @@ describe('parseProduct utils', () => {
     expect(
       parseLedgerEntry({
         id: 'l1',
-        debit: 100,
-        credit: 50,
+        debitCents: 10000,
+        creditCents: 5000,
         details: '[1]',
       })
     ).toMatchObject({
