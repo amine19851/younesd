@@ -17,7 +17,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
       path.join(process.cwd(), 'server', 'routes', 'inventoryRoutes.js'),
       'utf8'
     );
-    expect(source).toContain("readMoneyCents(p, 'buyPriceCents', 'buyPrice')");
+    expect(source).toContain("requireCents(p, 'buyPriceCents', 'سعر الشراء')");
     expect(source).toContain('totalValue: fromCents(totalValueCents)');
   });
 
@@ -26,7 +26,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
       path.join(process.cwd(), 'server', 'routes', 'inventoryRoutes.js'),
       'utf8'
     );
-    expect(source).toContain("readMoneyCents(product, 'buyPriceCents', 'buyPrice')");
+    expect(source).toContain("requireCents(product, 'buyPriceCents', 'سعر الشراء')");
     expect(source).toContain('fromCents(mulCents(unitCost, qtyDiff))');
   });
 
@@ -35,7 +35,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
       path.join(process.cwd(), 'server', 'routes', 'inventoryRoutes.js'),
       'utf8'
     );
-    expect(source).toContain("readMoneyCents(r, 'valueDiffCents', 'valueDiff')");
+    expect(source).toContain("requireCents(r, 'valueDiffCents', 'فارق القيمة')");
   });
 
   test('inventoryRoutes /inventory/sessions uses valueDiffCents in SQL', () => {
@@ -52,7 +52,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
       path.join(process.cwd(), 'server', 'routes', 'inventoryRoutes.js'),
       'utf8'
     );
-    expect(source).toContain("readMoneyCents(customer, 'currentDebtCents', 'currentDebt')");
+    expect(source).toContain("requireCents(customer, 'currentDebtCents', 'الدين الحالي')");
   });
 
   test('statsService uses amountCents for daily revenue', () => {

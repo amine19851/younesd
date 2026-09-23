@@ -36,8 +36,8 @@ describe('M3 application read-path migration', () => {
       path.join(process.cwd(), 'server', 'routes', 'inventoryRoutes.js'),
       'utf8'
     );
-    expect(invRoutes).toContain("readMoneyCents(row, 'debitCents', 'debit')");
-    expect(invRoutes).toContain("readMoneyCents(row, 'creditCents', 'credit')");
+    expect(invRoutes).toContain("requireCents(row, 'debitCents', 'مدين')");
+    expect(invRoutes).toContain("requireCents(row, 'creditCents', 'دائن')");
     expect(invRoutes).toContain('amount: fromCents(amountCents)');
     expect(invRoutes).toContain('balanceAfter: fromCents(balanceCents)');
   });
