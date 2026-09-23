@@ -58,12 +58,14 @@ function authMiddleware(req, res, next) {
     }
 
     if (sessionToken) {
-      const { validateSession } = require('../services/session.service');
+      const { validateSession, touchSession } = require('../services/session.service');
       const { loadUserById } = require('../services/auth.service');
       const { db } = require('../db');
 
       const validation = validateSession(db, sessionToken);
       if (validation.ok) {
+        // Touch the session to reset the idle timer on every authenticated request
+        touchSession(db, sessionToken);
         const user = loadUserById(db, validation.userId);
         if (user) {
           req.user = user;
