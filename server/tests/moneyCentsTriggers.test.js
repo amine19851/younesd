@@ -10,7 +10,7 @@ describe('money cents dual-write triggers', () => {
 process.env.DATABASE_DIR = ${JSON.stringify(tempDir)};
 process.env.JWT_SECRET = '12345678901234567890123456789012';
 const path = require('path');
-const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
+const { db } = require(path.join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
 
 function columns(table) {
   return db.prepare('PRAGMA table_info("' + table + '")').all().map(col => col.name);

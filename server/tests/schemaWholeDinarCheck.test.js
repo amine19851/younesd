@@ -31,7 +31,7 @@ describe('schemaWholeDinarCheck', () => {
 
   it('T1: New DB: INSERT documents.amount = 33.3 => throws SQLITE_CONSTRAINT_CHECK, amount = 33 => succeeds', () => {
     const code = `
-      const { db } = require(require('path').join(process.cwd(), 'server', 'db.js'));
+      const { db } = require(require('path').join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
       try {
         db.prepare("INSERT INTO documents (id, amount) VALUES ('doc1', 33.3)").run();
         process.exit(1);
@@ -49,7 +49,7 @@ describe('schemaWholeDinarCheck', () => {
 
   it('T2: New DB: ledger.debit = 0.5 => throws, credit = 19.67 => throws, debit=1200 credit=1200 => succeeds', () => {
     const code = `
-      const { db } = require(require('path').join(process.cwd(), 'server', 'db.js'));
+      const { db } = require(require('path').join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
       try {
         db.prepare("INSERT INTO ledger (id, debit, credit) VALUES ('l1', 0.5, 0)").run();
         process.exit(1);
@@ -70,7 +70,7 @@ describe('schemaWholeDinarCheck', () => {
 
   it('T3: schema migrations correctly apply CHECK constraints', () => {
     const code = `
-      const { db } = require(require('path').join(process.cwd(), 'server', 'db.js'));
+      const { db } = require(require('path').join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
       
       const docSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='documents'").get().sql;
       if (!docSql.includes('CAST(')) process.exit(1);
@@ -93,7 +93,7 @@ describe('schemaWholeDinarCheck', () => {
 
   it('T4: CHECK constraints prevent updating amount to a decimal', () => {
     const code = `
-      const { db } = require(require('path').join(process.cwd(), 'server', 'db.js'));
+      const { db } = require(require('path').join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
       db.prepare("INSERT INTO documents (id, amount) VALUES ('d1', 100)").run();
       try {
         db.prepare("UPDATE documents SET amount = 66.66 WHERE id = 'd1'").run();

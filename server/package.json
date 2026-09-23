@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "check": "node --check index.js && npm audit --audit-level=high"
+    "check": "node --check index.js && npm run test && npm audit --audit-level=high",
+    "test": "vitest run"
   },
   "keywords": [],
   "author": "",
@@ -25,7 +26,8 @@
     "sharp": "^0.35.4",
     "socket.io": "^4.8.3",
     "string-similarity": "^4.0.4",
-    "ws": "^8.21.0"
+    "ws": "^8.21.0",
+    "zod": "^4.6.5"
   },
   "overrides": {
     "brace-expansion": "^5.0.9",
@@ -38,5 +40,11 @@
     "browserslist": "^4.28.7",
     "baseline-browser-mapping": "^2.11.0",
     "qs": "^6.16.0"
+  },
+  "devDependencies": {
+    "libsql": "^0.5.29",
+    "socket.io-client": "^4.8.3",
+    "supertest": "^7.3.0",
+    "vitest": "^5.0.1"
   }
 }

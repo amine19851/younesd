@@ -10,7 +10,7 @@ describe('money cents migration excludes quantity columns', () => {
 process.env.DATABASE_DIR = ${JSON.stringify(tempDir)};
 process.env.JWT_SECRET = '12345678901234567890123456789012';
 const path = require('path');
-const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
+const { db } = require(path.join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
 const cols = db.prepare('PRAGMA table_info("stock_ledger")').all().map(col => col.name);
 console.log(JSON.stringify(cols));
 `;

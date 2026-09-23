@@ -17,9 +17,23 @@ describe('Treasury and Report Branches Coverage', () => {
     process.env.PORT = '0';
     process.env.JWT_SECRET = 'test-secret-must-be-very-long-to-pass-validation-24-chars-min';
 
-    const testServerModule = require(path.join(process.cwd(), 'server', 'index.js'));
+    const testServerModule = require(
+      path.join(
+        process.cwd().endsWith('server')
+          ? process.cwd()
+          : require('path').join(process.cwd(), 'server'),
+        'index.js'
+      )
+    );
     testServer = testServerModule.server;
-    const dbModule = require(path.join(process.cwd(), 'server', 'db.js'));
+    const dbModule = require(
+      path.join(
+        process.cwd().endsWith('server')
+          ? process.cwd()
+          : require('path').join(process.cwd(), 'server'),
+        'db.js'
+      )
+    );
     db = dbModule.db;
 
     testServer.listen(0, '127.0.0.1');

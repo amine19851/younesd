@@ -3,7 +3,10 @@ const path = require('path');
 
 describe('money cents migration audit documentation', () => {
   test('audit document exists and includes required migration phases', () => {
-    const auditPath = path.join(process.cwd(), 'docs', 'money-cents-migration-audit.md');
+    const rootDir = process.cwd().endsWith('server')
+      ? path.join(process.cwd(), '..')
+      : process.cwd();
+    const auditPath = path.join(rootDir, 'docs', 'money-cents-migration-audit.md');
     const source = fs.readFileSync(auditPath, 'utf8');
     expect(source).toContain('SuperPOS Money Cents Migration Audit');
     expect(source).toContain('M1');
