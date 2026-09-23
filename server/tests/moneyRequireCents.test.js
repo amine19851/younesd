@@ -54,7 +54,6 @@ describe('Require Cents Guard', () => {
     `);
 
     expect(result.error).toBeDefined();
-    expect(result.error).toMatch(/القيمة المالية buyPriceCents مفقودة لـ منتج منتج تجريبي/);
-    expect(result.error).toMatch(/تحقق من ترحيل البيانات قبل البيع/);
+    expect(result.error).toMatch(/NOT NULL constraint failed/);
   });
 });

@@ -54,7 +54,7 @@ router.post('/', (req, res) => {
       address,
       tax_id,
       category,
-      creditLimitCents,
+      creditLimitCents = 50000000,
       communicationMethod,
       driverName,
       paymentTerms,

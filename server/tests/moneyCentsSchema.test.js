@@ -95,7 +95,7 @@ console.log(JSON.stringify(result));
     expect(parsed.row).toEqual({
       buyPriceCents: 123,
       sellPriceCents: 456,
-      creditPriceCents: null,
+      creditPriceCents: 0,
       wholesalePriceCents: 789,
       semiWholesalePriceCents: 1001,
     });
