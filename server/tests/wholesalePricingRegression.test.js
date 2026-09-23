@@ -49,7 +49,7 @@ describe('Phase 2.1 Wholesale and Semi-Wholesale Pricing Regression', () => {
     const prodData = await prodRes.json();
     productId = prodData.product?.id || prodData.id;
 
-    const custRes1 = await fetch(`${baseUrl}/api/customers`, {
+    const _custRes1 = await fetch(`${baseUrl}/api/customers`, {
       method: 'POST',
       headers: adminHeaders,
       body: JSON.stringify({ name: 'Normal Cust', category: '\u062a\u062c\u0632\u0626\u0629' }), // تجزئة
