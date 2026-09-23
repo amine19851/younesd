@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "check": "node --check index.js && npm audit --audit-level=high"
+    "check": "node --check index.js && npm run test && npm audit --audit-level=high",
+    "test": "vitest run"
   },
   "keywords": [],
   "author": "",
@@ -38,5 +39,9 @@
     "browserslist": "^4.28.7",
     "baseline-browser-mapping": "^2.11.0",
     "qs": "^6.16.0"
+  },
+  "devDependencies": {
+    "libsql": "^0.5.29",
+    "vitest": "^5.0.1"
   }
 }

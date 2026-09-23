@@ -19,7 +19,12 @@ afterAll(() => {
 
 function simulateRouteLogic(p) {
   const { validatePricing, normalizeSalePriceDinars } = require(
-    path.join(process.cwd(), 'server', 'money.js')
+    path.join(
+      process.cwd().endsWith('server')
+        ? process.cwd()
+        : require('path').join(process.cwd(), 'server'),
+      'money.js'
+    )
   );
 
   const payload = { ...p };

@@ -22,7 +22,13 @@ function collectSourceFiles(dir) {
 describe('M3 application read-path migration', () => {
   test('posService.js prefers sellPriceCents and buyPriceCents', () => {
     const posRoutes = fs.readFileSync(
-      path.join(process.cwd(), 'server', 'services', 'posService.js'),
+      path.join(
+        process.cwd().endsWith('server')
+          ? process.cwd()
+          : require('path').join(process.cwd(), 'server'),
+        'services',
+        'posService.js'
+      ),
       'utf8'
     );
     expect(posRoutes).toContain("requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`)");
@@ -33,7 +39,13 @@ describe('M3 application read-path migration', () => {
 
   test('inventoryRoutes.js ledger prefers debitCents and creditCents', () => {
     const invRoutes = fs.readFileSync(
-      path.join(process.cwd(), 'server', 'routes', 'inventoryRoutes.js'),
+      path.join(
+        process.cwd().endsWith('server')
+          ? process.cwd()
+          : require('path').join(process.cwd(), 'server'),
+        'routes',
+        'inventoryRoutes.js'
+      ),
       'utf8'
     );
     expect(invRoutes).toContain("requireCents(row, 'debitCents', 'مدين')");
@@ -44,7 +56,13 @@ describe('M3 application read-path migration', () => {
 
   test('reportRoutes.js prefers buyPriceCents for valuation', () => {
     const reportRoutes = fs.readFileSync(
-      path.join(process.cwd(), 'server', 'routes', 'reportRoutes.js'),
+      path.join(
+        process.cwd().endsWith('server')
+          ? process.cwd()
+          : require('path').join(process.cwd(), 'server'),
+        'routes',
+        'reportRoutes.js'
+      ),
       'utf8'
     );
     expect(reportRoutes).toContain("readMoneyCents(p, 'buyPriceCents', 'buyPrice')");
@@ -55,7 +73,11 @@ describe('M3 application read-path migration', () => {
 
   // Runs on every platform: pure Node file scan instead of execSync("grep -rn ...").
   test('qtyChangeCents does not exist in source code', () => {
-    const serverDir = path.join(process.cwd(), 'server');
+    const serverDir = path.join(
+      process.cwd().endsWith('server')
+        ? process.cwd()
+        : require('path').join(process.cwd(), 'server')
+    );
     const matches = [];
     for (const file of collectSourceFiles(serverDir)) {
       const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);

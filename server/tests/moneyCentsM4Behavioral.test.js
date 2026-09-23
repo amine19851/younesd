@@ -14,8 +14,8 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
       process.env.DATABASE_DIR = ${JSON.stringify(tempDir)};
       process.env.JWT_SECRET = '12345678901234567890123456789012';
       const path = require('path');
-      const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
-      const { readMoneyCents, fromCents, toCents, mulCents } = require(path.join(process.cwd(), 'server', 'money.js'));
+      const { db } = require(path.join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
+      const { readMoneyCents, fromCents, toCents, mulCents } = require(path.join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'money.js'));
       ${scriptBody}
     `;
     const output = execFileSync(process.execPath, ['-e', fullScript], {
@@ -133,7 +133,7 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
         .get('SL Test Product').id;
 
       // Insert stock ledger entry via the function (writes valuation_rate as REAL)
-      const { recordStockLedgerEntry } = require(path.join(process.cwd(), 'server', 'db.js'));
+      const { recordStockLedgerEntry } = require(path.join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
       recordStockLedgerEntry(productId, 'shop', 5, 10.00, 'Purchase Receipt', 'DOC-SL-M4');
 
       // Override valuationRateCents to disagree

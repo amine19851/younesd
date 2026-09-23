@@ -18,7 +18,14 @@ afterAll(() => {
 });
 
 test('normalizeSalePriceDinars helper works correctly', () => {
-  const { normalizeSalePriceDinars } = require(path.join(process.cwd(), 'server', 'money.js'));
+  const { normalizeSalePriceDinars } = require(
+    path.join(
+      process.cwd().endsWith('server')
+        ? process.cwd()
+        : require('path').join(process.cwd(), 'server'),
+      'money.js'
+    )
+  );
   expect(normalizeSalePriceDinars(55.23)).toBe(60);
   expect(normalizeSalePriceDinars(55)).toBe(55);
   expect(normalizeSalePriceDinars(56)).toBe(60);
@@ -29,8 +36,22 @@ test('normalizeSalePriceDinars helper works correctly', () => {
 });
 
 test('Product create normalizes sale prices but leaves buyPrice decimal', () => {
-  const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
-  const { normalizeSalePriceDinars } = require(path.join(process.cwd(), 'server', 'money.js'));
+  const { db } = require(
+    path.join(
+      process.cwd().endsWith('server')
+        ? process.cwd()
+        : require('path').join(process.cwd(), 'server'),
+      'db.js'
+    )
+  );
+  const { normalizeSalePriceDinars } = require(
+    path.join(
+      process.cwd().endsWith('server')
+        ? process.cwd()
+        : require('path').join(process.cwd(), 'server'),
+      'money.js'
+    )
+  );
 
   const mockProduct = {
     name: 'Test Prod',
@@ -82,8 +103,22 @@ test('Product create normalizes sale prices but leaves buyPrice decimal', () => 
 });
 
 test('Product update normalizes sale prices but leaves buyPrice decimal', () => {
-  const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
-  const { normalizeSalePriceDinars } = require(path.join(process.cwd(), 'server', 'money.js'));
+  const { db } = require(
+    path.join(
+      process.cwd().endsWith('server')
+        ? process.cwd()
+        : require('path').join(process.cwd(), 'server'),
+      'db.js'
+    )
+  );
+  const { normalizeSalePriceDinars } = require(
+    path.join(
+      process.cwd().endsWith('server')
+        ? process.cwd()
+        : require('path').join(process.cwd(), 'server'),
+      'money.js'
+    )
+  );
 
   // 1. Insert a baseline product
   const stmt = db.prepare(`
@@ -152,7 +187,14 @@ test('Product update normalizes sale prices but leaves buyPrice decimal', () => 
 });
 
 test('Money Cents guards remain intact', () => {
-  const { db } = require(path.join(process.cwd(), 'server', 'db.js'));
+  const { db } = require(
+    path.join(
+      process.cwd().endsWith('server')
+        ? process.cwd()
+        : require('path').join(process.cwd(), 'server'),
+      'db.js'
+    )
+  );
 
   // no qtyChangeCents
   const stockCols = db.prepare("PRAGMA table_info('stock_ledger')").all();
