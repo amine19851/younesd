@@ -51,14 +51,14 @@ function runMigrations(db, opts = {}) {
     }
 
     // Apply migration
-    db.exec('BEGIN;');
+    db.exec('PRAGMA foreign_keys = OFF; BEGIN;');
     try {
       db.exec(content);
       db.prepare('INSERT INTO _migrations (name, sha256) VALUES (?, ?)').run(file, sha);
       if (!opts.isRemote && !process.env.TURSO_DATABASE_URL) {
         db.pragma(`user_version = ${version}`);
       }
-      db.exec('COMMIT;');
+      db.exec('COMMIT; PRAGMA foreign_keys = ON;');
       maxAppliedVersion = Math.max(maxAppliedVersion, version);
     } catch (err) {
       db.exec('ROLLBACK;');

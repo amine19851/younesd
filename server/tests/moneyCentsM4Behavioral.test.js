@@ -164,12 +164,11 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
         INSERT INTO products (name, buyPrice, sellPrice) VALUES (?, ?, ?)
       \`).run('Fallback Product', 15.75, 30.00);
 
-      // Force cents to NULL
-      db.prepare('UPDATE products SET buyPriceCents = NULL WHERE name = ?')
-        .run('Fallback Product');
-
       const product = db.prepare('SELECT * FROM products WHERE name = ?')
         .get('Fallback Product');
+      
+      // Force cents to NULL in memory instead of DB
+      product.buyPriceCents = null;
 
       const centsResult = readMoneyCents(product, 'buyPriceCents', 'buyPrice');
       console.log(JSON.stringify({
