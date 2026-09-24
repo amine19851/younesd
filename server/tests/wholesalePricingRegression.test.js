@@ -212,6 +212,9 @@ describe('Phase 2.1 Wholesale and Semi-Wholesale Pricing Regression', () => {
       headers: adminHeaders,
       body: JSON.stringify(payload),
     });
-    expect(res.status).toBe(500);
+    // A-1 fix: سابقاً كان 500 (Error عادي)، الآن 400 (AppError منظم بكود PRICE_BELOW_COST)
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe('PRICE_BELOW_COST');
   });
 });

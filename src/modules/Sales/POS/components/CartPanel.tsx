@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZDPlain } from '../../../../shared/utils/format';
+import { notify } from '../../../../shared/notify';
 import type { Customer, CartItem } from '../../../../shared/types';
 
 const toInt = (n: number | undefined | null): number => Math.round(n ?? 0);
@@ -438,7 +439,17 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           title="تعديل السعر (دج)"
           initialValue={toInt(priceEditItem.price) / 100}
           onConfirm={(val: number) => {
-            updatePrice(priceEditItem.cartItemId, toInt(val * 100));
+            const enteredCents = toInt(val * 100);
+            const buyCents = toInt((priceEditItem.buyPrice ?? 0) * 100);
+            // A-3: تنبيه مبكر قبل الإرسال للخادم — يمنع البيع بالخسارة من المصدر
+            if (buyCents > 0 && enteredCents < buyCents) {
+              notify.warning(
+                `السعر المدخل (${val} دج) أقل من سعر الشراء (${priceEditItem.buyPrice ?? 0} دج) — تم الإلغاء`
+              );
+              setPriceEditItem(null);
+              return;
+            }
+            updatePrice(priceEditItem.cartItemId, enteredCents);
             setPriceEditItem(null);
           }}
         />

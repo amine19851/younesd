@@ -692,6 +692,12 @@ router.post(
           payload.productId = err.productId;
         } else if (err.code === 'CARD_PAYMENT_EXCEEDS_TOTAL') {
           payload.success = false;
+        } else if (err.code === 'PRICE_BELOW_COST') {
+          payload.success = false;
+          payload.productId = err.productId;
+          payload.productName = err.productName;
+          payload.customPriceCents = err.customPriceCents;
+          payload.buyCostCents = err.buyCostCents;
         } else if (err.code === 'UNDERPAID_ANONYMOUS') {
           payload.shortfall = err.shortfall;
         }
