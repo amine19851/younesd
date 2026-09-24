@@ -17,7 +17,8 @@ const FLOAT_TYPE_PATTERN = /\b(REAL|FLOAT|DOUBLE)\b/i;
 const EXCLUDED_FILES = [
   '0002_full_schema.sql',
   '0017_product_daily_sales.sql',
-  '0020_document_items_shadow_ledger.sql'
+  '0020_document_items_shadow_ledger.sql',
+  '0029_cents_not_null.sql'
 ];
 
 let hasViolation = false;

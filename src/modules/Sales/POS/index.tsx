@@ -225,6 +225,9 @@ export default function POSModule({
         const originalProduct = products.find((p: Product) => String(p.id) === String(item.id));
         if (originalProduct && newQty > originalProduct.shopStock) {
           posSounds.playError();
+          notify.warning(
+            `المتوفر في المخزن: ${originalProduct.shopStock} فقط — لا يمكن إضافة المزيد`
+          );
           return;
         }
       }

@@ -271,9 +271,16 @@ function createSale(payload, ctx) {
         if (item.priceCents !== undefined || item.price !== undefined) {
           const customCents = item.priceCents !== undefined ? item.priceCents : toCents(item.price);
           if (customCents < lineBuyCents) {
-            throw new Error(
-              `السعر المدخل للمنتج ${prod.name} (${fromCents(customCents)}) يقل عن سعر الشراء (${fromCents(lineBuyCents)})!`
+            const e = new AppError(
+              `السعر المدخل للمنتج "${prod.name}" (${fromCents(customCents)} دج) يقل عن سعر الشراء (${fromCents(lineBuyCents)} دج)`,
+              400,
+              'PRICE_BELOW_COST'
             );
+            e.productId = prod.id;
+            e.productName = prod.name;
+            e.customPriceCents = customCents;
+            e.buyCostCents = lineBuyCents;
+            throw e;
           }
           lineSellCents = customCents;
         }

@@ -326,7 +326,17 @@ export function useCheckoutSubmit({
       } catch (err: unknown) {
         posSounds.playError();
         logger.error('Failed to confirm sale:', err);
-        notify.error('فشل إتمام العملية. حاول مرة أخرى.');
+        // ترجمة أخطاء الخادم المنظمة إلى رسائل عربية واضحة
+        const apiErr = err as Record<string, unknown>;
+        if (apiErr?.code === 'PRICE_BELOW_COST') {
+          notify.error(`سعر "${apiErr.productName}" أقل من سعر الشراء — العملية مرفوضة`);
+        } else if (apiErr?.code === 'INSUFFICIENT_STOCK') {
+          notify.error(
+            `المخزون غير كافٍ لـ "${apiErr.productName}" — المتوفر: ${apiErr.available}`
+          );
+        } else {
+          notify.error('فشل إتمام العملية. حاول مرة أخرى.');
+        }
       } finally {
         isSubmittingRef.current = false;
         setIsSubmitting(false);
