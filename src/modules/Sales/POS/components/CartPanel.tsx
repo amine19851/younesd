@@ -55,6 +55,7 @@ const CartItemRow = React.memo(
     setQtyEditItem,
     removeFromCart,
     updateQty,
+    toggleItemPriceMode,
   }: {
     item: CartItem;
     isActive: boolean;
@@ -67,6 +68,7 @@ const CartItemRow = React.memo(
     setQtyEditItem: (item: CartItem) => void;
     removeFromCart: (id: string) => void;
     updateQty: (id: string, qty: number) => void;
+    toggleItemPriceMode?: (id: string) => void;
   }) => {
     return (
       <motion.div
@@ -108,6 +110,17 @@ const CartItemRow = React.memo(
             >
               {formatDZDPlain(itemPrice)}
             </button>
+            {toggleItemPriceMode && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  toggleItemPriceMode(item.cartItemId);
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${item.isWholesale ? 'bg-amber-100 text-amber-700 hover:bg-amber-200' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}
+              >
+                {item.isWholesale ? 'جملة' : '꭫زية'}
+              </button>
+            )}
             <span className="text-slate-300">×</span>
             <button
               onClick={e => {
@@ -174,6 +187,7 @@ interface CartPanelProps {
   onOpenCashflow: () => void;
   reorderCart: (cart: CartItem[]) => void;
   isReturnMode: boolean;
+  toggleItemPriceMode?: (id: string) => void;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = ({

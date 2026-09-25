@@ -28,6 +28,7 @@ import { db } from '../../../db/database';
 import { CustomersAPI, CartsAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
+import { toCents } from '../../../core/financial/money';
 import HeldCartsPanel from './HeldCartsPanel';
 
 import { uuid } from '../../../lib/uuid';
@@ -466,6 +467,7 @@ export default function POSModule({
         {/* ── لوحة السلة (col-span-7) ── */}
         <div className="col-span-7 bg-white border-l border-slate-200 shadow-[5px_0_30px_rgba(0,0,0,0.03)] flex flex-col z-10 h-full overflow-hidden">
           <CartPanel
+            toggleItemPriceMode={cartLogic.toggleItemPriceMode}
             cart={cartLogic.cart}
             total={cartLogic.total}
             itemCount={cartLogic.itemCount}
@@ -557,7 +559,7 @@ export default function POSModule({
                 id: res.shiftId as string,
                 cashier: currentUser?.fullName || 'admin',
                 openedAt: new Date().toISOString(),
-                openingCash: Math.round(cash * 100),
+                openingCash: toCents(cash),
               });
               setIsShiftOpenModalOpen(false);
             } else {
