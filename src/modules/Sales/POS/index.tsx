@@ -28,6 +28,7 @@ import { db } from '../../../db/database';
 import { CustomersAPI, CartsAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
+import { toCents } from '../../../core/financial/money';
 import HeldCartsPanel from './HeldCartsPanel';
 
 import { uuid } from '../../../lib/uuid';
@@ -137,9 +138,7 @@ export default function POSModule({
     }
   }, [cartLogic.cart, activeCartItemId]);
 
-  // منطق السحب والتمدد (Resizer Logic)
-  const [cartWidth, setCartWidth] = useState(380); // العرض الافتراضي
-  const [isDragging, setIsDragging] = useState(false);
+  // تم الاستغناء عن منطق السحب والتمدد (Resizer Logic) واستبداله بـ CSS Grid
   const [currentShift, setCurrentShift] = useState<{
     id: string;
     openedAt: string;
@@ -160,26 +159,7 @@ export default function POSModule({
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (!isDragging) return;
-    const handleMouseMove = (e: MouseEvent) => {
-      // في وضع RTL السلة الآن على اليمين. تحريك الماوس لليسار (movementX سالب) يزيد من عرض السلة.
-      setCartWidth((prev: number) => {
-        const newWidth = prev - e.movementX;
-        if (newWidth < 350) return 350; // الحد الأدنى
-        if (newWidth > 800) return 800; // الحد الأقصى
-        return newWidth;
-      });
-    };
-    const handleMouseUp = () => setIsDragging(false);
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-    return () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, [isDragging]);
+  // Resizer useEffect removed
 
   const categories = useMemo(() => {
     const cats = new Set(products.map((p: Product) => p.category).filter(Boolean));
@@ -259,6 +239,7 @@ export default function POSModule({
     setIsCashflowOpen,
     handleConfirmSaleRef,
     handleHoldSaleRef,
+    setActiveCartItemId,
   });
 
   const handleOpenCustomerSelect = () => {
@@ -403,18 +384,14 @@ export default function POSModule({
   );
 
   return (
-    <div
-      data-testid="pos-screen"
-      className={`flex flex-col h-full w-full ${isDragging ? 'select-none cursor-col-resize' : ''}`}
-      dir="rtl"
-    >
+    <div data-testid="pos-screen" className="flex flex-col h-full w-full" dir="rtl">
       {/* ── UNIFIED CASHIER MICRO-BAR (40px) ── */}
-      <div className="w-full h-[42px] shrink-0 bg-white border-b border-slate-200 flex items-center justify-between px-3 shadow-sm z-20">
+      <div className="w-full h-[42px] shrink-0 bg-slate-900 border-b border-slate-900 flex items-center justify-between px-3 shadow-md z-20">
         {/* Right: Menu + Shift + Held Carts */}
         <div className="flex items-center gap-3">
           <button
             onClick={() => window.dispatchEvent(new Event('open-pos-drawer'))}
-            className="w-8 h-8 flex items-center justify-center rounded hover:bg-slate-100 text-slate-700 transition-colors"
+            className="w-8 h-8 flex items-center justify-center rounded hover:bg-slate-800 text-slate-300 hover:text-white transition-colors"
           >
             <span className="text-xl leading-none font-bold">☰</span>
           </button>
@@ -422,23 +399,23 @@ export default function POSModule({
             onClick={() =>
               currentShift ? setIsShiftCloseModalOpen(true) : setIsShiftOpenModalOpen(true)
             }
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-100' : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-100'}`}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border-rose-500/20'}`}
           >
             <span
-              className={`w-1.5 h-1.5 rounded-full ${currentShift ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}
+              className={`w-1.5 h-1.5 rounded-full ${currentShift ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`}
             />
             {currentShift ? `الوردية: ${currentShift.cashier}` : 'افتح الوردية'}
           </button>
           <button
             onClick={handleHoldSale}
             disabled={cartLogic.cart.length === 0}
-            className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
+            className="rounded-lg bg-amber-600/90 hover:bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
           >
             تعليق السلة
           </button>
           <button
             onClick={() => setIsHeldCartsOpen(true)}
-            className="rounded-lg bg-neutral-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
+            className="rounded-lg bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-[11px] font-bold text-slate-200 transition-colors"
           >
             السلات المعلقة
           </button>
@@ -450,8 +427,8 @@ export default function POSModule({
             data-testid="sync-indicator"
             className={`text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${
               isOnline
-                ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
-                : 'bg-rose-50 text-rose-600 border-rose-200'
+                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
             }`}
           >
             {isOnline
@@ -464,12 +441,12 @@ export default function POSModule({
 
         {/* Left: Clock + Close Shift */}
         <div className="flex items-center gap-3">
-          <span className="text-slate-600 font-bold font-mono text-[13px] tracking-tight">
+          <span className="text-slate-400 font-bold font-mono text-[13px] tracking-tight">
             {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
           </span>
           <button
             onClick={() => setIsShiftCloseModalOpen(true)}
-            className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200"
+            className="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-700"
           >
             إغلاق الوردية
           </button>
@@ -485,14 +462,12 @@ export default function POSModule({
         </div>
       )}
 
-      {/* ── الجسم الرئيسي (سلة + شبكة) ── */}
-      <div className="flex flex-1 overflow-hidden bg-slate-50">
-        {/* ── لوحة السلة (عرض قابل للتعديل) - الآن على اليمين ── */}
-        <div
-          className="flex-shrink-0 bg-white border-l border-slate-200 shadow-[5px_0_30px_rgba(0,0,0,0.03)] flex flex-col z-10"
-          style={{ width: `${cartWidth}px` }}
-        >
+      {/* ── الجسم الرئيسي (سلة 55% + شبكة 45%) ── */}
+      <div className="flex-1 grid grid-cols-12 overflow-hidden bg-slate-50">
+        {/* ── لوحة السلة (col-span-7) ── */}
+        <div className="col-span-7 bg-white border-l border-slate-200 shadow-[5px_0_30px_rgba(0,0,0,0.03)] flex flex-col z-10 h-full overflow-hidden">
           <CartPanel
+            toggleItemPriceMode={cartLogic.toggleItemPriceMode}
             cart={cartLogic.cart}
             total={cartLogic.total}
             itemCount={cartLogic.itemCount}
@@ -520,17 +495,8 @@ export default function POSModule({
           />
         </div>
 
-        {/* ── مقبض السحب والتمدد (Resizer Handle) ── */}
-        <div
-          onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          className={`w-1.5 flex-shrink-0 cursor-col-resize z-20 transition-colors hover:bg-blue-400/50 active:bg-blue-500/60 ${isDragging ? 'bg-blue-500/60' : 'bg-transparent'}`}
-        />
-
-        {/* ── شبكة المنتجات (تأخذ المساحة المتبقية) - الآن على اليسار ── */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-slate-50">
+        {/* ── شبكة المنتجات (col-span-5) ── */}
+        <div className="col-span-5 flex flex-col overflow-hidden bg-slate-50 h-full">
           <ProductGrid
             products={products}
             categories={categories}
@@ -593,7 +559,7 @@ export default function POSModule({
                 id: res.shiftId as string,
                 cashier: currentUser?.fullName || 'admin',
                 openedAt: new Date().toISOString(),
-                openingCash: Math.round(cash * 100),
+                openingCash: toCents(cash),
               });
               setIsShiftOpenModalOpen(false);
             } else {

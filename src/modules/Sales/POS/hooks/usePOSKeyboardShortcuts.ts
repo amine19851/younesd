@@ -29,6 +29,7 @@ interface UsePOSKeyboardShortcutsProps {
     }) => void
   >;
   handleHoldSaleRef: MutableRefObject<() => void>;
+  setActiveCartItemId: (id: string | null) => void;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -40,6 +41,7 @@ export function usePOSKeyboardShortcuts({
   setIsCashflowOpen,
   handleConfirmSaleRef,
   handleHoldSaleRef,
+  setActiveCartItemId,
 }: UsePOSKeyboardShortcutsProps) {
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
@@ -53,6 +55,47 @@ export function usePOSKeyboardShortcuts({
           null
         );
       };
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Delete') {
+        if (document.activeElement?.id === 'pos-product-search') return;
+
+        const currentCart = cartLogicRef.current?.cart || [];
+        if (currentCart.length === 0) return;
+
+        const idx = currentCart.findIndex((i: CartItem) => i.cartItemId === activeId);
+
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (idx >= 0 && idx < currentCart.length - 1) {
+            const nextItem = currentCart[idx + 1];
+            if (nextItem) setActiveCartItemId(nextItem.cartItemId);
+          } else if (idx === -1) {
+            const firstItem = currentCart[0];
+            if (firstItem) setActiveCartItemId(firstItem.cartItemId);
+          }
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (idx > 0) {
+            const prevItem = currentCart[idx - 1];
+            if (prevItem) setActiveCartItemId(prevItem.cartItemId);
+          } else if (idx === -1) {
+            const lastItem = currentCart[currentCart.length - 1];
+            if (lastItem) setActiveCartItemId(lastItem.cartItemId);
+          }
+          return;
+        }
+        if (e.key === 'Delete') {
+          e.preventDefault();
+          const targetItem = getTargetItem();
+          if (targetItem) {
+            cartLogicRef.current?.removeFromCart(targetItem.cartItemId);
+            posSounds.playRemove();
+          }
+          return;
+        }
+      }
 
       if (e.key === 'F1') {
         e.preventDefault();
@@ -230,5 +273,6 @@ export function usePOSKeyboardShortcuts({
     setIsCashflowOpen,
     handleConfirmSaleRef,
     handleHoldSaleRef,
+    setActiveCartItemId,
   ]);
 }
