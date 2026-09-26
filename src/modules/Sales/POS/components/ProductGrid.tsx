@@ -325,11 +325,6 @@ export const ProductGrid = ({
       });
     } else if (e.key === 'ArrowRight') {
       // RTL: right moves to the previous element
-      if (focusedIndex === -1 && e.currentTarget.value === '') {
-        e.preventDefault();
-        document.getElementById('cart-panel')?.focus();
-        return;
-      }
       e.preventDefault();
       setFocusedIndex((prev: number) => {
         if (prev === -1) return 0;
@@ -337,11 +332,6 @@ export const ProductGrid = ({
         return next >= 0 ? next : prev;
       });
     } else if (e.key === 'Escape') {
-      if (e.currentTarget.value === '' && focusedIndex === -1) {
-        e.preventDefault();
-        document.getElementById('cart-panel')?.focus();
-        return;
-      }
       e.preventDefault();
       if (searchInputRef.current) searchInputRef.current.value = '';
       setDebouncedQuery('');
