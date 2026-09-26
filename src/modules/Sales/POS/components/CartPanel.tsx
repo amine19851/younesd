@@ -11,12 +11,9 @@ import {
   Plus,
   Minus,
   Banknote,
-  Clock,
   PauseCircle,
   Wallet,
   Tag,
-  Flame,
-  AlertCircle,
 } from 'lucide-react';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZDPlain } from '../../../../shared/utils/format';
@@ -193,7 +190,7 @@ interface CartPanelProps {
 export const CartPanel: React.FC<CartPanelProps> = ({
   cart,
   total,
-  itemCount,
+  // itemCount,
   updateQty,
   updatePrice,
   removeFromCart,
@@ -210,14 +207,13 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   setGlobalDiscount,
   activeCartItemId,
   setActiveCartItemId,
-  onOpenCashflow,
+  // onOpenCashflow,
   reorderCart: _reorderCart,
   isReturnMode,
 }) => {
   const [discountNumpadOpen, setDiscountNumpadOpen] = useState(false);
   const [qtyEditItem, setQtyEditItem] = useState<CartItem | null>(null);
   const [priceEditItem, setPriceEditItem] = useState<CartItem | null>(null);
-  const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
 
   const isEmpty = cart.length === 0;
   const custDebt = toInt(selectedCustomer?.debt ?? selectedCustomer?.currentDebt ?? 0);
@@ -287,7 +283,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         )}
         <div className="flex items-center justify-between text-xs text-slate-500 mb-0.5">
           <span>
-            {itemCount} صنف — {totalPieces} قطعة
+            {/* itemCount */} صنف — {totalPieces} قطعة
           </span>
           {globalDiscount > 0 ? (
             <button
@@ -405,16 +401,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         >
           <PauseCircle size={13} /> تعليق
         </button>
-        {selectedCustomer && !custDebt && (
-          <button
-            onClick={() => setMoreOptionsOpen(v => !v)}
-            disabled={isEmpty}
-            title="طرق دفع أخرى"
-            className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 py-1 rounded-lg disabled:opacity-30"
-          >
-            <Wallet size={13} /> طرق أخرى
-          </button>
-        )}
+
         <button
           onClick={clearCart}
           disabled={isEmpty}
@@ -423,46 +410,14 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         >
           <Trash2 size={13} /> إفراغ
         </button>
-        <button
-          onClick={onOpenCashflow}
-          title="تدفق النقد"
-          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-blue-500 hover:bg-blue-50 py-1 rounded-lg"
-        >
-          <Flame size={13} /> النقد
-        </button>
       </div>
 
       {/* Collapsible secondary payment methods (credit/split) — hidden by default */}
-      {moreOptionsOpen && selectedCustomer && !custDebt && (
-        <div className="bg-white border-t border-slate-200 px-3 py-2 grid grid-cols-2 gap-2 shrink-0">
-          <button
-            onClick={() => {
-              setPaymentMethod('credit');
-              onConfirmSale();
-            }}
-            disabled={isEmpty}
-            className="h-11 flex items-center justify-center gap-1.5 rounded-xl font-bold text-sm text-white bg-rose-500 disabled:opacity-40"
-          >
-            <Clock size={16} /> آجل
-          </button>
-          <button
-            onClick={() => {
-              setPaymentMethod('split');
-              onOpenCheckout();
-            }}
-            disabled={isEmpty}
-            className="h-11 flex items-center justify-center gap-1.5 rounded-xl font-bold text-sm text-white bg-violet-500 disabled:opacity-40"
-          >
-            <Wallet size={16} /> مختلط
-          </button>
-        </div>
-      )}
 
       {/* ── Zone 5: THE single dominant pay button ──────────────────── */}
       <div className="bg-white px-3 pt-2 pb-3 shrink-0">
         {selectedCustomer && custDebt > 0 && (
           <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-center font-semibold mb-2">
-            <AlertCircle size={12} className="inline ml-1" />
             الزبون مديون بـ {formatDZDPlain(custDebt)} دج — سيتم مراجعة الحساب عند الدفع
           </div>
         )}
