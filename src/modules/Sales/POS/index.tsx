@@ -259,6 +259,8 @@ export default function POSModule({
     setIsCashflowOpen,
     handleConfirmSaleRef,
     handleHoldSaleRef,
+    setActiveCartItemId,
+    setIsCustomerModalOpen,
   });
 
   const handleOpenCustomerSelect = () => {
@@ -542,6 +544,63 @@ export default function POSModule({
         </div>
       </div>
       {/* end flex body */}
+
+      {/* ── KEYBOARD SHORTCUTS HINT STRIP (سوبرماركت - شريط اختصارات الكاشير السفلي 28px) ── */}
+      <div className="w-full h-7 shrink-0 bg-slate-900 border-t border-slate-800 flex items-center justify-between px-3 text-[11px] text-slate-300 font-bold select-none overflow-x-auto whitespace-nowrap z-20">
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-emerald-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              Enter
+            </kbd>
+            <span>دفع نقدي فوري</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-sky-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F1/F2
+            </kbd>
+            <span>الكمية (+/-)</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-rose-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F3
+            </kbd>
+            <span>وضع الإرجاع</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-indigo-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F5
+            </kbd>
+            <span>تحديد زبون</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F8
+            </kbd>
+            <span>تعليق السلة</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-red-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              Del
+            </kbd>
+            <span>حذف سلعة</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-slate-300 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              Esc
+            </kbd>
+            <span>إفراغ السلة</span>
+          </span>
+        </div>
+        <div className="flex items-center gap-2 text-slate-400 font-mono text-[10px]">
+          <span>شاشة كمبيوتر | وضع الكاشير السريع</span>
+        </div>
+      </div>
       {/* Modal - Checkout */}
       <CheckoutModal
         isOpen={isCheckoutOpen}
