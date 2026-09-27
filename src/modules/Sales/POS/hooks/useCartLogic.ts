@@ -102,10 +102,11 @@ export const useCartLogic = (customerCategory?: string | null) => {
           if (newQty === 0) {
             return updated.filter((_, i) => i !== existingItemIndex);
           }
-          updated[existingItemIndex] = {
+          updated.splice(existingItemIndex, 1);
+          updated.unshift({
             ...existingItem,
             qty: newQty,
-          };
+          });
           return updated;
         }
         return [

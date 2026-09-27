@@ -281,7 +281,10 @@ export const ProductGrid = ({
 
   React.useEffect(() => {
     if (resetSignal && resetSignal > 0) {
-      if (searchInputRef.current) searchInputRef.current.value = '';
+      if (searchInputRef.current) {
+        searchInputRef.current.value = '';
+        searchInputRef.current.focus();
+      }
       // Intentional: Sync debounced query state on external reset signal
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setDebouncedQuery('');
@@ -460,6 +463,7 @@ export const ProductGrid = ({
       <div className="px-5 py-3.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
         <div className="relative mb-3">
           <input
+            autoFocus
             id="pos-product-search"
             ref={searchInputRef}
             type="text"
