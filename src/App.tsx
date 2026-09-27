@@ -275,10 +275,7 @@ function App() {
   }, []);
 
   const [lang, setLang] = usePersistedState<'ar' | 'fr'>('younes_lang', 'ar');
-  const [allowNegativeStock, _setAllowNegativeStock] = usePersistedState<boolean>(
-    'younes_negstock',
-    false
-  );
+  const allowNegativeStock = useStore((state: AppState) => state.settings.allowNegativeStock);
 
   // إعدادات الخادم والاتصال
   const defaultIp =
@@ -348,11 +345,6 @@ function App() {
     };
     initDB();
   }, [loadData]);
-
-  // تحديث الإعدادات عند تغير حالة المخزون السالب
-  useEffect(() => {
-    updateSettings({ allowNegativeStock });
-  }, [allowNegativeStock, updateSettings]);
 
   // تحميل البيانات الأولية من الخادم
   useEffect(() => {

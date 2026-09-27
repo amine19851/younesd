@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
 import { Shield, Lock, Key } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { apiFetch } from '../../../api/client';
 
 export default function ShiftsSettings() {
   const settings = useStore(state => state.settings);
@@ -11,6 +13,22 @@ export default function ShiftsSettings() {
 
   const handleChange = (key: string, value: unknown) => {
     updateSettings({ [key]: value });
+    if (key === 'allowNegativeStock') {
+      try {
+        localStorage.setItem('younes_negstock', JSON.stringify(value));
+      } catch {
+        // ignore storage error
+      }
+      apiFetch('/api/settings', {
+        method: 'POST',
+        body: JSON.stringify({ allowNegativeStock: value }),
+      }).catch(() => {});
+      if (value) {
+        toast.success('تم تفعيل البيع بالسالب بنجاح');
+      } else {
+        toast('تم تعطيل البيع بالسالب', { icon: 'ℹ️' });
+      }
+    }
   };
 
   return (

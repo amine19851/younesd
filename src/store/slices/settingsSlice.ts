@@ -33,7 +33,17 @@ export const createSettingsSlice: StateCreator<
     : never
 > = (set, get) => ({
   settings: {
-    allowNegativeStock: true,
+    allowNegativeStock: (() => {
+      try {
+        if (typeof window !== 'undefined') {
+          const stored = localStorage.getItem('younes_negstock');
+          if (stored !== null) return JSON.parse(stored);
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return true;
+    })(),
     creditMarkupPct: 5,
   },
   isTrainingMode: false,
@@ -43,10 +53,18 @@ export const createSettingsSlice: StateCreator<
 
   triggerSyncUpdate: () => set({ lastSyncTimestamp: Date.now() }),
 
-  updateSettings: (newSettings: Partial<AppState['settings']>) =>
+  updateSettings: (newSettings: Partial<AppState['settings']>) => {
+    if (newSettings.allowNegativeStock !== undefined && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('younes_negstock', JSON.stringify(newSettings.allowNegativeStock));
+      } catch {
+        // ignore storage errors
+      }
+    }
     set((state: AppState) => ({
       settings: { ...state.settings, ...newSettings },
-    })),
+    }));
+  },
 
   isDateLocked: (dateString: string) => {
     const lockDateStr = get().settings.lockDate;

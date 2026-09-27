@@ -33,12 +33,16 @@ import HeldCartsPanel from './HeldCartsPanel';
 import { uuid } from '../../../lib/uuid';
 
 export default function POSModule({
-  allowNegativeStock = false,
+  allowNegativeStock: propAllowNegativeStock,
   lang: _lang = 'ar',
 }: {
   allowNegativeStock?: boolean;
   lang?: 'ar' | 'fr';
 }) {
+  const storeAllowNegativeStock = useStore((state: AppState) => state.settings.allowNegativeStock);
+  const allowNegativeStock =
+    propAllowNegativeStock !== undefined ? propAllowNegativeStock : storeAllowNegativeStock;
+
   const isCustomer = (value: unknown): value is Customer => {
     return !!value && typeof value === 'object' && 'id' in value && 'name' in value;
   };
