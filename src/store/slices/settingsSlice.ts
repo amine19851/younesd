@@ -8,6 +8,23 @@ import {
 } from '../../shared/utils/parseProduct';
 import { db } from '../../db/database';
 import { logger } from '../../shared/utils/logger';
+import { apiFetch } from '../../api/client';
+
+const SETTINGS_STORAGE_KEY = 'superpos_settings';
+
+const loadPersistedSettings = (): Record<string, unknown> => {
+  try {
+    if (typeof window !== 'undefined') {
+      const stored = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (stored) {
+        return JSON.parse(stored);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+};
 
 export const createSettingsSlice: StateCreator<
   AppState,
@@ -22,6 +39,7 @@ export const createSettingsSlice: StateCreator<
         | 'isHydrated'
         | 'lastSyncTimestamp'
         | 'updateSettings'
+        | 'saveSettingsToServer'
         | 'isDateLocked'
         | 'toggleTrainingMode'
         | 'setUsers'
@@ -33,11 +51,16 @@ export const createSettingsSlice: StateCreator<
     : never
 > = (set, get) => ({
   settings: {
+    ...loadPersistedSettings(),
     allowNegativeStock: (() => {
       try {
         if (typeof window !== 'undefined') {
           const stored = localStorage.getItem('younes_negstock');
           if (stored !== null) return JSON.parse(stored);
+          const allStored = loadPersistedSettings();
+          if (allStored.allowNegativeStock !== undefined) {
+            return allStored.allowNegativeStock as boolean;
+          }
         }
       } catch {
         // ignore storage errors
@@ -61,9 +84,36 @@ export const createSettingsSlice: StateCreator<
         // ignore storage errors
       }
     }
-    set((state: AppState) => ({
-      settings: { ...state.settings, ...newSettings },
-    }));
+    set((state: AppState) => {
+      const merged = { ...state.settings, ...newSettings };
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(merged));
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return {
+        settings: merged,
+      };
+    });
+  },
+
+  saveSettingsToServer: async (settingsToSave?: Partial<AppState['settings']>) => {
+    if (settingsToSave) {
+      get().updateSettings(settingsToSave);
+    }
+    const currentSettings = get().settings;
+    try {
+      const res = await apiFetch<{ success: boolean; error?: string }>('/api/settings', {
+        method: 'POST',
+        body: JSON.stringify(currentSettings),
+      });
+      return !!res?.success;
+    } catch (err) {
+      logger.error('فشل في مزامنة الإعدادات مع الخادم:', err);
+      return false;
+    }
   },
 
   isDateLocked: (dateString: string) => {

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
 import { Printer, Zap, Wifi } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { apiFetch } from '../../../api/client';
 
 export default function HardwareSettings() {
   const settings = useStore(state => state.settings);
@@ -15,29 +16,96 @@ export default function HardwareSettings() {
     updateSettings({ [key]: value });
   };
 
-  const handleTestPrint = () => {
-    setTestingPrint(true);
-    setTimeout(() => {
-      setTestingPrint(false);
-      toast.success('تمت الطباعة التجريبية بنجاح');
-    }, 1000);
+  const handleTestPrint = async () => {
+    if (settings.printMode === 'escpos_network') {
+      if (!settings.printerIp) {
+        toast('يرجى إدخال عنوان IP للطابعة أولاً', { icon: 'ℹ️' });
+        return;
+      }
+      setTestingPrint(true);
+      try {
+        const testText = `\n================================\n   ${settings.storeName || 'SuperPOS'}\n   طابعة إيصال تجريبية بنجاح\n================================\n\n\n`;
+        const base64Data = btoa(unescape(encodeURIComponent(testText)));
+        const res = await apiFetch<{ success: boolean; message?: string }>('/api/hardware/print', {
+          method: 'POST',
+          body: JSON.stringify({
+            ip: settings.printerIp,
+            port: settings.printerPort || 9100,
+            data: base64Data,
+            encoding: 'base64',
+          }),
+        });
+        if (res.success) {
+          toast.success('تمت الطباعة التجريبية بنجاح عبر الشبكة ✅');
+        } else {
+          toast.error(res.message || 'فشلت الطباعة');
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'تعذر الاتصال بالطابعة';
+        toast.error(`خطأ: ${msg}`);
+      } finally {
+        setTestingPrint(false);
+      }
+    } else {
+      window.print();
+    }
   };
 
-  const handleTestDrawer = () => {
+  const handleTestDrawer = async () => {
+    if (!settings.printerIp) {
+      toast('يرجى تحديد عنوان IP للطابعة لإرسال إشارة فتح الدرج', { icon: 'ℹ️' });
+      return;
+    }
     setTestingDrawer(true);
-    setTimeout(() => {
+    try {
+      const res = await apiFetch<{ success: boolean; message?: string }>(
+        '/api/hardware/open-drawer',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ip: settings.printerIp,
+            port: settings.printerPort || 9100,
+          }),
+        }
+      );
+      if (res.success) {
+        toast.success('تم إرسال إشارة فتح الدرج بنجاح ✅');
+      } else {
+        toast.error(res.message || 'تعذر فتح الدرج');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'فشل فتح الدرج';
+      toast.error(`خطأ: ${msg}`);
+    } finally {
       setTestingDrawer(false);
-      toast.success('تم إرسال إشارة فتح الدرج');
-    }, 1000);
+    }
   };
 
-  const handleTestConn = () => {
+  const handleTestConn = async () => {
     if (!settings.printerIp) return;
     setTestingConn(true);
-    setTimeout(() => {
+    try {
+      const res = await apiFetch<{ success: boolean; latencyMs?: number; message?: string }>(
+        '/api/hardware/test-connection',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ip: settings.printerIp,
+            port: settings.printerPort || 9100,
+          }),
+        }
+      );
+      if (res.success) {
+        toast.success(`تم الاتصال بالطابعة بنجاح (${res.latencyMs || 0}ms)`);
+      } else {
+        toast.error(res.message || 'فشل الاتصال بالطابعة');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'انتهت مهلة الاتصال';
+      toast.error(`فشل الاتصال: ${msg}`);
+    } finally {
       setTestingConn(false);
-      toast.success('تم الاتصال بالطابعة بنجاح');
-    }, 1000);
+    }
   };
 
   return (

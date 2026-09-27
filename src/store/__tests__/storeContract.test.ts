@@ -68,6 +68,7 @@ describe('Store Contract Tests', () => {
     'setDraftInvoices',
     'updateProductsDelta',
     'updateSettings',
+    'saveSettingsToServer',
     'isDateLocked',
     'toggleTrainingMode',
     'setUsers',

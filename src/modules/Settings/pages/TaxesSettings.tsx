@@ -74,6 +74,30 @@ export default function TaxesSettings() {
             className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-colors resize-none"
           />
         </div>
+
+        {/* Live Invoice Footer Preview */}
+        <div className="pt-4 border-t border-slate-100">
+          <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
+            معاينة أسفل الفاتورة (Invoice Bottom Preview)
+          </label>
+          <div className="max-w-sm mx-auto bg-amber-50/40 border border-dashed border-amber-300 rounded-xl p-5 text-center font-mono shadow-sm">
+            <p className="text-[10px] text-slate-400 mb-2">--- نهاية بنود الفاتورة ---</p>
+            <div className="flex justify-between text-xs font-bold text-slate-800 mb-1">
+              <span>المجموع الكلي:</span>
+              <span dir="ltr">1,500.00 {(settings.currency as string) || 'د.ج'}</span>
+            </div>
+            {Number(settings.taxPercent) > 0 && (
+              <div className="flex justify-between text-[11px] text-slate-500 mb-1">
+                <span>الضريبة المضافة ({Number(settings.taxPercent)}%):</span>
+                <span dir="ltr">285.00 {(settings.currency as string) || 'د.ج'}</span>
+              </div>
+            )}
+            <div className="border-b border-dashed border-slate-300 my-2" />
+            <p className="text-xs font-medium text-slate-700 leading-relaxed">
+              {(settings.invoiceFooter as string) || 'شكراً لزيارتكم! نتشرف بخدمتكم دائماً.'}
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

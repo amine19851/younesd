@@ -164,6 +164,10 @@ const PUBLIC_SETTING_KEYS = new Set([
   'printerPort', // Network printer TCP port (default 9100)
   'autoOpenDrawer', // Automatically kick open cash drawer on cash payment
   'autoPrintInvoice', // Automatically print receipt upon checkout
+  'requirePinForVoid', // Require manager PIN to void invoice
+  'enforceShiftBalance', // Enforce drawer match on shift close
+  'autoBackupLocal', // Daily automatic local backup
+  'autoSyncCloud', // Live cloud sync toggle
 ]);
 
 // 1. Get all settings

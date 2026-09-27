@@ -106,6 +106,7 @@ export interface SettingsSlice {
   lastSyncTimestamp: number;
 
   updateSettings: (newSettings: Partial<SettingsSlice['settings']>) => void;
+  saveSettingsToServer: (settingsToSave?: Partial<SettingsSlice['settings']>) => Promise<boolean>;
   isDateLocked: (date: string) => boolean;
   toggleTrainingMode: () => void;
   setUsers: (users: AppUser[]) => void;

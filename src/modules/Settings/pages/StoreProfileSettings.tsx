@@ -82,6 +82,29 @@ export default function StoreProfileSettings() {
             />
           </div>
         </div>
+
+        {/* Live Receipt Header Preview */}
+        <div className="pt-4 border-t border-slate-100">
+          <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
+            معاينة ترويسة الفاتورة المطبوعة (Receipt Header Preview)
+          </label>
+          <div className="max-w-sm mx-auto bg-amber-50/40 border border-dashed border-amber-300 rounded-xl p-5 text-center font-mono shadow-sm">
+            <h4 className="text-base font-black text-slate-900 mb-1">
+              {(settings.storeName as string) || 'اسم متجرك هنا'}
+            </h4>
+            <p className="text-xs text-slate-600 mb-0.5">
+              {(settings.storeAddress as string) || 'عنوان المحل والولاية'}
+            </p>
+            <p className="text-xs text-slate-600 mb-0.5" dir="ltr">
+              {(settings.storePhone as string) || 'الهاتف: 0555-XX-XX-XX'}
+            </p>
+            {(settings.taxId as string) && (
+              <p className="text-[11px] text-slate-500">NIF/RC: {settings.taxId as string}</p>
+            )}
+            <div className="border-b border-dashed border-slate-300 my-2" />
+            <p className="text-[10px] text-slate-400">--- بداية بنود الفاتورة ---</p>
+          </div>
+        </div>
       </div>
     </div>
   );

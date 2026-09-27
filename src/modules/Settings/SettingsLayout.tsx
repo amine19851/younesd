@@ -1,15 +1,28 @@
 import React, { useState } from 'react';
-import { Store, Percent, Printer, Clock, HardDrive, Menu, X, FileUp } from 'lucide-react';
+import {
+  Store,
+  Percent,
+  Printer,
+  Clock,
+  HardDrive,
+  Menu,
+  X,
+  FileUp,
+  PackageCheck,
+} from 'lucide-react';
 import StoreProfileSettings from './pages/StoreProfileSettings';
 import TaxesSettings from './pages/TaxesSettings';
+import InventorySettings from './pages/InventorySettings';
 import HardwareSettings from './pages/HardwareSettings';
 import ShiftsSettings from './pages/ShiftsSettings';
 import BackupSettings from './pages/BackupSettings';
 import ImportCenterSettings from './pages/ImportCenterSettings';
+import SettingsSaveBar from './components/SettingsSaveBar';
 
 const NAV_ITEMS = [
   { id: 'profile', label: 'إعدادات المتجر', icon: Store },
   { id: 'taxes', label: 'الضرائب والرسوم', icon: Percent },
+  { id: 'inventory', label: 'المخزون وسياسات البيع', icon: PackageCheck },
   { id: 'hardware', label: 'الأجهزة والطابعات', icon: Printer },
   { id: 'shifts', label: 'الورديات والصلاحيات', icon: Clock },
   { id: 'backup', label: 'النسخ الاحتياطي', icon: HardDrive },
@@ -34,6 +47,8 @@ export function SettingsLayout() {
         return <StoreProfileSettings />;
       case 'taxes':
         return <TaxesSettings />;
+      case 'inventory':
+        return <InventorySettings />;
       case 'hardware':
         return <HardwareSettings />;
       case 'shifts':
@@ -91,8 +106,11 @@ export function SettingsLayout() {
         </nav>
       </aside>
 
-      {/* Main content */}
-      <main className="flex-1 min-w-0">{renderContent()}</main>
+      {/* Main content with Sticky Universal Save Bar */}
+      <main className="flex-1 min-w-0 flex flex-col justify-between">
+        <div>{renderContent()}</div>
+        <SettingsSaveBar />
+      </main>
     </div>
   );
 }

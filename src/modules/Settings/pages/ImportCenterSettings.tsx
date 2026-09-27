@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { parseCSV } from '../../../shared/utils/csvParser';
+import { useStore } from '../../../store/useStore';
 
 interface PreviewRow {
   row: number;
@@ -22,6 +23,7 @@ interface PreviewRow {
 }
 
 export default function ImportCenterSettings() {
+  const loadCoreData = useStore(state => state.loadCoreData);
   const [activeTab, setActiveTab] = useState<'products' | 'customers'>('products');
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -145,6 +147,7 @@ export default function ImportCenterSettings() {
       }
 
       toast.success(`تم استيراد ${data.imported} بنجاح! تم تخطي ${data.skipped}`);
+      loadCoreData().catch(() => {});
       if (data.errors && data.errors.length > 0) {
         console.warn('Import errors:', data.errors);
         toast.error(`يوجد ${data.errors.length} خطأ، يرجى مراجعة وحدة التحكم (Console)`);

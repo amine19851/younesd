@@ -1,13 +1,62 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useStore } from '../../../store/useStore';
-import { HardDrive, CloudUpload, Download, RefreshCw, AlertCircle } from 'lucide-react';
+import { HardDrive, CloudUpload, Download, RefreshCw, AlertCircle, Database } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { apiFetch } from '../../../api/client';
 
 export default function BackupSettings() {
   const settings = useStore(state => state.settings);
   const updateSettings = useStore(state => state.updateSettings);
 
   const [isBackingUp, setIsBackingUp] = useState(false);
+  const [backupStats, setBackupStats] = useState<{
+    lastBackupFile: string | null;
+    count: number;
+    dbIntegrity: string | null;
+  }>({
+    lastBackupFile: null,
+    count: 0,
+    dbIntegrity: null,
+  });
+
+  const loadBackupStats = async () => {
+    try {
+      const res = await apiFetch<{
+        backups?: { lastBackupFile: string | null; count: number };
+        db?: { integrity: string };
+      }>('/api/system/status');
+      if (res) {
+        setBackupStats({
+          lastBackupFile: res.backups?.lastBackupFile || null,
+          count: res.backups?.count || 0,
+          dbIntegrity: res.db?.integrity || 'ok',
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    apiFetch<{
+      backups?: { lastBackupFile: string | null; count: number };
+      db?: { integrity: string };
+    }>('/api/system/status')
+      .then(res => {
+        if (mounted && res) {
+          setBackupStats({
+            lastBackupFile: res.backups?.lastBackupFile || null,
+            count: res.backups?.count || 0,
+            dbIntegrity: res.db?.integrity || 'ok',
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const handleChange = (key: string, value: unknown) => {
     updateSettings({ [key]: value });
@@ -16,11 +65,21 @@ export default function BackupSettings() {
   const handleManualBackup = async () => {
     setIsBackingUp(true);
     try {
-      // Fake delay for UI until API is connected
-      await new Promise(res => setTimeout(res, 2000));
-      toast.success('تم أخذ نسخة احتياطية محلية بنجاح!');
-    } catch {
-      toast.error('حدث خطأ أثناء النسخ الاحتياطي.');
+      const res = await apiFetch<{ success: boolean; message?: string; file?: string }>(
+        '/api/backup',
+        {
+          method: 'POST',
+        }
+      );
+      if (res?.success) {
+        toast.success(`تم أخذ نسخة احتياطية بنجاح! ${res.file || ''} ✅`);
+        loadBackupStats();
+      } else {
+        toast.error(res?.message || 'فشل إنشاء النسخة الاحتياطية');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر أخذ النسخة الاحتياطية';
+      toast.error(`خطأ: ${msg}`);
     } finally {
       setIsBackingUp(false);
     }
@@ -81,6 +140,33 @@ export default function BackupSettings() {
                 )}
                 أخذ نسخة احتياطية الآن
               </button>
+            </div>
+
+            {/* Real Backup Telemetry */}
+            <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1.5">
+              <div className="flex items-center justify-between text-slate-700">
+                <span className="font-medium flex items-center gap-1.5">
+                  <Database className="w-3.5 h-3.5 text-indigo-500" />
+                  سلامة قاعدة البيانات (SQLite Integrity):
+                </span>
+                <span className="font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  {backupStats.dbIntegrity === 'ok'
+                    ? 'سليمة 100% (OK)'
+                    : backupStats.dbIntegrity || 'جارٍ الفحص...'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-slate-700">
+                <span>إجمالي النسخ الاحتياطية على القرص:</span>
+                <span className="font-bold text-slate-800">{backupStats.count} نسخ</span>
+              </div>
+              {backupStats.lastBackupFile && (
+                <div className="flex items-center justify-between text-slate-600 pt-1 border-t border-slate-200/60 text-[11px]">
+                  <span>آخر نسخة:</span>
+                  <span className="font-mono text-slate-500" dir="ltr">
+                    {backupStats.lastBackupFile}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
