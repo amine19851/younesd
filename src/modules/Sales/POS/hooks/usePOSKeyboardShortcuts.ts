@@ -29,6 +29,8 @@ interface UsePOSKeyboardShortcutsProps {
     }) => void
   >;
   handleHoldSaleRef: MutableRefObject<() => void>;
+  setActiveCartItemId?: (id: string | null) => void;
+  setIsCustomerModalOpen?: (val: boolean) => void;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -40,11 +42,21 @@ export function usePOSKeyboardShortcuts({
   setIsCashflowOpen,
   handleConfirmSaleRef,
   handleHoldSaleRef,
+  setActiveCartItemId,
+  setIsCustomerModalOpen,
 }: UsePOSKeyboardShortcutsProps) {
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
+      // Defensive guard against non-string keys
+      if (typeof e.key !== 'string') return;
+
       const currentCart = cartLogicRef.current?.cart || [];
       const activeId = activeCartItemIdRef.current;
+      const targetInput =
+        e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      const isSearchInput =
+        e.target instanceof HTMLInputElement && e.target.id === 'pos-product-search';
+
       const getTargetItem = (): CartItem | null => {
         if (currentCart.length === 0) return null;
         return (
@@ -54,6 +66,7 @@ export function usePOSKeyboardShortcuts({
         );
       };
 
+      // ─── 1. GLOBAL FUNCTION KEYS (F1 - F12) ───────────────────────────
       if (e.key === 'F1') {
         e.preventDefault();
         const targetItem = getTargetItem();
@@ -63,6 +76,7 @@ export function usePOSKeyboardShortcuts({
         }
         return;
       }
+
       if (e.key === 'F2') {
         e.preventDefault();
         const targetItem = getTargetItem();
@@ -73,6 +87,14 @@ export function usePOSKeyboardShortcuts({
         }
         return;
       }
+
+      if (e.key === 'F3') {
+        e.preventDefault();
+        cartLogicRef.current?.setIsReturnMode((prev: boolean) => !prev);
+        posSounds.playRemove();
+        return;
+      }
+
       if (e.key === 'F4') {
         e.preventDefault();
         if (isSubmittingRef.current) return;
@@ -85,27 +107,33 @@ export function usePOSKeyboardShortcuts({
         }
         return;
       }
+
+      if (e.key === 'F5') {
+        e.preventDefault();
+        if (setIsCustomerModalOpen) {
+          setIsCustomerModalOpen(true);
+        }
+        return;
+      }
+
       if (e.key === 'F6') {
         e.preventDefault();
         setIsHoldOpen(true);
         return;
       }
+
       if (e.key === 'F7') {
         e.preventDefault();
         setIsCashflowOpen(true);
         return;
       }
+
       if (e.key === 'F8') {
         e.preventDefault();
         handleHoldSaleRef.current();
         return;
       }
-      if (e.key === 'F3') {
-        e.preventDefault();
-        cartLogicRef.current?.setIsReturnMode((prev: boolean) => !prev);
-        posSounds.playRemove();
-        return;
-      }
+
       if (e.key === 'F10') {
         e.preventDefault();
         const cart = cartLogicRef.current?.cart || [];
@@ -151,7 +179,6 @@ export function usePOSKeyboardShortcuts({
                     offlineTotal += clientTotal;
                   }
                 } else if (payload && typeof payload.clientTotal === 'number') {
-                  // Legacy fallback
                   if (payload.clientTotal > 0) {
                     offlineTotal += payload.clientTotal;
                     offlineCount += 1;
@@ -198,11 +225,71 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
-      if (e.key === '+' || e.key === '-' || e.key === 'Add' || e.key === 'Subtract') {
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-          if (e.target.id !== 'pos-product-search') {
-            return;
+      // ─── 2. INSTANT ENTER CHECKOUT (سوبرماركت - دفع فوري) ───────────
+      if (e.key === 'Enter') {
+        const searchVal = isSearchInput ? (e.target as HTMLInputElement).value.trim() : '';
+
+        // If search input has text, let the product search handler manage it
+        if (isSearchInput && searchVal.length > 0) {
+          return;
+        }
+
+        // If not in input, or search input is completely empty:
+        if (!targetInput || (isSearchInput && searchVal.length === 0)) {
+          if (currentCart.length > 0 && !isSubmittingRef.current) {
+            e.preventDefault();
+            if (cartLogicRef.current?.paymentMethod === 'cash') {
+              handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
+            } else {
+              setIsCheckoutOpen(true);
+            }
           }
+        }
+        return;
+      }
+
+      // ─── 3. ARROW KEYS NAVIGATION IN CART (التنقل بين أسطر السلة) ────
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !targetInput) {
+        if (currentCart.length > 0 && setActiveCartItemId) {
+          e.preventDefault();
+          const currentIndex = currentCart.findIndex(item => item.cartItemId === activeId);
+          if (e.key === 'ArrowDown') {
+            const nextIndex = currentIndex < currentCart.length - 1 ? currentIndex + 1 : 0;
+            setActiveCartItemId(currentCart[nextIndex]?.cartItemId ?? null);
+          } else {
+            const prevIndex = currentIndex > 0 ? currentIndex - 1 : currentCart.length - 1;
+            setActiveCartItemId(currentCart[prevIndex]?.cartItemId ?? null);
+          }
+        }
+        return;
+      }
+
+      // ─── 4. DELETE / BACKSPACE (حذف السطر النشط) ─────────────────────
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !targetInput) {
+        const targetItem = getTargetItem();
+        if (targetItem) {
+          e.preventDefault();
+          cartLogicRef.current?.removeFromCart(targetItem.cartItemId);
+          posSounds.playRemove();
+        }
+        return;
+      }
+
+      // ─── 5. ESCAPE KEY (إفراغ السلة وبدء زبون جديد) ─────────────────
+      if (e.key === 'Escape' && !targetInput) {
+        if (currentCart.length > 0) {
+          e.preventDefault();
+          cartLogicRef.current?.clearCart();
+          posSounds.playRemove();
+          notify.info('تم إفراغ السلة');
+        }
+        return;
+      }
+
+      // ─── 6. NUMPAD PLUS / MINUS QUANTITY ADJUSTMENT ─────────────────
+      if (e.key === '+' || e.key === '-' || e.key === 'Add' || e.key === 'Subtract') {
+        if (targetInput && !isSearchInput) {
+          return;
         }
         e.preventDefault();
         const targetItem = getTargetItem();
@@ -215,8 +302,6 @@ export function usePOSKeyboardShortcuts({
         }
         return;
       }
-
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -230,5 +315,9 @@ export function usePOSKeyboardShortcuts({
     setIsCashflowOpen,
     handleConfirmSaleRef,
     handleHoldSaleRef,
+    setActiveCartItemId,
+    setIsCustomerModalOpen,
   ]);
 }
+
+export default usePOSKeyboardShortcuts;

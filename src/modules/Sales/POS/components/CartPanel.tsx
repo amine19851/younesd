@@ -1,7 +1,10 @@
-// ProCartPanel V2 — restructured layout: total fixed on top, one dominant
-// pay button, secondary actions minimized. Business logic unchanged.
+// SuperPOS Desktop Supermarket Tabular Receipt Ledger (CartPanel V3)
+// Optimized for Desktop screens, non-touch keyboard/scanner operation:
+// High-density tabular journal (15+ visible items), Total at the BOTTOM,
+// one dominant Pay Button with [Enter] indicator, and zero-mouse keyboard workflow.
+
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import {
   UserPlus,
   RotateCcw,
@@ -14,6 +17,7 @@ import {
   PauseCircle,
   Wallet,
   Tag,
+  Scale,
 } from 'lucide-react';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZDPlain } from '../../../../shared/utils/format';
@@ -22,26 +26,26 @@ import type { Customer, CartItem } from '../../../../shared/types';
 
 const toInt = (n: number | undefined | null): number => Math.round(n ?? 0);
 
-const avatarColor = (name: string): string => {
-  const palette = [
-    'bg-rose-500',
-    'bg-blue-500',
-    'bg-emerald-500',
-    'bg-amber-500',
-    'bg-violet-500',
-    'bg-pink-500',
-    'bg-indigo-500',
-    'bg-teal-500',
-    'bg-orange-500',
-  ];
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = name.charCodeAt(i) + ((h << 5) - h);
-  return palette[Math.abs(h) % palette.length] ?? 'bg-slate-500';
-};
+interface CartItemRowProps {
+  item: CartItem;
+  index: number;
+  isActive: boolean;
+  isNegative: boolean;
+  itemQty: number;
+  itemPrice: number;
+  lineTotal: number;
+  setActiveCartItemId: (id: string | null) => void;
+  setPriceEditItem: (item: CartItem) => void;
+  setQtyEditItem: (item: CartItem) => void;
+  removeFromCart: (id: string) => void;
+  updateQty: (id: string, qty: number) => void;
+  toggleItemPriceMode?: (id: string) => void;
+}
 
 const CartItemRow = React.memo(
   ({
     item,
+    index,
     isActive,
     isNegative,
     itemQty,
@@ -53,59 +57,52 @@ const CartItemRow = React.memo(
     removeFromCart,
     updateQty,
     toggleItemPriceMode,
-  }: {
-    item: CartItem;
-    isActive: boolean;
-    isNegative: boolean;
-    itemQty: number;
-    itemPrice: number;
-    lineTotal: number;
-    setActiveCartItemId: (id: string | null) => void;
-    setPriceEditItem: (item: CartItem) => void;
-    setQtyEditItem: (item: CartItem) => void;
-    removeFromCart: (id: string) => void;
-    updateQty: (id: string, qty: number) => void;
-    toggleItemPriceMode?: (id: string) => void;
-  }) => {
+  }: CartItemRowProps) => {
     return (
-      <motion.div
+      <div
         data-testid="cart-line"
-        initial={{ opacity: 0, x: 20 }}
-        animate={{ opacity: 1, x: 0 }}
-        exit={{ opacity: 0, scale: 0.92, height: 0 }}
-        transition={{ type: 'spring', stiffness: 400, damping: 30 }}
         onClick={() => setActiveCartItemId(item.cartItemId)}
-        className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all shadow-sm ${
+        className={`group flex items-center px-2 py-1.5 text-xs border-b transition-colors cursor-pointer select-none ${
           isActive
-            ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-400'
+            ? 'bg-indigo-50/90 border-indigo-200 text-indigo-950 font-medium ring-1 ring-inset ring-indigo-400/40'
             : isNegative
-              ? 'bg-red-50 border-red-200'
-              : 'bg-white border-slate-200 hover:border-emerald-300'
+              ? 'bg-rose-50/70 border-rose-200 text-rose-900'
+              : index % 2 === 0
+                ? 'bg-white border-slate-100 hover:bg-slate-50'
+                : 'bg-slate-50/60 border-slate-100 hover:bg-slate-100/70'
         }`}
       >
-        <div
-          className={`w-10 h-10 rounded-full shrink-0 flex items-center justify-center text-white font-black text-base shadow-sm ${avatarColor(item.name ?? '')}`}
-        >
-          {(item.name ?? '?').charAt(0)}
+        {/* Col 1: Index */}
+        <div className="w-6 shrink-0 text-center font-mono font-bold text-slate-400 text-[11px]">
+          {index + 1}
         </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-extrabold text-slate-900 text-[17px] truncate">{item.name}</span>
+
+        {/* Col 2: Name & Unit Details */}
+        <div className="flex-1 min-w-0 pr-2">
+          <div className="flex items-center gap-1.5">
+            <span className="font-extrabold text-slate-900 text-sm truncate">{item.name}</span>
+            {item.isScale && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-100/80 px-1 py-0.2 rounded shrink-0">
+                <Scale size={10} /> ميزان
+              </span>
+            )}
             {isNegative && (
-              <span className="text-xs font-bold text-red-600 bg-red-100 px-1.5 py-0.5 rounded shrink-0">
+              <span className="text-[10px] font-bold text-red-600 bg-red-100 px-1 py-0.2 rounded shrink-0">
                 إرجاع
               </span>
             )}
           </div>
-          <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
+          {/* Subtext: Price / Unit toggle */}
+          <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
             <button
               onClick={e => {
                 e.stopPropagation();
                 setPriceEditItem(item);
               }}
-              className="font-semibold hover:text-emerald-600 hover:underline"
+              title="تعديل السعر الفردي"
+              className="hover:text-indigo-600 hover:underline font-mono"
             >
-              {formatDZDPlain(itemPrice)}
+              {formatDZDPlain(itemPrice)} دج
             </button>
             {toggleItemPriceMode && (
               <button
@@ -113,50 +110,82 @@ const CartItemRow = React.memo(
                   e.stopPropagation();
                   toggleItemPriceMode(item.cartItemId);
                 }}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${item.isWholesale ? 'bg-amber-100 text-amber-700 hover:bg-amber-200' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}
+                className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                  item.isWholesale
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-slate-200/70 text-slate-600 hover:bg-slate-300'
+                }`}
               >
-                {item.isWholesale ? 'جملة' : '꭫زية'}
+                {item.isWholesale ? 'جملة' : 'تجزئة'}
               </button>
             )}
-            <span className="text-slate-300">×</span>
-            <button
-              onClick={e => {
-                e.stopPropagation();
-                setQtyEditItem(item);
-              }}
-              className="font-bold text-slate-700 hover:text-emerald-600 hover:underline"
-            >
-              {Math.abs(itemQty)}
-            </button>
           </div>
         </div>
-        <div className="flex flex-col items-end gap-2 shrink-0">
-          <div className={`font-black text-base ${isNegative ? 'text-red-600' : 'text-slate-800'}`}>
+
+        {/* Col 3: Quantity Controls */}
+        <div className="w-24 shrink-0 flex items-center justify-center gap-1">
+          <button
+            onClick={e => {
+              e.stopPropagation();
+              if (Math.abs(itemQty) <= 1) removeFromCart(item.cartItemId);
+              else updateQty(item.cartItemId, itemQty - (isNegative ? -1 : 1));
+            }}
+            title="تقليل الكمية"
+            className="w-5 h-5 flex items-center justify-center rounded bg-slate-200/70 hover:bg-rose-100 text-slate-600 hover:text-rose-600 transition-colors"
+          >
+            {Math.abs(itemQty) <= 1 ? <Trash2 size={11} /> : <Minus size={11} />}
+          </button>
+          <button
+            onClick={e => {
+              e.stopPropagation();
+              setQtyEditItem(item);
+            }}
+            title="تعديل الكمية يدوياً"
+            className="font-mono font-black text-slate-800 hover:text-indigo-600 hover:underline min-w-[28px] text-center text-xs"
+          >
+            {item.isScale
+              ? Math.abs(item.qty) < 1
+                ? item.qty.toFixed(3)
+                : item.qty
+              : Math.abs(itemQty)}
+          </button>
+          <button
+            onClick={e => {
+              e.stopPropagation();
+              updateQty(item.cartItemId, itemQty + (isNegative ? -1 : 1));
+            }}
+            title="زيادة الكمية"
+            className="w-5 h-5 flex items-center justify-center rounded bg-slate-200/70 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 transition-colors"
+          >
+            <Plus size={11} />
+          </button>
+        </div>
+
+        {/* Col 4: Line Total */}
+        <div className="w-20 shrink-0 text-left pl-1">
+          <span
+            className={`font-mono font-black text-sm ${
+              isNegative ? 'text-red-600' : 'text-slate-900'
+            }`}
+          >
             {formatDZDPlain(Math.abs(lineTotal))}
-          </div>
-          <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
-            <button
-              onClick={e => {
-                e.stopPropagation();
-                if (Math.abs(itemQty) <= 1) removeFromCart(item.cartItemId);
-                else updateQty(item.cartItemId, itemQty - (isNegative ? -1 : 1));
-              }}
-              className="w-8 h-8 flex items-center justify-center rounded-md bg-white shadow-sm text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-            >
-              {Math.abs(itemQty) <= 1 ? <Trash2 size={15} /> : <Minus size={15} />}
-            </button>
-            <button
-              onClick={e => {
-                e.stopPropagation();
-                updateQty(item.cartItemId, itemQty + (isNegative ? -1 : 1));
-              }}
-              className="w-8 h-8 flex items-center justify-center rounded-md bg-white shadow-sm text-slate-600 hover:text-emerald-600 hover:bg-emerald-50"
-            >
-              <Plus size={15} />
-            </button>
-          </div>
+          </span>
         </div>
-      </motion.div>
+
+        {/* Col 5: Direct Row Delete */}
+        <div className="w-6 shrink-0 text-center">
+          <button
+            onClick={e => {
+              e.stopPropagation();
+              removeFromCart(item.cartItemId);
+            }}
+            title="حذف هذا السطر (Delete)"
+            className="text-slate-300 hover:text-rose-600 transition-colors p-1"
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
     );
   }
 );
@@ -190,14 +219,12 @@ interface CartPanelProps {
 export const CartPanel: React.FC<CartPanelProps> = ({
   cart,
   total,
-  // itemCount,
   updateQty,
   updatePrice,
   removeFromCart,
   selectedCustomer,
   onClearCustomer,
   onOpenCustomerSelect,
-  paymentMethod: _paymentMethod,
   setPaymentMethod,
   onConfirmSale,
   onOpenCheckout,
@@ -207,9 +234,8 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   setGlobalDiscount,
   activeCartItemId,
   setActiveCartItemId,
-  // onOpenCashflow,
-  reorderCart: _reorderCart,
   isReturnMode,
+  toggleItemPriceMode,
 }) => {
   const [discountNumpadOpen, setDiscountNumpadOpen] = useState(false);
   const [qtyEditItem, setQtyEditItem] = useState<CartItem | null>(null);
@@ -222,13 +248,14 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   const custPhone = selectedCustomer?.phone ?? '';
   const totalPieces = cart.reduce((s, it) => s + Math.abs(toInt(it.qty)), 0);
 
-  // Determine the single dominant action for the current state.
+  // Single dominant action label based on mode
   const primaryAction = (() => {
     if (isReturnMode) {
       return {
         label: 'إتمام الإرجاع',
+        shortcutHint: '↵ Enter',
         icon: RotateCcw,
-        color: 'from-red-600 to-rose-500 shadow-red-500/30',
+        color: 'from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 shadow-red-500/20',
         onClick: () => {
           setPaymentMethod('cash');
           onConfirmSale();
@@ -238,8 +265,10 @@ export const CartPanel: React.FC<CartPanelProps> = ({
     if (selectedCustomer && custDebt > 0) {
       return {
         label: 'دفع مع مراجعة الحساب',
+        shortcutHint: '↵ Enter',
         icon: Wallet,
-        color: 'from-violet-700 to-indigo-600 shadow-violet-500/30',
+        color:
+          'from-violet-700 to-indigo-600 hover:from-violet-800 hover:to-indigo-700 shadow-violet-500/20',
         onClick: () => {
           setPaymentMethod('split');
           onOpenCheckout();
@@ -247,9 +276,11 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       };
     }
     return {
-      label: 'دفع نقداً',
+      label: 'دفع نقدي فوري',
+      shortcutHint: '↵ Enter',
       icon: Banknote,
-      color: 'from-emerald-600 to-emerald-500 shadow-emerald-500/30',
+      color:
+        'from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/20',
       onClick: () => {
         setPaymentMethod('cash');
         onConfirmSale();
@@ -267,106 +298,92 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           document.getElementById('pos-product-search')?.focus();
         }
       }}
-      className="flex flex-col h-full bg-slate-50 focus:outline-none focus:ring-4 focus:ring-inset focus:ring-indigo-500/20"
+      className="flex flex-col h-full bg-slate-50 border-l border-slate-200 focus:outline-none"
       dir="rtl"
     >
-      {/* ── Zone 1 (NEW POSITION): Total — fixed at the very top ──────── */}
-      <div className="bg-white border-b border-slate-200 px-4 pt-3 pb-2 shrink-0">
-        {isReturnMode && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="rounded-lg bg-red-600 text-white text-center py-1 text-xs font-black tracking-wide mb-2"
-          >
-            ⚠️ وضع الإرجاع نشط
-          </motion.div>
-        )}
-        <div className="flex items-center justify-between text-xs text-slate-500 mb-0.5">
-          <span>
-            {/* itemCount */} صنف — {totalPieces} قطعة
-          </span>
-          {globalDiscount > 0 ? (
-            <button
-              onClick={() => setGlobalDiscount(0)}
-              className="flex items-center gap-1 text-green-600 font-bold"
-            >
-              <Tag size={12} /> -{formatDZDPlain(globalDiscount)} دج <X size={11} />
-            </button>
-          ) : (
-            <button
-              onClick={() => setDiscountNumpadOpen(true)}
-              className="flex items-center gap-1 text-slate-400 hover:text-indigo-600"
-            >
-              <Tag size={12} /> إضافة خصم
-            </button>
-          )}
-        </div>
-        <div className="text-center py-2">
-          <div
-            className={`text-[3.5rem] leading-none font-black tracking-tight ${isReturnMode ? 'text-red-600' : 'text-emerald-600'}`}
-          >
-            {formatDZDPlain(Math.abs(total))}
-            <span className="text-2xl font-bold ml-2 text-slate-400">دج</span>
+      {/* ── ZONE 1: Top Compact Customer & Mode Bar (38px) ─────────── */}
+      <div className="bg-white border-b border-slate-200 px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 shadow-xs">
+        {isReturnMode ? (
+          <div className="flex-1 flex items-center justify-center gap-1.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs">
+            <RotateCcw size={13} className="animate-spin" />
+            <span>⚠️ وضع الإرجاع نشط</span>
           </div>
-        </div>
-      </div>
-
-      {/* ── Zone 2: Customer bar (compact) ─────────────────────────── */}
-      <div className="bg-white border-b border-slate-200 px-3 py-2 shrink-0">
-        {!selectedCustomer ? (
-          <div className="flex gap-2">
+        ) : !selectedCustomer ? (
+          <div className="flex-1 flex items-center gap-2">
             <button
               onClick={onOpenCustomerSelect}
-              className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-slate-300 rounded-lg py-1.5 text-xs font-semibold text-slate-500 hover:border-blue-400 hover:text-blue-600 transition-all"
+              className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-slate-300 hover:border-indigo-400 hover:text-indigo-600 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 transition-colors"
             >
-              <UserPlus size={14} /> إضافة زبون
+              <UserPlus size={13} />
+              <span>زبون عادي</span>
+              <kbd className="text-[10px] font-mono bg-slate-100 text-slate-400 px-1 rounded">
+                F5
+              </kbd>
             </button>
             <button
               onClick={onOpenCheckout}
-              className={`flex items-center justify-center gap-1 rounded-lg py-1.5 px-3 text-xs font-bold border transition-all ${isReturnMode ? 'bg-red-600 text-white border-red-600' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-red-50 hover:text-red-600'}`}
+              className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors border border-slate-200"
             >
-              <RotateCcw size={14} /> إرجاع
+              <RotateCcw size={13} />
+              <span>إرجاع</span>
+              <kbd className="text-[10px] font-mono bg-white text-slate-400 px-1 rounded">F3</kbd>
             </button>
           </div>
         ) : (
-          <div className="rounded-lg bg-gradient-to-l from-blue-700 to-blue-500 px-3 py-2 text-white">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-white/25 flex items-center justify-center text-sm font-black shrink-0">
-                {custName.charAt(0).toUpperCase() || '?'}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="font-bold text-sm truncate">{custName}</div>
-                {custPhone && <div className="text-[10px] text-blue-200">{custPhone}</div>}
-              </div>
+          <div className="flex-1 flex items-center justify-between bg-gradient-to-l from-indigo-700 to-blue-600 text-white px-2.5 py-1 rounded-lg">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-extrabold text-xs truncate">{custName}</span>
+              {custPhone && (
+                <span className="text-[10px] text-indigo-200 font-mono">({custPhone})</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
               {custDebt > 0 && (
-                <span className="text-[10px] font-bold bg-red-500 px-2 py-0.5 rounded-full shrink-0">
+                <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.2 rounded font-mono">
                   دين: {formatDZDPlain(custDebt)}
                 </span>
               )}
               {custCredit > 0 && (
-                <span className="text-[10px] font-bold bg-emerald-400 px-2 py-0.5 rounded-full shrink-0">
+                <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.2 rounded font-mono">
                   رصيد: {formatDZDPlain(custCredit)}
                 </span>
               )}
-              <button onClick={onClearCustomer} className="text-white/70 hover:text-white shrink-0">
-                <X size={16} />
+              <button
+                onClick={onClearCustomer}
+                className="text-white/80 hover:text-white p-0.5"
+                title="إلغاء تحديد الزبون"
+              >
+                <X size={14} />
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* ── Zone 3: Cart items — takes the remaining space ─────────── */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+      {/* ── ZONE 2: High-Density Table Header (Sticky) ─────────────── */}
+      <div className="bg-slate-100/90 border-b border-slate-200 px-2 py-1 flex items-center text-[11px] font-black text-slate-500 shrink-0 select-none">
+        <div className="w-6 shrink-0 text-center">#</div>
+        <div className="flex-1 min-w-0 pr-2">السلعة</div>
+        <div className="w-24 shrink-0 text-center">الكمية</div>
+        <div className="w-20 shrink-0 text-left">السعر</div>
+        <div className="w-6 shrink-0 text-center"></div>
+      </div>
+
+      {/* ── ZONE 3: High-Density Items Ledger (15+ Visible Rows) ───── */}
+      <div className="flex-1 overflow-y-auto custom-scrollbar bg-white">
         <AnimatePresence initial={false}>
-          {cart.map(item => {
+          {cart.map((item, index) => {
             const itemQty = toInt(item.qty);
             const itemPrice = toInt(item.price);
-            const lineTotal = itemPrice * itemQty;
-            const isNegative = itemQty < 0;
+            const lineTotal = item.isScale
+              ? Math.round(itemPrice * Math.abs(item.qty))
+              : itemPrice * itemQty;
+            const isNegative = itemQty < 0 || item.qty < 0;
+
             return (
               <CartItemRow
                 key={item.cartItemId}
+                index={index}
                 item={item}
                 isActive={activeCartItemId === item.cartItemId}
                 isNegative={isNegative}
@@ -378,61 +395,115 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                 setQtyEditItem={setQtyEditItem}
                 removeFromCart={removeFromCart}
                 updateQty={updateQty}
+                toggleItemPriceMode={toggleItemPriceMode}
               />
             );
           })}
         </AnimatePresence>
+
         {isEmpty && (
-          <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-3 py-12">
-            <ShoppingCart size={56} className="opacity-20" />
-            <p className="font-semibold text-slate-400">السلة فارغة</p>
-            <p className="text-xs text-slate-300">أضف منتجات من القائمة</p>
+          <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-2 py-16 select-none">
+            <ShoppingCart size={48} className="opacity-25 stroke-[1.5]" />
+            <p className="font-bold text-slate-500 text-sm">السلة فارغة</p>
+            <p className="text-xs text-slate-400">امسح باركود أو اختر من قائمة السلع</p>
           </div>
         )}
       </div>
 
-      {/* ── Zone 4: Secondary actions — small icon row ─────────────── */}
-      <div className="bg-slate-100 border-t border-slate-200 px-3 py-1 flex items-center gap-1.5 shrink-0">
+      {/* ── ZONE 4: Secondary Quick-Actions Toolbar ─────────────────── */}
+      <div className="bg-slate-100 border-t border-slate-200 px-2 py-1 flex items-center gap-1.5 shrink-0 select-none">
         <button
           onClick={onOpenHold}
           disabled={isEmpty}
-          title="تعليق السلة"
-          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-orange-600 hover:bg-orange-50 py-1 rounded-lg disabled:opacity-30"
+          title="تعليق السلة الحالية (F8)"
+          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 py-1 rounded border border-amber-200/70 disabled:opacity-40 transition-colors"
         >
-          <PauseCircle size={13} /> تعليق
+          <PauseCircle size={12} />
+          <span>تعليق</span>
+          <kbd className="text-[9px] font-mono bg-white/80 px-1 rounded text-amber-800">F8</kbd>
         </button>
 
         <button
           onClick={clearCart}
           disabled={isEmpty}
-          title="إفراغ السلة"
-          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-500 hover:bg-rose-50 py-1 rounded-lg disabled:opacity-30"
+          title="إفراغ السلة (Esc)"
+          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 py-1 rounded border border-rose-200/70 disabled:opacity-40 transition-colors"
         >
-          <Trash2 size={13} /> إفراغ
+          <Trash2 size={12} />
+          <span>إفراغ</span>
+          <kbd className="text-[9px] font-mono bg-white/80 px-1 rounded text-rose-800">Esc</kbd>
         </button>
+
+        {globalDiscount > 0 ? (
+          <button
+            onClick={() => setGlobalDiscount(0)}
+            title="إلغاء الخصم"
+            className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 py-1 rounded border border-emerald-200/70 transition-colors"
+          >
+            <Tag size={12} />
+            <span>-{formatDZDPlain(globalDiscount)}</span>
+            <X size={11} />
+          </button>
+        ) : (
+          <button
+            onClick={() => setDiscountNumpadOpen(true)}
+            disabled={isEmpty}
+            title="إضافة خصم على الفاتورة (F6)"
+            className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 py-1 rounded border border-indigo-200/70 disabled:opacity-40 transition-colors"
+          >
+            <Tag size={12} />
+            <span>خصم</span>
+            <kbd className="text-[9px] font-mono bg-white/80 px-1 rounded text-indigo-800">F6</kbd>
+          </button>
+        )}
       </div>
 
-      {/* Collapsible secondary payment methods (credit/split) — hidden by default */}
-
-      {/* ── Zone 5: THE single dominant pay button ──────────────────── */}
-      <div className="bg-white px-3 pt-2 pb-3 shrink-0">
-        {selectedCustomer && custDebt > 0 && (
-          <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-center font-semibold mb-2">
-            الزبون مديون بـ {formatDZDPlain(custDebt)} دج — سيتم مراجعة الحساب عند الدفع
+      {/* ── ZONE 5: THE DIGITAL TOTAL DISPLAY (المجموع في الأسفل) ───── */}
+      <div className="bg-slate-900 text-white p-3 shrink-0 shadow-inner border-t border-slate-800">
+        <div className="flex items-center justify-between text-xs text-slate-400 font-semibold mb-1">
+          <span>
+            {cart.length} أصناف — {totalPieces} قطعة
+          </span>
+          {globalDiscount > 0 && (
+            <span className="text-emerald-400 font-mono font-bold">
+              خصم: -{formatDZDPlain(globalDiscount)} دج
+            </span>
+          )}
+        </div>
+        <div className="flex items-baseline justify-between">
+          <span className="text-xs font-extrabold text-slate-300">المجموع الكلي:</span>
+          <div className="text-left font-mono">
+            <span
+              className={`text-4xl font-black tracking-tight ${
+                isReturnMode ? 'text-rose-400' : 'text-emerald-400'
+              }`}
+            >
+              {formatDZDPlain(Math.abs(total))}
+            </span>
+            <span className="text-sm font-bold text-slate-400 mr-1.5">د.ج</span>
           </div>
-        )}
+        </div>
+      </div>
+
+      {/* ── ZONE 6: SINGLE DOMINANT CHECKOUT BUTTON [ENTER] ────────── */}
+      <div className="bg-white p-2.5 shrink-0 border-t border-slate-200">
         <button
           data-testid="checkout-btn"
           disabled={isEmpty}
           onClick={primaryAction.onClick}
-          className={`w-full h-11 flex items-center justify-center gap-3 rounded-xl font-black text-lg text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] transition-transform ${primaryAction.color}`}
+          className={`w-full h-12 flex items-center justify-between px-4 rounded-xl font-black text-base text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
         >
-          <primaryAction.icon size={26} />
-          {primaryAction.label}
+          <div className="flex items-center gap-2">
+            <primaryAction.icon size={22} />
+            <span>{primaryAction.label}</span>
+          </div>
+          <kbd className="font-mono text-xs bg-black/25 px-2 py-1 rounded text-white/90 border border-white/20">
+            {primaryAction.shortcutHint}
+          </kbd>
         </button>
       </div>
 
-      {/* ── Modals (unchanged) ──────────────────────────────────────── */}
+      {/* ── Modals (Safe & Tested) ─────────────────────────────────── */}
       <NumpadModal
         isOpen={discountNumpadOpen}
         onClose={() => setDiscountNumpadOpen(false)}
@@ -463,7 +534,6 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           onConfirm={(val: number) => {
             const enteredCents = toInt(val * 100);
             const buyCents = toInt((priceEditItem.buyPrice ?? 0) * 100);
-            // A-3: تنبيه مبكر قبل الإرسال للخادم — يمنع البيع بالخسارة من المصدر
             if (buyCents > 0 && enteredCents < buyCents) {
               notify.warning(
                 `السعر المدخل (${val} دج) أقل من سعر الشراء (${priceEditItem.buyPrice ?? 0} دج) — تم الإلغاء`
