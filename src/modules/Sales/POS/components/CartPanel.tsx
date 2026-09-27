@@ -18,6 +18,7 @@ import {
   Wallet,
   Tag,
   Scale,
+  Clock,
 } from 'lucide-react';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZDPlain } from '../../../../shared/utils/format';
@@ -225,6 +226,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   selectedCustomer,
   onClearCustomer,
   onOpenCustomerSelect,
+  paymentMethod,
   setPaymentMethod,
   onConfirmSale,
   onOpenCheckout,
@@ -260,6 +262,32 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           setPaymentMethod('cash');
           onConfirmSale();
         },
+      };
+    }
+    if (paymentMethod === 'credit') {
+      return {
+        label: selectedCustomer ? `تسجيل بيع بالكريدي (${custName})` : 'بيع بالكريدي (اختر زبون)',
+        shortcutHint: '↵ Enter',
+        icon: Clock,
+        color:
+          'from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 shadow-amber-500/20',
+        onClick: () => {
+          if (!selectedCustomer) {
+            onOpenCustomerSelect();
+          } else {
+            onConfirmSale();
+          }
+        },
+      };
+    }
+    if (paymentMethod === 'split') {
+      return {
+        label: 'دفع مركب / متعدد',
+        shortcutHint: '↵ Enter',
+        icon: Wallet,
+        color:
+          'from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 shadow-indigo-500/20',
+        onClick: onOpenCheckout,
       };
     }
     if (selectedCustomer && custDebt > 0) {
@@ -486,7 +514,50 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       </div>
 
       {/* ── ZONE 6: SINGLE DOMINANT CHECKOUT BUTTON [ENTER] ────────── */}
-      <div className="bg-white p-2.5 shrink-0 border-t border-slate-200">
+      <div className="bg-white p-2.5 shrink-0 border-t border-slate-200 flex flex-col gap-2">
+        {/* Quick Payment Method Selector Pills */}
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-lg">
+          <button
+            type="button"
+            data-testid="pay-method-cash"
+            onClick={() => setPaymentMethod('cash')}
+            className={`flex-1 flex items-center justify-center gap-1 py-1 rounded-md text-xs font-bold transition-all ${
+              paymentMethod === 'cash'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <Banknote size={13} />
+            <span>كاش</span>
+          </button>
+          <button
+            type="button"
+            data-testid="pay-method-credit"
+            onClick={() => setPaymentMethod('credit')}
+            className={`flex-1 flex items-center justify-center gap-1 py-1 rounded-md text-xs font-bold transition-all ${
+              paymentMethod === 'credit'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <Clock size={13} />
+            <span>كريدي</span>
+          </button>
+          <button
+            type="button"
+            data-testid="pay-method-split"
+            onClick={() => setPaymentMethod('split')}
+            className={`flex-1 flex items-center justify-center gap-1 py-1 rounded-md text-xs font-bold transition-all ${
+              paymentMethod === 'split'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <Wallet size={13} />
+            <span>مختلط</span>
+          </button>
+        </div>
+
         <button
           data-testid="checkout-btn"
           disabled={isEmpty}
