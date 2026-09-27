@@ -15,7 +15,7 @@ import type {
 import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { CheckoutModal } from './components/CheckoutModal';
-import { CustomerSelectModal } from './components/CustomerSelectModal';
+import { CustomerHubModal } from './components/CustomerHubModal';
 
 import { CashFlowModal } from './components/CashFlowModal';
 import { ShiftOpenModal } from './components/ShiftOpenModal';
@@ -280,12 +280,63 @@ export default function POSModule({
   };
 
   const handleSelectCustomer = useCallback(
-    (customer: Customer) => {
+    (customer: Customer, mode: 'credit' | 'cash' = 'credit') => {
       setSelectedCustomerId(customer.id);
-      cartLogic.setPaymentMethod('credit'); // تحويل الدفع لكريدي تلقائياً
+      cartLogic.setPaymentMethod(mode);
       setIsCustomerModalOpen(false);
     },
     [cartLogic]
+  );
+
+  const handleConfirmCustomerPayment = useCallback(
+    async (customerId: string | number, amount: number) => {
+      const customer = customers.find(c => String(c.id) === String(customerId));
+      if (!customer) return;
+      const idempotencyKey = uuid();
+      const amountCents = Math.round(amount * 100);
+
+      try {
+        await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
+
+        const currentDebtCents =
+          customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
+        let creditBalanceCents =
+          customer.creditBalanceCents ??
+          (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+
+        let newDebtCents = currentDebtCents;
+        if (amountCents > currentDebtCents) {
+          creditBalanceCents += amountCents - currentDebtCents;
+          newDebtCents = 0;
+        } else {
+          newDebtCents -= amountCents;
+        }
+
+        const updatedCustomer: Customer = {
+          ...customer,
+          debt: newDebtCents / 100,
+          currentDebt: newDebtCents / 100,
+          currentDebtCents: newDebtCents,
+          creditBalance: creditBalanceCents / 100,
+          creditBalanceCents: creditBalanceCents,
+        };
+
+        await setCustomers((prev: Customer[]) =>
+          prev.map((c: Customer) => (String(c.id) === String(customerId) ? updatedCustomer : c))
+        );
+
+        await db.customers.put(updatedCustomer);
+
+        notify.success(
+          `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
+        );
+      } catch (err) {
+        logger.error('Error confirming payment in POS:', err);
+        notify.error('تعذر تسجيل عملية التسديد، يرجى التحقق من اتصال الشبكة.');
+        throw err;
+      }
+    },
+    [customers, setCustomers]
   );
 
   const handleCashFlowConfirm = useCallback(
@@ -634,12 +685,14 @@ export default function POSModule({
         setSelectedCustomerId={setSelectedCustomerId}
         creditMarkupPct={effectiveCreditMarkupPct / 100}
       />
-      <CustomerSelectModal
+      <CustomerHubModal
         isOpen={isCustomerModalOpen}
         onClose={() => setIsCustomerModalOpen(false)}
         customers={customers}
+        selectedCustomerId={selectedCustomerId}
         onSelectCustomer={handleSelectCustomer}
         onAddCustomer={handleAddCustomer}
+        onCollectPayment={handleConfirmCustomerPayment}
       />
 
       <HeldCartsPanel
