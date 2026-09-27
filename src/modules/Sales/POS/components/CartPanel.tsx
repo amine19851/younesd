@@ -215,6 +215,7 @@ interface CartPanelProps {
   reorderCart: (cart: CartItem[]) => void;
   isReturnMode: boolean;
   toggleItemPriceMode?: (id: string) => void;
+  creditMarkupPct?: number;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = ({
@@ -238,6 +239,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   setActiveCartItemId,
   isReturnMode,
   toggleItemPriceMode,
+  creditMarkupPct = 5,
 }) => {
   const [discountNumpadOpen, setDiscountNumpadOpen] = useState(false);
   const [qtyEditItem, setQtyEditItem] = useState<CartItem | null>(null);
@@ -249,6 +251,18 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   const custName = selectedCustomer?.name ?? '';
   const custPhone = selectedCustomer?.phone ?? '';
   const totalPieces = cart.reduce((s, it) => s + Math.abs(toInt(it.qty)), 0);
+
+  // احتساب نسبة الزيادة المطبقة للبيع بالآجل
+  const isCreditSale = paymentMethod === 'credit' && Boolean(selectedCustomer);
+  const effectiveMarkupRate = isCreditSale
+    ? selectedCustomer?.creditMargin !== undefined && selectedCustomer?.creditMargin !== null
+      ? Number(selectedCustomer.creditMargin)
+      : (creditMarkupPct ?? 5)
+    : 0;
+
+  const markupAmount =
+    effectiveMarkupRate > 0 ? Math.round(Math.abs(total) * (effectiveMarkupRate / 100)) : 0;
+  const displayTotal = isCreditSale ? Math.abs(total) + markupAmount : Math.abs(total);
 
   // Single dominant action label based on mode
   const primaryAction = (() => {
@@ -288,6 +302,16 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         color:
           'from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 shadow-indigo-500/20',
         onClick: onOpenCheckout,
+      };
+    }
+    if (selectedCustomer && paymentMethod === 'cash') {
+      return {
+        label: `دفع نقدي (${custName})`,
+        shortcutHint: '↵ Enter',
+        icon: Banknote,
+        color:
+          'from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/20',
+        onClick: onConfirmSale,
       };
     }
     if (selectedCustomer && custDebt > 0) {
@@ -366,6 +390,36 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {/* Payment Mode Selector for Active Customer */}
+              <div className="flex items-center bg-black/25 p-0.5 rounded-md border border-white/10 text-[10px]">
+                <button
+                  type="button"
+                  data-testid="customer-pay-credit"
+                  onClick={() => setPaymentMethod('credit')}
+                  className={`px-1.5 py-0.5 rounded font-black transition-all ${
+                    paymentMethod === 'credit'
+                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      : 'text-indigo-100 hover:text-white'
+                  }`}
+                  title="بيع بالآجل (كريدي) مع احتساب نسبة الزيادة"
+                >
+                  ⏳ كريدي
+                </button>
+                <button
+                  type="button"
+                  data-testid="customer-pay-cash"
+                  onClick={() => setPaymentMethod('cash')}
+                  className={`px-1.5 py-0.5 rounded font-black transition-all ${
+                    paymentMethod === 'cash'
+                      ? 'bg-emerald-400 text-slate-950 shadow-xs'
+                      : 'text-indigo-100 hover:text-white'
+                  }`}
+                  title="بيع نقدي للزبون بدون زيادة آجل"
+                >
+                  💵 كاش
+                </button>
+              </div>
+
               {custDebt > 0 && (
                 <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.2 rounded font-mono">
                   دين: {formatDZDPlain(custDebt)}
@@ -378,8 +432,8 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               )}
               <button
                 onClick={onClearCustomer}
-                className="text-white/80 hover:text-white p-0.5"
-                title="إلغاء تحديد الزبون"
+                className="text-white/80 hover:text-white p-0.5 transition-colors"
+                title="إلغاء تحديد الزبون والعودة للدفع النقدي"
               >
                 <X size={14} />
               </button>
@@ -492,21 +546,38 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           <span>
             {cart.length} أصناف — {totalPieces} قطعة
           </span>
-          {globalDiscount > 0 && (
-            <span className="text-emerald-400 font-mono font-bold">
-              خصم: -{formatDZDPlain(globalDiscount)} دج
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {globalDiscount > 0 && (
+              <span className="text-emerald-400 font-mono font-bold">
+                خصم: -{formatDZDPlain(globalDiscount)} دج
+              </span>
+            )}
+            {isCreditSale && effectiveMarkupRate > 0 && (
+              <span
+                data-testid="credit-markup-badge"
+                className="text-amber-300 font-mono font-bold bg-amber-950/70 border border-amber-500/40 px-1.5 py-0.5 rounded text-[11px]"
+              >
+                +زيادة آجل ({effectiveMarkupRate}%): +{formatDZDPlain(markupAmount)} دج
+              </span>
+            )}
+          </div>
         </div>
         <div className="flex items-baseline justify-between">
-          <span className="text-xs font-extrabold text-slate-300">المجموع الكلي:</span>
+          <span className="text-xs font-extrabold text-slate-300">
+            {isCreditSale ? 'المجموع الآجل المطلوب:' : 'المجموع الكلي:'}
+          </span>
           <div className="text-left font-mono">
             <span
+              data-testid="display-total"
               className={`text-4xl font-black tracking-tight ${
-                isReturnMode ? 'text-rose-400' : 'text-emerald-400'
+                isReturnMode
+                  ? 'text-rose-400'
+                  : isCreditSale
+                    ? 'text-amber-400'
+                    : 'text-emerald-400'
               }`}
             >
-              {formatDZDPlain(Math.abs(total))}
+              {formatDZDPlain(Math.abs(displayTotal))}
             </span>
             <span className="text-sm font-bold text-slate-400 mr-1.5">د.ج</span>
           </div>
@@ -514,50 +585,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       </div>
 
       {/* ── ZONE 6: SINGLE DOMINANT CHECKOUT BUTTON [ENTER] ────────── */}
-      <div className="bg-white p-2.5 shrink-0 border-t border-slate-200 flex flex-col gap-2">
-        {/* Quick Payment Method Selector Pills */}
-        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-lg">
-          <button
-            type="button"
-            data-testid="pay-method-cash"
-            onClick={() => setPaymentMethod('cash')}
-            className={`flex-1 flex items-center justify-center gap-1 py-1 rounded-md text-xs font-bold transition-all ${
-              paymentMethod === 'cash'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-200/70'
-            }`}
-          >
-            <Banknote size={13} />
-            <span>كاش</span>
-          </button>
-          <button
-            type="button"
-            data-testid="pay-method-credit"
-            onClick={() => setPaymentMethod('credit')}
-            className={`flex-1 flex items-center justify-center gap-1 py-1 rounded-md text-xs font-bold transition-all ${
-              paymentMethod === 'credit'
-                ? 'bg-amber-600 text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-200/70'
-            }`}
-          >
-            <Clock size={13} />
-            <span>كريدي</span>
-          </button>
-          <button
-            type="button"
-            data-testid="pay-method-split"
-            onClick={() => setPaymentMethod('split')}
-            className={`flex-1 flex items-center justify-center gap-1 py-1 rounded-md text-xs font-bold transition-all ${
-              paymentMethod === 'split'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-200/70'
-            }`}
-          >
-            <Wallet size={13} />
-            <span>مختلط</span>
-          </button>
-        </div>
-
+      <div className="bg-white p-2.5 shrink-0 border-t border-slate-200">
         <button
           data-testid="checkout-btn"
           disabled={isEmpty}

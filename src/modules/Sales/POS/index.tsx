@@ -49,10 +49,18 @@ export default function POSModule({
 
   const customers = useStore((state: AppState) => state.customers);
   const setCustomers = useStore((state: AppState) => state.setCustomers);
+  const settings = useStore((state: AppState) => state.settings);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | number | null>(null);
   const selectedCustomer = useMemo(() => {
-    return customers.find((c: Customer) => c.id === selectedCustomerId) || null;
+    return customers.find((c: Customer) => String(c.id) === String(selectedCustomerId)) || null;
   }, [customers, selectedCustomerId]);
+
+  const effectiveCreditMarkupPct = useMemo(() => {
+    if (selectedCustomer?.creditMargin !== undefined && selectedCustomer?.creditMargin !== null) {
+      return Number(selectedCustomer.creditMargin);
+    }
+    return Number(settings.creditMarkupPct ?? 5);
+  }, [selectedCustomer, settings.creditMarkupPct]);
 
   const cartLogic = useCartLogic(selectedCustomer?.category);
   const products = useStore((state: AppState) => state.products);
@@ -514,6 +522,7 @@ export default function POSModule({
             globalDiscount={cartLogic.globalDiscount}
             setGlobalDiscount={cartLogic.setGlobalDiscount}
             isReturnMode={cartLogic.isReturnMode}
+            creditMarkupPct={effectiveCreditMarkupPct}
             onConfirmSale={() =>
               handleConfirmSale({ sendWhatsApp: false, addChangeToCredit: false })
             } // الدفع المباشر
@@ -623,7 +632,7 @@ export default function POSModule({
         selectedCustomer={selectedCustomer}
         customers={customers}
         setSelectedCustomerId={setSelectedCustomerId}
-        creditMarkupPct={cartLogic.creditMarkupPct}
+        creditMarkupPct={effectiveCreditMarkupPct / 100}
       />
       <CustomerSelectModal
         isOpen={isCustomerModalOpen}

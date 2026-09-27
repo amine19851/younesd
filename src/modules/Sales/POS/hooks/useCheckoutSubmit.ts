@@ -122,12 +122,17 @@ export function useCheckoutSubmit({
       const effectivePaid =
         cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
 
+      const effectiveCreditMarkupRate =
+        selectedCustomer?.creditMargin !== undefined && selectedCustomer?.creditMargin !== null
+          ? Number(selectedCustomer.creditMargin) / 100
+          : cartLogic.creditMarkupPct;
+
       const mathResult = calculateCheckout({
         cartTotal: Math.abs(cartLogic.total),
         amountPaid: effectivePaid,
         hasCustomer: !!selectedCustomer,
         paymentMethod: cartLogic.paymentMethod,
-        creditMarkupPct: cartLogic.creditMarkupPct * 100,
+        creditMarkupPct: effectiveCreditMarkupRate * 100,
         customerDebt: selectedCustomer?.debt || 0,
         customerCreditBalance: selectedCustomer?.creditBalance || 0,
         isReturn: isNetReturn,
@@ -158,7 +163,7 @@ export function useCheckoutSubmit({
                 } else {
                   lineTotal = roundMoney(
                     calcLine(item.price || item.sellPrice || 0, item.qty || 0) *
-                      (1 + cartLogic.creditMarkupPct)
+                      (1 + effectiveCreditMarkupRate)
                   );
                   remainingTotal = subMoney(remainingTotal, lineTotal);
                 }
@@ -217,7 +222,7 @@ export function useCheckoutSubmit({
             clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
             globalDiscount: cartLogic.globalDiscount || 0,
             globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
-            creditMarkupPct: cartLogic.creditMarkupPct * 100,
+            creditMarkupPct: effectiveCreditMarkupRate * 100,
           },
           idempotencyKey,
         });

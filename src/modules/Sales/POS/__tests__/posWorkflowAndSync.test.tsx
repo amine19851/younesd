@@ -5,6 +5,7 @@ import { useCartLogic } from '../hooks/useCartLogic';
 import { CartPanel } from '../components/CartPanel';
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
 import type { Customer, Product, CartItem } from '../../../../shared/types';
+import { formatDZDPlain } from '../../../../shared/utils/format';
 
 describe('POS Workflow & Synchronization Tests (المنتجات، الزبائن، الكريدي، وديناميكية زر الدفع)', () => {
   beforeEach(() => {
@@ -265,15 +266,23 @@ describe('POS Workflow & Synchronization Tests (المنتجات، الزبائ�
       expect(handleConfirmSale).toHaveBeenCalledTimes(1);
     });
 
-    it('عند الضغط على شريحة "كريدي": يستدعي setPaymentMethod(\'credit\')', () => {
+    it('عند تفعيل زبون: يتيح شريط الزبون التبديل بين الكريدي والنقدي بنقرة واحدة', () => {
       const setPaymentMethod = vi.fn();
       render(
-        <CartPanel {...defaultProps} paymentMethod="cash" setPaymentMethod={setPaymentMethod} />
+        <CartPanel
+          {...defaultProps}
+          selectedCustomer={mockCustomer}
+          paymentMethod="credit"
+          setPaymentMethod={setPaymentMethod}
+        />
       );
 
-      const creditPill = screen.getByTestId('pay-method-credit');
-      fireEvent.click(creditPill);
+      const cashBtn = screen.getByTestId('customer-pay-cash');
+      fireEvent.click(cashBtn);
+      expect(setPaymentMethod).toHaveBeenCalledWith('cash');
 
+      const creditBtn = screen.getByTestId('customer-pay-credit');
+      fireEvent.click(creditBtn);
       expect(setPaymentMethod).toHaveBeenCalledWith('credit');
     });
 
@@ -297,20 +306,60 @@ describe('POS Workflow & Synchronization Tests (المنتجات، الزبائ�
       expect(handleOpenCustomerSelect).toHaveBeenCalledTimes(1);
     });
 
-    it('عندما تكون طريقة الدفع "كريدي" مع زبون محدد: يتحول الزر لعرض اسم الزبون وتأكيد البيع الآجل', () => {
+    it('عندما تكون طريقة الدفع "كريدي" مع زبون محدد: يتحول الزر تلقائياً للكريدي ويحسب ويعرض نسبة الزيادة بوضوح', () => {
       const handleConfirmSale = vi.fn();
       render(
         <CartPanel
           {...defaultProps}
+          total={20000} // 200.00 DZD
+          creditMarkupPct={10} // 10%
           paymentMethod="credit"
           selectedCustomer={mockCustomer}
           onConfirmSale={handleConfirmSale}
         />
       );
 
+      // زر الدفع يظهر باللون البرتقالي/الكهرماني مع اسم الزبون
       const payBtn = screen.getByTestId('checkout-btn');
       expect(payBtn.textContent).toContain(`تسجيل بيع بالكريدي (${mockCustomer.name})`);
       expect(payBtn.className).toContain('from-amber-600');
+
+      // شارة نسبة الزيادة تظهر بوضوح في أسفل السلة
+      const markupBadge = screen.getByTestId('credit-markup-badge');
+      expect(markupBadge.textContent).toContain('10%');
+      expect(markupBadge.textContent).toContain(formatDZDPlain(2000)); // 10% of 20000 is 2000
+
+      // المجموع المعروض يزيد بنسبة الآجل (20000 + 2000 = 22000)
+      const displayTotal = screen.getByTestId('display-total');
+      expect(displayTotal.textContent).toBe(formatDZDPlain(22000));
+
+      fireEvent.click(payBtn);
+      expect(handleConfirmSale).toHaveBeenCalledTimes(1);
+    });
+
+    it('عندما يكون الزبون محدداً واختار الكاش: يتحول الزر إلى دفع نقدي مع اسم الزبون ويعود السعر لأصله', () => {
+      const handleConfirmSale = vi.fn();
+      render(
+        <CartPanel
+          {...defaultProps}
+          total={20000}
+          creditMarkupPct={10}
+          paymentMethod="cash"
+          selectedCustomer={mockCustomer}
+          onConfirmSale={handleConfirmSale}
+        />
+      );
+
+      const payBtn = screen.getByTestId('checkout-btn');
+      expect(payBtn.textContent).toContain(`دفع نقدي (${mockCustomer.name})`);
+      expect(payBtn.className).toContain('from-emerald-600');
+
+      // لا تظهر شارة الزيادة في الدفع النقدي
+      expect(screen.queryByTestId('credit-markup-badge')).toBeNull();
+
+      // المجموع يظل السعر العادي دون أي زيادة
+      const displayTotal = screen.getByTestId('display-total');
+      expect(displayTotal.textContent).toBe(formatDZDPlain(20000));
 
       fireEvent.click(payBtn);
       expect(handleConfirmSale).toHaveBeenCalledTimes(1);

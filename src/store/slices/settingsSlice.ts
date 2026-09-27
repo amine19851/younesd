@@ -67,7 +67,13 @@ export const createSettingsSlice: StateCreator<
       }
       return true;
     })(),
-    creditMarkupPct: 5,
+    creditMarkupPct: (() => {
+      const persisted = loadPersistedSettings();
+      if (persisted.creditMarkupPct !== undefined && persisted.creditMarkupPct !== null) {
+        return Number(persisted.creditMarkupPct);
+      }
+      return 5;
+    })(),
   },
   isTrainingMode: false,
   isHydrated: false,
