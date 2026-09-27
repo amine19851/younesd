@@ -230,17 +230,17 @@ export const CheckoutModal = ({
               transition: { type: 'spring', damping: 25, stiffness: 350 },
             }}
             exit={{ opacity: 0, scale: 0.9, y: 20 }}
-            className="relative w-full max-w-6xl bg-white rounded-[2rem] shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[95vh] border border-slate-100"
+            className="relative w-full max-w-5xl bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[92vh] border border-slate-100"
           >
             {/* RIGHT COLUMN (INPUT & SETTINGS) */}
-            <div className="md:w-[50%] p-8 flex flex-col overflow-y-auto bg-slate-50/50">
+            <div className="md:w-[50%] p-5 md:p-6 flex flex-col overflow-y-auto custom-scrollbar bg-slate-50/50 justify-between">
               {/* Header */}
-              <div className="flex justify-between items-start mb-8">
+              <div className="flex justify-between items-start mb-4">
                 <div>
-                  <h2 className="text-3xl font-black bg-gradient-to-l from-slate-900 to-slate-700 bg-clip-text text-transparent">
+                  <h2 className="text-2xl font-black bg-gradient-to-l from-slate-900 to-slate-700 bg-clip-text text-transparent">
                     {total === 0 ? 'تسديد ديون الزبون' : 'إتمام الدفع'}
                   </h2>
-                  <p className="text-slate-500 font-semibold text-sm mt-2 flex items-center gap-2">
+                  <p className="text-slate-500 font-semibold text-xs mt-1 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
                     {total === 0
                       ? 'أدخل المبلغ المستلم لتحديث الرصيد فوراً'
@@ -249,44 +249,46 @@ export const CheckoutModal = ({
                 </div>
                 <button
                   onClick={onClose}
-                  className="p-3 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-2xl shadow-sm border border-slate-100 transition-all hover:scale-105 active:scale-95"
+                  className="p-2 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-xl shadow-xs border border-slate-200 transition-all hover:scale-105 active:scale-95"
                 >
-                  <X size={20} strokeWidth={3} />
+                  <X size={18} strokeWidth={3} />
                 </button>
               </div>
 
               {/* Customer Selection */}
-              <div className="mb-8">
+              <div className="mb-4">
                 {selectedCustomer ? (
                   <motion.div
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="bg-white p-4 rounded-[1.5rem] border border-indigo-100 shadow-sm flex items-center justify-between"
+                    className="bg-white p-3 rounded-2xl border border-indigo-100 shadow-xs flex items-center justify-between"
                   >
-                    <div className="flex items-center gap-4">
-                      <div className="w-14 h-14 bg-gradient-to-br from-indigo-500 to-purple-600 text-white rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-500/20">
-                        <User size={26} strokeWidth={2.5} />
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 text-white rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
+                        <User size={20} strokeWidth={2.5} />
                       </div>
                       <div>
-                        <p className="font-black text-xl text-slate-800">{selectedCustomer.name}</p>
-                        <p className="text-xs font-bold text-slate-400 mt-0.5">
+                        <p className="font-black text-base text-slate-800">
+                          {selectedCustomer.name}
+                        </p>
+                        <p className="text-xs font-bold text-slate-400">
                           {selectedCustomer.phone || 'لا يوجد هاتف مسجل'}
                         </p>
                       </div>
                     </div>
                     <button
                       onClick={() => setSelectedCustomerId?.(null)}
-                      className="text-xs font-bold text-rose-500 hover:bg-rose-50 px-4 py-2.5 rounded-xl transition-colors border border-transparent hover:border-rose-100"
+                      className="text-xs font-bold text-rose-500 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors border border-transparent hover:border-rose-100"
                     >
                       إلغاء الزبون
                     </button>
                   </motion.div>
                 ) : (
                   <div className="relative group">
-                    <div className="absolute inset-y-0 right-4 flex items-center pointer-events-none">
+                    <div className="absolute inset-y-0 right-3.5 flex items-center pointer-events-none">
                       <Search
                         className="text-slate-400 group-focus-within:text-indigo-500 transition-colors"
-                        size={20}
+                        size={18}
                         strokeWidth={2.5}
                       />
                     </div>
@@ -297,7 +299,7 @@ export const CheckoutModal = ({
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCustomerSearchQuery(e.target.value)
                       }
-                      className="w-full pr-12 pl-4 py-4 bg-white border-2 border-slate-100 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 rounded-[1.5rem] text-sm font-bold transition-all outline-none shadow-sm placeholder:text-slate-400"
+                      className="w-full pr-11 pl-4 py-2.5 bg-white border-2 border-slate-100 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 rounded-xl text-sm font-bold transition-all outline-none shadow-xs placeholder:text-slate-400"
                     />
                     <AnimatePresence>
                       {customerSearchQuery && (
@@ -305,7 +307,7 @@ export const CheckoutModal = ({
                           initial={{ opacity: 0, y: 5 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: 5 }}
-                          className="absolute top-full mt-3 w-full bg-white border border-slate-100 rounded-2xl shadow-xl z-50 max-h-56 overflow-y-auto p-2"
+                          className="absolute top-full mt-2 w-full bg-white border border-slate-100 rounded-xl shadow-xl z-50 max-h-56 overflow-y-auto p-1.5"
                         >
                           {customers
                             ?.filter((c: Customer) => c.name.includes(customerSearchQuery))
@@ -316,12 +318,12 @@ export const CheckoutModal = ({
                                   setSelectedCustomerId?.(c.id);
                                   setCustomerSearchQuery('');
                                 }}
-                                className="w-full text-right px-4 py-3 hover:bg-indigo-50 rounded-xl transition-colors flex justify-between items-center group/item"
+                                className="w-full text-right px-3 py-2.5 hover:bg-indigo-50 rounded-lg transition-colors flex justify-between items-center group/item"
                               >
-                                <span className="font-bold text-slate-700 group-hover/item:text-indigo-700 transition-colors">
+                                <span className="font-bold text-slate-700 group-hover/item:text-indigo-700 transition-colors text-sm">
                                   {c.name}
                                 </span>
-                                <span className="text-rose-500 font-black text-xs bg-rose-50 px-2 py-1 rounded-md">
+                                <span className="text-rose-500 font-black text-xs bg-rose-50 px-2 py-0.5 rounded-md">
                                   {(c.debt || 0) > 0
                                     ? `مدين: ${formatDZD(c.debt || 0)}`
                                     : 'بدون ديون'}
@@ -330,7 +332,7 @@ export const CheckoutModal = ({
                             ))}
                           {customers?.filter((c: Customer) => c.name.includes(customerSearchQuery))
                             .length === 0 && (
-                            <div className="px-4 py-8 text-center text-slate-400 font-bold text-sm">
+                            <div className="px-4 py-6 text-center text-slate-400 font-bold text-xs">
                               لا يوجد زبون بهذا الاسم
                             </div>
                           )}
@@ -343,27 +345,27 @@ export const CheckoutModal = ({
 
               {/* Payment Methods */}
               {total > 0 && (
-                <div className="flex flex-col gap-2 mb-8">
-                  <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-2 mb-4">
+                  <div className="grid grid-cols-2 gap-2.5">
                     {METHODS.map(m => {
                       const isSelected = paymentMethod === m.id;
                       return (
                         <button
                           key={m.id}
                           onClick={() => setPaymentMethod(m.id as 'cash' | 'credit' | 'split')}
-                          className={`relative flex flex-col items-center justify-center p-4 rounded-[1.25rem] border-2 transition-all duration-300 ${
+                          className={`relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all duration-200 ${
                             isSelected
-                              ? `${m.colors.border} ${m.colors.bg} shadow-lg ${m.colors.shadow} scale-[1.02]`
-                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 hover:scale-[1.01]'
+                              ? `${m.colors.border} ${m.colors.bg} shadow-md ${m.colors.shadow} scale-[1.01]`
+                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                           }`}
                         >
                           <div
-                            className={`p-3 rounded-xl mb-2 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
+                            className={`p-2 rounded-lg mb-1.5 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
                           >
-                            <m.icon size={26} strokeWidth={2.5} />
+                            <m.icon size={20} strokeWidth={2.5} />
                           </div>
                           <span
-                            className={`font-black text-base ${isSelected ? m.colors.text : 'text-slate-600'}`}
+                            className={`font-black text-sm ${isSelected ? m.colors.text : 'text-slate-600'}`}
                           >
                             {m.label}
                           </span>
@@ -372,9 +374,9 @@ export const CheckoutModal = ({
                             <motion.div
                               initial={{ scale: 0 }}
                               animate={{ scale: 1 }}
-                              className={`absolute top-2 left-2 w-5 h-5 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-md`}
+                              className={`absolute top-2 left-2 w-4 h-4 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-xs`}
                             >
-                              <Check size={12} color="white" strokeWidth={4} />
+                              <Check size={10} color="white" strokeWidth={4} />
                             </motion.div>
                           )}
                         </button>
@@ -382,8 +384,8 @@ export const CheckoutModal = ({
                     })}
                   </div>
                   {isOverLimitPurchase && (
-                    <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-500 text-sm font-bold flex items-center gap-2">
-                      <ShieldAlert size={18} />
+                    <div className="p-2.5 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-500 text-xs font-bold flex items-center gap-2">
+                      <ShieldAlert size={16} />
                       <span>تجاوز الزبون سقف الكريدي المسموح به! الدفع الآجل غير ممكن.</span>
                     </div>
                   )}
@@ -492,13 +494,13 @@ export const CheckoutModal = ({
                   </div>
                 </div>
               ) : (
-                <div className="mt-auto pt-4 border-t border-slate-200">
-                  <label className="text-xs font-black text-slate-500 uppercase tracking-wider mb-2 block text-center flex items-center justify-center gap-1.5">
-                    <Wallet size={15} />
+                <div className="mt-auto pt-3 border-t border-slate-200">
+                  <label className="text-xs font-black text-slate-500 uppercase tracking-wider mb-1.5 block text-center flex items-center justify-center gap-1.5">
+                    <Wallet size={14} />
                     المبلغ المستلم نقداً (كاش)
                   </label>
                   <div className="relative group">
-                    <span className="absolute left-6 top-1/2 -translate-y-1/2 text-2xl font-black text-indigo-300 pointer-events-none transition-colors group-focus-within:text-indigo-500">
+                    <span className="absolute left-5 top-1/2 -translate-y-1/2 text-xl font-black text-indigo-300 pointer-events-none transition-colors group-focus-within:text-indigo-500">
                       دج
                     </span>
                     <input
@@ -508,42 +510,44 @@ export const CheckoutModal = ({
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCashReceived(Number(e.target.value))
                       }
-                      className="w-full text-center py-4 text-6xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 rounded-2xl outline-none transition-all placeholder:text-slate-200 shadow-inner"
+                      className="w-full text-center py-2.5 text-4xl md:text-5xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 rounded-xl outline-none transition-all placeholder:text-slate-200 shadow-inner"
                       placeholder="0"
                     />
                   </div>
 
-                  {/* ── شريط الفئات النقدية السريعة (Quick Cash Tender Presets) ── */}
-                  <div className="flex flex-wrap items-center gap-2 mt-3">
-                    {/* زر مبلغ مطابق */}
+                  {/* ── شريط الفئات النقدية السريعة المتناسق (Symmetrical Quick Cash Tender) ── */}
+                  <div className="flex flex-col gap-2 mt-2.5">
+                    {/* زر مبلغ مطابق كامل العرض */}
                     {total > 0 && (
                       <button
                         type="button"
                         onClick={() => setCashReceived(mathResult.effectiveTotal)}
-                        className="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold text-xs border border-emerald-200 transition-all active:scale-95 flex items-center justify-center gap-1 shadow-xs"
+                        className="w-full py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold text-xs border border-emerald-200 transition-all active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
                       >
-                        <span>مبلغ مطابق</span>
-                        <span className="font-mono text-emerald-600 font-black">
-                          ({formatDZD(mathResult.effectiveTotal)})
+                        <span>تسديد بمبلغ مطابق:</span>
+                        <span className="font-mono text-emerald-700 font-black text-sm">
+                          {formatDZD(mathResult.effectiveTotal)}
                         </span>
                       </button>
                     )}
 
-                    {/* أزرار الفئات النقدية الجزائرية 500, 1000, 2000, 5000 */}
-                    {[500, 1000, 2000, 5000].map(val => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => setCashReceived(val)}
-                        className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl font-mono font-black text-xs border transition-all active:scale-95 ${
-                          cash === val
-                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                            : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200 shadow-xs'
-                        }`}
-                      >
-                        {val.toLocaleString('fr-DZ')} دج
-                      </button>
-                    ))}
+                    {/* شبكة متناسقة بـ 4 أعمدة متساوية تماماً */}
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[500, 1000, 2000, 5000].map(val => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setCashReceived(val)}
+                          className={`py-2 px-1 text-center rounded-xl font-mono font-black text-xs border transition-all active:scale-95 ${
+                            cash === val
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200 shadow-xs'
+                          }`}
+                        >
+                          {val.toLocaleString('fr-DZ')} دج
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {/* زر تسديد الفاتورة + كامل الديون السابقة للزبون إن وجدت */}
@@ -557,7 +561,7 @@ export const CheckoutModal = ({
                             : selectedCustomer?.debt || 0
                         )
                       }
-                      className="w-full mt-2.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-xs transition-colors border border-rose-200 active:scale-95 flex items-center justify-center gap-2"
+                      className="w-full mt-2 py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-xs transition-colors border border-rose-200 active:scale-95 flex items-center justify-center gap-2"
                     >
                       <span>تسديد الفاتورة + كامل الديون السابقة:</span>
                       <span className="font-mono font-black text-rose-600">
@@ -570,43 +574,41 @@ export const CheckoutModal = ({
             </div>
 
             {/* LEFT COLUMN (THE LEDGER & ACTIONS) */}
-            <div className="md:w-[50%] p-8 bg-slate-900 text-white flex flex-col relative overflow-hidden">
+            <div className="md:w-[50%] p-5 md:p-6 bg-slate-900 text-white flex flex-col relative overflow-hidden justify-between">
               {/* Modern Gradients */}
-              <div className="absolute top-0 right-0 w-[40rem] h-[40rem] bg-indigo-500/20 rounded-full blur-[120px] pointer-events-none -translate-y-1/2 translate-x-1/4" />
-              <div className="absolute bottom-0 left-0 w-[40rem] h-[40rem] bg-rose-500/10 rounded-full blur-[120px] pointer-events-none translate-y-1/3 -translate-x-1/4" />
+              <div className="absolute top-0 right-0 w-[30rem] h-[30rem] bg-indigo-500/15 rounded-full blur-[100px] pointer-events-none -translate-y-1/2 translate-x-1/4" />
+              <div className="absolute bottom-0 left-0 w-[30rem] h-[30rem] bg-rose-500/10 rounded-full blur-[100px] pointer-events-none translate-y-1/3 -translate-x-1/4" />
 
-              <div className="relative z-10 flex-1 flex flex-col">
-                <div className="flex items-center gap-3 mb-8 text-indigo-300">
-                  <div className="p-2 bg-indigo-500/20 rounded-xl">
-                    <Calculator size={24} strokeWidth={2.5} className="text-indigo-400" />
+              {/* Scrollable Content Area */}
+              <div className="relative z-10 flex-1 overflow-y-auto custom-scrollbar pr-1 pl-1 flex flex-col">
+                <div className="flex items-center gap-2.5 mb-3 text-indigo-300">
+                  <div className="p-1.5 bg-indigo-500/20 rounded-lg">
+                    <Calculator size={18} strokeWidth={2.5} className="text-indigo-400" />
                   </div>
-                  <h3 className="font-black tracking-widest text-lg uppercase text-transparent bg-clip-text bg-gradient-to-r from-indigo-200 to-indigo-100">
+                  <h3 className="font-black tracking-widest text-sm uppercase text-transparent bg-clip-text bg-gradient-to-r from-indigo-200 to-indigo-100">
                     كشف الحساب التفاعلي
                   </h3>
                 </div>
 
                 {/* Interactive Ledger */}
-                <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/10 rounded-[2rem] p-6 mb-8 flex flex-col gap-6 shadow-2xl">
+                <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/10 rounded-2xl p-4 mb-3 flex flex-col gap-3 shadow-xl">
                   {/* Row 1: Previous Debt */}
                   {hasCustomer && (
-                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
-                      <span className="font-bold text-slate-400 text-lg">رصيد الزبون السابق:</span>
+                    <div className="flex justify-between items-center pb-2.5 border-b border-white/5">
+                      <span className="font-bold text-slate-400 text-sm">رصيد الزبون السابق:</span>
                       {(selectedCustomer?.debt || 0) > 0 ? (
-                        <span
-                          className="font-black text-rose-400 text-2xl tracking-tight"
-                          dir="ltr"
-                        >
+                        <span className="font-black text-rose-400 text-lg tracking-tight" dir="ltr">
                           -{formatDZD(selectedCustomer?.debt || 0)}
                         </span>
                       ) : (selectedCustomer?.creditBalance || 0) > 0 ? (
                         <span
-                          className="font-black text-emerald-400 text-2xl tracking-tight"
+                          className="font-black text-emerald-400 text-lg tracking-tight"
                           dir="ltr"
                         >
                           +{formatDZD(selectedCustomer?.creditBalance || 0)}
                         </span>
                       ) : (
-                        <span className="font-black text-slate-500 text-2xl tracking-tight">
+                        <span className="font-black text-slate-500 text-lg tracking-tight">
                           0 دج
                         </span>
                       )}
@@ -615,13 +617,13 @@ export const CheckoutModal = ({
 
                   {/* Row 2: New Purchases */}
                   {total > 0 && (
-                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
+                    <div className="flex justify-between items-center pb-2.5 border-b border-white/5">
                       <div className="flex flex-col">
-                        <span className="font-bold text-slate-300 text-lg">
+                        <span className="font-bold text-slate-300 text-sm">
                           مشتريات الفاتورة الحالية:
                         </span>
                       </div>
-                      <span className="font-black text-rose-400 text-3xl tracking-tight" dir="ltr">
+                      <span className="font-black text-rose-400 text-xl tracking-tight" dir="ltr">
                         -{formatDZD(mathResult.effectiveTotal)}
                       </span>
                     </div>
@@ -629,12 +631,12 @@ export const CheckoutModal = ({
 
                   {/* Row 3: Cash Received */}
                   {cash > 0 && (
-                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
-                      <span className="font-bold text-indigo-300 text-lg">
+                    <div className="flex justify-between items-center pb-2.5 border-b border-white/5">
+                      <span className="font-bold text-indigo-300 text-sm">
                         المبلغ المُستلم نقداً:
                       </span>
                       <span
-                        className="font-black text-emerald-400 text-4xl tracking-tight drop-shadow-[0_0_15px_rgba(52,211,153,0.3)]"
+                        className="font-black text-emerald-400 text-2xl tracking-tight drop-shadow-[0_0_12px_rgba(52,211,153,0.3)]"
                         dir="ltr"
                       >
                         +{formatDZD(cash)}
@@ -644,10 +646,10 @@ export const CheckoutModal = ({
 
                   {/* Row 4: Card Received */}
                   {card > 0 && (
-                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
-                      <span className="font-bold text-blue-300 text-lg">المبلغ بالبطاقة:</span>
+                    <div className="flex justify-between items-center pb-2.5 border-b border-white/5">
+                      <span className="font-bold text-blue-300 text-sm">المبلغ بالبطاقة:</span>
                       <span
-                        className="font-black text-blue-400 text-4xl tracking-tight drop-shadow-[0_0_15px_rgba(96,165,250,0.3)]"
+                        className="font-black text-blue-400 text-2xl tracking-tight drop-shadow-[0_0_12px_rgba(96,165,250,0.3)]"
                         dir="ltr"
                       >
                         +{formatDZD(card)}
@@ -657,37 +659,37 @@ export const CheckoutModal = ({
 
                   {/* FINAL RESULT */}
                   {hasCustomer && (
-                    <div className="pt-2">
-                      <span className="block text-sm font-black text-slate-500 uppercase tracking-widest mb-3">
+                    <div className="pt-1">
+                      <span className="block text-xs font-black text-slate-500 uppercase tracking-widest mb-1.5">
                         النتيجة النهائية
                       </span>
                       {finalNet < 0 ? (
-                        <div className="flex justify-between items-center bg-gradient-to-r from-rose-500/10 to-rose-600/5 border border-rose-500/20 p-5 rounded-[1.5rem]">
-                          <span className="font-black text-rose-300 text-lg">الديون المتبقية:</span>
+                        <div className="flex justify-between items-center bg-gradient-to-r from-rose-500/10 to-rose-600/5 border border-rose-500/20 px-4 py-2.5 rounded-xl">
+                          <span className="font-black text-rose-300 text-sm">الديون المتبقية:</span>
                           <span
-                            className="font-black font-digital text-5xl text-rose-400 tracking-tighter"
+                            className="font-black font-digital text-3xl text-rose-400 tracking-tighter"
                             dir="ltr"
                           >
                             {formatDZD(Math.abs(finalNet))}
                           </span>
                         </div>
                       ) : finalNet > 0 ? (
-                        <div className="flex justify-between items-center bg-gradient-to-r from-emerald-500/10 to-emerald-600/5 border border-emerald-500/20 p-5 rounded-[1.5rem]">
-                          <span className="font-black text-emerald-300 text-lg">
+                        <div className="flex justify-between items-center bg-gradient-to-r from-emerald-500/10 to-emerald-600/5 border border-emerald-500/20 px-4 py-2.5 rounded-xl">
+                          <span className="font-black text-emerald-300 text-sm">
                             تسبيق إضافي للزبون:
                           </span>
                           <span
-                            className="font-black font-digital text-5xl text-emerald-400 tracking-tighter"
+                            className="font-black font-digital text-3xl text-emerald-400 tracking-tighter"
                             dir="ltr"
                           >
                             {formatDZD(finalNet)}
                           </span>
                         </div>
                       ) : (
-                        <div className="flex justify-between items-center bg-white/5 border border-white/10 p-5 rounded-[1.5rem]">
-                          <span className="font-black text-slate-400 text-lg">الرصيد مصفر:</span>
+                        <div className="flex justify-between items-center bg-white/5 border border-white/10 px-4 py-2.5 rounded-xl">
+                          <span className="font-black text-slate-400 text-sm">الرصيد مصفر:</span>
                           <span
-                            className="font-black font-digital text-5xl text-white/80 tracking-tighter"
+                            className="font-black font-digital text-3xl text-white/80 tracking-tighter"
                             dir="ltr"
                           >
                             0 دج
@@ -699,86 +701,86 @@ export const CheckoutModal = ({
                 </div>
 
                 {/* Warnings and Dynamic Banners */}
-                <div className="flex flex-col gap-3 mb-8 min-h-[80px]">
+                <div className="flex flex-col gap-2 my-auto">
                   <AnimatePresence mode="popLayout">
                     {isCashShort && (
                       <motion.div
-                        initial={{ opacity: 0, scale: 0.9, y: 10 }}
+                        initial={{ opacity: 0, scale: 0.9, y: 5 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.9, y: 10 }}
-                        className="flex items-center gap-3 bg-rose-500/10 border border-rose-500/20 text-rose-400 p-4 rounded-2xl font-bold"
+                        exit={{ opacity: 0, scale: 0.9, y: 5 }}
+                        className="flex items-center gap-2.5 bg-rose-500/10 border border-rose-500/20 text-rose-400 p-3 rounded-xl font-bold text-xs"
                       >
-                        <AlertCircle size={24} />
+                        <AlertCircle size={18} className="shrink-0" />
                         <span>المبلغ المستلم غير كافٍ لتسديد الفاتورة نقداً.</span>
                       </motion.div>
                     )}
 
                     {changeDue > 0 && (
-                      <div className="flex items-center justify-between bg-white/5 border border-white/10 text-slate-200 px-4 py-3 rounded-xl font-bold text-sm">
+                      <div className="flex items-center justify-between bg-white/5 border border-white/10 text-slate-200 px-3.5 py-2.5 rounded-xl font-bold text-xs">
                         <span className="flex items-center gap-2 text-slate-300">
-                          <ArrowLeftRight size={16} className="text-amber-400" />
+                          <ArrowLeftRight size={15} className="text-amber-400" />
                           باقي الصرف المرجع للزبون:
                         </span>
-                        <span className="font-mono font-bold text-emerald-400 text-lg">
+                        <span className="font-mono font-bold text-emerald-400 text-base">
                           {formatDZD(changeDue)}
                         </span>
                       </div>
                     )}
                   </AnimatePresence>
                 </div>
+              </div>
 
-                {/* Action Buttons */}
-                <div className="mt-auto flex flex-col gap-3">
-                  {hasCustomer && (
-                    <button
-                      disabled={isConfirmDisabled || isSubmitting || confirming}
-                      onClick={handleConfirmWhatsApp}
-                      className={`w-full py-4 rounded-[1.5rem] font-bold text-xl flex items-center justify-center gap-3 transition-all duration-300 shadow-xl
-                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-[#25D366] hover:bg-[#128C7E] text-white shadow-[#25D366]/30 border border-[#25D366]/50 active:scale-[0.98]'}`}
-                    >
-                      <svg
-                        viewBox="0 0 24 24"
-                        width="24"
-                        height="24"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        fill="none"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
-                      </svg>
-                      إتمام وإرسال الفاتورة عبر WhatsApp
-                    </button>
-                  )}
-
-                  {/* Giant Confirm Button */}
+              {/* Action Buttons - Pinned at the bottom */}
+              <div className="relative z-10 shrink-0 pt-3 border-t border-white/10 mt-2 flex flex-col gap-2.5">
+                {hasCustomer && (
                   <button
                     disabled={isConfirmDisabled || isSubmitting || confirming}
-                    onClick={handleConfirm}
-                    className={`w-full py-6 rounded-[1.5rem] font-black text-2xl flex items-center justify-center gap-4 transition-all duration-300 shadow-2xl relative overflow-hidden group
-                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_40px_rgba(99,102,241,0.4)] active:scale-[0.98] border border-indigo-400/30'}`}
+                    onClick={handleConfirmWhatsApp}
+                    className={`w-full py-2.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2.5 transition-all duration-200 shadow-md
+                      ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-[#25D366] hover:bg-[#128C7E] text-white shadow-[#25D366]/20 border border-[#25D366]/40 active:scale-[0.98]'}`}
                   >
-                    {confirming || isSubmitting ? (
-                      <span className="animate-pulse">جاري التسجيل...</span>
-                    ) : (
-                      <>
-                        <CornerDownLeft
-                          size={28}
-                          strokeWidth={3}
-                          className={
-                            isConfirmDisabled
-                              ? 'opacity-30'
-                              : 'group-hover:-translate-y-1 group-hover:translate-x-1 transition-transform'
-                          }
-                        />
-                        <span>
-                          {total === 0 ? 'تأكيد عملية التسديد' : 'إتمام العملية وطباعة الفاتورة'}
-                        </span>
-                      </>
-                    )}
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="18"
+                      height="18"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      fill="none"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+                    </svg>
+                    إتمام وإرسال الفاتورة عبر WhatsApp
                   </button>
-                </div>
+                )}
+
+                {/* Primary Confirm Button */}
+                <button
+                  disabled={isConfirmDisabled || isSubmitting || confirming}
+                  onClick={handleConfirm}
+                  className={`w-full py-3.5 px-6 rounded-xl font-black text-lg md:text-xl flex items-center justify-center gap-3 transition-all duration-200 shadow-xl relative overflow-hidden group
+                      ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_30px_rgba(99,102,241,0.35)] active:scale-[0.98] border border-indigo-400/30'}`}
+                >
+                  {confirming || isSubmitting ? (
+                    <span className="animate-pulse">جاري التسجيل...</span>
+                  ) : (
+                    <>
+                      <CornerDownLeft
+                        size={22}
+                        strokeWidth={3}
+                        className={
+                          isConfirmDisabled
+                            ? 'opacity-30'
+                            : 'group-hover:-translate-y-0.5 group-hover:translate-x-0.5 transition-transform'
+                        }
+                      />
+                      <span>
+                        {total === 0 ? 'تأكيد عملية التسديد' : 'إتمام العملية وطباعة الفاتورة'}
+                      </span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           </motion.div>
