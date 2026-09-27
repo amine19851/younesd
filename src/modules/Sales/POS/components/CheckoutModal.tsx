@@ -34,20 +34,6 @@ const METHODS = [
     },
   },
   {
-    id: 'split',
-    label: 'دفع مختلط',
-    sub: 'كاش + بطاقة',
-    icon: ArrowLeftRight,
-    colors: {
-      from: 'from-blue-400',
-      to: 'to-blue-600',
-      border: 'border-blue-500',
-      bg: 'bg-blue-50',
-      text: 'text-blue-700',
-      shadow: 'shadow-blue-500/30',
-    },
-  },
-  {
     id: 'credit',
     label: 'تسجيل آجل',
     sub: 'تسجيل في الدفتر',
@@ -358,7 +344,7 @@ export const CheckoutModal = ({
               {/* Payment Methods */}
               {total > 0 && (
                 <div className="flex flex-col gap-2 mb-8">
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                     {METHODS.map(m => {
                       const isSelected = paymentMethod === m.id;
                       return (
@@ -432,7 +418,7 @@ export const CheckoutModal = ({
                     <div>
                       <label className="text-xs font-black text-blue-700 uppercase mb-1 flex items-center gap-1">
                         <ArrowLeftRight size={14} />
-                        المبلغ بالبطاقة / بريدي موب
+                        المبلغ بالبطاقة
                       </label>
                       <div className="relative">
                         <input
@@ -506,55 +492,79 @@ export const CheckoutModal = ({
                   </div>
                 </div>
               ) : (
-                <div className="mt-auto pt-6 border-t border-slate-200">
-                  <label className="text-sm font-black text-slate-500 uppercase tracking-wider mb-4 block text-center flex items-center justify-center gap-2">
-                    <Wallet size={16} />
-                    المبلغ المستلم من الزبون
+                <div className="mt-auto pt-4 border-t border-slate-200">
+                  <label className="text-xs font-black text-slate-500 uppercase tracking-wider mb-2 block text-center flex items-center justify-center gap-1.5">
+                    <Wallet size={15} />
+                    المبلغ المستلم نقداً (كاش)
                   </label>
                   <div className="relative group">
-                    <span className="absolute left-6 top-1/2 -translate-y-1/2 text-3xl font-black text-indigo-200 pointer-events-none transition-colors group-focus-within:text-indigo-400">
+                    <span className="absolute left-6 top-1/2 -translate-y-1/2 text-2xl font-black text-indigo-300 pointer-events-none transition-colors group-focus-within:text-indigo-500">
                       دج
                     </span>
                     <input
+                      autoFocus
                       type="number"
                       value={cash || ''}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCashReceived(Number(e.target.value))
                       }
-                      className="w-full text-center py-6 text-7xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-[6px] focus:ring-indigo-500/20 rounded-[2rem] outline-none transition-all placeholder:text-slate-200 shadow-inner"
+                      className="w-full text-center py-4 text-6xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 rounded-2xl outline-none transition-all placeholder:text-slate-200 shadow-inner"
                       placeholder="0"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3 mt-4">
+
+                  {/* ── شريط الفئات النقدية السريعة (Quick Cash Tender Presets) ── */}
+                  <div className="flex flex-wrap items-center gap-2 mt-3">
+                    {/* زر مبلغ مطابق */}
                     {total > 0 && (
                       <button
+                        type="button"
                         onClick={() => setCashReceived(mathResult.effectiveTotal)}
-                        className="py-4 rounded-[1.25rem] bg-indigo-50 hover:bg-indigo-100 font-bold text-indigo-700 text-sm transition-colors border border-indigo-100 active:scale-95 flex flex-col items-center justify-center gap-1"
+                        className="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold text-xs border border-emerald-200 transition-all active:scale-95 flex items-center justify-center gap-1 shadow-xs"
                       >
-                        <span>تعبئة الفاتورة</span>
-                        <span className="text-indigo-500 font-black">
-                          {formatDZD(mathResult.effectiveTotal)}
+                        <span>مبلغ مطابق</span>
+                        <span className="font-mono text-emerald-600 font-black">
+                          ({formatDZD(mathResult.effectiveTotal)})
                         </span>
                       </button>
                     )}
-                    {(selectedCustomer?.debt || 0) > 0 && (
+
+                    {/* أزرار الفئات النقدية الجزائرية 500, 1000, 2000, 5000 */}
+                    {[500, 1000, 2000, 5000].map(val => (
                       <button
-                        onClick={() =>
-                          setCashReceived(
-                            total > 0
-                              ? mathResult.effectiveTotal + (selectedCustomer?.debt || 0)
-                              : selectedCustomer?.debt || 0
-                          )
-                        }
-                        className="py-4 rounded-[1.25rem] bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-sm transition-colors border border-rose-100 active:scale-95 flex flex-col items-center justify-center gap-1"
+                        key={val}
+                        type="button"
+                        onClick={() => setCashReceived(val)}
+                        className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl font-mono font-black text-xs border transition-all active:scale-95 ${
+                          cash === val
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                            : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200 shadow-xs'
+                        }`}
                       >
-                        <span>تعبئة كامل الديون</span>
-                        <span className="text-rose-500 font-black">
-                          {formatDZD(selectedCustomer?.debt || 0)}
-                        </span>
+                        {val.toLocaleString('fr-DZ')} دج
                       </button>
-                    )}
+                    ))}
                   </div>
+
+                  {/* زر تسديد الفاتورة + كامل الديون السابقة للزبون إن وجدت */}
+                  {(selectedCustomer?.debt || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCashReceived(
+                          total > 0
+                            ? mathResult.effectiveTotal + (selectedCustomer?.debt || 0)
+                            : selectedCustomer?.debt || 0
+                        )
+                      }
+                      className="w-full mt-2.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-xs transition-colors border border-rose-200 active:scale-95 flex items-center justify-center gap-2"
+                    >
+                      <span>تسديد الفاتورة + كامل الديون السابقة:</span>
+                      <span className="font-mono font-black text-rose-600">
+                        {formatDZD(mathResult.effectiveTotal + (selectedCustomer?.debt || 0))}
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -635,9 +645,7 @@ export const CheckoutModal = ({
                   {/* Row 4: Card Received */}
                   {card > 0 && (
                     <div className="flex justify-between items-center pb-6 border-b border-white/5">
-                      <span className="font-bold text-blue-300 text-lg">
-                        المبلغ بالبطاقة / بريدي موب:
-                      </span>
+                      <span className="font-bold text-blue-300 text-lg">المبلغ بالبطاقة:</span>
                       <span
                         className="font-black text-blue-400 text-4xl tracking-tight drop-shadow-[0_0_15px_rgba(96,165,250,0.3)]"
                         dir="ltr"
@@ -706,20 +714,15 @@ export const CheckoutModal = ({
                     )}
 
                     {changeDue > 0 && (
-                      <motion.div
-                        initial={{ opacity: 0, scale: 0.9, y: 10 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.9, y: 10 }}
-                        className="flex items-center justify-between bg-gradient-to-r from-amber-500/20 to-orange-500/10 border border-amber-500/30 text-amber-300 p-5 rounded-[1.5rem] font-bold shadow-lg shadow-amber-500/10"
-                      >
-                        <span className="flex items-center gap-3 text-lg">
-                          <ArrowLeftRight size={24} />
-                          يجب إرجاع باقي {hasCustomer ? 'للزبون' : ''}:
+                      <div className="flex items-center justify-between bg-white/5 border border-white/10 text-slate-200 px-4 py-3 rounded-xl font-bold text-sm">
+                        <span className="flex items-center gap-2 text-slate-300">
+                          <ArrowLeftRight size={16} className="text-amber-400" />
+                          باقي الصرف المرجع للزبون:
                         </span>
-                        <span className="font-black font-digital text-4xl">
+                        <span className="font-mono font-bold text-emerald-400 text-lg">
                           {formatDZD(changeDue)}
                         </span>
-                      </motion.div>
+                      </div>
                     )}
                   </AnimatePresence>
                 </div>
