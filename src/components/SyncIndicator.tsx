@@ -4,7 +4,7 @@ import { WifiOff, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { useServerConnection } from '../hooks/useServerConnection';
 
 export const SyncIndicator = () => {
-  const { isOnline, pendingOps, isSyncing } = useServerConnection();
+  const { isOnline, pendingOps, isSyncing, syncNow } = useServerConnection();
   const [showSuccess, setShowSuccess] = useState(false);
   const [prevPending, setPrevPending] = useState(pendingOps);
 
@@ -43,7 +43,11 @@ export const SyncIndicator = () => {
           dir="rtl"
         >
           {state === 'offline' && (
-            <div className="bg-rose-500 text-white px-4 py-2.5 rounded-full shadow-lg flex items-center gap-3 border border-rose-600/50">
+            <div
+              onClick={() => void syncNow()}
+              className="bg-rose-500 hover:bg-rose-600 cursor-pointer active:scale-95 transition-all text-white px-4 py-2.5 rounded-full shadow-lg flex items-center gap-3 border border-rose-600/50"
+              title="انقر لإعادة فحص الاتصال والمزامنة"
+            >
               <div className="bg-white/20 p-1.5 rounded-full">
                 <WifiOff size={16} />
               </div>
@@ -59,7 +63,11 @@ export const SyncIndicator = () => {
           )}
 
           {state === 'syncing' && (
-            <div className="bg-amber-500 text-white px-4 py-2.5 rounded-full shadow-lg flex items-center gap-3 border border-amber-600/50">
+            <div
+              onClick={() => void syncNow()}
+              className="bg-amber-500 hover:bg-amber-600 cursor-pointer active:scale-95 transition-all text-white px-4 py-2.5 rounded-full shadow-lg flex items-center gap-3 border border-amber-600/50"
+              title="انقر للمزامنة الفورية الآن"
+            >
               <motion.div
                 animate={{ rotate: 360 }}
                 transition={{ duration: 1.5, repeat: Infinity, ease: 'linear' }}
