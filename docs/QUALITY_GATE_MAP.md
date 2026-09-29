@@ -4,7 +4,7 @@ This document outlines how the existing quality checks should be used across dif
 
 ## LOCAL GATE
 
-- Run `npm run verify` before pushing meaningful code changes.
+- Run `npm run verify:ci` before pushing meaningful code changes.
 - `JWT_SECRET` is required for local verify/tests/pre-commit.
 - Use only dummy local secrets.
 - Never commit real secrets.
