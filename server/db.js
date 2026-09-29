@@ -1,25 +1,35 @@
 // ==========================================
-// قاعدة البيانات - محرك SQLite (db.js)
+// Database - SQLite engine (db.js) — better-sqlite3 (sync driver)
 // ==========================================
-const Database = require('libsql');
+const Database = require('better-sqlite3');
 const path = require('path');
 
 const dbUrl = process.env.TURSO_DATABASE_URL;
 const authToken = process.env.TURSO_AUTH_TOKEN;
 
-let db;
-if (dbUrl && authToken) {
-  console.log('[DB] Connecting to remote Turso database...');
-  db = new Database(dbUrl, { authToken });
-} else {
-  const dbDir = process.env.DATABASE_DIR || __dirname;
-  require('fs').mkdirSync(dbDir, { recursive: true });
-  db = new Database(path.join(dbDir, 'database.sqlite'));
-  db.pragma('journal_mode = WAL');
-  db.pragma('synchronous = NORMAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
+// better-sqlite3 is a local-file driver. Every call site in this codebase
+// (routes, services, tests, migrate.js) uses its synchronous API:
+//   db.prepare(...).get()/.run()/.all(), db.pragma(), db.transaction(), db.exec()
+// A remote Turso connection requires the libsql async driver, which is not
+// drop-in compatible with any of those call sites. Rather than silently
+// opening the wrong file or crashing deep inside a request, fail fast with
+// an actionable error when Turso env vars are set.
+if (dbUrl || authToken) {
+  throw new Error(
+    '[DB] TURSO_DATABASE_URL / TURSO_AUTH_TOKEN are set, but the remote Turso ' +
+    'driver is not supported by this build (better-sqlite3 is a local-file driver). ' +
+    'Unset both variables to use the local SQLite database, or run Turso via an ' +
+    'embedded-replica architecture. Refusing to start.'
+  );
 }
+
+const dbDir = process.env.DATABASE_DIR || __dirname;
+require('fs').mkdirSync(dbDir, { recursive: true });
+const db = new Database(path.join(dbDir, 'database.sqlite'));
+db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL');
+db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 5000');
 
 const { runMigrations } = require('./migrate');
 // H2-U2: versioned migrations; full schema freeze deferred to W3-A0
