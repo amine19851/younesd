@@ -499,6 +499,10 @@
       "detail": "Never compare money with === or !== on floating-point sums.",
       "status": "MITIGATING",
       "mitigation": "Treasury and checkout arithmetic strictly compare integer cents"
+    },
+    {
+      "id": "SYNC-MAP-MISSING-01",
+      "description": "SYNC_MAP.md is missing and needs to be created."
     }
   ],
   "unmeasured": [
