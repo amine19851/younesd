@@ -2,7 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('node:os');
 const crypto = require('crypto');
-const Database = require('libsql');
+const Database = require('better-sqlite3');
 const { db } = require('../db');
 
 const isTest = process.env.NODE_ENV === 'test';

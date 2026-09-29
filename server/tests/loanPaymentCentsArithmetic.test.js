@@ -1,5 +1,5 @@
 const path = require('path');
-const Database = require('libsql');
+const Database = require('better-sqlite3');
 const { runMigrations } = require('../migrate');
 const { toCents } = require('../money');
 
