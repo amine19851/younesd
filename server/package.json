@@ -40,8 +40,7 @@
     "browserslist": "^4.28.7",
     "baseline-browser-mapping": "^2.11.0",
     "qs": "^6.16.0",
-    "ip-address": ">=10.0.1",
-    "engine.io": ">=6.7.0"
+    "ip-address": ">=10.0.1"
   },
   "devDependencies": {
     "socket.io-client": "^4.8.3",
