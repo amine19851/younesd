@@ -1,73 +1,190 @@
-# React + TypeScript + Vite
+# 🛒 SuperPOS - نظام نقاط البيع وإدارة السوبرماركت
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+نظام إدارة سوبرماركت متكامل مبني بأحدث التقنيات، مصمم خصيصاً لسوق الجزائر.
 
-Currently, two official plugins are available:
+## ✨ الميزات الرئيسية
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+### 💰 محاسبة وماليات
+- **الوحدة النقدية الصحيحة:** جميع العمليات المحاسبية بالسنتيم الصحيح (Integer Cents) - لا عمليات نقطية عائمة على المال
+- **دول ذو القيد المزدوج:** محاسبة كاملة للمدين والدائن
+- **حارس الإقفال:** حماية فترات الإقفال المالي من التعديل
+- **تتبع السجلات:** جدول `idempotency_log` لمنع الازدواجية
 
-## React Compiler
+### 🏪 تجربة نقاط البيع
+- **واجهة متكاملة:** شاشة البيع مع عرض الزبون والدفع
+- **الدفع بالآجل:** دعم البيع بالكريدي مع حساب الزيادة المئوية
+- **الأوراق المالية:** طباعة الإيصالات الحرارية ESC/POS
+- **فتح درج النقود:** دعم أمر فتح درج النقود
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+### 📦 إدارة المخزون
+- **OCR Pro:** قراءة ذكية للفواتير من الصور وملفات PDF
+- **مدير المسودات:** حفظ الفواتير للعودة إليها لاحقاً
+- **جدار حماية المخزون الثلاثي:**
+  - الاعتماد بالسطر
+  - Draft Manager
+  - حظر الهامش الإلزامي (منع البيع بخسارة)
 
-## Expanding the ESLint configuration
+### 🤖 ذكاء اصطناعي محلي خفيف
+- **محرك توقع النواقص المحلي:** حساب معدل الاستهلاك وتنبيه قبل نفاد المنتج
+- **تقرير الأرباح الذكي:** الكشف عن المنتجات الأكثر ربحاً
+- **اكتشاف الشذوذ اليومي للصندوق:** مقارنة المبيعات بالمتوسط وتنبيه في حالات الانحراف
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+### 📱 ميزات مخصصة لسوق الجزائر
+- **شاشة عرض الزبون:** شاشة ثانوية لعرض تفاصيل الشراء
+- **إيصالات واتساب فورية:** إرسال الفاتورة للزبون عبر واتساب
+- **وضع الكشك والسرعة الفائقة:** واجهة مبسطة لساعات الذروة
+- **نظام الورديات وتقرير الصندوق الرسمي:** إغلاق الوردية ومقارنة الكاش الفعلي بالمبيعات المسجلة
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+## 🛠️ التقنيات المستخدمة
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+### الواجهة الأمامية
+- **React 19** - أحدث إصدار من React
+- **TypeScript** - نوعية صارمة للكود
+- **Vite 8** - بناء سريع
+- **Tailwind 4** - تصميم عصري
+- **Zustand** - إدارة الحالة
+- **Dexie** - قاعدة بيانات محلية للعمل بدون اتصال
+- **Framer Motion** - حركات واجهة سلسة
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-]);
+### الواجهة الخلفية
+- **Express 5** - خادم ويب متقدم
+- **Node.js 24** - بيئة تشغيل حديثة
+- **Better-SQLite3** - قاعدة بيانات سريعة وموثوقة
+- **Socket.IO** - اتصال فوري في الوقت الفعلي
+- **JWT** - مصادقة آمنة
+
+## 📋 متطلبات التشغيل
+
+```bash
+Node.js >= 24.16.0 < 25
+npm >= 11
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## 🚀 خطوات التثبيت والتشغيل
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x';
-import reactDom from 'eslint-plugin-react-dom';
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-]);
+### 1. نسخ المستودع
+```bash
+git clone https://github.com/amine19851/younesd.git
+cd younesd
 ```
+
+### 2. تثبيت التبعيات
+```bash
+# التبعيات الرئيسية
+npm ci
+
+# تثبيت تبعيات الخادم
+cd server && npm ci
+cd ..
+```
+
+### 3. إعداد ملف البيئة
+```bash
+# نسخ ملف البيئة المثال
+cp server/.env.example server/.env
+
+# تعديل القيم إذا لزم الأمر
+# JWT_SECRET مطلوب لاختبارات الجودة
+```
+
+### 4. تشغيل الاختبارات
+```bash
+npm run test
+```
+
+### 5. فحص جودة الأنواع
+```bash
+npm run typecheck
+```
+
+### 6. بناء المشروع
+```bash
+npm run build
+```
+
+### 7. تشغيل وضع التطوير
+```bash
+npm run dev
+```
+
+## 📁 هيكل المشروع
+
+```
+/workspace/repo/
+├── src/                    # الكود الرئيسي للواجهة الأمامية
+│   ├── modules/           # الوحدات الوظيفية
+│   │   ├── Sales/         # وحدات المبيعات ونقاط البيع
+│   │   ├── Purchases/     # وحدات المشتريات والموردين
+│   │   └── Reports/       # التقارير
+│   ├── shared/            # المكونات والأدوات المشتركة
+│   └── test/              # اختبارات الواجهة الأمامية
+├── server/                 # الكود الخاص بالخادم
+│   ├── routes/            # مسارات API
+│   ├── services/          # طبقة الخدمات
+│   ├── migrations/        # ترحيلات قاعدة البيانات
+│   ├── index.js           # نقطة دخول الخادم
+│   └── .env.example       # ملف مثال للبيئة
+├── scripts/               # سكربتات الأدوات (الحماية، الجودة)
+├── PROJECT_REFERENCE/     # التوثيق المرجعي
+│   ├── STATE.json         # مقاييس الآلة الحقيقية
+│   ├── 11_DECISIONS.md    # القرارات الهندسية
+│   └── BLUEPRINT.md       # الدستور الهندسي للمشروع
+├── AGENTS.md              # قواعد عمل الوكلاء
+├── package.json           # إعدادات المشروع
+└── vite.config.ts         # إعدادات Vite
+```
+
+## 🔒 مصادر الحقيقة الوحيدة
+
+هذا المشروع يتبع حوكمة صارمة:
+
+| الملف | الوصف |
+|---|---|
+| `PROJECT_REFERENCE/STATE.json` | المقاييس الحقيقية المقاسة من المخرجات |
+| `PROJECT_REFERENCE/11_DECISIONS.md` | القرارات الهندسية (ملاحظة فقط، لا حذف أو تعديل) |
+| `PROJECT_REFERENCE/BLUEPRINT.md` | الدستور الهندسي للمشروع |
+| `AGENTS.md` | قواعد عمل الوكلاء الآليين |
+
+> **قاعدة الأهمية:** `[REMOTE@sha]` > `[LOCAL-RAW]` > `[NOTION-DECISION]`
+
+## 📊 حالة الجودة الحالية (آخر قياس في 2026-09-09)
+
+| البند | القياس | الحالة |
+|---|---|:---:|
+| عدد الاختبارات | 721 اختبار | ✅ |
+| ملفات الاختبار | 146 ملف | ✅ |
+| أخطاء TypeScript | 0 | ✅ |
+| إصدار قاعدة البيانات | 12 | ✅ |
+| سلامة B-Tree | ok | ✅ |
+
+## 🚨 الثغرات والمحسنات المخططة
+
+من `BLUEPRINT.md`:
+
+1. **تتبع الدفعات وتواريخ الصلاحية** (FEFO - الأقرب انتهاءً يباع أولاً)
+2. **تسعير الجملة والتجزئة التلقائي**
+3. **حساب تكلفة البضاعة المباعة (COGS FIFO)**
+4. **تحسين معالجة النصوص العربية على طابعات ESC/POS**
+5. **وضع الكشك والسرعة الفائقة**
+
+## 📝 ملاحظات هامة
+
+- **لا يتم إهمال أي اختبار:** جميع الاختبارات تعمل، لا يوجد `.skip`
+- **نسبة التغطية:** يتم تتبعها في `quality-baseline.json`
+- **لغة التواصل:** العربية هي اللغة الأساسية للتواصل مع المستخدم
+
+## 🤝 المساهمة
+
+1. أنشئ فرعاً من `main`
+2. قم بإجراء التغييرات
+3. تأكد من أن جميع الاختبارات تعمل بنجاح
+4. قم بإنشاء Pull Request
+5. **الدمج الآلي:** يتم دمج PR فقط بعد نجاح جميع الفحوصات
+
+## 📄 الترخيص
+
+مشروع خاص لـ SuperPOS.
+
+---
+
+> **بناء في الجزائر 🇩🇿 بواسطة BEL AMINE**
