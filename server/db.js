@@ -17,9 +17,9 @@ const authToken = process.env.TURSO_AUTH_TOKEN;
 if (dbUrl || authToken) {
   throw new Error(
     '[DB] TURSO_DATABASE_URL / TURSO_AUTH_TOKEN are set, but the remote Turso ' +
-    'driver is not supported by this build (better-sqlite3 is a local-file driver). ' +
-    'Unset both variables to use the local SQLite database, or run Turso via an ' +
-    'embedded-replica architecture. Refusing to start.'
+      'driver is not supported by this build (better-sqlite3 is a local-file driver). ' +
+      'Unset both variables to use the local SQLite database, or run Turso via an ' +
+      'embedded-replica architecture. Refusing to start.'
   );
 }
 

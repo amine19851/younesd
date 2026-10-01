@@ -125,6 +125,7 @@
     "browserslist": "^4.28.7",
     "baseline-browser-mapping": "^2.11.0",
     "qs": "^6.16.0",
-    "smol-toml": "^1.8.0"
+    "smol-toml": "^1.8.0",
+    "engine.io": "^6.6.11"
   }
 }
