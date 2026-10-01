@@ -16,7 +16,10 @@ console.log('🔒 بدء قائمة تحقق ما قبل الدمج (Pre-Merge C
 
 // 1. Check for exposed secrets
 console.log('\n🔑 1. التحقق من عدم وجود أسرار مكشوفة (Secrets)...');
-const diffStr = run('git diff origin/main..HEAD -- . ":!scripts/pre-merge-checklist.mjs"', true).toLowerCase();
+const diffStr = run(
+  'git diff origin/main..HEAD -- . ":!scripts/pre-merge-checklist.mjs"',
+  true
+).toLowerCase();
 const secretKeywords = ['jwt_secret=', 'api_key=', 'password=', 'token=', 'secret='];
 let foundSecret = false;
 for (const secret of secretKeywords) {
@@ -44,7 +47,9 @@ if (rollup.length === 0) {
 let allGreen = true;
 for (const check of rollup) {
   if (check.conclusion !== 'SUCCESS' && check.status !== 'COMPLETED' && check.state !== 'SUCCESS') {
-    console.error(`❌ الفحص [${check.name || check.context}] لم ينجح. الحالة: ${check.status || check.state} | ${check.conclusion || ''}`);
+    console.error(
+      `❌ الفحص [${check.name || check.context}] لم ينجح. الحالة: ${check.status || check.state} | ${check.conclusion || ''}`
+    );
     allGreen = false;
   } else {
     console.log(`✅ الفحص [${check.name || check.context}] ناجح.`);
