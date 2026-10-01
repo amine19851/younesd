@@ -22,7 +22,7 @@
     "express-rate-limit": "^8.5.2",
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
-    "multer": "^2.3.0",
+    "multer": "^2.4.0",
     "sharp": "^0.35.4",
     "socket.io": "^4.8.3",
     "string-similarity": "^4.0.4",
@@ -40,7 +40,8 @@
     "browserslist": "^4.28.7",
     "baseline-browser-mapping": "^2.11.0",
     "qs": "^6.16.0",
-    "ip-address": ">=10.0.1"
+    "ip-address": "^10.7.2",
+    "engine.io": "^6.6.11"
   },
   "devDependencies": {
     "libsql": "^0.5.29",
