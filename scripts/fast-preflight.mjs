@@ -33,12 +33,12 @@ if (changedFiles.length === 0) {
   process.exit(0);
 }
 
-const jsTsFiles = changedFiles.filter((f) => f.match(/\.(js|mjs|cjs|ts|tsx)$/));
+const jsTsFiles = changedFiles.filter(f => f.match(/\.(js|mjs|cjs|ts|tsx)$/));
 const allTrackedFiles = changedFiles.filter(f => fs.existsSync(path.join(rootDir, f)));
 
 if (allTrackedFiles.length === 0) {
-    console.log('✅ لا توجد ملفات معدلة حالياً موجودة في النظام. مكتمل.');
-    process.exit(0);
+  console.log('✅ لا توجد ملفات معدلة حالياً موجودة في النظام. مكتمل.');
+  process.exit(0);
 }
 
 // 2. Sanity Checks (console.log, .skip, .only)
@@ -109,7 +109,9 @@ if (jsTsFiles.length > 0) {
   try {
     const existingJsTsFiles = jsTsFiles.filter(f => fs.existsSync(path.join(rootDir, f)));
     if (existingJsTsFiles.length > 0) {
-      run(`npx vitest run --passWithNoTests --related ${existingJsTsFiles.join(' ')}`, { stdio: 'inherit' });
+      run(`npx vitest run --passWithNoTests --related ${existingJsTsFiles.join(' ')}`, {
+        stdio: 'inherit',
+      });
       console.log('✅ فحص الاختبارات المرتبطة ناجح.');
     }
   } catch (e) {
@@ -119,4 +121,6 @@ if (jsTsFiles.length > 0) {
 }
 
 console.log('\n🎉 اكتمل الفحص السريع (Fast Preflight) بنجاح!');
-console.log('💡 تذكير: هذا الفحص لا يغني أبداً عن تشغيل `npm run verify:ci` الكامل قبل فتح أي PR فعلي.');
+console.log(
+  '💡 تذكير: هذا الفحص لا يغني أبداً عن تشغيل `npm run verify:ci` الكامل قبل فتح أي PR فعلي.'
+);

@@ -1,0 +1,193 @@
+const express = require('express');
+const { requireRole } = require('../middleware/auth');
+const router = express.Router();
+const { db, recordStockLedgerEntry } = require('../db');
+const { idem } = require('../services/idempotencyService');
+const { io } = require('./ioShim');
+const { ceilToDinarCents } = require('../settlementRounding');
+const { assertValidQuantityValue } = require('../checkoutGuards');
+const { fromCents, toCents, addCents, mulCents } = require('../money');
+const crypto = require('crypto');
+
+// ==========================================
+// POST /api/purchase
+// ==========================================
+router.post('/purchase', requireRole('admin'), (req, res) => {
+  const { products, items, idempotencyKey, supplierId } = req.body;
+  const productsList = products || items;
+  if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+  if (!productsList || !Array.isArray(productsList))
+    return res.status(400).json({ error: 'products/items array required' });
+  const seenOp = idem.findOp(idempotencyKey);
+  if (seenOp)
+    return res.json({ success: true, duplicate: true, ...JSON.parse(seenOp.result_payload) });
+
+  try {
+    let resultDoc;
+    let idMap = {};
+    db.transaction(() => {
+      const docId = 'DOC-PUR-' + crypto.randomUUID();
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+      let totalAmountCents = 0;
+
+      let supplierName = '';
+      if (supplierId) {
+        const supplier = db.prepare('SELECT id, name FROM suppliers WHERE id = ?').get(supplierId);
+        if (!supplier) throw new Error(`Supplier ${supplierId} not found`);
+        supplierName = supplier.name;
+      }
+
+      const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
+      const updateProductStmt = db.prepare(
+        'UPDATE products SET buyPrice=?, shopStock=?, expiryBatches=? WHERE id=?'
+      );
+
+      productsList.forEach(p => {
+        if (p.buyPrice !== undefined && p.buyPrice !== null && Number(p.buyPrice) < 0) {
+          throw new Error('buyPrice cannot be negative');
+        }
+
+        const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
+          productId: p.productId || p.id,
+          isScale: p.isScale === true,
+          barcode: p.barcode,
+        });
+        totalAmountCents = addCents(totalAmountCents, mulCents(toCents(p.buyPrice || 0), qtyAdded));
+        const existing = getProductStmt.get(p.productId || p.id);
+        if (!existing) throw new Error(`Product ${p.productId || p.id} not found`);
+
+        const expiryBatches =
+          typeof existing.expiryBatches === 'string'
+            ? JSON.parse(existing.expiryBatches || '[]')
+            : existing.expiryBatches || [];
+        const incomingBatches =
+          typeof p.expiryBatches === 'string'
+            ? JSON.parse(p.expiryBatches || '[]')
+            : p.expiryBatches || [];
+        const mergedBatches = [...expiryBatches];
+        incomingBatches.forEach(b => {
+          if (!mergedBatches.some(mb => mb.batchNo === b.batchNo)) mergedBatches.push(b);
+        });
+
+        updateProductStmt.run(
+          p.buyPrice,
+          existing.shopStock + qtyAdded,
+          JSON.stringify(mergedBatches),
+          existing.id
+        );
+        if (qtyAdded > 0) {
+          recordStockLedgerEntry(
+            existing.id,
+            'shop',
+            qtyAdded,
+            p.buyPrice || 0,
+            'Purchase Receipt',
+            docId
+          );
+        }
+
+        if (p.batchNumber && p.expiryDate) {
+          const batchId = 'BATCH-' + crypto.randomUUID();
+          const qtyStored = Math.round((p.qtyAdded || 0) * 100);
+          const costC = toCents(p.buyPrice || 0);
+          db.prepare(
+            `
+            INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `
+          ).run(
+            batchId,
+            existing.id,
+            p.batchNumber,
+            p.expiryDate,
+            qtyStored,
+            costC,
+            new Date().toISOString()
+          );
+        }
+      });
+
+      const roundedTotalCents = ceilToDinarCents(totalAmountCents);
+      const totalAmount = fromCents(roundedTotalCents);
+
+      const details = { source: 'Server-Authoritative Purchase', itemsCount: productsList.length };
+      const metadata = supplierId ? { supplierId } : {};
+
+      resultDoc = {
+        id: docId,
+        type: 'purchase',
+        date: nowStr,
+        amount: totalAmount,
+        status: 'posted',
+        details,
+      };
+
+      db.prepare(
+        'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        docId,
+        'purchase',
+        nowStr,
+        totalAmount,
+        'posted',
+        JSON.stringify(details),
+        JSON.stringify(metadata)
+      );
+
+      const insertLedger = db.prepare(
+        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      insertLedger.run(
+        `LED-${docId}-1`,
+        nowStr,
+        'Inventory',
+        totalAmount,
+        0,
+        `وصل استلام مشتريات - ${docId}`,
+        docId
+      );
+
+      const apDesc = supplierName
+        ? `ذمم موردين - ${supplierName} - ${docId}`
+        : `ذمم موردين - ${docId}`;
+
+      insertLedger.run(`LED-${docId}-2`, nowStr, 'AccountsPayable', 0, totalAmount, apDesc, docId);
+
+      if (supplierId) {
+        db.prepare('UPDATE suppliers SET balanceCents = balanceCents + ? WHERE id = ?').run(
+          roundedTotalCents,
+          supplierId
+        );
+      }
+
+      idem.record(idempotencyKey, docId);
+      idem.recordOp(idempotencyKey, JSON.stringify({ document: resultDoc, idMap }));
+    })();
+
+    io.emit('products_delta', db.prepare('SELECT * FROM products').all());
+    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
+    if (supplierId) {
+      io.emit(
+        'suppliers_updated',
+        db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
+      );
+    }
+    res.json({ success: true, document: resultDoc, idMap });
+  } catch (error) {
+    if (error && error.code === 'INVALID_QTY') {
+      return res.status(400).json({ success: false, code: 'INVALID_QTY', error: 'كمية غير صالحة' });
+    }
+    if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      const again = idem.findOp(idempotencyKey);
+      if (again)
+        return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+    }
+    res.status(500).json({ error: 'Transaction Failed', details: error.message });
+  }
+});
+
+module.exports = { router };

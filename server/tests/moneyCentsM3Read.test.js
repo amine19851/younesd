@@ -37,14 +37,14 @@ describe('M3 application read-path migration', () => {
     expect(posRoutes).toContain("requireCents(c, 'creditBalanceCents', `زبون ${c.name}`)");
   });
 
-  test('inventoryRoutes.js ledger prefers debitCents and creditCents', () => {
+  test('customerRoutes.js ledger prefers debitCents and creditCents', () => {
     const invRoutes = fs.readFileSync(
       path.join(
         process.cwd().endsWith('server')
           ? process.cwd()
           : require('path').join(process.cwd(), 'server'),
         'routes',
-        'inventoryRoutes.js'
+        'customerRoutes.js'
       ),
       'utf8'
     );

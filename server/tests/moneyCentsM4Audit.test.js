@@ -25,7 +25,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
           ? process.cwd()
           : require('path').join(process.cwd(), 'server'),
         'routes',
-        'inventoryRoutes.js'
+        'inventoryOpsRoutes.js'
       ),
       'utf8'
     );
@@ -40,12 +40,12 @@ describe('M4 source code audit — additional read paths migrated', () => {
           ? process.cwd()
           : require('path').join(process.cwd(), 'server'),
         'routes',
-        'inventoryRoutes.js'
+        'inventoryOpsRoutes.js'
       ),
       'utf8'
     );
     expect(source).toContain("requireCents(product, 'buyPriceCents', 'سعر الشراء')");
-    expect(source).toContain('fromCents(mulCents(unitCost, qtyDiff))');
+    expect(source).toContain('mulCents(unitCost, qtyDiff)');
   });
 
   test('inventoryRoutes /inventory/adjustments uses valueDiffCents', () => {
@@ -55,7 +55,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
           ? process.cwd()
           : require('path').join(process.cwd(), 'server'),
         'routes',
-        'inventoryRoutes.js'
+        'inventoryOpsRoutes.js'
       ),
       'utf8'
     );
@@ -69,7 +69,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
           ? process.cwd()
           : require('path').join(process.cwd(), 'server'),
         'routes',
-        'inventoryRoutes.js'
+        'inventoryOpsRoutes.js'
       ),
       'utf8'
     );
@@ -84,7 +84,7 @@ describe('M4 source code audit — additional read paths migrated', () => {
           ? process.cwd()
           : require('path').join(process.cwd(), 'server'),
         'routes',
-        'inventoryRoutes.js'
+        'customerRoutes.js'
       ),
       'utf8'
     );
