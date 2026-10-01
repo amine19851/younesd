@@ -6,13 +6,7 @@ const { idem } = require('../services/idempotencyService');
 const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
-const {
-  requireCents,
-  fromCents,
-  toCents,
-  addCents,
-  mulCents,
-} = require('../money');
+const { fromCents, toCents, addCents, mulCents } = require('../money');
 const crypto = require('crypto');
 
 // ==========================================

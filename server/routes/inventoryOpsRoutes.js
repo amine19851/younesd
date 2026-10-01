@@ -1,21 +1,12 @@
 const express = require('express');
 const { requireRole } = require('../middleware/auth');
-const { asyncHandler } = require('../middleware/asyncHandler');
 const router = express.Router();
 const { db, recordStockLedgerEntry } = require('../db');
-const { idem } = require('../services/idempotencyService');
 const { logAudit } = require('../services/auditService');
 const { io } = require('./ioShim');
-const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
-const {
-  requireCents,
-  fromCents,
-  toCents,
-  addCents,
-  mulCents,
-} = require('../money');
+const { requireCents, fromCents, mulCents } = require('../money');
 
 // ==========================================
 // POST /api/inventory/pack-unpack

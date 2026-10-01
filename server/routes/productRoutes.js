@@ -5,12 +5,8 @@ const { validateProduct } = require('../middleware/validate');
 const router = express.Router();
 const { db, recordStockLedgerEntry } = require('../db');
 const { idem } = require('../services/idempotencyService');
-const { logAudit } = require('../services/auditService');
 const { io } = require('./ioShim');
-const {
-  normalizeSalePriceDinars,
-  validatePricing,
-} = require('../money');
+const { normalizeSalePriceDinars, validatePricing } = require('../money');
 
 // ==========================================
 // GET /api/products
