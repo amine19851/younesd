@@ -205,7 +205,7 @@ router.post('/settings', requireRole('admin'), (req, res) => {
         if (key === '_secrets') continue; // Don't save the _secrets flag object itself
 
         // Skip writing empty secrets to prevent accidental wipes
-        if (SECRET_SETTING_KEYS.has(key)) {
+        if (isSecretSettingKey(key)) {
           const strVal = String(value || '').trim();
           if (!strVal) continue; // If blank, keep whatever is already in DB
         }

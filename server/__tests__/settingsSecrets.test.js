@@ -187,4 +187,57 @@ describe('Settings secret keys (F-01)', () => {
       expect(res.body.settings._secrets.admin_recovery_key_set).toBe(true);
     });
   });
+
+  describe('POST /api/settings', () => {
+    const valueOf = key => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
+
+    it('admin writes a normal setting', async () => {
+      const res = await request(app)
+        .post('/api/settings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ storeName: 'New Name' });
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(valueOf('storeName')).toBe('New Name');
+    });
+
+    it('admin blank secret does not wipe the stored value', async () => {
+      const res = await request(app)
+        .post('/api/settings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ geminiApiKey: '' });
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(valueOf('geminiApiKey')).toBe(FAKE_SECRET);
+    });
+
+    it('admin blank admin_recovery_key does not wipe the stored hash', async () => {
+      const res = await request(app)
+        .post('/api/settings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ admin_recovery_key: '' });
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(valueOf('admin_recovery_key')).toBe(FAKE_RECOVERY_HASH);
+    });
+
+    it('admin writes a new non-blank secret', async () => {
+      const res = await request(app)
+        .post('/api/settings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ geminiApiKey: 'FAKE-NEW-456' });
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(valueOf('geminiApiKey')).toBe('FAKE-NEW-456');
+    });
+
+    it('manager is rejected and nothing changes', async () => {
+      const res = await request(app)
+        .post('/api/settings')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ storeName: 'X' });
+      expect(res.status).toBe(403);
+      expect(valueOf('storeName')).toBe('Corner Shop');
+    });
+  });
 });
