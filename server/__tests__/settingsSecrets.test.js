@@ -54,9 +54,12 @@ describe('Settings secret keys (F-01)', () => {
     `
     ).run(managerHash);
 
-    const adminId = db.prepare("SELECT id FROM app_users WHERE username = 'admin_secrets'").get().id;
-    const managerId =
-      db.prepare("SELECT id FROM app_users WHERE username = 'manager_secrets'").get().id;
+    const adminId = db
+      .prepare("SELECT id FROM app_users WHERE username = 'admin_secrets'")
+      .get().id;
+    const managerId = db
+      .prepare("SELECT id FROM app_users WHERE username = 'manager_secrets'")
+      .get().id;
     adminToken = tokenFor(adminId, 'admin_secrets', 'admin');
     managerToken = tokenFor(managerId, 'manager_secrets', 'manager');
 
