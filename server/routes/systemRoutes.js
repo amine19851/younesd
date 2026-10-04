@@ -137,6 +137,7 @@ router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => 
 });
 
 const { isSecretSettingKey } = require('../services/settingsSecrets');
+const { mergeProducts, MergeError } = require('../services/productMergeService');
 
 const PUBLIC_SETTING_KEYS = new Set([
   'storeName', // Needed for printing receipts and displaying the shop name
@@ -454,38 +455,14 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
 
 router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
   const { targetProductId, sourceProductIds } = req.body;
-  if (
-    !targetProductId ||
-    !sourceProductIds ||
-    !Array.isArray(sourceProductIds) ||
-    sourceProductIds.length === 0
-  ) {
-    return res.status(400).json({ success: false, error: 'معلمات غير صالحة' });
-  }
   try {
-    db.transaction(() => {
-      const placeholders = sourceProductIds.map(() => '?').join(',');
-      const sources = db
-        .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
-        .all(...sourceProductIds);
-      let totalShopStock = 0;
-      let totalWarehouseStock = 0;
-      for (const src of sources) {
-        totalShopStock += src.shopStock || 0;
-        totalWarehouseStock += src.warehouseStock || 0;
-      }
-      if (totalShopStock > 0 || totalWarehouseStock > 0) {
-        db.prepare(
-          `UPDATE products SET shopStock = shopStock + ?, warehouseStock = warehouseStock + ? WHERE id = ?`
-        ).run(totalShopStock, totalWarehouseStock, targetProductId);
-      }
-      db.prepare(`DELETE FROM products WHERE id IN (${placeholders})`).run(...sourceProductIds);
-    })();
+    const { merged } = mergeProducts(db, { targetProductId, sourceProductIds });
     const updatedProducts = db.prepare('SELECT * FROM products').all();
     io.emit('products_updated', updatedProducts);
-    res.json({ success: true });
+    res.json({ success: true, merged });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    const status = err instanceof MergeError ? err.status : 500;
+    res.status(status).json({ success: false, error: err.message });
   }
 });
 

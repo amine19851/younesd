@@ -1,0 +1,250 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+const express = require('express');
+const request = require('supertest');
+
+// Set env vars BEFORE requiring any application code (same pattern as
+// server/__tests__/settingsSecrets.test.js)
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-merge-test-'));
+process.env.DATABASE_DIR = tempDir;
+process.env.NODE_ENV = 'merge-test';
+process.env.E2E_TEST = '1';
+process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
+
+const { authMiddleware } = require('../middleware/auth');
+const systemRoutes = require('../routes/systemRoutes');
+const { MAX_SOURCES } = require('../services/productMergeService');
+
+const MERGE_URL = '/api/system/doctor/merge';
+
+describe('POST /api/system/doctor/merge (F-10)', () => {
+  let db;
+  let app;
+
+  const tokenFor = (uid, username, role) =>
+    jwt.sign({ uid, username, role, tokenVersion: 1 }, process.env.JWT_SECRET, {
+      expiresIn: '1d',
+    });
+
+  let adminToken;
+  let managerToken;
+
+  const addProduct = (name, shopStock, warehouseStock) => {
+    const info = db
+      .prepare(
+        `
+        INSERT INTO products (name, barcode, category, buyPrice, sellPrice, shopStock, warehouseStock, minStock)
+        VALUES (?, ?, 'test', 100, 150, ?, ?, 0)
+      `
+      )
+      .run(name, `bc-${name}`, shopStock, warehouseStock);
+    return info.lastInsertRowid;
+  };
+
+  const productRow = id => db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+  const exists = id => Boolean(productRow(id));
+  const stock = id => {
+    const row = productRow(id);
+    return row ? { shop: row.shopStock, warehouse: row.warehouseStock } : null;
+  };
+
+  beforeAll(() => {
+    const dbModule = require('../db');
+    db = dbModule.db;
+
+    const adminHash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
+    db.prepare(
+      `
+      INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password, token_version)
+      VALUES ('admin_merge', ?, 'admin', 'Admin Merge', 'active', 0, 1)
+    `
+    ).run(adminHash);
+    const managerHash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
+    db.prepare(
+      `
+      INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password, token_version)
+      VALUES ('manager_merge', ?, 'manager', 'Manager Merge', 'active', 0, 1)
+    `
+    ).run(managerHash);
+
+    const adminId = db.prepare("SELECT id FROM app_users WHERE username = 'admin_merge'").get().id;
+    const managerId = db
+      .prepare("SELECT id FROM app_users WHERE username = 'manager_merge'")
+      .get().id;
+    adminToken = tokenFor(adminId, 'admin_merge', 'admin');
+    managerToken = tokenFor(managerId, 'manager_merge', 'manager');
+
+    app = express();
+    app.use(express.json());
+    app.use('/api', (req, res, next) => {
+      if (req.headers.authorization) {
+        authMiddleware(req, res, next);
+      } else {
+        next();
+      }
+    });
+    app.use('/api', systemRoutes.router);
+  });
+
+  afterAll(() => {
+    try {
+      db.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  beforeEach(() => {
+    db.prepare('DELETE FROM products').run();
+  });
+
+  it('happy path: source stock is summed into the target and sources are deleted', async () => {
+    const target = addProduct('keep', 10, 5);
+    const a = addProduct('dupA', 3, 4);
+    const b = addProduct('dupB', 1, 2);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [a, b] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.merged).toBe(2);
+    expect(stock(target)).toEqual({ shop: 14, warehouse: 11 });
+    expect(exists(a)).toBe(false);
+    expect(exists(b)).toBe(false);
+  });
+
+  it('target listed as a source survives with unchanged stock', async () => {
+    const target = addProduct('keep', 10, 5);
+    const a = addProduct('dupA', 3, 4);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [target, a] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.merged).toBe(1);
+    expect(exists(target)).toBe(true);
+    expect(stock(target)).toEqual({ shop: 13, warehouse: 9 });
+    expect(exists(a)).toBe(false);
+  });
+
+  it('missing target: 404 and every source is untouched', async () => {
+    const a = addProduct('dupA', 3, 4);
+    const b = addProduct('dupB', 1, 2);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: 999999, sourceProductIds: [a, b] });
+
+    expect(res.status).toBe(404);
+    expect(res.body.success).toBe(false);
+    expect(stock(a)).toEqual({ shop: 3, warehouse: 4 });
+    expect(stock(b)).toEqual({ shop: 1, warehouse: 2 });
+  });
+
+  it('one missing source: 404 and nothing is deleted', async () => {
+    const target = addProduct('keep', 10, 5);
+    const a = addProduct('dupA', 3, 4);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [a, 999998] });
+
+    expect(res.status).toBe(404);
+    expect(exists(a)).toBe(true);
+    expect(stock(a)).toEqual({ shop: 3, warehouse: 4 });
+    expect(stock(target)).toEqual({ shop: 10, warehouse: 5 });
+  });
+
+  it('duplicate source ids are counted once', async () => {
+    const target = addProduct('keep', 10, 5);
+    const a = addProduct('dupA', 3, 4);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [a, a, a] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.merged).toBe(1);
+    expect(stock(target)).toEqual({ shop: 13, warehouse: 9 });
+  });
+
+  it('string ids are accepted', async () => {
+    const target = addProduct('keep', 10, 5);
+    const a = addProduct('dupA', 3, 4);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: String(target), sourceProductIds: [String(a)] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.merged).toBe(1);
+    expect(stock(target)).toEqual({ shop: 13, warehouse: 9 });
+    expect(exists(a)).toBe(false);
+  });
+
+  it('non-integer id: 400 and nothing changes', async () => {
+    const target = addProduct('keep', 10, 5);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [1.5] });
+
+    expect(res.status).toBe(400);
+    expect(res.body.success).toBe(false);
+    expect(stock(target)).toEqual({ shop: 10, warehouse: 5 });
+  });
+
+  it('empty source list: 400', async () => {
+    const target = addProduct('keep', 10, 5);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [] });
+
+    expect(res.status).toBe(400);
+    expect(stock(target)).toEqual({ shop: 10, warehouse: 5 });
+  });
+
+  it('over 200 sources: 400 and nothing is deleted', async () => {
+    const target = addProduct('keep', 1, 1);
+    const sources = Array.from({ length: MAX_SOURCES + 1 }, (_, i) => addProduct(`bulk${i}`, 1, 1));
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: sources });
+
+    expect(res.status).toBe(400);
+    expect(sources.every(exists)).toBe(true);
+  });
+
+  it('manager is rejected with 403', async () => {
+    const target = addProduct('keep', 10, 5);
+    const a = addProduct('dupA', 3, 4);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ targetProductId: target, sourceProductIds: [a] });
+
+    expect(res.status).toBe(403);
+    expect(exists(a)).toBe(true);
+    expect(stock(target)).toEqual({ shop: 10, warehouse: 5 });
+  });
+});
