@@ -2,7 +2,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import Database from 'libsql';
+import Database from 'better-sqlite3';
 import { runBackup, restoreBackup } from '../services/backupService.js';
 import { db } from '../db.js';
 

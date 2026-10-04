@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import Database from 'libsql';
+import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
