@@ -111,7 +111,7 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
         };
         fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
-        console.log(`📦 ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
+        console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
         rotateBackups(30);
         resolve(destPath);
       } catch (err) {
