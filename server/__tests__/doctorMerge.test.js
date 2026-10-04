@@ -72,8 +72,9 @@ describe('POST /api/system/doctor/merge (F-10)', () => {
     ).run(managerHash);
 
     const adminId = db.prepare("SELECT id FROM app_users WHERE username = 'admin_merge'").get().id;
-    const managerId = db.prepare("SELECT id FROM app_users WHERE username = 'manager_merge'").get()
-      .id;
+    const managerId = db
+      .prepare("SELECT id FROM app_users WHERE username = 'manager_merge'")
+      .get().id;
     adminToken = tokenFor(adminId, 'admin_merge', 'admin');
     managerToken = tokenFor(managerId, 'manager_merge', 'manager');
 

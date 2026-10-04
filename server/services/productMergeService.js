@@ -60,7 +60,9 @@ function mergeProducts(db, { targetProductId, sourceProductIds }) {
     }
 
     const placeholders = sources.map(() => '?').join(',');
-    const found = db.prepare(`SELECT * FROM products WHERE id IN (${placeholders})`).all(...sources);
+    const found = db
+      .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+      .all(...sources);
     if (found.length !== sources.length) {
       const foundIds = new Set(found.map(r => r.id));
       const missing = sources.filter(id => !foundIds.has(id));
