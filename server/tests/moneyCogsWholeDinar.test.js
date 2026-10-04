@@ -8,7 +8,7 @@ process.env.NODE_ENV = 'test';
 process.env.DATABASE_DIR = tempDir;
 process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
 
-import Database from 'libsql';
+import Database from 'better-sqlite3';
 
 describe('PR-D1 COGS Whole Dinar', () => {
   let testServer;

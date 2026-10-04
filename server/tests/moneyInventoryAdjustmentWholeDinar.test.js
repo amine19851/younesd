@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
-import Database from 'libsql';
+import Database from 'better-sqlite3';
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-d2plus-fix-test-'));
 process.env.NODE_ENV = 'test';

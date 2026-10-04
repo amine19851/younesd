@@ -4,7 +4,7 @@
  * يعمل مع قاعدة بيانات مؤقتة معزولة لكل اختبار.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import Database from 'libsql';
+import Database from 'better-sqlite3';
 import {
   createSession,
   touchSession,
