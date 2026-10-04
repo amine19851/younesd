@@ -136,13 +136,7 @@ router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => 
   }
 });
 
-const SECRET_SETTING_KEYS = new Set([
-  'gemini_api_key',
-  'geminiApiKey',
-  'api_key',
-  'apiKey',
-  'openai_api_key',
-]);
+const { isSecretSettingKey } = require('../services/settingsSecrets');
 
 const PUBLIC_SETTING_KEYS = new Set([
   'storeName', // Needed for printing receipts and displaying the shop name
@@ -178,7 +172,7 @@ router.get('/settings', (req, res) => {
 
     for (const r of rows) {
       if (isAdminOrManager) {
-        if (SECRET_SETTING_KEYS.has(r.key)) {
+        if (isSecretSettingKey(r.key)) {
           secretsStatus[`${r.key}_set`] = !!(r.value && String(r.value).trim());
         } else {
           safe[r.key] = r.value;
@@ -211,7 +205,7 @@ router.post('/settings', requireRole('admin'), (req, res) => {
         if (key === '_secrets') continue; // Don't save the _secrets flag object itself
 
         // Skip writing empty secrets to prevent accidental wipes
-        if (SECRET_SETTING_KEYS.has(key)) {
+        if (isSecretSettingKey(key)) {
           const strVal = String(value || '').trim();
           if (!strVal) continue; // If blank, keep whatever is already in DB
         }
@@ -229,6 +223,9 @@ router.post('/settings', requireRole('admin'), (req, res) => {
 // 2b. Domain-scoped settings (Modular Settings Architecture)
 router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
   try {
+    if (isSecretSettingKey(req.params.domain)) {
+      return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(req.params.domain);
     if (!row) {
       return res.json({ success: true, data: null });
