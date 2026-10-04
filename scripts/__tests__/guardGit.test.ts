@@ -5,7 +5,7 @@
 // A throwaway repo is mandatory: in CI the checkout is a detached HEAD, so
 // asserting against the real working branch would be non-deterministic.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,9 +14,21 @@ const GUARD = resolve(process.cwd(), 'scripts/guard-git.mjs');
 const ZERO = '0'.repeat(40);
 
 let repo = '';
+let decoyDir = '';
+let originalGitDir: string | undefined;
+
+function cleanEnv() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase().startsWith('GIT_')) {
+      delete env[key];
+    }
+  }
+  return env;
+}
 
 function git(args: string[]): string {
-  const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+  const r = spawnSync('git', args, { cwd: repo, env: cleanEnv(), encoding: 'utf8' });
   if (r.status !== 0) {
     throw new Error('git ' + args.join(' ') + ' failed: ' + String(r.stderr));
   }
@@ -26,14 +38,28 @@ function git(args: string[]): string {
 function runGuard(mode: string, stdin: string) {
   return spawnSync(process.execPath, [GUARD, mode], {
     cwd: repo,
+    env: cleanEnv(),
     input: stdin,
     encoding: 'utf8',
   });
 }
 
 beforeAll(() => {
+  decoyDir = mkdtempSync(join(tmpdir(), 'guard-git-decoy-'));
+  originalGitDir = process.env.GIT_DIR;
+  process.env.GIT_DIR = join(decoyDir, 'decoy.git');
+
   repo = mkdtempSync(join(tmpdir(), 'guard-git-'));
   git(['init', '--initial-branch=main']);
+
+  const absoluteGitDir = realpathSync(git(['rev-parse', '--absolute-git-dir']));
+  const realRepo = realpathSync(repo);
+  if (!absoluteGitDir.toLowerCase().startsWith(realRepo.toLowerCase())) {
+    throw new Error(
+      `Isolation failed: absolute git dir ${absoluteGitDir} does not start with repo dir ${realRepo}`
+    );
+  }
+
   git(['config', 'user.email', 'guard-test@example.com']);
   git(['config', 'user.name', 'Guard Test']);
   writeFileSync(join(repo, 'a.txt'), 'one\n');
@@ -42,7 +68,13 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  if (originalGitDir === undefined) {
+    delete process.env.GIT_DIR;
+  } else {
+    process.env.GIT_DIR = originalGitDir;
+  }
   if (repo) rmSync(repo, { recursive: true, force: true });
+  if (decoyDir) rmSync(decoyDir, { recursive: true, force: true });
 });
 
 describe('guard-git.mjs push mode', () => {
