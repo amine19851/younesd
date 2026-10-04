@@ -39,7 +39,9 @@ describe('Backup Live Writes and Atomic Publish (F-12)', () => {
       }
     });
     try {
-      db.exec(`DROP TABLE IF EXISTS test_live_a; DROP TABLE IF EXISTS test_live_b;`);
+      db.exec(
+        `DROP TABLE IF EXISTS test_live_a; DROP TABLE IF EXISTS test_live_b; DROP TABLE IF EXISTS test_wal_block;`
+      );
     } catch {
       /* ignore */
     }
@@ -140,5 +142,50 @@ describe('Backup Live Writes and Atomic Publish (F-12)', () => {
 
     const manifest = JSON.parse(fs.readFileSync(dest + '.manifest.json', 'utf8'));
     expect(manifest.integrity).toBe('ok');
+  });
+  it('T4: WAL-blocked checkpoint', async () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS test_wal_block (id INTEGER PRIMARY KEY, val TEXT);
+      DELETE FROM test_wal_block;
+      INSERT INTO test_wal_block (val) VALUES ('base');
+    `);
+
+    // Open a second connection to block WAL checkpoint
+    const readDb = new Database(db.name, { readonly: true });
+
+    try {
+      // Start a read transaction and keep it open
+      readDb.exec('BEGIN; SELECT * FROM test_wal_block;');
+
+      // Insert N rows via the primary connection
+      const insertWal = db.prepare('INSERT INTO test_wal_block (val) VALUES (?)');
+      db.transaction(() => {
+        for (let i = 0; i < 50; i++) {
+          insertWal.run('wal_row_' + i);
+        }
+      })();
+
+      // The new rows are stuck in the WAL because checkpoint is blocked
+      const dest = getTempPath('test_wal_blocked', '.db');
+      await runBackup(true, dest, { minBytes: 0 });
+
+      // Assert the backup contains the base row + 50 new rows
+      const backupDb = new Database(dest, { readonly: true });
+      const count = backupDb.prepare('SELECT COUNT(*) as c FROM test_wal_block').get().c;
+      const integrityRes = backupDb.pragma('integrity_check', { simple: true });
+      const integrity = integrityRes?.integrity_check ?? integrityRes;
+      backupDb.close();
+
+      expect(integrity).toBe('ok');
+      expect(count).toBe(51); // 1 base + 50 new
+    } finally {
+      // Close the read transaction and connection
+      try {
+        readDb.exec('ROLLBACK;');
+      } catch {
+        /* ignore */
+      }
+      readDb.close();
+    }
   });
 });
