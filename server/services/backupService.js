@@ -84,34 +84,21 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
 
 function runBackup(isManual = false, overrideDest = null, options = { minBytes: 10240 }) {
   try {
-    // Before each backup: checkpoint WAL
-    db.pragma('wal_checkpoint(TRUNCATE)');
-
     const now = new Date();
     const timestamp = now.toISOString().replace(/T/, '-').replace(/:/g, '').split('.')[0]; // YYYY-MM-DD-HHmmss
     const destPath = overrideDest || path.join(backupsDir, `superpos-${timestamp}.db`);
+    const partialPath = destPath + '.partial';
 
-    // libsql doesn't implement db.backup yet, so we use file copying for local DBs.
-    // If it's remote, we don't need backups anyway.
     return new Promise((resolve, reject) => {
       try {
-        fs.copyFileSync(
-          path.join(process.env.DATABASE_DIR || path.join(__dirname, '..'), 'database.sqlite'),
-          destPath
-        );
-        resolve();
-      } catch (e) {
-        reject(e);
-      }
-    })
-      .then(() => {
-        let verifyResult;
-        try {
-          verifyResult = verifyBackupFile(destPath, db, options.minBytes);
-        } catch (verifyErr) {
-          if (fs.existsSync(destPath)) fs.unlinkSync(destPath); // Clean up failed backup file
-          throw verifyErr;
-        }
+        if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+
+        // Take a consistent snapshot using SQLite's VACUUM INTO. This reads safely through the WAL.
+        db.prepare('VACUUM INTO ?').run(partialPath);
+
+        const verifyResult = verifyBackupFile(partialPath, db, options.minBytes);
+
+        fs.renameSync(partialPath, destPath);
 
         const manifest = {
           createdAt: now.toISOString(),
@@ -124,14 +111,23 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
         };
         fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
-        console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
-        rotateBackups(30); // Keep last 30 backups
-        return destPath;
-      })
-      .catch(err => {
-        logError('BackupTask', err);
-        throw err;
-      });
+        console.log(`📦 ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
+        rotateBackups(30);
+        resolve(destPath);
+      } catch (err) {
+        if (fs.existsSync(partialPath)) {
+          try {
+            fs.unlinkSync(partialPath);
+          } catch {
+            /* ignore */
+          }
+        }
+        reject(err);
+      }
+    }).catch(err => {
+      logError('BackupTask', err);
+      throw err;
+    });
   } catch (err) {
     logError('BackupTaskInit', err);
     throw err;
