@@ -39,7 +39,9 @@ describe('Backup Live Writes and Atomic Publish (F-12)', () => {
       }
     });
     try {
-      db.exec(`DROP TABLE IF EXISTS test_live_a; DROP TABLE IF EXISTS test_live_b;`);
+      db.exec(
+        `DROP TABLE IF EXISTS test_live_a; DROP TABLE IF EXISTS test_live_b; DROP TABLE IF EXISTS test_wal_block;`
+      );
     } catch {
       /* ignore */
     }
