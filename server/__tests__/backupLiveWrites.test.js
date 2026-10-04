@@ -180,7 +180,9 @@ describe('Backup Live Writes and Atomic Publish (F-12)', () => {
       // Close the read transaction and connection
       try {
         readDb.exec('ROLLBACK;');
-      } catch {}
+      } catch {
+        /* ignore */
+      }
       readDb.close();
     }
   });
