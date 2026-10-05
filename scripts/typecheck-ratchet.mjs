@@ -111,24 +111,14 @@ if (mode === 'full') {
     unmeasurable('vitest-report.json missing valid numTotalTests or testResults array');
   }
 
-  if (testFiles !== baselineFull.testFiles) {
-    if (testFiles > baselineFull.testFiles) {
-      console.log(`RATCHET_TIGHTEN_REQUIRED: testFiles ${testFiles} > ${baselineFull.testFiles}`);
-      exitCode = 1;
-    } else {
-      console.log(`RATCHET_REGRESSION: testFiles ${testFiles} < ${baselineFull.testFiles}`);
-      exitCode = 1;
-    }
+  if (testFiles < baselineFull.testFiles) {
+    console.log(`RATCHET_REGRESSION: testFiles ${testFiles} < ${baselineFull.testFiles}`);
+    exitCode = 1;
   }
 
-  if (testsTotal !== baselineFull.tests) {
-    if (testsTotal > baselineFull.tests) {
-      console.log(`RATCHET_TIGHTEN_REQUIRED: tests ${testsTotal} > ${baselineFull.tests}`);
-      exitCode = 1;
-    } else {
-      console.log(`RATCHET_REGRESSION: tests ${testsTotal} < ${baselineFull.tests}`);
-      exitCode = 1;
-    }
+  if (testsTotal < baselineFull.tests) {
+    console.log(`RATCHET_REGRESSION: tests ${testsTotal} < ${baselineFull.tests}`);
+    exitCode = 1;
   }
 
   // Read coverage

@@ -1,0 +1,45 @@
+name: PR Guard (Advisory)
+
+# Advisory PR Guard
+# Protects against agent mistakes (agents push under the owner account).
+# This is NOT a security boundary.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+jobs:
+  audit:
+    name: Audit PR changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check for protected files
+        run: |
+          set -e
+          CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }} HEAD)
+          PROTECTED_TOUCHED=false
+          for file in $CHANGED_FILES; do
+            if [[ "$file" == "AGENTS.md" ]] || [[ "$file" == ".github/workflows/"* ]] || [[ "$file" == "quality-baseline.json" ]]; then
+              echo "Protected file touched: $file"
+              PROTECTED_TOUCHED=true
+            fi
+          done
+          if [ "$PROTECTED_TOUCHED" = true ]; then
+            if ! echo "${{ toJSON(github.event.pull_request.labels.*.name) }}" | grep -q "owner-approved"; then
+              echo "CRITICAL: Protected files modified without 'owner-approved' label."
+              exit 1
+            fi
+          fi
+
+      - name: Check for skipped or focused tests
+        run: |
+          set -e
+          # Check diff for additions containing .skip, .only, xit, or xdescribe
+          DIFF=$(git diff -U0 origin/${{ github.base_ref }} HEAD -- '*.js' '*.ts' '*.jsx' '*.tsx')
+          if echo "$DIFF" | grep -E '^\+.*(\.skip|\.only|xit\(|xdescribe\()'; then
+            echo "CRITICAL: Found added .skip, .only, xit, or xdescribe in test files."
+            exit 1
+          fi
