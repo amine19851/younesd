@@ -20,46 +20,43 @@ async function login(page) {
 }
 
 test.beforeAll(async ({ request }) => {
-  // Try default migration PIN '1234' first
   let loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
-    data: {
-      userId: 1,
-      pin: '1234',
-    },
+    data: { userId: 1, pin: '1234' },
   });
 
-  // If already changed, try the new PIN
-  if (!loginRes.ok()) {
-    loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
-      data: {
-        userId: 1,
-        pin: process.env.E2E_PASS || '0000',
-      },
-    });
-  }
   if (loginRes.ok()) {
-    // The session cookie is automatically handled by Playwright request context
-    await request.post('http://localhost:3000/api/products', {
-      data: {
-        name: 'E2E Test Product',
-        buyPrice: 100,
-        sellPrice: 150,
-        barcode: 'E2E-999',
-        shopStock: 1000,
-        status: 'good',
-      },
+    const changeRes = await request.post('http://localhost:3000/api/auth/change-pin', {
+      data: { currentPin: '1234', newPin: process.env.E2E_PASS || '0000' },
     });
-
-    // Also, reset must_change_credentials to 0 so we can access POS screen
-    await request.post('http://localhost:3000/api/auth/change-pin', {
-      data: {
-        currentPin: '1234',
-        newPin: process.env.E2E_PASS || '0000',
-      },
-    });
+    if (!changeRes.ok())
+      throw new Error(`Change PIN failed: ${changeRes.status()} ${await changeRes.text()}`);
   } else {
-    console.error('Setup: Login failed:', loginRes.status());
+    loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
+      data: { userId: 1, pin: process.env.E2E_PASS || '0000' },
+    });
+    if (!loginRes.ok())
+      throw new Error(`Login failed: ${loginRes.status()} ${await loginRes.text()}`);
   }
+
+  const prodRes = await request.post('http://localhost:3000/api/products', {
+    data: {
+      name: 'E2E Test Product',
+      buyPrice: 100,
+      sellPrice: 150,
+      barcode: 'E2E-999',
+      shopStock: 1000,
+      status: 'good',
+    },
+  });
+  if (!prodRes.ok())
+    throw new Error(`Product create failed: ${prodRes.status()} ${await prodRes.text()}`);
+
+  const getRes = await request.get('http://localhost:3000/api/products');
+  if (!getRes.ok())
+    throw new Error(`Product get failed: ${getRes.status()} ${await getRes.text()}`);
+  const prods = await getRes.json();
+  if (!prods.find((p: { barcode: string }) => p.barcode === 'E2E-999'))
+    throw new Error('E2E-999 not found');
 });
 
 test('online sale completes', async ({ page }) => {
