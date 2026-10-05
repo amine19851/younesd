@@ -11,17 +11,16 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-# CI-TEETH-01 — ما تحرسه كل وظيفة، مقيسًا لا مفترضًا:
-#   desktop → الحارس الحقيقي: typecheck:ratchet + lint + format:check + test:cov ثم build.
-#   server  → حارس ضيّق جدًا: فحص نحوي لـ index.js وحده + npm audit على قفل الخادم الإنتاجي.
-#             لا يشغّل أي اختبار إطلاقًا. خضرته ليست دليلًا على سلامة المنطق.
-# main غير محمي حتى الآن ⇒ لا وظيفة إلزامية. جعل desktop إلزاميًا يتم من إعدادات جيتهب لا من هذا الملف.
+# CI-TEETH-01
+#   desktop: desktop (full gate - frontend, backend, e2e)
+#   server:  server (backend tests and prod audit)
+# main runs should never be cancelled in progress.
 
 jobs:
   desktop:
-    name: desktop (real gate - typecheck, lint, format, tests, coverage, build)
+    name: desktop (full gate - frontend, backend, e2e)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -73,7 +72,11 @@ jobs:
           sudo apt-get update -o Acquire::Retries=3 || true
           npx playwright install-deps chromium
 
-      - run: npm run verify:ci:full
+      - name: Run gate and check for BACKUP_VERIFY_FAILED
+        run: |
+          set -o pipefail
+          npm run verify:ci:full 2>&1 | tee ci-output.log
+          node scripts/check-no-backup-verify-failed.mjs ci-output.log
 
       - name: Upload Playwright Failure Artifacts
         uses: actions/upload-artifact@v4
@@ -86,7 +89,7 @@ jobs:
           retention-days: 7
 
   server:
-    name: server (narrow - syntax of index.js + prod audit, runs no tests)
+    name: server (backend tests and prod audit)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:

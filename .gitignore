@@ -94,3 +94,4 @@ run_retool_architect.bat
 !server/.env.example
 !scripts/fast-preflight.mjs
 !scripts/pre-merge-checklist.mjs
+!scripts/check-no-backup-verify-failed.mjs
