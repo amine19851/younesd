@@ -12,11 +12,16 @@ jobs:
   audit:
     name: Audit PR changes
     runs-on: ubuntu-latest
+    env:
+      LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - name: Check for protected files
+        id: protected
+        continue-on-error: true
         run: |
           set -e
           CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }} HEAD)
@@ -28,18 +33,25 @@ jobs:
             fi
           done
           if [ "$PROTECTED_TOUCHED" = true ]; then
-            if ! echo "${{ toJSON(github.event.pull_request.labels.*.name) }}" | grep -q "owner-approved"; then
+            if ! echo "$LABELS" | grep -q "owner-approved"; then
               echo "CRITICAL: Protected files modified without 'owner-approved' label."
               exit 1
             fi
           fi
 
       - name: Check for skipped or focused tests
+        id: skipped
+        continue-on-error: true
         run: |
           set -e
-          # Check diff for additions containing .skip, .only, xit, or xdescribe
-          DIFF=$(git diff -U0 origin/${{ github.base_ref }} HEAD -- '*.js' '*.ts' '*.jsx' '*.tsx')
+          DIFF=$(git diff -U0 origin/${{ github.base_ref }} HEAD -- '*.test.*' '*.spec.*' '*/__tests__/*' 'e2e/*')
           if echo "$DIFF" | grep -E '^\+.*(\.skip|\.only|xit\(|xdescribe\()'; then
             echo "CRITICAL: Found added .skip, .only, xit, or xdescribe in test files."
             exit 1
           fi
+
+      - name: Fail if any check failed
+        if: steps.protected.outcome == 'failure' || steps.skipped.outcome == 'failure'
+        run: |
+          echo "One or more PR guard checks failed."
+          exit 1

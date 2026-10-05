@@ -76,10 +76,7 @@ jobs:
         run: |
           set -o pipefail
           npm run verify:ci:full 2>&1 | tee ci-output.log
-          if grep -q "BACKUP_VERIFY_FAILED" ci-output.log; then
-            echo "CRITICAL: Backup verify failed detected in logs."
-            exit 1
-          fi
+          node scripts/check-no-backup-verify-failed.mjs ci-output.log
 
       - name: Upload Playwright Failure Artifacts
         uses: actions/upload-artifact@v4
