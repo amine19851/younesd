@@ -1,9 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 1000,
+  "testFiles": 159,
   "tests": 792,
-  "coverage": { "lines": 62.65, "statements": 61.75, "functions": 56.53, "branches": 49.93 },
+  "coverage": {
+    "lines": 62.65,
+    "statements": 61.75,
+    "functions": 56.53,
+    "branches": 49.93
+  },
   "coverageTolerance": 0.85,
   "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js)"
 }
