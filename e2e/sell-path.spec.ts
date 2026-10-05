@@ -64,6 +64,10 @@ test.beforeAll(async ({ request }) => {
 
 test('online sale completes', async ({ page }) => {
   await login(page);
+  // Wait for products to load before searching
+  await expect(page.locator('[data-testid="product-tile"]').first()).toBeVisible({
+    timeout: 15000,
+  });
   await page.locator('input[type="text"]').first().fill('E2E Test Product');
   await page
     .locator('[data-testid="product-tile"]', { hasText: 'E2E Test Product' })
@@ -76,6 +80,10 @@ test('online sale completes', async ({ page }) => {
 
 test('offline sale queues then syncs', async ({ page, context }) => {
   await login(page);
+  // Wait for products to load before searching
+  await expect(page.locator('[data-testid="product-tile"]').first()).toBeVisible({
+    timeout: 15000,
+  });
   await context.setOffline(true);
   await page.locator('input[type="text"]').first().fill('E2E Test Product');
   await page
