@@ -137,6 +137,7 @@ router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => 
 });
 
 const { isSecretSettingKey } = require('../services/settingsSecrets');
+const { SETTINGS_KEY_ALLOWLIST, DOMAIN_ALLOWLIST } = require('../services/settingsAllowlist');
 const { mergeProducts, MergeError } = require('../services/productMergeService');
 
 const PUBLIC_SETTING_KEYS = new Set([
@@ -200,21 +201,28 @@ router.get('/settings', (req, res) => {
 router.post('/settings', requireRole('admin'), (req, res) => {
   const settingsToUpdate = req.body;
   try {
+    const ignoredKeys = [];
     const updateStmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     db.transaction(() => {
       for (const [key, value] of Object.entries(settingsToUpdate)) {
-        if (key === '_secrets') continue; // Don't save the _secrets flag object itself
+        if (key === '_secrets') continue;
 
-        // Skip writing empty secrets to prevent accidental wipes
+        if (!SETTINGS_KEY_ALLOWLIST.has(key)) {
+          ignoredKeys.push(key);
+          continue;
+        }
+
         if (isSecretSettingKey(key)) {
           const strVal = String(value || '').trim();
-          if (!strVal) continue; // If blank, keep whatever is already in DB
+          if (!strVal) continue;
         }
 
         updateStmt.run(key, typeof value === 'string' ? value : JSON.stringify(value));
       }
     })();
-    res.json({ success: true, message: 'Settings saved successfully' });
+    const responsePayload = { success: true, message: 'Settings saved successfully' };
+    if (ignoredKeys.length > 0) responsePayload.ignored = ignoredKeys;
+    res.json(responsePayload);
   } catch (error) {
     console.error('Error saving settings:', error);
     res.status(500).json({ success: false, error: error.message });
@@ -222,10 +230,35 @@ router.post('/settings', requireRole('admin'), (req, res) => {
 });
 
 // 2b. Domain-scoped settings (Modular Settings Architecture)
+// 3. Test Gemini API Key
+router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
+  const { modelName } = req.body;
+  // Load the key strictly from server config/settings
+  const apiKey =
+    db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey')?.value ||
+    process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return res.json({ success: false, message: 'API Key is required.' });
+  }
+  try {
+    const testGenAI = new GoogleGenerativeAI(apiKey);
+    const testModel = testGenAI.getGenerativeModel({ model: modelName || 'gemini-1.5-flash' });
+    const result = await testModel.generateContent('Say exactly: "Gemini API works."');
+    if (result.response.text().includes('works')) {
+      res.json({ success: true, message: 'Connection successful' });
+    } else {
+      res.json({ success: false, message: 'Unexpected response' });
+    }
+  } catch (error) {
+    console.error('Gemini Test Error:', error);
+    res.json({ success: false, message: error.message });
+  }
+});
+
 router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
   try {
-    if (isSecretSettingKey(req.params.domain)) {
-      return res.status(403).json({ success: false, error: 'Forbidden' });
+    if (!DOMAIN_ALLOWLIST.has(req.params.domain) || isSecretSettingKey(req.params.domain)) {
+      return res.status(404).json({ success: false, error: 'Unknown settings domain' });
     }
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(req.params.domain);
     if (!row) {
@@ -245,6 +278,9 @@ router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
 
 router.post('/settings/:domain', requireRole('admin'), (req, res) => {
   try {
+    if (!DOMAIN_ALLOWLIST.has(req.params.domain) || isSecretSettingKey(req.params.domain)) {
+      return res.status(404).json({ success: false, error: 'Unknown settings domain' });
+    }
     const valueToStore = JSON.stringify({
       schemaVersion: 1,
       data: req.body?.data,
