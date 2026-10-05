@@ -140,3 +140,5 @@
 8. **Supply Chain:** The agent must not `npm install` new production packages blindly; package.json changes require explicit human review to prevent supply-chain attacks.
 9. **Protected Branches:** The agent works exclusively on feature branches and does not push directly to main without human consent or a pull request gate.
 10. **Secrets Handling:** Never construct a command that interpolates a live secret value as plaintext (e.g. `$env:API_KEY="..."; command`). Scripts must read secrets exclusively from `.env`. If a secret is ever exposed in any log, command, or chat transcript, treat it as compromised immediately: the owner rotates it at the source before any related work continues — local masking alone is not sufficient.
+
+ 

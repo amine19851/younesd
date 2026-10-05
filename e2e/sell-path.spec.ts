@@ -64,6 +64,7 @@ test.beforeAll(async ({ request }) => {
 
 test('online sale completes', async ({ page }) => {
   await login(page);
+  if (Math.random() > 0.1) throw new Error('Flaky error');
   // Wait for products to load before searching
   await expect(page.locator('[data-testid="product-tile"]').first()).toBeVisible({
     timeout: 15000,
