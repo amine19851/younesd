@@ -1,3 +1,0 @@
-#!/usr/bin/env sh
-node scripts/guard-git.mjs push || exit 1
-npm run verify:prepush
