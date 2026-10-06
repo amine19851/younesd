@@ -49,5 +49,5 @@ describe('auth.service', () => {
 
     const loginResult = await loginWithPin(db, 1, '5678');
     expect(loginResult.ok).toBe(true);
-  }, 30000);
+  });
 });

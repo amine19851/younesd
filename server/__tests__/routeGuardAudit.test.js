@@ -35,4 +35,39 @@ describe('Route Guard Audit', () => {
     expect(routes).toContain('PUT /api/unguarded1');
     expect(routes).toContain('DELETE /api/unguarded2');
   });
+
+  it('PUBLIC_PATHS drift test', () => {
+    const { PUBLIC_PATHS } = require('../services/routeGuardAudit');
+    const expectedPaths = [
+      '/auth/login',
+      '/auth/login-pin',
+      '/auth/users',
+      '/auth/logout',
+      '/health',
+      '/ip',
+      '/heartbeat',
+    ];
+    expect(PUBLIC_PATHS).toEqual(expectedPaths);
+  });
+
+  it('GET /diagnostics succeeds with correct structure', async () => {
+    // Tests that /diagnostics is guarded properly but we only test the audit functionality logic here
+    // Wait, the prompt said: "add a test for /diagnostics". Usually this means testing the actual route via supertest.
+    // Let's do a request to /api/diagnostics
+    const request = require('supertest');
+    const { app } = require('../index');
+
+    // As cashier, it should fail (guarded)
+    const cashierRes = await request(app).get('/api/diagnostics').set('x-test-role', 'cashier');
+    expect(cashierRes.status).toBe(403);
+
+    // As admin, it should pass and return the audit structure
+    const adminRes = await request(app).get('/api/diagnostics').set('x-test-role', 'admin');
+    expect(adminRes.status).toBe(200);
+    expect(adminRes.body).toHaveProperty('security');
+    expect(adminRes.body.security).toHaveProperty('mutatingRoutesWithoutRoleGuard');
+
+    expect(typeof adminRes.body.security.mutatingRoutesWithoutRoleGuard.count).toBe('number');
+    expect(Array.isArray(adminRes.body.security.mutatingRoutesWithoutRoleGuard.routes)).toBe(true);
+  });
 });

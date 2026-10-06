@@ -201,7 +201,10 @@ router.post('/settings', requireRole('admin'), (req, res) => {
       }
     })();
     const responsePayload = { success: true, message: 'Settings saved successfully' };
-    if (ignoredKeys.length > 0) responsePayload.ignored = ignoredKeys;
+    if (ignoredKeys.length > 0) {
+      console.warn('Blocked writing unallowlisted setting keys:', ignoredKeys);
+      responsePayload.ignored = ignoredKeys;
+    }
     res.json(responsePayload);
   } catch (error) {
     console.error('Error saving settings:', error);

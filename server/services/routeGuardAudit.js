@@ -29,7 +29,15 @@ const getUnguardedRoutes = router => {
       if (layer.route) {
         const path = prefix + layer.route.path;
         const methods = Object.keys(layer.route.methods);
-        const middlewares = layer.route.stack.map(s => s.name);
+        const middlewares = layer.route.stack.map(s => {
+          if (s.name && s.name !== '<anonymous>') return s.name;
+          if (s.handle && typeof s.handle === 'function') {
+            const code = s.handle.toString();
+            if (code.includes('req.user.role') || code.includes('requireRole'))
+              return 'requireRole';
+          }
+          return s.name || '';
+        });
 
         methods.forEach(method => {
           if (isUnguardedMutatingRoute(path, method, middlewares)) {

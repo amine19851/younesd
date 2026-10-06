@@ -15,10 +15,18 @@ const PUBLIC_SETTING_KEYS = new Set([
   'creditMarkupPct', // Needed to calculate markup for credit sales in cartLogic
   'defaultMinStock', // Explicitly added
   'barcodeSound', // Explicitly added
+  'lockDate',
+  'allowNegativeStock',
+  'printMode',
+  'printerIp',
+  'printerPort',
+  'autoOpenDrawer',
+  'autoPrintInvoice',
 ]);
 
 const SETTINGS_KEY_ALLOWLIST = new Set([
   ...PUBLIC_SETTING_KEYS,
+  'storeFooter',
 
   // Seeded defaults in server/index.js
   'geminiApiKey',
@@ -32,15 +40,8 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   // Frontend settings UI writable
   'autoBackupLocal',
   'autoSyncCloud',
-  'printMode',
-  'printerIp',
-  'printerPort',
-  'autoPrintInvoice',
-  'autoOpenDrawer',
-  'lockDate',
   'requirePinForVoid',
   'enforceShiftBalance',
-  'allowNegativeStock',
 ]);
 
 const { isTestEnvironment } = require('../lib/isTestEnvironment');
