@@ -41,10 +41,6 @@ app.use(
 
 app.use(corsMiddleware);
 
-// Body parsing: large limit ONLY for image/OCR routes, small default elsewhere.
-app.use(['/api/ocr', '/api/ai/generate'], express.json({ limit: '50mb' }));
-app.use(express.json({ limit: '5mb' }));
-
 // Rate limiting
 const globalLimiter = rateLimit({
   windowMs: 60000,
@@ -70,6 +66,19 @@ app.get('/api/health', (req, res) => {
 const { attachSession } = require('./middleware/attachSession');
 app.use(attachSession);
 app.use('/api', authMiddleware);
+
+app.use(['/api/ocr', '/api/ai/generate'], express.json({ limit: '50mb' }));
+app.use(express.json({ limit: '5mb' }));
+
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Payload Too Large' });
+  }
+  if (err && err.status === 400 && err.name === 'SyntaxError') {
+    return res.status(400).json({ error: 'Bad Request' });
+  }
+  next(err);
+});
 
 // AI routes (ai/generate, ocr/*, predictive-restock, voice-command, upload-bulk, fetch-temp-image, bulk-auto-*)
 const aiRoutes = require('./routes/aiRoutes');

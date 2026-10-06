@@ -50,18 +50,14 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
       /* ignored */
     }
 
-    let unguardedCount = 0;
+    let unguardedRoutes = [];
     try {
-      const routesDir = __dirname;
-      const files = fs.readdirSync(routesDir).filter(f => f.endsWith('.js'));
-      for (const f of files) {
-        const text = fs.readFileSync(path.join(routesDir, f), 'utf8');
-        const mutating = /router\.(post|put|patch|delete)\s*\(/.test(text);
-        const guarded = /requireRole\s*\(/.test(text) || /authMiddleware/.test(text);
-        if (mutating && !guarded) unguardedCount++;
+      const { getUnguardedRoutes } = require('../services/routeGuardAudit');
+      if (req.app && (req.app.router || req.app._router)) {
+        unguardedRoutes = getUnguardedRoutes(req.app.router || req.app._router);
       }
-    } catch {
-      /* ignored */
+    } catch (e) {
+      console.error('Audit error:', e);
     }
 
     const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
@@ -75,7 +71,9 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
         GEMINI_API_KEY_set: !!process.env.GEMINI_API_KEY,
         NODE_ENV: process.env.NODE_ENV || 'undefined',
       },
-      security: { unguardedMutatingRoutes: unguardedCount },
+      security: {
+        mutatingRoutesWithoutRoleGuard: { count: unguardedRoutes.length, routes: unguardedRoutes },
+      },
       backups: { lastBackupFile, count: backupCount },
       uptimeSeconds: process.uptime(),
     });
@@ -137,29 +135,12 @@ router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => 
 });
 
 const { isSecretSettingKey } = require('../services/settingsSecrets');
+const {
+  PUBLIC_SETTING_KEYS,
+  SETTINGS_KEY_ALLOWLIST,
+  DOMAIN_ALLOWLIST,
+} = require('../services/settingsAllowlist');
 const { mergeProducts, MergeError } = require('../services/productMergeService');
-
-const PUBLIC_SETTING_KEYS = new Set([
-  'storeName', // Needed for printing receipts and displaying the shop name
-  'storeAddress', // Needed for printing receipts header
-  'storePhone', // Needed for printing receipts header
-  'taxId', // Needed for official invoices/receipts
-  'currency', // Needed across the app to display prices
-  'taxPercent', // Needed to calculate VAT/taxes on checkout
-  'invoiceFooter', // Needed for printing receipts footer note
-  'paperSize', // Needed for POS print layout sizing (e.g. 80mm vs A4)
-  'showLogoOnInvoice', // Needed for receipt rendering
-  'creditMarkupPct', // Needed to calculate markup for credit sales in cartLogic
-  'defaultMinStock', // Needed for inventory alerts (though cashiers might not need it, it's safe)
-  'barcodeSound', // Needed to toggle sounds on barcode scan in POS
-  'lockDate', // Needed to prevent cashiers from editing old records
-  'allowNegativeStock', // Needed to allow/block checkout when stock is 0
-  'printMode', // ESC/POS print mode (browser, escpos_network, escpos_usb)
-  'printerIp', // Network printer IP address
-  'printerPort', // Network printer TCP port (default 9100)
-  'autoOpenDrawer', // Automatically kick open cash drawer on cash payment
-  'autoPrintInvoice', // Automatically print receipt upon checkout
-]);
 
 // 1. Get all settings
 router.get('/settings', (req, res) => {
@@ -200,21 +181,31 @@ router.get('/settings', (req, res) => {
 router.post('/settings', requireRole('admin'), (req, res) => {
   const settingsToUpdate = req.body;
   try {
+    const ignoredKeys = [];
     const updateStmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     db.transaction(() => {
       for (const [key, value] of Object.entries(settingsToUpdate)) {
-        if (key === '_secrets') continue; // Don't save the _secrets flag object itself
+        if (key === '_secrets') continue;
 
-        // Skip writing empty secrets to prevent accidental wipes
+        if (!SETTINGS_KEY_ALLOWLIST.has(key)) {
+          ignoredKeys.push(key);
+          continue;
+        }
+
         if (isSecretSettingKey(key)) {
           const strVal = String(value || '').trim();
-          if (!strVal) continue; // If blank, keep whatever is already in DB
+          if (!strVal) continue;
         }
 
         updateStmt.run(key, typeof value === 'string' ? value : JSON.stringify(value));
       }
     })();
-    res.json({ success: true, message: 'Settings saved successfully' });
+    const responsePayload = { success: true, message: 'Settings saved successfully' };
+    if (ignoredKeys.length > 0) {
+      console.warn('Blocked writing unallowlisted setting keys:', ignoredKeys);
+      responsePayload.ignored = ignoredKeys;
+    }
+    res.json(responsePayload);
   } catch (error) {
     console.error('Error saving settings:', error);
     res.status(500).json({ success: false, error: error.message });
@@ -222,44 +213,6 @@ router.post('/settings', requireRole('admin'), (req, res) => {
 });
 
 // 2b. Domain-scoped settings (Modular Settings Architecture)
-router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
-  try {
-    if (isSecretSettingKey(req.params.domain)) {
-      return res.status(403).json({ success: false, error: 'Forbidden' });
-    }
-    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(req.params.domain);
-    if (!row) {
-      return res.json({ success: true, data: null });
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(row.value);
-    } catch {
-      parsed = row.value;
-    }
-    res.json({ success: true, data: parsed });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-router.post('/settings/:domain', requireRole('admin'), (req, res) => {
-  try {
-    const valueToStore = JSON.stringify({
-      schemaVersion: 1,
-      data: req.body?.data,
-      updatedAt: new Date().toISOString(),
-    });
-    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-      req.params.domain,
-      valueToStore
-    );
-    res.json({ success: true });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
 // 3. Test Gemini API Key
 router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   const { modelName } = req.body;
@@ -308,6 +261,47 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   } catch (error) {
     console.error('Gemini Test Error:', error);
     res.json({ success: false, message: error.message });
+  }
+});
+
+router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    if (!DOMAIN_ALLOWLIST.has(req.params.domain) || isSecretSettingKey(req.params.domain)) {
+      return res.status(404).json({ success: false, error: 'Unknown settings domain' });
+    }
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(req.params.domain);
+    if (!row) {
+      return res.json({ success: true, data: null });
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(row.value);
+    } catch {
+      parsed = row.value;
+    }
+    res.json({ success: true, data: parsed });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post('/settings/:domain', requireRole('admin'), (req, res) => {
+  try {
+    if (!DOMAIN_ALLOWLIST.has(req.params.domain) || isSecretSettingKey(req.params.domain)) {
+      return res.status(404).json({ success: false, error: 'Unknown settings domain' });
+    }
+    const valueToStore = JSON.stringify({
+      schemaVersion: 1,
+      data: req.body?.data,
+      updatedAt: new Date().toISOString(),
+    });
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      req.params.domain,
+      valueToStore
+    );
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
