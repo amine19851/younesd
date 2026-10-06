@@ -50,18 +50,41 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
       /* ignored */
     }
 
-    let unguardedCount = 0;
+    let unguardedRoutes = [];
     try {
-      const routesDir = __dirname;
-      const files = fs.readdirSync(routesDir).filter(f => f.endsWith('.js'));
-      for (const f of files) {
-        const text = fs.readFileSync(path.join(routesDir, f), 'utf8');
-        const mutating = /router\.(post|put|patch|delete)\s*\(/.test(text);
-        const guarded = /requireRole\s*\(/.test(text) || /authMiddleware/.test(text);
-        if (mutating && !guarded) unguardedCount++;
+      const extractRoutes = (router, prefix = '') => {
+        router.stack.forEach(layer => {
+          if (layer.route) {
+            const path = prefix + layer.route.path;
+            const methods = Object.keys(layer.route.methods);
+            const middlewares = layer.route.stack.map(s => s.name);
+            methods.forEach(method => {
+              if (!isGuardedMutatingRoute(path, method, middlewares)) {
+                unguardedRoutes.push(`${method.toUpperCase()} ${path}`);
+              }
+            });
+          } else if (layer.name === 'router' && layer.handle.stack) {
+            // Find prefix from regexp if possible
+            let nextPrefix = prefix;
+            if (layer.regexp) {
+              const str = layer.regexp.toString();
+              const match = str.match(/\^\\\/([^\\/?$]+)/);
+              if (match && match[1]) {
+                nextPrefix = prefix + '/' + match[1];
+              } else if (str.includes('api')) {
+                // VERY crude fallback for /api router specifically
+                nextPrefix = '/api';
+              }
+            }
+            extractRoutes(layer.handle, nextPrefix);
+          }
+        });
+      };
+      if (req.app && req.app._router) {
+        extractRoutes(req.app._router);
       }
-    } catch {
-      /* ignored */
+    } catch (e) {
+      console.error('Audit error:', e);
     }
 
     const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
@@ -75,7 +98,9 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
         GEMINI_API_KEY_set: !!process.env.GEMINI_API_KEY,
         NODE_ENV: process.env.NODE_ENV || 'undefined',
       },
-      security: { unguardedMutatingRoutes: unguardedCount },
+      security: {
+        mutatingRoutesWithoutRoleGuard: { count: unguardedRoutes.length, routes: unguardedRoutes },
+      },
       backups: { lastBackupFile, count: backupCount },
       uptimeSeconds: process.uptime(),
     });
@@ -139,6 +164,7 @@ router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => 
 const { isSecretSettingKey } = require('../services/settingsSecrets');
 const { SETTINGS_KEY_ALLOWLIST, DOMAIN_ALLOWLIST } = require('../services/settingsAllowlist');
 const { mergeProducts, MergeError } = require('../services/productMergeService');
+const { isGuardedMutatingRoute } = require('../services/routeGuardAudit');
 
 const PUBLIC_SETTING_KEYS = new Set([
   'storeName', // Needed for printing receipts and displaying the shop name

@@ -91,6 +91,10 @@ describe('Settings secret keys (F-01)', () => {
       'admin_recovery_key',
       FAKE_RECOVERY_HASH
     );
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(
+      'test.domain',
+      JSON.stringify({ schemaVersion: 1, data: 'Corner Shop' })
+    );
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('storeName', 'Corner Shop');
   });
 
@@ -133,8 +137,8 @@ describe('Settings secret keys (F-01)', () => {
       const res = await request(app)
         .get('/api/settings/geminiApiKey')
         .set('Authorization', `Bearer ${managerToken}`);
-      expect(res.status).toBe(403);
-      expect(res.body).toEqual({ success: false, error: 'Forbidden' });
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ success: false, error: 'Unknown settings domain' });
       expect(JSON.stringify(res.body)).not.toContain(FAKE_SECRET);
     });
 
@@ -142,7 +146,7 @@ describe('Settings secret keys (F-01)', () => {
       const res = await request(app)
         .get('/api/settings/admin_recovery_key')
         .set('Authorization', `Bearer ${managerToken}`);
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(404);
       expect(JSON.stringify(res.body)).not.toContain(FAKE_RECOVERY_HASH);
     });
 
@@ -150,17 +154,17 @@ describe('Settings secret keys (F-01)', () => {
       const res = await request(app)
         .get('/api/settings/admin_recovery_key')
         .set('Authorization', `Bearer ${adminToken}`);
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(404);
       expect(JSON.stringify(res.body)).not.toContain(FAKE_RECOVERY_HASH);
     });
 
     it('manager still gets a non-secret domain value', async () => {
       const res = await request(app)
-        .get('/api/settings/storeName')
+        .get('/api/settings/test.domain')
         .set('Authorization', `Bearer ${managerToken}`);
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(res.body.data).toBe('Corner Shop');
+      expect(res.body.data).toEqual({ schemaVersion: 1, data: 'Corner Shop' });
     });
   });
 

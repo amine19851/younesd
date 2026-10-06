@@ -40,7 +40,8 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
 ]);
 
 const DOMAIN_ALLOWLIST = new Set([
-  'test.domain', // Used by frontend tests
+  'test.domain',
+  'raw.domain', // Used by frontend tests
 ]);
 
 module.exports = {
