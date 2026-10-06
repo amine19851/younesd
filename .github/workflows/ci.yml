@@ -23,6 +23,9 @@ jobs:
     name: desktop (full gate - frontend, backend, e2e)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
     env:
       JWT_SECRET: ci-dummy-secret-not-real-min-32-characters
     steps:
@@ -88,10 +91,40 @@ jobs:
             test-results/
           retention-days: 7
 
+      - name: Post CI failure digest
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_LABEL: desktop
+          LOG_FILE: ci-output.log
+        run: |
+          if [ ! -f "$LOG_FILE" ]; then
+            TAIL="log file not produced"
+          else
+            TAIL=$(cat "$LOG_FILE" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -viE 'key|token|secret|password|authorization|bearer|cookie' | tail -n 60 | cut -c 1-300)
+          fi
+          MARKER="<!-- ci-digest:${JOB_LABEL} -->"
+          BODY=$(printf "%s\n## CI failure digest — %s\n**Commit:** %s\n**Run:** %s\n\n```text\n%s\n```\n" "$MARKER" "$JOB_LABEL" "$HEAD_SHA" "$RUN_URL" "$TAIL")
+          JSON=$(jq -n --arg body "$BODY" '{body: $body}')
+          COMMENT_ID=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate --jq ".[] | select(.user.login==\"github-actions[bot]\" and (.body|contains(\"$MARKER\"))) | .id" | head -n 1)
+          if [ -n "$COMMENT_ID" ]; then
+            echo "$JSON" | gh api -X PATCH "repos/$REPO/issues/comments/$COMMENT_ID" --input -
+          else
+            echo "$JSON" | gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" --input -
+          fi
+
   server:
     name: server (backend tests and prod audit)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
     defaults:
       run:
         working-directory: server
@@ -104,6 +137,35 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: node -v
       - run: npm ci
-      - run: npm run check
+      - run: |
+          set -o pipefail
+          npm run check 2>&1 | tee ../server-check.log
         env:
           JWT_SECRET: ci-dummy-secret-not-real-min-32-characters
+
+      - name: Post CI failure digest
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_LABEL: server
+          LOG_FILE: ../server-check.log
+        run: |
+          if [ ! -f "$LOG_FILE" ]; then
+            TAIL="log file not produced"
+          else
+            TAIL=$(cat "$LOG_FILE" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -viE 'key|token|secret|password|authorization|bearer|cookie' | tail -n 60 | cut -c 1-300)
+          fi
+          MARKER="<!-- ci-digest:${JOB_LABEL} -->"
+          BODY=$(printf "%s\n## CI failure digest — %s\n**Commit:** %s\n**Run:** %s\n\n```text\n%s\n```\n" "$MARKER" "$JOB_LABEL" "$HEAD_SHA" "$RUN_URL" "$TAIL")
+          JSON=$(jq -n --arg body "$BODY" '{body: $body}')
+          COMMENT_ID=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate --jq ".[] | select(.user.login==\"github-actions[bot]\" and (.body|contains(\"$MARKER\"))) | .id" | head -n 1)
+          if [ -n "$COMMENT_ID" ]; then
+            echo "$JSON" | gh api -X PATCH "repos/$REPO/issues/comments/$COMMENT_ID" --input -
+          else
+            echo "$JSON" | gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" --input -
+          fi
