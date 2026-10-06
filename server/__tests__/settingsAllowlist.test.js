@@ -1,50 +1,101 @@
 const request = require('supertest');
 const { app } = require('../index');
+const { db } = require('../db');
 
-describe('Settings Surface Hardening', () => {
-  it('ignores unknown keys on POST /api/settings', async () => {
-    const res = await request(app).post('/api/settings').set('x-test-role', 'admin').send({
-      storeName: 'Valid Store',
-      hackyKey: 'Should be ignored',
-      anotherHacky: 123,
-    });
-
-    expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.ignored).toBeDefined();
-    expect(res.body.ignored).toContain('hackyKey');
-    expect(res.body.ignored).toContain('anotherHacky');
+describe('Settings Allowlist Hardening (F-15)', () => {
+  beforeEach(() => {
+    db.prepare(
+      "DELETE FROM settings WHERE key LIKE 'test.%' OR key = 'hackyKey' OR key = 'test-gemini'"
+    ).run();
   });
 
-  it('allows valid domains and rejects unknown domains with identical 404', async () => {
-    // Valid domain
-    let res = await request(app).get('/api/settings/test.domain').set('x-test-role', 'admin');
+  it('unknown key -> 200 + ignored + NO row in DB', async () => {
+    const res = await request(app)
+      .post('/api/settings')
+      .set('x-test-role', 'admin')
+      .send({ storeName: 'Test Store', hackyKey: 'evil' });
+
     expect(res.status).toBe(200);
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('hackyKey');
+    expect(row).toBeUndefined();
+  });
 
-    // Unknown domain -> 404
-    res = await request(app).get('/api/settings/unknown.domain').set('x-test-role', 'admin');
-    expect(res.status).toBe(404);
-    expect(res.body.error).toBe('Unknown settings domain');
+  it('allowed key stored', async () => {
+    const res = await request(app)
+      .post('/api/settings')
+      .set('x-test-role', 'admin')
+      .send({ storeName: 'Allowed Store' });
 
-    // Secret domain -> identical 404
-    res = await request(app).get('/api/settings/geminiApiKey').set('x-test-role', 'admin');
-    expect(res.status).toBe(404);
-    expect(res.body.error).toBe('Unknown settings domain');
+    expect(res.status).toBe(200);
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('storeName');
+    expect(row.value).toBe('Allowed Store');
+  });
 
-    // POST unknown domain -> 404
-    res = await request(app)
+  it('non-empty secret stored, blank secret skipped', async () => {
+    await request(app)
+      .post('/api/settings')
+      .set('x-test-role', 'admin')
+      .send({ geminiApiKey: '123-secret', storeName: 'Secret Test' });
+
+    let row = db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey');
+    expect(row.value).toBe('123-secret');
+
+    // Blank secret should be skipped
+    await request(app).post('/api/settings').set('x-test-role', 'admin').send({ geminiApiKey: '' });
+
+    row = db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey');
+    expect(row.value).toBe('123-secret'); // unchanged
+  });
+
+  it('POST /settings/<unknown> -> 404 + no row', async () => {
+    const res = await request(app)
       .post('/api/settings/unknown.domain')
       .set('x-test-role', 'admin')
-      .send({ data: { foo: 'bar' } });
-    expect(res.status).toBe(404);
-    expect(res.body.error).toBe('Unknown settings domain');
+      .send({ value: 'bad' });
 
-    // POST secret domain -> 404
-    res = await request(app)
-      .post('/api/settings/geminiApiKey')
-      .set('x-test-role', 'admin')
-      .send({ data: { foo: 'bar' } });
     expect(res.status).toBe(404);
-    expect(res.body.error).toBe('Unknown settings domain');
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('unknown.domain');
+    expect(row).toBeUndefined();
+  });
+
+  it('non-admin (x-test-role: cashier) POST -> 403', async () => {
+    const res = await request(app)
+      .post('/api/settings')
+      .set('x-test-role', 'cashier')
+      .send({ storeName: 'Cashier Store' });
+
+    expect(res.status).toBe(403);
+  });
+
+  it('GET unknown-domain and GET secret-name bodies deep-equal', async () => {
+    const resUnknown = await request(app)
+      .get('/api/settings/unknown.domain')
+      .set('x-test-role', 'admin');
+    const resSecret = await request(app)
+      .get('/api/settings/geminiApiKey')
+      .set('x-test-role', 'admin');
+
+    expect(resUnknown.status).toBe(404);
+    expect(resSecret.status).toBe(404);
+    expect(resUnknown.body).toEqual(resSecret.body);
+  });
+
+  it('POST /settings/test-gemini without key -> {success:false} and no row created', async () => {
+    const originalGeminiKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    db.prepare("DELETE FROM settings WHERE key='geminiApiKey'").run();
+
+    const res = await request(app)
+      .post('/api/settings/test-gemini')
+      .set('x-test-role', 'admin')
+      .send({});
+
+    expect(res.body.success).toBe(false);
+    expect(res.body.message).toBe('API Key is required.');
+
+    const row = db.prepare('SELECT * FROM settings WHERE key = ?').get('test-gemini');
+    expect(row).toBeUndefined();
+
+    if (originalGeminiKey) process.env.GEMINI_API_KEY = originalGeminiKey;
   });
 });

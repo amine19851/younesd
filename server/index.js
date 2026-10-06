@@ -41,8 +41,6 @@ app.use(
 
 app.use(corsMiddleware);
 
-// Body parsing: large limit ONLY for image/OCR routes, small default elsewhere.
-
 // Rate limiting
 const globalLimiter = rateLimit({
   windowMs: 60000,

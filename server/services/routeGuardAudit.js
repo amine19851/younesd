@@ -1,5 +1,3 @@
-// server/services/routeGuardAudit.js
-
 const PUBLIC_PATHS = [
   '/auth/login',
   '/auth/login-pin',
@@ -10,30 +8,59 @@ const PUBLIC_PATHS = [
   '/heartbeat',
 ];
 
-/**
- * Checks if a route is a guarded mutating route.
- * @param {string} path - The route path (e.g. '/api/money')
- * @param {string} method - The HTTP method (e.g. 'post')
- * @param {Array<string>} middlewares - Array of middleware function names attached to this specific route.
- * @returns {boolean} true if it is a mutating route and it is NOT guarded (i.e. it lacks requireRole and is not public).
- */
-const isGuardedMutatingRoute = (path, method, middlewares) => {
+const isUnguardedMutatingRoute = (path, method, middlewares) => {
   const mutatingMethods = ['post', 'put', 'patch', 'delete'];
-  if (!mutatingMethods.includes(method.toLowerCase())) return true; // not a mutating route -> we don't flag it as unguarded mutating
+  if (!mutatingMethods.includes(method.toLowerCase())) return false;
 
-  // Exclude public paths
-  if (PUBLIC_PATHS.some(p => path.startsWith(p) || path.startsWith('/api' + p))) return true;
+  if (PUBLIC_PATHS.some(p => path.startsWith(p) || path.startsWith('/api' + p))) return false;
 
-  // Check if requireRole is in the middlewares
   const hasRequireRole = middlewares.some(
     m => m === 'requireRole' || m === 'requirePermission' || m.includes('requireRole')
   );
 
-  if (!hasRequireRole) {
-    return false; // It is mutating and NOT guarded
-  }
-
-  return true; // It is guarded
+  return !hasRequireRole;
 };
 
-module.exports = { PUBLIC_PATHS, isGuardedMutatingRoute };
+const getUnguardedRoutes = router => {
+  const unguardedRoutes = [];
+
+  const extractRoutes = (routerObj, prefix = '') => {
+    routerObj.stack.forEach(layer => {
+      if (layer.route) {
+        const path = prefix + layer.route.path;
+        const methods = Object.keys(layer.route.methods);
+        const middlewares = layer.route.stack.map(s => s.name);
+
+        methods.forEach(method => {
+          if (isUnguardedMutatingRoute(path, method, middlewares)) {
+            unguardedRoutes.push(`${method.toUpperCase()} ${path}`);
+          }
+        });
+      } else if (layer.name === 'router' && layer.handle.stack) {
+        let nextPrefix = prefix;
+        if (layer.regexp) {
+          const str = layer.regexp.toString();
+          const match = str.match(/\^\\\/([^\\/?$]+)/);
+          if (match && match[1]) {
+            nextPrefix = prefix + '/' + match[1];
+          } else if (str.includes('api')) {
+            nextPrefix = '/api';
+          }
+        } else {
+          // Express 5 workaround: layer.regexp is not available.
+          // Since our app routes are all mounted under /api, we use it directly
+          // if we are traversing the top-level router.
+          if (prefix === '') {
+            nextPrefix = '/api';
+          }
+        }
+        extractRoutes(layer.handle, nextPrefix);
+      }
+    });
+  };
+
+  extractRoutes(router);
+  return unguardedRoutes;
+};
+
+module.exports = { PUBLIC_PATHS, isUnguardedMutatingRoute, getUnguardedRoutes };

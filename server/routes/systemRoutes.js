@@ -52,36 +52,9 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
 
     let unguardedRoutes = [];
     try {
-      const extractRoutes = (router, prefix = '') => {
-        router.stack.forEach(layer => {
-          if (layer.route) {
-            const path = prefix + layer.route.path;
-            const methods = Object.keys(layer.route.methods);
-            const middlewares = layer.route.stack.map(s => s.name);
-            methods.forEach(method => {
-              if (!isGuardedMutatingRoute(path, method, middlewares)) {
-                unguardedRoutes.push(`${method.toUpperCase()} ${path}`);
-              }
-            });
-          } else if (layer.name === 'router' && layer.handle.stack) {
-            // Find prefix from regexp if possible
-            let nextPrefix = prefix;
-            if (layer.regexp) {
-              const str = layer.regexp.toString();
-              const match = str.match(/\^\\\/([^\\/?$]+)/);
-              if (match && match[1]) {
-                nextPrefix = prefix + '/' + match[1];
-              } else if (str.includes('api')) {
-                // VERY crude fallback for /api router specifically
-                nextPrefix = '/api';
-              }
-            }
-            extractRoutes(layer.handle, nextPrefix);
-          }
-        });
-      };
-      if (req.app && req.app._router) {
-        extractRoutes(req.app._router);
+      const { getUnguardedRoutes } = require('../services/routeGuardAudit');
+      if (req.app && (req.app.router || req.app._router)) {
+        unguardedRoutes = getUnguardedRoutes(req.app.router || req.app._router);
       }
     } catch (e) {
       console.error('Audit error:', e);
@@ -162,31 +135,12 @@ router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => 
 });
 
 const { isSecretSettingKey } = require('../services/settingsSecrets');
-const { SETTINGS_KEY_ALLOWLIST, DOMAIN_ALLOWLIST } = require('../services/settingsAllowlist');
+const {
+  PUBLIC_SETTING_KEYS,
+  SETTINGS_KEY_ALLOWLIST,
+  DOMAIN_ALLOWLIST,
+} = require('../services/settingsAllowlist');
 const { mergeProducts, MergeError } = require('../services/productMergeService');
-const { isGuardedMutatingRoute } = require('../services/routeGuardAudit');
-
-const PUBLIC_SETTING_KEYS = new Set([
-  'storeName', // Needed for printing receipts and displaying the shop name
-  'storeAddress', // Needed for printing receipts header
-  'storePhone', // Needed for printing receipts header
-  'taxId', // Needed for official invoices/receipts
-  'currency', // Needed across the app to display prices
-  'taxPercent', // Needed to calculate VAT/taxes on checkout
-  'invoiceFooter', // Needed for printing receipts footer note
-  'paperSize', // Needed for POS print layout sizing (e.g. 80mm vs A4)
-  'showLogoOnInvoice', // Needed for receipt rendering
-  'creditMarkupPct', // Needed to calculate markup for credit sales in cartLogic
-  'defaultMinStock', // Needed for inventory alerts (though cashiers might not need it, it's safe)
-  'barcodeSound', // Needed to toggle sounds on barcode scan in POS
-  'lockDate', // Needed to prevent cashiers from editing old records
-  'allowNegativeStock', // Needed to allow/block checkout when stock is 0
-  'printMode', // ESC/POS print mode (browser, escpos_network, escpos_usb)
-  'printerIp', // Network printer IP address
-  'printerPort', // Network printer TCP port (default 9100)
-  'autoOpenDrawer', // Automatically kick open cash drawer on cash payment
-  'autoPrintInvoice', // Automatically print receipt upon checkout
-]);
 
 // 1. Get all settings
 router.get('/settings', (req, res) => {
@@ -268,12 +222,38 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   }
   try {
     const testGenAI = new GoogleGenerativeAI(apiKey);
-    const testModel = testGenAI.getGenerativeModel({ model: modelName || 'gemini-1.5-flash' });
-    const result = await testModel.generateContent('Say exactly: "Gemini API works."');
-    if (result.response.text().includes('works')) {
-      res.json({ success: true, message: 'Connection successful' });
+    const fallbackModels = [modelName, 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+
+    let result;
+    let lastError;
+    let successfulModel = '';
+
+    for (const m of fallbackModels) {
+      if (!m) continue;
+      try {
+        const testModel = testGenAI.getGenerativeModel({ model: m });
+        result = await testModel.generateContent(
+          "Reply with EXACTLY the word 'OK' and nothing else."
+        );
+        successfulModel = m;
+        break;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (!result) {
+      throw lastError || new Error('All Gemini models failed.');
+    }
+
+    const text = result.response.text().trim();
+    if (text.includes('OK') || text.includes('ok')) {
+      res.json({
+        success: true,
+        message: 'Connection Successful! (Used: ' + successfulModel + ')',
+      });
     } else {
-      res.json({ success: false, message: 'Unexpected response' });
+      res.json({ success: true, message: 'Connected, but received unexpected response: ' + text });
     }
   } catch (error) {
     console.error('Gemini Test Error:', error);
@@ -319,57 +299,6 @@ router.post('/settings/:domain', requireRole('admin'), (req, res) => {
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-// 3. Test Gemini API Key
-router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
-  const { modelName } = req.body;
-  // Load the key strictly from server config/settings
-  const apiKey =
-    db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey')?.value ||
-    process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.json({ success: false, message: 'API Key is required.' });
-  }
-  try {
-    const testGenAI = new GoogleGenerativeAI(apiKey);
-    const fallbackModels = [modelName, 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
-
-    let result;
-    let lastError;
-    let successfulModel = '';
-
-    for (const m of fallbackModels) {
-      if (!m) continue;
-      try {
-        const testModel = testGenAI.getGenerativeModel({ model: m });
-        result = await testModel.generateContent(
-          "Reply with EXACTLY the word 'OK' and nothing else."
-        );
-        successfulModel = m;
-        break;
-      } catch (e) {
-        lastError = e;
-      }
-    }
-
-    if (!result) {
-      throw lastError || new Error('All Gemini models failed.');
-    }
-
-    const text = result.response.text().trim();
-    if (text.includes('OK') || text.includes('ok')) {
-      res.json({
-        success: true,
-        message: 'Connection Successful! (Used: ' + successfulModel + ')',
-      });
-    } else {
-      res.json({ success: true, message: 'Connected, but received unexpected response: ' + text });
-    }
-  } catch (error) {
-    console.error('Gemini Test Error:', error);
-    res.json({ success: false, message: error.message });
   }
 });
 

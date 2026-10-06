@@ -1,22 +1,38 @@
-const { isGuardedMutatingRoute } = require('../services/routeGuardAudit');
+const express = require('express');
+const { getUnguardedRoutes } = require('../services/routeGuardAudit');
 
 describe('Route Guard Audit', () => {
-  it('ignores GET /api/money', () => {
-    // GET is not mutating, so it is considered safe (returns true for "is it guarded/safe?")
-    expect(isGuardedMutatingRoute('/api/money', 'get', [])).toBe(true);
-  });
+  it('identifies unguarded mutating routes correctly with a fixture', () => {
+    const app = express();
+    const router = express.Router();
 
-  it('flags POST /api/money without requireRole', () => {
-    // POST is mutating and has no guards -> false (not guarded)
-    expect(isGuardedMutatingRoute('/api/money', 'post', [])).toBe(false);
-  });
+    const requireRole = _role =>
+      function requireRole(req, res, next) {
+        next();
+      };
+    const dummyHandler = (req, res) => res.json({ ok: true });
 
-  it('passes POST /api/money with requireRole', () => {
-    expect(isGuardedMutatingRoute('/api/money', 'post', ['requireRole'])).toBe(true);
-  });
+    // 1 guarded mutating route
+    router.post('/guarded', requireRole('admin'), dummyHandler);
 
-  it('ignores /api/auth/login-pin (public exclusion)', () => {
-    // Even though it is POST and has no guards, it is excluded
-    expect(isGuardedMutatingRoute('/api/auth/login-pin', 'post', [])).toBe(true);
+    // 2 unguarded mutating routes
+    router.put('/unguarded1', dummyHandler);
+    router.delete('/unguarded2', dummyHandler);
+
+    // GET ignored
+    router.get('/ignored-get', dummyHandler);
+
+    // Public path excluded
+    router.post('/auth/login', dummyHandler); // starts with /auth/login which is public
+
+    // Mount under /api
+    app.use('/api', router);
+
+    // Force _router initialization if needed
+    const routes = getUnguardedRoutes(app.router || app._router);
+
+    expect(routes.length).toBe(2);
+    expect(routes).toContain('PUT /api/unguarded1');
+    expect(routes).toContain('DELETE /api/unguarded2');
   });
 });
