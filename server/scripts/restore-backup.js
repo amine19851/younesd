@@ -58,14 +58,14 @@ function getMigrationsVersion() {
   return highest;
 }
 
-async function runRestoreCli(argsObj = null) {
+async function runRestoreCli(argsObj = null, io = { log: console.log, error: console.error }) {
   const args = argsObj || parseArgs(process.argv);
 
   if (args.list) {
     const backupsDir = path.join(__dirname, '..', 'backups');
     if (!fs.existsSync(backupsDir)) {
-      console.log('No backups directory found.');
-      return;
+      io.log('No backups directory found.');
+      return { exitCode: 0, code: 'OK' };
     }
     const files = fs
       .readdirSync(backupsDir)
@@ -88,37 +88,37 @@ async function runRestoreCli(argsObj = null) {
           manifestStatus = 'invalid';
         }
       }
-      console.log(
+      io.log(
         `${path.basename(f)} - Size: ${stats.size} - MTime: ${stats.mtime.toISOString()} - Manifest: ${manifestStatus}`
       );
     }
-    return;
+    return { exitCode: 0, code: 'OK' };
   }
 
   if (!args.from) {
-    console.error('Missing --from <backup.db>');
-    process.exit(1);
+    io.error('USAGE: Missing --from <backup.db>');
+    return { exitCode: 1, code: 'USAGE' };
   }
 
   const src = path.resolve(args.from);
   const target = path.resolve(args.target);
 
   if (!fs.existsSync(src)) {
-    console.log(`BACKUP_NOT_FOUND: ${src}`);
-    process.exit(1);
+    io.error(`BACKUP_NOT_FOUND: ${src}`);
+    return { exitCode: 1, code: 'BACKUP_NOT_FOUND' };
   }
 
   if (src === target) {
-    console.log(`SAME_FILE: source and target are the same path`);
-    process.exit(1);
+    io.error(`SAME_FILE: source and target are the same path`);
+    return { exitCode: 1, code: 'SAME_FILE' };
   }
 
   let verifyResult;
   try {
     verifyResult = verifyBackupFile(src, null, 0);
   } catch (err) {
-    console.log(err.message);
-    process.exit(1);
+    io.error(`BACKUP_INVALID: ${err.message}`);
+    return { exitCode: 1, code: 'BACKUP_INVALID' };
   }
 
   let manifestData = null;
@@ -127,37 +127,37 @@ async function runRestoreCli(argsObj = null) {
     try {
       manifestData = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     } catch {
-      console.log('WARNING: manifest file is invalid JSON');
+      io.log('WARNING: manifest file is invalid JSON');
     }
     if (manifestData && manifestData.sha256 && manifestData.sha256 !== verifyResult.sha256) {
-      console.log(
+      io.error(
         `BACKUP_MANIFEST_MISMATCH: file sha256 ${verifyResult.sha256} != manifest ${manifestData.sha256}`
       );
-      process.exit(1);
+      return { exitCode: 1, code: 'BACKUP_MANIFEST_MISMATCH' };
     }
   } else {
-    console.log('WARNING: manifest file is missing');
+    io.log('WARNING: manifest file is missing');
   }
 
   const codeVersion = getMigrationsVersion();
   if (verifyResult.user_version > codeVersion) {
-    console.log(
+    io.error(
       `BACKUP_NEWER_THAN_CODE: backup user_version ${verifyResult.user_version} > code max migration ${codeVersion}`
     );
-    process.exit(1);
+    return { exitCode: 1, code: 'BACKUP_NEWER_THAN_CODE' };
   }
 
   if (!args.skipHealthProbe) {
     const isRunning = await checkServerRunning(args.port);
     if (isRunning) {
-      console.log(`SERVER_RUNNING: A server responded at http://127.0.0.1:${args.port}/api/health`);
-      process.exit(1);
+      io.error(`SERVER_RUNNING: A server responded at http://127.0.0.1:${args.port}/api/health`);
+      return { exitCode: 1, code: 'SERVER_RUNNING' };
     }
   }
 
   if (!args.yes) {
-    console.log(`DRY RUN: Check passed for restoring ${src} to ${target}`);
-    process.exit(0);
+    io.log(`DRY_RUN_OK: Check passed for restoring ${src} to ${target}`);
+    return { exitCode: 0, code: 'DRY_RUN_OK' };
   }
 
   const timestamp = Date.now();
@@ -181,10 +181,10 @@ async function runRestoreCli(argsObj = null) {
 
   try {
     const res = restoreBackup(src, target, { minBytes: 0 });
-    console.log('Restore success!');
-    console.log('Rollback path:', res.rollbackPath);
-    console.log('Integrity check:', verifyResult.integrity);
-    console.log('User version:', verifyResult.user_version);
+    io.log('Restore success!');
+    io.log('Rollback path:', res.rollbackPath);
+    io.log('Integrity check:', verifyResult.integrity);
+    io.log('User version:', verifyResult.user_version);
 
     // Check foreign keys
     const destDb = new Database(target, { readonly: true });
@@ -195,7 +195,7 @@ async function runRestoreCli(argsObj = null) {
     } finally {
       destDb.close();
     }
-    console.log('Foreign key check violations:', fkViolations);
+    io.log('Foreign key check violations:', fkViolations);
 
     // Row counts
     if (manifestData && manifestData.rowCounts) {
@@ -205,38 +205,42 @@ async function runRestoreCli(argsObj = null) {
           try {
             const row = destDb2.prepare(`SELECT COUNT(*) as c FROM "${table}"`).get();
             if (row.c === expectedCount) {
-              console.log(`Table ${table}: MATCH (${row.c})`);
+              io.log(`Table ${table}: MATCH (${row.c})`);
             } else {
-              console.log(`Table ${table}: DIFF (expected ${expectedCount}, got ${row.c})`);
+              io.log(`Table ${table}: DIFF (expected ${expectedCount}, got ${row.c})`);
             }
           } catch {
-            console.log(`Table ${table}: DIFF (could not query)`);
+            io.log(`Table ${table}: DIFF (could not query)`);
           }
         }
       } finally {
         destDb2.close();
       }
     }
-    process.exit(0);
+    return { exitCode: 0, code: 'OK' };
   } catch (err) {
-    if (err && err.message && err.message.startsWith('EXIT_')) throw err;
     if (err.code === 'TARGET_IN_USE') {
-      if (process.env.NODE_ENV !== 'test') {
-        console.error('Stop the SuperPOS server (close its window/service) and run again');
-        console.error(err.message);
-      }
+      io.error(
+        'TARGET_IN_USE: Stop the SuperPOS server (close its window/service) and run again. ' +
+          err.message
+      );
+      return { exitCode: 1, code: 'TARGET_IN_USE' };
     } else {
-      if (process.env.NODE_ENV !== 'test') console.error('Restore failed:', err);
+      io.error(`RESTORE_FAILED: ${err.message}`);
+      return { exitCode: 1, code: 'RESTORE_FAILED' };
     }
-    process.exit(1);
   }
 }
 
 if (require.main === module) {
-  runRestoreCli().catch(err => {
-    console.error('Unhandled error:', err);
-    process.exit(1);
-  });
+  runRestoreCli()
+    .then(result => {
+      process.exit(result.exitCode);
+    })
+    .catch(err => {
+      console.error('RESTORE_FAILED: Unhandled error:', err);
+      process.exit(1);
+    });
 }
 
 module.exports = { parseArgs, runRestoreCli };
