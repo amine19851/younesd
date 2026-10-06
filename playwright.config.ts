@@ -1,4 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
+import * as path from 'path';
+import * as os from 'os';
+import * as fs from 'fs';
+
+const E2E_API_PORT = process.env.E2E_API_PORT || 3199;
+const E2E_WEB_PORT = process.env.E2E_WEB_PORT || 5199;
+
+process.env.E2E_DB_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-e2e-'));
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'dummy-secret-32-chars-long-e2e-test';
 
 export default defineConfig({
   testDir: './e2e',
@@ -8,7 +17,7 @@ export default defineConfig({
   retries: 0,
   reporter: [['html', { open: 'never' }], ['list']],
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: `http://localhost:${E2E_WEB_PORT}`,
     reducedMotion: 'reduce',
     testIdAttribute: 'data-testid',
     trace: 'on-first-retry',
@@ -17,18 +26,23 @@ export default defineConfig({
   webServer: [
     {
       command: 'node server/index.js',
-      url: 'http://localhost:3000/api/health',
-      reuseExistingServer: !process.env.CI,
+      url: `http://localhost:${E2E_API_PORT}/api/health`,
+      reuseExistingServer: false,
       timeout: 120_000,
       env: {
         E2E_TEST: '1',
+        PORT: String(E2E_API_PORT),
+        DATABASE_DIR: process.env.E2E_DB_DIR,
       },
     },
     {
-      command: 'npm run dev',
-      url: 'http://localhost:5173',
-      reuseExistingServer: !process.env.CI,
+      command: `npx vite --host --port ${E2E_WEB_PORT} --strictPort`,
+      url: `http://localhost:${E2E_WEB_PORT}`,
+      reuseExistingServer: false,
       timeout: 120_000,
+      env: {
+        VITE_API_PORT: String(E2E_API_PORT),
+      },
     },
   ],
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
