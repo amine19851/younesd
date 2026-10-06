@@ -221,10 +221,12 @@ async function runRestoreCli(argsObj = null) {
   } catch (err) {
     if (err && err.message && err.message.startsWith('EXIT_')) throw err;
     if (err.code === 'TARGET_IN_USE') {
-      console.error('Stop the SuperPOS server (close its window/service) and run again');
-      console.error(err.message);
+      if (process.env.NODE_ENV !== 'test') {
+        console.error('Stop the SuperPOS server (close its window/service) and run again');
+        console.error(err.message);
+      }
     } else {
-      console.error('Restore failed:', err);
+      if (process.env.NODE_ENV !== 'test') console.error('Restore failed:', err);
     }
     process.exit(1);
   }

@@ -19,7 +19,9 @@ function logError(context, error) {
   const timestamp = new Date().toISOString();
   const msg = `[${timestamp}] [${context}] ${error.message || error}\n${error.stack || ''}\n\n`;
   fs.appendFileSync(path.join(logsDir, 'error.log'), msg);
-  console.error(`?O [${context}] ${error.message}`);
+  if (process.env.NODE_ENV !== 'test') {
+    console.error(`?O [${context}] ${error.message}`);
+  }
 }
 
 function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {

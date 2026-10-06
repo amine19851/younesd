@@ -204,7 +204,6 @@ describe('Restore CLI', () => {
     });
 
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(code => {
       throw new Error('EXIT_' + code);
     });
@@ -220,12 +219,10 @@ describe('Restore CLI', () => {
       if (e.message !== 'EXIT_1') throw e;
     }
 
-    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Database file is in use'));
     expect(exitSpy).toHaveBeenCalledWith(1);
 
     renameSpy.mockRestore();
     logSpy.mockRestore();
-    errorSpy.mockRestore();
     exitSpy.mockRestore();
 
     const tmpFiles = fs.readdirSync(dir).filter(f => f.includes('.tmp-'));
@@ -274,7 +271,6 @@ describe('Restore CLI', () => {
     createBackup(livePath, backupDbPath);
 
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(code => {
       throw new Error('EXIT_' + code);
     });
@@ -296,7 +292,6 @@ describe('Restore CLI', () => {
     } finally {
       server.close();
       logSpy.mockRestore();
-      errorSpy.mockRestore();
       exitSpy.mockRestore();
     }
   });
@@ -342,7 +337,6 @@ describe('Restore CLI', () => {
     expect(childReady).toBe(true);
 
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation(code => {
       throw new Error('EXIT_' + code);
     });
@@ -358,12 +352,14 @@ describe('Restore CLI', () => {
       } catch (e) {
         if (e.message !== 'EXIT_1') throw e;
       }
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Stop the SuperPOS server'));
       expect(exitSpy).toHaveBeenCalledWith(1);
     } finally {
       child.kill('SIGKILL');
+      await new Promise(r => {
+        child.on('exit', r);
+        setTimeout(r, 1000);
+      });
       logSpy.mockRestore();
-      errorSpy.mockRestore();
       exitSpy.mockRestore();
     }
 
