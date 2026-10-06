@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const apiPort = process.env.VITE_API_PORT ?? 3000;
+
 export default defineConfig({
   plugins: [
     react(),
@@ -38,16 +40,19 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
+        target: `http://localhost:${apiPort}`,
         changeOrigin: true,
+        headers: { Origin: 'http://localhost:5173' },
       },
       '/uploads': {
-        target: 'http://localhost:3000',
+        target: `http://localhost:${apiPort}`,
         changeOrigin: true,
+        headers: { Origin: 'http://localhost:5173' },
       },
       '/socket.io': {
-        target: 'http://localhost:3000',
+        target: `http://localhost:${apiPort}`,
         ws: true,
+        headers: { Origin: 'http://localhost:5173' },
       },
     },
   },

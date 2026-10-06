@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { E2E_API_URL } from './env';
 
 async function login(page) {
   await page.goto('/');
@@ -20,25 +21,25 @@ async function login(page) {
 }
 
 test.beforeAll(async ({ request }) => {
-  let loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
+  let loginRes = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
     data: { userId: 1, pin: '1234' },
   });
 
   if (loginRes.ok()) {
-    const changeRes = await request.post('http://localhost:3000/api/auth/change-pin', {
+    const changeRes = await request.post(`${E2E_API_URL}/api/auth/change-pin`, {
       data: { currentPin: '1234', newPin: process.env.E2E_PASS || '0000' },
     });
     if (!changeRes.ok())
       throw new Error(`Change PIN failed: ${changeRes.status()} ${await changeRes.text()}`);
   } else {
-    loginRes = await request.post('http://localhost:3000/api/auth/login-pin', {
+    loginRes = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
       data: { userId: 1, pin: process.env.E2E_PASS || '0000' },
     });
     if (!loginRes.ok())
       throw new Error(`Login failed: ${loginRes.status()} ${await loginRes.text()}`);
   }
 
-  const prodRes = await request.post('http://localhost:3000/api/products', {
+  const prodRes = await request.post(`${E2E_API_URL}/api/products`, {
     data: {
       name: 'E2E Test Product',
       buyPrice: 100,
@@ -51,7 +52,7 @@ test.beforeAll(async ({ request }) => {
   if (!prodRes.ok())
     throw new Error(`Product create failed: ${prodRes.status()} ${await prodRes.text()}`);
 
-  const getRes = await request.get('http://localhost:3000/api/products');
+  const getRes = await request.get(`${E2E_API_URL}/api/products`);
   if (!getRes.ok())
     throw new Error(`Product get failed: ${getRes.status()} ${await getRes.text()}`);
   const prods = await getRes.json();
