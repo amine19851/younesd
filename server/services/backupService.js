@@ -3,7 +3,6 @@ const fs = require('fs');
 const os = require('node:os');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
-const { db } = require('../db');
 
 const isTest = process.env.NODE_ENV === 'test';
 const backupsDir = isTest
@@ -20,7 +19,9 @@ function logError(context, error) {
   const timestamp = new Date().toISOString();
   const msg = `[${timestamp}] [${context}] ${error.message || error}\n${error.stack || ''}\n\n`;
   fs.appendFileSync(path.join(logsDir, 'error.log'), msg);
-  console.error(`❌ [${context}] ${error.message}`);
+  if (process.env.NODE_ENV !== 'test') {
+    console.error(`❌ [${context}] ${error.message}`);
+  }
 }
 
 function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
@@ -94,6 +95,7 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
         if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
 
         // Take a consistent snapshot using SQLite's VACUUM INTO. This reads safely through the WAL.
+        const { db } = require('../db');
         db.prepare('VACUUM INTO ?').run(partialPath);
 
         const verifyResult = verifyBackupFile(partialPath, db, options.minBytes);
@@ -176,27 +178,26 @@ function restoreBackup(srcPath, targetDbPath, options = {}) {
   }
 
   const tempPath = `${targetDbPath}.tmp-${Date.now()}`;
+  let swapped = false;
+
   try {
     // 3. Copy verified source backup to temporary staging file
     fs.copyFileSync(srcPath, tempPath);
 
+    const fd = fs.openSync(tempPath, 'r+');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+
     // 4. Clean up existing WAL and SHM files of target DB before swap
-    try {
-      if (fs.existsSync(`${targetDbPath}-wal`)) fs.unlinkSync(`${targetDbPath}-wal`);
-    } catch {
-      /* ignored */
-    }
-    try {
-      if (fs.existsSync(`${targetDbPath}-shm`)) fs.unlinkSync(`${targetDbPath}-shm`);
-    } catch {
-      /* ignored */
-    }
+    // If they cannot be deleted, they are locked, and renameSync will fail or corrupt later.
+    if (fs.existsSync(`${targetDbPath}-wal`)) fs.unlinkSync(`${targetDbPath}-wal`);
+    if (fs.existsSync(`${targetDbPath}-shm`)) fs.unlinkSync(`${targetDbPath}-shm`);
 
     // 5. Atomic swap (temp -> targetDbPath)
-    if (fs.existsSync(targetDbPath)) {
-      fs.unlinkSync(targetDbPath);
-    }
+    // On Windows, renameSync over an existing file works if the file is NOT in use.
+    // We don't do unlinkSync(targetDbPath) first, because it breaks atomicity.
     fs.renameSync(tempPath, targetDbPath);
+    swapped = true;
 
     // 7. Post-restore integrity verification on target
     const destDb = new Database(targetDbPath, { readonly: true });
@@ -212,6 +213,13 @@ function restoreBackup(srcPath, targetDbPath, options = {}) {
 
     return { success: true, rollbackPath };
   } catch (err) {
+    let finalErr = err;
+    if (err.code === 'EBUSY' || err.code === 'EPERM') {
+      const lockErr = new Error('Database file is in use. Stop the SuperPOS server and retry.');
+      lockErr.code = 'TARGET_IN_USE';
+      finalErr = lockErr;
+    }
+
     // Clean up temp staging file if it remains
     if (fs.existsSync(tempPath)) {
       try {
@@ -220,16 +228,27 @@ function restoreBackup(srcPath, targetDbPath, options = {}) {
         /* ignored */
       }
     }
+
+    if (!swapped) {
+      if (rollbackPath && fs.existsSync(rollbackPath)) {
+        try {
+          fs.unlinkSync(rollbackPath);
+        } catch {
+          /* ignored */
+        }
+      }
+    }
+
     // Rollback target database from snapshot if needed
-    if (rollbackPath && fs.existsSync(rollbackPath)) {
+    if (swapped && rollbackPath && fs.existsSync(rollbackPath)) {
       try {
-        fs.copyFileSync(rollbackPath, targetDbPath);
+        fs.renameSync(rollbackPath, targetDbPath);
       } catch (rollbackErr) {
         logError('RestoreRollbackFailed', rollbackErr);
       }
     }
-    logError('RestoreBackupFailed', err);
-    throw err;
+    logError('RestoreBackupFailed', finalErr);
+    throw finalErr;
   }
 }
 
