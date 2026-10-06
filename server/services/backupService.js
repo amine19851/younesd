@@ -3,7 +3,6 @@ const fs = require('fs');
 const os = require('node:os');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
-const { db } = require('../db');
 
 const isTest = process.env.NODE_ENV === 'test';
 const backupsDir = isTest
@@ -20,7 +19,7 @@ function logError(context, error) {
   const timestamp = new Date().toISOString();
   const msg = `[${timestamp}] [${context}] ${error.message || error}\n${error.stack || ''}\n\n`;
   fs.appendFileSync(path.join(logsDir, 'error.log'), msg);
-  console.error(`❌ [${context}] ${error.message}`);
+  console.error(`?O [${context}] ${error.message}`);
 }
 
 function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
@@ -85,15 +84,15 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
 function runBackup(isManual = false, overrideDest = null, options = { minBytes: 10240 }) {
   try {
     const now = new Date();
-    const timestamp = now.toISOString().replace(/T/, '-').replace(/:/g, '').split('.')[0]; // YYYY-MM-DD-HHmmss
+    const timestamp = now.toISOString().replace(/T/, '-').replace(/:/g, '').split('.')[0];
     const destPath = overrideDest || path.join(backupsDir, `superpos-${timestamp}.db`);
     const partialPath = destPath + '.partial';
 
     return new Promise((resolve, reject) => {
       try {
+        const { db } = require('../db');
         if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
 
-        // Take a consistent snapshot using SQLite's VACUUM INTO. This reads safely through the WAL.
         db.prepare('VACUUM INTO ?').run(partialPath);
 
         const verifyResult = verifyBackupFile(partialPath, db, options.minBytes);
@@ -111,7 +110,7 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
         };
         fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
-        console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
+        console.log(`o. ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
         rotateBackups(30);
         resolve(destPath);
       } catch (err) {
@@ -140,7 +139,7 @@ function rotateBackups(keepLastN = 30) {
       .readdirSync(backupsDir)
       .filter(f => f.startsWith('superpos-') && f.endsWith('.db'))
       .map(f => path.join(backupsDir, f))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs); // newest first
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
 
     if (files.length > keepLastN) {
       const toDelete = files.slice(keepLastN);
@@ -152,8 +151,6 @@ function rotateBackups(keepLastN = 30) {
 }
 
 function startBackupSchedule(intervalMs = 21600000) {
-  // 6 hours
-  // Run one immediately on boot
   runBackup(false).catch(err => logError('BackupSchedule', err));
   return setInterval(
     () => runBackup(false).catch(err => logError('BackupSchedule', err)),
@@ -163,42 +160,54 @@ function startBackupSchedule(intervalMs = 21600000) {
 
 function restoreBackup(srcPath, targetDbPath, options = {}) {
   const minBytes = options.minBytes !== undefined ? options.minBytes : 0;
-  // 1. Pre-verify the source backup file (read-only integrity check) BEFORE touching live DB
   verifyBackupFile(srcPath, null, minBytes);
 
-  // 2. Create rollback snapshot of current target if it exists
   const targetExists = fs.existsSync(targetDbPath);
   let rollbackPath = null;
+  const timestamp = Date.now();
+
   if (targetExists) {
-    const timestamp = Date.now();
     rollbackPath = `${targetDbPath}.rollback-${timestamp}`;
     fs.copyFileSync(targetDbPath, rollbackPath);
   }
 
-  const tempPath = `${targetDbPath}.tmp-${Date.now()}`;
+  const tempPath = `${targetDbPath}.tmp-${timestamp}`;
+  let swapped = false;
+
   try {
-    // 3. Copy verified source backup to temporary staging file
     fs.copyFileSync(srcPath, tempPath);
 
-    // 4. Clean up existing WAL and SHM files of target DB before swap
+    const fd = fs.openSync(tempPath, 'r+');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+
+    const walPath = `${targetDbPath}-wal`;
+    const shmPath = `${targetDbPath}-shm`;
+
     try {
-      if (fs.existsSync(`${targetDbPath}-wal`)) fs.unlinkSync(`${targetDbPath}-wal`);
-    } catch {
-      /* ignored */
-    }
-    try {
-      if (fs.existsSync(`${targetDbPath}-shm`)) fs.unlinkSync(`${targetDbPath}-shm`);
-    } catch {
-      /* ignored */
+      if (fs.existsSync(walPath)) fs.unlinkSync(walPath);
+      if (fs.existsSync(shmPath)) fs.unlinkSync(shmPath);
+    } catch (e) {
+      if (e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'EACCES') {
+        const err = new Error('Database file is in use. Stop the SuperPOS server and retry.');
+        err.code = 'TARGET_IN_USE';
+        throw err;
+      }
+      throw e;
     }
 
-    // 5. Atomic swap (temp -> targetDbPath)
-    if (fs.existsSync(targetDbPath)) {
-      fs.unlinkSync(targetDbPath);
+    try {
+      fs.renameSync(tempPath, targetDbPath);
+      swapped = true;
+    } catch (e) {
+      if (e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'EACCES') {
+        const err = new Error('Database file is in use. Stop the SuperPOS server and retry.');
+        err.code = 'TARGET_IN_USE';
+        throw err;
+      }
+      throw e;
     }
-    fs.renameSync(tempPath, targetDbPath);
 
-    // 7. Post-restore integrity verification on target
     const destDb = new Database(targetDbPath, { readonly: true });
     try {
       const integrityRes = destDb.pragma('integrity_check', { simple: true });
@@ -212,7 +221,6 @@ function restoreBackup(srcPath, targetDbPath, options = {}) {
 
     return { success: true, rollbackPath };
   } catch (err) {
-    // Clean up temp staging file if it remains
     if (fs.existsSync(tempPath)) {
       try {
         fs.unlinkSync(tempPath);
@@ -220,14 +228,15 @@ function restoreBackup(srcPath, targetDbPath, options = {}) {
         /* ignored */
       }
     }
-    // Rollback target database from snapshot if needed
-    if (rollbackPath && fs.existsSync(rollbackPath)) {
+
+    if (swapped && rollbackPath && fs.existsSync(rollbackPath)) {
       try {
         fs.copyFileSync(rollbackPath, targetDbPath);
       } catch (rollbackErr) {
         logError('RestoreRollbackFailed', rollbackErr);
       }
     }
+
     logError('RestoreBackupFailed', err);
     throw err;
   }

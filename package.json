@@ -31,7 +31,8 @@
     "guard:commit": "node scripts/guard-git.mjs commit",
     "guard:push": "node scripts/guard-git.mjs push",
     "check:fast": "node scripts/fast-preflight.mjs",
-    "check:merge": "node scripts/pre-merge-checklist.mjs"
+    "check:merge": "node scripts/pre-merge-checklist.mjs",
+    "restore:backup": "node server/scripts/restore-backup.js"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
