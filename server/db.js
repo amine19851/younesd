@@ -27,7 +27,7 @@ const dbDir = process.env.DATABASE_DIR || __dirname;
 require('fs').mkdirSync(dbDir, { recursive: true });
 const db = new Database(path.join(dbDir, 'database.sqlite'));
 db.pragma('journal_mode = WAL');
-db.pragma('synchronous = NORMAL');
+db.pragma('synchronous = FULL');
 db.pragma('foreign_keys = ON');
 db.pragma('busy_timeout = 5000');
 
