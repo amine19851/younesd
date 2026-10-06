@@ -109,7 +109,8 @@ jobs:
             TAIL=$(cat "$LOG_FILE" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -viE 'key|token|secret|password|authorization|bearer|cookie' | tail -n 60 | cut -c 1-300)
           fi
           MARKER="<!-- ci-digest:${JOB_LABEL} -->"
-          BODY=$(printf "%s\n## CI failure digest — %s\n**Commit:** %s\n**Run:** %s\n\n```text\n%s\n```\n" "$MARKER" "$JOB_LABEL" "$HEAD_SHA" "$RUN_URL" "$TAIL")
+          FENCE='````'
+          BODY=$(printf '%s\n## CI failure digest — %s\n**Commit:** %s\n**Run:** %s\n\n%stext\n%s\n%s\n' "$MARKER" "$JOB_LABEL" "$HEAD_SHA" "$RUN_URL" "$FENCE" "$TAIL" "$FENCE")
           JSON=$(jq -n --arg body "$BODY" '{body: $body}')
           COMMENT_ID=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate --jq ".[] | select(.user.login==\"github-actions[bot]\" and (.body|contains(\"$MARKER\"))) | .id" | head -n 1)
           if [ -n "$COMMENT_ID" ]; then
@@ -161,7 +162,8 @@ jobs:
             TAIL=$(cat "$LOG_FILE" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -viE 'key|token|secret|password|authorization|bearer|cookie' | tail -n 60 | cut -c 1-300)
           fi
           MARKER="<!-- ci-digest:${JOB_LABEL} -->"
-          BODY=$(printf "%s\n## CI failure digest — %s\n**Commit:** %s\n**Run:** %s\n\n```text\n%s\n```\n" "$MARKER" "$JOB_LABEL" "$HEAD_SHA" "$RUN_URL" "$TAIL")
+          FENCE='````'
+          BODY=$(printf '%s\n## CI failure digest — %s\n**Commit:** %s\n**Run:** %s\n\n%stext\n%s\n%s\n' "$MARKER" "$JOB_LABEL" "$HEAD_SHA" "$RUN_URL" "$FENCE" "$TAIL" "$FENCE")
           JSON=$(jq -n --arg body "$BODY" '{body: $body}')
           COMMENT_ID=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate --jq ".[] | select(.user.login==\"github-actions[bot]\" and (.body|contains(\"$MARKER\"))) | .id" | head -n 1)
           if [ -n "$COMMENT_ID" ]; then
