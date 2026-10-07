@@ -4,10 +4,10 @@ const os = require('node:os');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
-const backupsDir = process.env.DATABASE_DIR
-  ? require('path').resolve(process.env.DATABASE_DIR)
-  : path.join(__dirname, '..', 'backups');
 const isTest = process.env.NODE_ENV === 'test';
+const backupsDir = isTest
+  ? path.join(os.tmpdir(), 'superpos_test_backups')
+  : path.join(__dirname, '..', 'backups');
 const logsDir = isTest
   ? path.join(os.tmpdir(), 'superpos_test_logs')
   : path.join(__dirname, '..', 'logs');

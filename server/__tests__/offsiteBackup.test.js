@@ -23,11 +23,17 @@ function createTempDir(prefix = 'offsite-backup-') {
 }
 
 describe('Offsite Backup & Retention', () => {
+  it('backupsDir keeps main behaviour in test env', () => {
+    const backupService = require('../services/backupService.js');
+    expect(backupService.backupsDir).toBe(path.join(os.tmpdir(), 'superpos_test_backups'));
+    expect(backupService.backupsDir).not.toBe(process.env.DATABASE_DIR);
+  });
+
   let origEnvVal;
 
   beforeEach(() => {
     origEnvVal = process.env.BACKUP_COPY_DIR;
-    const statusPath = require('path').join(backupService.backupsDir, 'offsite-status.json');
+    const statusPath = path.join(backupService.backupsDir, 'offsite-status.json');
     if (fs.existsSync(statusPath)) {
       try {
         fs.unlinkSync(statusPath);
@@ -135,9 +141,7 @@ describe('Offsite Backup & Retention', () => {
     });
 
     it('exact retention lists (d) INTEGRATION GUARD', () => {
-      const tempDir = require('fs').mkdtempSync(
-        require('path').join(require('os').tmpdir(), 'superpos-test-guard-')
-      );
+      const tempDir = createTempDir('superpos-test-guard-');
       const realNow = new Date();
       const files = [];
       for (let i = 0; i < 12; i++) {
@@ -149,23 +153,21 @@ describe('Offsite Backup & Retention', () => {
         const min = String(d.getUTCMinutes()).padStart(2, '0');
         const s = String(d.getUTCSeconds()).padStart(2, '0');
         const name = `superpos-${y}-${m}-${day}-${h}${min}${s}.db`;
-        require('fs').writeFileSync(require('path').join(tempDir, name), 'data');
+        fs.writeFileSync(path.join(tempDir, name), 'data');
         files.push(name);
       }
+      fs.writeFileSync(path.join(tempDir, 'notes.txt'), 'notes');
+      fs.writeFileSync(path.join(tempDir, 'superpos-invalid.db'), 'invalid');
 
       backupService.rotateBackups(tempDir);
 
-      const remaining = require('fs').readdirSync(tempDir);
+      const remaining = fs.readdirSync(tempDir);
       const newest8 = files.slice(0, 8);
       for (const f of newest8) {
         expect(remaining).toContain(f);
       }
-
-      try {
-        require('fs').rmSync(tempDir, { recursive: true, force: true });
-      } catch {
-        /* ignore */
-      }
+      expect(remaining).toContain('notes.txt');
+      expect(remaining).toContain('superpos-invalid.db');
     });
   });
 
@@ -251,8 +253,10 @@ describe('Offsite Backup & Retention', () => {
       await runBackup(true, path.join(localDir, 'superpos-inv1.db'), { minBytes: 0 });
       await waitForOffsiteIdle();
       const st = getBackupStatus();
-      if (!st.lastOffsiteError) console.log('STATUS:', st);
-      expect(st.lastOffsiteError).toContain('OFFSITE_DIR_NOT_FOUND');
+      expect(
+        st.lastOffsiteError,
+        `Expected OFFSITE_DIR_NOT_FOUND, got STATUS: ${JSON.stringify(st)}`
+      ).toContain('OFFSITE_DIR_NOT_FOUND');
 
       // 2. regular file
       const regFile = path.join(offsiteDir, 'file.txt');
@@ -338,8 +342,7 @@ describe('Offsite Backup & Retention', () => {
       const localFiles = fs.readdirSync(backupService.backupsDir);
       const tmpFiles = localFiles.filter(f => f.startsWith('offsite-status.json.tmp-'));
 
-      if (tmpFiles.length > 0) console.log('TMPFILES', tmpFiles);
-      expect(tmpFiles.length).toBe(0);
+      expect(tmpFiles.length, `Expected 0 tmpFiles, got: ${JSON.stringify(tmpFiles)}`).toBe(0);
 
       await waitForOffsiteIdle();
     });
@@ -408,10 +411,7 @@ describe('Offsite Backup & Retention', () => {
     });
     it('static guard: executeOffsiteCopy must be fully async (no Sync calls)', () => {
       // Guard to prevent regressions where fsyncSync or copyFileSync is used in the offsite path
-      const source = require('fs').readFileSync(
-        require('path').join(__dirname, '../services/backupService.js'),
-        'utf8'
-      );
+      const source = fs.readFileSync(path.join(__dirname, '../services/backupService.js'), 'utf8');
       const start = source.indexOf('async function executeOffsiteCopy');
       const end = source.indexOf('function rotateBackups', start);
       const body = source.slice(start, end);
