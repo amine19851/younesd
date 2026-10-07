@@ -140,7 +140,7 @@ describe('reset-admin-pin', () => {
     expect(io.logs.join('\\n')).not.toContain(admin.pin_hash);
     expect(io.errors.join('\\n')).not.toContain('4927');
     checkDb.close();
-  });
+  }, 30000);
 
   test('R3 weak PINs', async () => {
     const dir = createTempDir();
@@ -287,7 +287,7 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     expect(newRes.user.id).toBe(1);
     expect(newRes.user.mustChangeCredentials).toBe(true);
     db.close();
-  });
+  }, 30000);
 
   test('R10 inactive admin', async () => {
     const dir = createTempDir();

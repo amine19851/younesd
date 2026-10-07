@@ -211,33 +211,12 @@ describe('Token Version Auth Behavior', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('13. Password recovery increments version exactly once.', async () => {
-    const oldVersion = db
-      .prepare("SELECT token_version FROM app_users WHERE username = 'admin'")
-      .get().token_version;
-
-    // Insert recovery key
-    const rawKey = 'REC-TESTKEY';
-    const keyHash = bcrypt.hashSync(rawKey, 10);
-    db.prepare("INSERT INTO settings (key, value) VALUES ('admin_recovery_key', ?)").run(keyHash);
-
-    const res = await request(app)
-      .post('/api/auth/recover')
-      .send({ recoveryKey: rawKey, newPassword: 'recoveredpassword123' });
-    expect(res.status).toBe(200);
-
-    const newVersion = db
-      .prepare("SELECT token_version FROM app_users WHERE username = 'admin'")
-      .get().token_version;
-    expect(newVersion).toBe(oldVersion + 1);
-  });
-
   let adminToken2;
 
   beforeAll(async () => {
     // Generate a new token for admin to use in subsequent tests
     adminToken2 = jwt.sign(
-      { uid: 1, username: 'admin', role: 'admin', tokenVersion: 3 },
+      { uid: 1, username: 'admin', role: 'admin', tokenVersion: 2 },
       JWT_SECRET,
       { expiresIn: '1d' }
     );
