@@ -302,16 +302,23 @@ describe('Offsite Backup & Retention', () => {
     it('corrupted copy (SHA mismatch) -> final .db NOT created, .partial removed', async () => {
       process.env.BACKUP_COPY_DIR = offsiteDir;
 
-      const origCreateHash = crypto.createHash;
-      vi.spyOn(crypto, 'createHash').mockImplementation(algo => {
-        const hash = origCreateHash(algo);
-        if (algo === 'sha256') {
-          const origUpdate = hash.update.bind(hash);
-          hash.update = data => {
-            return origUpdate(data + 'corrupted');
+      const origCreateWriteStream = fs.createWriteStream;
+      vi.spyOn(fs, 'createWriteStream').mockImplementation((...args) => {
+        const ws = origCreateWriteStream(...args);
+        if (typeof args[0] === 'string' && args[0].endsWith('.partial')) {
+          const origWrite = ws.write.bind(ws);
+          let done = false;
+          ws.write = (chunk, ...rest) => {
+            if (!done) {
+              const b = Buffer.from(chunk);
+              b[0] ^= 0xff;
+              done = true;
+              return origWrite(b, ...rest);
+            }
+            return origWrite(chunk, ...rest);
           };
         }
-        return hash;
+        return ws;
       });
 
       await runBackup(true, path.join(localDir, 'superpos-corrupt.db'), { minBytes: 0 });

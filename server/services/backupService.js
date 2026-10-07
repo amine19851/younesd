@@ -395,18 +395,24 @@ async function executeOffsiteCopy(localDbPath) {
     readStream.on('data', chunk => hash.update(chunk));
     await pipeline(readStream, writeStream);
 
-    const computedSha = hash.digest('hex');
-    if (computedSha !== manifest.sha256) {
-      throw new Error(
-        `OFFSITE_CORRUPTED: SHA256 mismatch. Expected ${manifest.sha256}, got ${computedSha}`
-      );
-    }
-
     const fh = await fs.promises.open(partialPath, 'r+');
     try {
       await fh.sync();
     } finally {
       await fh.close();
+    }
+
+    const verifyHash = crypto.createHash('sha256');
+    const verifyStream = fs.createReadStream(partialPath);
+    for await (const chunk of verifyStream) {
+      verifyHash.update(chunk);
+    }
+    const digest = verifyHash.digest('hex');
+
+    if (digest !== manifest.sha256) {
+      throw new Error(
+        `OFFSITE_CORRUPTED: SHA256 mismatch on copy. Expected ${manifest.sha256}, got ${digest}`
+      );
     }
 
     await fs.promises.rename(partialPath, offsiteDbPath);
