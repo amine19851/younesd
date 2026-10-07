@@ -152,23 +152,35 @@ function queueOffsiteCopy(localDbPath) {
     });
 }
 
-function selectBackupsToKeep(files, now) {
+function selectBackupsToKeep(
+  files,
+  now,
+  { minNewest = 8, daily = 7, weekly = 4, monthly = 6 } = {}
+) {
   const parsed = [];
   const keep = new Set();
   const remove = [];
 
   for (const f of files) {
-    const match = f.match(/^superpos-(\d+).*\.db$/);
+    const match = f.match(/^superpos-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})\.db$/);
     if (!match) {
       keep.add(f);
       continue;
     }
-    parsed.push({ file: f, time: parseInt(match[1], 10) });
+    const y = parseInt(match[1], 10);
+    const m = parseInt(match[2], 10) - 1;
+    const d = parseInt(match[3], 10);
+    const H = parseInt(match[4], 10);
+    const M = parseInt(match[5], 10);
+    const S = parseInt(match[6], 10);
+    parsed.push({ file: f, time: Date.UTC(y, m, d, H, M, S) });
   }
 
   parsed.sort((a, b) => b.time - a.time);
 
-  if (parsed.length > 0) keep.add(parsed[0].file);
+  for (let i = 0; i < Math.min(minNewest, parsed.length); i++) {
+    keep.add(parsed[i].file);
+  }
 
   const dailyGroups = new Map();
   const weeklyGroups = new Map();
@@ -201,14 +213,14 @@ function selectBackupsToKeep(files, now) {
   }
 
   const targetDays = new Set();
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < daily; i++) {
     const d = new Date(now.getTime());
     d.setUTCDate(d.getUTCDate() - i);
     targetDays.add(getDailyKey(d));
   }
 
   const targetWeeks = new Set();
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < weekly; i++) {
     const d = new Date(now.getTime());
     d.setUTCDate(d.getUTCDate() - i * 7);
     targetWeeks.add(getISOWeekKey(d));
@@ -217,7 +229,7 @@ function selectBackupsToKeep(files, now) {
   const targetMonths = new Set();
   let currentY = now.getUTCFullYear();
   let currentM = now.getUTCMonth();
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < monthly; i++) {
     targetMonths.add(`${currentY}-${(currentM + 1).toString().padStart(2, '0')}`);
     currentM--;
     if (currentM < 0) {
@@ -236,15 +248,17 @@ function selectBackupsToKeep(files, now) {
     if (targetMonths.has(key)) keep.add(file);
   }
 
-  for (const p of parsed) {
-    if (!keep.has(p.file)) {
-      remove.push(p.file);
+  const finalKeep = [];
+  for (const f of files) {
+    if (keep.has(f)) {
+      finalKeep.push(f);
+    } else {
+      remove.push(f);
     }
   }
 
-  return { keep: Array.from(keep), remove };
+  return { keep: finalKeep, remove };
 }
-
 function getBackupStatus() {
   const statusPath = path.join(backupsDir, 'offsite-status.json');
   let status = {
@@ -304,7 +318,9 @@ function writeBackupStatus(updates) {
       if (fs.existsSync(tempPath)) {
         try {
           fs.unlinkSync(tempPath);
-        } catch (e) {}
+        } catch {
+          /* ignore */
+        }
       }
       throw renameErr;
     }
@@ -366,7 +382,9 @@ async function executeOffsiteCopy(localDbPath) {
 
     try {
       await fs.promises.unlink(partialPath);
-    } catch {}
+    } catch {
+      /* ignore */
+    }
 
     const manifestStr = await fs.promises.readFile(localManifestPath, 'utf8');
     const manifest = JSON.parse(manifestStr);
@@ -412,8 +430,8 @@ async function executeOffsiteCopy(localDbPath) {
     if (partialPath) {
       try {
         await fs.promises.unlink(partialPath);
-      } catch (unlinkErr) {
-        // ignore
+      } catch {
+        /* ignore */
       }
     }
   }
