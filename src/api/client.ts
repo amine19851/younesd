@@ -267,15 +267,6 @@ export const UsersAPI = {
     }),
   delete: (id: string | number) =>
     apiFetch<{ success: boolean }>(`/api/users/${id}`, { method: 'DELETE' }),
-  generateRecoveryKey: () =>
-    apiFetch<{ success: boolean; recoveryKey: string }>('/api/auth/recovery-key', {
-      method: 'POST',
-    }),
-  recoverPassword: (body: Record<string, unknown>) =>
-    apiFetch<{ success: boolean }>('/api/auth/recover', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
 };
 
 export const AiAPI = {

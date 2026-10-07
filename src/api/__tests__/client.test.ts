@@ -117,9 +117,7 @@ describe('client.ts', () => {
     await UsersAPI.create({ username: 'test' });
     await UsersAPI.update(1, { password: 'new' });
     await UsersAPI.delete(1);
-    await UsersAPI.generateRecoveryKey();
-    await UsersAPI.recoverPassword({ recoveryKey: '123', newPassword: 'abc' });
 
-    expect(global.fetch).toHaveBeenCalledTimes(6);
+    expect(global.fetch).toHaveBeenCalledTimes(4);
   });
 });
