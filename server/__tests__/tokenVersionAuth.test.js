@@ -19,7 +19,7 @@ const usersRoutes = require('../routes/usersRoutes');
 // Note: JWT_SECRET comes from '../config/env'. We might need to ensure it exists or mock it.
 // The tests run with vitest, so environment variables are available.
 const { JWT_SECRET } = require('../config/env');
-const bcrypt = require('bcryptjs');
+
 const express = require('express');
 const request = require('supertest');
 
