@@ -1,0 +1,287 @@
+const path = require('path');
+const readline = require('readline');
+const Database = require('better-sqlite3');
+const argon2 = require('argon2');
+
+function parseArgs(argv) {
+  const args = { userId: null, dbPath: null };
+  for (let i = 2; i < argv.length; i++) {
+    if (argv[i] === '--user-id' && argv[i + 1]) {
+      args.userId = parseInt(argv[i + 1], 10);
+      i++;
+    } else if (argv[i] === '--db' && argv[i + 1]) {
+      args.dbPath = argv[i + 1];
+      i++;
+    }
+  }
+  if (!args.dbPath) {
+    args.dbPath = path.join(
+      process.env.DATABASE_DIR || path.join(__dirname, '..'),
+      'database.sqlite'
+    );
+  }
+  return args;
+}
+
+function validatePin(pin) {
+  if (!/^\d{4}$/.test(pin)) return false; // exactly 4 digits, since UI only allows 4
+
+  // all same
+  if (pin === pin[0].repeat(4)) return false;
+
+  // ascending / descending run
+  let isAsc = true;
+  let isDesc = true;
+  for (let i = 1; i < pin.length; i++) {
+    const diff = pin.charCodeAt(i) - pin.charCodeAt(i - 1);
+    if (diff !== 1) isAsc = false;
+    if (diff !== -1) isDesc = false;
+  }
+  if (isAsc || isDesc) return false;
+
+  return true;
+}
+
+async function resetAdminPin({ dbPath, userId, newPin, hostname }) {
+  const hash = await argon2.hash(newPin);
+
+  const db = new Database(dbPath, { fileMustExist: true });
+  db.pragma('busy_timeout = 5000');
+
+  try {
+    const transaction = db.transaction(() => {
+      // update pin and must_change_credentials
+      const updateRes = db
+        .prepare(
+          `
+        UPDATE users 
+        SET pin_hash = ?, must_change_credentials = 1 
+        WHERE id = ?
+      `
+        )
+        .run(hash, userId);
+
+      if (updateRes.changes === 0) {
+        throw new Error('USER_NOT_FOUND');
+      }
+
+      // revoke sessions
+      const now = new Date().toISOString();
+      const sessionsRes = db
+        .prepare(
+          `
+        UPDATE sessions 
+        SET revoked_at = ? 
+        WHERE user_id = ? AND revoked_at IS NULL
+      `
+        )
+        .run(now, userId);
+
+      // delete settings
+      db.prepare(`DELETE FROM settings WHERE key = 'admin_recovery_key'`).run();
+
+      // audit log
+      db.prepare(
+        `
+        INSERT INTO audit_logs(actor, action, entity_type, entity_id, details, ip_address) 
+        VALUES(?, ?, ?, ?, ?, ?)
+      `
+      ).run(
+        'cli:reset-admin-pin',
+        'ADMIN_PIN_RESET',
+        'user',
+        String(userId),
+        JSON.stringify({ revokedSessions: sessionsRes.changes, host: hostname }),
+        null
+      );
+
+      return sessionsRes.changes;
+    });
+
+    return transaction();
+  } finally {
+    db.close();
+  }
+}
+
+async function promptSecret(promptText) {
+  return new Promise(resolve => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
+
+    // hide typing
+    const stdin = process.openStdin();
+    const onData = char => {
+      char = char + '';
+      switch (char) {
+        case '\n':
+        case '\r':
+        case '\u0004':
+          stdin.removeListener('data', onData);
+          break;
+        default:
+          process.stdout.write('\x1B[2K\x1B[200D' + promptText);
+          break;
+      }
+    };
+    stdin.on('data', onData);
+
+    rl.question(promptText, ans => {
+      rl.close();
+      resolve(ans.trim());
+    });
+  });
+}
+
+async function defaultReadSecret(isTty) {
+  if (process.env.SUPERPOS_NEW_PIN) {
+    return process.env.SUPERPOS_NEW_PIN;
+  }
+  if (!isTty) {
+    // Read two lines from stdin
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+      terminal: false,
+    });
+    const lines = [];
+    for await (const line of rl) {
+      lines.push(line.trim());
+      if (lines.length === 2) break;
+    }
+    if (lines[0] !== lines[1]) {
+      throw Object.assign(new Error('PIN_MISMATCH'), { code: 'PIN_MISMATCH' });
+    }
+    return lines[0];
+  }
+
+  const pin1 = await promptSecret('Enter new temporary PIN (4 digits): ');
+  console.log();
+  const pin2 = await promptSecret('Confirm new temporary PIN: ');
+  console.log();
+
+  if (pin1 !== pin2) {
+    throw Object.assign(new Error('PIN_MISMATCH'), { code: 'PIN_MISMATCH' });
+  }
+  return pin1;
+}
+
+async function runResetCli(argv, io = console, deps = {}) {
+  const args = parseArgs(argv);
+  const readSecret = deps.readSecret || (() => defaultReadSecret(process.stdin.isTTY));
+
+  let db;
+  try {
+    db = new Database(args.dbPath, { fileMustExist: true });
+    db.pragma('busy_timeout = 5000');
+  } catch (err) {
+    io.error('DB_NOT_FOUND', err.message);
+    return { exitCode: 1, code: 'DB_NOT_FOUND' };
+  }
+
+  let selectedAdmin = null;
+
+  try {
+    if (args.userId) {
+      const user = db
+        .prepare(
+          `
+        SELECT u.id, u.full_name, u.is_active, r.name as role_name 
+        FROM users u 
+        JOIN roles r ON u.role_id = r.id 
+        WHERE u.id = ?
+      `
+        )
+        .get(args.userId);
+
+      if (!user) {
+        io.error('USER_NOT_FOUND');
+        return { exitCode: 1, code: 'USER_NOT_FOUND' };
+      }
+      if (user.role_name !== 'admin') {
+        io.error('NOT_ADMIN');
+        return { exitCode: 1, code: 'NOT_ADMIN' };
+      }
+      selectedAdmin = user;
+    } else {
+      const admins = db
+        .prepare(
+          `
+        SELECT u.id, u.full_name, u.is_active 
+        FROM users u 
+        JOIN roles r ON u.role_id = r.id 
+        WHERE r.name = 'admin'
+      `
+        )
+        .all();
+
+      if (admins.length === 0) {
+        io.error('NO_ADMIN');
+        return { exitCode: 1, code: 'NO_ADMIN' };
+      }
+      if (admins.length > 1) {
+        io.error('MULTIPLE_ADMINS');
+        for (const a of admins) {
+          io.error(`${a.id}: ${a.full_name}`);
+        }
+        return { exitCode: 1, code: 'MULTIPLE_ADMINS' };
+      }
+      selectedAdmin = admins[0];
+    }
+  } finally {
+    db.close();
+  }
+
+  if (!selectedAdmin.is_active) {
+    io.log('WARNING: The selected admin user is inactive.');
+  }
+
+  let newPin;
+  try {
+    newPin = await readSecret();
+  } catch (err) {
+    if (err.code === 'PIN_MISMATCH') {
+      io.error('PIN_MISMATCH');
+      return { exitCode: 1, code: 'PIN_MISMATCH' };
+    }
+    io.error('RESET_FAILED');
+    return { exitCode: 1, code: 'RESET_FAILED' };
+  }
+
+  if (!validatePin(newPin)) {
+    io.error('WEAK_PIN');
+    return { exitCode: 1, code: 'WEAK_PIN' };
+  }
+
+  try {
+    const revoked = await resetAdminPin({
+      dbPath: args.dbPath,
+      userId: selectedAdmin.id,
+      newPin,
+      hostname: require('os').hostname(),
+    });
+
+    io.log(`Admin ${selectedAdmin.id} (${selectedAdmin.full_name}) PIN reset successfully.`);
+    io.log(`Revoked sessions: ${revoked}`);
+    io.log('Log in NOW with the temporary PIN; you will be forced to choose your own PIN.');
+    return { exitCode: 0, code: 'OK' };
+  } catch (err) {
+    io.error('RESET_FAILED', err.message);
+    return { exitCode: 1, code: 'RESET_FAILED' };
+  }
+}
+
+if (require.main === module) {
+  runResetCli(process.argv, console).then(result => {
+    process.exit(result.exitCode);
+  });
+}
+
+module.exports = {
+  parseArgs,
+  validatePin,
+  resetAdminPin,
+  runResetCli,
+};

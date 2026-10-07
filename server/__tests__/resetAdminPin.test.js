@@ -1,0 +1,310 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import Database from 'better-sqlite3';
+import argon2 from 'argon2';
+import { execFileSync } from 'child_process';
+import { describe, test, expect, afterAll } from 'vitest';
+import { runMigrations } from '../migrate.js';
+import { runResetCli, validatePin } from '../scripts/reset-admin-pin.js';
+import { loginWithPin } from '../services/auth.service.js';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const repoRoot = path.join(__dirname, '..', '..');
+
+const tempDirs = [];
+function createTempDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-test-reset-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function captureIo() {
+  return {
+    logs: [],
+    errors: [],
+    log(...args) {
+      this.logs.push(args.join(' '));
+    },
+    error(...args) {
+      this.errors.push(args.join(' '));
+    },
+  };
+}
+
+function getDatabaseUsersState(dbPath) {
+  const db = new Database(dbPath, { readonly: true });
+  const rows = db.prepare('SELECT * FROM users ORDER BY id').all();
+  db.close();
+  return rows;
+}
+
+describe('reset-admin-pin', () => {
+  afterAll(() => {
+    for (const dir of tempDirs) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+    }
+  });
+
+  test('validatePin', () => {
+    expect(validatePin('123')).toBe(false);
+    expect(validatePin('12345')).toBe(false);
+    expect(validatePin('a123')).toBe(false);
+    expect(validatePin('0000')).toBe(false);
+    expect(validatePin('1111')).toBe(false);
+    expect(validatePin('1234')).toBe(false);
+    expect(validatePin('4321')).toBe(false);
+    expect(validatePin('6789')).toBe(false);
+    expect(validatePin('9876')).toBe(false);
+    expect(validatePin('1357')).toBe(true);
+    expect(validatePin('9512')).toBe(true);
+  });
+
+  async function createTestDb(dir) {
+    const dbPath = path.join(dir, 'database.sqlite');
+    const db = new Database(dbPath);
+    runMigrations(db); // build DB with real migrations
+
+    // admin is already seeded by 0019_users_roles.sql with id 1, role_id 3, and pin '1234'.
+    db.close();
+    return dbPath;
+  }
+
+  test('R1 happy path, R2 sessions', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+    const db = new Database(dbPath);
+
+    // Create another user (cashier role_id = 1)
+    db.prepare(
+      `INSERT OR REPLACE INTO users (id, full_name, role_id, is_active, pin_hash, created_at) VALUES (2, 'Cashier', 1, 1, ?, datetime('now'))`
+    ).run(await argon2.hash('1111'));
+
+    // Create 2 admin sessions and 1 cashier session
+    const insertSession = db.prepare(
+      `INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, '2099-01-01T00:00:00.000Z', datetime('now'))`
+    );
+    insertSession.run('sess-admin-1', 1);
+    insertSession.run('sess-admin-2', 1);
+    insertSession.run('sess-cash-1', 2);
+    db.close();
+
+    const io = captureIo();
+    const readSecret = async () => '4927';
+
+    const result = await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
+    expect(result).toEqual({ exitCode: 0, code: 'OK' });
+
+    expect(io.logs.join('\\n')).toContain('Revoked sessions: 2');
+
+    const checkDb = new Database(dbPath, { readonly: true });
+    const admin = checkDb.prepare('SELECT * FROM users WHERE id = 1').get();
+    expect(admin.must_change_credentials).toBe(1);
+    const isNewMatch = await argon2.verify(admin.pin_hash, '4927');
+    expect(isNewMatch).toBe(true);
+    const isOldMatch = await argon2.verify(admin.pin_hash, '1234');
+    expect(isOldMatch).toBe(false);
+
+    const cashier = checkDb.prepare('SELECT * FROM users WHERE id = 2').get();
+    const isCashierMatch = await argon2.verify(cashier.pin_hash, '1111');
+    expect(isCashierMatch).toBe(true);
+
+    const adminSessions = checkDb
+      .prepare('SELECT revoked_at FROM sessions WHERE user_id = 1')
+      .all();
+    expect(adminSessions[0].revoked_at).not.toBeNull();
+    expect(adminSessions[1].revoked_at).not.toBeNull();
+
+    const cashierSession = checkDb
+      .prepare('SELECT revoked_at FROM sessions WHERE user_id = 2')
+      .get();
+    expect(cashierSession.revoked_at).toBeNull();
+
+    const audit = checkDb
+      .prepare(`SELECT * FROM audit_logs WHERE action = 'ADMIN_PIN_RESET'`)
+      .get();
+    expect(audit).toBeDefined();
+    expect(audit.actor).toBe('cli:reset-admin-pin');
+    expect(audit.entity_id).toBe('1');
+    expect(audit.details).toContain('revokedSessions":2');
+    expect(audit.details).not.toContain('4927');
+    expect(audit.details).not.toContain(admin.pin_hash);
+
+    expect(io.logs.join('\\n')).not.toContain('4927');
+    expect(io.logs.join('\\n')).not.toContain(admin.pin_hash);
+    expect(io.errors.join('\\n')).not.toContain('4927');
+    checkDb.close();
+  });
+
+  test('R3 weak PINs', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+    const initialState = getDatabaseUsersState(dbPath);
+
+    const weakPins = ['1234', '0000', '12', 'abcdef', '123456', '1111111'];
+    for (const pin of weakPins) {
+      const io = captureIo();
+      const readSecret = async () => pin;
+      const result = await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
+      expect(result).toEqual({ exitCode: 1, code: 'WEAK_PIN' });
+      expect(io.errors.join('\\n')).toContain('WEAK_PIN');
+      expect(getDatabaseUsersState(dbPath)).toEqual(initialState);
+    }
+  });
+
+  test('R4 prompt mismatch', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+    const initialState = getDatabaseUsersState(dbPath);
+    const io = captureIo();
+    const readSecret = async () => {
+      throw Object.assign(new Error('PIN_MISMATCH'), { code: 'PIN_MISMATCH' });
+    };
+
+    const result = await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
+    expect(result).toEqual({ exitCode: 1, code: 'PIN_MISMATCH' });
+    expect(io.errors.join('\\n')).toContain('PIN_MISMATCH');
+    expect(getDatabaseUsersState(dbPath)).toEqual(initialState);
+  });
+
+  test('R5 two admins, not admin, user not found', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+    const db = new Database(dbPath);
+    // add second admin (admin is role_id=3)
+    db.prepare(
+      `INSERT OR REPLACE INTO users (id, full_name, role_id, is_active, pin_hash, created_at) VALUES (2, 'Admin2', 3, 1, ?, datetime('now'))`
+    ).run('hash');
+    // add cashier (cashier is role_id=1)
+    db.prepare(
+      `INSERT OR REPLACE INTO users (id, full_name, role_id, is_active, pin_hash, created_at) VALUES (3, 'Cashier', 1, 1, ?, datetime('now'))`
+    ).run('hash');
+    db.close();
+
+    const initialState = getDatabaseUsersState(dbPath);
+    const readSecret = async () => '4927';
+
+    // MULTIPLE_ADMINS
+    let io = captureIo();
+    let result = await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
+    expect(result).toEqual({ exitCode: 1, code: 'MULTIPLE_ADMINS' });
+    expect(getDatabaseUsersState(dbPath)).toEqual(initialState);
+
+    // NOT_ADMIN
+    io = captureIo();
+    result = await runResetCli(['node', 'script', '--db', dbPath, '--user-id', '3'], io, {
+      readSecret,
+    });
+    expect(result).toEqual({ exitCode: 1, code: 'NOT_ADMIN' });
+    expect(getDatabaseUsersState(dbPath)).toEqual(initialState);
+
+    // USER_NOT_FOUND
+    io = captureIo();
+    result = await runResetCli(['node', 'script', '--db', dbPath, '--user-id', '99'], io, {
+      readSecret,
+    });
+    expect(result).toEqual({ exitCode: 1, code: 'USER_NOT_FOUND' });
+    expect(getDatabaseUsersState(dbPath)).toEqual(initialState);
+  });
+
+  test('R6 missing db path', async () => {
+    const dir = createTempDir();
+    const dbPath = path.join(dir, 'does-not-exist.sqlite');
+    const io = captureIo();
+    const result = await runResetCli(['node', 'script', '--db', dbPath], io, {});
+    expect(result).toEqual({ exitCode: 1, code: 'DB_NOT_FOUND' });
+    expect(fs.existsSync(dbPath)).toBe(false); // NO file is created
+  });
+
+  test('R7 settings.admin_recovery_key row is deleted', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+    const db = new Database(dbPath);
+    db.prepare(
+      `INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_recovery_key', 'old_key'), ('other_key', 'val')`
+    ).run();
+    db.close();
+
+    const io = captureIo();
+    const readSecret = async () => '8521';
+    await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
+
+    const checkDb = new Database(dbPath, { readonly: true });
+    const recovery = checkDb
+      .prepare(`SELECT * FROM settings WHERE key = 'admin_recovery_key'`)
+      .get();
+    expect(recovery).toBeUndefined();
+    const other = checkDb.prepare(`SELECT * FROM settings WHERE key = 'other_key'`).get();
+    expect(other).toBeDefined();
+    checkDb.close();
+  });
+
+  test('R8 no-db-load', () => {
+    const dir = createTempDir();
+    const code = `
+require('./server/scripts/reset-admin-pin.js');
+console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)));
+process.env.DATABASE_DIR=process.argv[1];
+process.env.JWT_SECRET='a'.repeat(32);
+require('./server/db.js');
+console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)));
+    `;
+    let out = execFileSync(process.execPath, ['-e', code, dir], {
+      cwd: repoRoot,
+      env: { ...process.env, NODE_ENV: 'test' },
+    })
+      .toString()
+      .trim();
+    out = out
+      .split('\n')
+      .map(s => s.trim())
+      .filter(Boolean);
+    expect(out[0]).toBe('false');
+    expect(out[out.length - 1]).toBe('true');
+  });
+
+  test('R9 end-to-end loginWithPin', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+    const io = captureIo();
+    const readSecret = async () => '7412';
+    await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
+
+    const db = new Database(dbPath);
+    // loginWithPin old
+    const oldRes = await loginWithPin(db, 1, '1234');
+    expect(oldRes).toEqual({ ok: false, code: 'INVALID_PIN' });
+
+    // loginWithPin new
+    const newRes = await loginWithPin(db, 1, '7412');
+    expect(newRes.ok).toBe(true);
+    expect(newRes.user.id).toBe(1);
+    expect(newRes.user.mustChangeCredentials).toBe(true);
+    db.close();
+  });
+
+  test('R10 inactive admin', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+    const db = new Database(dbPath);
+    db.prepare('UPDATE users SET is_active = 0 WHERE id = 1').run();
+    db.close();
+
+    const io = captureIo();
+    const readSecret = async () => '9632';
+    const result = await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
+    expect(result).toEqual({ exitCode: 0, code: 'OK' });
+    expect(io.logs.join('\\n')).toContain('WARNING: The selected admin user is inactive.');
+
+    const checkDb = new Database(dbPath, { readonly: true });
+    const admin = checkDb.prepare('SELECT is_active FROM users WHERE id = 1').get();
+    expect(admin.is_active).toBe(0);
+    checkDb.close();
+  });
+});
