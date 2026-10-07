@@ -114,7 +114,9 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
         fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
         console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
-        rotateBackups(30);
+        writeBackupStatus({ lastBackupAt: now.toISOString() });
+        rotateBackups();
+        copyOffsite(destPath);
         resolve(destPath);
       } catch (err) {
         if (fs.existsSync(partialPath)) {
@@ -136,18 +138,298 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
   }
 }
 
-function rotateBackups(keepLastN = 30) {
-  try {
-    const files = fs
-      .readdirSync(backupsDir)
-      .filter(f => f.startsWith('superpos-') && f.endsWith('.db'))
-      .map(f => path.join(backupsDir, f))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs); // newest first
+function selectBackupsToKeep(
+  fileNames,
+  now,
+  { daily = 7, weekly = 4, monthly = 6, minNewest = 8 } = {}
+) {
+  const result = { keep: [], remove: [] };
+  if (!fileNames || fileNames.length === 0) return result;
 
-    if (files.length > keepLastN) {
-      const toDelete = files.slice(keepLastN);
-      toDelete.forEach(f => fs.unlinkSync(f));
+  const parsed = [];
+  const keepSet = new Set();
+
+  for (const name of fileNames) {
+    const match = name.match(/^superpos-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})\.db$/);
+    if (!match) {
+      keepSet.add(name);
+      continue;
     }
+    const y = parseInt(match[1], 10);
+    const m = parseInt(match[2], 10);
+    const d = parseInt(match[3], 10);
+    const H = parseInt(match[4], 10);
+    const M = parseInt(match[5], 10);
+    const S = parseInt(match[6], 10);
+    const date = new Date(Date.UTC(y, m - 1, d, H, M, S));
+    parsed.push({ name, date, ms: date.getTime() });
+  }
+
+  if (parsed.length === 0) {
+    result.keep = Array.from(keepSet);
+    return result;
+  }
+
+  parsed.sort((a, b) => b.ms - a.ms);
+
+  for (let i = 0; i < Math.min(minNewest, parsed.length); i++) {
+    keepSet.add(parsed[i].name);
+  }
+
+  const nowMs = now.getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+
+  const dailyGroups = new Map();
+  for (const p of parsed) {
+    const ageDays = (nowMs - p.ms) / dayMs;
+    if (ageDays <= daily + 1) {
+      const dayKey = p.date.toISOString().split('T')[0];
+      if (!dailyGroups.has(dayKey)) dailyGroups.set(dayKey, p.name);
+    }
+  }
+  for (const name of dailyGroups.values()) keepSet.add(name);
+
+  const getIsoWeekNumber = d => {
+    const day = (d.getUTCDay() + 6) % 7;
+    const monday = new Date(d);
+    monday.setUTCDate(d.getUTCDate() - day);
+    monday.setUTCHours(0, 0, 0, 0);
+    return monday.getTime();
+  };
+
+  const weeklyGroups = new Map();
+  for (const p of parsed) {
+    const ageWeeks = (nowMs - p.ms) / (7 * dayMs);
+    if (ageWeeks <= weekly + 1) {
+      const weekKey = getIsoWeekNumber(p.date);
+      if (!weeklyGroups.has(weekKey)) weeklyGroups.set(weekKey, p.name);
+    }
+  }
+  for (const name of weeklyGroups.values()) keepSet.add(name);
+
+  const monthlyGroups = new Map();
+  for (const p of parsed) {
+    const yDiff = now.getUTCFullYear() - p.date.getUTCFullYear();
+    const mDiff = yDiff * 12 + (now.getUTCMonth() - p.date.getUTCMonth());
+    if (mDiff >= 0 && mDiff <= monthly + 1) {
+      const monthKey = `${p.date.getUTCFullYear()}-${p.date.getUTCMonth()}`;
+      if (!monthlyGroups.has(monthKey)) monthlyGroups.set(monthKey, p.name);
+    }
+  }
+  for (const name of monthlyGroups.values()) keepSet.add(name);
+
+  keepSet.add(parsed[0].name);
+
+  for (const name of fileNames) {
+    if (keepSet.has(name)) result.keep.push(name);
+    else result.remove.push(name);
+  }
+
+  return result;
+}
+
+function getBackupStatus() {
+  const statusPath = path.join(backupsDir, 'offsite-status.json');
+  let status = {
+    lastBackupAt: null,
+    lastOffsiteCopyAt: null,
+    lastOffsiteError: null,
+    lastOffsiteErrorAt: null,
+    offsiteConfigured: !!process.env.BACKUP_COPY_DIR,
+  };
+  try {
+    if (fs.existsSync(statusPath)) {
+      status = { ...status, ...JSON.parse(fs.readFileSync(statusPath, 'utf8')) };
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const nowMs = Date.now();
+  const getAge = isoStr => (isoStr ? (nowMs - new Date(isoStr).getTime()) / 3600000 : null);
+
+  const localAgeHours = getAge(status.lastBackupAt);
+  const offsiteAgeHours = getAge(status.lastOffsiteCopyAt);
+
+  status.localAgeHours = localAgeHours;
+  status.offsiteAgeHours = offsiteAgeHours;
+
+  status.localStale = localAgeHours !== null ? localAgeHours > 24 : true;
+  status.offsiteStale = status.offsiteConfigured
+    ? offsiteAgeHours !== null
+      ? offsiteAgeHours > 24 * 7
+      : true
+    : false;
+  status.offsiteMissing = !status.offsiteConfigured;
+
+  return status;
+}
+
+function writeBackupStatus(updates) {
+  const statusPath = path.join(backupsDir, 'offsite-status.json');
+  let current = {};
+  try {
+    if (fs.existsSync(statusPath)) current = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+  } catch {
+    /* ignore */
+  }
+  const merged = { ...current, ...updates, offsiteConfigured: !!process.env.BACKUP_COPY_DIR };
+
+  const tempPath = statusPath + '.tmp-' + Date.now();
+  fs.writeFileSync(tempPath, JSON.stringify(merged, null, 2));
+  fs.renameSync(tempPath, statusPath);
+}
+
+function copyOffsite(localDbPath) {
+  const destDir = process.env.BACKUP_COPY_DIR;
+  if (!destDir || String(destDir).trim() === '') return;
+
+  try {
+    const resolvedDest = path.resolve(destDir);
+    const resolvedLocal = path.resolve(backupsDir);
+
+    if (!fs.existsSync(resolvedDest)) {
+      throw new Error(`OFFSITE_DIR_NOT_FOUND: ${resolvedDest}`);
+    }
+    const stats = fs.statSync(resolvedDest);
+    if (!stats.isDirectory()) {
+      throw new Error(`OFFSITE_DIR_INVALID: Not a directory ${resolvedDest}`);
+    }
+    if (
+      resolvedDest.startsWith(resolvedLocal) ||
+      resolvedLocal.startsWith(resolvedDest) ||
+      resolvedDest === resolvedLocal
+    ) {
+      throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
+    }
+
+    const dbFileName = path.basename(localDbPath);
+    const manifestFileName = dbFileName + '.manifest.json';
+    const localManifestPath = localDbPath + '.manifest.json';
+
+    const offsiteDbPath = path.join(resolvedDest, dbFileName);
+    const partialPath = offsiteDbPath + '.partial';
+
+    if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+
+    fs.copyFileSync(localDbPath, partialPath);
+    const fd = fs.openSync(partialPath, 'r+');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+
+    const manifest = JSON.parse(fs.readFileSync(localManifestPath, 'utf8'));
+
+    const fileBuffer = fs.readFileSync(partialPath);
+    const sha256 = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+
+    if (sha256 !== manifest.sha256) {
+      throw new Error(`OFFSITE_CORRUPTED: SHA256 mismatch.`);
+    }
+
+    verifyBackupFile(partialPath, null, manifest.sizeBytes || 10240);
+
+    fs.renameSync(partialPath, offsiteDbPath);
+    fs.copyFileSync(localManifestPath, path.join(resolvedDest, manifestFileName));
+
+    rotateBackups(resolvedDest, undefined);
+
+    writeBackupStatus({
+      lastOffsiteCopyAt: new Date().toISOString(),
+      lastOffsiteError: null,
+      lastOffsiteErrorAt: null,
+    });
+  } catch (err) {
+    writeBackupStatus({
+      lastOffsiteError: err.message,
+      lastOffsiteErrorAt: new Date().toISOString(),
+    });
+    logError('OffsiteBackup', err);
+
+    try {
+      const dbFileName = path.basename(localDbPath);
+      const partial = path.join(path.resolve(destDir), dbFileName + '.partial');
+      if (fs.existsSync(partial)) fs.unlinkSync(partial);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
+  try {
+    let targetDir = backupsDir;
+    let keepLastN = 30;
+
+    if (typeof dirOrKeepLast === 'number') {
+      keepLastN = dirOrKeepLast;
+    } else if (typeof dirOrKeepLast === 'string') {
+      targetDir = dirOrKeepLast;
+      if (typeof optionalKeepLastN === 'number') keepLastN = optionalKeepLastN;
+      else keepLastN = undefined;
+    } else if (dirOrKeepLast === undefined) {
+      keepLastN = undefined;
+    }
+
+    if (!fs.existsSync(targetDir)) return;
+
+    const allFiles = fs.readdirSync(targetDir);
+
+    const nowMs = Date.now();
+    for (const f of allFiles) {
+      if (f.endsWith('.partial')) {
+        const pPath = path.join(targetDir, f);
+        if (nowMs - fs.statSync(pPath).mtimeMs > 3600000) {
+          try {
+            fs.unlinkSync(pPath);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
+
+    const dbFiles = allFiles.filter(f => f.startsWith('superpos-') && f.endsWith('.db'));
+
+    let toDelete = [];
+    if (keepLastN !== undefined) {
+      const sorted = dbFiles
+        .map(f => ({ name: f, time: fs.statSync(path.join(targetDir, f)).mtimeMs }))
+        .sort((a, b) => b.time - a.time);
+      if (sorted.length > keepLastN) {
+        toDelete = sorted.slice(keepLastN).map(x => x.name);
+      }
+    } else {
+      const { remove } = selectBackupsToKeep(dbFiles, new Date());
+      toDelete = remove;
+    }
+
+    toDelete.forEach(f => {
+      try {
+        fs.unlinkSync(path.join(targetDir, f));
+      } catch {
+        /* ignore */
+      }
+      try {
+        fs.unlinkSync(path.join(targetDir, f + '.manifest.json'));
+      } catch {
+        /* ignore */
+      }
+    });
+
+    const currentFiles = fs.readdirSync(targetDir);
+    const remainingDbs = new Set(currentFiles.filter(f => f.endsWith('.db')));
+    currentFiles.forEach(f => {
+      if (f.endsWith('.manifest.json')) {
+        const dbName = f.replace('.manifest.json', '');
+        if (!remainingDbs.has(dbName)) {
+          try {
+            fs.unlinkSync(path.join(targetDir, f));
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    });
   } catch (err) {
     logError('BackupRotation', err);
   }
@@ -259,4 +541,6 @@ module.exports = {
   logError,
   restoreBackup,
   verifyBackupFile,
+  selectBackupsToKeep,
+  getBackupStatus,
 };

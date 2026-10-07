@@ -4,7 +4,7 @@ const os = require('os');
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 
-const { createBackup, logError } = require('../services/backupService');
+const { createBackup, logError, getBackupStatus } = require('../services/backupService');
 // For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
@@ -521,6 +521,15 @@ router.get('/system/audit-logs', requireRole('admin'), (req, res) => {
     res.json(formatted);
   } catch {
     res.status(500).json({ error: 'Failed to fetch audit logs' });
+  }
+});
+
+router.get('/system/backup-status', requireRole('manager', 'admin'), (req, res) => {
+  try {
+    const status = getBackupStatus();
+    res.json(status);
+  } catch {
+    res.status(500).json({ error: 'Failed to fetch backup status' });
   }
 });
 
