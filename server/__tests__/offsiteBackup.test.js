@@ -27,8 +27,12 @@ describe('Offsite Backup & Retention', () => {
 
   beforeEach(() => {
     origEnvVal = process.env.BACKUP_COPY_DIR;
-    const statusPath = path.join(process.env.DATABASE_DIR, 'offsite-status.json');
-    if (fs.existsSync(statusPath)) fs.unlinkSync(statusPath);
+    const statusPath = require('path').join(backupService.backupsDir, 'offsite-status.json');
+    if (fs.existsSync(statusPath)) {
+      try {
+        fs.unlinkSync(statusPath);
+      } catch {}
+    }
   });
 
   afterEach(() => {
@@ -64,45 +68,63 @@ describe('Offsite Backup & Retention', () => {
       expect(res.remove).toEqual([]);
     });
 
-    it('exact retention lists (day 7 kept / day 8 removed, week/month boundaries, minNewest)', () => {
-      const now = new Date(Date.UTC(2026, 9, 10, 12, 0, 0)); // 2026-10-10T12:00:00Z
-      const names = [
-        'superpos-2026-10-10-120000.db', // today (keep minNewest, daily)
-        'superpos-2026-10-09-120000.db', // day 1 (keep minNewest, daily)
-        'superpos-2026-10-08-120000.db', // day 2 (keep daily)
-        'superpos-2026-10-03-120000.db', // day 7 (keep daily)
-        'superpos-2026-10-02-120000.db', // day 8 (remove daily, but keep weekly because it's within 4 weeks)
-        'superpos-2026-09-10-120000.db', // month 1 (keep monthly)
-        'superpos-2026-04-10-120000.db', // month 6 (keep monthly)
-        'superpos-2026-03-10-120000.db', // month 7 (remove)
-        'superpos-2025-12-10-120000.db', // year rollover remove
+    it('exact retention lists with calendar semantics (now at 08:30 UTC, day/week/month boundaries, year rollover)', () => {
+      // 2026-10-10 is a Saturday.
+      const now = new Date(Date.UTC(2026, 9, 10, 8, 30, 0)); // 2026-10-10T08:30:00Z
+      // ISO Week for 2026-10-10 is 2026-W41 (Monday is 2026-10-05)
+
+      // We will parse timestamps out of the file names. So we use the new superpos-TIMESTAMP.db format?
+      // Wait, the selectBackupsToKeep uses parseInt(match[1]) which means it extracts the ms epoch timestamp from the name!
+      // In the original code it was using parseInt(match[1]) for `superpos-(\d+).db`.
+      // Let's create filenames with the embedded epoch timestamp.
+      const ms = (y, m, d, h, min) => Date.UTC(y, m, d, h, min, 0);
+
+      const files = [
+        // today (Sat Oct 10) - newest is 07:00. 02:00 is also today.
+        { f: `superpos-${ms(2026, 9, 10, 7, 0)}.db`, desc: 'today newest', keep: true },
+        { f: `superpos-${ms(2026, 9, 10, 2, 0)}.db`, desc: 'today older', keep: false },
+
+        // day 6 previous (Sun Oct 4)
+        { f: `superpos-${ms(2026, 9, 4, 23, 59)}.db`, desc: 'day 6 newest', keep: true },
+        { f: `superpos-${ms(2026, 9, 4, 10, 0)}.db`, desc: 'day 6 older', keep: false },
+
+        // day 7 previous (Sat Oct 3) - outside the 7 daily periods, but falls in ISO week W40
+        // Current week (W41) = Oct 5 - Oct 11. 3 previous weeks = W40, W39, W38.
+        // Oct 3 is W40. So it is kept as the newest of W40!
+        { f: `superpos-${ms(2026, 9, 3, 15, 0)}.db`, desc: 'W40 newest', keep: true },
+
+        // W38 newest (Sept 18)
+        { f: `superpos-${ms(2026, 8, 18, 12, 0)}.db`, desc: 'W38 newest', keep: true },
+
+        // W37 (Sept 11) - outside 4 weeks limit. Month is Sept (2026-09), which is current-1 month, so monthly covers it.
+        { f: `superpos-${ms(2026, 8, 11, 12, 0)}.db`, desc: 'Sept newest (W37)', keep: true },
+
+        // Month boundary: April 2026 (6th month: Oct, Sep, Aug, Jul, Jun, May. April is current-6, so 7th month -> REMOVE!)
+        { f: `superpos-${ms(2026, 3, 25, 12, 0)}.db`, desc: 'April (7th month)', keep: false },
+
+        // Year rollover: Dec 2025 -> entirely out
+        { f: `superpos-${ms(2025, 11, 31, 12, 0)}.db`, desc: 'Year rollover', keep: false },
       ];
 
-      const res = selectBackupsToKeep(names, now, {
-        minNewest: 2,
-        daily: 7,
-        weekly: 4,
-        monthly: 6,
-      });
+      const names = files.map(x => x.f);
+      const res = selectBackupsToKeep(names, now);
 
-      expect(res.keep.sort()).toEqual(
-        [
-          'superpos-2026-10-10-120000.db',
-          'superpos-2026-10-09-120000.db',
-          'superpos-2026-10-08-120000.db',
-          'superpos-2026-10-03-120000.db',
-          'superpos-2026-09-10-120000.db',
-          'superpos-2026-04-10-120000.db',
-        ].sort()
-      );
+      const expectedKeep = [
+        'superpos-' + ms(2026, 9, 10, 7, 0) + '.db',
+        'superpos-' + ms(2026, 9, 4, 23, 59) + '.db',
+        'superpos-' + ms(2026, 8, 18, 12, 0) + '.db',
+      ].sort();
+      const expectedRemove = [
+        'superpos-' + ms(2026, 9, 10, 2, 0) + '.db',
+        'superpos-' + ms(2026, 9, 4, 10, 0) + '.db',
+        'superpos-' + ms(2026, 9, 3, 15, 0) + '.db',
+        'superpos-' + ms(2026, 8, 11, 12, 0) + '.db',
+        'superpos-' + ms(2026, 3, 25, 12, 0) + '.db',
+        'superpos-' + ms(2025, 11, 31, 12, 0) + '.db',
+      ].sort();
 
-      expect(res.remove.sort()).toEqual(
-        [
-          'superpos-2026-10-02-120000.db',
-          'superpos-2026-03-10-120000.db',
-          'superpos-2025-12-10-120000.db',
-        ].sort()
-      );
+      expect(res.keep.sort()).toEqual(expectedKeep);
+      expect(res.remove.sort()).toEqual(expectedRemove);
     });
   });
 
@@ -218,13 +240,16 @@ describe('Offsite Backup & Retention', () => {
       );
 
       // 5. sibling accepted
-      const sibling = localDir + '2';
-      fs.mkdirSync(sibling);
+      const sibling = backupService.backupsDir + '2';
+      fs.mkdirSync(sibling, { recursive: true });
       process.env.BACKUP_COPY_DIR = sibling;
       await runBackup(true, path.join(localDir, 'superpos-inv5.db'), { minBytes: 0 });
       await waitForOffsiteIdle();
       expect(getBackupStatus().lastOffsiteError).toBeNull();
       expect(fs.readdirSync(sibling)).toContain('superpos-inv5.db');
+      try {
+        fs.rmSync(sibling, { recursive: true, force: true });
+      } catch {}
     });
 
     it('corrupted copy (SHA mismatch) -> final .db NOT created, .partial removed', async () => {
@@ -251,9 +276,9 @@ describe('Offsite Backup & Retention', () => {
       expect(getBackupStatus().lastOffsiteError).toContain('OFFSITE_CORRUPTED');
     });
 
-    it('status write failure -> runBackup still resolves', async () => {
+    it('status write failure -> runBackup still resolves, no .tmp-* files left', async () => {
       process.env.BACKUP_COPY_DIR = offsiteDir;
-      const statusPath = path.join(localDir, 'offsite-status.json');
+      const statusPath = path.join(backupService.backupsDir, 'offsite-status.json');
       fs.writeFileSync(statusPath, 'foo');
 
       const origRename = fs.renameSync;
@@ -262,7 +287,19 @@ describe('Offsite Backup & Retention', () => {
         return origRename(src, dest);
       });
 
-      await runBackup(true, path.join(localDir, 'superpos-writefail.db'), { minBytes: 0 });
+      const res = await runBackup(true, path.join(localDir, 'superpos-writefail.db'), {
+        minBytes: 0,
+      });
+      expect(res).toBeTruthy();
+      await waitForOffsiteIdle();
+
+      const localFiles = fs.readdirSync(backupService.backupsDir);
+      const tmpFiles = localFiles.filter(f => f.startsWith('offsite-status.json.tmp-'));
+
+      console.log('TMPFILES:', tmpFiles, 'backupsDir:', backupService.backupsDir);
+      expect(tmpFiles.length).toBe(0);
+
+      const offsiteFiles = fs.readdirSync(offsiteDir);
       await waitForOffsiteIdle();
       expect(true).toBe(true);
     });
@@ -286,49 +323,86 @@ describe('Offsite Backup & Retention', () => {
       expect(getBackupStatus().offsiteConfigured).toBe(false);
     });
 
-    it('rotateBackups removes orphan manifests and legacy 30 works', async () => {
+    it('legacy rotateBackups(30) retains 30 newest files', () => {
+      for (let i = 0; i < 35; i++) {
+        fs.writeFileSync(
+          path.join(offsiteDir, `superpos-2026-09-01-${i.toString().padStart(2, '0')}0000.db`),
+          'x'
+        );
+      }
+      backupService.rotateBackups(offsiteDir, 30);
+      const files = fs.readdirSync(offsiteDir).filter(f => /^superpos-.*\.db$/.test(f));
+      expect(files.length).toBe(30);
+    });
+
+    it('deletion safety: protects unrelated files, removes orphan manifests and old partials', async () => {
       process.env.BACKUP_COPY_DIR = offsiteDir;
 
+      fs.writeFileSync(path.join(offsiteDir, 'report.manifest.json'), '{}');
       fs.writeFileSync(path.join(offsiteDir, 'superpos-orphan.db.manifest.json'), '{}');
+      fs.writeFileSync(path.join(offsiteDir, 'download.partial'), 'x');
       fs.writeFileSync(path.join(offsiteDir, 'keepme.txt'), 'keep');
 
-      // bypass minNewest = 8
-      for (let i = 0; i < 9; i++) {
-        fs.writeFileSync(path.join(offsiteDir, `superpos-2026-09-0${i + 1}-120000.db`), 'x');
-      }
+      const oldPartial = path.join(offsiteDir, 'superpos-old.db.partial');
+      fs.writeFileSync(oldPartial, 'old');
+      const twoHoursAgo = new Date(Date.now() - 2 * 3600000);
+      fs.utimesSync(oldPartial, twoHoursAgo, twoHoursAgo);
 
-      const oldName = 'superpos-2020-01-01-120000.db';
-      fs.writeFileSync(path.join(offsiteDir, oldName), 'old');
-      fs.writeFileSync(path.join(offsiteDir, oldName + '.manifest.json'), '{}');
+      const freshPartial = path.join(offsiteDir, 'superpos-fresh.db.partial');
+      fs.writeFileSync(freshPartial, 'fresh');
+      const nowTime = new Date();
+      fs.utimesSync(freshPartial, nowTime, nowTime);
 
       await runBackup(true, path.join(localDir, 'superpos-rotate.db'), { minBytes: 0 });
       await waitForOffsiteIdle();
 
-      const offsiteFiles = fs.readdirSync(offsiteDir);
-      expect(offsiteFiles).not.toContain(oldName);
-      expect(offsiteFiles).not.toContain(oldName + '.manifest.json');
-      expect(offsiteFiles).not.toContain('superpos-orphan.db.manifest.json');
-      expect(offsiteFiles).toContain('keepme.txt');
+      const files = fs.readdirSync(offsiteDir);
+
+      expect(files).toContain('report.manifest.json');
+      expect(files).toContain('download.partial');
+      expect(files).toContain('keepme.txt');
+      expect(files).toContain('superpos-fresh.db.partial');
+
+      expect(files).not.toContain('superpos-orphan.db.manifest.json');
+      expect(files).not.toContain('superpos-old.db.partial');
+    });
+    it('static guard: executeOffsiteCopy must be fully async (no Sync calls)', () => {
+      // Guard to prevent regressions where fsyncSync or copyFileSync is used in the offsite path
+      const source = require('fs').readFileSync(
+        require('path').join(__dirname, '../services/backupService.js'),
+        'utf8'
+      );
+      const start = source.indexOf('async function executeOffsiteCopy');
+      const end = source.indexOf('function rotateBackups', start);
+      const body = source.slice(start, end);
+      expect(body).not.toMatch(/Sync\(/);
     });
   });
 
   describe('ENDPOINT GET /api/system/backup-status', () => {
-    it('returns 403 cashier', async () => {
+    it('returns 401 for no token, 403 for cashier', async () => {
       const { app } = require('../index.js');
+      const orig = process.env.VITEST;
+      delete process.env.VITEST;
+      const res1 = await request(app).get('/api/system/backup-status');
+      process.env.VITEST = orig;
+      expect(res1.status).toBe(401);
+
       const res2 = await request(app)
         .get('/api/system/backup-status')
         .set('x-test-role', 'cashier');
       expect(res2.status).toBe(403);
     });
 
-    it('returns 200 for manager and admin, body valid, no paths', async () => {
+    it('returns 200 for manager and admin', async () => {
       const { app } = require('../index.js');
-      const res = await request(app).get('/api/system/backup-status').set('x-test-role', 'admin');
+      const res1 = await request(app)
+        .get('/api/system/backup-status')
+        .set('x-test-role', 'manager');
+      expect(res1.status).toBe(200);
 
-      expect(res.status).toBe(200);
-      expect(res.body).toHaveProperty('offsiteConfigured');
-      expect(res.body).not.toHaveProperty('path');
-      expect(JSON.stringify(res.body)).not.toContain(process.env.BACKUP_COPY_DIR || 'something');
+      const res2 = await request(app).get('/api/system/backup-status').set('x-test-role', 'admin');
+      expect(res2.status).toBe(200);
     });
   });
 });

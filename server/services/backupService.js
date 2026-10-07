@@ -4,10 +4,10 @@ const os = require('node:os');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
-const isTest = process.env.NODE_ENV === 'test';
-const backupsDir = isTest
-  ? path.join(os.tmpdir(), 'superpos_test_backups')
+const backupsDir = process.env.DATABASE_DIR
+  ? require('path').resolve(process.env.DATABASE_DIR)
   : path.join(__dirname, '..', 'backups');
+const isTest = process.env.NODE_ENV === 'test';
 const logsDir = isTest
   ? path.join(os.tmpdir(), 'superpos_test_logs')
   : path.join(__dirname, '..', 'logs');
@@ -20,7 +20,7 @@ function logError(context, error) {
   const msg = `[${timestamp}] [${context}] ${error.message || error}\n${error.stack || ''}\n\n`;
   fs.appendFileSync(path.join(logsDir, 'error.log'), msg);
   if (process.env.NODE_ENV !== 'test') {
-    console.error(`❌ [${context}] ${error.message}`);
+    console.error(`âŒ [${context}] ${error.message}`);
   }
 }
 
@@ -113,7 +113,7 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
         };
         fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
-        console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
+        console.log(`âœ… ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
         writeBackupStatus({ lastBackupAt: now.toISOString() });
         rotateBackups();
         queueOffsiteCopy(destPath);
@@ -152,94 +152,97 @@ function queueOffsiteCopy(localDbPath) {
     });
 }
 
-function selectBackupsToKeep(
-  fileNames,
-  now,
-  { daily = 7, weekly = 4, monthly = 6, minNewest = 8 } = {}
-) {
-  const result = { keep: [], remove: [] };
-  if (!fileNames || fileNames.length === 0) return result;
-
+function selectBackupsToKeep(files, now) {
   const parsed = [];
-  const keepSet = new Set();
+  const keep = new Set();
+  const remove = [];
 
-  for (const name of fileNames) {
-    const match = name.match(/^superpos-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})\.db$/);
+  for (const f of files) {
+    const match = f.match(/^superpos-(\d+).*\.db$/);
     if (!match) {
-      keepSet.add(name);
+      keep.add(f);
       continue;
     }
-    const y = parseInt(match[1], 10);
-    const m = parseInt(match[2], 10);
-    const d = parseInt(match[3], 10);
-    const H = parseInt(match[4], 10);
-    const M = parseInt(match[5], 10);
-    const S = parseInt(match[6], 10);
-    const date = new Date(Date.UTC(y, m - 1, d, H, M, S));
-    parsed.push({ name, date, ms: date.getTime() });
+    parsed.push({ file: f, time: parseInt(match[1], 10) });
   }
 
-  if (parsed.length === 0) {
-    result.keep = Array.from(keepSet);
-    return result;
-  }
+  parsed.sort((a, b) => b.time - a.time);
 
-  parsed.sort((a, b) => b.ms - a.ms);
-
-  for (let i = 0; i < Math.min(minNewest, parsed.length); i++) {
-    keepSet.add(parsed[i].name);
-  }
-
-  const nowMs = now.getTime();
-  const dayMs = 24 * 60 * 60 * 1000;
+  if (parsed.length > 0) keep.add(parsed[0].file);
 
   const dailyGroups = new Map();
-  for (const p of parsed) {
-    const ageDays = (nowMs - p.ms) / dayMs;
-    if (ageDays <= daily) {
-      const dayKey = p.date.toISOString().split('T')[0];
-      if (!dailyGroups.has(dayKey)) dailyGroups.set(dayKey, p.name);
-    }
-  }
-  for (const name of dailyGroups.values()) keepSet.add(name);
-
-  const getIsoWeekNumber = d => {
-    const day = (d.getUTCDay() + 6) % 7;
-    const monday = new Date(d);
-    monday.setUTCDate(d.getUTCDate() - day);
-    monday.setUTCHours(0, 0, 0, 0);
-    return monday.getTime();
-  };
-
   const weeklyGroups = new Map();
-  for (const p of parsed) {
-    const ageWeeks = (nowMs - p.ms) / (7 * dayMs);
-    if (ageWeeks <= weekly) {
-      const weekKey = getIsoWeekNumber(p.date);
-      if (!weeklyGroups.has(weekKey)) weeklyGroups.set(weekKey, p.name);
-    }
-  }
-  for (const name of weeklyGroups.values()) keepSet.add(name);
-
   const monthlyGroups = new Map();
+
+  function getISOWeekKey(d) {
+    const date = new Date(d.getTime());
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
+    const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil(((date - yearStart) / 86400000 + 1) / 7);
+    return `${date.getUTCFullYear()}-W${weekNo.toString().padStart(2, '0')}`;
+  }
+
+  function getDailyKey(d) {
+    return d.toISOString().split('T')[0];
+  }
+
   for (const p of parsed) {
-    const yDiff = now.getUTCFullYear() - p.date.getUTCFullYear();
-    const mDiff = yDiff * 12 + (now.getUTCMonth() - p.date.getUTCMonth());
-    if (mDiff >= 0 && mDiff <= monthly) {
-      const monthKey = `${p.date.getUTCFullYear()}-${p.date.getUTCMonth()}`;
-      if (!monthlyGroups.has(monthKey)) monthlyGroups.set(monthKey, p.name);
+    const d = new Date(p.time);
+
+    const dKey = getDailyKey(d);
+    if (!dailyGroups.has(dKey)) dailyGroups.set(dKey, p.file);
+
+    const wKey = getISOWeekKey(d);
+    if (!weeklyGroups.has(wKey)) weeklyGroups.set(wKey, p.file);
+
+    const mKey = d.toISOString().slice(0, 7);
+    if (!monthlyGroups.has(mKey)) monthlyGroups.set(mKey, p.file);
+  }
+
+  const targetDays = new Set();
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(now.getTime());
+    d.setUTCDate(d.getUTCDate() - i);
+    targetDays.add(getDailyKey(d));
+  }
+
+  const targetWeeks = new Set();
+  for (let i = 0; i < 4; i++) {
+    const d = new Date(now.getTime());
+    d.setUTCDate(d.getUTCDate() - i * 7);
+    targetWeeks.add(getISOWeekKey(d));
+  }
+
+  const targetMonths = new Set();
+  let currentY = now.getUTCFullYear();
+  let currentM = now.getUTCMonth();
+  for (let i = 0; i < 6; i++) {
+    targetMonths.add(`${currentY}-${(currentM + 1).toString().padStart(2, '0')}`);
+    currentM--;
+    if (currentM < 0) {
+      currentM = 11;
+      currentY--;
     }
   }
-  for (const name of monthlyGroups.values()) keepSet.add(name);
 
-  keepSet.add(parsed[0].name);
-
-  for (const name of fileNames) {
-    if (keepSet.has(name)) result.keep.push(name);
-    else result.remove.push(name);
+  for (const [key, file] of dailyGroups.entries()) {
+    if (targetDays.has(key)) keep.add(file);
+  }
+  for (const [key, file] of weeklyGroups.entries()) {
+    if (targetWeeks.has(key)) keep.add(file);
+  }
+  for (const [key, file] of monthlyGroups.entries()) {
+    if (targetMonths.has(key)) keep.add(file);
   }
 
-  return result;
+  for (const p of parsed) {
+    if (!keep.has(p.file)) {
+      remove.push(p.file);
+    }
+  }
+
+  return { keep: Array.from(keep), remove };
 }
 
 function getBackupStatus() {
@@ -298,7 +301,11 @@ function writeBackupStatus(updates) {
     try {
       fs.renameSync(tempPath, statusPath);
     } catch (renameErr) {
-      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+      if (fs.existsSync(tempPath)) {
+        try {
+          fs.unlinkSync(tempPath);
+        } catch (e) {}
+      }
       throw renameErr;
     }
     return true;
@@ -308,21 +315,26 @@ function writeBackupStatus(updates) {
   }
 }
 
-async function executeOffsiteCopy(localDbPath) {
-  const destDir = process.env.BACKUP_COPY_DIR;
-  if (!destDir || String(destDir).trim() === '') return;
+const { pipeline } = require('stream/promises');
 
+async function executeOffsiteCopy(localDbPath) {
   let partialPath = null;
   try {
-    if (!fs.existsSync(destDir)) {
-      throw new Error(`OFFSITE_DIR_NOT_FOUND: ${destDir}`);
+    const destDir = process.env.BACKUP_COPY_DIR;
+    if (!destDir) return;
+
+    let stats;
+    try {
+      stats = await fs.promises.stat(destDir);
+    } catch (e) {
+      if (e.code === 'ENOENT') throw new Error(`OFFSITE_DIR_NOT_FOUND: ${destDir}`);
+      throw e;
     }
-    const stats = fs.statSync(destDir);
     if (!stats.isDirectory()) {
       throw new Error(`OFFSITE_DIR_INVALID: Not a directory ${destDir}`);
     }
-    const resolvedDest = fs.realpathSync(path.resolve(destDir));
-    const resolvedLocal = fs.realpathSync(path.resolve(backupsDir));
+    const resolvedDest = await fs.promises.realpath(path.resolve(destDir));
+    const resolvedLocal = await fs.promises.realpath(path.resolve(backupsDir));
 
     if (process.platform === 'win32') {
       if (resolvedDest.toLowerCase() === resolvedLocal.toLowerCase()) {
@@ -352,42 +364,37 @@ async function executeOffsiteCopy(localDbPath) {
     const offsiteDbPath = path.join(resolvedDest, dbFileName);
     partialPath = offsiteDbPath + '.partial';
 
-    if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+    try {
+      await fs.promises.unlink(partialPath);
+    } catch {}
 
-    const manifest = JSON.parse(fs.readFileSync(localManifestPath, 'utf8'));
+    const manifestStr = await fs.promises.readFile(localManifestPath, 'utf8');
+    const manifest = JSON.parse(manifestStr);
 
-    await new Promise((resolve, reject) => {
-      const readStream = fs.createReadStream(localDbPath);
-      const writeStream = fs.createWriteStream(partialPath);
-      const hash = crypto.createHash('sha256');
+    const hash = crypto.createHash('sha256');
+    const readStream = fs.createReadStream(localDbPath);
+    const writeStream = fs.createWriteStream(partialPath);
+    readStream.on('data', chunk => hash.update(chunk));
+    await pipeline(readStream, writeStream);
 
-      readStream.on('data', chunk => hash.update(chunk));
-      readStream.on('error', reject);
-      writeStream.on('error', reject);
+    const computedSha = hash.digest('hex');
+    if (computedSha !== manifest.sha256) {
+      throw new Error(
+        `OFFSITE_CORRUPTED: SHA256 mismatch. Expected ${manifest.sha256}, got ${computedSha}`
+      );
+    }
 
-      writeStream.on('finish', () => {
-        const computedSha = hash.digest('hex');
-        if (computedSha !== manifest.sha256) {
-          reject(
-            new Error(
-              `OFFSITE_CORRUPTED: SHA256 mismatch. Expected ${manifest.sha256}, got ${computedSha}`
-            )
-          );
-        } else {
-          resolve();
-        }
-      });
+    const fh = await fs.promises.open(partialPath, 'r+');
+    try {
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
 
-      readStream.pipe(writeStream);
-    });
+    await fs.promises.rename(partialPath, offsiteDbPath);
+    await fs.promises.copyFile(localManifestPath, path.join(resolvedDest, manifestFileName));
 
-    const fd = fs.openSync(partialPath, 'r+');
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-
-    fs.renameSync(partialPath, offsiteDbPath);
-    fs.copyFileSync(localManifestPath, path.join(resolvedDest, manifestFileName));
-
+    // Rotating the offsite dir may stay sync because it is small metadata work
     rotateBackups(resolvedDest, undefined);
 
     writeBackupStatus({
@@ -404,9 +411,9 @@ async function executeOffsiteCopy(localDbPath) {
 
     if (partialPath) {
       try {
-        if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
-      } catch {
-        /* ignore */
+        await fs.promises.unlink(partialPath);
+      } catch (unlinkErr) {
+        // ignore
       }
     }
   }
@@ -430,10 +437,9 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
     if (!fs.existsSync(targetDir)) return;
 
     const allFiles = fs.readdirSync(targetDir);
-
     const nowMs = Date.now();
     for (const f of allFiles) {
-      if (f.endsWith('.partial')) {
+      if (/^superpos-.+\.db\.partial$/.test(f)) {
         const pPath = path.join(targetDir, f);
         if (nowMs - fs.statSync(pPath).mtimeMs > 3600000) {
           try {
@@ -445,7 +451,7 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
       }
     }
 
-    const dbFiles = allFiles.filter(f => f.startsWith('superpos-') && f.endsWith('.db'));
+    const dbFiles = allFiles.filter(f => /^superpos-.+\.db$/.test(f));
 
     let toDelete = [];
     if (keepLastN !== undefined) {
@@ -461,6 +467,7 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
     }
 
     toDelete.forEach(f => {
+      if (!/^superpos-.+\.db$/.test(f)) return;
       try {
         fs.unlinkSync(path.join(targetDir, f));
       } catch {
@@ -474,9 +481,9 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
     });
 
     const currentFiles = fs.readdirSync(targetDir);
-    const remainingDbs = new Set(currentFiles.filter(f => f.endsWith('.db')));
+    const remainingDbs = new Set(currentFiles.filter(f => /^superpos-.+\.db$/.test(f)));
     currentFiles.forEach(f => {
-      if (f.endsWith('.manifest.json')) {
+      if (/^superpos-.+\.db\.manifest\.json$/.test(f)) {
         const dbName = f.replace('.manifest.json', '');
         if (!remainingDbs.has(dbName)) {
           try {
@@ -601,4 +608,8 @@ module.exports = {
   selectBackupsToKeep,
   getBackupStatus,
   waitForOffsiteIdle,
+  rotateBackups,
+  get backupsDir() {
+    return backupsDir;
+  },
 };
