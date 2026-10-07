@@ -20,7 +20,7 @@ function logError(context, error) {
   const msg = `[${timestamp}] [${context}] ${error.message || error}\n${error.stack || ''}\n\n`;
   fs.appendFileSync(path.join(logsDir, 'error.log'), msg);
   if (process.env.NODE_ENV !== 'test') {
-    console.error(`âŒ [${context}] ${error.message}`);
+    console.error(`❌ [${context}] ${error.message}`);
   }
 }
 
@@ -113,7 +113,7 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
         };
         fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
-        console.log(`âœ… ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
+        console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
         writeBackupStatus({ lastBackupAt: now.toISOString() });
         rotateBackups();
         queueOffsiteCopy(destPath);
