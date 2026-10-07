@@ -53,7 +53,7 @@ describe('Legacy Admin Inert', () => {
       }),
     });
     const body = await res.json();
-    console.log('LOGIN BODY', body);
+
     adminToken = body.token;
   });
 

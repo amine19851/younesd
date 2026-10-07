@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
 import argon2 from 'argon2';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { describe, test, expect, afterAll } from 'vitest';
 import { runMigrations } from '../migrate.js';
 import { runResetCli, validatePin } from '../scripts/reset-admin-pin.js';
@@ -307,4 +307,69 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     expect(admin.is_active).toBe(0);
     checkDb.close();
   });
+
+  test('R11: env SUPERPOS_NEW_PIN', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+
+    const env = { ...process.env, SUPERPOS_NEW_PIN: '4927' };
+
+    const result = spawnSync('node', ['server/scripts/reset-admin-pin.js', '--db', dbPath], {
+      cwd: repoRoot,
+      env,
+      encoding: 'utf-8',
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('PIN reset successfully');
+    expect(result.stdout).not.toContain('4927');
+    expect(result.stderr).not.toContain('4927');
+
+    const db = new Database(dbPath, { readonly: true });
+    const admin = db.prepare('SELECT * FROM users WHERE id = 1').get();
+    db.close();
+
+    expect(admin.must_change_credentials).toBe(1);
+    const match = await argon2.verify(admin.pin_hash, '4927');
+    expect(match).toBe(true);
+  }, 30000);
+
+  test('R12: stdin piped (non-TTY)', async () => {
+    const dir = createTempDir();
+    const dbPath = await createTestDb(dir);
+    const initialState = getDatabaseUsersState(dbPath);
+
+    const env = { ...process.env };
+    delete env.SUPERPOS_NEW_PIN;
+
+    // a) Mismatch
+    const result1 = spawnSync('node', ['server/scripts/reset-admin-pin.js', '--db', dbPath], {
+      cwd: repoRoot,
+      env,
+      input: '4927\n4928\n',
+      encoding: 'utf-8',
+    });
+
+    expect(result1.status).toBe(1);
+    expect(result1.stderr).toContain('PIN_MISMATCH');
+    expect(getDatabaseUsersState(dbPath)).toEqual(initialState);
+
+    // b) Match
+    const result2 = spawnSync('node', ['server/scripts/reset-admin-pin.js', '--db', dbPath], {
+      cwd: repoRoot,
+      env,
+      input: '4927\n4927\n',
+      encoding: 'utf-8',
+    });
+
+    expect(result2.status).toBe(0);
+
+    const db = new Database(dbPath, { readonly: true });
+    const admin = db.prepare('SELECT * FROM users WHERE id = 1').get();
+    db.close();
+
+    expect(admin.must_change_credentials).toBe(1);
+    const match = await argon2.verify(admin.pin_hash, '4927');
+    expect(match).toBe(true);
+  }, 30000);
 });
