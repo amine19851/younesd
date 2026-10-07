@@ -116,7 +116,7 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
         console.log(`✅ ${isManual ? 'Manual' : 'Automated'} Backup created: ${destPath}`);
         writeBackupStatus({ lastBackupAt: now.toISOString() });
         rotateBackups();
-        copyOffsite(destPath);
+        queueOffsiteCopy(destPath);
         resolve(destPath);
       } catch (err) {
         if (fs.existsSync(partialPath)) {
@@ -136,6 +136,20 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
     logError('BackupTaskInit', err);
     throw err;
   }
+}
+
+let offsiteCopyChain = Promise.resolve();
+
+function waitForOffsiteIdle() {
+  return offsiteCopyChain;
+}
+
+function queueOffsiteCopy(localDbPath) {
+  offsiteCopyChain = offsiteCopyChain
+    .then(() => executeOffsiteCopy(localDbPath))
+    .catch(err => {
+      logError('OffsiteBackupChain', err);
+    });
 }
 
 function selectBackupsToKeep(
@@ -182,7 +196,7 @@ function selectBackupsToKeep(
   const dailyGroups = new Map();
   for (const p of parsed) {
     const ageDays = (nowMs - p.ms) / dayMs;
-    if (ageDays <= daily + 1) {
+    if (ageDays <= daily) {
       const dayKey = p.date.toISOString().split('T')[0];
       if (!dailyGroups.has(dayKey)) dailyGroups.set(dayKey, p.name);
     }
@@ -200,7 +214,7 @@ function selectBackupsToKeep(
   const weeklyGroups = new Map();
   for (const p of parsed) {
     const ageWeeks = (nowMs - p.ms) / (7 * dayMs);
-    if (ageWeeks <= weekly + 1) {
+    if (ageWeeks <= weekly) {
       const weekKey = getIsoWeekNumber(p.date);
       if (!weeklyGroups.has(weekKey)) weeklyGroups.set(weekKey, p.name);
     }
@@ -211,7 +225,7 @@ function selectBackupsToKeep(
   for (const p of parsed) {
     const yDiff = now.getUTCFullYear() - p.date.getUTCFullYear();
     const mDiff = yDiff * 12 + (now.getUTCMonth() - p.date.getUTCMonth());
-    if (mDiff >= 0 && mDiff <= monthly + 1) {
+    if (mDiff >= 0 && mDiff <= monthly) {
       const monthKey = `${p.date.getUTCFullYear()}-${p.date.getUTCMonth()}`;
       if (!monthlyGroups.has(monthKey)) monthlyGroups.set(monthKey, p.name);
     }
@@ -235,7 +249,6 @@ function getBackupStatus() {
     lastOffsiteCopyAt: null,
     lastOffsiteError: null,
     lastOffsiteErrorAt: null,
-    offsiteConfigured: !!process.env.BACKUP_COPY_DIR,
   };
   try {
     if (fs.existsSync(statusPath)) {
@@ -244,6 +257,8 @@ function getBackupStatus() {
   } catch {
     /* ignore */
   }
+
+  status.offsiteConfigured = !!process.env.BACKUP_COPY_DIR;
 
   const nowMs = Date.now();
   const getAge = isoStr => (isoStr ? (nowMs - new Date(isoStr).getTime()) / 3600000 : null);
@@ -266,41 +281,68 @@ function getBackupStatus() {
 }
 
 function writeBackupStatus(updates) {
-  const statusPath = path.join(backupsDir, 'offsite-status.json');
-  let current = {};
   try {
-    if (fs.existsSync(statusPath)) current = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
-  } catch {
-    /* ignore */
-  }
-  const merged = { ...current, ...updates, offsiteConfigured: !!process.env.BACKUP_COPY_DIR };
+    const statusPath = path.join(backupsDir, 'offsite-status.json');
+    let current = {};
+    if (fs.existsSync(statusPath)) {
+      current = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+    }
+    const merged = { ...current, ...updates };
 
-  const tempPath = statusPath + '.tmp-' + Date.now();
-  fs.writeFileSync(tempPath, JSON.stringify(merged, null, 2));
-  fs.renameSync(tempPath, statusPath);
+    // Status files NEVER contain offsiteConfigured, they just store timestamps.
+    delete merged.offsiteConfigured;
+
+    const tempPath =
+      statusPath + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+    fs.writeFileSync(tempPath, JSON.stringify(merged, null, 2));
+    try {
+      fs.renameSync(tempPath, statusPath);
+    } catch (renameErr) {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+      throw renameErr;
+    }
+    return true;
+  } catch (err) {
+    logError('WriteBackupStatus', err);
+    return false;
+  }
 }
 
-function copyOffsite(localDbPath) {
+async function executeOffsiteCopy(localDbPath) {
   const destDir = process.env.BACKUP_COPY_DIR;
   if (!destDir || String(destDir).trim() === '') return;
 
+  let partialPath = null;
   try {
-    const resolvedDest = path.resolve(destDir);
-    const resolvedLocal = path.resolve(backupsDir);
-
-    if (!fs.existsSync(resolvedDest)) {
-      throw new Error(`OFFSITE_DIR_NOT_FOUND: ${resolvedDest}`);
+    if (!fs.existsSync(destDir)) {
+      throw new Error(`OFFSITE_DIR_NOT_FOUND: ${destDir}`);
     }
-    const stats = fs.statSync(resolvedDest);
+    const stats = fs.statSync(destDir);
     if (!stats.isDirectory()) {
-      throw new Error(`OFFSITE_DIR_INVALID: Not a directory ${resolvedDest}`);
+      throw new Error(`OFFSITE_DIR_INVALID: Not a directory ${destDir}`);
     }
-    if (
-      resolvedDest.startsWith(resolvedLocal) ||
-      resolvedLocal.startsWith(resolvedDest) ||
-      resolvedDest === resolvedLocal
-    ) {
+    const resolvedDest = fs.realpathSync(path.resolve(destDir));
+    const resolvedLocal = fs.realpathSync(path.resolve(backupsDir));
+
+    if (process.platform === 'win32') {
+      if (resolvedDest.toLowerCase() === resolvedLocal.toLowerCase()) {
+        throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
+      }
+    } else {
+      if (resolvedDest === resolvedLocal) {
+        throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
+      }
+    }
+
+    const rel = path.relative(resolvedLocal, resolvedDest);
+    // If it doesn't start with '..' and is not absolute, it's inside
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
       throw new Error(`OFFSITE_DIR_INVALID: Cannot be inside local backups dir`);
+    }
+
+    const relContains = path.relative(resolvedDest, resolvedLocal);
+    if (relContains && !relContains.startsWith('..') && !path.isAbsolute(relContains)) {
+      throw new Error(`OFFSITE_DIR_INVALID: Cannot contain local backups dir`);
     }
 
     const dbFileName = path.basename(localDbPath);
@@ -308,25 +350,40 @@ function copyOffsite(localDbPath) {
     const localManifestPath = localDbPath + '.manifest.json';
 
     const offsiteDbPath = path.join(resolvedDest, dbFileName);
-    const partialPath = offsiteDbPath + '.partial';
+    partialPath = offsiteDbPath + '.partial';
 
     if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
 
-    fs.copyFileSync(localDbPath, partialPath);
+    const manifest = JSON.parse(fs.readFileSync(localManifestPath, 'utf8'));
+
+    await new Promise((resolve, reject) => {
+      const readStream = fs.createReadStream(localDbPath);
+      const writeStream = fs.createWriteStream(partialPath);
+      const hash = crypto.createHash('sha256');
+
+      readStream.on('data', chunk => hash.update(chunk));
+      readStream.on('error', reject);
+      writeStream.on('error', reject);
+
+      writeStream.on('finish', () => {
+        const computedSha = hash.digest('hex');
+        if (computedSha !== manifest.sha256) {
+          reject(
+            new Error(
+              `OFFSITE_CORRUPTED: SHA256 mismatch. Expected ${manifest.sha256}, got ${computedSha}`
+            )
+          );
+        } else {
+          resolve();
+        }
+      });
+
+      readStream.pipe(writeStream);
+    });
+
     const fd = fs.openSync(partialPath, 'r+');
     fs.fsyncSync(fd);
     fs.closeSync(fd);
-
-    const manifest = JSON.parse(fs.readFileSync(localManifestPath, 'utf8'));
-
-    const fileBuffer = fs.readFileSync(partialPath);
-    const sha256 = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-
-    if (sha256 !== manifest.sha256) {
-      throw new Error(`OFFSITE_CORRUPTED: SHA256 mismatch.`);
-    }
-
-    verifyBackupFile(partialPath, null, manifest.sizeBytes || 10240);
 
     fs.renameSync(partialPath, offsiteDbPath);
     fs.copyFileSync(localManifestPath, path.join(resolvedDest, manifestFileName));
@@ -345,12 +402,12 @@ function copyOffsite(localDbPath) {
     });
     logError('OffsiteBackup', err);
 
-    try {
-      const dbFileName = path.basename(localDbPath);
-      const partial = path.join(path.resolve(destDir), dbFileName + '.partial');
-      if (fs.existsSync(partial)) fs.unlinkSync(partial);
-    } catch {
-      /* ignore */
+    if (partialPath) {
+      try {
+        if (fs.existsSync(partialPath)) fs.unlinkSync(partialPath);
+      } catch {
+        /* ignore */
+      }
     }
   }
 }
@@ -543,4 +600,5 @@ module.exports = {
   verifyBackupFile,
   selectBackupsToKeep,
   getBackupStatus,
+  waitForOffsiteIdle,
 };
