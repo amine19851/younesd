@@ -364,3 +364,21 @@ export const CartsAPI = {
   cancel: (id: string) =>
     apiFetch<{ ok: boolean; code?: string }>(`/api/carts/${id}/cancel`, { method: 'POST' }),
 };
+
+export type BackupStatus = {
+  lastBackupAt: string | null;
+  lastOffsiteCopyAt: string | null;
+  lastOffsiteError: string | null;
+  lastOffsiteErrorAt: string | null;
+  offsiteConfigured: boolean;
+  localAgeHours: number | null;
+  offsiteAgeHours: number | null;
+  localStale: boolean;
+  offsiteStale: boolean;
+  offsiteMissing: boolean;
+};
+
+export const SystemAPI = {
+  getBackupStatus: () =>
+    apiFetch<BackupStatus>('/api/system/backup-status', { retries: 0, timeoutMs: 5000 }),
+};

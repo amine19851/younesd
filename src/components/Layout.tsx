@@ -21,6 +21,7 @@ import { translations } from '../data/translations';
 import { useStore } from '../store/useStore';
 import { useServerConnection } from '../hooks/useServerConnection';
 import { SyncIndicator } from './SyncIndicator';
+import { BackupStatusBanner } from './BackupStatusBanner';
 
 const menuItems = [
   { id: 'dashboard', icon: LayoutDashboard, color: '#6366f1' },
@@ -209,6 +210,8 @@ export default function Layout({
           </div>
         </header>
       )}
+
+      <BackupStatusBanner lang={lang} />
 
       {/* ── PAGE CONTENT ─────────────────────────────────────────────────── */}
       <main

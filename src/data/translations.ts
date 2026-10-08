@@ -248,6 +248,19 @@ export interface TranslationSchema {
     trainingMode: string;
     trainingModeDesc: string;
   };
+
+  backupBanner: {
+    localStaleWithHours: string;
+    localStaleNoHours: string;
+    offsiteErrorNotFound: string;
+    offsiteErrorInvalid: string;
+    offsiteErrorCorrupted: string;
+    offsiteErrorOther: string;
+    offsiteStaleWithDays: string;
+    offsiteStaleNever: string;
+    offsiteMissing: string;
+    dismiss: string;
+  };
 }
 
 export const translations: Record<'ar' | 'fr', TranslationSchema> = {
@@ -508,6 +521,19 @@ export const translations: Record<'ar' | 'fr', TranslationSchema> = {
       trainingMode: 'وضع التدريب لكاشيرات',
       trainingModeDesc:
         'عند تفعيله، لن يتم حفظ الفواتير في المبيعات الحقيقية، لتسهيل تدريب الموظفين الجدد بدون تخريب الحسابات.',
+    },
+    backupBanner: {
+      localStaleWithHours:
+        'تنبيه: لا توجد نسخة احتياطية حديثة (آخر نسخة منذ {hours} ساعة). تحقق من النظام فوراً.',
+      localStaleNoHours: 'تنبيه: لا توجد أي نسخة احتياطية مسجّلة.',
+      offsiteErrorNotFound: 'فشل النسخ الخارجي: القرص الخارجي غير موصول أو المجلد غير موجود.',
+      offsiteErrorInvalid: 'فشل النسخ الخارجي: مسار النسخ الخارجي غير صالح.',
+      offsiteErrorCorrupted: 'فشل النسخ الخارجي: حدث تلف أثناء النسخ، أعد المحاولة.',
+      offsiteErrorOther: 'فشل النسخ الخارجي. راجع سجل الخادم.',
+      offsiteStaleWithDays: 'تحذير: آخر نسخة خارجية منذ {days} يوماً. بدّل القرص أو تحقق منه.',
+      offsiteStaleNever: 'تحذير: لم تتم أي نسخة خارجية بعد.',
+      offsiteMissing: 'النسخ الخارجي (USB) غير مُعدّ بعد.',
+      dismiss: 'إخفاء',
     },
   },
   fr: {
@@ -770,6 +796,21 @@ export const translations: Record<'ar' | 'fr', TranslationSchema> = {
       trainingMode: 'Mode Entraînement Caisse',
       trainingModeDesc:
         "Si activé, les ventes ne modifient pas le chiffre d'affaires réel pour faciliter la formation sans perturber le bilan comptable.",
+    },
+    backupBanner: {
+      localStaleWithHours:
+        'Alerte : Aucune sauvegarde récente (dernière il y a {hours}h). Vérifiez le système immédiatement.',
+      localStaleNoHours: 'Alerte : Aucune sauvegarde enregistrée.',
+      offsiteErrorNotFound: 'Échec copie externe : Clé USB non connectée ou dossier introuvable.',
+      offsiteErrorInvalid: 'Échec copie externe : Chemin de sauvegarde externe invalide.',
+      offsiteErrorCorrupted:
+        'Échec copie externe : Corruption détectée lors de la copie, réessayez.',
+      offsiteErrorOther: 'Échec copie externe. Consultez le journal du serveur.',
+      offsiteStaleWithDays:
+        'Attention : Dernière copie externe il y a {days} jours. Changez ou vérifiez la clé USB.',
+      offsiteStaleNever: 'Attention : Aucune copie externe effectuée.',
+      offsiteMissing: "La copie externe (USB) n'est pas encore configurée.",
+      dismiss: 'Fermer',
     },
   },
 };

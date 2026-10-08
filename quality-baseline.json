@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 162,
-  "tests": 805,
+  "testFiles": 168,
+  "tests": 868,
   "coverage": {
-    "lines": 63.07,
-    "statements": 62.19,
+    "lines": 64.07,
+    "statements": 63.25,
     "functions": 57.57,
     "branches": 50.12
   },
   "coverageTolerance": 0.85,
-  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js)"
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests)"
 }
