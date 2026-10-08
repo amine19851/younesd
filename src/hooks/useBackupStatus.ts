@@ -36,5 +36,5 @@ export function useBackupStatus(enabled: boolean) {
     };
   }, [enabled]);
 
-  return { status };
+  return { status: enabled ? status : null };
 }

@@ -104,15 +104,17 @@ export function BackupStatusBanner({ lang }: { lang: 'ar' | 'fr' }) {
 
   let bgClass = '';
   let textClass = '';
+  let borderClass = '';
   let roleAttr: 'alert' | 'status' = 'status';
 
   if (state.level === 'red') {
-    bgClass = 'bg-red-500';
+    bgClass = 'bg-red-600';
     textClass = 'text-white';
     roleAttr = 'alert';
   } else if (state.level === 'amber') {
-    bgClass = 'bg-amber-500';
-    textClass = 'text-white';
+    bgClass = 'bg-amber-100';
+    textClass = 'text-amber-900';
+    borderClass = 'border-b border-amber-300';
   } else {
     bgClass = 'bg-slate-200 dark:bg-slate-700';
     textClass = 'text-slate-800 dark:text-slate-200';
@@ -121,7 +123,7 @@ export function BackupStatusBanner({ lang }: { lang: 'ar' | 'fr' }) {
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className={`shrink-0 px-4 py-1.5 text-sm flex items-center justify-between font-medium ${bgClass} ${textClass}`}
+      className={`shrink-0 px-4 py-1.5 text-sm flex items-center justify-between font-medium ${bgClass} ${textClass} ${borderClass}`.trim()}
       role={roleAttr}
     >
       <span>{text}</span>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { BackupStatusBanner, getBackupBannerState } from '../BackupStatusBanner';
 import { SystemAPI, BackupStatus } from '../../api/client';
 import { useStore } from '../../store/useStore';
@@ -230,10 +230,11 @@ describe('BackupStatusBanner Component', () => {
   });
 
   it('no banner when API rejects with AppError status 403', async () => {
-    mockGetBackupStatus.mockRejectedValue(new Error('AppError status 403'));
+    mockGetBackupStatus.mockRejectedValue(Object.assign(new Error('HTTP 403'), { status: 403 }));
 
     render(<BackupStatusBanner lang="ar" />);
     await new Promise(r => setTimeout(r, 50));
+    expect(mockGetBackupStatus).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
   });
@@ -248,32 +249,101 @@ describe('BackupStatusBanner Component', () => {
     expect(mockGetBackupStatus).not.toHaveBeenCalled();
   });
 
-  it('for admin and manager it is called once on mount and again after 10 minutes; unmount clears interval', async () => {
-    vi.useFakeTimers();
+  it('clears the banner when role changes from admin to cashier', async () => {
     mockGetBackupStatus.mockResolvedValue({
-      lastBackupAt: null,
+      lastBackupAt: '2026-10-01T00:00:00Z',
       lastOffsiteCopyAt: null,
       lastOffsiteError: null,
       lastOffsiteErrorAt: null,
       offsiteConfigured: false,
-      localAgeHours: null,
+      localAgeHours: 30, // triggers red banner
       offsiteAgeHours: null,
-      localStale: false,
+      localStale: true,
       offsiteStale: false,
       offsiteMissing: false,
     });
 
-    const { unmount } = render(<BackupStatusBanner lang="ar" />);
+    const { rerender } = render(<BackupStatusBanner lang="ar" />);
+    await screen.findByRole('alert'); // wait for banner
 
+    // switch to cashier
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mockUseStore.mockImplementation((selector: any) =>
+      selector({ currentUser: { role: { name: 'cashier' } } })
+    );
+    rerender(<BackupStatusBanner lang="ar" />);
+
+    // banner should disappear
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['admin', 'manager'])(
+    'for role %s it is called once on mount and again after 10 minutes; unmount clears interval',
+    async roleName => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockUseStore.mockImplementation((selector: any) =>
+        selector({ currentUser: { role: { name: roleName } } })
+      );
+      vi.useFakeTimers();
+      mockGetBackupStatus.mockResolvedValue({
+        lastBackupAt: null,
+        lastOffsiteCopyAt: null,
+        lastOffsiteError: null,
+        lastOffsiteErrorAt: null,
+        offsiteConfigured: false,
+        localAgeHours: null,
+        offsiteAgeHours: null,
+        localStale: false,
+        offsiteStale: false,
+        offsiteMissing: false,
+      });
+
+      const { unmount } = render(<BackupStatusBanner lang="ar" />);
+
+      expect(mockGetBackupStatus).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(mockGetBackupStatus).toHaveBeenCalledTimes(2);
+
+      unmount();
+
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(mockGetBackupStatus).toHaveBeenCalledTimes(2); // no more calls
+    }
+  );
+
+  it('a failed poll after a successful one keeps the previous banner', async () => {
+    vi.useFakeTimers();
+    mockGetBackupStatus.mockResolvedValueOnce({
+      lastBackupAt: '2026-10-01T00:00:00Z',
+      lastOffsiteCopyAt: null,
+      lastOffsiteError: null,
+      lastOffsiteErrorAt: null,
+      offsiteConfigured: false,
+      localAgeHours: 30, // trigger red banner
+      offsiteAgeHours: null,
+      localStale: true,
+      offsiteStale: false,
+      offsiteMissing: false,
+    });
+    mockGetBackupStatus.mockRejectedValueOnce(new Error('Network error'));
+
+    await act(async () => {
+      render(<BackupStatusBanner lang="ar" />);
+    });
+
+    // First call succeeded
     expect(mockGetBackupStatus).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).not.toBeNull();
 
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    // Advance 10 mins, second call fails
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    });
     expect(mockGetBackupStatus).toHaveBeenCalledTimes(2);
 
-    unmount();
-
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-    expect(mockGetBackupStatus).toHaveBeenCalledTimes(2); // no more calls
+    // Banner should still be there (it ignores the network error)
+    expect(screen.queryByRole('alert')).not.toBeNull();
   });
 
   it('ar and fr both render text', async () => {
@@ -290,15 +360,65 @@ describe('BackupStatusBanner Component', () => {
       offsiteMissing: false,
     });
 
-    const { unmount } = render(<BackupStatusBanner lang="ar" />);
-    const alertAr = await screen.findByRole('status');
+    let unmountFn: () => void;
+    await act(async () => {
+      const res = render(<BackupStatusBanner lang="ar" />);
+      unmountFn = res.unmount;
+    });
+
+    const alertAr = screen.getByRole('status');
     expect(alertAr.textContent).toContain('8');
 
-    unmount();
+    unmountFn!();
     mockGetBackupStatus.mockClear();
 
-    render(<BackupStatusBanner lang="fr" />);
-    const alertFr = await screen.findByRole('status');
+    await act(async () => {
+      render(<BackupStatusBanner lang="fr" />);
+    });
+    const alertFr = screen.getByRole('status');
     expect(alertFr.textContent).toContain('8');
+  });
+
+  it('renders specific Arabic text for each OFFSITE_ERROR reason and never exposes raw error strings', async () => {
+    const renderReason = async (errorString: string) => {
+      mockGetBackupStatus.mockResolvedValueOnce({
+        lastBackupAt: '2026-10-01T00:00:00Z',
+        lastOffsiteCopyAt: '2026-10-01T00:00:00Z',
+        lastOffsiteError: errorString,
+        lastOffsiteErrorAt: '2026-10-02T00:00:00Z',
+        offsiteConfigured: true,
+        localAgeHours: 1,
+        offsiteAgeHours: 1,
+        localStale: false,
+        offsiteStale: false,
+        offsiteMissing: false,
+      });
+      let unmountFn: () => void;
+      await act(async () => {
+        const res = render(<BackupStatusBanner lang="ar" />);
+        unmountFn = res.unmount;
+      });
+      const alert = screen.getByRole('status');
+      const text = alert.textContent || '';
+      unmountFn!();
+      mockGetBackupStatus.mockClear();
+      return text;
+    };
+
+    const textNotFound = await renderReason('OFFSITE_DIR_NOT_FOUND: E:\\');
+    const textInvalid = await renderReason('OFFSITE_DIR_INVALID: C:\\Windows');
+    const textCorrupted = await renderReason('OFFSITE_CORRUPTED: SHA256 mismatch in E:\\db');
+    const textOther = await renderReason('UNKNOWN_SERVER_ERROR details here');
+
+    expect(textNotFound).not.toBe(textInvalid);
+    expect(textInvalid).not.toBe(textCorrupted);
+    expect(textCorrupted).not.toBe(textOther);
+
+    const allTexts = [textNotFound, textInvalid, textCorrupted, textOther].join(' ');
+    expect(allTexts).not.toContain('OFFSITE_DIR_NOT_FOUND');
+    expect(allTexts).not.toContain('E:\\');
+    expect(allTexts).not.toContain('C:\\Windows');
+    expect(allTexts).not.toContain('SHA256');
+    expect(allTexts).not.toContain('UNKNOWN_SERVER_ERROR');
   });
 });
