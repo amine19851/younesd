@@ -389,10 +389,8 @@ async function executeOffsiteCopy(localDbPath) {
     const manifestStr = await fs.promises.readFile(localManifestPath, 'utf8');
     const manifest = JSON.parse(manifestStr);
 
-    const hash = crypto.createHash('sha256');
     const readStream = fs.createReadStream(localDbPath);
     const writeStream = fs.createWriteStream(partialPath);
-    readStream.on('data', chunk => hash.update(chunk));
     await pipeline(readStream, writeStream);
 
     const fh = await fs.promises.open(partialPath, 'r+');
