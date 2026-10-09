@@ -30,7 +30,8 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
       typeof pin !== 'string' ||
       pin.length < 1 ||
       pin.length > 32 ||
-      (typeof userId !== 'string' && typeof userId !== 'number')
+      (typeof userId !== 'string' && typeof userId !== 'number') ||
+      (typeof userId === 'string' && (userId.length < 1 || userId.length > 64))
     ) {
       return res.status(400).json({ code: 'BAD_REQUEST' });
     }
@@ -40,9 +41,10 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
       checkLoginRateLimit,
       recordFailedAttempt,
       clearAttempts,
-    } = require('../middleware/rateLimitLogin');
-    const limitCheck = checkLoginRateLimit(userId);
+    } = require('../services/loginThrottle');
+    const limitCheck = checkLoginRateLimit(db, userId, req.ip);
     if (!limitCheck.allowed) {
+      res.setHeader('Retry-After', Math.ceil(limitCheck.retryAfterMs / 1000));
       return res
         .status(429)
         .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
@@ -50,10 +52,10 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
 
     const result = await loginWithPin(db, userId, pin);
     if (!result.ok) {
-      recordFailedAttempt(userId);
+      recordFailedAttempt(db, userId, req.ip);
       return res.status(401).json({ code: result.code });
     }
-    clearAttempts(userId);
+    clearAttempts(db, userId, req.ip);
 
     const { isWeakPin } = require('../services/pinPolicy');
     if (isWeakPin(pin)) {
@@ -77,7 +79,8 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
         role: result.user.role,
       },
     });
-  } catch {
+  } catch (err) {
+    console.error('[auth] login-pin failed:', err);
     return res.status(500).json({ code: 'INTERNAL' });
   }
 });
@@ -109,6 +112,20 @@ authRouter.post(
       return res.status(400).json({ code: 'PIN_UNCHANGED' });
     }
 
+    const {
+      checkLoginRateLimit,
+      recordFailedAttempt,
+      clearAttempts,
+    } = require('../services/loginThrottle');
+
+    const limitCheck = checkLoginRateLimit(db, req.user.id || req.user.uid, req.ip);
+    if (!limitCheck.allowed) {
+      res.setHeader('Retry-After', Math.ceil(limitCheck.retryAfterMs / 1000));
+      return res
+        .status(429)
+        .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
+    }
+
     const { validateNewPin } = require('../services/pinPolicy');
     const validation = validateNewPin(newPin);
     if (!validation.ok) {
@@ -117,8 +134,17 @@ authRouter.post(
 
     const result = await changePin(db, req.user.id || req.user.uid, currentPin, newPin);
     if (!result.ok) {
+      if (
+        result.code === 'INVALID_PIN' ||
+        result.code === 'USER_NOT_FOUND' ||
+        result.code === 'USER_INACTIVE'
+      ) {
+        recordFailedAttempt(db, req.user.id || req.user.uid, req.ip);
+      }
       return res.status(400).json({ code: result.code });
     }
+
+    clearAttempts(db, req.user.id || req.user.uid, req.ip);
 
     res.json({ ok: true });
   }
