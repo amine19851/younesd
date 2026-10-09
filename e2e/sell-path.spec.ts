@@ -10,8 +10,8 @@ async function login(page) {
   // Click on the Admin user profile (ID 1)
   await page.getByText('Admin').click();
 
-  // Enter the PIN (e.g., 0000 since beforeAll sets it to 0000)
-  const pin = process.env.E2E_PASS || '0000';
+  // Enter the PIN (e.g., 4827 since beforeAll sets it to 4827)
+  const pin = process.env.E2E_PASS || '4827';
   for (const digit of pin) {
     await page.getByRole('button', { name: digit, exact: true }).click();
   }
@@ -27,13 +27,13 @@ test.beforeAll(async ({ request }) => {
 
   if (loginRes.ok()) {
     const changeRes = await request.post(`${E2E_API_URL}/api/auth/change-pin`, {
-      data: { currentPin: '1234', newPin: process.env.E2E_PASS || '0000' },
+      data: { currentPin: '1234', newPin: process.env.E2E_PASS || '4827' },
     });
     if (!changeRes.ok())
       throw new Error(`Change PIN failed: ${changeRes.status()} ${await changeRes.text()}`);
   } else {
     loginRes = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
-      data: { userId: 1, pin: process.env.E2E_PASS || '0000' },
+      data: { userId: 1, pin: process.env.E2E_PASS || '4827' },
     });
     if (!loginRes.ok())
       throw new Error(`Login failed: ${loginRes.status()} ${await loginRes.text()}`);

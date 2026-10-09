@@ -37,15 +37,39 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
 
       const body = await res.json();
       if (!res.ok) {
-        setError(
-          body.code === 'INVALID_PIN'
-            ? 'الرمز السري الحالي غير صحيح'
-            : 'حدث خطأ أثناء تغيير الرمز السري'
-        );
-        setStep(0);
-        setCurrentPin('');
-        setNewPin('');
-        setConfirmPin('');
+        if (body.code === 'INVALID_PIN') {
+          setError('الرمز السري الحالي غير صحيح');
+          setStep(0);
+          setCurrentPin('');
+          setNewPin('');
+          setConfirmPin('');
+        } else if (body.code === 'PIN_TOO_WEAK') {
+          setError('الرمز ضعيف جداً (متكرر أو متسلسل)');
+          setStep(1);
+          setNewPin('');
+          setConfirmPin('');
+        } else if (body.code === 'PIN_UNCHANGED') {
+          setError('يجب أن يختلف الرمز الجديد عن القديم');
+          setStep(1);
+          setNewPin('');
+          setConfirmPin('');
+        } else if (body.code === 'PIN_TOO_SHORT') {
+          setError('الرمز قصير جداً');
+          setStep(1);
+          setNewPin('');
+          setConfirmPin('');
+        } else if (body.code === 'PIN_INVALID_FORMAT') {
+          setError('تنسيق الرمز غير صالح');
+          setStep(1);
+          setNewPin('');
+          setConfirmPin('');
+        } else {
+          setError('حدث خطأ أثناء تغيير الرمز السري');
+          setStep(0);
+          setCurrentPin('');
+          setNewPin('');
+          setConfirmPin('');
+        }
       } else {
         toast.success('تم تغيير الرمز السري بنجاح');
 
@@ -126,6 +150,10 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
           </h2>
           <p className="text-sm text-slate-500 mt-2">
             يجب تغيير الرمز السري الافتراضي (1234) للمتابعة واستخدام النظام بأمان.
+            <br />
+            <span className="text-xs">
+              لا تستخدم أرقاماً متكررة أو متسلسلة (مثل 1111 أو 1234)، ويجب أن يختلف عن الرمز الحالي.
+            </span>
           </p>
         </div>
 
