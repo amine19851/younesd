@@ -24,45 +24,62 @@ authRouter.get('/api/auth/session', (req, res) => {
 });
 
 authRouter.post('/api/auth/login-pin', async (req, res) => {
-  const { userId, pin } = req.body;
-  if (!userId || !pin) return res.status(400).json({ code: 'BAD_REQUEST' });
+  try {
+    const { userId, pin } = req.body;
+    if (
+      typeof pin !== 'string' ||
+      pin.length < 1 ||
+      pin.length > 32 ||
+      (typeof userId !== 'string' && typeof userId !== 'number')
+    ) {
+      return res.status(400).json({ code: 'BAD_REQUEST' });
+    }
 
-  // Rate limiting check
-  const {
-    checkLoginRateLimit,
-    recordFailedAttempt,
-    clearAttempts,
-  } = require('../middleware/rateLimitLogin');
-  const limitCheck = checkLoginRateLimit(userId);
-  if (!limitCheck.allowed) {
-    return res
-      .status(429)
-      .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
+    // Rate limiting check
+    const {
+      checkLoginRateLimit,
+      recordFailedAttempt,
+      clearAttempts,
+    } = require('../middleware/rateLimitLogin');
+    const limitCheck = checkLoginRateLimit(userId);
+    if (!limitCheck.allowed) {
+      return res
+        .status(429)
+        .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
+    }
+
+    const result = await loginWithPin(db, userId, pin);
+    if (!result.ok) {
+      recordFailedAttempt(userId);
+      return res.status(401).json({ code: result.code });
+    }
+    clearAttempts(userId);
+
+    const { isWeakPin } = require('../services/pinPolicy');
+    if (isWeakPin(pin)) {
+      db.prepare('UPDATE users SET must_change_credentials = 1 WHERE id = ?').run(result.user.id);
+      result.user.mustChangeCredentials = true;
+    }
+
+    const { token, expiresAt } = createSession(db, result.user);
+    res.cookie('session_token', token, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: process.env.NODE_ENV === 'production',
+      expires: new Date(expiresAt),
+    });
+
+    res.json({
+      user: {
+        id: result.user.id,
+        fullName: result.user.fullName,
+        mustChangeCredentials: result.user.mustChangeCredentials,
+        role: result.user.role,
+      },
+    });
+  } catch {
+    return res.status(500).json({ code: 'INTERNAL' });
   }
-
-  const result = await loginWithPin(db, userId, pin);
-  if (!result.ok) {
-    recordFailedAttempt(userId);
-    return res.status(401).json({ code: result.code });
-  }
-  clearAttempts(userId);
-
-  const { token, expiresAt } = createSession(db, result.user);
-  res.cookie('session_token', token, {
-    httpOnly: true,
-    sameSite: 'strict',
-    secure: process.env.NODE_ENV === 'production',
-    expires: new Date(expiresAt),
-  });
-
-  res.json({
-    user: {
-      id: result.user.id,
-      fullName: result.user.fullName,
-      mustChangeCredentials: result.user.mustChangeCredentials,
-      role: result.user.role,
-    },
-  });
 });
 
 authRouter.post('/api/auth/logout', (req, res) => {
@@ -84,8 +101,19 @@ authRouter.post(
   requirePermission('auth:change_credentials'),
   async (req, res) => {
     const { currentPin, newPin } = req.body;
-    if (!currentPin || !newPin) return res.status(400).json({ code: 'BAD_REQUEST' });
-    if (newPin.length < 4) return res.status(400).json({ code: 'PIN_TOO_SHORT' });
+    if (typeof currentPin !== 'string' || typeof newPin !== 'string') {
+      return res.status(400).json({ code: 'BAD_REQUEST' });
+    }
+
+    if (newPin === currentPin) {
+      return res.status(400).json({ code: 'PIN_UNCHANGED' });
+    }
+
+    const { validateNewPin } = require('../services/pinPolicy');
+    const validation = validateNewPin(newPin);
+    if (!validation.ok) {
+      return res.status(400).json({ code: validation.code });
+    }
 
     const result = await changePin(db, req.user.id || req.user.uid, currentPin, newPin);
     if (!result.ok) {
