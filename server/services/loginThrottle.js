@@ -1,27 +1,52 @@
-const IP_LIMIT = 20;
-const IP_LOCK_MS = 15 * 60 * 1000;
+const THROTTLE = {
+  USER_THRESHOLD: 5,
+  USER_BASE_LOCK_MS: 30000,
+  USER_MAX_LOCK_MS: 900000,
+  USER_IDLE_RESET_MS: 1800000, // 30 min
+  IP_THRESHOLD: 20,
+  IP_WINDOW_MS: 600000, // 10 min
+  IP_LOCK_MS: 900000,
+  CLEANUP_AGE_MS: 86400000, // 24h
+};
 
-function getUserLockMs(attempts) {
-  if (attempts === 5) return 5 * 60 * 1000;
-  if (attempts === 6) return 15 * 60 * 1000;
-  if (attempts >= 7) return 60 * 60 * 1000;
-  return 0;
+let lastCleanup = 0;
+
+function normalizeIp(ip) {
+  if (ip == null || ip === '') return 'unknown';
+  const str = String(ip);
+  if (str.startsWith('::ffff:')) {
+    return str.substring(7);
+  }
+  return str;
 }
 
-function checkLoginRateLimit(db, userId, ip) {
+function cleanupOldAttempts(db, now = Date.now()) {
   try {
-    const now = Date.now();
-    const userKey = `u:${userId}|${ip}`;
-    const ipKey = `ip:${ip}`;
+    const res = db
+      .prepare('DELETE FROM login_attempts WHERE updated_at_ms < ?')
+      .run(now - THROTTLE.CLEANUP_AGE_MS);
+    return res.changes;
+  } catch {
+    // never throws
+    return 0;
+  }
+}
+
+function checkLoginRateLimit(db, userId, ip, now = Date.now()) {
+  try {
+    const normIp = normalizeIp(ip);
+    const userKey = `u:${userId}|${normIp}`;
+    const ipKey = `ip:${normIp}`;
 
     const rows = db
-      .prepare('SELECT key, locked_until FROM login_attempts WHERE key IN (?, ?)')
+      .prepare('SELECT locked_until_ms FROM login_attempts WHERE key IN (?, ?)')
       .all(userKey, ipKey);
+
     let retryAfterMs = 0;
 
     for (const row of rows) {
-      if (row.locked_until > now) {
-        const remaining = row.locked_until - now;
+      if (row.locked_until_ms > now) {
+        const remaining = row.locked_until_ms - now;
         if (remaining > retryAfterMs) {
           retryAfterMs = remaining;
         }
@@ -31,63 +56,98 @@ function checkLoginRateLimit(db, userId, ip) {
     if (retryAfterMs > 0) {
       return { allowed: false, retryAfterMs };
     }
-    return { allowed: true };
+    return { allowed: true, retryAfterMs: 0 };
   } catch (err) {
     // Fail-open
     console.error('Login throttle check failed:', err);
-    return { allowed: true };
+    return { allowed: true, retryAfterMs: 0 };
   }
 }
 
-function recordFailedAttempt(db, userId, ip) {
+function recordFailedAttempt(db, userId, ip, now = Date.now()) {
   try {
-    const now = Date.now();
-    const userKey = `u:${userId}|${ip}`;
-    const ipKey = `ip:${ip}`;
+    const normIp = normalizeIp(ip);
+    const userKey = `u:${userId}|${normIp}`;
+    const ipKey = `ip:${normIp}`;
 
     const tx = db.transaction(() => {
-      // Helper to update a key
-      const updateKey = (key, lockMsFunc, isIp) => {
-        let row = db
-          .prepare('SELECT attempts, locked_until FROM login_attempts WHERE key = ?')
-          .get(key);
-        if (!row) {
-          row = { attempts: 0, locked_until: 0 };
+      const getRow = db.prepare(
+        'SELECT fail_count, window_start_ms, locked_until_ms, updated_at_ms FROM login_attempts WHERE key = ?'
+      );
+      const insertOrUpdate = db.prepare(`
+        INSERT INTO login_attempts (key, fail_count, window_start_ms, locked_until_ms, updated_at_ms)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+          fail_count = excluded.fail_count,
+          window_start_ms = excluded.window_start_ms,
+          locked_until_ms = excluded.locked_until_ms,
+          updated_at_ms = excluded.updated_at_ms
+      `);
+
+      // 1) USER KEY
+      let uRow = getRow.get(userKey);
+      if (!uRow || uRow.locked_until_ms <= now) {
+        let count = 0;
+        let windowStart = now;
+
+        if (uRow) {
+          if (now - uRow.updated_at_ms > THROTTLE.USER_IDLE_RESET_MS) {
+            count = 0;
+          } else {
+            count = uRow.fail_count;
+            windowStart = uRow.window_start_ms;
+          }
         }
 
-        // If the lock has expired long ago, we should reset attempts.
-        // For IP, we reset if it's past the window (which is same as lock time basically, or if locked_until < now).
-        if (row.locked_until > 0 && row.locked_until < now) {
-          row.attempts = 0;
+        count += 1;
+        let lockedUntil = 0;
+        if (count >= THROTTLE.USER_THRESHOLD) {
+          const p = count - THROTTLE.USER_THRESHOLD;
+          const lockMs = Math.min(
+            THROTTLE.USER_BASE_LOCK_MS * Math.pow(2, p),
+            THROTTLE.USER_MAX_LOCK_MS
+          );
+          lockedUntil = now + lockMs;
         }
 
-        row.attempts += 1;
+        insertOrUpdate.run(userKey, count, windowStart, lockedUntil, now);
+      }
 
-        let lockMs = 0;
-        if (isIp) {
-          if (row.attempts >= IP_LIMIT) lockMs = IP_LOCK_MS;
-        } else {
-          lockMs = getUserLockMs(row.attempts);
+      // 2) IP KEY
+      let ipRow = getRow.get(ipKey);
+      if (!ipRow || ipRow.locked_until_ms <= now) {
+        let count = 0;
+        let windowStart = now;
+
+        if (ipRow) {
+          if (
+            now - ipRow.window_start_ms > THROTTLE.IP_WINDOW_MS ||
+            (ipRow.locked_until_ms > 0 && ipRow.locked_until_ms <= now)
+          ) {
+            count = 0;
+            windowStart = now;
+          } else {
+            count = ipRow.fail_count;
+            windowStart = ipRow.window_start_ms;
+          }
         }
 
-        const lockedUntil = lockMs > 0 ? now + lockMs : 0;
+        count += 1;
+        let lockedUntil = 0;
+        if (count >= THROTTLE.IP_THRESHOLD) {
+          lockedUntil = now + THROTTLE.IP_LOCK_MS;
+        }
 
-        db.prepare(
-          `
-          INSERT INTO login_attempts (key, attempts, locked_until)
-          VALUES (?, ?, ?)
-          ON CONFLICT(key) DO UPDATE SET
-            attempts = excluded.attempts,
-            locked_until = excluded.locked_until
-        `
-        ).run(key, row.attempts, lockedUntil);
-      };
-
-      updateKey(userKey, null, false);
-      updateKey(ipKey, null, true);
+        insertOrUpdate.run(ipKey, count, windowStart, lockedUntil, now);
+      }
     });
 
     tx();
+
+    if (now - lastCleanup > 60000) {
+      lastCleanup = now;
+      cleanupOldAttempts(db, now);
+    }
   } catch (err) {
     console.error('Login throttle record fail failed:', err);
   }
@@ -95,7 +155,8 @@ function recordFailedAttempt(db, userId, ip) {
 
 function clearAttempts(db, userId, ip) {
   try {
-    const userKey = `u:${userId}|${ip}`;
+    const normIp = normalizeIp(ip);
+    const userKey = `u:${userId}|${normIp}`;
     db.prepare('DELETE FROM login_attempts WHERE key = ?').run(userKey);
   } catch (err) {
     console.error('Login throttle clear failed:', err);
@@ -103,6 +164,9 @@ function clearAttempts(db, userId, ip) {
 }
 
 module.exports = {
+  THROTTLE,
+  normalizeIp,
+  cleanupOldAttempts,
   checkLoginRateLimit,
   recordFailedAttempt,
   clearAttempts,

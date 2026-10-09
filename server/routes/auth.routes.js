@@ -30,7 +30,8 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
       typeof pin !== 'string' ||
       pin.length < 1 ||
       pin.length > 32 ||
-      (typeof userId !== 'string' && typeof userId !== 'number')
+      (typeof userId !== 'string' && typeof userId !== 'number') ||
+      (typeof userId === 'string' && (userId.length < 1 || userId.length > 64))
     ) {
       return res.status(400).json({ code: 'BAD_REQUEST' });
     }
@@ -43,6 +44,7 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
     } = require('../services/loginThrottle');
     const limitCheck = checkLoginRateLimit(db, userId, req.ip);
     if (!limitCheck.allowed) {
+      res.setHeader('Retry-After', Math.ceil(limitCheck.retryAfterMs / 1000));
       return res
         .status(429)
         .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
@@ -77,7 +79,8 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
         role: result.user.role,
       },
     });
-  } catch {
+  } catch (err) {
+    console.error('[auth] login-pin failed:', err);
     return res.status(500).json({ code: 'INTERNAL' });
   }
 });
@@ -117,6 +120,7 @@ authRouter.post(
 
     const limitCheck = checkLoginRateLimit(db, req.user.id || req.user.uid, req.ip);
     if (!limitCheck.allowed) {
+      res.setHeader('Retry-After', Math.ceil(limitCheck.retryAfterMs / 1000));
       return res
         .status(429)
         .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
