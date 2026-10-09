@@ -260,17 +260,29 @@ if (process.env.NODE_ENV !== 'test') {
     }
   });
 
-  const shutdown = async () => {
-    console.log('\n🛑 Shutting down gracefully...');
-    try {
-      await runBackup(false);
-    } catch (err) {
-      console.error('Backup failed on shutdown:', err);
-    }
-    process.exit(0);
+  const { createShutdownHandler } = require('./services/shutdownService');
+  const { waitForOffsiteIdle } = require('./services/backupService');
+
+  const stopAccepting = () => {
+    server.close();
+    if (server.closeIdleConnections) server.closeIdleConnections();
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+
+  const shutdown = createShutdownHandler({
+    runBackup,
+    waitForOffsiteIdle,
+    stopAccepting,
+    log: console.log,
+    logError: console.error,
+    exit: process.exit,
+  });
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  if (process.platform === 'win32') {
+    process.on('SIGHUP', () => shutdown('SIGHUP'));
+    process.on('SIGBREAK', () => shutdown('SIGBREAK'));
+  }
 }
 
 module.exports = { app, server, db };

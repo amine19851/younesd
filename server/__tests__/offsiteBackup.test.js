@@ -325,6 +325,7 @@ describe('Offsite Backup & Retention', () => {
       await waitForOffsiteIdle();
 
       expect(fs.readdirSync(offsiteDir).filter(f => f.endsWith('.db')).length).toBe(0);
+      expect(fs.readdirSync(offsiteDir).filter(f => f.endsWith('.manifest.json')).length).toBe(0);
       expect(fs.readdirSync(offsiteDir).filter(f => f.endsWith('.partial')).length).toBe(0);
       expect(getBackupStatus().lastOffsiteError).toContain('OFFSITE_CORRUPTED');
     });
