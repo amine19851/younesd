@@ -7,6 +7,7 @@ const { corsMiddleware } = require('./config/cors');
 const { authMiddleware } = require('./middleware/auth');
 
 const app = express();
+app.set('trust proxy', false); // LAN/VPN deployment, XFF must never be trusted
 const server = http.createServer(app);
 
 const socketService = require('./services/socketService');

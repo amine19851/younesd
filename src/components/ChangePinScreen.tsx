@@ -37,7 +37,14 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
 
       const body = await res.json();
       if (!res.ok) {
-        if (body.code === 'INVALID_PIN') {
+        if (body.code === 'TOO_MANY_ATTEMPTS') {
+          const secs = Math.ceil((body.retryAfterMs || 0) / 1000);
+          setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
+          setStep(0);
+          setCurrentPin('');
+          setNewPin('');
+          setConfirmPin('');
+        } else if (body.code === 'INVALID_PIN') {
           setError('الرمز السري الحالي غير صحيح');
           setStep(0);
           setCurrentPin('');

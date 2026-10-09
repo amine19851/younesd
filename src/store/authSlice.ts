@@ -10,7 +10,10 @@ export type CurrentUser = {
 
 export type AuthSlice = {
   currentUser: CurrentUser | null;
-  loginWithPin: (userId: number, pin: string) => Promise<{ ok: boolean; code?: string }>;
+  loginWithPin: (
+    userId: number,
+    pin: string
+  ) => Promise<{ ok: boolean; code?: string; retryAfterMs?: number }>;
   logout: () => Promise<void>;
   fetchSession: () => Promise<void>;
   hasPermission: (permission: string) => boolean;
@@ -34,8 +37,8 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       body: JSON.stringify({ userId, pin }),
     });
     if (!res.ok) {
-      const body = (await res.json()) as { code: string };
-      return { ok: false, code: body.code };
+      const body = (await res.json()) as { code: string; retryAfterMs?: number };
+      return { ok: false, code: body.code, retryAfterMs: body.retryAfterMs };
     }
     const body = (await res.json()) as { user: CurrentUser };
     set({ currentUser: body.user });

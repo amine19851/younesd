@@ -68,7 +68,12 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
         toast.success('تم تسجيل الدخول بنجاح');
         onLogin();
       } else {
-        setError(res.code === 'INVALID_PIN' ? 'الرمز السري غير صحيح' : 'خطأ في تسجيل الدخول');
+        if (res.code === 'TOO_MANY_ATTEMPTS') {
+          const secs = Math.ceil((res.retryAfterMs || 0) / 1000);
+          setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
+        } else {
+          setError(res.code === 'INVALID_PIN' ? 'الرمز السري غير صحيح' : 'خطأ في تسجيل الدخول');
+        }
         setPin(''); // Reset PIN on error
       }
     } catch {
