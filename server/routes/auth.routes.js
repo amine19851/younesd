@@ -7,8 +7,8 @@ const authRouter = Router();
 const { requirePermission } = require('../middleware/requirePermission');
 
 authRouter.get('/api/auth/users', (req, res) => {
-  const users = db.prepare('SELECT id, full_name, role_id FROM users WHERE is_active = 1').all();
-  res.json(users.map(u => ({ id: u.id, fullName: u.full_name, roleId: u.role_id })));
+  const users = db.prepare('SELECT id, full_name FROM users WHERE is_active = 1').all();
+  res.json(users.map(u => ({ id: u.id, fullName: u.full_name })));
 });
 
 authRouter.get('/api/auth/session', (req, res) => {

@@ -80,8 +80,8 @@ async function resetAdminPin({ dbPath, userId, newPin, hostname }) {
       // delete settings
       db.prepare(`DELETE FROM settings WHERE key = 'admin_recovery_key'`).run();
 
-      // clear login throttles
-      db.prepare(`DELETE FROM login_attempts WHERE key LIKE ?`).run(`u:${userId}|%`);
+      // clear all login throttles (user and IP locks)
+      db.prepare(`DELETE FROM login_attempts`).run();
 
       // audit log
       db.prepare(

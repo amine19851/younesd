@@ -4,7 +4,7 @@ import { ShoppingCart, User, AlertCircle, Loader2 } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import toast from 'react-hot-toast';
 
-type UserInfo = { id: number; fullName: string; roleId: number };
+type UserInfo = { id: number; fullName: string };
 
 export default function PinLogin({ onLogin }: { onLogin: () => void }) {
   const [users, setUsers] = useState<UserInfo[]>([]);
