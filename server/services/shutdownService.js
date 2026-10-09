@@ -40,7 +40,13 @@ function createShutdownHandler({
       }, offsiteTimeoutMs);
     });
 
-    await Promise.race([waitForOffsiteIdle().then(() => clearTimeout(timer)), timeoutPromise]);
+    try {
+      await Promise.race([waitForOffsiteIdle(), timeoutPromise]);
+    } catch (e) {
+      logError('[shutdown] waiting for offsite copy failed:', e);
+    } finally {
+      clearTimeout(timer);
+    }
 
     exit(ok ? 0 : 1);
   };

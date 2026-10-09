@@ -9,7 +9,7 @@ describe('Shutdown Service', () => {
     vi.useRealTimers();
   });
 
-  it('a. order: stopAccepting -> runBackup -> waitForOffsiteIdle -> exit(0)', async () => {
+  it('a. order: stopAccepting -> runBackup -> waitForOffsiteIdle -> exit code 0', async () => {
     const callOrder = [];
     const stopAccepting = vi.fn(() => callOrder.push('stopAccepting'));
     const runBackup = vi.fn(async () => {
@@ -72,7 +72,7 @@ describe('Shutdown Service', () => {
     expect(exit).toHaveBeenCalledTimes(1);
   });
 
-  it('c. runBackup rejects: logError called, waitForOffsiteIdle still awaited, exit(1)', async () => {
+  it('c. runBackup rejects: logError called, waitForOffsiteIdle still awaited, exit code 1', async () => {
     const error = new Error('Backup Failed');
     const runBackup = vi.fn().mockRejectedValue(error);
 
@@ -81,7 +81,7 @@ describe('Shutdown Service', () => {
       callOrder.push('waitForOffsiteIdle');
     });
     const logError = vi.fn();
-    const exit = vi.fn(code => callOrder.push(`exit(${code})`));
+    const exit = vi.fn(code => callOrder.push(`exit:${code}`));
 
     const handler = createShutdownHandler({
       runBackup,
@@ -97,10 +97,10 @@ describe('Shutdown Service', () => {
     await promise;
 
     expect(logError).toHaveBeenCalledWith('[shutdown] runBackup failed:', error);
-    expect(callOrder).toEqual(['waitForOffsiteIdle', 'exit(1)']);
+    expect(callOrder).toEqual(['waitForOffsiteIdle', 'exit:1']);
   });
 
-  it('d. waitForOffsiteIdle never resolves: after offsiteTimeoutMs exit(0) is called; early resolve clears timer', async () => {
+  it('d. waitForOffsiteIdle never resolves: after offsiteTimeoutMs exit code 0 is called; early resolve clears timer', async () => {
     // 1. Timeout case
     const runBackup = vi.fn().mockResolvedValue();
     const waitForOffsiteIdle = vi.fn(() => new Promise(() => {})); // never resolves
@@ -143,7 +143,7 @@ describe('Shutdown Service', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('e. stopAccepting throws: the backup still runs and exit(0) is called', async () => {
+  it('e. stopAccepting throws: the backup still runs and exit code 0 is called', async () => {
     const error = new Error('stop err');
     const stopAccepting = vi.fn(() => {
       throw error;
@@ -168,5 +168,31 @@ describe('Shutdown Service', () => {
     expect(logError).toHaveBeenCalledWith('[shutdown] stopAccepting failed:', error);
     expect(runBackup).toHaveBeenCalled();
     expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it('f. waitForOffsiteIdle rejects: logError called, exit code 0 still reached and no timer pending', async () => {
+    const error = new Error('offsite wait error');
+    const waitForOffsiteIdle = vi.fn().mockRejectedValue(error);
+    const runBackup = vi.fn().mockResolvedValue();
+    const logError = vi.fn();
+    const exit = vi.fn();
+
+    const handler = createShutdownHandler({
+      runBackup,
+      waitForOffsiteIdle,
+      stopAccepting: vi.fn(),
+      log: vi.fn(),
+      logError,
+      exit,
+    });
+
+    const promise = handler('SIGINT');
+    await vi.runAllTimersAsync();
+    await promise;
+
+    expect(logError).toHaveBeenCalledWith('[shutdown] waiting for offsite copy failed:', error);
+    expect(exit).toHaveBeenCalledWith(0);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
