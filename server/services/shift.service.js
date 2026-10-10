@@ -8,7 +8,7 @@ const { hasPermission } = require('./auth.service');
 
 /**
  * @contract Shift lifecycle + Z-report reconciliation.
- * @invariant expectedCashCents = openingFloat + cashSales + cashIn - cashOut.
+ * @invariant expectedCashCents = openingFloat(DB) + cashMovements(ledger cash/Cash of the shift's documents) + cashIn - cashOut.
  * @invariant A shift can only transition open -> closed once; a second close attempt on an
  *            already-closed shift is a safe no-op and NEVER posts a second ledger entry.
  *
@@ -66,9 +66,12 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
     const shift = repo.findById(shiftId);
     if (!shift) return { ok: false, code: 'SHIFT_NOT_FOUND' };
 
+    openingFloatCents = shift.opening_float_cents;
+
     const salesCount = repo.countSalesForShift(shiftId);
     const cashierFullName = repo.findCashierFullName(shift.cashier_user_id);
-    const cashSales = repo.sumCashSalesForShift(shiftId);
+    const cashMovementsCents = repo.sumCashMovementsForShift(shiftId);
+    const sumSalesCents = repo.sumSalesForShift(shiftId);
 
     const buildReport = (expectedCashCents, actualCents, differenceCents, closedAt) => ({
       shiftId,
@@ -80,7 +83,8 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
       expectedCashCents,
       cashDiffCents: differenceCents,
       salesCount,
-      totalSalesCents: cashSales,
+      totalSalesCents: sumSalesCents,
+      cashMovementsCents,
     });
 
     if (shift.status !== 'open') {
@@ -97,7 +101,7 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
     }
 
     const { cashIn, cashOut } = repo.sumCashEvents(shiftId);
-    const expectedCashCents = openingFloatCents + cashSales + cashIn - cashOut;
+    const expectedCashCents = openingFloatCents + cashMovementsCents + cashIn - cashOut;
     const differenceCents = actualCashCents - expectedCashCents;
     const closedAt = clock().toISOString();
 
