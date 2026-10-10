@@ -33,7 +33,8 @@
     "check:fast": "node scripts/fast-preflight.mjs",
     "check:merge": "node scripts/pre-merge-checklist.mjs",
     "restore:backup": "node server/scripts/restore-backup.js",
-    "reset-admin-pin": "node server/scripts/reset-admin-pin.js"
+    "reset-admin-pin": "node server/scripts/reset-admin-pin.js",
+    "integrity-check": "node server/scripts/integrity-check.js"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
