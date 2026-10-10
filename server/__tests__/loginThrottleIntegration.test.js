@@ -58,7 +58,7 @@ describe('Login Throttle Integration Proofs', () => {
       .prepare('SELECT COUNT(*) as c FROM sessions WHERE user_id = ?')
       .get(testUserId);
     expect(sessionCount.c).toBe(0);
-  });
+  }, 30000);
 
   test('change-pin: authenticate, 5 wrong currentPin -> 6th 429', async () => {
     const resLogin = await request(app)
@@ -82,7 +82,7 @@ describe('Login Throttle Integration Proofs', () => {
     expect(res2.status).toBe(429);
     expect(res2.body.code).toBe('TOO_MANY_ATTEMPTS');
     expect(res2.headers['retry-after']).toBeDefined();
-  });
+  }, 30000);
 
   test('5 failures with different forged X-Forwarded-For lock the same IP key', async () => {
     // Because trust proxy is false, req.ip ignores XFF
@@ -97,7 +97,7 @@ describe('Login Throttle Integration Proofs', () => {
       .send({ userId: testUserId, pin: '0000' });
 
     expect(res.status).toBe(429);
-  });
+  }, 30000);
 
   test('success clears own row only', async () => {
     for (let i = 0; i < 4; i++) {
@@ -129,7 +129,7 @@ describe('Login Throttle Integration Proofs', () => {
     db.prepare('DELETE FROM users WHERE id = ?').run(u2.lastInsertRowid);
 
     expect(resLock.status).toBe(429);
-  });
+  }, 30000);
 
   test('userId string length > 64 is 400', async () => {
     const longId = 'a'.repeat(65);

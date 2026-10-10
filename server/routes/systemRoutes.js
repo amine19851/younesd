@@ -524,6 +524,23 @@ router.get('/system/audit-logs', requireRole('admin'), (req, res) => {
   }
 });
 
+router.get('/system/integrity', requireRole('admin'), (req, res) => {
+  try {
+    const { runIntegrityChecks } = require('../services/integrityCheck');
+    const { getBackupStatus } = require('../services/backupService');
+    let backupStatus;
+    try {
+      backupStatus = getBackupStatus();
+    } catch {
+      backupStatus = undefined;
+    }
+    const report = runIntegrityChecks(db, { quick: true, backupStatus });
+    res.status(200).json(report);
+  } catch {
+    res.status(500).json({ error: 'Integrity check failed' });
+  }
+});
+
 router.get('/system/backup-status', requireRole('manager', 'admin'), (req, res) => {
   try {
     const status = getBackupStatus();
