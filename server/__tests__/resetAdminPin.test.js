@@ -93,6 +93,15 @@ describe('reset-admin-pin', () => {
     insertSession.run('sess-admin-1', 1);
     insertSession.run('sess-admin-2', 1);
     insertSession.run('sess-cash-1', 2);
+
+    // Create some throttle rows
+    const insertThrottle = db.prepare(
+      `INSERT INTO login_attempts (key, fail_count, window_start_ms, locked_until_ms, updated_at_ms) VALUES (?, 1, 100, 100, 100)`
+    );
+    insertThrottle.run('u:1|1.2.3.4');
+    insertThrottle.run('u:999|9.9.9.9');
+    insertThrottle.run('ip:1.2.3.4');
+
     db.close();
 
     const io = captureIo();
@@ -102,6 +111,11 @@ describe('reset-admin-pin', () => {
     expect(result).toEqual({ exitCode: 0, code: 'OK' });
 
     expect(io.logs.join('\\n')).toContain('Revoked sessions: 2');
+
+    const dbAfter = new Database(dbPath);
+    const throttles = dbAfter.prepare('SELECT key FROM login_attempts').all();
+    dbAfter.close();
+    expect(throttles.length).toBe(0);
 
     const checkDb = new Database(dbPath, { readonly: true });
     const admin = checkDb.prepare('SELECT * FROM users WHERE id = 1').get();
