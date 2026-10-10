@@ -121,6 +121,26 @@ function createSale(payload, ctx) {
     const val = validateFinancials(newDoc.amount, newDoc, entries);
     if (!val.valid) throw new AppError(val.error, 400);
     try {
+      if (newDoc.type === 'cashflow') {
+        let meta = {};
+        if (newDoc.metadata) {
+          try {
+            meta =
+              typeof newDoc.metadata === 'string' ? JSON.parse(newDoc.metadata) : newDoc.metadata;
+          } catch {
+            /* ignore */
+          }
+        }
+        delete meta.shiftId;
+        const shift =
+          req && req.user
+            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                db
+              ).findOpenShiftForCashier(req.user.id)
+            : undefined;
+        if (shift) meta.shiftId = shift.id;
+        newDoc.metadata = meta;
+      }
       db.transaction(() => {
         db.prepare(
           'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -481,6 +501,7 @@ function createSale(payload, ctx) {
         settlementRounded: settlement.rounded,
         effectiveTotalCents: calcCents.effectiveTotal,
         belowCogs,
+        paymentMethod,
       };
 
       if (resolvedClientTotalCents !== undefined && resolvedClientTotalCents !== null) {
@@ -511,6 +532,16 @@ function createSale(payload, ctx) {
         status: 'posted',
         details,
       };
+
+      const shift =
+        req && req.user
+          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+              db
+            ).findOpenShiftForCashier(req.user.id)
+          : undefined;
+      const metadata = customerId ? { customerId: Number(customerId) } : {};
+      if (shift) metadata.shiftId = shift.id;
+
       db.prepare(
         'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
@@ -520,7 +551,7 @@ function createSale(payload, ctx) {
         effectiveTotal,
         'posted',
         JSON.stringify(details),
-        customerId ? JSON.stringify({ customerId: Number(customerId) }) : '{}',
+        JSON.stringify(metadata),
         idempotencyKey
       );
 

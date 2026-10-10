@@ -40,7 +40,9 @@ class ShiftsRepository {
   findById(shiftId) {
     return /** @type {ShiftRow | undefined} */ (
       this.db
-        .prepare(`SELECT id, cashier_user_id, opening_float_cents, status FROM shifts WHERE id = ?`)
+        .prepare(
+          `SELECT id, cashier_user_id, opening_float_cents, status, opened_at, closed_at, expected_cash_cents, actual_cash_cents, difference_cents FROM shifts WHERE id = ?`
+        )
         .get(shiftId)
     );
   }
@@ -71,17 +73,29 @@ class ShiftsRepository {
   }
 
   /** @param {string} shiftId @returns {number} */
-  sumCashSalesForShift(shiftId) {
-    const row = /** @type {{ total: number }} */ (
-      this.db
-        .prepare(
-          `SELECT COALESCE(SUM(amountCents), 0) as total FROM documents
-           WHERE type = 'sale' AND status = 'posted'
-             AND json_extract(details, '$.paymentMethod') = 'cash'
-             AND json_extract(metadata, '$.shiftId') = ?`
-        )
-        .get(shiftId)
-    );
+  sumCashMovementsForShift(shiftId) {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100)) - COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+         FROM ledger l
+         JOIN documents d ON d.id = l.documentRef
+         WHERE LOWER(l.account) = 'cash'
+           AND d.status IN ('posted', 'مكتمل')
+           AND json_extract(d.metadata, '$.shiftId') = ?`
+      )
+      .get(shiftId);
+    return row.total;
+  }
+
+  /** @param {string} shiftId @returns {number} */
+  sumSalesForShift(shiftId) {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(COALESCE(amountCents, ROUND(amount*100))), 0) as total FROM documents
+         WHERE type = 'sale' AND status = 'posted'
+           AND json_extract(metadata, '$.shiftId') = ?`
+      )
+      .get(shiftId);
     return row.total;
   }
 
