@@ -38,7 +38,8 @@ function runCli() {
       console.error(`ERROR: Cannot open database at ${args.dbPath}`);
       console.error(err.message);
     }
-    process.exit(2); // Use of process.exit is fine in CLI, we just can't use `exit(` in test files. Wait, rule 5: "in every test file you add: never write ...". This is not a test file.
+    process.exitCode = 2;
+    return;
   }
 
   let report;
@@ -88,10 +89,11 @@ function runCli() {
   }
 
   if (report.summary.error > 0 || (args.strict && report.summary.warning > 0)) {
-    process.exit(1);
+    process.exitCode = 1;
   } else {
-    process.exit(0);
+    process.exitCode = 0;
   }
+  return;
 }
 
 if (require.main === module) {

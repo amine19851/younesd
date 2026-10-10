@@ -84,12 +84,12 @@ module.exports = {
         .prepare(
           `
         SELECT documentRef, 
-               SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER))) as debitCents,
-               SUM(COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER))) as creditCents
+               SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER))) as d_cents,
+               SUM(COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER))) as c_cents
         FROM ledger
         WHERE documentRef IS NOT NULL AND documentRef != ''
         GROUP BY documentRef
-        HAVING debitCents <> creditCents
+        HAVING d_cents <> c_cents
       `
         )
         .all();
@@ -97,8 +97,8 @@ module.exports = {
         count: rows.length,
         samples: rows.map(r => ({
           documentRef: r.documentRef,
-          debitCents: r.debitCents,
-          creditCents: r.creditCents,
+          debitCents: r.d_cents,
+          creditCents: r.c_cents,
         })),
       };
     });
@@ -381,14 +381,21 @@ module.exports = {
         .prepare(
           `
         SELECT account, 
-               SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER))) as debitCents,
-               SUM(COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER))) as creditCents
+               SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER))) as d_cents,
+               SUM(COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER))) as c_cents
         FROM ledger
         GROUP BY account
       `
         )
         .all();
-      return { count: rows.length, samples: rows };
+      return {
+        count: rows.length,
+        samples: rows.map(r => ({
+          account: r.account,
+          debitCents: r.d_cents,
+          creditCents: r.c_cents,
+        })),
+      };
     });
 
     return result;
