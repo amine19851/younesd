@@ -369,7 +369,7 @@ module.exports = {
         try {
           const count = db.prepare(`SELECT COUNT(*) as c FROM "${t}"`).get().c;
           samples.push({ table: t, count });
-        } catch (err) {
+        } catch {
           samples.push({ table: t, count: 'skipped' });
         }
       }

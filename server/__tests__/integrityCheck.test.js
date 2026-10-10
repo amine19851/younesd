@@ -276,7 +276,7 @@ describe('Integrity Check Module', () => {
   it('source guard: no require of db, no writes', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/integrityCheck.js'), 'utf8');
     expect(src).not.toMatch(/require\(['"]\.\.\/db['"]\)/);
-    expect(src).not.toMatch(/^[^\/]*INSERT\s+INTO/im);
-    expect(src).not.toMatch(/^[^\/]*UPDATE\s+[A-Za-z_]+\s+SET/im);
+    expect(src).not.toMatch(/^[^/]*INSERT\s+INTO/im);
+    expect(src).not.toMatch(/^[^/]*UPDATE\s+[A-Za-z_]+\s+SET/im);
   });
 });

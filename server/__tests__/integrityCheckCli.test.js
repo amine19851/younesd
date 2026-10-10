@@ -31,7 +31,9 @@ describe('CLI: server/scripts/integrity-check.js', () => {
       if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath);
       if (fs.existsSync(dbPath + '-wal')) fs.unlinkSync(dbPath + '-wal');
       if (fs.existsSync(dbPath + '-shm')) fs.unlinkSync(dbPath + '-shm');
-    } catch {}
+    } catch {
+      /* ignore */
+    }
   });
 
   it('clean DB -> status 0 and parseable JSON', () => {

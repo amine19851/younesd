@@ -536,7 +536,7 @@ router.get('/system/integrity', requireRole('admin'), (req, res) => {
     }
     const report = runIntegrityChecks(db, { quick: true, backupStatus });
     res.status(200).json(report);
-  } catch (err) {
+  } catch {
     res.status(500).json({ error: 'Integrity check failed' });
   }
 });

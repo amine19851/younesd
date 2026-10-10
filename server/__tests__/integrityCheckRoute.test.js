@@ -1,5 +1,5 @@
 const request = require('supertest');
-const { app, db } = require('../index');
+const { app } = require('../index');
 
 describe('GET /api/system/integrity', () => {
   it('returns 200 with report for admin', async () => {
