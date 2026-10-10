@@ -131,6 +131,7 @@ function createSale(payload, ctx) {
             /* ignore */
           }
         }
+        if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {};
         delete meta.shiftId;
         const shift =
           req && req.user

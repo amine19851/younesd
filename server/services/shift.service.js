@@ -8,7 +8,7 @@ const { hasPermission } = require('./auth.service');
 
 /**
  * @contract Shift lifecycle + Z-report reconciliation.
- * @invariant expectedCashCents = openingFloat + cashSales + cashIn - cashOut.
+ * @invariant expectedCashCents = openingFloat(DB) + cashMovements(ledger cash/Cash of the shift's documents) + cashIn - cashOut.
  * @invariant A shift can only transition open -> closed once; a second close attempt on an
  *            already-closed shift is a safe no-op and NEVER posts a second ledger entry.
  *
