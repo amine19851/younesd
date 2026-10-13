@@ -508,8 +508,9 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         isOpen={discountNumpadOpen}
         onClose={() => setDiscountNumpadOpen(false)}
         title="تعديل الخصم (دج)"
-        initialValue={globalDiscount / 100}
-        onConfirm={(val: number) => setGlobalDiscount(toInt(val * 100))}
+        isPrice={true}
+        initialValue={globalDiscount}
+        onConfirm={(val: number) => setGlobalDiscount(Math.round(val * 100) / 100)}
       />
       {qtyEditItem && (
         <NumpadModal
@@ -530,10 +531,11 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           isOpen={true}
           onClose={() => setPriceEditItem(null)}
           title="تعديل السعر (دج)"
-          initialValue={toInt(priceEditItem.price) / 100}
+          isPrice={true}
+          initialValue={priceEditItem.price}
           onConfirm={(val: number) => {
-            const enteredCents = toInt(val * 100);
-            const buyCents = toInt((priceEditItem.buyPrice ?? 0) * 100);
+            const enteredCents = Math.round(val * 100);
+            const buyCents = Math.round((priceEditItem.buyPrice ?? 0) * 100);
             if (buyCents > 0 && enteredCents < buyCents) {
               notify.warning(
                 `السعر المدخل (${val} دج) أقل من سعر الشراء (${priceEditItem.buyPrice ?? 0} دج) — تم الإلغاء`
@@ -541,7 +543,8 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               setPriceEditItem(null);
               return;
             }
-            updatePrice(priceEditItem.cartItemId, enteredCents);
+            const priceDinar = Math.round(val * 100) / 100;
+            updatePrice(priceEditItem.cartItemId, priceDinar);
             setPriceEditItem(null);
           }}
         />
