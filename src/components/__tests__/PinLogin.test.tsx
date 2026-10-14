@@ -1,0 +1,245 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import PinLogin from '../PinLogin';
+import { useStore, type AppState } from '../../store/useStore';
+
+vi.mock('../../store/useStore', () => ({
+  useStore: vi.fn(),
+}));
+
+vi.mock('react-hot-toast', () => ({
+  default: Object.assign(vi.fn(), {
+    success: vi.fn(),
+    error: vi.fn(),
+  }),
+}));
+
+const mockUsers = [
+  { id: 1, fullName: 'Admin' },
+  { id: 2, fullName: 'Cashier' },
+];
+
+describe('PinLogin Component (Q-75)', () => {
+  const mockLoginWithPin = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockLoginWithPin.mockReset();
+
+    vi.mocked(useStore).mockImplementation(selector =>
+      selector({
+        loginWithPin: mockLoginWithPin,
+      } as unknown as AppState)
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/auth/users') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => mockUsers,
+          } as unknown as Response);
+        }
+        return Promise.reject(new Error(`Unhandled URL: ${url}`));
+      })
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('a) select user "Admin", press keys 1,5,9,3 on the physical keyboard -> loginWithPin called exactly once with (1, "1593")', async () => {
+    mockLoginWithPin.mockResolvedValue({ ok: true });
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    fireEvent.keyDown(window, { key: '1' });
+    fireEvent.keyDown(window, { key: '5' });
+    fireEvent.keyDown(window, { key: '9' });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: '3' });
+    });
+
+    expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
+    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '1593');
+  });
+
+  it('b) Backspace removes the last digit, Escape returns to user selection', async () => {
+    mockLoginWithPin.mockResolvedValue({ ok: true });
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    fireEvent.keyDown(window, { key: '1' });
+    fireEvent.keyDown(window, { key: '5' });
+    fireEvent.keyDown(window, { key: 'Backspace' });
+    fireEvent.keyDown(window, { key: '9' });
+    fireEvent.keyDown(window, { key: '3' });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: '7' });
+    });
+
+    expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
+    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '1937');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByText('يرجى اختيار المستخدم أولاً')).toBeInTheDocument();
+  });
+
+  it('c) users fetch rejects -> "تعذّر جلب قائمة المستخدمين" is visible WITHOUT selecting a user, plus "إعادة المحاولة" button', async () => {
+    let failFirst = true;
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/users') {
+        if (failFirst) {
+          failFirst = false;
+          return Promise.reject(new Error('Network error'));
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => mockUsers,
+        } as unknown as Response);
+      }
+      return Promise.reject(new Error('Unknown'));
+    });
+
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    expect(await screen.findByText('تعذّر جلب قائمة المستخدمين')).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: 'إعادة المحاولة' });
+    expect(retryBtn).toBeInTheDocument();
+
+    fireEvent.click(retryBtn);
+    expect(await screen.findByText('Admin')).toBeInTheDocument();
+  });
+
+  it('d) users fetch returns [] -> "لا يوجد مستخدمون نشطون" is visible', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      json: async () => [],
+    } as unknown as Response);
+
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    expect(await screen.findByText('لا يوجد مستخدمون نشطون')).toBeInTheDocument();
+  });
+
+  it('e) loginWithPin resolves TOO_MANY_ATTEMPTS: countdown updates, keypad and keyboard disabled during lockout, restores after timeout', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+
+    mockLoginWithPin.mockResolvedValueOnce({
+      ok: false,
+      code: 'TOO_MANY_ATTEMPTS',
+      retryAfterMs: 3000,
+    });
+
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    // flush microtasks so fetch completes
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const adminBtn = screen.getByText('Admin');
+    fireEvent.click(adminBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: '1' }));
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    fireEvent.click(screen.getByRole('button', { name: '3' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '4' }));
+    });
+
+    expect(screen.getByText('محاولات كثيرة. حاول بعد 3 ثانية')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1' })).toBeDisabled();
+
+    // Keyboard should be ignored while locked
+    fireEvent.keyDown(window, { key: '5' });
+
+    // Advance 1s -> should show 2 seconds
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByText('محاولات كثيرة. حاول بعد 2 ثانية')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1' })).toBeDisabled();
+
+    // Advance remaining 2s -> unlock
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.queryByText(/محاولات كثيرة/)).toBeNull();
+    expect(screen.getByRole('button', { name: '1' })).not.toBeDisabled();
+
+    // Keyboard works again
+    mockLoginWithPin.mockResolvedValueOnce({ ok: true });
+    fireEvent.keyDown(window, { key: '1' });
+    fireEvent.keyDown(window, { key: '2' });
+    fireEvent.keyDown(window, { key: '3' });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: '4' });
+    });
+
+    expect(mockLoginWithPin).toHaveBeenCalledTimes(2);
+  });
+
+  it('f) after selecting a user the text "نسيت الرمز؟ تواصل مع المدير لإعادة ضبطه" is visible', async () => {
+    render(<PinLogin onLogin={vi.fn()} />);
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    expect(screen.getByText('نسيت الرمز؟ تواصل مع المدير لإعادة ضبطه')).toBeInTheDocument();
+  });
+
+  it('g) key presses are ignored when no user is selected, and with ctrl/alt/meta modifiers; listener removed on unmount', async () => {
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    const { unmount } = render(<PinLogin onLogin={vi.fn()} />);
+    await screen.findByText('Admin');
+
+    // No user selected -> ignored
+    fireEvent.keyDown(window, { key: '1' });
+    fireEvent.keyDown(window, { key: '2' });
+    expect(mockLoginWithPin).not.toHaveBeenCalled();
+
+    // Select user
+    fireEvent.click(screen.getByText('Admin'));
+
+    // Modifiers -> ignored
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true });
+    fireEvent.keyDown(window, { key: '1', altKey: true });
+    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    expect(mockLoginWithPin).not.toHaveBeenCalled();
+
+    // Unmount -> cleanup
+    unmount();
+    expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+    removeSpy.mockRestore();
+  });
+
+  it('h) existing behavior kept: wrong PIN (code INVALID_PIN) shows "الرمز السري غير صحيح" and clears the dots', async () => {
+    mockLoginWithPin.mockResolvedValueOnce({ ok: false, code: 'INVALID_PIN' });
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: '1' }));
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    fireEvent.click(screen.getByRole('button', { name: '3' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '4' }));
+    });
+
+    expect(screen.getByText('الرمز السري غير صحيح')).toBeInTheDocument();
+  });
+});

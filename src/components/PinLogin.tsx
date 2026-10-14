@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { ShoppingCart, User, AlertCircle, Loader2 } from 'lucide-react';
 import { useStore } from '../store/useStore';
@@ -11,10 +11,36 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
   const [selectedUser, setSelectedUser] = useState<UserInfo | null>(null);
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [loggingIn, setLoggingIn] = useState(false);
   const [error, setError] = useState('');
+  const [lockUntil, setLockUntil] = useState<number | null>(null);
 
   const loginWithPin = useStore(s => s.loginWithPin);
+
+  const pinRef = useRef('');
+  const loggingInRef = useRef(false);
+  const isLockedRef = useRef(false);
+  const selectedUserRef = useRef<UserInfo | null>(null);
+
+  const isLocked = lockUntil !== null;
+
+  useEffect(() => {
+    pinRef.current = pin;
+  }, [pin]);
+
+  useEffect(() => {
+    loggingInRef.current = loggingIn;
+  }, [loggingIn]);
+
+  useEffect(() => {
+    isLockedRef.current = isLocked;
+  }, [isLocked]);
+
+  useEffect(() => {
+    selectedUserRef.current = selectedUser;
+  }, [selectedUser]);
 
   // عرض رسالة انتهاء الجلسة بسبب الخمول إن وُجدت
   useEffect(() => {
@@ -29,60 +55,148 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
   }, []);
 
   useEffect(() => {
+    let mounted = true;
     fetch('/api/auth/users')
-      .then(res => res.json())
+      .then(res => {
+        if (!res.ok) throw new Error('Fetch failed');
+        return res.json();
+      })
       .then(data => {
+        if (!mounted) return;
+        if (!Array.isArray(data)) throw new Error('Invalid users data');
         setUsers(data);
         setLoading(false);
       })
       .catch(() => {
-        setError('تعذّر جلب قائمة المستخدمين');
+        if (!mounted) return;
+        setLoadError(true);
         setLoading(false);
       });
-  }, []);
+    return () => {
+      mounted = false;
+    };
+  }, [retryCount]);
 
-  const handleNumpad = (num: string) => {
-    if (pin.length < 4) {
-      const newPin = pin + num;
+  const handleRetry = () => {
+    setLoading(true);
+    setLoadError(false);
+    setRetryCount(c => c + 1);
+  };
+
+  // عداد الحظر عند تجاوز عدد المحاولات المسموح بها
+  useEffect(() => {
+    if (!lockUntil) return;
+
+    const tick = () => {
+      const diffMs = lockUntil - Date.now();
+      if (diffMs <= 0) {
+        setLockUntil(null);
+        setError('');
+      } else {
+        const secs = Math.ceil(diffMs / 1000);
+        setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
+      }
+    };
+
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [lockUntil]);
+
+  const handleLogin = useCallback(
+    async (currentPin?: string) => {
+      const user = selectedUserRef.current;
+      const pinToUse = currentPin || pinRef.current;
+      if (!user || pinToUse.length < 4 || loggingInRef.current || isLockedRef.current) return;
+
+      loggingInRef.current = true;
+      setLoggingIn(true);
+      setError('');
+
+      try {
+        const res = await loginWithPin(user.id, pinToUse);
+        if (res.ok) {
+          toast.success('تم تسجيل الدخول بنجاح');
+          onLogin();
+        } else {
+          if (res.code === 'TOO_MANY_ATTEMPTS') {
+            const retryMs = res.retryAfterMs || 0;
+            const until = Date.now() + retryMs;
+            setLockUntil(until);
+            const secs = Math.max(1, Math.ceil(retryMs / 1000));
+            setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
+          } else {
+            setError(res.code === 'INVALID_PIN' ? 'الرمز السري غير صحيح' : 'خطأ في تسجيل الدخول');
+          }
+          pinRef.current = '';
+          setPin(''); // Reset PIN on error
+        }
+      } catch {
+        setError('حدث خطأ في الاتصال بالخادم');
+        pinRef.current = '';
+        setPin('');
+      } finally {
+        loggingInRef.current = false;
+        setLoggingIn(false);
+      }
+    },
+    [loginWithPin, onLogin]
+  );
+
+  const handleNumpad = useCallback(
+    (num: string) => {
+      if (loggingInRef.current || isLockedRef.current || !selectedUserRef.current) return;
+      if (pinRef.current.length >= 4) return;
+
+      const newPin = pinRef.current + num;
+      pinRef.current = newPin;
       setPin(newPin);
       setError('');
-      if (newPin.length === 4 && selectedUser) {
+
+      if (newPin.length === 4) {
         handleLogin(newPin);
       }
-    }
-  };
+    },
+    [handleLogin]
+  );
 
-  const handleDelete = () => {
-    setPin(prev => prev.slice(0, -1));
-  };
+  const handleDelete = useCallback(() => {
+    if (loggingInRef.current || isLockedRef.current) return;
+    const nextPin = pinRef.current.slice(0, -1);
+    pinRef.current = nextPin;
+    setPin(nextPin);
+  }, []);
 
-  const handleLogin = async (currentPin?: string) => {
-    const pinToUse = currentPin || pin;
-    if (!selectedUser || pinToUse.length < 4) return;
-    setLoggingIn(true);
+  const handleCancel = useCallback(() => {
+    if (loggingInRef.current) return;
+    setSelectedUser(null);
+    pinRef.current = '';
+    setPin('');
     setError('');
+  }, []);
 
-    try {
-      const res = await loginWithPin(selectedUser.id, pinToUse);
-      if (res.ok) {
-        toast.success('تم تسجيل الدخول بنجاح');
-        onLogin();
-      } else {
-        if (res.code === 'TOO_MANY_ATTEMPTS') {
-          const secs = Math.ceil((res.retryAfterMs || 0) / 1000);
-          setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
-        } else {
-          setError(res.code === 'INVALID_PIN' ? 'الرمز السري غير صحيح' : 'خطأ في تسجيل الدخول');
-        }
-        setPin(''); // Reset PIN on error
+  // دعم لوحة المفاتيح
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!selectedUser || loggingIn || isLocked) return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        handleNumpad(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleDelete();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        handleCancel();
       }
-    } catch {
-      setError('حدث خطأ في الاتصال بالخادم');
-      setPin('');
-    } finally {
-      setLoggingIn(false);
-    }
-  };
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectedUser, loggingIn, isLocked, handleNumpad, handleDelete, handleCancel]);
 
   return (
     <div
@@ -121,12 +235,30 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
               <div className="flex justify-center py-10">
                 <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
               </div>
+            ) : loadError ? (
+              <div className="flex flex-col items-center justify-center py-10 gap-4 text-center">
+                <div className="p-3 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-xl text-sm font-bold flex items-center justify-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>تعذّر جلب قائمة المستخدمين</span>
+                </div>
+                <button
+                  onClick={handleRetry}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold transition-colors"
+                >
+                  إعادة المحاولة
+                </button>
+              </div>
+            ) : users.length === 0 ? (
+              <div className="flex justify-center py-10 text-slate-500 dark:text-slate-400 font-semibold text-sm">
+                لا يوجد مستخدمون نشطون
+              </div>
             ) : (
               users.map(u => (
                 <button
                   key={u.id}
                   onClick={() => {
                     setSelectedUser(u);
+                    pinRef.current = '';
                     setPin('');
                     setError('');
                   }}
@@ -171,7 +303,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                 <p className="text-sm text-slate-500">أدخل الرمز السري (4 أرقام)</p>
               </div>
 
-              <div className="flex justify-center gap-4 mb-8">
+              <div className="flex justify-center gap-4 mb-3">
                 {[0, 1, 2, 3].map(i => (
                   <div
                     key={i}
@@ -184,10 +316,14 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                 ))}
               </div>
 
+              <p className="text-center text-xs text-slate-400 dark:text-slate-500 mb-5">
+                نسيت الرمز؟ تواصل مع المدير لإعادة ضبطه
+              </p>
+
               {error && (
                 <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-xl text-center text-sm font-bold flex items-center justify-center gap-2">
-                  <AlertCircle className="w-4 h-4" />
-                  {error}
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{error}</span>
                 </div>
               )}
 
@@ -196,14 +332,14 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                   <button
                     key={num}
                     onClick={() => handleNumpad(num.toString())}
-                    disabled={loggingIn}
+                    disabled={loggingIn || isLocked}
                     className="h-16 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-2xl font-bold text-slate-800 dark:text-white hover:bg-indigo-50 dark:hover:bg-indigo-900/30 hover:border-indigo-300 hover:text-indigo-600 active:scale-95 transition-all disabled:opacity-50"
                   >
                     {num}
                   </button>
                 ))}
                 <button
-                  onClick={() => setSelectedUser(null)}
+                  onClick={handleCancel}
                   disabled={loggingIn}
                   className="h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 active:scale-95 transition-all flex items-center justify-center disabled:opacity-50"
                 >
@@ -211,14 +347,14 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                 </button>
                 <button
                   onClick={() => handleNumpad('0')}
-                  disabled={loggingIn}
+                  disabled={loggingIn || isLocked}
                   className="h-16 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-2xl font-bold text-slate-800 dark:text-white hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-600 active:scale-95 transition-all disabled:opacity-50"
                 >
                   0
                 </button>
                 <button
                   onClick={handleDelete}
-                  disabled={loggingIn || pin.length === 0}
+                  disabled={loggingIn || isLocked || pin.length === 0}
                   className="h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 hover:text-red-500 active:scale-95 transition-all flex items-center justify-center disabled:opacity-50"
                 >
                   مسح
