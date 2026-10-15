@@ -14,7 +14,9 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
   try {
     const { from, to } = getRange(req);
     const sales = db
-      .prepare("SELECT id, details FROM documents WHERE type='sale' AND date(date) BETWEEN ? AND ?")
+      .prepare(
+        "SELECT id, details FROM documents WHERE type='sale' AND (status IS NULL OR status != 'cancelled') AND date(date) BETWEEN ? AND ?"
+      )
       .all(from, to);
     let revenueCents = 0,
       cogsCents = 0,
@@ -188,7 +190,9 @@ router.get('/reports/top-products', requireRole('admin'), (req, res) => {
     const { from, to } = getRange(req);
     const limit = Math.min(Number(req.query.limit) || 10, 50);
     const sales = db
-      .prepare("SELECT id, details FROM documents WHERE type='sale' AND date(date) BETWEEN ? AND ?")
+      .prepare(
+        "SELECT id, details FROM documents WHERE type='sale' AND (status IS NULL OR status != 'cancelled') AND date(date) BETWEEN ? AND ?"
+      )
       .all(from, to);
     const map = {};
     let corruptedDataCount = 0;

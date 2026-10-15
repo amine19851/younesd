@@ -11,7 +11,7 @@ function getLiveTickerData() {
         `
       SELECT COALESCE(SUM(amountCents), 0) as totalCents 
       FROM documents 
-      WHERE type = 'sale' AND date LIKE ?
+      WHERE type = 'sale' AND (status IS NULL OR status != 'cancelled') AND date LIKE ?
     `
       )
       .get(`${today}%`);
@@ -23,7 +23,7 @@ function getLiveTickerData() {
         `
       SELECT COUNT(*) as cnt 
       FROM documents 
-      WHERE type = 'sale' AND date LIKE ?
+      WHERE type = 'sale' AND (status IS NULL OR status != 'cancelled') AND date LIKE ?
     `
       )
       .get(`${today}%`);
