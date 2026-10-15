@@ -511,6 +511,20 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         items: returnDetails,
       };
 
+      const returnMetadata = {
+        ...safeJsonParse(origDoc.metadata, {}),
+        refundMethod,
+        forcedCreditOverride: Boolean(forcedCreditOverride),
+      };
+      delete returnMetadata.shiftId;
+      const shift =
+        req && req.user
+          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+              db
+            ).findOpenShiftForCashier(req.user.id)
+          : undefined;
+      if (shift) returnMetadata.shiftId = shift.id;
+
       resultDoc = {
         id: docId,
         type: 'return',
@@ -518,11 +532,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         amount: refundAmount,
         status: 'completed',
         details: docDetails,
-        metadata: {
-          ...safeJsonParse(origDoc.metadata, {}),
-          refundMethod,
-          forcedCreditOverride: Boolean(forcedCreditOverride),
-        },
+        metadata: returnMetadata,
       };
 
       db.prepare(
