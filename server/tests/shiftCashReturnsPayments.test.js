@@ -377,7 +377,6 @@ describe('Task Q-39b: Shift Expected Cash for Returns and Customer Debt Payments
 
   test('T7 a forged shiftId in the request body (and in body.metadata) of /api/returns and of /api/customers/:id/payment is ignored', async () => {
     const shift = openTestShift(cashierUser.id, 10000);
-    const repo = new ShiftsRepository(db);
 
     const prodId = createProduct('Prod T7', 50, 100, 20);
     const saleDoc = await createSale(prodId, 2, 100, cashierUser.id);
@@ -515,7 +514,6 @@ describe('Task Q-39b: Shift Expected Cash for Returns and Customer Debt Payments
   test('T9 return metadata keeps customerId and refundMethod (customer statement via json_extract still works) while shiftId is the current shifts', async () => {
     const custId = createCustomer('Cust T9', 0, 0);
     const shiftA = openTestShift(cashierUser.id, 10000);
-    const repo = new ShiftsRepository(db);
 
     const prodId = createProduct('Prod T9', 50, 100, 20);
     const saleDoc = await createSale(prodId, 2, 100, cashierUser.id, custId);
