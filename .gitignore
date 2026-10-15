@@ -96,3 +96,4 @@ run_retool_architect.bat
 !scripts/pre-merge-checklist.mjs
 !scripts/check-no-backup-verify-failed.mjs
 !scripts/reset-admin-pin.bat
+!scripts/start-superpos.bat
