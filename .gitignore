@@ -95,3 +95,4 @@ run_retool_architect.bat
 !scripts/fast-preflight.mjs
 !scripts/pre-merge-checklist.mjs
 !scripts/check-no-backup-verify-failed.mjs
+!scripts/reset-admin-pin.bat
