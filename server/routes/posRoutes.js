@@ -8,6 +8,7 @@ const { ceilToDinarCents } = require('../settlementRounding');
 const { db, recordStockLedgerEntry } = require('../db');
 const { requireRole, requireAuth } = require('../middleware/auth');
 const { validateCheckout } = require('../middleware/validate');
+const { cancelSaleInvoice } = require('../services/invoiceCancellationService');
 
 const { logAudit } = require('../services/auditService');
 const { fromCents, mulCents, readMoneyCents, readJsonMoneyCents } = require('../money');
@@ -34,12 +35,6 @@ function parseDocJsonFields(doc) {
   if (typeof out.details === 'string') out.details = safeJsonParse(out.details, {});
   if (typeof out.metadata === 'string') out.metadata = safeJsonParse(out.metadata, {});
   return out;
-}
-
-function isCancelableInvoice(doc) {
-  if (!doc) return false;
-  // Scope is Sales Invoice cancellation only. Returns/payments/cashflow/purchases use their own workflows.
-  return doc.type === 'sale';
 }
 
 function normalizeCancelReason(reason) {
@@ -88,6 +83,7 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
         AND qty_change < 0
         AND voucher_type = 'Sales Invoice'
         AND date(posting_date) = ?
+        AND voucher_ref NOT IN (SELECT id FROM documents WHERE type = 'sale' AND status = 'cancelled')
     `
       )
       .get(today);
@@ -126,11 +122,14 @@ router.post(
 
     const respondDuplicate = cancellation => {
       const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(cancellation.invoiceId);
+      const parsedMeta = cancellation.metadata ? safeJsonParse(cancellation.metadata, {}) : {};
       return res.json({
         success: true,
         duplicate: true,
         invoice: parseDocJsonFields(doc),
         cancellation,
+        reversal: parsedMeta.reversal || null,
+        manualRefundRequired: Boolean(parsedMeta.reversal?.bankCents > 0),
       });
     };
 
@@ -140,83 +139,22 @@ router.post(
     if (seen) return respondDuplicate(seen);
 
     try {
-      let updatedDoc;
-      let cancellation;
+      let cancelResult;
 
       db.transaction(() => {
-        const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
-        if (!doc) {
-          const err = new Error('Invoice not found');
-          err.status = 404;
-          err.code = 'INVOICE_NOT_FOUND';
-          throw err;
-        }
-
-        if (!isCancelableInvoice(doc)) {
-          const err = new Error('Only sale invoices can be cancelled');
-          err.status = 400;
-          err.code = 'INVOICE_NOT_CANCELABLE';
-          throw err;
-        }
-
-        if (doc.status === 'cancelled' || doc.cancelledAt) {
-          const existingForInvoice = db
-            .prepare(
-              'SELECT * FROM invoice_cancellations WHERE invoiceId = ? ORDER BY cancelledAt ASC LIMIT 1'
-            )
-            .get(invoiceId);
-
-          if (existingForInvoice) {
-            cancellation = existingForInvoice;
-            updatedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
-            return;
-          }
-
-          const err = new Error('Invoice already cancelled');
-          err.status = 409;
-          err.code = 'INVOICE_ALREADY_CANCELLED';
-          throw err;
-        }
-
-        const cancellationId = 'CANCEL-' + crypto.randomUUID();
-        const nowStr = new Date().toISOString();
-        const actor = req.user?.username || 'unknown';
-        const metadata = {
-          ip: req.ip || null,
-          userRole: req.user?.role || null,
-          userId: req.user?.uid || null,
-        };
-
-        db.prepare(
-          `INSERT INTO invoice_cancellations
-            (id, invoiceId, idempotencyKey, reason, cancelledBy, cancelledAt, previousStatus, metadata)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          cancellationId,
+        cancelResult = cancelSaleInvoice(db, {
           invoiceId,
-          normalizedKey,
-          normalizedReason,
-          actor,
-          nowStr,
-          doc.status || null,
-          JSON.stringify(metadata)
-        );
-
-        db.prepare(
-          `UPDATE documents
-           SET status = 'cancelled',
-               cancelledAt = ?,
-               cancelledBy = ?,
-               cancelReason = ?,
-               cancelIdempotencyKey = ?
-           WHERE id = ?`
-        ).run(nowStr, actor, normalizedReason, normalizedKey, invoiceId);
-
-        updatedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(invoiceId);
-        cancellation = db
-          .prepare('SELECT * FROM invoice_cancellations WHERE id = ?')
-          .get(cancellationId);
+          idempotencyKey: normalizedKey,
+          reason: normalizedReason,
+          actor: req.user?.username || 'unknown',
+          reqUser: req.user,
+          reqIp: req.ip,
+        });
       })();
+
+      if (cancelResult.duplicate) {
+        return respondDuplicate(cancelResult.cancellation);
+      }
 
       logAudit(
         req.user ? req.user.username : 'system',
@@ -226,25 +164,36 @@ router.post(
         {
           idempotencyKey: normalizedKey,
           reason: normalizedReason,
-          cancellationId: cancellation?.id,
-          previousStatus: cancellation?.previousStatus,
+          cancellationId: cancelResult.cancellation?.id,
+          previousStatus: cancelResult.cancellation?.previousStatus,
+          reversal: cancelResult.reversal,
+          manualRefundRequired: cancelResult.manualRefundRequired,
         },
         req.ip
       );
 
+      if (cancelResult.restockedProducts && cancelResult.restockedProducts.length > 0) {
+        io.emit('products_delta', cancelResult.restockedProducts);
+      }
+      io.emit(
+        'ledger_updated',
+        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+      );
       io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
       io.emit('invoice_cancelled', {
         invoiceId,
-        cancellation,
-        document: updatedDoc,
+        cancellation: cancelResult.cancellation,
+        document: cancelResult.invoice,
       });
       if (broadcastLiveTicker) broadcastLiveTicker();
 
       return res.json({
         success: true,
         duplicate: false,
-        invoice: parseDocJsonFields(updatedDoc),
-        cancellation,
+        invoice: parseDocJsonFields(cancelResult.invoice),
+        cancellation: cancelResult.cancellation,
+        reversal: cancelResult.reversal,
+        manualRefundRequired: cancelResult.manualRefundRequired,
       });
     } catch (error) {
       if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
@@ -303,6 +252,12 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         .prepare('SELECT * FROM documents WHERE id = ? AND type = ?')
         .get(originalDocId, 'sale');
       if (!origDoc) throw new Error('Original sale document not found or invalid');
+
+      if (origDoc.status === 'cancelled') {
+        const err = new Error('Cannot return items from a cancelled invoice');
+        err.code = 'INVOICE_CANCELLED';
+        throw err;
+      }
 
       // 2.1) 24-Hour Time Limit Check (Fail-Closed, Deterministic UTC)
       const rawDate = origDoc.date || origDoc.createdAt;
@@ -651,6 +606,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     ];
     if (
       error.code === 'RETURN_PERIOD_EXPIRED' ||
+      error.code === 'INVOICE_CANCELLED' ||
       validationMsgs.includes(error.message) ||
       /^Product .* was not in original sale$/.test(error.message) ||
       /^Cannot return more than sold/.test(error.message) ||

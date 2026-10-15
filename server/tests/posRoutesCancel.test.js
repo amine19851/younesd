@@ -102,13 +102,34 @@ test('POST /api/invoices/:invoiceId/cancel and GET /api/sync/documents via HTTP'
   app.use('/api', posRoutes.router);
   app.use('/api', syncRoutes);
 
+  // Ensure user and open shift exist for Q-41 rules
+  const u = db.prepare('SELECT id FROM users WHERE id = 1').get();
+  if (!u) {
+    db.prepare(
+      `
+      INSERT INTO users (id, full_name, pin_hash, password_hash, role_id, is_active, created_at)
+      VALUES (1, 'Cashier 1', 'dummy_pin', NULL, 1, 1, datetime('now'))
+    `
+    ).run();
+  }
+  db.prepare(
+    `
+    INSERT INTO shifts (id, cashier_user_id, opening_float_cents, status, opened_at)
+    VALUES ('SHIFT-HTTP-1', 1, 5000, 'open', datetime('now'))
+  `
+  ).run();
+
   const invId = 'INV-HTTP-1';
   db.prepare(
     `
-    INSERT INTO documents (id, type, date, amount, status)
-    VALUES (?, 'sale', '2026-09-03', 2500, 'paid')
+    INSERT INTO documents (id, type, date, amount, status, details, metadata)
+    VALUES (?, 'sale', '2026-09-03', 2500, 'posted', ?, ?)
   `
-  ).run(invId);
+  ).run(
+    invId,
+    JSON.stringify({ cart: [{ id: 1, name: 'Item', qty: 1, price: 2500, cost: 2000 }] }),
+    JSON.stringify({ shiftId: 'SHIFT-HTTP-1' })
+  );
 
   // 1. Successful cancellation
   const res1 = await request(app)
