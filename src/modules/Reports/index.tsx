@@ -23,7 +23,8 @@ import {
 import { Card } from '../../shared/components/ui/Card';
 import { ReportFilterBar } from './components/ReportFilterBar';
 
-import { money, num } from '../../shared/utils/format';
+// /api/reports/* return DINARS (not cents) - use formatDZD, never money()
+import { formatDZD, formatDZDPlain, num } from '../../shared/utils/format';
 import { useReport } from '../../hooks/useReport';
 import { fetchSummary, fetchValuation, fetchMovements, fetchTopProducts } from '../../api/reports';
 import type { TopProducts, Valuation } from '../../schemas/reports';
@@ -229,7 +230,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                     </div>
                   </div>
                   <h3 className="text-3xl font-black text-slate-800">
-                    {money(sum.data.revenue).replace('د.ج.‏', '').trim()}
+                    {formatDZDPlain(sum.data.revenue)}
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">إجمالي الإيرادات</p>
                 </Card>
@@ -253,7 +254,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                     </div>
                   </div>
                   <h3 className="text-3xl font-black text-slate-800">
-                    {money(sum.data.profit).replace('د.ج.‏', '').trim()}
+                    {formatDZDPlain(sum.data.profit)}
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">صافي الربح</p>
                 </Card>
@@ -266,7 +267,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                     </div>
                   </div>
                   <h3 className="text-3xl font-black text-rose-600">
-                    {money(sum.data.returnsTotal).replace('د.ج.‏', '').trim()}
+                    {formatDZDPlain(sum.data.returnsTotal)}
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">قيمة المرتجعات</p>
                 </Card>
@@ -309,7 +310,9 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                               >
                                 <td className="px-4 py-3 font-medium text-slate-800">{cat}</td>
                                 <td className="px-4 py-3 text-slate-600">{num(stat.qty)}</td>
-                                <td className="px-4 py-3 text-slate-600">{money(stat.value)}</td>
+                                <td className="px-4 py-3 text-slate-600">
+                                  {formatDZD(stat.value)}
+                                </td>
                               </tr>
                             )
                           )}
@@ -319,7 +322,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                             <td className="px-4 py-3">الإجمالي</td>
                             <td className="px-4 py-3">{num(val.data.totalQty)}</td>
                             <td className="px-4 py-3 text-indigo-600">
-                              {money(val.data.totalValue)}
+                              {formatDZD(val.data.totalValue)}
                             </td>
                           </tr>
                         </tfoot>
@@ -412,9 +415,11 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                           </div>
                         </div>
                         <div className="text-right">
-                          <p className="font-black text-sm text-indigo-600">{money(p.revenue)}</p>
+                          <p className="font-black text-sm text-indigo-600">
+                            {formatDZD(p.revenue)}
+                          </p>
                           <p className="text-xs text-emerald-600 font-medium">
-                            +{money(p.profit)} ربح
+                            +{formatDZD(p.profit)} ربح
                           </p>
                         </div>
                       </div>

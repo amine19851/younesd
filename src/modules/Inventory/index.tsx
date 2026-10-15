@@ -1,4 +1,5 @@
 import { logger } from '../../shared/utils/logger';
+import { formatDZD } from '../../shared/utils/format';
 import React, { useState } from 'react';
 import { ProductsAPI } from '../../api/client';
 import { useStore } from '../../store/useStore';
@@ -115,13 +116,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             <p className="text-sm font-medium text-slate-500">
               {lang === 'ar' ? 'القيمة الإجمالية للمخزون' : 'Valeur Totale'}
             </p>
-            <p className="text-xl font-bold text-slate-800">
-              {(stats.totalValuation / 100).toLocaleString('en-US', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}{' '}
-              دج
-            </p>
+            <p className="text-xl font-bold text-slate-800">{formatDZD(stats.totalValuation)}</p>
           </div>
         </div>
 
