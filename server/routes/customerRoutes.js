@@ -259,6 +259,15 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
         amount: fromCents(paymentAmountCents),
       };
 
+      const paymentMetadata = { customerId: Number(id) };
+      const shift =
+        req && req.user
+          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+              db
+            ).findOpenShiftForCashier(req.user.id)
+          : undefined;
+      if (shift) paymentMetadata.shiftId = shift.id;
+
       resultDoc = {
         id: docId,
         type: 'payment',
@@ -267,6 +276,7 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
         amountCents: paymentAmountCents,
         status: 'posted',
         details,
+        metadata: paymentMetadata,
       };
 
       db.prepare(
@@ -279,7 +289,7 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
         paymentAmountCents,
         'posted',
         JSON.stringify(details),
-        JSON.stringify({ customerId: Number(id) })
+        JSON.stringify(paymentMetadata)
       );
 
       const entries = checkoutLogic.buildLedgerEntries({

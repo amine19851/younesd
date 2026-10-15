@@ -80,7 +80,7 @@ class ShiftsRepository {
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
-           AND d.status IN ('posted', 'مكتمل')
+           AND d.status IN ('posted', 'completed', 'مكتمل')
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
