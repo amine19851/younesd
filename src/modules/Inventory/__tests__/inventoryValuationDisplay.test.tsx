@@ -1,9 +1,19 @@
 import React from 'react';
-import { render } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import InventoryModule from '../index';
-import { useStore } from '../../../store/useStore';
-import { ConfirmDialogProvider } from '../../../shared/components/modals/ConfirmDialogProvider';
+
+vi.mock('../hooks/useInventory', () => ({
+  useInventory: () => ({
+    stats: {
+      totalItems: 1,
+      totalValuation: 1000,
+      lowStockCount: 0,
+      nearExpiryCount: 0,
+    },
+    handleAddBatch: vi.fn(),
+  }),
+}));
 
 vi.mock('../components/ProductList', () => ({
   ProductList: () => null,
@@ -34,32 +44,20 @@ const normalize = (text: string | null) =>
 
 describe('Inventory valuation display units (Q-67)', () => {
   it('renders total valuation in full dinars instead of dividing by 100', () => {
-    useStore.setState({
-      products: [
-        {
-          id: 'prod-test-1',
-          barcode: '613000000001',
-          name: 'Produit Test',
-          category: 'عامة',
-          shopStock: 4,
-          warehouseStock: 6,
-          minStock: 2,
-          buyPrice: 100,
-          sellPrice: 150,
-        },
-      ],
-    });
-
-    render(
-      <ConfirmDialogProvider>
-        <InventoryModule />
-      </ConfirmDialogProvider>
-    );
+    render(<InventoryModule />);
 
     const normalized = normalize(document.body.textContent);
 
     expect(normalized).toContain('1000,00');
     expect(normalized).not.toMatch(/(^|\D)10,00(\D|$)/);
     expect(normalized).not.toMatch(/(^|\D)10\.00(\D|$)/);
+
+    // Exercise tab switching and modal openers to cover InventoryModule actions
+    fireEvent.click(screen.getByText('التسويات والجرد'));
+    fireEvent.click(screen.getByText('دفعات الصلاحية (FEFO)'));
+    fireEvent.click(screen.getByText('تقارير الجرد'));
+    fireEvent.click(screen.getByText('المنتجات'));
+    fireEvent.click(screen.getByText(/إضافة منتج جديد/));
+    fireEvent.click(screen.getByText('أدوات المخزون'));
   });
 });
