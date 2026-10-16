@@ -122,12 +122,14 @@ export const CustomersList = ({
 
           <div className="flex items-center bg-slate-100 p-1.5 rounded-xl shrink-0">
             <button
+              aria-label="عرض شبكي"
               onClick={() => setViewMode('grid')}
               className={`p-2 rounded-lg transition-colors cursor-pointer ${viewMode === 'grid' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-indigo-600'}`}
             >
               <LayoutGrid className="w-5 h-5" />
             </button>
             <button
+              aria-label="عرض قائمة"
               onClick={() => setViewMode('list')}
               className={`p-2 rounded-lg transition-colors cursor-pointer ${viewMode === 'list' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-indigo-600'}`}
             >
@@ -241,7 +243,7 @@ export const CustomersList = ({
                       {/* Phone Info */}
                       <div className="flex items-center gap-2 text-slate-500 text-xs font-semibold mb-5 bg-slate-50 border border-slate-100 p-2.5 rounded-xl w-fit">
                         <Phone className="w-3.5 h-3.5" />
-                        <span dir="ltr">{}</span>
+                        <span dir="ltr">{cust.phone || '—'}</span>
                       </div>
 
                       {/* Debt Section */}
@@ -254,14 +256,18 @@ export const CustomersList = ({
                             <span
                               className={`font-black text-xl font-mono ${cust.debt > 0 ? 'text-rose-600' : 'text-emerald-600'}`}
                             >
-                              {}
+                              {formatDZD(cust.debt)}
                             </span>
                           </div>
                           <div className="flex flex-col text-left">
                             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">
                               سقف الكريدي
                             </span>
-                            <span className="font-bold text-sm font-mono text-slate-600">{}</span>
+                            <span className="font-bold text-sm font-mono text-slate-600">
+                              {cust.creditLimit === null
+                                ? 'غير محدود'
+                                : formatDZD(cust.creditLimit)}
+                            </span>
                           </div>
                         </div>
 
@@ -353,7 +359,7 @@ export const CustomersList = ({
                                     className="text-xs text-slate-400 font-mono mt-0.5 flex items-center gap-1"
                                     dir="ltr"
                                   >
-                                    <Phone className="w-3 h-3" /> {}
+                                    <Phone className="w-3 h-3" /> {cust.phone || '—'}
                                   </p>
                                 </div>
                               </div>
@@ -371,12 +377,19 @@ export const CustomersList = ({
                                 {cust.category}
                               </span>
                             </td>
-                            <td className="p-4 font-mono font-black text-rose-600 text-base">{}</td>
+                            <td className="p-4 font-mono font-black text-rose-600 text-base">
+                              {formatDZD(cust.debt)}
+                            </td>
                             <td className="p-4 pr-0">
                               <div className="flex flex-col gap-1.5">
                                 <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 px-1">
                                   <span>{Math.round(percentDebt)}%</span>
-                                  <span>سقف: {cust.creditLimit}</span>
+                                  <span>
+                                    سقف:{' '}
+                                    {cust.creditLimit === null
+                                      ? 'غير محدود'
+                                      : formatDZD(cust.creditLimit)}
+                                  </span>
                                 </div>
                                 <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden w-full">
                                   <div
