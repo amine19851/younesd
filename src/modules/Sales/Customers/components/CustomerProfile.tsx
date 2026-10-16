@@ -28,6 +28,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { formatDZD } from '../../../../shared/utils/format';
+import { lineTotal } from '../../../../core/financial/money';
 import type { Customer } from '../../../../shared/types';
 import type { LedgerEntry } from './CustomerLedger';
 import { CustomersAPI } from '../../../../api/client';
@@ -161,7 +162,7 @@ export const CustomerProfile = ({
             </div>
             <div className="flex flex-wrap items-center gap-3 sm:gap-4 mt-2 text-sm font-semibold text-slate-500">
               <span className="flex items-center gap-1.5 font-mono bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
-                <Phone size={14} /> {}
+                <Phone size={14} /> {customer.phone || '—'}
               </span>
               {customer.address && (
                 <span className="flex items-center gap-1.5 bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
@@ -211,7 +212,7 @@ export const CustomerProfile = ({
                 </span>
                 <div className="flex items-baseline gap-2">
                   <span className="text-4xl font-black font-mono text-indigo-600 tracking-tight">
-                    {}
+                    {formatDZD(customer.debt)}
                   </span>
                 </div>
               </div>
@@ -220,7 +221,9 @@ export const CustomerProfile = ({
               <span className="text-slate-400 font-bold text-xs uppercase mb-1">
                 سقف الكريدي المسموح
               </span>
-              <span className="text-xl font-bold font-mono text-slate-600">{}</span>
+              <span className="text-xl font-bold font-mono text-slate-600">
+                {customer.creditLimit === null ? 'غير محدود' : formatDZD(customer.creditLimit)}
+              </span>
             </div>
           </div>
 
@@ -509,7 +512,7 @@ export const CustomerProfile = ({
                                           </span>
                                         </span>
                                         <span className="font-mono font-black text-slate-800 shrink-0">
-                                          {}
+                                          {formatDZD(lineTotal(item.price, item.qty))}
                                         </span>
                                       </div>
                                     )
