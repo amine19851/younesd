@@ -71,6 +71,44 @@ function broadcastLiveTicker() {
 router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+    const { shiftId } = req.query;
+
+    if (shiftId && typeof shiftId === 'string' && shiftId.trim()) {
+      const shiftRow = db
+        .prepare(
+          `
+        SELECT
+          COALESCE(SUM(COALESCE(d.amountCents, ROUND(d.amount * 100))), 0) AS totalCents,
+          COUNT(d.id) AS count
+        FROM documents d
+        WHERE d.type = 'sale'
+          AND d.status = 'posted'
+          AND json_extract(d.metadata, '$.shiftId') = ?
+      `
+        )
+        .get(shiftId.trim());
+
+      const returnsRow = db
+        .prepare(
+          `
+        SELECT COUNT(d.id) AS returnsCount
+        FROM documents d
+        WHERE d.type = 'return'
+          AND d.status = 'posted'
+          AND json_extract(d.metadata, '$.shiftId') = ?
+      `
+        )
+        .get(shiftId.trim());
+
+      return res.json({
+        total: fromCents(shiftRow?.totalCents || 0),
+        count: shiftRow?.count || 0,
+        returns: returnsRow?.returnsCount || 0,
+        shiftId: shiftId.trim(),
+        date: today,
+      });
+    }
+
     // نجمع المدخلات السالبة (مبيعات) من مخزن المحل فقط
     const row = db
       .prepare(

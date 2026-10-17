@@ -30,9 +30,17 @@ interface ProductListProps {
   onEditProduct: (id: string | number) => void;
   onDeleteProduct: (id: string | number) => void;
   onAddBatch: (id: string | number) => void;
+  statusFilter?: 'all' | 'low' | null;
+  onClearStatusFilter?: () => void;
 }
 
-export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: ProductListProps) {
+export function ProductList({
+  onEditProduct,
+  onDeleteProduct,
+  onAddBatch,
+  statusFilter,
+  onClearStatusFilter,
+}: ProductListProps) {
   const { products, lang, saveCellEdit, handleUnpack } = useInventory();
 
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
@@ -78,6 +86,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
     | 'barcode'
     | 'sellPrice'
     | 'buyPrice'
+    | 'wholesalePrice'
     | 'shopStock'
     | 'warehouseStock'
     | 'totalStock'
@@ -107,6 +116,10 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
     const q = normalizeArabic(search);
 
     const results = products.filter((item: Product) => {
+      if (statusFilter === 'low') {
+        const isLow = (item.shopStock || 0) + (item.warehouseStock || 0) <= (item.minStock ?? 5);
+        if (!isLow) return false;
+      }
       const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
       if (!matchesCategory) return false;
       if (!q) return true;
@@ -159,6 +172,9 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
         } else if (sortField === 'buyPrice') {
           valA = Number(a.buyPrice) || 0;
           valB = Number(b.buyPrice) || 0;
+        } else if (sortField === 'wholesalePrice') {
+          valA = Number(a.wholesalePrice) || 0;
+          valB = Number(b.wholesalePrice) || 0;
         } else if (sortField === 'shopStock') {
           valA = Number(a.shopStock) || 0;
           valB = Number(b.shopStock) || 0;
@@ -192,7 +208,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
     }
 
     return results;
-  }, [products, search, filterCategory, sortField, sortOrder]);
+  }, [products, search, filterCategory, sortField, sortOrder, statusFilter]);
 
   const confirm = useConfirmDialog();
 
@@ -377,6 +393,23 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
         </div>
       </div>
 
+      {statusFilter === 'low' && (
+        <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl flex items-center justify-between shadow-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-bold">تصفية نشطة:</span>
+            <span>عرض المنتجات ذات المخزون المنخفض فقط ({filteredProducts.length} منتج)</span>
+          </div>
+          {onClearStatusFilter && (
+            <button
+              onClick={onClearStatusFilter}
+              className="text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg transition-colors"
+            >
+              عرض كافة المنتجات
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Content */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
         {viewMode === 'table' ? (
@@ -481,6 +514,22 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
                     </div>
                   </th>
                   <th
+                    onClick={() => handleSort('wholesalePrice')}
+                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    title="ترتيب حسب سعر الجملة"
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span>الجملة (دج)</span>
+                      {sortField === 'wholesalePrice' ? (
+                        <span className="text-indigo-600 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                      )}
+                    </div>
+                  </th>
+                  <th
                     onClick={() => handleSort('sellPrice')}
                     className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
                     title="ترتيب حسب سعر البيع"
@@ -542,6 +591,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
                         {(p.shopStock || 0) + (p.warehouseStock || 0)}
                       </td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'buyPrice')}</td>
+                      <td className="p-4 text-center">{renderPriceCell(p, 'wholesalePrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'sellPrice')}</td>
                       <td className="p-4 text-center">
                         <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">

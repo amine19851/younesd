@@ -284,6 +284,7 @@ export default function POSModule({
     setActiveCartItemId,
     setIsCustomerModalOpen,
     setIsDiscountOpen,
+    currentShiftId: currentShift?.id,
   });
 
   const handleOpenCustomerSelect = () => {

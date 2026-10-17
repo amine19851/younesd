@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeAdjustment } from '../calcAdjustment';
+import { computeAdjustment, computeBulkReconciliationSummary } from '../calcAdjustment';
 
 describe('calcAdjustment', () => {
   it('should return 0 diffs and value when there is no change', () => {
@@ -44,5 +44,56 @@ describe('calcAdjustment', () => {
       unitCost: 0,
     });
     expect(result.valueDiff).toBe(0);
+  });
+
+  describe('computeBulkReconciliationSummary', () => {
+    it('returns zeroes for empty items list', () => {
+      const summary = computeBulkReconciliationSummary([]);
+      expect(summary).toEqual({
+        totalItems: 0,
+        changedItemsCount: 0,
+        totalSurplusQty: 0,
+        totalDeficitQty: 0,
+        netVarianceValue: 0,
+      });
+    });
+
+    it('calculates surplus, deficit, changed items and net variance value correctly', () => {
+      const items = [
+        // Item 1: system=15 (10+5), counted=18 (12+6) -> diff = +3, buyPrice=100 -> value = +300
+        {
+          systemShop: 10,
+          systemWarehouse: 5,
+          countedShop: 12,
+          countedWarehouse: 6,
+          buyPrice: 100,
+        },
+        // Item 2: system=20 (15+5), counted=16 (12+4) -> diff = -4, buyPrice=50 -> value = -200
+        {
+          systemShop: 15,
+          systemWarehouse: 5,
+          countedShop: 12,
+          countedWarehouse: 4,
+          buyPrice: 50,
+        },
+        // Item 3: system=10 (5+5), counted=10 (7+3) -> diff = 0 (no change)
+        {
+          systemShop: 5,
+          systemWarehouse: 5,
+          countedShop: 7,
+          countedWarehouse: 3,
+          buyPrice: 200,
+        },
+      ];
+
+      const summary = computeBulkReconciliationSummary(items);
+      expect(summary).toEqual({
+        totalItems: 3,
+        changedItemsCount: 2,
+        totalSurplusQty: 3,
+        totalDeficitQty: 4,
+        netVarianceValue: 100, // +300 - 200 = +100
+      });
+    });
   });
 });

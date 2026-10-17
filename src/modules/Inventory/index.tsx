@@ -30,6 +30,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
   type TabId = 'list' | 'operations' | 'batches' | 'reports';
   const [activeTab, setActiveTab] = useState<TabId>('list');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'low'>('all');
 
   const [isProductFormOpen, setIsProductFormOpen] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | number | null>(null);
@@ -96,7 +97,18 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
+        <div
+          onClick={() => {
+            setActiveTab('list');
+            setStatusFilter('all');
+          }}
+          className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-indigo-300 hover:shadow-md transition-all active:scale-[0.98] ${
+            activeTab === 'list' && statusFilter === 'all'
+              ? 'border-indigo-500 ring-2 ring-indigo-500/20'
+              : 'border-slate-200'
+          }`}
+          title="عرض كافة الأصناف"
+        >
           <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
             <PackageSearch className="w-6 h-6" />
           </div>
@@ -108,7 +120,14 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
+        <div
+          onClick={() => {
+            setActiveTab('list');
+            setStatusFilter('all');
+          }}
+          className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 cursor-pointer hover:border-emerald-300 hover:shadow-md transition-all active:scale-[0.98]"
+          title="عرض تفاصيل المنتجات والمخزون"
+        >
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
             <Scale className="w-6 h-6" />
           </div>
@@ -120,7 +139,18 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
+        <div
+          onClick={() => {
+            setActiveTab('list');
+            setStatusFilter('low');
+          }}
+          className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-rose-300 hover:shadow-md transition-all active:scale-[0.98] ${
+            activeTab === 'list' && statusFilter === 'low'
+              ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/20'
+              : 'border-slate-200'
+          }`}
+          title="تصفية وعرض نواقص المخزون"
+        >
           <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
             <AlertTriangle className="w-6 h-6" />
           </div>
@@ -132,7 +162,15 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
+        <div
+          onClick={() => setActiveTab('batches')}
+          className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-amber-300 hover:shadow-md transition-all active:scale-[0.98] ${
+            activeTab === 'batches'
+              ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/20'
+              : 'border-slate-200'
+          }`}
+          title="الانتقال إلى دفعات الصلاحية"
+        >
           <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
             <Layers className="w-6 h-6" />
           </div>
@@ -186,6 +224,8 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
       <div className="min-h-[500px]">
         {activeTab === 'list' && (
           <ProductList
+            statusFilter={statusFilter}
+            onClearStatusFilter={() => setStatusFilter('all')}
             onEditProduct={openEditProduct}
             onDeleteProduct={async id => {
               try {
