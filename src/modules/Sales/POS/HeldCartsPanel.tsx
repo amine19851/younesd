@@ -89,17 +89,40 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
               0
             );
             const total = fromCents(totalCents);
+            const customerName =
+              cart.customer?.name ||
+              (cart.customer?.id ? customers.find(c => c.id === cart.customer?.id)?.name : null);
             return (
               <div
                 key={cart.id}
                 className="flex items-center justify-between rounded-lg bg-neutral-800 p-3"
               >
-                <div>
-                  <p className="font-semibold">
-                    {cart.cart.length} صنف — {total.toFixed(2)} دج
-                  </p>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-white">
+                      {cart.cart.length} صنف — {total.toFixed(2)} دج
+                    </span>
+                    {customerName ? (
+                      <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-xs font-medium text-indigo-300">
+                        {customerName}
+                      </span>
+                    ) : (
+                      <span className="rounded bg-neutral-700 px-2 py-0.5 text-xs text-neutral-400">
+                        زبون عام
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-neutral-400">
-                    {new Date(cart.timestamp).toLocaleTimeString('ar-DZ')}
+                    {new Date(cart.timestamp).toLocaleTimeString('ar-DZ', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}{' '}
+                    —{' '}
+                    {new Date(cart.timestamp).toLocaleDateString('ar-DZ', {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
                   </p>
                 </div>
                 <div className="flex gap-2">

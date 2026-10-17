@@ -52,16 +52,11 @@ const getAdditionalBarcodes = (metadata: Product['metadata']): string[] => {
     : [];
 };
 
+import { PRODUCT_CATEGORIES } from '../../../shared/constants/productCategories';
+
 // ─── Category chips ────────────────────────────────────────────────────────────
 
-const CATEGORIES = [
-  { label: 'مواد أساسية', emoji: '📦' },
-  { label: 'ألبان', emoji: '🥛' },
-  { label: 'مشروبات', emoji: '🥤' },
-  { label: 'قهوة وشاي', emoji: '☕' },
-  { label: 'حلويات', emoji: '🍬' },
-  { label: 'منظفات', emoji: '🧴' },
-];
+const CATEGORIES = PRODUCT_CATEGORIES;
 
 const UNIT_TYPES = [
   { value: 'piece', label: 'قطعة' },
