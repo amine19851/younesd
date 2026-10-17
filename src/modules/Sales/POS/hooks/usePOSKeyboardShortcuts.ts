@@ -31,6 +31,7 @@ interface UsePOSKeyboardShortcutsProps {
   handleHoldSaleRef: MutableRefObject<() => void>;
   setActiveCartItemId?: (id: string | null) => void;
   setIsCustomerModalOpen?: (val: boolean) => void;
+  setIsDiscountOpen?: (val: boolean) => void;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -44,6 +45,7 @@ export function usePOSKeyboardShortcuts({
   handleHoldSaleRef,
   setActiveCartItemId,
   setIsCustomerModalOpen,
+  setIsDiscountOpen,
 }: UsePOSKeyboardShortcutsProps) {
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
@@ -118,7 +120,9 @@ export function usePOSKeyboardShortcuts({
 
       if (e.key === 'F6') {
         e.preventDefault();
-        setIsHoldOpen(true);
+        if (setIsDiscountOpen) {
+          setIsDiscountOpen(true);
+        }
         return;
       }
 
@@ -131,6 +135,12 @@ export function usePOSKeyboardShortcuts({
       if (e.key === 'F8') {
         e.preventDefault();
         handleHoldSaleRef.current();
+        return;
+      }
+
+      if (e.key === 'F9') {
+        e.preventDefault();
+        setIsHoldOpen(true);
         return;
       }
 
@@ -317,6 +327,7 @@ export function usePOSKeyboardShortcuts({
     handleHoldSaleRef,
     setActiveCartItemId,
     setIsCustomerModalOpen,
+    setIsDiscountOpen,
   ]);
 }
 

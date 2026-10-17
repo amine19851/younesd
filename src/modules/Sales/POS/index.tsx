@@ -61,12 +61,13 @@ export default function POSModule({
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [isDiscountOpen, setIsDiscountOpen] = useState(false);
 
   const [isHeldCartsOpen, setIsHeldCartsOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 60000);
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -138,8 +139,29 @@ export default function POSModule({
   }, [cartLogic.cart, activeCartItemId]);
 
   // منطق السحب والتمدد (Resizer Logic)
-  const [cartWidth, setCartWidth] = useState(380); // العرض الافتراضي
+  const [cartWidth, setCartWidth] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pos_cart_width');
+      if (saved) {
+        const parsed = Number(saved);
+        if (!isNaN(parsed) && parsed >= 350 && parsed <= 800) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 380; // العرض الافتراضي
+  });
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('pos_cart_width', String(cartWidth));
+    } catch {
+      // ignore
+    }
+  }, [cartWidth]);
   const [currentShift, setCurrentShift] = useState<{
     id: string;
     openedAt: string;
@@ -261,6 +283,7 @@ export default function POSModule({
     handleHoldSaleRef,
     setActiveCartItemId,
     setIsCustomerModalOpen,
+    setIsDiscountOpen,
   });
 
   const handleOpenCustomerSelect = () => {
@@ -434,15 +457,17 @@ export default function POSModule({
           <button
             onClick={handleHoldSale}
             disabled={cartLogic.cart.length === 0}
+            title="تعليق السلة الحالية (F8)"
             className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
           >
-            تعليق السلة
+            تعليق السلة (F8)
           </button>
           <button
             onClick={() => setIsHeldCartsOpen(true)}
+            title="قائمة السلات المعلقة (F9)"
             className="rounded-lg bg-neutral-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
           >
-            السلات المعلقة
+            السلات المعلقة (F9)
           </button>
         </div>
 
@@ -519,6 +544,8 @@ export default function POSModule({
             activeCartItemId={activeCartItemId}
             setActiveCartItemId={setActiveCartItemId}
             reorderCart={cartLogic.reorderCart}
+            isDiscountOpen={isDiscountOpen}
+            setIsDiscountOpen={setIsDiscountOpen}
           />
         </div>
 
@@ -577,10 +604,31 @@ export default function POSModule({
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-indigo-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F5
+            </kbd>
+            <span>تحديد زبون</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-purple-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F6
+            </kbd>
+            <span>خصم السلة</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
             <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
               F8
             </kbd>
             <span>تعليق السلة</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-neutral-300 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F9
+            </kbd>
+            <span>السلات المعلقة</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">

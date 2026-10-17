@@ -214,6 +214,8 @@ interface CartPanelProps {
   reorderCart: (cart: CartItem[]) => void;
   isReturnMode: boolean;
   toggleItemPriceMode?: (id: string) => void;
+  isDiscountOpen?: boolean;
+  setIsDiscountOpen?: (val: boolean) => void;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = ({
@@ -236,8 +238,12 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   setActiveCartItemId,
   isReturnMode,
   toggleItemPriceMode,
+  isDiscountOpen,
+  setIsDiscountOpen,
 }) => {
-  const [discountNumpadOpen, setDiscountNumpadOpen] = useState(false);
+  const [localDiscountOpen, setLocalDiscountOpen] = useState(false);
+  const discountNumpadOpen = isDiscountOpen !== undefined ? isDiscountOpen : localDiscountOpen;
+  const setDiscountNumpadOpen = setIsDiscountOpen || setLocalDiscountOpen;
   const [qtyEditItem, setQtyEditItem] = useState<CartItem | null>(null);
   const [priceEditItem, setPriceEditItem] = useState<CartItem | null>(null);
 

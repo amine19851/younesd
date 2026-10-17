@@ -179,7 +179,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
     return (
       <div
         onClick={() => setAdjustingProduct(p)}
-        className={`cursor-pointer px-2 py-1 rounded font-bold hover:bg-slate-100 ${p[field] <= (field === 'shopStock' ? 5 : p.minStock) ? 'text-rose-600' : 'text-slate-800'}`}
+        className={`cursor-pointer px-2 py-1 rounded font-bold hover:bg-slate-100 ${p[field] <= (typeof p.minStock === 'number' && p.minStock > 0 ? p.minStock : 5) ? 'text-rose-600' : 'text-slate-800'}`}
         title="تسوية الجرد"
       >
         {p[field]}

@@ -1,6 +1,7 @@
 import { logger } from '../../../shared/utils/logger';
 import React, { useState, useEffect } from 'react';
 import { notify } from '../../../shared/notify';
+import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
 import {
   Search,
   Save,
@@ -104,14 +105,24 @@ export function StockOperations() {
   const [valuationData, setValuationData] = useState<ValuationData | null>(null);
   const [isValuationLoading, setIsValuationLoading] = useState(false);
 
+  const normSearch = normalizeArabic(search);
   const filteredProducts = products
-    .filter((p: Product) => p.name.includes(search) || p.barcode.includes(search))
+    .filter((p: Product) => {
+      if (!normSearch) return true;
+      return (
+        normalizeArabic(p.name).includes(normSearch) ||
+        normalizeArabic(p.barcode).includes(normSearch)
+      );
+    })
     .slice(0, 10);
 
+  const normBulkSearch = normalizeArabic(bulkSearch);
   const filteredBulkProducts = products
     .filter(
       (p: Product) =>
-        (p.name.includes(bulkSearch) || p.barcode.includes(bulkSearch)) &&
+        (!normBulkSearch ||
+          normalizeArabic(p.name).includes(normBulkSearch) ||
+          normalizeArabic(p.barcode).includes(normBulkSearch)) &&
         !bulkItems.some((item: BulkItem) => item.productId === p.id)
     )
     .slice(0, 10);
