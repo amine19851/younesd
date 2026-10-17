@@ -1,0 +1,284 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { ProductList } from '../ProductList';
+import type { Product } from '../../../../shared/types';
+import * as exportUtils from '../../utils/exportProductsCsv';
+
+const mockProducts: Product[] = [
+  {
+    id: 'prod-1',
+    name: 'حليب البقرة',
+    barcode: '111111',
+    category: 'ألبان وأجبان',
+    buyPrice: 80,
+    sellPrice: 100,
+    shopStock: 10,
+    warehouseStock: 25,
+    minStock: 5,
+    unitsPerPack: 12,
+    status: 'good',
+  },
+  {
+    id: 'prod-2',
+    name: 'زيت الزيتون',
+    barcode: '222222',
+    category: 'زيوت ودهون',
+    buyPrice: 600,
+    sellPrice: 850,
+    shopStock: 2,
+    warehouseStock: 15,
+    minStock: 4,
+    unitsPerPack: 1,
+    status: 'low',
+  },
+];
+
+const mockSaveCellEdit = vi.fn();
+const mockHandleUnpack = vi.fn();
+const mockOnEditProduct = vi.fn();
+const mockOnDeleteProduct = vi.fn();
+const mockOnAddBatch = vi.fn();
+
+vi.mock('../../hooks/useInventory', () => ({
+  useInventory: () => ({
+    products: mockProducts,
+    lang: 'ar',
+    saveCellEdit: mockSaveCellEdit,
+    handleUnpack: mockHandleUnpack,
+  }),
+}));
+
+vi.mock('../../../../hooks/useBarcodeScanner', () => ({
+  useBarcodeScanner: vi.fn(),
+}));
+
+vi.mock('../../../../shared/components/modals/ConfirmDialogProvider', () => ({
+  useConfirmDialog: () => vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock('../StockAdjustmentModal', () => ({
+  StockAdjustmentModal: () => <div data-testid="stock-adjustment-modal">مودال تسوية</div>,
+}));
+
+vi.mock('framer-motion', () => ({
+  motion: {
+    tr: ({
+      children,
+      layoutId: _layoutId,
+      ...props
+    }: React.HTMLAttributes<HTMLTableRowElement> & { layoutId?: string }) => (
+      <tr {...props}>{children}</tr>
+    ),
+    div: ({
+      children,
+      layoutId: _layoutId,
+      ...props
+    }: React.HTMLAttributes<HTMLDivElement> & { layoutId?: string }) => (
+      <div {...props}>{children}</div>
+    ),
+  },
+  AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+describe('ProductList Component', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders products table with warehouseStock and totalStock columns', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    // Verify table headers exist
+    expect(screen.getByText('المستودع')).toBeDefined();
+    expect(screen.getByText('الإجمالي')).toBeDefined();
+
+    // Verify product rows exist
+    expect(screen.getByText('حليب البقرة')).toBeDefined();
+    expect(screen.getByText('زيت الزيتون')).toBeDefined();
+
+    // Verify warehouse stock values
+    expect(screen.getByText('25')).toBeDefined();
+    expect(screen.getByText('15')).toBeDefined();
+
+    // Verify total stock values: 10+25=35 and 2+15=17
+    expect(screen.getByText('35')).toBeDefined();
+    expect(screen.getByText('17')).toBeDefined();
+  });
+
+  it('switches to grid view and renders shop, warehouse, and total stock', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    // Switch to grid view
+    const gridBtn = screen.getByTitle('عرض الشبكة');
+    fireEvent.click(gridBtn);
+
+    expect(screen.getAllByText('المستودع').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('الإجمالي').length).toBeGreaterThan(0);
+  });
+
+  it('sorts products across multiple column headers', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const sortFields = ['ترتيب حسب الاسم', 'ترتيب حسب سعر البيع', 'ترتيب حسب المخزون الإجمالي'];
+
+    sortFields.forEach(title => {
+      const btn = screen.getByTitle(title);
+      fireEvent.click(btn);
+    });
+  });
+
+  it('calls exportProductsToCSV when export button is clicked', () => {
+    const exportSpy = vi.spyOn(exportUtils, 'exportProductsToCSV').mockImplementation(() => {});
+
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const exportBtn = screen.getByTitle(/تصدير القائمة/i);
+    fireEvent.click(exportBtn);
+
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(exportSpy).toHaveBeenCalledWith(
+      expect.arrayContaining(mockProducts),
+      'superpos_products.csv'
+    );
+  });
+
+  it('changes itemsPerPage and updates pagination', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const select = screen.getByLabelText('عدد المنتجات في الصفحة') as HTMLSelectElement;
+    expect(select.value).toBe('50');
+
+    fireEvent.change(select, { target: { value: '100' } });
+    expect(select.value).toBe('100');
+  });
+
+  it('filters by search keyword and category', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const searchInput = screen.getByPlaceholderText(/البحث بالاسم/i);
+    fireEvent.change(searchInput, { target: { value: 'زيت' } });
+    expect(screen.getByText('زيت الزيتون')).toBeDefined();
+    expect(screen.queryByText('حليب البقرة')).toBeNull();
+
+    // Clear search
+    fireEvent.change(searchInput, { target: { value: '' } });
+    expect(screen.getByText('حليب البقرة')).toBeDefined();
+  });
+
+  it('opens stock adjustment modal when clicking stock cell', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const stockCell = screen.getByText('25');
+    fireEvent.click(stockCell);
+
+    expect(screen.getByTestId('stock-adjustment-modal')).toBeDefined();
+  });
+
+  it('handles inline spreadsheet price editing', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const priceCell = screen.getByText('100دج');
+    fireEvent.click(priceCell);
+
+    const input = screen.getByDisplayValue('100');
+    fireEvent.change(input, { target: { value: '115' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(mockSaveCellEdit).toHaveBeenCalledWith('prod-1', 'sellPrice', '115');
+  });
+
+  it('handles row action buttons: edit and delete', async () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const editBtns = screen.getAllByTitle('تعديل');
+    fireEvent.click(editBtns[0]!);
+    expect(mockOnEditProduct).toHaveBeenCalledWith('prod-1');
+
+    const moreBtns = screen.getAllByTitle('المزيد من الإجراءات');
+    fireEvent.click(moreBtns[0]!);
+
+    const deleteBtn = screen.getByText('حذف المنتج');
+    fireEvent.click(deleteBtn);
+
+    await waitFor(() => {
+      expect(mockOnDeleteProduct).toHaveBeenCalledWith('prod-1');
+    });
+  });
+
+  it('handles unpack carton and add batch actions from menu', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const moreBtns = screen.getAllByTitle('المزيد من الإجراءات');
+    fireEvent.click(moreBtns[0]!);
+
+    const unpackBtn = screen.getByText('تفكيك كرتون');
+    fireEvent.click(unpackBtn);
+    expect(mockHandleUnpack).toHaveBeenCalledWith('prod-1');
+
+    fireEvent.click(moreBtns[0]!);
+    const addBatchBtn = screen.getByText('إضافة دفعة');
+    fireEvent.click(addBatchBtn);
+    expect(mockOnAddBatch).toHaveBeenCalledWith('prod-1');
+  });
+});

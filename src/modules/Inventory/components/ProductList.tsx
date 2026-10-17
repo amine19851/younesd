@@ -11,6 +11,8 @@ import {
   X,
   ClipboardList,
   MoreVertical,
+  Download,
+  ArrowUpDown,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
@@ -18,6 +20,9 @@ import { getAssetUrl } from '../../../api/client';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
 import type { Product } from '../../../shared/types';
+import { PRODUCT_CATEGORY_NAMES } from '../../../shared/constants/productCategories';
+import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
+import { exportProductsToCSV } from '../utils/exportProductsCsv';
 
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
@@ -66,33 +71,50 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
   }, [openMenuId]);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 50;
+  const [itemsPerPage, setItemsPerPage] = useState<number>(50);
 
-  const categories = ['الكل', 'مواد أساسية', 'ألبان', 'مشروبات', 'قهوة وشاي', 'حلويات', 'منظفات'];
+  type ProductSortField =
+    | 'name'
+    | 'barcode'
+    | 'sellPrice'
+    | 'buyPrice'
+    | 'shopStock'
+    | 'warehouseStock'
+    | 'totalStock'
+    | 'category';
+  type ProductSortOrder = 'asc' | 'desc';
 
-  const normalize = (str?: unknown): string => {
-    if (!str) return '';
-    return String(str)
-      .toLowerCase()
-      .trim()
-      .replace(/[أإآ]/g, 'ا')
-      .replace(/ى/g, 'ي')
-      .replace(/ة/g, 'ه')
-      .replace(/[\u064B-\u0652]/g, '');
+  const [sortField, setSortField] = useState<ProductSortField | null>(null);
+  const [sortOrder, setSortOrder] = useState<ProductSortOrder>('asc');
+
+  const categories = ['الكل', ...PRODUCT_CATEGORY_NAMES];
+
+  const handleSort = (field: ProductSortField) => {
+    if (sortField === field) {
+      if (sortOrder === 'asc') {
+        setSortOrder('desc');
+      } else {
+        setSortField(null);
+        setSortOrder('asc');
+      }
+    } else {
+      setSortField(field);
+      setSortOrder('asc');
+    }
   };
 
   const filteredProducts = useMemo(() => {
-    const q = normalize(search);
+    const q = normalizeArabic(search);
 
     const results = products.filter((item: Product) => {
       const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
       if (!matchesCategory) return false;
       if (!q) return true;
 
-      const normName = normalize(item.name);
-      const normBarcode = normalize(item.barcode);
-      const normWholesale = normalize(item.wholesaleBarcode);
-      const normCat = normalize(item.category);
+      const normName = normalizeArabic(item.name);
+      const normBarcode = normalizeArabic(item.barcode);
+      const normWholesale = normalizeArabic(item.wholesaleBarcode);
+      const normCat = normalizeArabic(item.category);
 
       const meta =
         item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata)
@@ -100,7 +122,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
           : {};
 
       const addBarcodes = Array.isArray(meta.additionalBarcodes)
-        ? meta.additionalBarcodes.map(normalize)
+        ? meta.additionalBarcodes.map(normalizeArabic)
         : [];
 
       return (
@@ -112,12 +134,53 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
       );
     });
 
+    if (sortField) {
+      return [...results].sort((a, b) => {
+        let valA: string | number = 0;
+        let valB: string | number = 0;
+        if (sortField === 'name') {
+          return sortOrder === 'asc'
+            ? (a.name || '').localeCompare(b.name || '', 'ar')
+            : (b.name || '').localeCompare(a.name || '', 'ar');
+        }
+        if (sortField === 'barcode') {
+          return sortOrder === 'asc'
+            ? (a.barcode || '').localeCompare(b.barcode || '')
+            : (b.barcode || '').localeCompare(a.barcode || '');
+        }
+        if (sortField === 'category') {
+          return sortOrder === 'asc'
+            ? (a.category || '').localeCompare(b.category || '', 'ar')
+            : (b.category || '').localeCompare(a.category || '', 'ar');
+        }
+        if (sortField === 'sellPrice') {
+          valA = Number(a.sellPrice) || 0;
+          valB = Number(b.sellPrice) || 0;
+        } else if (sortField === 'buyPrice') {
+          valA = Number(a.buyPrice) || 0;
+          valB = Number(b.buyPrice) || 0;
+        } else if (sortField === 'shopStock') {
+          valA = Number(a.shopStock) || 0;
+          valB = Number(b.shopStock) || 0;
+        } else if (sortField === 'warehouseStock') {
+          valA = Number(a.warehouseStock) || 0;
+          valB = Number(b.warehouseStock) || 0;
+        } else if (sortField === 'totalStock') {
+          valA = (Number(a.shopStock) || 0) + (Number(a.warehouseStock) || 0);
+          valB = (Number(b.shopStock) || 0) + (Number(b.warehouseStock) || 0);
+        }
+        return sortOrder === 'asc'
+          ? (valA as number) - (valB as number)
+          : (valB as number) - (valA as number);
+      });
+    }
+
     if (q) {
       results.sort((a, b) => {
-        const normNameA = normalize(a.name);
-        const normBarcodeA = normalize(a.barcode);
-        const normNameB = normalize(b.name);
-        const normBarcodeB = normalize(b.barcode);
+        const normNameA = normalizeArabic(a.name);
+        const normBarcodeA = normalizeArabic(a.barcode);
+        const normNameB = normalizeArabic(b.name);
+        const normBarcodeB = normalizeArabic(b.barcode);
 
         const scoreA =
           normBarcodeA === q ? 100 : normNameA.startsWith(q) ? 50 : normNameA.includes(q) ? 10 : 0;
@@ -129,7 +192,7 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
     }
 
     return results;
-  }, [products, search, filterCategory]);
+  }, [products, search, filterCategory, sortField, sortOrder]);
 
   const confirm = useConfirmDialog();
 
@@ -285,19 +348,32 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
           )}
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-lg">
+        <div className="flex items-center gap-2">
           <button
-            onClick={() => setViewMode('table')}
-            className={`p-2 rounded-md flex items-center gap-2 transition-colors ${viewMode === 'table' ? 'bg-white shadow-sm text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
+            onClick={() => exportProductsToCSV(filteredProducts, 'superpos_products.csv')}
+            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 rounded-xl text-xs font-bold transition-colors shadow-xs"
+            title="تصدير القائمة الحالية إلى ملف Excel / CSV"
           >
-            <ListIcon className="w-5 h-5" />
+            <Download className="w-4 h-4" />
+            <span>تصدير CSV</span>
           </button>
-          <button
-            onClick={() => setViewMode('grid')}
-            className={`p-2 rounded-md flex items-center gap-2 transition-colors ${viewMode === 'grid' ? 'bg-white shadow-sm text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
-          >
-            <LayoutGrid className="w-5 h-5" />
-          </button>
+
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            <button
+              onClick={() => setViewMode('table')}
+              className={`p-2 rounded-lg flex items-center gap-2 transition-colors ${viewMode === 'table' ? 'bg-white shadow-sm text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
+              title="عرض الجدول"
+            >
+              <ListIcon className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setViewMode('grid')}
+              className={`p-2 rounded-lg flex items-center gap-2 transition-colors ${viewMode === 'grid' ? 'bg-white shadow-sm text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
+              title="عرض الشبكة"
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -308,14 +384,117 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
             <table className="w-full text-right whitespace-nowrap">
               <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
-                  <th className="p-4 text-slate-500 font-semibold text-sm">المنتج</th>
-                  <th className="p-4 text-slate-500 font-semibold text-sm">الباركود</th>
-                  <th className="p-4 text-slate-500 font-semibold text-sm text-center">المحل</th>
-                  <th className="p-4 text-slate-500 font-semibold text-sm text-center">
-                    الشراء (دج)
+                  <th
+                    onClick={() => handleSort('name')}
+                    className="p-4 text-slate-500 font-semibold text-sm cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    title="ترتيب حسب الاسم"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>المنتج</span>
+                      {sortField === 'name' ? (
+                        <span className="text-indigo-600 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                      )}
+                    </div>
                   </th>
-                  <th className="p-4 text-slate-500 font-semibold text-sm text-center">
-                    البيع (دج)
+                  <th
+                    onClick={() => handleSort('barcode')}
+                    className="p-4 text-slate-500 font-semibold text-sm cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    title="ترتيب حسب الباركود"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>الباركود</span>
+                      {sortField === 'barcode' ? (
+                        <span className="text-indigo-600 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => handleSort('shopStock')}
+                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    title="ترتيب حسب مخزون المحل"
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span>المحل</span>
+                      {sortField === 'shopStock' ? (
+                        <span className="text-indigo-600 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => handleSort('warehouseStock')}
+                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    title="ترتيب حسب مخزون المستودع"
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span>المستودع</span>
+                      {sortField === 'warehouseStock' ? (
+                        <span className="text-indigo-600 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => handleSort('totalStock')}
+                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    title="ترتيب حسب المخزون الإجمالي"
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span>الإجمالي</span>
+                      {sortField === 'totalStock' ? (
+                        <span className="text-indigo-600 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => handleSort('buyPrice')}
+                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    title="ترتيب حسب سعر التكلفة"
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span>الشراء (دج)</span>
+                      {sortField === 'buyPrice' ? (
+                        <span className="text-indigo-600 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                      )}
+                    </div>
+                  </th>
+                  <th
+                    onClick={() => handleSort('sellPrice')}
+                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    title="ترتيب حسب سعر البيع"
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span>البيع (دج)</span>
+                      {sortField === 'sellPrice' ? (
+                        <span className="text-indigo-600 font-bold">
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                      )}
+                    </div>
                   </th>
                   <th className="p-4 text-slate-500 font-semibold text-sm text-center">إجراءات</th>
                 </tr>
@@ -358,6 +537,10 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
                       </td>
                       <td className="p-4 text-slate-600 font-mono text-sm">{p.barcode}</td>
                       <td className="p-4 text-center">{renderStockCell(p, 'shopStock')}</td>
+                      <td className="p-4 text-center">{renderStockCell(p, 'warehouseStock')}</td>
+                      <td className="p-4 text-center font-bold text-slate-700">
+                        {(p.shopStock || 0) + (p.warehouseStock || 0)}
+                      </td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'buyPrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'sellPrice')}</td>
                       <td className="p-4 text-center">
@@ -479,13 +662,23 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
                 </h3>
                 <p className="text-xs text-slate-500 mb-3">{p.category}</p>
 
-                <div className="flex items-center justify-between text-xs mb-4 p-2 bg-slate-50 rounded-lg">
-                  <div className="text-center flex-1">
+                <div className="grid grid-cols-3 gap-1 text-xs mb-4 p-2 bg-slate-50 rounded-lg text-center">
+                  <div>
                     <p className="text-slate-500 mb-0.5">المحل</p>
                     <p
-                      className={`font-bold ${p.shopStock <= 5 ? 'text-rose-600' : 'text-slate-800'}`}
+                      className={`font-bold ${p.shopStock <= (typeof p.minStock === 'number' && p.minStock > 0 ? p.minStock : 5) ? 'text-rose-600' : 'text-slate-800'}`}
                     >
                       {p.shopStock}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 mb-0.5">المستودع</p>
+                    <p className="font-bold text-slate-800">{p.warehouseStock ?? 0}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 mb-0.5">الإجمالي</p>
+                    <p className="font-bold text-indigo-700">
+                      {(p.shopStock || 0) + (p.warehouseStock || 0)}
                     </p>
                   </div>
                 </div>
@@ -587,27 +780,50 @@ export function ProductList({ onEditProduct, onDeleteProduct, onAddBatch }: Prod
         )}
 
         {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-slate-100 flex items-center justify-center gap-2 bg-slate-50">
-            <button
-              disabled={currentPage === 1}
-              onClick={() => setCurrentPage((prev: number) => prev - 1)}
-              className="px-3 py-1.5 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+        <div className="p-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50">
+          <div className="flex items-center gap-2 text-sm text-slate-600">
+            <span>عرض:</span>
+            <select
+              value={itemsPerPage}
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                setItemsPerPage(Number(e.target.value));
+                setCurrentPage(1);
+              }}
+              className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              aria-label="عدد المنتجات في الصفحة"
             >
-              السابق
-            </button>
-            <span className="text-sm text-slate-600 font-medium">
-              صفحة {currentPage} من {totalPages}
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+              <option value={200}>200</option>
+              <option value={100000}>الكل</option>
+            </select>
+            <span className="text-xs text-slate-400">
+              (إجمالي الأصناف: {filteredProducts.length})
             </span>
-            <button
-              disabled={currentPage === totalPages}
-              onClick={() => setCurrentPage((prev: number) => prev + 1)}
-              className="px-3 py-1.5 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"
-            >
-              التالي
-            </button>
           </div>
-        )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-center gap-2">
+              <button
+                disabled={currentPage === 1}
+                onClick={() => setCurrentPage((prev: number) => prev - 1)}
+                className="px-3 py-1.5 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+              >
+                السابق
+              </button>
+              <span className="text-sm text-slate-600 font-medium">
+                صفحة {currentPage} من {totalPages}
+              </span>
+              <button
+                disabled={currentPage === totalPages}
+                onClick={() => setCurrentPage((prev: number) => prev + 1)}
+                className="px-3 py-1.5 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+              >
+                التالي
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Modals */}
