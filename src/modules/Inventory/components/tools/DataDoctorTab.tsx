@@ -228,7 +228,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                   <td
                     className={`p-4 font-black ${item.buyPrice <= 0 ? 'text-red-500' : 'text-slate-700'}`}
                   >
-                    {(item.buyPrice / 100).toLocaleString('en-US', {
+                    {item.buyPrice.toLocaleString('en-US', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })}{' '}
@@ -237,7 +237,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                   <td
                     className={`p-4 font-black ${item.sellPrice <= 0 || item.sellPrice < item.buyPrice ? 'text-red-500' : 'text-emerald-600'}`}
                   >
-                    {(item.sellPrice / 100).toLocaleString('en-US', {
+                    {item.sellPrice.toLocaleString('en-US', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })}{' '}

@@ -51,16 +51,35 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
   const handlePrint = () => {
     if (printRef.current) {
       const printContents = printRef.current.innerHTML;
-      const originalContents = document.body.innerHTML;
-
-      document.body.innerHTML = `
-        <div dir="rtl" style="font-family: monospace; padding: 20px; max-width: 300px; margin: 0 auto; color: black; background: white;">
-          ${printContents}
-        </div>
-      `;
-      window.print();
-      document.body.innerHTML = originalContents;
-      window.location.reload(); // Reload to restore React state cleanly
+      const printWin = window.open('', '_blank', 'width=380,height=600');
+      if (printWin) {
+        printWin.document.write(`
+          <!DOCTYPE html>
+          <html dir="rtl">
+          <head>
+            <meta charset="utf-8" />
+            <title>تقرير إغلاق الوردية (Z-Report)</title>
+            <style>
+              body { font-family: monospace; padding: 20px; max-width: 320px; margin: 0 auto; color: black; background: white; direction: rtl; }
+              @media print { body { padding: 0; } }
+            </style>
+          </head>
+          <body>
+            ${printContents}
+          </body>
+          </html>
+        `);
+        printWin.document.close();
+        printWin.focus();
+        printWin.print();
+        setTimeout(() => {
+          try {
+            printWin.close();
+          } catch {
+            // ignore
+          }
+        }, 500);
+      }
     }
   };
 
