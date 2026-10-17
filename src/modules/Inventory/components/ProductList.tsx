@@ -13,12 +13,14 @@ import {
   MoreVertical,
   Download,
   ArrowUpDown,
+  Camera,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
 import { getAssetUrl } from '../../../api/client';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
+import { BarcodeScannerModal } from '../../../shared/components/BarcodeScannerModal';
 import type { Product } from '../../../shared/types';
 import { PRODUCT_CATEGORY_NAMES } from '../../../shared/constants/productCategories';
 import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
@@ -59,6 +61,7 @@ export function ProductList({
   const [editValue, setEditValue] = useState<string>('');
 
   const [adjustingProduct, setAdjustingProduct] = useState<Product | null>(null);
+  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
 
   const [deletingIds, setDeletingIds] = useState<Set<string | number>>(new Set());
   const [openMenuId, setOpenMenuId] = useState<string | number | null>(null);
@@ -310,34 +313,44 @@ export function ProductList({
       {/* Toolbar */}
       <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-white p-4 rounded-xl shadow-sm border border-slate-100">
         <div className="flex flex-1 items-center gap-4 w-full">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
-            <input
-              type="text"
-              placeholder={
-                lang === 'ar'
-                  ? 'البحث بالاسم، الباركود، التصنيف...'
-                  : 'Rechercher par nom, code-barres...'
-              }
-              className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-800 placeholder-slate-400 transition-all"
-              value={search}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                setSearch(e.target.value);
-                setCurrentPage(1);
-              }}
-            />
-            {search && (
-              <button
-                onClick={() => {
-                  setSearch('');
+          <div className="flex items-center gap-2 flex-1 max-w-md">
+            <div className="relative flex-1">
+              <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
+              <input
+                type="text"
+                placeholder={
+                  lang === 'ar'
+                    ? 'البحث بالاسم، الباركود، التصنيف...'
+                    : 'Rechercher par nom, code-barres...'
+                }
+                className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-800 placeholder-slate-400 transition-all"
+                value={search}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                  setSearch(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-200 transition-colors"
-                title="مسح البحث"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
+              />
+              {search && (
+                <button
+                  onClick={() => {
+                    setSearch('');
+                    setCurrentPage(1);
+                  }}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-200 transition-colors"
+                  title="مسح البحث"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsCameraScannerOpen(true)}
+              title="مسح الباركود عبر كاميرا الجهاز"
+              className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-indigo-600 rounded-xl border border-slate-200/60 transition-colors shrink-0"
+            >
+              <Camera className="w-5 h-5" />
+            </button>
           </div>
 
           <div className="relative">
@@ -886,6 +899,15 @@ export function ProductList({
           onSuccess={() => setAdjustingProduct(null)}
         />
       )}
+
+      <BarcodeScannerModal
+        isOpen={isCameraScannerOpen}
+        onClose={() => setIsCameraScannerOpen(false)}
+        onScan={barcode => {
+          setSearch(barcode);
+          setCurrentPage(1);
+        }}
+      />
     </div>
   );
 }

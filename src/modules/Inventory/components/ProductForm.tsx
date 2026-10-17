@@ -1,6 +1,6 @@
 import { logger } from '../../../shared/utils/logger';
 import React, { useState, useEffect } from 'react';
-import { X, Sparkles, Plus, Trash2, Loader2 } from 'lucide-react';
+import { X, Sparkles, Plus, Trash2, Loader2, Upload } from 'lucide-react';
 import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore, type AppState } from '../../../store/useStore';
@@ -198,6 +198,36 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
   const [newBarcode, setNewBarcode] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState('');
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      notify.error('يرجى اختيار ملف صورة صالح');
+      return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+      notify.error('حجم الصورة يجب ألا يتجاوز 2 ميجابايت');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = event => {
+      const dataUrl = event.target?.result as string;
+      if (dataUrl) {
+        setFormData(prev => ({ ...prev, imageUrl: dataUrl }));
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleClearImage = () => {
+    setFormData(prev => ({ ...prev, imageUrl: '' }));
+  };
 
   const addBarcode = () => {
     const trimmedBarcode = newBarcode.trim();
@@ -309,7 +339,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     if (!formData.name) return;
     const name = formData.name.toLowerCase();
     let category = formData.category;
-    let keyword = 'grocery';
 
     if (
       name.includes('حليب') ||
@@ -320,7 +349,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       name.includes('كريم')
     ) {
       category = 'ألبان';
-      keyword = 'dairy,milk,cheese';
     } else if (
       name.includes('مشروب') ||
       name.includes('عصير') ||
@@ -331,7 +359,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       name.includes('رامي')
     ) {
       category = 'مشروبات';
-      keyword = 'beverage,juice,soda';
     } else if (
       name.includes('قهوة') ||
       name.includes('شاي') ||
@@ -339,7 +366,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       name.includes('بن')
     ) {
       category = 'قهوة وشاي';
-      keyword = 'coffee,tea';
     } else if (
       name.includes('بسكويت') ||
       name.includes('شوكولاتة') ||
@@ -349,7 +375,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       name.includes('شيبس')
     ) {
       category = 'حلويات';
-      keyword = 'snacks,biscuit,chocolate';
     } else if (
       name.includes('شامبو') ||
       name.includes('صابون') ||
@@ -359,7 +384,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       name.includes('ورق')
     ) {
       category = 'منظفات';
-      keyword = 'soap,shampoo,detergent';
     } else if (
       name.includes('زيت') ||
       name.includes('سكر') ||
@@ -370,7 +394,6 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       name.includes('فرينة')
     ) {
       category = 'مواد أساسية';
-      keyword = 'grocery,cooking';
     } else if (
       name.includes('لحم') ||
       name.includes('دجاج') ||
@@ -378,12 +401,9 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       name.includes('كفتة')
     ) {
       category = 'لحوم';
-      keyword = 'meat,chicken';
     }
-    const seed = uuid();
-    const imageUrl = `https://loremflickr.com/320/320/${keyword}/all?lock=${seed}`;
 
-    setFormData({ ...formData, category, imageUrl });
+    setFormData(prev => ({ ...prev, category }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1213,26 +1233,66 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
                     />
                   </div>
 
-                  {/* رابط صورة المنتج */}
+                  {/* صورة المنتج */}
                   <div>
-                    <FieldLabel optional>رابط صورة المنتج</FieldLabel>
-                    <div className="flex gap-3 items-start">
-                      <input
-                        type="text"
-                        value={formData.imageUrl}
-                        onChange={e => setFormData({ ...formData, imageUrl: e.target.value })}
-                        placeholder="https://..."
-                        className="flex-1 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all font-mono"
-                      />
-                      {formData.imageUrl && (
-                        <img
-                          src={formData.imageUrl}
-                          alt=""
-                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 flex-shrink-0"
-                          onError={e => {
-                            (e.target as HTMLImageElement).style.display = 'none';
-                          }}
+                    <FieldLabel optional>صورة المنتج</FieldLabel>
+                    <div className="space-y-3">
+                      <div className="flex gap-2 items-center">
+                        <input
+                          type="text"
+                          value={formData.imageUrl}
+                          onChange={e => setFormData({ ...formData, imageUrl: e.target.value })}
+                          placeholder="رابط الصورة (URL) أو ارفع ملف..."
+                          className="flex-1 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all font-mono"
                         />
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/*"
+                          onChange={handleImageFileChange}
+                          className="hidden"
+                          id="product-image-upload"
+                          data-testid="product-image-upload"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="px-3 py-2.5 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl hover:bg-indigo-100 transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0"
+                          title="رفع صورة من الجهاز"
+                          aria-label="رفع صورة من الجهاز"
+                        >
+                          <Upload className="w-4 h-4" />
+                          <span>رفع</span>
+                        </button>
+                      </div>
+
+                      {formData.imageUrl && (
+                        <div className="flex items-center gap-3 p-2 bg-slate-50 border border-slate-200 rounded-xl">
+                          <img
+                            src={formData.imageUrl}
+                            alt="معاينة صورة المنتج"
+                            className="w-14 h-14 rounded-lg object-cover border border-slate-200 bg-white flex-shrink-0"
+                            onError={e => {
+                              (e.target as HTMLImageElement).style.display = 'none';
+                            }}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs text-slate-500 truncate" dir="ltr">
+                              {formData.imageUrl.startsWith('data:')
+                                ? 'صورة محلية مرفوعة'
+                                : formData.imageUrl}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleClearImage}
+                            className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors shrink-0"
+                            title="حذف الصورة"
+                            aria-label="حذف الصورة"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>

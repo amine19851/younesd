@@ -137,14 +137,9 @@ export default function CustomerDisplay() {
             </span>
             <div className="text-right">
               <span
-                className={`text-6xl font-black font-digital tracking-tighter ${isReturnMode ? 'text-red-600' : 'text-slate-800'}`}
+                className={`text-6xl font-black font-mono tracking-tighter ${isReturnMode ? 'text-red-600' : 'text-slate-800'}`}
               >
                 {formatDZD(total)}
-              </span>
-              <span
-                className={`text-2xl font-bold ml-2 ${isReturnMode ? 'text-red-600/80' : 'text-slate-400'}`}
-              >
-                د.ج
               </span>
             </div>
           </div>

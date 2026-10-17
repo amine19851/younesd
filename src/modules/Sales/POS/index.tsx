@@ -1,6 +1,7 @@
 import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Monitor } from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
@@ -70,6 +71,30 @@ export default function POSModule({
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  // Broadcast cart changes to Customer Display screen in real time
+  useEffect(() => {
+    try {
+      const bc = new BroadcastChannel('pos_cart_channel');
+      bc.postMessage({
+        cart: cartLogic.cart.map(item => ({
+          cartItemId: item.cartItemId,
+          name: item.name,
+          price: item.price,
+          qty: item.qty,
+          isScale: item.isScale,
+        })),
+        total: cartLogic.total,
+        isReturnMode: cartLogic.isReturnMode,
+        discount: cartLogic.globalDiscount,
+      });
+      return () => {
+        bc.close();
+      };
+    } catch (e) {
+      logger.warn('BroadcastChannel not supported', e);
+    }
+  }, [cartLogic.cart, cartLogic.total, cartLogic.isReturnMode, cartLogic.globalDiscount]);
 
   const handleHoldSale = useCallback(async () => {
     if (cartLogic.cart.length === 0) {
@@ -492,6 +517,20 @@ export default function POSModule({
 
         {/* Left: Clock + Close Shift */}
         <div className="flex items-center gap-3">
+          <button
+            onClick={() =>
+              window.open(
+                '/customer-display',
+                'CustomerDisplay',
+                'width=1024,height=768,menubar=no,toolbar=no'
+              )
+            }
+            title="فتح شاشة العميل المستقلة"
+            className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80"
+          >
+            <Monitor className="w-3.5 h-3.5" />
+            <span>شاشة العميل</span>
+          </button>
           <span className="text-slate-600 font-bold font-mono text-[13px] tracking-tight">
             {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
           </span>
