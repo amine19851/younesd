@@ -32,6 +32,7 @@ interface UsePOSKeyboardShortcutsProps {
   setActiveCartItemId?: (id: string | null) => void;
   setIsCustomerModalOpen?: (val: boolean) => void;
   setIsDiscountOpen?: (val: boolean) => void;
+  currentShiftId?: string | null;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -46,6 +47,7 @@ export function usePOSKeyboardShortcuts({
   setActiveCartItemId,
   setIsCustomerModalOpen,
   setIsDiscountOpen,
+  currentShiftId,
 }: UsePOSKeyboardShortcutsProps) {
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
@@ -155,13 +157,14 @@ export function usePOSKeyboardShortcuts({
         if (cart.length > 0) handleHoldSaleRef.current();
         const printWin = window.open('', '_blank', 'width=320,height=600');
         if (printWin) {
+          const salesUrl = currentShiftId
+            ? `/sales/today?shiftId=${encodeURIComponent(currentShiftId)}`
+            : '/sales/today';
           Promise.all([
-            apiFetch<{ total: number; count: number; returns: number }>('/sales/today').catch(
-              err => {
-                logger.error('Failed to fetch server sales report:', err);
-                return { total: 0, count: 0, returns: 0 };
-              }
-            ),
+            apiFetch<{ total: number; count: number; returns: number }>(salesUrl).catch(err => {
+              logger.error('Failed to fetch server sales report:', err);
+              return { total: 0, count: 0, returns: 0 };
+            }),
             db.outbox
               .toArray()
               .catch(err => {
@@ -328,6 +331,7 @@ export function usePOSKeyboardShortcuts({
     setActiveCartItemId,
     setIsCustomerModalOpen,
     setIsDiscountOpen,
+    currentShiftId,
   ]);
 }
 

@@ -12,6 +12,7 @@ const mockProducts: Product[] = [
     barcode: '111111',
     category: 'ألبان وأجبان',
     buyPrice: 80,
+    wholesalePrice: 90,
     sellPrice: 100,
     shopStock: 10,
     warehouseStock: 25,
@@ -25,10 +26,11 @@ const mockProducts: Product[] = [
     barcode: '222222',
     category: 'زيوت ودهون',
     buyPrice: 600,
+    wholesalePrice: 750,
     sellPrice: 850,
     shopStock: 2,
     warehouseStock: 15,
-    minStock: 4,
+    minStock: 20,
     unitsPerPack: 1,
     status: 'low',
   },
@@ -280,5 +282,56 @@ describe('ProductList Component', () => {
     const addBatchBtn = screen.getByText('إضافة دفعة');
     fireEvent.click(addBatchBtn);
     expect(mockOnAddBatch).toHaveBeenCalledWith('prod-1');
+  });
+
+  it('renders wholesale price column and handles inline editing', () => {
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    // Verify wholesale column header exists
+    expect(screen.getByText('الجملة (دج)')).toBeDefined();
+
+    // Verify wholesale price display value
+    const wholesaleCell = screen.getByText('90دج');
+    expect(wholesaleCell).toBeDefined();
+
+    // Inline edit wholesale price
+    fireEvent.click(wholesaleCell);
+    const input = screen.getByDisplayValue('90');
+    fireEvent.change(input, { target: { value: '95' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(mockSaveCellEdit).toHaveBeenCalledWith('prod-1', 'wholesalePrice', '95');
+  });
+
+  it('filters products by statusFilter="low" and renders banner with clear action', () => {
+    const mockOnClearFilter = vi.fn();
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+        statusFilter="low"
+        onClearStatusFilter={mockOnClearFilter}
+      />
+    );
+
+    // Banner should be visible
+    expect(screen.getByText('تصفية نشطة:')).toBeDefined();
+    expect(screen.getByText(/عرض المنتجات ذات المخزون المنخفض فقط/)).toBeDefined();
+
+    // Only prod-2 (low stock) should be rendered, prod-1 should not
+    expect(screen.getByText('زيت الزيتون')).toBeDefined();
+    expect(screen.queryByText('حليب البقرة')).toBeNull();
+
+    // Clicking clear should trigger callback
+    const clearBtn = screen.getByText('عرض كافة المنتجات');
+    fireEvent.click(clearBtn);
+    expect(mockOnClearFilter).toHaveBeenCalledTimes(1);
   });
 });

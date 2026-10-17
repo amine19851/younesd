@@ -316,6 +316,12 @@ export function useCheckoutSubmit({
         setShowSuccessToast(true);
         setTimeout(() => setShowSuccessToast(false), 2000);
 
+        if (mathResult.changeDue > 0) {
+          notify.success(
+            `الصرف المتبقي للزبون: ${mathResult.changeDue.toLocaleString('en-US')} دج`
+          );
+        }
+
         if (shouldPrint) {
           void printerService.printReceipt(receiptData, storeSettings as unknown as PrinterConfig);
         } else if (storeSettings.autoOpenDrawer !== false && (advancePayment || 0) > 0) {

@@ -29,3 +29,51 @@ export function computeAdjustment({
     valueDiff,
   };
 }
+
+export interface BulkReconciliationItemInput {
+  systemShop: number;
+  systemWarehouse: number;
+  countedShop: number;
+  countedWarehouse: number;
+  buyPrice: number;
+}
+
+export interface BulkReconciliationSummaryResult {
+  totalItems: number;
+  changedItemsCount: number;
+  totalSurplusQty: number;
+  totalDeficitQty: number;
+  netVarianceValue: number;
+}
+
+export function computeBulkReconciliationSummary(
+  items: BulkReconciliationItemInput[]
+): BulkReconciliationSummaryResult {
+  let totalSurplusQty = 0;
+  let totalDeficitQty = 0;
+  let netVarianceValue = 0;
+  let changedItemsCount = 0;
+
+  items.forEach(item => {
+    const systemTotal = Number(item.systemShop || 0) + Number(item.systemWarehouse || 0);
+    const actualTotal = Number(item.countedShop || 0) + Number(item.countedWarehouse || 0);
+    const diff = actualTotal - systemTotal;
+    if (diff !== 0) {
+      changedItemsCount++;
+      if (diff > 0) {
+        totalSurplusQty += diff;
+      } else {
+        totalDeficitQty += Math.abs(diff);
+      }
+      netVarianceValue += diff * Number(item.buyPrice || 0);
+    }
+  });
+
+  return {
+    totalItems: items.length,
+    changedItemsCount,
+    totalSurplusQty,
+    totalDeficitQty,
+    netVarianceValue,
+  };
+}

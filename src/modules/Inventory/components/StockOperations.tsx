@@ -12,7 +12,10 @@ import {
   Trash2,
   AlertCircle,
   RefreshCw,
+  X,
 } from 'lucide-react';
+import { formatDZD } from '../../../shared/utils/format';
+import { computeBulkReconciliationSummary } from '../sessions/logic/calcAdjustment';
 import { useInventory } from '../hooks/useInventory';
 import { useStore, type AppState } from '../../../store/useStore';
 import { InventoryAPI, apiFetch } from '../../../api/client';
@@ -95,6 +98,7 @@ export function StockOperations() {
   const [bulkItems, setBulkItems] = useState<BulkItem[]>([]);
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
   const [bulkSuccess, setBulkSuccess] = useState(false);
+  const [showBulkConfirmModal, setShowBulkConfirmModal] = useState(false);
 
   // Ledger Log State
   const [ledgerEntries, setLedgerEntries] = useState<LedgerRow[]>([]);
@@ -211,6 +215,18 @@ export function StockOperations() {
     );
   };
 
+  const bulkSummary = React.useMemo(() => {
+    return computeBulkReconciliationSummary(
+      bulkItems.map(item => ({
+        systemShop: item.product.shopStock,
+        systemWarehouse: item.product.warehouseStock,
+        countedShop: item.shopStock,
+        countedWarehouse: item.warehouseStock,
+        buyPrice: item.buyPrice,
+      }))
+    );
+  }, [bulkItems]);
+
   const handleBulkSubmit = async () => {
     if (bulkItems.length === 0) return;
     setIsBulkSubmitting(true);
@@ -222,6 +238,7 @@ export function StockOperations() {
       if (data.success) {
         setBulkSuccess(true);
         setBulkItems([]);
+        setShowBulkConfirmModal(false);
         setTimeout(() => setBulkSuccess(false), 2000);
       } else {
         notify.error('خطأ في معالجة الطلب: ' + data.error);
@@ -638,9 +655,9 @@ export function StockOperations() {
           {bulkItems.length > 0 && (
             <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
               <button
-                onClick={handleBulkSubmit}
+                onClick={() => setShowBulkConfirmModal(true)}
                 disabled={isBulkSubmitting}
-                className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md disabled:opacity-70 flex items-center gap-2 transition-all"
+                className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md disabled:opacity-70 flex items-center gap-2 transition-all active:scale-95"
               >
                 {bulkSuccess ? (
                   <>
@@ -652,6 +669,97 @@ export function StockOperations() {
                   </>
                 )}
               </button>
+            </div>
+          )}
+
+          {/* Bulk Reconciliation Confirmation Modal */}
+          {showBulkConfirmModal && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
+            >
+              <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 space-y-6">
+                <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                      <AlertCircle className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-black text-slate-800">
+                        مراجعة واعتماد التسوية الجماعية
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        يرجى التحقق من ملخص الفروقات قبل تحديث المخزون
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowBulkConfirmModal(false)}
+                    className="p-2 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors"
+                    title="إلغاء"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-center">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                    <p className="text-xs text-slate-500 font-semibold mb-1">الأصناف المعدلة</p>
+                    <p className="text-lg font-black text-slate-800">
+                      {bulkSummary.changedItemsCount} من أصل {bulkSummary.totalItems}
+                    </p>
+                  </div>
+
+                  <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-100">
+                    <p className="text-xs text-emerald-700 font-semibold mb-1">إجمالي الفائض (+)</p>
+                    <p className="text-lg font-black text-emerald-600">
+                      +{bulkSummary.totalSurplusQty} حبة
+                    </p>
+                  </div>
+
+                  <div className="p-3 bg-rose-50 rounded-xl border border-rose-100">
+                    <p className="text-xs text-rose-700 font-semibold mb-1">إجمالي العجز (-)</p>
+                    <p className="text-lg font-black text-rose-600">
+                      -{bulkSummary.totalDeficitQty} حبة
+                    </p>
+                  </div>
+
+                  <div className="p-3 bg-indigo-50 rounded-xl border border-indigo-100">
+                    <p className="text-xs text-indigo-700 font-semibold mb-1">صافي الأثر المالي</p>
+                    <p
+                      className={`text-lg font-black ${
+                        bulkSummary.netVarianceValue >= 0 ? 'text-indigo-700' : 'text-rose-600'
+                      }`}
+                    >
+                      {formatDZD(bulkSummary.netVarianceValue)}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="text-xs bg-amber-50 p-3 rounded-xl border border-amber-200/60 text-amber-800">
+                  تنبيه: سيتم تسجيل هذه التسوية في دفتر قيود المخزن وتحديث أرصدة المحل والمستودع
+                  فورياً لكافة الأصناف المدرجة.
+                </p>
+
+                <div className="flex items-center justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowBulkConfirmModal(false)}
+                    className="px-5 py-2.5 text-slate-600 hover:bg-slate-100 font-bold rounded-xl transition-colors"
+                  >
+                    إلغاء ومراجعة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkSubmit}
+                    disabled={isBulkSubmitting}
+                    className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md disabled:opacity-50 flex items-center gap-2 transition-all active:scale-95"
+                  >
+                    {isBulkSubmitting ? 'جاري الاعتماد...' : 'تأكيد التسوية والترحيل'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
