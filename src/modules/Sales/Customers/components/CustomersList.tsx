@@ -26,7 +26,10 @@ interface CustomersListProps {
   onDeleteCustomer: (id: string | number) => void;
   onViewDetails: (id: string | number) => void;
   onPayment: (id: string | number) => void;
+  defaultItemsPerPage?: number;
 }
+
+const CATEGORIES = ['الكل', 'عادي', 'زبون حي', 'VIP', 'تاجر جملة'];
 
 export const CustomersList = ({
   customers,
@@ -36,12 +39,19 @@ export const CustomersList = ({
   onDeleteCustomer,
   onViewDetails: _onViewDetails,
   onPayment: _onPayment,
+  defaultItemsPerPage = 50,
 }: CustomersListProps) => {
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('الكل');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState<number>(defaultItemsPerPage);
+  const [prevFilters, setPrevFilters] = useState({ search, filterCategory });
 
-  const categories = ['الكل', 'عادي', 'زبون حي', 'VIP', 'تاجر جملة'];
+  if (prevFilters.search !== search || prevFilters.filterCategory !== filterCategory) {
+    setPrevFilters({ search, filterCategory });
+    setCurrentPage(1);
+  }
 
   const filteredCustomers = useMemo(() => {
     return customers.filter((c: Customer) => {
@@ -51,6 +61,13 @@ export const CustomersList = ({
       return matchesSearch && matchesCategory;
     });
   }, [customers, search, filterCategory]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / itemsPerPage));
+  const paginatedCustomers = useMemo(() => {
+    if (itemsPerPage >= 100000) return filteredCustomers;
+    const start = (currentPage - 1) * itemsPerPage;
+    return filteredCustomers.slice(start, start + itemsPerPage);
+  }, [filteredCustomers, currentPage, itemsPerPage]);
 
   const sendWhatsAppReminder = (e: React.MouseEvent, cust: Customer) => {
     e.stopPropagation();
@@ -105,7 +122,7 @@ export const CustomersList = ({
 
         <div className="flex items-center justify-between xl:justify-end gap-3 overflow-hidden">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 hide-scrollbar bg-slate-100 p-1.5 rounded-xl flex-1">
-            {categories.map(cat => (
+            {CATEGORIES.map(cat => (
               <button
                 key={cat}
                 onClick={() => setFilterCategory(cat)}
@@ -155,7 +172,7 @@ export const CustomersList = ({
                 layout
                 className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 sm:gap-5"
               >
-                {filteredCustomers.map((cust: Customer) => {
+                {paginatedCustomers.map((cust: Customer) => {
                   const percentDebt =
                     cust.creditLimit === null
                       ? 0
@@ -331,7 +348,7 @@ export const CustomersList = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm font-semibold">
-                      {filteredCustomers.map((cust: Customer) => {
+                      {paginatedCustomers.map((cust: Customer) => {
                         const percentDebt =
                           cust.creditLimit === null
                             ? 0
@@ -449,6 +466,55 @@ export const CustomersList = ({
               </motion.div>
             )}
           </AnimatePresence>
+        )}
+      </div>
+
+      {/* Pagination Bar */}
+      <div className="p-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4 bg-white shrink-0">
+        <div className="flex items-center gap-2 text-sm text-slate-600">
+          <span>عرض:</span>
+          <select
+            value={itemsPerPage}
+            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+              setItemsPerPage(Number(e.target.value));
+              setCurrentPage(1);
+            }}
+            className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            aria-label="عدد الزبائن في الصفحة"
+          >
+            {defaultItemsPerPage && ![25, 50, 100, 100000].includes(defaultItemsPerPage) && (
+              <option value={defaultItemsPerPage}>{defaultItemsPerPage}</option>
+            )}
+            <option value={25}>25</option>
+            <option value={50}>50</option>
+            <option value={100}>100</option>
+            <option value={100000}>الكل</option>
+          </select>
+          <span className="text-xs text-slate-400">
+            (إجمالي الزبائن: {filteredCustomers.length})
+          </span>
+        </div>
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-center gap-2">
+            <button
+              disabled={currentPage === 1}
+              onClick={() => setCurrentPage((prev: number) => prev - 1)}
+              className="px-3 py-1.5 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            >
+              السابق
+            </button>
+            <span className="text-sm text-slate-600 font-medium">
+              صفحة {currentPage} من {totalPages}
+            </span>
+            <button
+              disabled={currentPage === totalPages}
+              onClick={() => setCurrentPage((prev: number) => prev + 1)}
+              className="px-3 py-1.5 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            >
+              التالي
+            </button>
+          </div>
         )}
       </div>
     </div>

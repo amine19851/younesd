@@ -100,6 +100,7 @@ const CartItemRow = React.memo(
                 setPriceEditItem(item);
               }}
               title="تعديل السعر الفردي"
+              aria-label={`تعديل السعر لـ ${item.name}`}
               className="hover:text-indigo-600 hover:underline font-mono"
             >
               {formatDZDPlain(itemPrice)} دج
@@ -110,6 +111,8 @@ const CartItemRow = React.memo(
                   e.stopPropagation();
                   toggleItemPriceMode(item.cartItemId);
                 }}
+                title={item.isWholesale ? 'التحويل لسعر التجزئة' : 'التحويل لسعر الجملة'}
+                aria-label={`تبديل وضع السعر لـ ${item.name}`}
                 className={`px-1 py-0.2 rounded text-[9px] font-bold ${
                   item.isWholesale
                     ? 'bg-amber-100 text-amber-800'
@@ -131,6 +134,7 @@ const CartItemRow = React.memo(
               else updateQty(item.cartItemId, itemQty - (isNegative ? -1 : 1));
             }}
             title="تقليل الكمية"
+            aria-label={`تقليل كمية ${item.name}`}
             className="w-5 h-5 flex items-center justify-center rounded bg-slate-200/70 hover:bg-rose-100 text-slate-600 hover:text-rose-600 transition-colors"
           >
             {Math.abs(itemQty) <= 1 ? <Trash2 size={11} /> : <Minus size={11} />}
@@ -141,6 +145,7 @@ const CartItemRow = React.memo(
               setQtyEditItem(item);
             }}
             title="تعديل الكمية يدوياً"
+            aria-label={`تعديل كمية ${item.name} يدوياً`}
             className="font-mono font-black text-slate-800 hover:text-indigo-600 hover:underline min-w-[28px] text-center text-xs"
           >
             {item.isScale
@@ -155,6 +160,7 @@ const CartItemRow = React.memo(
               updateQty(item.cartItemId, itemQty + (isNegative ? -1 : 1));
             }}
             title="زيادة الكمية"
+            aria-label={`زيادة كمية ${item.name}`}
             className="w-5 h-5 flex items-center justify-center rounded bg-slate-200/70 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 transition-colors"
           >
             <Plus size={11} />
@@ -180,6 +186,7 @@ const CartItemRow = React.memo(
               removeFromCart(item.cartItemId);
             }}
             title="حذف هذا السطر (Delete)"
+            aria-label={`حذف ${item.name} من السلة`}
             className="text-slate-300 hover:text-rose-600 transition-colors p-1"
           >
             <Trash2 size={13} />
@@ -318,6 +325,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           <div className="flex-1 flex items-center gap-2">
             <button
               onClick={onOpenCustomerSelect}
+              aria-label="اختيار زبون عادي (F5)"
               className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-slate-300 hover:border-indigo-400 hover:text-indigo-600 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 transition-colors"
             >
               <UserPlus size={13} />
@@ -328,6 +336,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
             </button>
             <button
               onClick={onOpenCheckout}
+              aria-label="تفعيل وضع الإرجاع (F3)"
               className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors border border-slate-200"
             >
               <RotateCcw size={13} />
@@ -358,6 +367,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                 onClick={onClearCustomer}
                 className="text-white/80 hover:text-white p-0.5"
                 title="إلغاء تحديد الزبون"
+                aria-label="إلغاء تحديد الزبون"
               >
                 <X size={14} />
               </button>
@@ -422,6 +432,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           onClick={onOpenHold}
           disabled={isEmpty}
           title="تعليق السلة الحالية (F8)"
+          aria-label="تعليق السلة الحالية (F8)"
           className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 py-1 rounded border border-amber-200/70 disabled:opacity-40 transition-colors"
         >
           <PauseCircle size={12} />
@@ -433,6 +444,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           onClick={clearCart}
           disabled={isEmpty}
           title="إفراغ السلة (Esc)"
+          aria-label="إفراغ السلة (Esc)"
           className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 py-1 rounded border border-rose-200/70 disabled:opacity-40 transition-colors"
         >
           <Trash2 size={12} />
@@ -444,6 +456,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           <button
             onClick={() => setGlobalDiscount(0)}
             title="إلغاء الخصم"
+            aria-label="إلغاء الخصم"
             className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 py-1 rounded border border-emerald-200/70 transition-colors"
           >
             <Tag size={12} />
@@ -455,6 +468,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
             onClick={() => setDiscountNumpadOpen(true)}
             disabled={isEmpty}
             title="إضافة خصم على الفاتورة (F6)"
+            aria-label="إضافة خصم على الفاتورة (F6)"
             className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 py-1 rounded border border-indigo-200/70 disabled:opacity-40 transition-colors"
           >
             <Tag size={12} />
@@ -497,6 +511,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           data-testid="checkout-btn"
           disabled={isEmpty}
           onClick={primaryAction.onClick}
+          aria-label={`${primaryAction.label} (${primaryAction.shortcutHint})`}
           className={`w-full h-12 flex items-center justify-between px-4 rounded-xl font-black text-base text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
         >
           <div className="flex items-center gap-2">
