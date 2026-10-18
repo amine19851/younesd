@@ -3,15 +3,15 @@ import type { Product, CartItem } from '../../../../shared/types';
 import React, { useState, useMemo } from 'react';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion } from 'framer-motion';
-import { Search, Package } from 'lucide-react';
+import { Search, Package, Camera, Edit3 } from 'lucide-react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { parseBarcodeOrScale } from '../../../../shared/utils/scaleBarcode';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { getAssetUrl, ProductsAPI } from '../../../../api/client';
 import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
+import { BarcodeScannerModal } from '../../../../shared/components/BarcodeScannerModal';
 
 import { QuickEditProductModal } from './QuickEditProductModal';
-import { Edit3 } from 'lucide-react';
 
 type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
 
@@ -212,8 +212,24 @@ export const ProductGrid = ({
   const [displayLimit, setDisplayLimit] = useState(25);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
+  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
 
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+
+  const handleCameraScan = (scannedCode: string) => {
+    const result = parseBarcodeOrScale(scannedCode, products);
+    if (result) {
+      onProductSelect(result.product, result.qty, result.isScale);
+      if (searchInputRef.current) searchInputRef.current.value = '';
+      setDebouncedQuery('');
+      setFocusedIndex(-1);
+    } else {
+      if (searchInputRef.current) {
+        searchInputRef.current.value = scannedCode;
+      }
+      setDebouncedQuery(scannedCode);
+    }
+  };
 
   // 🚀 New Global Barcode Scanner Hook with Smart Scale Support
   useBarcodeScanner(scannedCode => {
@@ -461,36 +477,52 @@ export const ProductGrid = ({
 
       {/* شريط البحث */}
       <div className="px-5 py-3.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 shadow-[0_4px_20px_-10px_rgba(0,0,0,0.03)] z-10 sticky top-0">
-        <div className="relative mb-3">
-          <input
-            autoFocus
-            id="pos-product-search"
-            ref={searchInputRef}
-            type="text"
-            defaultValue=""
-            onChange={handleInputChange}
-            onKeyDown={handleSearchKeyDown}
-            placeholder="ابحث بالاسم أو امسح الباركود..."
-            className="w-full h-11 pl-4 pr-11 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
-          />
-          <div className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">
-            <Search className="w-4 h-4" />
+        <div className="relative mb-3 flex items-center gap-2">
+          <div className="relative flex-1">
+            <input
+              autoFocus
+              id="pos-product-search"
+              ref={searchInputRef}
+              type="text"
+              defaultValue=""
+              onChange={handleInputChange}
+              onKeyDown={handleSearchKeyDown}
+              placeholder="ابحث بالاسم أو امسح الباركود..."
+              className="w-full h-11 pl-4 pr-11 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition-all outline-none text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 shadow-inner"
+            />
+            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg text-indigo-600 dark:text-indigo-400">
+              <Search className="w-4 h-4" />
+            </div>
+            {debouncedQuery && (
+              <button
+                onClick={() => {
+                  if (searchInputRef.current) searchInputRef.current.value = '';
+                  setDebouncedQuery('');
+                  setFocusedIndex(-1);
+                  setTimeout(() => searchInputRef.current?.focus(), 10);
+                }}
+                onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold bg-slate-100 dark:bg-slate-700/70 px-2 py-0.5 rounded-lg transition-colors"
+              >
+                مسح
+              </button>
+            )}
           </div>
-          {debouncedQuery && (
-            <button
-              onClick={() => {
-                if (searchInputRef.current) searchInputRef.current.value = '';
-                setDebouncedQuery('');
-                setFocusedIndex(-1);
-                setTimeout(() => searchInputRef.current?.focus(), 10);
-              }}
-              onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold bg-slate-100 dark:bg-slate-700/70 px-2 py-0.5 rounded-lg transition-colors"
-            >
-              مسح
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setIsCameraScannerOpen(true)}
+            title="مسح الباركود عبر كاميرا الجهاز"
+            className="h-11 px-3.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 flex items-center justify-center transition-all active:scale-95 shrink-0"
+          >
+            <Camera className="w-5 h-5" />
+          </button>
         </div>
+
+        <BarcodeScannerModal
+          isOpen={isCameraScannerOpen}
+          onClose={() => setIsCameraScannerOpen(false)}
+          onScan={handleCameraScan}
+        />
 
         {/* Categories Single Row Shrinkable */}
         <div className="flex gap-1.5 pb-2 pt-1 px-1 w-full">

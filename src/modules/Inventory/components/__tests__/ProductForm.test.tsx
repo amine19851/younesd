@@ -101,4 +101,29 @@ describe('ProductForm Smoke Test', () => {
       expect(onClose).toHaveBeenCalled();
     }
   });
+
+  it('updates category via auto fill button without generating fake external images', () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    const nameInput = screen.getByPlaceholderText(/عصير برتقال/i);
+    fireEvent.change(nameInput, { target: { value: 'حليب كانديا 1 لتر' } });
+
+    const aiButton = screen.getByTitle('إكمال تلقائي ذكي للتصنيف');
+    fireEvent.click(aiButton);
+
+    const imageInput = screen.getByPlaceholderText(/رابط الصورة/i) as HTMLInputElement;
+    expect(imageInput.value).toBe('');
+  });
+
+  it('allows entering image URL and clearing it', () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    const imageInput = screen.getByPlaceholderText(/رابط الصورة/i) as HTMLInputElement;
+    fireEvent.change(imageInput, { target: { value: 'https://example.com/item.png' } });
+    expect(imageInput.value).toBe('https://example.com/item.png');
+
+    const clearButton = screen.getByTitle('حذف الصورة');
+    fireEvent.click(clearButton);
+    expect(imageInput.value).toBe('');
+  });
 });
