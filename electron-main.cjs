@@ -1,9 +1,50 @@
 const { app, BrowserWindow } = require('electron');
 const path = require('path');
+const http = require('http');
+const fs = require('fs');
+const { fork } = require('child_process');
+const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
 
 let mainWindow;
+let backendProcess = null;
+const BACKEND_PORT = process.env.PORT || 3000;
 
-function createWindow() {
+function waitForServer(port, maxRetries = 40) {
+  return new Promise(resolve => {
+    let retries = 0;
+    const check = () => {
+      const req = http.get(`http://127.0.0.1:${port}/api/health`, res => {
+        if (res.statusCode === 200) {
+          resolve(true);
+        } else if (++retries < maxRetries) {
+          setTimeout(check, 250);
+        } else {
+          resolve(false);
+        }
+      });
+      req.on('error', () => {
+        if (++retries < maxRetries) {
+          setTimeout(check, 250);
+        } else {
+          resolve(false);
+        }
+      });
+      req.setTimeout(1000, () => {
+        req.destroy();
+        if (++retries < maxRetries) {
+          setTimeout(check, 250);
+        } else {
+          resolve(false);
+        }
+      });
+    };
+    check();
+  });
+}
+
+async function createWindow() {
+  const iconPath = path.join(__dirname, 'public', 'icons', 'icon-512.png');
+
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -14,19 +55,20 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, 'preload.js'),
-      webSecurity: true, // 🔒 حماية الويب مفعّلة (الأصول المحلية تُحمّل من dist)
+      webSecurity: true,
     },
-    icon: path.join(__dirname, 'public/favicon.ico'),
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
   });
 
-  // Load the Vite dev server URL in development, or the local index.html in production
   const isDev = !app.isPackaged;
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
     mainWindow.webContents.openDevTools();
   } else {
-    mainWindow.loadFile(path.join(__dirname, 'dist/index.html'));
+    // Wait for the local backend to be healthy before loading
+    await waitForServer(BACKEND_PORT);
+    mainWindow.loadURL(`http://127.0.0.1:${BACKEND_PORT}`);
   }
 
   // Graceful show to prevent flickering
@@ -40,30 +82,33 @@ function createWindow() {
   });
 }
 
-const { fork } = require('child_process');
-const fs = require('fs');
-
-const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
-
-let backendProcess = null;
-
 function startBackend() {
   const serverDir = path.join(__dirname, 'server');
-  const userDataDir = app.getPath('userData');
+  const userDataDir = path.join(app.getPath('userData'), 'data');
 
   const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
+  fs.mkdirSync(dbDir, { recursive: true });
 
   // Copy initial DB if it doesn't exist in dbDir
   const sourceDb = path.join(serverDir, 'database.sqlite');
   const destDb = path.join(dbDir, 'database.sqlite');
 
   if (shouldCopyInitialDatabase(sourceDb, destDb)) {
-    fs.copyFileSync(path.resolve(sourceDb), path.resolve(destDb), fs.constants.COPYFILE_EXCL);
+    try {
+      fs.copyFileSync(path.resolve(sourceDb), path.resolve(destDb), fs.constants.COPYFILE_EXCL);
+    } catch (copyErr) {
+      console.warn('Initial DB copy skipped or failed:', copyErr.message);
+    }
   }
 
   const serverPath = path.join(__dirname, 'server', 'index.js');
   backendProcess = fork(serverPath, [], {
-    env: { ...process.env, DATABASE_DIR: dbDir },
+    env: {
+      ...process.env,
+      DATABASE_DIR: dbDir,
+      PORT: String(BACKEND_PORT),
+      NODE_ENV: app.isPackaged ? 'production' : process.env.NODE_ENV || 'development',
+    },
   });
 
   backendProcess.on('error', err => {
@@ -71,12 +116,27 @@ function startBackend() {
   });
 }
 
+function stopBackendGracefully() {
+  if (backendProcess) {
+    try {
+      if (process.platform === 'win32') {
+        backendProcess.kill();
+      } else {
+        backendProcess.kill('SIGTERM');
+      }
+    } catch (e) {
+      console.error('Error stopping backend:', e);
+    }
+    backendProcess = null;
+  }
+}
+
 const gotTheLock = app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
   app.quit();
 } else {
-  app.on('second-instance', (event, commandLine, workingDirectory) => {
+  app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
@@ -88,25 +148,17 @@ if (!gotTheLock) {
     startBackend();
     createWindow();
 
-    // Initialize Auto Updater
+    // Auto Updater hook (safe no-op when electron-updater is not installed)
     try {
       const { autoUpdater } = require('electron-updater');
-      // Notify the user natively when an update is downloading/ready
       autoUpdater.checkForUpdatesAndNotify();
-
-      autoUpdater.on('update-downloaded', () => {
-        // Could show a dialog here, or just let it silently install on next restart
-        // autoUpdater.quitAndInstall();
-      });
-    } catch (error) {
-      console.error('Auto updater not configured or missing', error);
+    } catch {
+      // electron-updater is not active in base packaging wave per ADR-BUILD-02
     }
   });
 
   app.on('will-quit', () => {
-    if (backendProcess) {
-      backendProcess.kill();
-    }
+    stopBackendGracefully();
   });
 
   app.on('window-all-closed', () => {

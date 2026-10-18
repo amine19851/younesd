@@ -1,5 +1,5 @@
-appId: com.younespos.ai
-productName: YounesPOS Command Center
+appId: com.superpos.app
+productName: SuperPOS
 directories:
   output: release
   buildResources: build
@@ -7,16 +7,14 @@ files:
   - 'dist/**/*'
   - 'server/**/*'
   - 'electron-main.cjs'
+  - 'preload.js'
+  - 'electron-db-helper.cjs'
   - 'package.json'
 win:
   target:
     - nsis
-  icon: public/favicon.ico
+  icon: public/icons/icon-512.png
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
-  shortcutName: YounesPOS
-publish:
-  provider: github
-  owner: younes-erp
-  repo: younespos-releases
+  shortcutName: SuperPOS
