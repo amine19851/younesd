@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, getDefaultNormalizer } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
+import '@testing-library/jest-dom';
 import { CustomersList } from '../components/CustomersList';
 import type { Customer } from '../../../../shared/types';
 import { formatDZD } from '../../../../shared/utils/format';
@@ -89,4 +90,52 @@ describe('CustomersList display (Q-64)', () => {
     expect(screen.getByText('—')).toBeDefined();
     expect(screen.getByText('سقف: غير محدود')).toBeDefined();
   });
+
+  it('renders pagination controls and navigates between pages when customers exceed items per page', () => {
+    // Create 5 dummy customers with defaultItemsPerPage=2 (3 pages total)
+    const manyCustomers: Customer[] = Array.from({ length: 5 }, (_, i) => ({
+      ...baseCustomer,
+      id: `cust-${i}`,
+      name: `زبون رقم ${i + 1}`,
+      phone: `05500000${String(i).padStart(2, '0')}`,
+    }));
+
+    render(
+      <CustomersList
+        customers={manyCustomers}
+        onSelectCustomer={vi.fn()}
+        onEditCustomer={vi.fn()}
+        onToggleBlacklist={vi.fn()}
+        onDeleteCustomer={vi.fn()}
+        onViewDetails={vi.fn()}
+        onPayment={vi.fn()}
+        defaultItemsPerPage={2}
+      />
+    );
+
+    // defaultItemsPerPage is 2 -> 5 items = 3 pages
+    expect(screen.getByText(/إجمالي الزبائن: 5/)).toBeInTheDocument();
+    expect(screen.getByText(/صفحة 1 من 3/)).toBeInTheDocument();
+    expect(screen.getByText('زبون رقم 1')).toBeInTheDocument();
+    expect(screen.queryByText('زبون رقم 3')).not.toBeInTheDocument();
+
+    // Click next -> page 2
+    const nextBtn = screen.getByRole('button', { name: 'التالي' });
+    fireEvent.click(nextBtn);
+
+    expect(screen.getByText(/صفحة 2 من 3/)).toBeInTheDocument();
+    expect(screen.getByText('زبون رقم 3')).toBeInTheDocument();
+    expect(screen.queryByText('زبون رقم 1')).not.toBeInTheDocument();
+
+    // Click previous -> page 1
+    const prevBtn = screen.getByRole('button', { name: 'السابق' });
+    fireEvent.click(prevBtn);
+    expect(screen.getByText(/صفحة 1 من 3/)).toBeInTheDocument();
+    expect(screen.getByText('زبون رقم 1')).toBeInTheDocument();
+
+    // Change itemsPerPage to 25 -> 5 items = 1 page
+    const select = screen.getByLabelText('عدد الزبائن في الصفحة');
+    fireEvent.change(select, { target: { value: '25' } });
+    expect(screen.queryByRole('button', { name: 'التالي' })).not.toBeInTheDocument();
+  }, 15000);
 });

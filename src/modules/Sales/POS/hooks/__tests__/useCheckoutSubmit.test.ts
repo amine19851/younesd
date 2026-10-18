@@ -1,0 +1,434 @@
+/**
+ * useCheckoutSubmit — اختبارات شاملة
+ *
+ * السيناريوهات المُغطاة:
+ *  1. بيع نقدي بدون زبون (cash, no customer)
+ *  2. بيع نقدي مع زبون وصرف متبقي (changeDue)
+ *  3. بيع آجل (credit) يرفض بدون زبون
+ *  4. بيع آجل مع زبون → ينشئ ديناً
+ *  5. إرجاع (return) — total سالب
+ *  6. وضع التدريب (isTrainingMode) لا يحفظ شيئاً
+ *  7. تسوية دين (debtSettlement)
+ *  8. بيع مع isSubmittingRef=true → يُهمل مباشرة
+ *  9. دفع منقسم (split) مع زبون
+ * 10. خطأ من enqueue (مثلاً INSUFFICIENT_STOCK)
+ * 11. خطأ PRICE_BELOW_COST
+ * 12. addChangeToCredit=true → رصيد دائن
+ */
+
+import { renderHook } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { useCheckoutSubmit } from '../useCheckoutSubmit';
+import type { CartItem, Customer, Product } from '../../../../../shared/types';
+
+/* ─── Mocks ─────────────────────────────────────────────────────────────── */
+
+vi.mock('../../../../../shared/utils/audioUtils', () => ({
+  posSounds: { playSuccess: vi.fn(), playError: vi.fn() },
+}));
+
+vi.mock('../../../../../shared/utils/logger', () => ({
+  logger: { debug: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+vi.mock('../../../../../shared/notify', () => ({
+  notify: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  },
+}));
+
+vi.mock('../../../../../db/outbox', () => ({
+  enqueue: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('../../../../../lib/uuid', () => ({
+  uuid: vi.fn(() => 'mock-uuid-123'),
+}));
+
+vi.mock('../../../../../core/hardware/printerService', () => ({
+  printerService: {
+    printReceipt: vi.fn().mockResolvedValue(undefined),
+    openCashDrawer: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
+vi.mock('../../../../../store/useStore', () => ({
+  useStore: {
+    getState: vi.fn(() => ({
+      settings: { autoPrintInvoice: false, autoOpenDrawer: false },
+    })),
+  },
+}));
+
+/* ─── استيراد الوحدات المُستخدمة بعد الـ mock ─── */
+import { enqueue } from '../../../../../db/outbox';
+import { notify } from '../../../../../shared/notify';
+import { posSounds } from '../../../../../shared/utils/audioUtils';
+
+/* ─── بيانات الاختبار ─────────────────────────────────────────────────── */
+
+const makeProduct = (overrides: Partial<Product> = {}): Product =>
+  ({
+    id: 1,
+    name: 'كوفي',
+    barcode: '123456',
+    sellPrice: 200,
+    buyPrice: 100,
+    stock: 10,
+    minStock: 2,
+    category: 'مشروبات',
+    unit: 'قطعة',
+    ...overrides,
+  }) as unknown as Product;
+
+const makeCartItem = (overrides: Partial<CartItem> = {}): CartItem =>
+  ({
+    id: 1,
+    name: 'كوفي',
+    qty: 1,
+    price: 200,
+    sellPrice: 200,
+    buyPrice: 100,
+    stock: 10,
+    barcode: '123456',
+    ...overrides,
+  }) as unknown as CartItem;
+
+const makeCustomer = (overrides: Partial<Customer> = {}): Customer =>
+  ({
+    id: 10,
+    name: 'أحمد',
+    phone: '0555000111',
+    debt: 0,
+    creditBalance: 0,
+    loyaltyPoints: 0,
+    lifetimeValue: 0,
+    ...overrides,
+  }) as unknown as Customer;
+
+/** بناء cartLogic مزيّف */
+const makeCartLogic = (
+  overrides: Record<string, unknown> = {}
+): ReturnType<typeof import('../useCartLogic').useCartLogic> =>
+  ({
+    cart: [makeCartItem()],
+    total: 200,
+    cashReceived: 200,
+    cardReceived: 0,
+    paymentMethod: 'cash' as const,
+    creditMarkupPct: 0,
+    globalDiscount: 0,
+    isReturnMode: false,
+    clearCart: vi.fn(),
+    setPaymentMethod: vi.fn(),
+    ...overrides,
+    // dummy methods غير مستخدمة في هذه الاختبارات
+  }) as unknown as ReturnType<typeof import('../useCartLogic').useCartLogic>;
+
+/** بناء Props الافتراضية */
+function makeProps(
+  overrides: Partial<Parameters<typeof useCheckoutSubmit>[0]> = {}
+): Parameters<typeof useCheckoutSubmit>[0] {
+  return {
+    cartLogic: makeCartLogic(),
+    selectedCustomer: null,
+    products: [makeProduct()],
+    isTrainingMode: false,
+    cashierName: 'كاشير-1',
+    cartSessionId: 'session-abc',
+    isSubmittingRef: { current: false },
+    setIsSubmitting: vi.fn(),
+    setDocuments: vi.fn(),
+    setLedger: vi.fn(),
+    setCustomers: vi.fn(),
+    upsertProduct: vi.fn(),
+    setSelectedCustomerId: vi.fn(),
+    setIsCheckoutOpen: vi.fn(),
+    setResetSignal: vi.fn(),
+    setCartSessionId: vi.fn(),
+    setShowSuccessToast: vi.fn(),
+    ...overrides,
+  };
+}
+
+/* ─── مساعد تشغيل الـ hook ─────────────────────────────────────────────── */
+async function runCheckout(
+  props: Parameters<typeof useCheckoutSubmit>[0],
+  args: { sendWhatsApp?: boolean; addChangeToCredit?: boolean } = {}
+) {
+  const { result } = renderHook(() => useCheckoutSubmit(props));
+  await result.current({ sendWhatsApp: false, addChangeToCredit: false, ...args });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * الاختبارات
+ * ═══════════════════════════════════════════════════════════════════════════ */
+describe('useCheckoutSubmit', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // إعادة تعيين الـ notify و posSounds الـ mocks
+  });
+
+  /* ─── 1. بيع نقدي بدون زبون ─── */
+  it('بيع نقدي بدون زبون: يستدعي enqueue ويعيد تعيين السلة', async () => {
+    const setIsCheckoutOpen = vi.fn();
+    const setShowSuccessToast = vi.fn();
+    const props = makeProps({ setIsCheckoutOpen, setShowSuccessToast });
+
+    await runCheckout(props);
+
+    expect(enqueue).toHaveBeenCalledOnce();
+    const payload = (enqueue as Mock).mock.calls[0]![0];
+    expect(payload.endpoint).toBe('/api/checkout');
+    expect(payload.payload.paymentMethod).toBe('cash');
+
+    expect(props.cartLogic.clearCart).toHaveBeenCalledOnce();
+    expect(setIsCheckoutOpen).toHaveBeenCalledWith(false);
+    expect(setShowSuccessToast).toHaveBeenCalledWith(true);
+    expect(posSounds.playSuccess).toHaveBeenCalledOnce();
+  });
+
+  /* ─── 2. بيع نقدي مع زبون وصرف متبقي ─── */
+  it('بيع نقدي مع زبون وصرف متبقي: يُطلق notify.success بمبلغ الصرف', async () => {
+    const customer = makeCustomer();
+    const cartLogic = makeCartLogic({ cashReceived: 300, total: 200 }); // دفع 300 مقابل 200
+    const props = makeProps({ selectedCustomer: customer, cartLogic });
+
+    await runCheckout(props);
+
+    const notifySuccessCall = (notify.success as Mock).mock.calls.find(call =>
+      String(call[0]).includes('الصرف')
+    );
+    expect(notifySuccessCall).toBeDefined();
+    expect(notifySuccessCall![0]).toMatch(/100/); // الصرف = 300 - 200
+  });
+
+  /* ─── 3. بيع آجل بدون زبون → يُرفض ─── */
+  it('بيع آجل (credit) بدون زبون: يُطلق تحذيراً ولا يستدعي enqueue', async () => {
+    const cartLogic = makeCartLogic({ paymentMethod: 'credit', cashReceived: 0 });
+    const props = makeProps({ selectedCustomer: null, cartLogic });
+
+    await runCheckout(props);
+
+    expect(notify.warning).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(posSounds.playError).toHaveBeenCalledOnce();
+  });
+
+  /* ─── 4. بيع آجل مع زبون → ينشئ ديناً ─── */
+  it('بيع آجل مع زبون: يستدعي enqueue مع paymentMethod=credit ويُحدّث الزبون', async () => {
+    const customer = makeCustomer({ debt: 0, creditBalance: 0 });
+    const cartLogic = makeCartLogic({ paymentMethod: 'credit', cashReceived: 0, total: 200 });
+    const setCustomers = vi.fn();
+    const props = makeProps({ selectedCustomer: customer, cartLogic, setCustomers });
+
+    await runCheckout(props);
+
+    expect(enqueue).toHaveBeenCalledOnce();
+    const payload = (enqueue as Mock).mock.calls[0]![0].payload;
+    expect(payload.paymentMethod).toBe('credit');
+
+    // يجب أن يُحدّث الزبون بالدين الجديد (200 دج)
+    expect(setCustomers).toHaveBeenCalledOnce();
+    const updateFn = (setCustomers as Mock).mock.calls[0]![0];
+    const updated = updateFn([customer]);
+    expect(updated[0].debt).toBe(200);
+  });
+
+  /* ─── 5. إرجاع (return) — total سالب ─── */
+  it('إرجاع: total < 0 → يُنشئ وثيقة من نوع return', async () => {
+    const customer = makeCustomer();
+    const cartItem = makeCartItem({ qty: -1, price: 200 });
+    const cartLogic = makeCartLogic({
+      cart: [cartItem],
+      total: -200,
+      cashReceived: 0,
+      isReturnMode: true,
+    });
+    const setDocuments = vi.fn();
+    const props = makeProps({ selectedCustomer: customer, cartLogic, setDocuments });
+
+    await runCheckout(props);
+
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(setDocuments).toHaveBeenCalledOnce();
+    const addFn = (setDocuments as Mock).mock.calls[0]![0];
+    const docs = addFn([]);
+    expect(docs[0].type).toBe('return');
+  });
+
+  /* ─── 6. وضع التدريب ─── */
+  it('وضع التدريب: لا يستدعي enqueue ويُظهر رسالة نجاح ويُعيد تعيين السلة', async () => {
+    const cartLogic = makeCartLogic();
+    const props = makeProps({ isTrainingMode: true, cartLogic });
+
+    await runCheckout(props);
+
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(notify.success).toHaveBeenCalledOnce();
+    expect(notify.success).toHaveBeenCalledWith(expect.stringContaining('وضع التدريب'));
+    expect(cartLogic.clearCart).toHaveBeenCalledOnce();
+    expect(posSounds.playSuccess).toHaveBeenCalledOnce();
+  });
+
+  /* ─── 7. تسوية دين (debtSettlement: total=0, advancePaid > 0) ─── */
+  it('تسوية دين: total=0 مع مبلغ نقدي → يُنشئ وثيقة payment', async () => {
+    const customer = makeCustomer({ debt: 500 });
+    const cartLogic = makeCartLogic({
+      cart: [],
+      total: 0,
+      cashReceived: 300,
+      paymentMethod: 'cash' as const,
+    });
+    const setDocuments = vi.fn();
+    const props = makeProps({ selectedCustomer: customer, cartLogic, setDocuments });
+
+    await runCheckout(props);
+
+    expect(enqueue).toHaveBeenCalledOnce();
+    const addFn = (setDocuments as Mock).mock.calls[0]![0];
+    const docs = addFn([]);
+    expect(docs[0].type).toBe('payment');
+    expect(docs[0].amount).toBe(300);
+  });
+
+  /* ─── 8. isSubmittingRef=true → يُهمل ─── */
+  it('isSubmittingRef=true: يُهمل الاستدعاء تماماً', async () => {
+    const isSubmittingRef = { current: true };
+    const props = makeProps({ isSubmittingRef });
+
+    await runCheckout(props);
+
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(props.cartLogic.clearCart).not.toHaveBeenCalled();
+  });
+
+  /* ─── 9. دفع منقسم (split) ─── */
+  it('دفع منقسم: يمرّر cashReceived + cardReceived للـ payload', async () => {
+    const customer = makeCustomer();
+    const cartLogic = makeCartLogic({
+      paymentMethod: 'split' as const,
+      cashReceived: 100,
+      cardReceived: 100,
+      total: 200,
+    });
+    const props = makeProps({ selectedCustomer: customer, cartLogic });
+
+    await runCheckout(props);
+
+    expect(enqueue).toHaveBeenCalledOnce();
+    const payload = (enqueue as Mock).mock.calls[0]![0].payload;
+    expect(payload.amountPaid).toBe(100);
+    expect(payload.cardPaid).toBe(100);
+    expect(payload.paymentMethod).toBe('split');
+  });
+
+  /* ─── 10. خطأ INSUFFICIENT_STOCK ─── */
+  it('خطأ INSUFFICIENT_STOCK: يُظهر رسالة خطأ مُترجمة', async () => {
+    (enqueue as Mock).mockRejectedValueOnce({
+      code: 'INSUFFICIENT_STOCK',
+      productName: 'كوفي',
+      available: 0,
+    });
+
+    const props = makeProps();
+    await runCheckout(props);
+
+    expect(notify.error).toHaveBeenCalledOnce();
+    expect((notify.error as Mock).mock.calls[0]![0]).toMatch(/المخزون غير كافٍ/);
+    expect(posSounds.playError).toHaveBeenCalledOnce();
+    expect(props.setIsSubmitting).toHaveBeenLastCalledWith(false);
+  });
+
+  /* ─── 11. خطأ PRICE_BELOW_COST ─── */
+  it('خطأ PRICE_BELOW_COST: يُظهر رسالة خطأ مُترجمة بالاسم', async () => {
+    (enqueue as Mock).mockRejectedValueOnce({
+      code: 'PRICE_BELOW_COST',
+      productName: 'كوفي',
+    });
+
+    const props = makeProps();
+    await runCheckout(props);
+
+    expect(notify.error).toHaveBeenCalledOnce();
+    expect((notify.error as Mock).mock.calls[0]![0]).toMatch(/أقل من سعر الشراء/);
+  });
+
+  /* ─── 12. addChangeToCredit=true → رصيد دائن يُسجَّل في الدفتر ─── */
+  it('addChangeToCredit=true: يستدعي enqueue ويُدرج قيد STC في setLedger', async () => {
+    const customer = makeCustomer({ debt: 0, creditBalance: 0 });
+    // دفع 300 مقابل 200 → صرف 100 → يجب تسجيله كرصيد دائن
+    const cartLogic = makeCartLogic({
+      cashReceived: 300,
+      total: 200,
+      paymentMethod: 'cash' as const,
+    });
+    const setLedger = vi.fn();
+    const props = makeProps({ selectedCustomer: customer, cartLogic, setLedger });
+
+    await runCheckout(props, { addChangeToCredit: true });
+
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(setLedger).toHaveBeenCalledOnce();
+
+    // نتحقق من وجود قيد STC (رصيد دائن إضافي) في الدفتر
+    const addFn = (setLedger as Mock).mock.calls[0]![0];
+    const entries = addFn([]);
+    const stcEntry = entries.find(
+      (e: { description: string }) => e.description === 'رصيد دائن إضافي'
+    );
+    expect(stcEntry).toBeDefined();
+    expect(stcEntry.credit).toBe(100); // الصرف = 300 - 200
+  });
+
+  /* ─── 13. التحقق من الـ idempotencyKey ─── */
+  it('يُمرّر cartSessionId كـ idempotencyKey للـ enqueue', async () => {
+    const props = makeProps({ cartSessionId: 'session-xyz-999' });
+
+    await runCheckout(props);
+
+    expect(enqueue).toHaveBeenCalledOnce();
+    const call = (enqueue as Mock).mock.calls[0]![0];
+    expect(call.idempotencyKey).toBe('session-xyz-999');
+  });
+
+  /* ─── 14. isSubmittingRef يُعاد تعيينه بعد النجاح ─── */
+  it('isSubmittingRef يُعاد إلى false بعد اكتمال العملية بنجاح', async () => {
+    const isSubmittingRef = { current: false };
+    const props = makeProps({ isSubmittingRef });
+
+    await runCheckout(props);
+
+    expect(isSubmittingRef.current).toBe(false);
+    expect(props.setIsSubmitting).toHaveBeenLastCalledWith(false);
+  });
+
+  /* ─── 15. يُنشئ cartSessionId جديداً بعد كل عملية ─── */
+  it('يستدعي setCartSessionId بعد اكتمال البيع بنجاح', async () => {
+    const setCartSessionId = vi.fn();
+    const props = makeProps({ setCartSessionId });
+
+    await runCheckout(props);
+
+    expect(setCartSessionId).toHaveBeenCalledWith('mock-uuid-123');
+  });
+
+  /* ─── 16. split بدون زبون والمبلغ أقل من الإجمالي → يُرفض ─── */
+  it('split بدون زبون والمبلغ أقل من الإجمالي: يُطلق تحذيراً', async () => {
+    const cartLogic = makeCartLogic({
+      paymentMethod: 'split' as const,
+      cashReceived: 50,
+      cardReceived: 50,
+      total: 200, // 100 < 200 → فرق يصبح ديناً → يتطلب زبوناً
+    });
+    const props = makeProps({ selectedCustomer: null, cartLogic });
+
+    await runCheckout(props);
+
+    expect(notify.warning).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+});

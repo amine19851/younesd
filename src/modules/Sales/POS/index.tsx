@@ -465,6 +465,7 @@ export default function POSModule({
         <div className="flex items-center gap-3">
           <button
             onClick={() => window.dispatchEvent(new Event('open-pos-drawer'))}
+            aria-label="فتح القائمة الجانبية"
             className="w-8 h-8 flex items-center justify-center rounded hover:bg-slate-100 text-slate-700 transition-colors"
           >
             <span className="text-xl leading-none font-bold">☰</span>
@@ -473,6 +474,7 @@ export default function POSModule({
             onClick={() =>
               currentShift ? setIsShiftCloseModalOpen(true) : setIsShiftOpenModalOpen(true)
             }
+            aria-label={currentShift ? `إدارة الوردية: ${currentShift.cashier}` : 'افتح الوردية'}
             className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-100' : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-100'}`}
           >
             <span
@@ -484,6 +486,7 @@ export default function POSModule({
             onClick={handleHoldSale}
             disabled={cartLogic.cart.length === 0}
             title="تعليق السلة الحالية (F8)"
+            aria-label="تعليق السلة الحالية (F8)"
             className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
           >
             تعليق السلة (F8)
@@ -491,6 +494,7 @@ export default function POSModule({
           <button
             onClick={() => setIsHeldCartsOpen(true)}
             title="قائمة السلات المعلقة (F9)"
+            aria-label="قائمة السلات المعلقة (F9)"
             className="rounded-lg bg-neutral-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
           >
             السلات المعلقة (F9)
@@ -526,6 +530,7 @@ export default function POSModule({
               )
             }
             title="فتح شاشة العميل المستقلة"
+            aria-label="فتح شاشة العميل المستقلة"
             className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80"
           >
             <Monitor className="w-3.5 h-3.5" />
@@ -536,6 +541,7 @@ export default function POSModule({
           </span>
           <button
             onClick={() => setIsShiftCloseModalOpen(true)}
+            aria-label="إغلاق الوردية"
             className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200"
           >
             إغلاق الوردية
@@ -634,13 +640,6 @@ export default function POSModule({
               F3
             </kbd>
             <span>وضع الإرجاع</span>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-indigo-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
-              F5
-            </kbd>
-            <span>تحديد زبون</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">

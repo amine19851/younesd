@@ -282,6 +282,8 @@ export default function Expenses() {
                   </div>
                   <button
                     onClick={() => handleDeleteTemplate(tpl.id)}
+                    title="حذف القالب"
+                    aria-label="حذف القالب"
                     className="text-slate-300 hover:text-rose-500 transition-colors opacity-0 group-hover:opacity-100"
                   >
                     <Trash2 size={18} />
