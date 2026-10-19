@@ -1,6 +1,7 @@
 require('dotenv').config({ path: __dirname + '/.env' }); // 🔒 حماية المفاتيح السرية
 const express = require('express');
 const path = require('path');
+const fs = require('fs');
 const http = require('http');
 const { PORT } = require('./config/env');
 const { corsMiddleware } = require('./config/cors');
@@ -58,7 +59,12 @@ const aiLimiter = rateLimit({
 
 app.use('/api', globalLimiter);
 app.use(['/api/ai', '/api/ocr', '/api/voice-command', '/api/predictive-restock'], aiLimiter);
-app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
+const { uploadsDir } = require('./config/paths');
+app.use('/uploads', express.static(uploadsDir));
+const legacyUploadsDir = path.join(__dirname, '../public/uploads');
+if (legacyUploadsDir !== uploadsDir && fs.existsSync(legacyUploadsDir)) {
+  app.use('/uploads', express.static(legacyUploadsDir));
+}
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', time: Date.now(), version: process.env.APP_VERSION || 'dev' });
