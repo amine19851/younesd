@@ -28,7 +28,9 @@ export const createSalesSlice: StateCreator<
 
   setCustomers: async (updater: ArrayUpdater<Customer>) => {
     const nextCustomers = typeof updater === 'function' ? updater(get().customers) : updater;
-    set({ customers: nextCustomers.map(parseCustomer) });
+    const parsedCustomers = nextCustomers.map(parseCustomer);
+    set({ customers: parsedCustomers });
+    await safeBulkPut(db.customers, parsedCustomers, 'writing customers to Dexie');
   },
 
   setTransactions: async (updater: ArrayUpdater<Transaction>) => {
