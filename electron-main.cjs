@@ -2,7 +2,7 @@ const { app, BrowserWindow } = require('electron');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
-const { fork } = require('child_process');
+const { spawn } = require('child_process');
 const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
 
 let mainWindow;
@@ -67,8 +67,24 @@ async function createWindow() {
     mainWindow.webContents.openDevTools();
   } else {
     // Wait for the local backend to be healthy before loading
-    await waitForServer(BACKEND_PORT);
-    mainWindow.loadURL(`http://127.0.0.1:${BACKEND_PORT}`);
+    const serverReady = await waitForServer(BACKEND_PORT);
+    if (serverReady) {
+      mainWindow.loadURL(`http://127.0.0.1:${BACKEND_PORT}`);
+    } else {
+      const logPath = path.join(app.getPath('userData'), 'logs', 'backend.log');
+      const errHtml = `<!doctype html>
+<html dir="rtl" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+  <div style="text-align:center;max-width:550px;padding:36px;background:#1e293b;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,0.5);border:1px solid #334155;">
+    <h1 style="color:#ef4444;font-size:24px;margin-bottom:12px;">⚠️ تعذر تشغيل خادم SuperPOS المحلي</h1>
+    <p style="color:#94a3b8;font-size:15px;line-height:1.6;margin-bottom:16px;">لم يتمكن النظام من الاتصال بالخادم المحلي على المنفذ ${BACKEND_PORT}. يرجى التحقق من سجل الأخطاء أدناه.</p>
+    <div style="background:#0f172a;padding:12px;border-radius:8px;font-size:12px;color:#cbd5e1;word-break:break-all;text-align:left;direction:ltr;margin-bottom:20px;border:1px solid #1e293b;">
+      <strong>Log file:</strong><br/>${logPath}
+    </div>
+    <button onclick="location.reload()" style="padding:12px 28px;background:#2563eb;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:15px;font-weight:bold;">إعادة المحاولة</button>
+  </div>
+</html>`;
+      mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(errHtml)}`);
+    }
   }
 
   // Graceful show to prevent flickering
@@ -101,18 +117,54 @@ function startBackend() {
     }
   }
 
-  const serverPath = path.join(__dirname, 'server', 'index.js');
-  backendProcess = fork(serverPath, [], {
+  // Set up production logging to %APPDATA%/logs/backend.log
+  const logDir = path.join(app.getPath('userData'), 'logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  const logFile = path.join(logDir, 'backend.log');
+  const logStream = fs.createWriteStream(logFile, { flags: 'a' });
+
+  let nodeExecutable;
+  let serverPath;
+
+  if (app.isPackaged) {
+    // In packaged production, use bundled node.exe to guarantee 100% ABI match with better-sqlite3 (ADR-BUILD-02)
+    nodeExecutable = path.join(process.resourcesPath, 'bin', 'node.exe');
+    if (!fs.existsSync(nodeExecutable)) {
+      nodeExecutable = 'node'; // Fallback to system node
+    }
+    serverPath = path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'index.js');
+    if (!fs.existsSync(serverPath)) {
+      serverPath = path.join(__dirname, 'server', 'index.js');
+    }
+  } else {
+    nodeExecutable = 'node';
+    serverPath = path.join(__dirname, 'server', 'index.js');
+  }
+
+  logStream.write(
+    `[boot] Starting backend via: ${nodeExecutable} ${serverPath} at ${new Date().toISOString()}\n`
+  );
+
+  backendProcess = spawn(nodeExecutable, [serverPath], {
     env: {
       ...process.env,
       DATABASE_DIR: dbDir,
       PORT: String(BACKEND_PORT),
       NODE_ENV: app.isPackaged ? 'production' : process.env.NODE_ENV || 'development',
     },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
+
+  if (backendProcess.stdout) {
+    backendProcess.stdout.pipe(logStream);
+  }
+  if (backendProcess.stderr) {
+    backendProcess.stderr.pipe(logStream);
+  }
 
   backendProcess.on('error', err => {
     console.error('Failed to start backend process.', err);
+    logStream.write(`[error] Failed to start backend: ${err.message}\n`);
   });
 }
 

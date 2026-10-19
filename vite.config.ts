@@ -84,7 +84,7 @@ export default defineConfig({
     globals: true,
     testTimeout: 10000,
     setupFiles: ['./src/test/setup.ts'],
-    exclude: ['e2e/**', '**/node_modules/**', 'mobile/**', 'dist/**'],
+    exclude: ['e2e/**', '**/node_modules/**', 'mobile/**', 'dist/**', 'release/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'json-summary'],

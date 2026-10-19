@@ -10,6 +10,11 @@ files:
   - 'preload.js'
   - 'electron-db-helper.cjs'
   - 'package.json'
+asarUnpack:
+  - 'server/**/*'
+extraResources:
+  - from: 'bin/win-x64/node.exe'
+    to: 'bin/node.exe'
 win:
   target:
     - nsis
