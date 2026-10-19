@@ -229,7 +229,16 @@ app.get('/download-app', (req, res) => {
 
 // upload-bulk, image fetch helpers+handlers, bulk-auto-categorize moved to aiRoutes.js
 
-// system doctor APIs, settings, network, and ghost-items moved to systemRoutes.js and phoneRoutes.js
+// Serve static client bundle in production (Electron desktop / standalone production server)
+const distPath = path.join(__dirname, '../dist');
+if (require('fs').existsSync(distPath)) {
+  app.use(express.static(distPath));
+  app.use((req, res, next) => {
+    if (req.method !== 'GET') return next();
+    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
+    res.sendFile(path.join(distPath, 'index.html'));
+  });
+}
 
 // central error handler — logs, never crashes silently, returns clean 500
 app.use((err, req, res, _next) => {
