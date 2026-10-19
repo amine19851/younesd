@@ -41,7 +41,9 @@ export const createInventorySlice: StateCreator<
 
   setProducts: async (updater: ArrayUpdater<Product>) => {
     const nextProducts = typeof updater === 'function' ? updater(get().products) : updater;
-    set({ products: nextProducts.map(parseProduct) });
+    const parsedProducts = nextProducts.map(parseProduct);
+    set({ products: parsedProducts });
+    await safeBulkPut(db.products, parsedProducts, 'writing products to Dexie');
   },
 
   upsertProduct: async (product: Product) => {
