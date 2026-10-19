@@ -117,18 +117,44 @@ function startBackend() {
 }
 
 function stopBackendGracefully() {
-  if (backendProcess) {
-    try {
-      if (process.platform === 'win32') {
-        backendProcess.kill();
-      } else {
-        backendProcess.kill('SIGTERM');
+  return new Promise(resolve => {
+    if (!backendProcess) return resolve();
+
+    let finished = false;
+    const finish = () => {
+      if (!finished) {
+        finished = true;
+        backendProcess = null;
+        resolve();
       }
-    } catch (e) {
-      console.error('Error stopping backend:', e);
+    };
+
+    const timer = setTimeout(() => {
+      if (!finished && backendProcess) {
+        try {
+          backendProcess.kill();
+        } catch {
+          /* ignore */
+        }
+        finish();
+      }
+    }, 4000);
+
+    backendProcess.once('exit', () => {
+      clearTimeout(timer);
+      finish();
+    });
+
+    try {
+      if (backendProcess.connected) {
+        backendProcess.send({ type: 'SHUTDOWN' });
+      } else {
+        backendProcess.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
+      }
+    } catch {
+      finish();
     }
-    backendProcess = null;
-  }
+  });
 }
 
 const gotTheLock = app.requestSingleInstanceLock();
@@ -157,8 +183,14 @@ if (!gotTheLock) {
     }
   });
 
-  app.on('will-quit', () => {
-    stopBackendGracefully();
+  let isQuitting = false;
+  app.on('before-quit', async event => {
+    if (!isQuitting) {
+      isQuitting = true;
+      event.preventDefault();
+      await stopBackendGracefully();
+      app.quit();
+    }
   });
 
   app.on('window-all-closed', () => {

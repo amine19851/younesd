@@ -293,6 +293,11 @@ if (process.env.NODE_ENV !== 'test') {
     process.on('SIGHUP', () => shutdown('SIGHUP'));
     process.on('SIGBREAK', () => shutdown('SIGBREAK'));
   }
+  process.on('message', msg => {
+    if (msg && (msg === 'shutdown' || msg.type === 'SHUTDOWN')) {
+      shutdown('IPC_SHUTDOWN');
+    }
+  });
 }
 
 module.exports = { app, server, db };
