@@ -100,3 +100,4 @@ run_retool_architect.bat
 !scripts/reset-admin-pin.bat
 !scripts/start-superpos.bat
 !scripts/prepare-desktop-bin.mjs
+!electron-secret-helper.cjs
