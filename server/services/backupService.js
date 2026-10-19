@@ -1,24 +1,18 @@
 const path = require('path');
 const fs = require('fs');
-const os = require('node:os');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
-const isTest = process.env.NODE_ENV === 'test';
-const backupsDir = isTest
-  ? path.join(os.tmpdir(), 'superpos_test_backups')
-  : path.join(__dirname, '..', 'backups');
-const logsDir = isTest
-  ? path.join(os.tmpdir(), 'superpos_test_logs')
-  : path.join(__dirname, '..', 'logs');
-
-if (!fs.existsSync(backupsDir)) fs.mkdirSync(backupsDir, { recursive: true });
-if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir, { recursive: true });
+const { backupsDir, logsDir } = require('../config/paths');
 
 function logError(context, error) {
   const timestamp = new Date().toISOString();
   const msg = `[${timestamp}] [${context}] ${error.message || error}\n${error.stack || ''}\n\n`;
-  fs.appendFileSync(path.join(logsDir, 'error.log'), msg);
+  try {
+    fs.appendFileSync(path.join(logsDir, 'error.log'), msg);
+  } catch (logErr) {
+    console.error(`[logError-fail] Could not write to error.log: ${logErr.message}`);
+  }
   if (process.env.NODE_ENV !== 'test') {
     console.error(`❌ [${context}] ${error.message}`);
   }

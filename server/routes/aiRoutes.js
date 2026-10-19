@@ -14,6 +14,7 @@ const { upload } = require('../middleware/upload');
 const { processImage } = require('../services/imageService');
 const { stringSimilarity } = require('../utils/stringSimilarity');
 const { GEMINI_API_KEY } = require('../config/env');
+const { uploadsDir } = require('../config/paths');
 
 // io shim so moved handlers keep calling io.emit(...) verbatim
 let _io = null;
@@ -746,9 +747,13 @@ router.get('/fetch-temp-image', requireRole('admin', 'manager'), async (req, res
       return res.status(404).json({ error: 'No images found for this product' });
     }
 
-    const uploadDir = path.join(__dirname, '..', '..', 'public', 'uploads');
+    const uploadDir = uploadsDir;
     if (!fs.existsSync(uploadDir)) {
-      fs.mkdirSync(uploadDir, { recursive: true });
+      try {
+        fs.mkdirSync(uploadDir, { recursive: true });
+      } catch (err) {
+        console.warn(`[aiRoutes] mkdir error: ${err.message}`);
+      }
     }
 
     let success = false;
@@ -819,9 +824,13 @@ router.post(
 
       (async () => {
         try {
-          const uploadDir = path.join(__dirname, '..', '..', 'public', 'uploads');
+          const uploadDir = uploadsDir;
           if (!fs.existsSync(uploadDir)) {
-            fs.mkdirSync(uploadDir, { recursive: true });
+            try {
+              fs.mkdirSync(uploadDir, { recursive: true });
+            } catch (err) {
+              console.warn(`[aiRoutes] mkdir error: ${err.message}`);
+            }
           }
 
           let current = 0;
