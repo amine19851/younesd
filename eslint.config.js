@@ -17,6 +17,7 @@ export default tseslint.config(
     // 'scripts/*.mjs' entry is required (ESLINT-BAREPATTERN-ROOTONLY-01).
     ignores: [
       'dist/**',
+      'release/**',
       'coverage/**',
       'scratch/**',
       'scripts/*.mjs',

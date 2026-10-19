@@ -8,6 +8,7 @@ dist/
 dist
 dist-electron
 release/
+bin/
 build/
 coverage/
 .env
@@ -98,3 +99,4 @@ run_retool_architect.bat
 !scripts/check-no-backup-verify-failed.mjs
 !scripts/reset-admin-pin.bat
 !scripts/start-superpos.bat
+!scripts/prepare-desktop-bin.mjs
