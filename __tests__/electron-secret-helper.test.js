@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import vm from 'vm';
 import { execFileSync } from 'child_process';
 import {
   getSecretPath,
@@ -31,7 +32,7 @@ describe('electron-secret-helper', () => {
     it('resolves <userData>/secrets/jwt.key and never <userData>/data/secrets/jwt.key', () => {
       const resolved = getSecretPath(tempBaseDir);
       const expected = path.join(tempBaseDir, 'secrets', 'jwt.key');
-      expect(resolved).toBe(expected);
+      expect(resolved === expected).toBe(true);
       expect(resolved.includes(path.join('data', 'secrets'))).toBe(false);
     });
 
@@ -46,7 +47,7 @@ describe('electron-secret-helper', () => {
     it('accepts valid 64-character lowercase hex secret with surrounding whitespace', () => {
       const hex64 = 'a'.repeat(64);
       const result = validateSecret(`  \n${hex64}\r\n  `);
-      expect(result.length).toBe(64);
+      expect(result.length === 64).toBe(true);
       expect(result === hex64).toBe(true);
     });
 
@@ -73,8 +74,8 @@ describe('electron-secret-helper', () => {
 
       const secret = getOrCreateDesktopJwtSecret(tempBaseDir);
 
-      expect(typeof secret).toBe('string');
-      expect(secret.length).toBe(64);
+      expect(typeof secret === 'string').toBe(true);
+      expect(secret.length === 64).toBe(true);
       expect(/^[0-9a-fA-F]{64}$/.test(secret)).toBe(true);
       expect(fs.existsSync(expectedPath)).toBe(true);
 
@@ -92,7 +93,7 @@ describe('electron-secret-helper', () => {
       const stat2 = fs.statSync(expectedPath);
 
       expect(secret1 === secret2).toBe(true);
-      expect(stat1.mtimeMs).toBe(stat2.mtimeMs);
+      expect(stat1.mtimeMs === stat2.mtimeMs).toBe(true);
     });
 
     it('3. An independently invoked helper process reuses that key', () => {
@@ -109,7 +110,7 @@ describe('electron-secret-helper', () => {
         encoding: 'utf8',
       }).trim();
 
-      expect(output.length).toBe(64);
+      expect(output.length === 64).toBe(true);
       expect(output === secret1).toBe(true);
     });
 
@@ -133,18 +134,15 @@ describe('electron-secret-helper', () => {
       const secretsDir = path.dirname(keyPath);
       fs.mkdirSync(secretsDir, { recursive: true });
 
-      // Malformed key file
       fs.writeFileSync(keyPath, 'bad-secret-data', { flag: 'w' });
 
       expect(() => getOrCreateDesktopJwtSecret(tempBaseDir)).toThrow(/malformed/);
 
-      // Verify file was NOT overwritten with a generated key
       const stillBad = fs.readFileSync(keyPath, 'utf8');
-      expect(stillBad).toBe('bad-secret-data');
+      expect(stillBad === 'bad-secret-data').toBe(true);
     });
 
-    it('6. Read/write failures propagate rather than producing a fallback', () => {
-      // Simulate unreadable key file (e.g. EACCES on read)
+    it('6. Read failures propagate rather than producing a fallback', () => {
       const keyPath = getSecretPath(tempBaseDir);
       const secretsDir = path.dirname(keyPath);
       fs.mkdirSync(secretsDir, { recursive: true });
@@ -164,15 +162,32 @@ describe('electron-secret-helper', () => {
       readSpy.mockRestore();
     });
 
-    it('7. Exclusive-create collision reuses the existing valid key', () => {
+    it('7. Non-EEXIST write errors fail closed and throw rather than returning an ephemeral secret', () => {
+      const keyPath = getSecretPath(tempBaseDir);
+      const originalWriteFileSync = fs.writeFileSync;
+      const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((p, content, options) => {
+        if (p === keyPath) {
+          const err = new Error('Disk write I/O failure');
+          err.code = 'EIO';
+          throw err;
+        }
+        return originalWriteFileSync(p, content, options);
+      });
+
+      expect(() => getOrCreateDesktopJwtSecret(tempBaseDir)).toThrow(
+        /Failed to persist desktop JWT secret/
+      );
+      expect(fs.existsSync(keyPath)).toBe(false);
+      writeSpy.mockRestore();
+    });
+
+    it('8. Exclusive-create collision reuses the existing valid key', () => {
       const keyPath = getSecretPath(tempBaseDir);
       const validSecret = 'c'.repeat(64);
 
-      // Simulate a collision where writeFileSync throws EEXIST after directory creation
       const originalWriteFileSync = fs.writeFileSync;
       vi.spyOn(fs, 'writeFileSync').mockImplementation((p, content, options) => {
         if (p === keyPath) {
-          // Concurrently write the file, then throw EEXIST
           originalWriteFileSync(p, validSecret + '\n', { flag: 'w' });
           const err = new Error('File already exists');
           err.code = 'EEXIST';
@@ -185,48 +200,238 @@ describe('electron-secret-helper', () => {
       expect(secret === validSecret).toBe(true);
     });
 
-    it('8. Requested permissions: directory requested with 0700 and file with 0600', () => {
+    it('9. Requested permissions: directory requested with mode 0700 and file with mode 0600 and flag wx', () => {
       const keyPath = getSecretPath(tempBaseDir);
+      const secretsDir = path.dirname(keyPath);
+
+      let capturedMkdirOptions;
+      const originalMkdirSync = fs.mkdirSync;
+      const mkdirSpy = vi.spyOn(fs, 'mkdirSync').mockImplementation((p, options) => {
+        if (p === secretsDir) {
+          capturedMkdirOptions = options;
+        }
+        return originalMkdirSync(p, options);
+      });
+
+      let capturedWriteOptions;
+      const originalWriteFileSync = fs.writeFileSync;
+      const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((p, content, options) => {
+        if (p === keyPath) {
+          capturedWriteOptions = options;
+        }
+        return originalWriteFileSync(p, content, options);
+      });
+
       getOrCreateDesktopJwtSecret(tempBaseDir);
 
+      // Verify explicit requested options on all platforms
+      expect(Boolean(capturedMkdirOptions)).toBe(true);
+      expect(capturedMkdirOptions.recursive).toBe(true);
+      expect(capturedMkdirOptions.mode).toBe(0o700);
+
+      expect(Boolean(capturedWriteOptions)).toBe(true);
+      expect(capturedWriteOptions.flag).toBe('wx');
+      expect(capturedWriteOptions.mode).toBe(0o600);
+
+      // Actual POSIX stat assertions are platform-conditional.
+      // Note: POSIX mode bits are not enforced by Windows filesystem ACLs.
       if (process.platform !== 'win32') {
         const fileStat = fs.statSync(keyPath);
-        const dirStat = fs.statSync(path.dirname(keyPath));
-
-        // Mask off file type bits
-        const fileMode = fileStat.mode & 0o777;
-        const dirMode = dirStat.mode & 0o777;
-
-        expect(fileMode).toBe(0o600);
-        expect(dirMode).toBe(0o700);
+        const dirStat = fs.statSync(secretsDir);
+        expect((fileStat.mode & 0o777) === 0o600).toBe(true);
+        expect((dirStat.mode & 0o777) === 0o700).toBe(true);
       } else {
-        // On Windows, verify that the file and directory exist and are accessible
         expect(fs.existsSync(keyPath)).toBe(true);
-        expect(fs.existsSync(path.dirname(keyPath))).toBe(true);
+        expect(fs.existsSync(secretsDir)).toBe(true);
       }
+
+      mkdirSpy.mockRestore();
+      writeSpy.mockRestore();
     });
   });
 
-  describe('Packaging vs Development behavior contract', () => {
-    it('packaged mode obtains key and injects it into child environment', () => {
-      const secret = getOrCreateDesktopJwtSecret(tempBaseDir);
-      const childEnv = {
-        PORT: '3000',
-        NODE_ENV: 'production',
-        JWT_SECRET: secret,
-      };
+  describe('electron-main.cjs startup path integration (VM execution)', () => {
+    function executeElectronMain({ isPackaged, inheritedEnv = {}, mockHelperImpl = null }) {
+      return new Promise(resolve => {
+        const electronMainPath = path.resolve(__dirname, '..', 'electron-main.cjs');
+        const code = fs.readFileSync(electronMainPath, 'utf8');
 
-      expect(typeof childEnv.JWT_SECRET).toBe('string');
-      expect(childEnv.JWT_SECRET.length).toBe(64);
-      expect(childEnv.JWT_SECRET === secret).toBe(true);
+        let secretHelperCallArg = null;
+        let secretHelperCalled = false;
+        const defaultSecret = 'b'.repeat(64);
+
+        const helperMock = {
+          getOrCreateDesktopJwtSecret: vi.fn(arg => {
+            secretHelperCalled = true;
+            secretHelperCallArg = arg;
+            if (mockHelperImpl) {
+              return mockHelperImpl(arg);
+            }
+            return defaultSecret;
+          }),
+        };
+
+        const spawnCalls = [];
+        const mockChild = {
+          stdout: { pipe: vi.fn() },
+          stderr: { pipe: vi.fn() },
+          on: vi.fn(),
+          kill: vi.fn(),
+          once: vi.fn(),
+          connected: false,
+        };
+
+        const mockSpawn = vi.fn((cmd, args, opts) => {
+          spawnCalls.push({ cmd, args, opts });
+          return mockChild;
+        });
+
+        const mockApp = {
+          isPackaged,
+          getPath: vi.fn(name => {
+            if (name === 'userData') return tempBaseDir;
+            return path.join(tempBaseDir, name);
+          }),
+          requestSingleInstanceLock: vi.fn(() => true),
+          whenReady: vi.fn(() => Promise.resolve()),
+          on: vi.fn(),
+          quit: vi.fn(),
+        };
+
+        class MockBrowserWindow {
+          constructor() {
+            this.webContents = { openDevTools: vi.fn() };
+          }
+          loadURL = vi.fn();
+          once = vi.fn();
+          on = vi.fn();
+          show = vi.fn();
+          maximize = vi.fn();
+          static getAllWindows() {
+            return [];
+          }
+        }
+
+        const mockHttp = {
+          get: vi.fn((url, cb) => {
+            cb({ statusCode: 200 });
+            return {
+              on: vi.fn(),
+              setTimeout: vi.fn(),
+              destroy: vi.fn(),
+            };
+          }),
+        };
+
+        const capturedConsole = {
+          log: vi.fn(),
+          warn: vi.fn(),
+          error: vi.fn(),
+        };
+
+        const sandbox = {
+          require: id => {
+            if (id === 'electron') return { app: mockApp, BrowserWindow: MockBrowserWindow };
+            if (id === 'child_process') return { spawn: mockSpawn };
+            if (id === 'http') return mockHttp;
+            if (id === './electron-db-helper.cjs') return require('../electron-db-helper.cjs');
+            if (id === './electron-secret-helper.cjs') return helperMock;
+            if (id === 'electron-updater') throw new Error('electron-updater not available');
+            return require(id);
+          },
+          process: {
+            ...process,
+            platform: process.platform,
+            env: {
+              PORT: '3000',
+              ...inheritedEnv,
+            },
+            resourcesPath: path.join(tempBaseDir, 'resources'),
+          },
+          __dirname: path.resolve(__dirname, '..'),
+          __filename: electronMainPath,
+          console: capturedConsole,
+          setTimeout,
+          clearTimeout,
+          Buffer,
+          Date,
+          Promise,
+          encodeURIComponent,
+        };
+
+        vm.createContext(sandbox);
+        vm.runInContext(code, sandbox);
+
+        setImmediate(() => {
+          resolve({
+            secretHelperCalled,
+            secretHelperCallArg,
+            spawnCalls,
+            capturedConsole,
+            mockApp,
+            defaultSecret,
+          });
+        });
+      });
+    }
+
+    it('1. Packaged startup calls secret helper with base userData and injects helper key into spawn', async () => {
+      const syntheticInheritedSecret = 'c'.repeat(64);
+      const result = await executeElectronMain({
+        isPackaged: true,
+        inheritedEnv: { JWT_SECRET: syntheticInheritedSecret },
+      });
+
+      // Assert secret helper was called with base userData directory
+      expect(result.secretHelperCalled).toBe(true);
+      expect(result.secretHelperCallArg === tempBaseDir).toBe(true);
+
+      // Assert spawn was executed with the helper key, overriding the inherited secret
+      expect(result.spawnCalls.length === 1).toBe(true);
+      const spawnedEnv = result.spawnCalls[0].opts.env;
+      expect(typeof spawnedEnv.JWT_SECRET === 'string').toBe(true);
+      expect(spawnedEnv.JWT_SECRET === result.defaultSecret).toBe(true);
+      expect(spawnedEnv.JWT_SECRET !== syntheticInheritedSecret).toBe(true);
+      expect(spawnedEnv.NODE_ENV === 'production').toBe(true);
     });
 
-    it('development mode does not create desktop secret in userData', () => {
-      const devUserDataDir = path.join(tempBaseDir, 'dev-user-data');
-      const secretFile = getSecretPath(devUserDataDir);
+    it('2. Development startup does not call secret helper and preserves inherited environment behavior', async () => {
+      const devSyntheticSecret = 'd'.repeat(64);
+      const result = await executeElectronMain({
+        isPackaged: false,
+        inheritedEnv: { JWT_SECRET: devSyntheticSecret },
+      });
 
-      // In development mode, electron-main.cjs does not call getOrCreateDesktopJwtSecret
-      expect(fs.existsSync(secretFile)).toBe(false);
+      // Assert secret helper was NEVER called in development mode
+      expect(result.secretHelperCalled).toBe(false);
+      expect(result.secretHelperCallArg === null).toBe(true);
+
+      // Assert spawn preserves inherited environment and NODE_ENV is development
+      expect(result.spawnCalls.length === 1).toBe(true);
+      const spawnedEnv = result.spawnCalls[0].opts.env;
+      expect(spawnedEnv.JWT_SECRET === devSyntheticSecret).toBe(true);
+      expect(spawnedEnv.NODE_ENV === 'development').toBe(true);
+    });
+
+    it('3. Helper failure in packaged mode prevents backend spawn and produces no secret disclosure', async () => {
+      const result = await executeElectronMain({
+        isPackaged: true,
+        mockHelperImpl: () => {
+          throw new Error('Storage device write-protected or unreadable');
+        },
+      });
+
+      // Assert secret helper was invoked and threw
+      expect(result.secretHelperCalled).toBe(true);
+
+      // Assert backend spawn was PREVENTED
+      expect(result.spawnCalls.length === 0).toBe(true);
+
+      // Assert error logged without secret disclosure
+      expect(result.capturedConsole.error).toHaveBeenCalled();
+      const loggedErrorText = result.capturedConsole.error.mock.calls.flat().join(' ');
+      expect(loggedErrorText.includes('Storage device write-protected or unreadable')).toBe(true);
+      expect(loggedErrorText.includes(result.defaultSecret)).toBe(false);
     });
   });
 });
