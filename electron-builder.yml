@@ -13,6 +13,7 @@ files:
   - 'package.json'
 asarUnpack:
   - 'server/**/*'
+  - 'dist/**/*'
 extraResources:
   - from: 'bin/win-x64/node.exe'
     to: 'bin/node.exe'
