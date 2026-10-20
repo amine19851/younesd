@@ -9,6 +9,7 @@ files:
   - 'electron-main.cjs'
   - 'preload.js'
   - 'electron-db-helper.cjs'
+  - 'electron-secret-helper.cjs'
   - 'package.json'
 asarUnpack:
   - 'server/**/*'

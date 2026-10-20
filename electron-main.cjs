@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
+const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
 
 let mainWindow;
 let backendProcess = null;
@@ -123,6 +124,17 @@ function startBackend() {
   const logFile = path.join(logDir, 'backend.log');
   const logStream = fs.createWriteStream(logFile, { flags: 'a' });
 
+  let desktopJwtSecret;
+  if (app.isPackaged) {
+    try {
+      desktopJwtSecret = getOrCreateDesktopJwtSecret(app.getPath('userData'));
+    } catch (secretErr) {
+      logStream.write(`[error] Failed to prepare desktop JWT secret: ${secretErr.message}\n`);
+      console.error('Failed to prepare desktop JWT secret:', secretErr.message);
+      return;
+    }
+  }
+
   let nodeExecutable;
   let serverPath;
 
@@ -145,13 +157,19 @@ function startBackend() {
     `[boot] Starting backend via: ${nodeExecutable} ${serverPath} at ${new Date().toISOString()}\n`
   );
 
+  const childEnv = {
+    ...process.env,
+    DATABASE_DIR: dbDir,
+    PORT: String(BACKEND_PORT),
+    NODE_ENV: app.isPackaged ? 'production' : process.env.NODE_ENV || 'development',
+  };
+
+  if (app.isPackaged && desktopJwtSecret) {
+    childEnv.JWT_SECRET = desktopJwtSecret;
+  }
+
   backendProcess = spawn(nodeExecutable, [serverPath], {
-    env: {
-      ...process.env,
-      DATABASE_DIR: dbDir,
-      PORT: String(BACKEND_PORT),
-      NODE_ENV: app.isPackaged ? 'production' : process.env.NODE_ENV || 'development',
-    },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
 
