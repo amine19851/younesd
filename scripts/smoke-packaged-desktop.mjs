@@ -10,6 +10,61 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
 /**
+ * Validates the asarUnpack section specifically within electron-builder configuration.
+ * Does not rely on external YAML parsers.
+ */
+export function validateAsarUnpackConfig(yamlContent) {
+  if (typeof yamlContent !== 'string' || !yamlContent.trim()) {
+    throw new Error('YAML content must be a non-empty string.');
+  }
+
+  // Extract the asarUnpack section specifically
+  const unpackMatch = yamlContent.match(/(?:^|\n)asarUnpack:\s*\n((?:[ \t]+-[^\n]*\n?)+)/);
+  if (!unpackMatch) {
+    throw new Error('Missing asarUnpack section in electron-builder configuration.');
+  }
+
+  const unpackEntries = unpackMatch[1]
+    .split('\n')
+    .map(line =>
+      line
+        .replace(/^[ \t]*-[ \t]*['"]?/, '')
+        .replace(/['"]?\s*$/, '')
+        .trim()
+    )
+    .filter(Boolean);
+
+  if (!unpackEntries.includes('server/**/*')) {
+    throw new Error('asarUnpack section is missing required entry: server/**/*');
+  }
+  if (!unpackEntries.includes('dist/**/*')) {
+    throw new Error('asarUnpack section is missing required entry: dist/**/*');
+  }
+
+  // Also verify dist is included in files
+  const filesMatch = yamlContent.match(/(?:^|\n)files:\s*\n((?:[ \t]+-[^\n]*\n?)+)/);
+  if (!filesMatch) {
+    throw new Error('Missing files section in electron-builder configuration.');
+  }
+
+  const filesEntries = filesMatch[1]
+    .split('\n')
+    .map(line =>
+      line
+        .replace(/^[ \t]*-[ \t]*['"]?/, '')
+        .replace(/['"]?\s*$/, '')
+        .trim()
+    )
+    .filter(Boolean);
+
+  if (!filesEntries.includes('dist/**/*')) {
+    throw new Error('files section is missing required entry: dist/**/*');
+  }
+
+  return { unpackEntries, filesEntries };
+}
+
+/**
  * Validates existence of required packaged payload paths on the real filesystem.
  * Fails closed on any missing artifact.
  */
@@ -47,43 +102,56 @@ export function validatePackagePaths(resourcesDir) {
 
 /**
  * Executes the bundled node.exe and asserts version matches repository .nvmrc.
- * Does not fall back to system Node.
+ * Does not fall back to system Node. Fails closed if .nvmrc is missing or empty.
  */
 export function validateBundledNodeVersion(bundledNodeExe, nvmrcPath) {
-  if (!fs.existsSync(bundledNodeExe)) {
+  if (!bundledNodeExe || !fs.existsSync(bundledNodeExe)) {
     throw new Error(`Bundled node executable not found at: ${bundledNodeExe}`);
   }
 
-  let expectedVersion = '';
-  if (nvmrcPath && fs.existsSync(nvmrcPath)) {
-    expectedVersion = fs.readFileSync(nvmrcPath, 'utf8').trim();
+  if (!nvmrcPath || !fs.existsSync(nvmrcPath)) {
+    throw new Error(`Required .nvmrc file not found at: ${nvmrcPath}`);
+  }
+
+  const expectedVersion = fs.readFileSync(nvmrcPath, 'utf8').trim();
+  if (!expectedVersion) {
+    throw new Error(`Required .nvmrc file at ${nvmrcPath} is empty.`);
   }
 
   let rawVersion;
   try {
     rawVersion = execFileSync(bundledNodeExe, ['-v'], {
       encoding: 'utf8',
+      timeout: 15000,
       env: {
         PATH: process.env.PATH || '',
         SystemRoot: process.env.SystemRoot || '',
+        TEMP: process.env.TEMP || '',
+        TMP: process.env.TMP || '',
       },
     }).trim();
   } catch (err) {
     throw new Error(`Failed to execute bundled node.exe: ${err.message}`);
   }
 
-  if (expectedVersion) {
-    const normalizedExpected = expectedVersion.startsWith('v')
-      ? expectedVersion
-      : `v${expectedVersion}`;
-    if (rawVersion !== normalizedExpected) {
-      throw new Error(
-        `Bundled Node version mismatch: expected ${normalizedExpected}, got ${rawVersion}`
-      );
-    }
+  const normalizedExpected = expectedVersion.startsWith('v')
+    ? expectedVersion
+    : `v${expectedVersion}`;
+  if (rawVersion !== normalizedExpected) {
+    throw new Error(
+      `Bundled Node version mismatch: expected ${normalizedExpected}, got ${rawVersion}`
+    );
   }
 
   return rawVersion;
+}
+
+/**
+ * Checks whether childPath is strictly within parentPath using canonical paths.
+ */
+export function isSubpath(parentPath, childPath) {
+  const rel = path.relative(path.resolve(parentPath), path.resolve(childPath));
+  return !rel.startsWith('..') && !path.isAbsolute(rel) && rel !== '';
 }
 
 /**
@@ -162,9 +230,12 @@ export function validatePackagedNativeDependencies(bundledNodeExe, resourcesDir)
     outputRaw = execFileSync(bundledNodeExe, ['-e', testScript], {
       cwd: os.tmpdir(),
       encoding: 'utf8',
+      timeout: 15000,
       env: {
         PATH: process.env.PATH || '',
         SystemRoot: process.env.SystemRoot || '',
+        TEMP: process.env.TEMP || '',
+        TMP: process.env.TMP || '',
       },
     }).trim();
   } catch (runErr) {
@@ -188,12 +259,23 @@ export function validatePackagedNativeDependencies(bundledNodeExe, resourcesDir)
     throw new Error('Packaged better-sqlite3 in-memory query failed to return expected result.');
   }
 
-  const resolvedPkgPath = path.resolve(parsed.resolvedPkg);
-  const resolvedResourcesPath = path.resolve(resourcesDir);
+  const realResources = fs.realpathSync(path.resolve(resourcesDir));
+  const realPkg = fs.realpathSync(path.resolve(parsed.resolvedPkg));
 
-  if (!resolvedPkgPath.startsWith(resolvedResourcesPath)) {
+  if (!isSubpath(realResources, realPkg)) {
     throw new Error(
-      `Packaged better-sqlite3 resolved outside package resources directory!\n  Resolved: ${resolvedPkgPath}\n  Package:  ${resolvedResourcesPath}`
+      `Packaged better-sqlite3 resolved outside package resources directory!\n  Resolved: ${realPkg}\n  Package:  ${realResources}`
+    );
+  }
+
+  if (!parsed.nativeBinding) {
+    throw new Error('Native addon (better_sqlite3.node) could not be resolved in package.');
+  }
+
+  const realNative = fs.realpathSync(path.resolve(parsed.nativeBinding));
+  if (!isSubpath(realResources, realNative)) {
+    throw new Error(
+      `Packaged native addon resolved outside package resources directory!\n  Resolved: ${realNative}\n  Package:  ${realResources}`
     );
   }
 
@@ -201,26 +283,54 @@ export function validatePackagedNativeDependencies(bundledNodeExe, resourcesDir)
 }
 
 /**
- * Asserts that an asset HTTP response corresponds to a real disk file and is not the SPA fallback.
+ * Asserts that an asset HTTP response has appropriate MIME type, is not HTML fallback,
+ * and matches the actual package file on disk byte-for-byte.
  */
-export function validateAssetResponse(urlPath, contentType, bodyBuffer, expectedDiskPath) {
-  if (contentType && contentType.includes('text/html')) {
-    throw new Error(
-      `Asset ${urlPath} returned Content-Type text/html (SPA fallback detected instead of actual asset).`
-    );
+export function validateAssetResponse(urlPath, rawContentType, bodyBuffer, expectedDiskPath) {
+  if (!rawContentType || typeof rawContentType !== 'string' || !rawContentType.trim()) {
+    throw new Error(`Asset ${urlPath} is missing required Content-Type header.`);
   }
 
-  const textPreview = bodyBuffer.subarray(0, 100).toString('utf8').trim().toLowerCase();
-  if (textPreview.startsWith('<!doctype') || textPreview.startsWith('<html')) {
-    throw new Error(`Asset ${urlPath} returned HTML markup instead of asset content.`);
+  const mimeType = rawContentType.split(';')[0].trim().toLowerCase();
+
+  // Validate MIME type based on requested resource
+  if (urlPath.endsWith('.js')) {
+    const validJsTypes = ['application/javascript', 'text/javascript', 'application/x-javascript'];
+    if (!validJsTypes.includes(mimeType)) {
+      throw new Error(
+        `Invalid Content-Type "${rawContentType}" for JavaScript asset ${urlPath}. Expected application/javascript or text/javascript.`
+      );
+    }
+  } else if (urlPath.endsWith('.css')) {
+    if (mimeType !== 'text/css') {
+      throw new Error(
+        `Invalid Content-Type "${rawContentType}" for CSS asset ${urlPath}. Expected text/css.`
+      );
+    }
+  } else if (urlPath === '/' || urlPath.endsWith('.html')) {
+    if (mimeType !== 'text/html') {
+      throw new Error(
+        `Invalid Content-Type "${rawContentType}" for HTML document ${urlPath}. Expected text/html.`
+      );
+    }
   }
 
+  // Reject HTML fallback bodies for static assets
+  const isHtmlTarget = urlPath === '/' || urlPath.endsWith('.html');
+  if (!isHtmlTarget && bodyBuffer && bodyBuffer.length > 0) {
+    const textPreview = bodyBuffer.subarray(0, 100).toString('utf8').trim().toLowerCase();
+    if (textPreview.startsWith('<!doctype') || textPreview.startsWith('<html')) {
+      throw new Error(`Asset ${urlPath} returned HTML markup instead of asset content.`);
+    }
+  }
+
+  // Validate byte-for-byte match against package disk artifact
   if (expectedDiskPath) {
     if (!fs.existsSync(expectedDiskPath)) {
       throw new Error(`Expected asset file does not exist on disk: ${expectedDiskPath}`);
     }
     const diskContent = fs.readFileSync(expectedDiskPath);
-    if (!diskContent.equals(bodyBuffer)) {
+    if (!bodyBuffer || !diskContent.equals(bodyBuffer)) {
       throw new Error(`Asset ${urlPath} content does not match package file on disk.`);
     }
   }
@@ -228,7 +338,10 @@ export function validateAssetResponse(urlPath, contentType, bodyBuffer, expected
   return true;
 }
 
-function getFreePort() {
+/**
+ * Finds an available TCP port on 127.0.0.1.
+ */
+export function getFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
     srv.listen(0, '127.0.0.1', () => {
@@ -239,85 +352,193 @@ function getFreePort() {
   });
 }
 
-function fetchHttp(url, timeoutMs = 15000) {
+/**
+ * Executes an HTTP GET request with an absolute overall deadline.
+ */
+export function fetchHttp(url, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
     const start = Date.now();
-    function tryRequest() {
+    let settled = false;
+    let activeReq = null;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        if (activeReq) {
+          try {
+            activeReq.destroy();
+          } catch {
+            /* ignore */
+          }
+        }
+        reject(new Error(`Absolute HTTP timeout of ${timeoutMs}ms exceeded for ${url}`));
+      }
+    }, timeoutMs);
+
+    function attempt() {
+      if (settled) return;
+
       const req = http.get(url, res => {
         const chunks = [];
         res.on('data', c => chunks.push(c));
         res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
           resolve({
             statusCode: res.statusCode,
             headers: res.headers,
             body: Buffer.concat(chunks),
           });
         });
+        res.on('error', err => {
+          if (settled) return;
+          if (Date.now() - start + 250 < timeoutMs) {
+            setTimeout(attempt, 250);
+          } else {
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          }
+        });
       });
-      req.on('error', err => {
-        if (Date.now() - start > timeoutMs) {
-          return reject(new Error(`HTTP request to ${url} timed out: ${err.message}`));
-        }
-        setTimeout(tryRequest, 250);
-      });
+
+      activeReq = req;
       req.setTimeout(5000, () => {
         req.destroy();
       });
+
+      req.on('error', err => {
+        if (settled) return;
+        if (Date.now() - start + 250 < timeoutMs) {
+          setTimeout(attempt, 250);
+        } else {
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error(`HTTP request to ${url} failed: ${err.message}`));
+        }
+      });
     }
-    tryRequest();
+
+    attempt();
   });
 }
 
-function shutdownChildViaIPC(child, timeoutMs = 8000) {
-  return new Promise((resolve, reject) => {
-    if (!child || child.exitCode !== null) {
-      return resolve({
-        exitCode: child ? child.exitCode : null,
-        signal: child ? child.signalCode : null,
-        forcedTermination: false,
+/**
+ * Manages child process lifecycle, error tracking, and graceful IPC shutdown.
+ */
+export class ManagedProcess {
+  constructor(child) {
+    this.child = child;
+    this.error = null;
+    this.exitCode = null;
+    this.signal = null;
+    this.closed = false;
+    this.stdout = '';
+    this.stderr = '';
+    this.allLogs = '';
+
+    this.closedPromise = new Promise(resolve => {
+      this._resolveClosed = resolve;
+    });
+
+    if (!child) return;
+
+    child.on('error', err => {
+      this.error = err;
+    });
+
+    child.on('exit', (code, sig) => {
+      this.exitCode = code;
+      this.signal = sig;
+    });
+
+    child.on('close', (code, sig) => {
+      this.exitCode = code;
+      this.signal = sig;
+      this.closed = true;
+      this._resolveClosed({ exitCode: code, signal: sig });
+    });
+
+    if (child.stdout) {
+      child.stdout.on('data', d => {
+        const text = d.toString();
+        this.stdout += text;
+        this.allLogs += text;
       });
+    }
+
+    if (child.stderr) {
+      child.stderr.on('data', d => {
+        const text = d.toString();
+        this.stderr += text;
+        this.allLogs += text;
+      });
+    }
+  }
+
+  isAlive() {
+    return !this.closed && this.child && this.child.exitCode === null;
+  }
+
+  async shutdown(timeoutMs = 8000) {
+    if (this.closed) {
+      return {
+        exitCode: this.exitCode,
+        signal: this.signal,
+        forcedTermination: false,
+      };
     }
 
     let forcedTermination = false;
-    const timer = setTimeout(() => {
-      if (child.exitCode === null) {
-        forcedTermination = true;
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          /* ignore */
-        }
-      }
-    }, timeoutMs);
+    let timer = null;
 
-    child.once('exit', (code, signal) => {
-      clearTimeout(timer);
-      if (forcedTermination) {
-        return reject(
-          new Error(
-            `Child process failed to exit gracefully within ${timeoutMs}ms and required forced termination.`
-          )
-        );
-      }
-      resolve({
-        exitCode: code,
-        signal,
-        forcedTermination: false,
-      });
+    const timeoutPromise = new Promise(resolve => {
+      timer = setTimeout(() => {
+        forcedTermination = true;
+        resolve('TIMEOUT');
+      }, timeoutMs);
     });
 
     try {
-      if (child.connected) {
-        child.send({ type: 'SHUTDOWN' });
+      if (this.child.connected) {
+        this.child.send({ type: 'SHUTDOWN' });
       } else {
         forcedTermination = true;
-        child.kill();
+        this.child.kill();
       }
     } catch {
       forcedTermination = true;
-      child.kill();
+      this.child.kill();
     }
-  });
+
+    const outcome = await Promise.race([this.closedPromise, timeoutPromise]);
+    clearTimeout(timer);
+
+    if (outcome === 'TIMEOUT') {
+      try {
+        this.child.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
+
+      // Secondary bounded wait for process close after SIGKILL
+      const killTimer = new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error('Process failed to close within deadline after SIGKILL.')),
+          5000
+        )
+      );
+
+      await Promise.race([this.closedPromise, killTimer]);
+    }
+
+    return {
+      exitCode: this.exitCode,
+      signal: this.signal,
+      forcedTermination,
+    };
+  }
 }
 
 /**
@@ -373,31 +594,42 @@ export function loadPackagedSecretHelper(resourcesDir, tempRunDir) {
 
 /**
  * Runs the full packaged desktop runtime smoke test against an unpacked resources directory.
+ * Supports injected options for thorough in-process testing.
  */
 export async function runPackagedSmoke(resourcesDir, options = {}) {
   const startTime = Date.now();
   console.log('[smoke-desktop] Starting packaged desktop runtime smoke test...');
   console.log(`[smoke-desktop] Target resources directory: ${resourcesDir}`);
 
-  if (process.platform !== 'win32') {
+  if (process.platform !== 'win32' && !options.skipPlatformCheck) {
     throw new Error(
       `Packaged desktop smoke test targets Windows artifacts; current platform is ${process.platform}.`
     );
   }
 
+  const validatePathsFn = options.validatePathsFn || validatePackagePaths;
+  const validateNodeFn = options.validateNodeFn || validateBundledNodeVersion;
+  const validateNativeFn = options.validateNativeFn || validatePackagedNativeDependencies;
+  const scanPollutionFn = options.scanPollutionFn || scanForPayloadPollution;
+  const loadSecretHelperFn = options.loadSecretHelperFn || loadPackagedSecretHelper;
+  const getFreePortFn = options.getFreePortFn || getFreePort;
+  const fetchHttpFn = options.fetchHttpFn || fetchHttp;
+  const spawnFn = options.spawnFn || spawn;
+
   // 1. Filesystem presence
-  const paths = validatePackagePaths(resourcesDir);
+  const paths = validatePathsFn(resourcesDir);
   console.log(
     '[smoke-desktop] 1. Filesystem presence: verified (node.exe, server/index.js, dist/index.html).'
   );
 
   // 2. Bundled Node version
-  const rootNvmrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.nvmrc');
-  const nodeVersion = validateBundledNodeVersion(paths.nodeExe, rootNvmrc);
+  const nvmrcPath =
+    options.nvmrcPath || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.nvmrc');
+  const nodeVersion = validateNodeFn(paths.nodeExe, nvmrcPath);
   console.log(`[smoke-desktop] 2. Bundled Node version: ${nodeVersion} (matches .nvmrc).`);
 
   // 3. Native ABI and package dependency resolution
-  const nativeCheck = validatePackagedNativeDependencies(paths.nodeExe, resourcesDir);
+  const nativeCheck = validateNativeFn(paths.nodeExe, resourcesDir);
   console.log(
     `[smoke-desktop] 3. Native ABI compatibility: better-sqlite3 loaded and queried in-memory successfully.`
   );
@@ -405,7 +637,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
   console.log(`[smoke-desktop]    Native addon:    ${nativeCheck.nativeBinding || 'standard'}`);
 
   // 4. Payload pollution check
-  const pollution = scanForPayloadPollution(resourcesDir);
+  const pollution = scanPollutionFn(resourcesDir);
   if (pollution.length > 0) {
     throw new Error(`Unexpected payload pollution detected: ${pollution.join(', ')}`);
   }
@@ -419,12 +651,12 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
   const tempDbDir = path.join(tempUserData, 'data');
   fs.mkdirSync(tempDbDir, { recursive: true });
 
-  let childProcess = null;
-  let capturedLogs = '';
+  let managedChild = null;
   let secretKey = '';
+  let runSuccess = false;
 
   try {
-    const helper = loadPackagedSecretHelper(resourcesDir, tempRunDir);
+    const helper = loadSecretHelperFn(resourcesDir, tempRunDir);
     secretKey = helper.getOrCreateDesktopJwtSecret(tempUserData);
     const isHex64 = typeof secretKey === 'string' && /^[0-9a-fA-F]{64}$/.test(secretKey);
     console.log(
@@ -432,7 +664,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     );
     if (!isHex64) throw new Error('Helper generated an invalid secret key format.');
 
-    const testPort = await getFreePort();
+    const testPort = await getFreePortFn();
     console.log(`[smoke-desktop]    Assigned test port: ${testPort}`);
 
     // 6. Launch packaged backend
@@ -448,29 +680,42 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
       HOST: '127.0.0.1',
     };
 
-    childProcess = spawn(paths.nodeExe, [paths.serverIndex], {
+    const rawChild = spawnFn(paths.nodeExe, [paths.serverIndex], {
       cwd: tempRunDir,
       env: minimalEnv,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
 
-    childProcess.stdout.on('data', d => {
-      capturedLogs += d.toString();
-    });
-    childProcess.stderr.on('data', d => {
-      capturedLogs += d.toString();
-    });
+    managedChild = new ManagedProcess(rawChild);
 
-    childProcess.on('error', err => {
-      console.error('[smoke-desktop] Backend process spawn error:', err.message);
-    });
+    // Promptly verify spawn did not error immediately
+    if (managedChild.error) {
+      throw new Error(`Backend process spawn error: ${managedChild.error.message}`);
+    }
 
     // 7. Assert HTTP responses
     const healthUrl = `http://127.0.0.1:${testPort}/api/health`;
-    const healthRes = await fetchHttp(healthUrl, 20000);
-    if (healthRes.statusCode !== 200) {
-      throw new Error(`GET /api/health returned HTTP ${healthRes.statusCode}`);
-    }
+
+    // Wait for health check while monitoring for premature exit
+    const healthRes = await (async () => {
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        if (!managedChild.isAlive()) {
+          throw new Error(
+            `Backend process exited prematurely with code ${managedChild.exitCode} before becoming healthy.\nOutput:\n${managedChild.allLogs}`
+          );
+        }
+        try {
+          const res = await fetchHttpFn(healthUrl, 1000);
+          if (res.statusCode === 200) return res;
+        } catch {
+          // Retry until deadline
+        }
+        await new Promise(r => setTimeout(r, 200));
+      }
+      throw new Error(`Backend process failed to respond to /api/health within 20s.`);
+    })();
+
     const healthJson = JSON.parse(healthRes.body.toString('utf8'));
     if (healthJson.status !== 'ok') {
       throw new Error(`GET /api/health JSON status is not 'ok': ${healthJson.status}`);
@@ -478,19 +723,21 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     console.log(`[smoke-desktop] 7a. GET /api/health: HTTP 200 (status: ok).`);
 
     const rootUrl = `http://127.0.0.1:${testPort}/`;
-    const rootRes = await fetchHttp(rootUrl, 10000);
+    const rootRes = await fetchHttpFn(rootUrl, 10000);
     if (rootRes.statusCode !== 200) {
       throw new Error(`GET / returned HTTP ${rootRes.statusCode}`);
     }
-    const rootContentType = rootRes.headers['content-type'] || '';
-    if (!rootContentType.includes('text/html')) {
-      throw new Error(`GET / returned Content-Type ${rootContentType}, expected text/html`);
-    }
+
+    // Verify GET / matches the packaged dist/index.html byte-for-byte and has root mount
+    validateAssetResponse('/', rootRes.headers['content-type'], rootRes.body, paths.distIndex);
+
     const rootHtml = rootRes.body.toString('utf8');
     if (!/<div[^>]*\bid=["']root["'][^>]*>/i.test(rootHtml)) {
       throw new Error('GET / HTML body does not contain <div id="root"> root mount element.');
     }
-    console.log(`[smoke-desktop] 7b. GET /: HTTP 200 text/html (root mount element verified).`);
+    console.log(
+      `[smoke-desktop] 7b. GET /: HTTP 200 text/html (root mount element verified, matches dist/index.html).`
+    );
 
     // Extract JS and CSS asset references from HTML
     const jsMatch = rootHtml.match(/<script[^>]*\bsrc=["'](\/?[^"']+\.js)["']/i);
@@ -503,7 +750,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     const jsAssetPath = jsMatch[1].replace(/^\//, '');
     const cssAssetPath = cssMatch[1].replace(/^\//, '');
 
-    const jsRes = await fetchHttp(`http://127.0.0.1:${testPort}/${jsAssetPath}`, 10000);
+    const jsRes = await fetchHttpFn(`http://127.0.0.1:${testPort}/${jsAssetPath}`, 10000);
     if (jsRes.statusCode !== 200) {
       throw new Error(`GET /${jsAssetPath} returned HTTP ${jsRes.statusCode}`);
     }
@@ -513,7 +760,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
       `[smoke-desktop] 7c. GET /${jsAssetPath}: HTTP 200 (matches disk payload, no SPA fallback).`
     );
 
-    const cssRes = await fetchHttp(`http://127.0.0.1:${testPort}/${cssAssetPath}`, 10000);
+    const cssRes = await fetchHttpFn(`http://127.0.0.1:${testPort}/${cssAssetPath}`, 10000);
     if (cssRes.statusCode !== 200) {
       throw new Error(`GET /${cssAssetPath} returned HTTP ${cssRes.statusCode}`);
     }
@@ -529,8 +776,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     );
 
     // 8. IPC Shutdown
-    const shutdownResult = await shutdownChildViaIPC(childProcess, 8000);
-    childProcess = null;
+    const shutdownResult = await managedChild.shutdown(8000);
     assertShutdownResult(
       shutdownResult.exitCode,
       shutdownResult.signal,
@@ -540,8 +786,8 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
       `[smoke-desktop] 8. IPC Shutdown: exitCode=${shutdownResult.exitCode}, signal=${shutdownResult.signal === null ? 'null' : shutdownResult.signal}, forcedTermination=${shutdownResult.forcedTermination}`
     );
 
-    // 9. Key disclosure scan
-    const keyDisclosed = capturedLogs.includes(secretKey);
+    // 9. Key disclosure scan (only performed after streams are drained and closed)
+    const keyDisclosed = managedChild.allLogs.includes(secretKey);
     console.log(
       `[smoke-desktop] 9. Secret key memory disclosure scan: ${keyDisclosed ? 'FAIL (LEAK DETECTED)' : 'PASS (CLEAN)'}`
     );
@@ -555,6 +801,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
       );
     }
 
+    runSuccess = true;
     const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
     console.log(`[smoke-desktop] ALL PACKAGED DESKTOP SMOKE CHECKS PASSED in ${elapsedSec}s.`);
 
@@ -568,24 +815,45 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
       keyDisclosed,
     };
   } finally {
-    if (childProcess) {
+    // 10. Clean up only test-owned resources, safely awaiting process termination
+    if (managedChild && managedChild.isAlive()) {
       try {
-        childProcess.kill('SIGKILL');
+        await managedChild.shutdown(3000);
       } catch {
         /* ignore */
       }
     }
 
-    // 10. Clean up only test-owned resources
-    try {
-      fs.rmSync(tempRunDir, { recursive: true, force: true });
-    } catch (e) {
-      console.warn(`[smoke-desktop] Warning: failed to clean tempRunDir: ${e.message}`);
-    }
-    try {
-      fs.rmSync(tempUserData, { recursive: true, force: true });
-    } catch (e) {
-      console.warn(`[smoke-desktop] Warning: failed to clean tempUserData: ${e.message}`);
+    const stillAlive = managedChild && managedChild.isAlive();
+    if (stillAlive) {
+      console.error(
+        `[smoke-desktop CRITICAL]: Process could not be confirmed closed! Preserving temporary directories:\n  - tempRunDir: ${tempRunDir}\n  - tempUserData: ${tempUserData}`
+      );
+      if (runSuccess) {
+        throw new Error('Process remained live after smoke test completion.');
+      }
+    } else {
+      let cleanupFailed = false;
+      try {
+        if (tempRunDir && fs.existsSync(tempRunDir)) {
+          fs.rmSync(tempRunDir, { recursive: true, force: true });
+        }
+      } catch (e) {
+        cleanupFailed = true;
+        console.warn(`[smoke-desktop] Warning: failed to clean tempRunDir: ${e.message}`);
+      }
+      try {
+        if (tempUserData && fs.existsSync(tempUserData)) {
+          fs.rmSync(tempUserData, { recursive: true, force: true });
+        }
+      } catch (e) {
+        cleanupFailed = true;
+        console.warn(`[smoke-desktop] Warning: failed to clean tempUserData: ${e.message}`);
+      }
+
+      if (cleanupFailed && runSuccess) {
+        throw new Error('Smoke test execution completed but temporary resource cleanup failed.');
+      }
     }
   }
 }
@@ -594,7 +862,6 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const arg1 = process.argv[2];
 
-  // CLI test hooks for contract unit testing without in-process v8 coverage pollution
   if (arg1 === '--validate-paths') {
     try {
       validatePackagePaths(process.argv[3]);
