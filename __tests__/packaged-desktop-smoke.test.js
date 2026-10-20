@@ -459,7 +459,7 @@ asarUnpack:
       expect(result.keyDisclosed).toBe(false);
     });
 
-    it('aborts promptly with captured output when child process exits prematurely before becoming healthy', async () => {
+    it('aborts promptly with sanitized metadata when child process exits prematurely before becoming healthy', async () => {
       const mockChild = new EventEmitter();
       mockChild.stdout = new EventEmitter();
       mockChild.stderr = new EventEmitter();
@@ -491,7 +491,372 @@ asarUnpack:
           getFreePortFn: async () => 54321,
           spawnFn: () => mockChild,
         })
-      ).rejects.toThrow(/Backend process exited prematurely with code 1/);
+      ).rejects.toThrow(/Backend process exited prematurely with exitCode=1/);
+    });
+
+    it('handles exitCode=0 with delayed close, collecting late output before close', async () => {
+      const emitter = new EventEmitter();
+      emitter.stdout = new EventEmitter();
+      emitter.stderr = new EventEmitter();
+      emitter.exitCode = null;
+
+      const managed = new ManagedProcess(emitter);
+      expect(managed.closed).toBe(false);
+
+      // Emit exit event
+      emitter.emit('exit', 0, null);
+      expect(managed.closed).toBe(false);
+      expect(managed.exitCode).toBe(0);
+
+      // Late output arriving after exit but before close
+      emitter.stdout.emit('data', Buffer.from('late output arriving before close\n'));
+      expect(managed.allLogs).toContain('late output arriving before close');
+
+      // Now emit close
+      emitter.emit('close', 0, null);
+      const res = await managed.awaitClose(1000);
+
+      expect(managed.closed).toBe(true);
+      expect(res.exitCode).toBe(0);
+      expect(managed.allLogs).toContain('late output arriving before close');
+    });
+
+    it('ensures cleanup occurs only after process close is confirmed', async () => {
+      const mockChild = new EventEmitter();
+      mockChild.stdout = new EventEmitter();
+      mockChild.stderr = new EventEmitter();
+      mockChild.connected = true;
+      mockChild.exitCode = null;
+
+      let childClosedWhenCleaned = false;
+
+      mockChild.send = msg => {
+        if (msg.type === 'SHUTDOWN') {
+          setTimeout(() => {
+            mockChild.exitCode = 0;
+            mockChild.emit('exit', 0, null);
+            setTimeout(() => {
+              mockChild.emit('close', 0, null);
+            }, 50);
+          }, 20);
+        }
+        return true;
+      };
+
+      const fakeResources = path.join(tempDir, 'clean-order-res');
+      const distDir = path.join(fakeResources, 'app.asar.unpacked', 'dist');
+      const distAssetsDir = path.join(distDir, 'assets');
+      fs.mkdirSync(distAssetsDir, { recursive: true });
+      const distHtml =
+        '<!doctype html><html><head><script src="/assets/a.js"></script><link href="/assets/b.css"></head><body><div id="root"></div></body></html>';
+      fs.writeFileSync(path.join(distDir, 'index.html'), distHtml);
+      fs.writeFileSync(path.join(distAssetsDir, 'a.js'), 'console.log("a");');
+      fs.writeFileSync(path.join(distAssetsDir, 'b.css'), 'body{}');
+
+      const fakeServer = http.createServer((req, res) => {
+        if (req.url === '/api/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status: 'ok' }));
+        } else if (req.url === '/') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(distHtml);
+        } else if (req.url === '/assets/a.js') {
+          res.writeHead(200, { 'Content-Type': 'application/javascript' });
+          res.end('console.log("a");');
+        } else if (req.url === '/assets/b.css') {
+          res.writeHead(200, { 'Content-Type': 'text/css' });
+          res.end('body{}');
+        }
+      });
+      await new Promise(r => fakeServer.listen(0, '127.0.0.1', r));
+      const port = fakeServer.address().port;
+
+      const origRmSync = fs.rmSync;
+      try {
+        fs.rmSync = (targetPath, opts) => {
+          if (targetPath.includes('superpos-packaged-smoke-')) {
+            childClosedWhenCleaned = mockChild.exitCode !== null;
+          }
+          return origRmSync(targetPath, opts);
+        };
+
+        const res = await runPackagedSmoke(fakeResources, {
+          skipPlatformCheck: true,
+          validatePathsFn: () => ({
+            nodeExe: process.execPath,
+            serverIndex: 'server.js',
+            distIndex: path.join(distDir, 'index.html'),
+          }),
+          validateNodeFn: () => 'v24.16.0',
+          validateNativeFn: () => ({
+            success: true,
+            resolvedPkg: 'pkg',
+            nativeBinding: 'addon.node',
+          }),
+          scanPollutionFn: () => [],
+          loadSecretHelperFn: () => ({
+            getOrCreateDesktopJwtSecret: () =>
+              '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+          }),
+          getFreePortFn: async () => port,
+          spawnFn: () => mockChild,
+        });
+
+        expect(res.success).toBe(true);
+        expect(childClosedWhenCleaned).toBe(true);
+      } finally {
+        fs.rmSync = origRmSync;
+        fakeServer.close();
+      }
+    });
+
+    it('preserves temporary directories and fails within a bound when process close cannot be confirmed', async () => {
+      const mockChild = new EventEmitter();
+      mockChild.stdout = new EventEmitter();
+      mockChild.stderr = new EventEmitter();
+      mockChild.connected = true;
+      mockChild.exitCode = null;
+      mockChild.kill = () => {};
+      // Intentionally never emits 'exit' or 'close'
+
+      const fakeServer = http.createServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok' }));
+      });
+      await new Promise(r => fakeServer.listen(0, '127.0.0.1', r));
+      const port = fakeServer.address().port;
+
+      const capturedErrors = [];
+      const origError = console.error;
+      console.error = (...args) => {
+        capturedErrors.push(args.join(' '));
+      };
+
+      const preservedDirs = [];
+
+      try {
+        let thrownError = null;
+        try {
+          await runPackagedSmoke(tempDir, {
+            skipPlatformCheck: true,
+            validatePathsFn: () => ({
+              nodeExe: process.execPath,
+              serverIndex: 'server.js',
+              distIndex: 'index.html',
+            }),
+            validateNodeFn: () => 'v24.16.0',
+            validateNativeFn: () => ({ success: true }),
+            scanPollutionFn: () => [],
+            loadSecretHelperFn: () => ({
+              getOrCreateDesktopJwtSecret: () =>
+                '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+            }),
+            getFreePortFn: async () => port,
+            spawnFn: () => mockChild,
+          });
+        } catch (err) {
+          thrownError = err;
+        }
+
+        expect(thrownError).not.toBeNull();
+        expect(thrownError.message).toMatch(
+          /Process closure could not be confirmed within deadline/
+        );
+
+        // Verify the expected critical preservation diagnostic was logged
+        const criticalLog = capturedErrors.find(msg =>
+          msg.includes('[smoke-desktop CRITICAL]: Process closure could not be confirmed!')
+        );
+        expect(criticalLog).toBeDefined();
+        expect(criticalLog).toContain('tempRunDir:');
+        expect(criticalLog).toContain('tempUserData:');
+
+        // Extract preserved directory paths and verify they were not deleted
+        const runDirMatch = criticalLog.match(/tempRunDir:\s*([^\r\n]+)/);
+        const userDataMatch = criticalLog.match(/tempUserData:\s*([^\r\n]+)/);
+        expect(runDirMatch).not.toBeNull();
+        expect(userDataMatch).not.toBeNull();
+
+        const preservedRunDir = runDirMatch[1].trim();
+        const preservedUserDataDir = userDataMatch[1].trim();
+        preservedDirs.push(preservedRunDir, preservedUserDataDir);
+
+        expect(fs.existsSync(preservedRunDir)).toBe(true);
+        expect(fs.existsSync(preservedUserDataDir)).toBe(true);
+      } finally {
+        console.error = origError;
+        fakeServer.close();
+
+        // Safely clean up the preserved temporary test directories after assertions
+        for (const dir of preservedDirs) {
+          try {
+            if (fs.existsSync(dir)) {
+              fs.rmSync(dir, { recursive: true, force: true });
+            }
+          } catch {
+            /* ignore test cleanup errors */
+          }
+        }
+      }
+    });
+
+    it('prevents failure-path disclosure when premature-exit logs contain a synthetic secret', async () => {
+      const syntheticSecret = 'top-secret-token-do-not-leak-987654321';
+      const mockChild = new EventEmitter();
+      mockChild.stdout = new EventEmitter();
+      mockChild.stderr = new EventEmitter();
+      mockChild.exitCode = null;
+      mockChild.kill = () => {};
+
+      setTimeout(() => {
+        mockChild.stderr.emit(
+          'data',
+          Buffer.from(
+            `FATAL CRASH: dumping environment JWT_SECRET=${syntheticSecret} stack trace...\n`
+          )
+        );
+        mockChild.exitCode = 1;
+        mockChild.emit('exit', 1, null);
+        mockChild.emit('close', 1, null);
+      }, 30);
+
+      const capturedConsole = [];
+      const origLog = console.log;
+      const origErr = console.error;
+      const origWarn = console.warn;
+      console.log = (...args) => capturedConsole.push(args.join(' '));
+      console.error = (...args) => capturedConsole.push(args.join(' '));
+      console.warn = (...args) => capturedConsole.push(args.join(' '));
+
+      try {
+        let thrownError = null;
+        try {
+          await runPackagedSmoke(tempDir, {
+            skipPlatformCheck: true,
+            validatePathsFn: () => ({
+              nodeExe: process.execPath,
+              serverIndex: 'server.js',
+              distIndex: 'index.html',
+            }),
+            validateNodeFn: () => 'v24.16.0',
+            validateNativeFn: () => ({ success: true }),
+            scanPollutionFn: () => [],
+            loadSecretHelperFn: () => ({
+              getOrCreateDesktopJwtSecret: () =>
+                '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+            }),
+            getFreePortFn: async () => 54321,
+            spawnFn: () => mockChild,
+          });
+        } catch (e) {
+          thrownError = e;
+        }
+
+        expect(thrownError).not.toBeNull();
+        expect(thrownError.message).toMatch(
+          /Backend process exited prematurely with exitCode=1, signal=none/
+        );
+        expect(thrownError.message).not.toContain(syntheticSecret);
+
+        const allCapturedText = capturedConsole.join('\n');
+        expect(allCapturedText).not.toContain(syntheticSecret);
+      } finally {
+        console.log = origLog;
+        console.error = origErr;
+        console.warn = origWarn;
+      }
+    });
+
+    it('prevents overall success announcement if required cleanup fails', async () => {
+      const fakeResources = path.join(tempDir, 'cleanup-fail-resources');
+      const distDir = path.join(fakeResources, 'app.asar.unpacked', 'dist');
+      const distAssetsDir = path.join(distDir, 'assets');
+      fs.mkdirSync(distAssetsDir, { recursive: true });
+
+      const distHtml = `<!doctype html><html><head><script src="/assets/app.js"></script><link href="/assets/style.css" rel="stylesheet"></head><body><div id="root"></div></body></html>`;
+      fs.writeFileSync(path.join(distDir, 'index.html'), distHtml);
+      fs.writeFileSync(path.join(distAssetsDir, 'app.js'), 'console.log(1);');
+      fs.writeFileSync(path.join(distAssetsDir, 'style.css'), 'body{}');
+
+      const fakeServer = http.createServer((req, res) => {
+        if (req.url === '/api/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status: 'ok' }));
+        } else if (req.url === '/') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(distHtml);
+        } else if (req.url === '/assets/app.js') {
+          res.writeHead(200, { 'Content-Type': 'application/javascript' });
+          res.end('console.log(1);');
+        } else if (req.url === '/assets/style.css') {
+          res.writeHead(200, { 'Content-Type': 'text/css' });
+          res.end('body{}');
+        }
+      });
+      await new Promise(r => fakeServer.listen(0, '127.0.0.1', r));
+      const testPort = fakeServer.address().port;
+
+      const mockChild = new EventEmitter();
+      mockChild.stdout = new EventEmitter();
+      mockChild.stderr = new EventEmitter();
+      mockChild.connected = true;
+      mockChild.exitCode = null;
+      mockChild.send = msg => {
+        if (msg.type === 'SHUTDOWN') {
+          setTimeout(() => {
+            mockChild.exitCode = 0;
+            mockChild.emit('exit', 0, null);
+            mockChild.emit('close', 0, null);
+          }, 10);
+        }
+        return true;
+      };
+
+      const origRmSync = fs.rmSync;
+      const capturedConsole = [];
+      const origLog = console.log;
+      console.log = (...args) => capturedConsole.push(args.join(' '));
+
+      try {
+        // Simulate locked directory throwing on deletion of test directories
+        fs.rmSync = (p, opts) => {
+          if (typeof p === 'string' && p.includes('superpos-packaged-smoke-')) {
+            throw new Error('EBUSY: resource busy or locked');
+          }
+          return origRmSync(p, opts);
+        };
+
+        await expect(
+          runPackagedSmoke(fakeResources, {
+            skipPlatformCheck: true,
+            validatePathsFn: () => ({
+              nodeExe: process.execPath,
+              serverIndex: 'server.js',
+              distIndex: path.join(distDir, 'index.html'),
+            }),
+            validateNodeFn: () => 'v24.16.0',
+            validateNativeFn: () => ({
+              success: true,
+              resolvedPkg: 'pkg',
+              nativeBinding: 'addon.node',
+            }),
+            scanPollutionFn: () => [],
+            loadSecretHelperFn: () => ({
+              getOrCreateDesktopJwtSecret: () =>
+                '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+            }),
+            getFreePortFn: async () => testPort,
+            spawnFn: () => mockChild,
+          })
+        ).rejects.toThrow(/Smoke test temporary resource cleanup failed/);
+
+        const allLogs = capturedConsole.join('\n');
+        expect(allLogs).not.toContain('ALL PACKAGED DESKTOP SMOKE CHECKS PASSED');
+      } finally {
+        fs.rmSync = origRmSync;
+        console.log = origLog;
+        fakeServer.close();
+      }
     });
 
     it('fails closed and reports security failure if secret key is disclosed in logs', async () => {

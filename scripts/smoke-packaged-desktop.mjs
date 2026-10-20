@@ -481,6 +481,24 @@ export class ManagedProcess {
     return !this.closed && this.child && this.child.exitCode === null;
   }
 
+  async awaitClose(timeoutMs = 5000) {
+    if (this.closed) {
+      return { exitCode: this.exitCode, signal: this.signal };
+    }
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`Timed out waiting ${timeoutMs}ms for process close.`)),
+        timeoutMs
+      );
+    });
+    try {
+      return await Promise.race([this.closedPromise, timeoutPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async shutdown(timeoutMs = 8000) {
     if (this.closed) {
       return {
@@ -523,14 +541,19 @@ export class ManagedProcess {
       }
 
       // Secondary bounded wait for process close after SIGKILL
-      const killTimer = new Promise((_, reject) =>
-        setTimeout(
+      let killTimer = null;
+      const killPromise = new Promise((_, reject) => {
+        killTimer = setTimeout(
           () => reject(new Error('Process failed to close within deadline after SIGKILL.')),
           5000
-        )
-      );
+        );
+      });
 
-      await Promise.race([this.closedPromise, killTimer]);
+      try {
+        await Promise.race([this.closedPromise, killPromise]);
+      } finally {
+        if (killTimer) clearTimeout(killTimer);
+      }
     }
 
     return {
@@ -700,9 +723,11 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     const healthRes = await (async () => {
       const deadline = Date.now() + 20000;
       while (Date.now() < deadline) {
-        if (!managedChild.isAlive()) {
+        if (managedChild.closed || (managedChild.child && managedChild.child.exitCode !== null)) {
+          const code = managedChild.exitCode !== null ? managedChild.exitCode : 'unknown';
+          const sig = managedChild.signal !== null ? managedChild.signal : 'none';
           throw new Error(
-            `Backend process exited prematurely with code ${managedChild.exitCode} before becoming healthy.\nOutput:\n${managedChild.allLogs}`
+            `Backend process exited prematurely with exitCode=${code}, signal=${sig} during health check stage.`
           );
         }
         try {
@@ -802,8 +827,6 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     }
 
     runSuccess = true;
-    const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
-    console.log(`[smoke-desktop] ALL PACKAGED DESKTOP SMOKE CHECKS PASSED in ${elapsedSec}s.`);
 
     return {
       success: true,
@@ -816,44 +839,53 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     };
   } finally {
     // 10. Clean up only test-owned resources, safely awaiting process termination
-    if (managedChild && managedChild.isAlive()) {
+    if (managedChild && !managedChild.closed) {
       try {
-        await managedChild.shutdown(3000);
-      } catch {
-        /* ignore */
+        if (managedChild.child && managedChild.child.exitCode !== null) {
+          await managedChild.awaitClose(3000);
+        } else {
+          await managedChild.shutdown(3000);
+        }
+      } catch (closeErr) {
+        console.warn(`[smoke-desktop] Warning awaiting process closure: ${closeErr.message}`);
       }
     }
 
-    const stillAlive = managedChild && managedChild.isAlive();
-    if (stillAlive) {
+    const isConfirmedClosed = managedChild ? managedChild.closed : true;
+    if (!isConfirmedClosed) {
       console.error(
-        `[smoke-desktop CRITICAL]: Process could not be confirmed closed! Preserving temporary directories:\n  - tempRunDir: ${tempRunDir}\n  - tempUserData: ${tempUserData}`
+        `[smoke-desktop CRITICAL]: Process closure could not be confirmed! Preserving temporary directories:\n  - tempRunDir: ${tempRunDir}\n  - tempUserData: ${tempUserData}`
       );
-      if (runSuccess) {
-        throw new Error('Process remained live after smoke test completion.');
-      }
-    } else {
-      let cleanupFailed = false;
-      try {
-        if (tempRunDir && fs.existsSync(tempRunDir)) {
-          fs.rmSync(tempRunDir, { recursive: true, force: true });
-        }
-      } catch (e) {
-        cleanupFailed = true;
-        console.warn(`[smoke-desktop] Warning: failed to clean tempRunDir: ${e.message}`);
-      }
-      try {
-        if (tempUserData && fs.existsSync(tempUserData)) {
-          fs.rmSync(tempUserData, { recursive: true, force: true });
-        }
-      } catch (e) {
-        cleanupFailed = true;
-        console.warn(`[smoke-desktop] Warning: failed to clean tempUserData: ${e.message}`);
-      }
+      throw new Error(
+        `Process closure could not be confirmed within deadline. Preserved temporary directories to prevent deletion beneath live process.`
+      );
+    }
 
-      if (cleanupFailed && runSuccess) {
-        throw new Error('Smoke test execution completed but temporary resource cleanup failed.');
+    let cleanupError = null;
+    try {
+      if (tempRunDir && fs.existsSync(tempRunDir)) {
+        fs.rmSync(tempRunDir, { recursive: true, force: true });
       }
+    } catch (e) {
+      cleanupError = e;
+      console.warn(`[smoke-desktop] Warning: failed to clean tempRunDir: ${e.message}`);
+    }
+    try {
+      if (tempUserData && fs.existsSync(tempUserData)) {
+        fs.rmSync(tempUserData, { recursive: true, force: true });
+      }
+    } catch (e) {
+      if (!cleanupError) cleanupError = e;
+      console.warn(`[smoke-desktop] Warning: failed to clean tempUserData: ${e.message}`);
+    }
+
+    if (cleanupError) {
+      throw new Error(`Smoke test temporary resource cleanup failed: ${cleanupError.message}`);
+    }
+
+    if (runSuccess) {
+      const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
+      console.log(`[smoke-desktop] ALL PACKAGED DESKTOP SMOKE CHECKS PASSED in ${elapsedSec}s.`);
     }
   }
 }
