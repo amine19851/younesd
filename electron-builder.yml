@@ -3,9 +3,19 @@ productName: SuperPOS
 directories:
   output: release
   buildResources: build
+# The explicit payload list must exclude machine-local data; .gitignore is not enough.
 files:
   - 'dist/**/*'
   - 'server/**/*'
+  - '!server/.env*'
+  - '!server/**/.env*'
+  - '!server/backups/**'
+  - '!server/*.db*'
+  - '!server/**/*.db*'
+  - '!server/*.sqlite*'
+  - '!server/**/*.sqlite*'
+  - '!server/*.bak-*'
+  - '!server/**/*.bak-*'
   - 'electron-main.cjs'
   - 'preload.js'
   - 'electron-db-helper.cjs'
