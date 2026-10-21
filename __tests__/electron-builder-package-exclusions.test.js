@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
+import path from 'node:path';
 
-const config = fs.readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8');
+const config = fs.readFileSync(path.resolve(process.cwd(), 'electron-builder.yml'), 'utf8');
 
 describe('electron-builder package payload exclusions', () => {
   it('excludes machine-local secrets, databases, and backup files after server/**/*', () => {
