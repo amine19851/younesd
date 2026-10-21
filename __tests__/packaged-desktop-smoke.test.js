@@ -328,6 +328,24 @@ asarUnpack:
       expect(() => validatePackagePaths(tempDir)).toThrow(/bin\/node\.exe/);
     });
 
+    it('validatePackagePaths rejects invalid or empty resources directory inputs', () => {
+      expect(() => validatePackagePaths(null)).toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+      expect(() => validatePackagePaths(undefined)).toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+      expect(() => validatePackagePaths('')).toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+      expect(() => validatePackagePaths('   ')).toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+      expect(() => validatePackagePaths(12345)).toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+    });
+
     it('validateBundledNodeVersion requires valid and non-empty .nvmrc', () => {
       const nodeExe = process.execPath;
       const nonexistentNvmrc = path.join(tempDir, '.nvmrc-missing');
@@ -457,6 +475,149 @@ asarUnpack:
       expect(result.signal).toBe(null);
       expect(result.forcedTermination).toBe(false);
       expect(result.keyDisclosed).toBe(false);
+    });
+
+    it('normalizes relative resources path at boundary and passes resolved absolute path to all downstream stages', async () => {
+      // Create a test-owned fixture within process.cwd() so path.relative stays on the same drive on Windows
+      const fixtureName = `temp_smoke_rel_fixture_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const absFixtureDir = path.resolve(process.cwd(), fixtureName);
+      const relFixturePath = path.join('.', fixtureName);
+      expect(path.isAbsolute(relFixturePath)).toBe(false);
+
+      const serverDir = path.join(absFixtureDir, 'app.asar.unpacked', 'server');
+      const distDir = path.join(absFixtureDir, 'app.asar.unpacked', 'dist');
+      const distAssetsDir = path.join(distDir, 'assets');
+      fs.mkdirSync(serverDir, { recursive: true });
+      fs.mkdirSync(distAssetsDir, { recursive: true });
+
+      const distHtml = `<!doctype html><html><head><script src="/assets/app-123.js"></script><link href="/assets/style-456.css" rel="stylesheet"></head><body><div id="root"></div></body></html>`;
+      const appJs = `console.log("superpos-relative");`;
+      const styleCss = `body { background: #eee; }`;
+
+      fs.writeFileSync(path.join(distDir, 'index.html'), distHtml);
+      fs.writeFileSync(path.join(distAssetsDir, 'app-123.js'), appJs);
+      fs.writeFileSync(path.join(distAssetsDir, 'style-456.css'), styleCss);
+
+      const fakeServer = http.createServer((req, res) => {
+        if (req.url === '/api/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status: 'ok' }));
+        } else if (req.url === '/') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(distHtml);
+        } else if (req.url === '/assets/app-123.js') {
+          res.writeHead(200, { 'Content-Type': 'application/javascript' });
+          res.end(appJs);
+        } else if (req.url === '/assets/style-456.css') {
+          res.writeHead(200, { 'Content-Type': 'text/css' });
+          res.end(styleCss);
+        } else {
+          res.writeHead(404);
+          res.end('Not Found');
+        }
+      });
+
+      await new Promise(r => fakeServer.listen(0, '127.0.0.1', r));
+      const testPort = fakeServer.address().port;
+
+      const mockChild = new EventEmitter();
+      mockChild.stdout = new EventEmitter();
+      mockChild.stderr = new EventEmitter();
+      mockChild.connected = true;
+      mockChild.exitCode = null;
+      mockChild.send = msg => {
+        if (msg.type === 'SHUTDOWN') {
+          setTimeout(() => {
+            mockChild.exitCode = 0;
+            mockChild.emit('exit', 0, null);
+            mockChild.emit('close', 0, null);
+          }, 20);
+        }
+        return true;
+      };
+
+      const secretKey = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+      const capturedStagePaths = {
+        validatePaths: null,
+        validateNative: null,
+        scanPollution: null,
+        loadSecretHelper: null,
+      };
+
+      try {
+        const result = await runPackagedSmoke(relFixturePath, {
+          skipPlatformCheck: true,
+          validatePathsFn: resDir => {
+            capturedStagePaths.validatePaths = resDir;
+            return {
+              nodeExe: process.execPath,
+              serverIndex: path.join(absFixtureDir, 'app.asar.unpacked', 'server', 'index.js'),
+              distIndex: path.join(absFixtureDir, 'app.asar.unpacked', 'dist', 'index.html'),
+            };
+          },
+          validateNodeFn: () => 'v24.16.0',
+          validateNativeFn: (nodeExe, resDir) => {
+            capturedStagePaths.validateNative = resDir;
+            return {
+              success: true,
+              resolvedPkg: 'pkg',
+              nativeBinding: 'addon.node',
+            };
+          },
+          scanPollutionFn: resDir => {
+            capturedStagePaths.scanPollution = resDir;
+            return [];
+          },
+          loadSecretHelperFn: resDir => {
+            capturedStagePaths.loadSecretHelper = resDir;
+            return {
+              getOrCreateDesktopJwtSecret: () => secretKey,
+            };
+          },
+          getFreePortFn: async () => testPort,
+          spawnFn: () => mockChild,
+        });
+
+        expect(path.isAbsolute(capturedStagePaths.validatePaths)).toBe(true);
+        expect(capturedStagePaths.validatePaths).toBe(absFixtureDir);
+
+        expect(path.isAbsolute(capturedStagePaths.validateNative)).toBe(true);
+        expect(capturedStagePaths.validateNative).toBe(absFixtureDir);
+
+        expect(path.isAbsolute(capturedStagePaths.scanPollution)).toBe(true);
+        expect(capturedStagePaths.scanPollution).toBe(absFixtureDir);
+
+        expect(path.isAbsolute(capturedStagePaths.loadSecretHelper)).toBe(true);
+        expect(capturedStagePaths.loadSecretHelper).toBe(absFixtureDir);
+
+        expect(result.success).toBe(true);
+        expect(result.exitCode).toBe(0);
+        expect(result.keyDisclosed).toBe(false);
+      } finally {
+        fakeServer.close();
+        if (fs.existsSync(absFixtureDir)) {
+          fs.rmSync(absFixtureDir, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it('rejects invalid or empty resources directory inputs at boundary', async () => {
+      await expect(runPackagedSmoke(null)).rejects.toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+      await expect(runPackagedSmoke(undefined)).rejects.toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+      await expect(runPackagedSmoke('')).rejects.toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+      await expect(runPackagedSmoke('   ')).rejects.toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
+      await expect(runPackagedSmoke(12345)).rejects.toThrow(
+        'Resources directory must be a non-empty string path.'
+      );
     });
 
     it('aborts promptly with sanitized metadata when child process exits prematurely before becoming healthy', async () => {

@@ -69,7 +69,7 @@ export function validateAsarUnpackConfig(yamlContent) {
  * Fails closed on any missing artifact.
  */
 export function validatePackagePaths(resourcesDir) {
-  if (!resourcesDir || typeof resourcesDir !== 'string') {
+  if (!resourcesDir || typeof resourcesDir !== 'string' || resourcesDir.trim() === '') {
     throw new Error('Resources directory must be a non-empty string path.');
   }
 
@@ -188,7 +188,8 @@ export function scanForPayloadPollution(resourcesDir) {
  * and that better-sqlite3 loads and executes with the bundled Node ABI.
  */
 export function validatePackagedNativeDependencies(bundledNodeExe, resourcesDir) {
-  const serverDir = path.join(resourcesDir, 'app.asar.unpacked', 'server');
+  const resolvedResources = path.resolve(resourcesDir);
+  const serverDir = path.join(resolvedResources, 'app.asar.unpacked', 'server');
   const serverIndex = path.join(serverDir, 'index.js');
 
   const testScript = `
@@ -622,7 +623,13 @@ export function loadPackagedSecretHelper(resourcesDir, tempRunDir) {
 export async function runPackagedSmoke(resourcesDir, options = {}) {
   const startTime = Date.now();
   console.log('[smoke-desktop] Starting packaged desktop runtime smoke test...');
-  console.log(`[smoke-desktop] Target resources directory: ${resourcesDir}`);
+
+  if (!resourcesDir || typeof resourcesDir !== 'string' || resourcesDir.trim() === '') {
+    throw new Error('Resources directory must be a non-empty string path.');
+  }
+
+  const resolvedResourcesDir = path.resolve(resourcesDir);
+  console.log(`[smoke-desktop] Target resources directory: ${resolvedResourcesDir}`);
 
   if (process.platform !== 'win32' && !options.skipPlatformCheck) {
     throw new Error(
@@ -640,7 +647,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
   const spawnFn = options.spawnFn || spawn;
 
   // 1. Filesystem presence
-  const paths = validatePathsFn(resourcesDir);
+  const paths = validatePathsFn(resolvedResourcesDir);
   console.log(
     '[smoke-desktop] 1. Filesystem presence: verified (node.exe, server/index.js, dist/index.html).'
   );
@@ -652,7 +659,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
   console.log(`[smoke-desktop] 2. Bundled Node version: ${nodeVersion} (matches .nvmrc).`);
 
   // 3. Native ABI and package dependency resolution
-  const nativeCheck = validateNativeFn(paths.nodeExe, resourcesDir);
+  const nativeCheck = validateNativeFn(paths.nodeExe, resolvedResourcesDir);
   console.log(
     `[smoke-desktop] 3. Native ABI compatibility: better-sqlite3 loaded and queried in-memory successfully.`
   );
@@ -660,7 +667,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
   console.log(`[smoke-desktop]    Native addon:    ${nativeCheck.nativeBinding || 'standard'}`);
 
   // 4. Payload pollution check
-  const pollution = scanPollutionFn(resourcesDir);
+  const pollution = scanPollutionFn(resolvedResourcesDir);
   if (pollution.length > 0) {
     throw new Error(`Unexpected payload pollution detected: ${pollution.join(', ')}`);
   }
@@ -679,7 +686,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
   let runSuccess = false;
 
   try {
-    const helper = loadSecretHelperFn(resourcesDir, tempRunDir);
+    const helper = loadSecretHelperFn(resolvedResourcesDir, tempRunDir);
     secretKey = helper.getOrCreateDesktopJwtSecret(tempUserData);
     const isHex64 = typeof secretKey === 'string' && /^[0-9a-fA-F]{64}$/.test(secretKey);
     console.log(
@@ -779,7 +786,12 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     if (jsRes.statusCode !== 200) {
       throw new Error(`GET /${jsAssetPath} returned HTTP ${jsRes.statusCode}`);
     }
-    const distJsDiskPath = path.join(resourcesDir, 'app.asar.unpacked', 'dist', jsAssetPath);
+    const distJsDiskPath = path.join(
+      resolvedResourcesDir,
+      'app.asar.unpacked',
+      'dist',
+      jsAssetPath
+    );
     validateAssetResponse(jsAssetPath, jsRes.headers['content-type'], jsRes.body, distJsDiskPath);
     console.log(
       `[smoke-desktop] 7c. GET /${jsAssetPath}: HTTP 200 (matches disk payload, no SPA fallback).`
@@ -789,7 +801,12 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
     if (cssRes.statusCode !== 200) {
       throw new Error(`GET /${cssAssetPath} returned HTTP ${cssRes.statusCode}`);
     }
-    const distCssDiskPath = path.join(resourcesDir, 'app.asar.unpacked', 'dist', cssAssetPath);
+    const distCssDiskPath = path.join(
+      resolvedResourcesDir,
+      'app.asar.unpacked',
+      'dist',
+      cssAssetPath
+    );
     validateAssetResponse(
       cssAssetPath,
       cssRes.headers['content-type'],
