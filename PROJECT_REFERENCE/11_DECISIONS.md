@@ -433,3 +433,57 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 - The `main-guard` workflow and pull-request CI apply to every wave.
 - Release installers are built from a pushed commit on `main` (wave E).
 - Changing this needs a new ADR written first (Hard Rule 9).
+
+## ADR-SEC-02 — Targeted Vite security remediation (GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw)
+
+**Date:** 2026-10-21
+**Status:** Accepted
+**Accepted by:** Owner (2026-10-21)
+
+**Context:**
+
+1. Vulnerability disclosures reported against Vite (GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw) affecting root Vite (`^8.0.12`) and server transitive Vite via Vitest 5.x.
+2. PR #229 (Q-89) was temporarily closed unmerged with its branch preserved (`fix/q89-unpack-desktop-dist` at `3a532959c63c72042b314b4449369fa9cb4826a1`) to allow a standalone, narrowly scoped security remediation directly branched from `origin/main` (`04eb5abdb466278971a360a669354534e9d9eba5`).
+3. Execution is authorized exclusively on the HOME machine (`DESKTOP-4VQ68HM`) without affecting shop runtimes or data.
+
+**Decision:**
+
+1. Root `package.json`: Pin direct development dependency `devDependencies.vite` to exact `"8.1.6"`. Add `overrides.vite = "$vite"` alongside existing overrides to align transitive resolutions with the direct specification without triggering npm's `EOVERRIDE` error.
+2. Server `server/package.json`: Add `overrides.vite = "8.3.3"` alongside existing overrides to remediate the transitive Vite dependency of Vitest 5.x. Keep Vite development-only, avoid adding `launch-editor` (bundled within Vite), and leave Vitest and other dependency specifications unchanged.
+3. Lockfiles: Regenerate targeted lockfile entries using `npm update vite --package-lock-only --ignore-scripts` separately in `server/` and root. Never manually edit lockfiles or run `npm audit fix`.
+4. Verification: Validate installed and locked versions via `npm ci`, verify root with `npm audit --audit-level=high`, verify server with `npm run check`, and verify full local gates via `npm run verify:ci` and `npm run verify:ci:full`.
+5. Sequencing: Land this remediation via dedicated branch `fix/security-vite-advisories` and pull request. Q-89 reopening and Q-90 remain subsequent separate steps.
+
+**Consequences:**
+
+- Vite security advisories are resolved in both root and server without general dependency churn.
+- PR #229 remains closed and unmerged on its preserved commit until this security update lands on `main`.
+
+## ADR-SEC-03 — Resolution of source-map-js and braces advisories (depcheck removal)
+
+**Date:** 2026-10-21
+**Status:** Accepted
+**Accepted by:** Owner (2026-10-21)
+
+**Context:**
+
+1. During verification of Vite remediation (ADR-SEC-02), root `npm audit --audit-level=high` surfaced two high-severity advisories: `source-map-js` (GHSA-68fv-2mgg-jv7q) and `braces` (GHSA-vfj7-8cjw-p6xm via `depcheck -> findup-sync -> micromatch`).
+2. An attempt to downgrade `depcheck` to `1.4.3` (Branch B) was rejected: it failed at runtime (`TypeError: (0 , _minimatch.default) is not a function` due to modern `minimatch` overrides) and introduced a vulnerable nested dependency chain (`scss-parser -> lodash <=4.17.23` with GHSA-r5fr-rjxr-66jc).
+3. `depcheck` was identified as used only in optional scripts (`deps:check`, `check:all`), with dead-code analysis already primarily served by `knip`.
+
+**Decision:**
+
+1. `source-map-js`: Upgraded to `1.2.2` via root `package.json` `overrides` (already `1.2.2` in server).
+2. `depcheck`: Completely removed from root `devDependencies`.
+3. Scripts: Removed the standalone `deps:check` script and removed only `&& npm run deps:check` from composite script `check:all`. All remaining checks (`typecheck`, `lint`, `format:check`, `test:cov`, `build:check`, `deadcode` via knip, `audit:deps`) were strictly preserved.
+4. Lockfile: Regenerated root `package-lock.json` cleanly removing `depcheck`, `findup-sync`, `micromatch`, and `braces`.
+5. Verification:
+   - Root `npm audit --audit-level=high`: exit code 0 (clean, 0 high vulnerabilities).
+   - Server `npm audit --audit-level=high`: exit code 0 (`found 0 vulnerabilities`).
+   - Server `node ../scripts/with-gate-env.mjs npm run check`: exit code 0 (91 test files, 561 tests passed).
+   - Root `npm run verify:ci:full`: exit code 0 (204 test files, 1123 tests passed, ratchet passed, 3 e2e passed, build passed).
+
+**Consequences:**
+
+- All high-severity security advisories (`vite`, `source-map-js`, `braces`) are fully resolved with zero high-severity vulnerabilities remaining.
+- All core gate stages and CI verification remain fully intact and green.
