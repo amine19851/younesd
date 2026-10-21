@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+
+const config = fs.readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8');
+
+describe('electron-builder package payload exclusions', () => {
+  it('excludes machine-local secrets, databases, and backup files after server/**/*', () => {
+    const filesSection = config.match(/^files:\r?\n((?:[ \t]+-[^\r\n]*\r?\n?)+)/m)?.[1];
+    expect(filesSection).toBeTruthy();
+
+    const files = filesSection ?? '';
+    const serverIncludeIndex = files.indexOf("- 'server/**/*'");
+    expect(serverIncludeIndex).toBeGreaterThanOrEqual(0);
+
+    const exclusions = [
+      '!server/.env*',
+      '!server/**/.env*',
+      '!server/backups/**',
+      '!server/*.db*',
+      '!server/**/*.db*',
+      '!server/*.sqlite*',
+      '!server/**/*.sqlite*',
+      '!server/*.bak-*',
+      '!server/**/*.bak-*',
+    ];
+
+    for (const exclusion of exclusions) {
+      const exclusionIndex = files.indexOf(`- '${exclusion}'`);
+      expect(exclusionIndex, `Missing packaging exclusion: ${exclusion}`).toBeGreaterThan(
+        serverIncludeIndex
+      );
+    }
+  });
+});
