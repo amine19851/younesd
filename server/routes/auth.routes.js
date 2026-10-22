@@ -11,8 +11,15 @@ authRouter.get('/api/auth/users', (req, res) => {
   res.json(users.map(u => ({ id: u.id, fullName: u.full_name })));
 });
 
+authRouter.get('/api/auth/owner', (req, res) => {
+  const { getActiveOwner } = require('../services/auth.service');
+  const result = getActiveOwner(db);
+  res.json(result);
+});
+
 authRouter.get('/api/auth/session', (req, res) => {
-  if (!req.user) return res.status(401).json({ code: 'UNAUTHENTICATED' });
+  if (!req.user || req.user.isActive === false)
+    return res.status(401).json({ code: 'UNAUTHENTICATED' });
   res.json({
     user: {
       id: req.user.id || req.user.uid,
@@ -85,6 +92,69 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
   }
 });
 
+authRouter.post('/api/auth/login-owner', async (req, res) => {
+  try {
+    const { pin } = req.body;
+    if (typeof pin !== 'string' || pin.length < 1 || pin.length > 32) {
+      return res.status(400).json({ code: 'BAD_REQUEST' });
+    }
+
+    const { getActiveOwner, loginWithPin } = require('../services/auth.service');
+    const ownerRes = getActiveOwner(db);
+    if (!ownerRes.ok) {
+      return res.status(400).json({ code: ownerRes.code });
+    }
+    const ownerId = ownerRes.owner.id;
+
+    const {
+      checkLoginRateLimit,
+      recordFailedAttempt,
+      clearAttempts,
+    } = require('../services/loginThrottle');
+    const limitCheck = checkLoginRateLimit(db, ownerId, req.ip);
+    if (!limitCheck.allowed) {
+      res.setHeader('Retry-After', Math.ceil(limitCheck.retryAfterMs / 1000));
+      return res
+        .status(429)
+        .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
+    }
+
+    const result = await loginWithPin(db, ownerId, pin);
+    if (!result.ok) {
+      recordFailedAttempt(db, ownerId, req.ip);
+      return res.status(401).json({ code: result.code });
+    }
+    clearAttempts(db, ownerId, req.ip);
+
+    const { isWeakPin } = require('../services/pinPolicy');
+    if (isWeakPin(pin)) {
+      db.prepare('UPDATE users SET must_change_credentials = 1 WHERE id = ?').run(result.user.id);
+      result.user.mustChangeCredentials = true;
+    }
+
+    const { createSession } = require('../services/session.service');
+    const { token, expiresAt } = createSession(db, result.user);
+    res.cookie('session_token', token, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: process.env.NODE_ENV === 'production',
+      expires: new Date(expiresAt),
+    });
+
+    res.json({
+      user: {
+        id: result.user.id,
+        fullName: result.user.fullName,
+        mustChangeCredentials: result.user.mustChangeCredentials,
+        role: result.user.role,
+      },
+    });
+  } catch (err) {
+    console.error('[auth] login-owner failed:', err);
+    return res.status(500).json({ code: 'INTERNAL' });
+  }
+});
+
 authRouter.post('/api/auth/logout', (req, res) => {
   const cookieHeader = req.headers.cookie;
   let token = undefined;
@@ -146,8 +216,91 @@ authRouter.post(
 
     clearAttempts(db, req.user.id || req.user.uid, req.ip);
 
+    // Rotate session for current caller: issue new session token, set fresh cookie
+    const { createSession } = require('../services/session.service');
+    const { token, expiresAt } = createSession(db, { id: req.user.id || req.user.uid });
+    res.cookie('session_token', token, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: process.env.NODE_ENV === 'production',
+      expires: new Date(expiresAt),
+    });
+
     res.json({ ok: true });
   }
 );
+
+authRouter.post(
+  '/api/auth/recovery/enroll',
+  requirePermission('auth:change_credentials'),
+  async (req, res) => {
+    try {
+      const { enrollRecoveryCode } = require('../services/auth.service');
+      const result = await enrollRecoveryCode(db, req.user.id || req.user.uid);
+      if (!result.ok) {
+        return res.status(400).json({ code: result.code });
+      }
+      res.json({ ok: true, recoveryCode: result.recoveryCode });
+    } catch (err) {
+      console.error('[auth] recovery/enroll failed:', err);
+      return res.status(500).json({ code: 'INTERNAL' });
+    }
+  }
+);
+
+authRouter.post('/api/auth/recovery/recover', async (req, res) => {
+  try {
+    const { recoveryCode, newPin } = req.body;
+    if (typeof recoveryCode !== 'string' || typeof newPin !== 'string') {
+      return res.status(400).json({ code: 'BAD_REQUEST' });
+    }
+
+    const {
+      checkLoginRateLimit,
+      recordFailedAttempt,
+      clearAttempts,
+    } = require('../services/loginThrottle');
+    const limitCheck = checkLoginRateLimit(db, 'recovery', req.ip);
+    if (!limitCheck.allowed) {
+      res.setHeader('Retry-After', Math.ceil(limitCheck.retryAfterMs / 1000));
+      return res
+        .status(429)
+        .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
+    }
+
+    const { recoverOwnerPin, loadUserById } = require('../services/auth.service');
+    const result = await recoverOwnerPin(db, recoveryCode, newPin, req.ip);
+    if (!result.ok) {
+      recordFailedAttempt(db, 'recovery', req.ip);
+      const status = result.code === 'INVALID_RECOVERY_CODE' ? 401 : 400;
+      return res.status(status).json({ code: result.code });
+    }
+
+    clearAttempts(db, 'recovery', req.ip);
+
+    const user = loadUserById(db, result.owner.id);
+    const { createSession } = require('../services/session.service');
+    const { token, expiresAt } = createSession(db, user);
+    res.cookie('session_token', token, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: process.env.NODE_ENV === 'production',
+      expires: new Date(expiresAt),
+    });
+
+    res.json({
+      ok: true,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        mustChangeCredentials: user.mustChangeCredentials,
+        role: user.role,
+      },
+    });
+  } catch (err) {
+    console.error('[auth] recovery/recover failed:', err);
+    return res.status(500).json({ code: 'INTERNAL' });
+  }
+});
 
 module.exports = authRouter;

@@ -11,6 +11,9 @@ if (!JWT_SECRET || JWT_SECRET.length < 24) {
 const PUBLIC_PATHS = [
   '/auth/login',
   '/auth/login-pin',
+  '/auth/login-owner',
+  '/auth/owner',
+  '/auth/recovery/recover',
   '/auth/users',
   '/auth/logout',
   '/health',
@@ -20,6 +23,10 @@ const PUBLIC_PATHS = [
 
 function authMiddleware(req, res, next) {
   if (PUBLIC_PATHS.some(p => req.path.startsWith(p))) return next();
+
+  if (req.sessionExpiredReason === 'disabled') {
+    return res.status(401).json({ error: 'Token revoked or account disabled' });
+  }
 
   // Helper to check if a route is exempt from the mustChangeCredentials lockout
   const isChangeCredentialsException = path => {
@@ -68,6 +75,12 @@ function authMiddleware(req, res, next) {
         touchSession(db, sessionToken);
         const user = loadUserById(db, validation.userId);
         if (user) {
+          if (!user.isActive) {
+            const { revokeSession } = require('../services/session.service');
+            revokeSession(db, sessionToken);
+            res.clearCookie('session_token');
+            return res.status(401).json({ error: 'Token revoked or account disabled' });
+          }
           req.user = user;
           req.user.uid = user.id;
           req.user.username = user.fullName;

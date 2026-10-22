@@ -33,12 +33,20 @@ function isWeakPin(pin) {
   return false;
 }
 
-function validateNewPin(pin) {
+function validatePinFormat(pin) {
   if (typeof pin !== 'string' || !/^\d+$/.test(pin) || pin.length > MAX_PIN_LENGTH) {
     return { ok: false, code: 'PIN_INVALID_FORMAT' };
   }
   if (pin.length < MIN_PIN_LENGTH) {
     return { ok: false, code: 'PIN_TOO_SHORT' };
+  }
+  return { ok: true };
+}
+
+function validateNewPin(pin) {
+  const format = validatePinFormat(pin);
+  if (!format.ok) {
+    return format;
   }
   if (isWeakPin(pin)) {
     return { ok: false, code: 'PIN_TOO_WEAK' };
@@ -46,4 +54,10 @@ function validateNewPin(pin) {
   return { ok: true };
 }
 
-module.exports = { MIN_PIN_LENGTH, MAX_PIN_LENGTH, isWeakPin, validateNewPin };
+module.exports = {
+  MIN_PIN_LENGTH,
+  MAX_PIN_LENGTH,
+  isWeakPin,
+  validatePinFormat,
+  validateNewPin,
+};

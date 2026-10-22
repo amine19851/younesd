@@ -51,9 +51,36 @@ function revokeSession(db, token) {
   );
 }
 
+function revokeUserSessions(db, userId, exceptToken = null) {
+  try {
+    const tableExists = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'")
+      .get();
+    if (!tableExists) return;
+
+    const now = new Date().toISOString();
+    if (exceptToken) {
+      db.prepare(
+        `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND token != ? AND revoked_at IS NULL`
+      ).run(now, userId, exceptToken);
+    } else {
+      db.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`).run(
+        now,
+        userId
+      );
+    }
+  } catch (err) {
+    if (err && err.message && err.message.includes('no such table: sessions')) {
+      return;
+    }
+    throw err;
+  }
+}
+
 module.exports = {
   createSession,
   touchSession,
   validateSession,
   revokeSession,
+  revokeUserSessions,
 };

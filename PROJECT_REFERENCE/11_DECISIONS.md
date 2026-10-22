@@ -513,3 +513,49 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 - Packaged desktop application can log in and communicate with local backend seamlessly.
 - Zero change to auth/session logic, database invariants, or network security boundaries.
+
+## ADR-AUTH-OWNER-01 — YOUNES POS owner-only sign-in upgrade, verifier-backed recovery, and authentication hardening
+
+**Date:** 2026-10-22
+**Status:** Accepted
+**Accepted by:** Owner (2026-10-22)
+
+**Context:**
+
+1. SuperPOS desktop is packaged and deployed primarily as a dedicated single-terminal supermarket and retail POS station under the brand `YOUNES POS`.
+2. The legacy login interface required selecting an account card from a user directory before entering a 4-digit PIN, creating unnecessary counter friction and exposing user lists in single-operator owner installations.
+3. Owner resolution previously lacked a dedicated server-side contract, risking client-side shortcuts (such as hardcoding user ID 1 or blind `users[0]` selection).
+4. Packaged desktop installations lack an external email/SMS recovery mechanism. If the owner forgets their PIN, offline recovery previously depended strictly on terminal CLI access (`reset-admin-pin.js`). A GUI-accessible, high-entropy single-use recovery workflow was needed without exposing plaintext secrets or storing reversible credentials.
+5. Storage justification for Zero Migrations: The database already contains a general key-value `settings` table (`key TEXT PRIMARY KEY, value TEXT NOT NULL`), and `server/services/settingsSecrets.js` already designates `'admin_recovery_key'` as an unreadable secret key hidden from all API responses. Storing an Argon2 verifier hash in `settings` with key `'admin_recovery_key'` provides cryptographic verifier-only storage without any schema alterations.
+6. Session security gaps: Session middleware (`auth.js` and `attachSession.js`) did not reject sessions when an account was disabled (`is_active = 0`), and PIN modifications did not invalidate concurrent sessions or rotate session tokens.
+7. PR #233 (loopback CORS origin) was merged into `main` by the owner at `17:22:36Z` (`988cda4`). Work proceeds on fresh feature branch `feat/younes-pos-owner-signin` branched directly from `origin/main`.
+
+**Decision:**
+
+1. **Server-Side Safe Owner Resolution:**
+   - Expose `GET /api/auth/owner` to resolve the active administrator (`role = 'admin'` AND `is_active = 1`). Returns `{ ok: true, owner: { id, fullName } }` if exactly one active admin exists.
+   - Expose `POST /api/auth/login-owner`: verifies the PIN against the server-resolved active owner, subject to IP and user rate-limiting via `loginThrottle`. Never relies on client-provided IDs or blind array indexing.
+2. **Modern Arabic RTL YOUNES POS Owner Sign-In:**
+   - Redesign `PinLogin.tsx` into a modern, accessible Arabic RTL interface prominently displaying `YOUNES POS`.
+   - On load, query `/api/auth/owner`. In single-owner mode, immediately focus the PIN pad for rapid counter entry.
+   - If other active cashiers exist, provide an accessible switch button to reveal the multi-user selection grid.
+   - Surface cooldown lockout countdowns in Arabic for HTTP 429 rate-limiting and handle network retries cleanly.
+3. **Verifier-Only Single-Use Owner Recovery System:**
+   - **Enrollment (`POST /api/auth/recovery/enroll`):** Authenticated owner generates a high-entropy recovery code (e.g. `REC-` + random 16-byte hex). The server computes an Argon2 hash and stores it in `settings` under key `'admin_recovery_key'`. The plaintext code is returned once to the owner for offline safekeeping.
+   - **Recovery (`POST /api/auth/recovery/recover`):** Unauthenticated recovery flow accepting `{ recoveryCode, newPin }`. Subject to rate limiting via `loginThrottle`.
+   - **Atomic Consumption & Audit:** Within an atomic SQLite transaction, the server validates the new PIN, verifies the recovery code against the stored Argon2 verifier, updates the owner's `pin_hash`, revokes all active sessions, deletes `'admin_recovery_key'` from `settings` (single-use guarantee), and writes an audit event to `audit_logs` without logging plaintext secrets.
+4. **Unified PIN Policy & Backward Compatibility:**
+   - Centralize format and strength rules in `server/services/pinPolicy.js` (4-12 digits, rejection of block repetitions and ascending/descending runs).
+   - Old-PIN compatibility: `loginWithPin` allows existing legacy PINs to authenticate, flagging `must_change_credentials: 1` if weak to enforce user rotation via `ChangePinScreen`.
+   - Enforce unified validation across `changePin`, `reset-admin-pin.js`, and the recovery endpoint.
+5. **Session Invalidation & Inactive Account Enforcement:**
+   - Middleware `auth.js` and `attachSession.js` verify `user.isActive`. Inactive accounts are immediately rejected and their session cookies cleared.
+   - `changePin` revokes all existing sessions for the user and rotates the current session token.
+6. **Isolated SQLite Backup & Restore Verification:**
+   - Validate that backup and restore procedures preserve recovery verifier integrity and session tables without database corruption.
+
+**Consequences:**
+
+- Production-grade, zero-migration owner authentication for YOUNES POS.
+- High-entropy, single-use recovery mechanism without plaintext secret exposure.
+- Fully synchronized session invalidation and account deactivation across all application pathways.

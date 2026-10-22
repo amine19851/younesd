@@ -1,13 +1,23 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { motion } from 'framer-motion';
-import { ShoppingCart, User, AlertCircle, Loader2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ShoppingCart,
+  User,
+  AlertCircle,
+  Loader2,
+  KeyRound,
+  ShieldAlert,
+  ArrowRight,
+} from 'lucide-react';
 import { useStore } from '../store/useStore';
 import toast from 'react-hot-toast';
 
 type UserInfo = { id: number; fullName: string };
+type OwnerInfo = { id: number; fullName: string };
 
 export default function PinLogin({ onLogin }: { onLogin: () => void }) {
   const [users, setUsers] = useState<UserInfo[]>([]);
+  const [owner, setOwner] = useState<OwnerInfo | null>(null);
   const [selectedUser, setSelectedUser] = useState<UserInfo | null>(null);
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(true);
@@ -17,7 +27,17 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
   const [error, setError] = useState('');
   const [lockUntil, setLockUntil] = useState<number | null>(null);
 
+  // Recovery modal state
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [recoveryPin, setRecoveryPin] = useState('');
+  const [recoveryConfirmPin, setRecoveryConfirmPin] = useState('');
+  const [recoveryError, setRecoveryError] = useState('');
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
+
   const loginWithPin = useStore(s => s.loginWithPin);
+  const loginOwner = useStore(s => s.loginOwner);
+  const recoverOwner = useStore(s => s.recoverOwner);
 
   const pinRef = useRef('');
   const loggingInRef = useRef(false);
@@ -54,24 +74,47 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     }
   }, []);
 
+  // جلب معلومات المالك وقائمة المستخدمين
   useEffect(() => {
     let mounted = true;
-    fetch('/api/auth/users')
-      .then(res => {
-        if (!res.ok) throw new Error('Fetch failed');
-        return res.json();
-      })
-      .then(data => {
+
+    const fetchOwnerAndUsers = async () => {
+      try {
+        const [usersRes, ownerRes] = await Promise.all([
+          fetch('/api/auth/users').catch(() => null),
+          fetch('/api/auth/owner').catch(() => null),
+        ]);
+
         if (!mounted) return;
-        if (!Array.isArray(data)) throw new Error('Invalid users data');
-        setUsers(data);
+
+        if (usersRes && usersRes.ok) {
+          const data = await usersRes.json();
+          if (Array.isArray(data)) {
+            setUsers(data);
+          }
+        } else if (!ownerRes || !ownerRes.ok) {
+          setLoadError(true);
+          setLoading(false);
+          return;
+        }
+
+        if (ownerRes && ownerRes.ok) {
+          const ownerData = await ownerRes.json();
+          if (ownerData && ownerData.ok && ownerData.owner) {
+            setOwner(ownerData.owner);
+          }
+        }
+
         setLoading(false);
-      })
-      .catch(() => {
+      } catch {
         if (!mounted) return;
         setLoadError(true);
         setLoading(false);
-      });
+      }
+    };
+
+    fetchOwnerAndUsers();
+
     return () => {
       mounted = false;
     };
@@ -83,7 +126,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     setRetryCount(c => c + 1);
   };
 
-  // عداد الحظر عند تجاوز عدد المحاولات المسموح بها
+  // عداد الحظر عند تجاوز عدد المحاولات المسموح بها (429)
   useEffect(() => {
     if (!lockUntil) return;
 
@@ -113,7 +156,13 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
       setError('');
 
       try {
-        const res = await loginWithPin(user.id, pinToUse);
+        let res: { ok: boolean; code?: string; retryAfterMs?: number };
+        if (owner && user.id === owner.id && loginOwner) {
+          res = await loginOwner(pinToUse);
+        } else {
+          res = await loginWithPin(user.id, pinToUse);
+        }
+
         if (res.ok) {
           toast.success('تم تسجيل الدخول بنجاح');
           onLogin();
@@ -128,7 +177,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
             setError(res.code === 'INVALID_PIN' ? 'الرمز السري غير صحيح' : 'خطأ في تسجيل الدخول');
           }
           pinRef.current = '';
-          setPin(''); // Reset PIN on error
+          setPin('');
         }
       } catch {
         setError('حدث خطأ في الاتصال بالخادم');
@@ -139,7 +188,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
         setLoggingIn(false);
       }
     },
-    [loginWithPin, onLogin]
+    [loginWithPin, loginOwner, owner, onLogin]
   );
 
   const handleNumpad = useCallback(
@@ -168,15 +217,19 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
 
   const handleCancel = useCallback(() => {
     if (loggingInRef.current) return;
-    setSelectedUser(null);
+    // إذا كان هناك أكثر من مستخدم نلغي التحديد، وإلا نفرغ الرمز فقط
+    if (users.length > 1) {
+      setSelectedUser(null);
+    }
     pinRef.current = '';
     setPin('');
     setError('');
-  }, []);
+  }, [users.length]);
 
   // دعم لوحة المفاتيح
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (showRecovery) return;
       if (!selectedUser || loggingIn || isLocked) return;
       if (e.ctrlKey || e.altKey || e.metaKey) return;
 
@@ -196,7 +249,68 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [selectedUser, loggingIn, isLocked, handleNumpad, handleDelete, handleCancel]);
+  }, [selectedUser, loggingIn, isLocked, showRecovery, handleNumpad, handleDelete, handleCancel]);
+
+  // معالجة استعادة الرمز السري للمالك
+  const handleRecoverySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveryError('');
+
+    if (!recoveryCode.trim()) {
+      setRecoveryError('يرجى إدخال رمز الاستعادة');
+      return;
+    }
+    if (recoveryPin.length !== 4 || !/^\d{4}$/.test(recoveryPin)) {
+      setRecoveryError('الرمز السري الجديد يجب أن يتكون من 4 أرقام بالضبط');
+      return;
+    }
+    if (recoveryPin !== recoveryConfirmPin) {
+      setRecoveryError('الرمز السري الجديد غير متطابق');
+      return;
+    }
+
+    setRecoveryLoading(true);
+    try {
+      let res: { ok: boolean; code?: string; retryAfterMs?: number };
+      if (recoverOwner) {
+        res = await recoverOwner(recoveryCode.trim(), recoveryPin);
+      } else {
+        const rawRes = await fetch('/api/auth/recovery/recover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ recoveryCode: recoveryCode.trim(), newPin: recoveryPin }),
+        });
+        const body = await rawRes.json();
+        res = rawRes.ok
+          ? { ok: true }
+          : { ok: false, code: body.code, retryAfterMs: body.retryAfterMs };
+      }
+
+      if (res.ok) {
+        toast.success('تمت استعادة رمز المالك بنجاح!');
+        setShowRecovery(false);
+        onLogin();
+      } else {
+        if (res.code === 'TOO_MANY_ATTEMPTS') {
+          const secs = Math.ceil((res.retryAfterMs || 0) / 1000);
+          setRecoveryError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
+        } else if (res.code === 'INVALID_RECOVERY_CODE') {
+          setRecoveryError('رمز الاستعادة غير صالح أو تم استخدامه مسبقاً');
+        } else if (res.code === 'NO_RECOVERY_ENROLLED') {
+          setRecoveryError('لم يتم تفعيل رمز الاستعادة مسبقاً على هذا النظام');
+        } else if (res.code === 'PIN_TOO_WEAK') {
+          setRecoveryError('الرمز السري الجديد ضعيف (متكرر أو متسلسل)');
+        } else {
+          setRecoveryError('فشلت عملية الاستعادة. يرجى التأكد من البيانات');
+        }
+      }
+    } catch {
+      setRecoveryError('حدث خطأ في الاتصال بالخادم');
+    } finally {
+      setRecoveryLoading(false);
+    }
+  };
 
   return (
     <div
@@ -211,6 +325,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
         animate={{ opacity: 1, scale: 1 }}
         className="w-full max-w-4xl z-10 flex flex-col md:flex-row bg-white/80 dark:bg-slate-900/80 backdrop-blur-2xl border border-white dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden min-h-[550px]"
       >
+        {/* Left Side: Brand & User Selection (if multiple) */}
         <div className="w-full md:w-1/2 p-8 border-l border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col">
           <div className="flex items-center gap-4 mb-8">
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-500 to-emerald-400 p-0.5 shadow-lg">
@@ -279,14 +394,35 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                   </div>
                   <div className="text-right">
                     <div className="font-bold text-lg">{u.fullName}</div>
-                    <div className="text-xs font-semibold opacity-70">المستخدم {u.id}</div>
+                    <div className="text-xs font-semibold opacity-70">
+                      {owner && u.id === owner.id ? 'المالك (المدير)' : `المستخدم ${u.id}`}
+                    </div>
                   </div>
                 </button>
               ))
             )}
           </div>
+
+          {/* زر استعادة رمز المالك */}
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setShowRecovery(true);
+                setRecoveryError('');
+                setRecoveryCode('');
+                setRecoveryPin('');
+                setRecoveryConfirmPin('');
+              }}
+              className="w-full flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 transition-colors"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>استعادة رمز المالك (Single-use Code)</span>
+            </button>
+          </div>
         </div>
 
+        {/* Right Side: PIN Entry or Empty Prompt */}
         <div className="w-full md:w-1/2 p-8 flex flex-col items-center justify-center relative">
           {!selectedUser ? (
             <div className="text-center opacity-50">
@@ -373,6 +509,117 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
           )}
         </div>
       </motion.div>
+
+      {/* Owner Recovery Modal */}
+      <AnimatePresence>
+        {showRecovery && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              className="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800"
+              dir="rtl"
+            >
+              <div className="flex items-center gap-3 mb-4">
+                <div className="p-3 bg-indigo-50 dark:bg-indigo-950/50 rounded-2xl text-indigo-600 dark:text-indigo-400">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-slate-800 dark:text-white">
+                    استعادة رمز المالك
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    أدخل رمز الاستعادة لمرة واحدة لتعيين رمز PIN جديد
+                  </p>
+                </div>
+              </div>
+
+              {recoveryError && (
+                <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-xl text-sm font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{recoveryError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleRecoverySubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+                    رمز الاستعادة (Single-use Code)
+                  </label>
+                  <input
+                    type="text"
+                    value={recoveryCode}
+                    onChange={e => setRecoveryCode(e.target.value)}
+                    placeholder="REC-XXXX-XXXX-XXXX-XXXX"
+                    dir="ltr"
+                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-center tracking-wider text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    disabled={recoveryLoading}
+                    autoFocus
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+                    الرمز السري الجديد (4 أرقام)
+                  </label>
+                  <input
+                    type="password"
+                    maxLength={4}
+                    value={recoveryPin}
+                    onChange={e => setRecoveryPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="••••"
+                    dir="ltr"
+                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    disabled={recoveryLoading}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+                    تأكيد الرمز السري الجديد
+                  </label>
+                  <input
+                    type="password"
+                    maxLength={4}
+                    value={recoveryConfirmPin}
+                    onChange={e => setRecoveryConfirmPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="••••"
+                    dir="ltr"
+                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    disabled={recoveryLoading}
+                  />
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowRecovery(false)}
+                    disabled={recoveryLoading}
+                    className="flex-1 py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-sm hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={recoveryLoading}
+                    className="flex-1 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2"
+                  >
+                    {recoveryLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <>
+                        <span>استعادة ودخول</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
