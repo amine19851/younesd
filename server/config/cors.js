@@ -7,6 +7,7 @@ const STATIC_ALLOWED = new Set([
   'ionic://localhost',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://127.0.0.1:3000',
 ]);
 
 // allow private LAN origins on any port (phone on same Wi-Fi)

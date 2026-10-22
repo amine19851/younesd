@@ -487,3 +487,29 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 - All high-severity security advisories (`vite`, `source-map-js`, `braces`) are fully resolved with zero high-severity vulnerabilities remaining.
 - All core gate stages and CI verification remain fully intact and green.
+
+## ADR-DESKTOP-CORS-01 — Allow packaged Electron loopback origin http://127.0.0.1:3000
+
+**Date:** 2026-10-22
+**Status:** Accepted
+**Accepted by:** Owner (2026-10-22)
+
+**Context:**
+
+1. In packaged Windows desktop mode, Electron loads the application from local origin `http://127.0.0.1:${BACKEND_PORT}` (default port 3000) per `electron-main.cjs`.
+2. The Chromium renderer sends `Origin: http://127.0.0.1:3000` on API requests (such as `POST /api/auth/login-pin`).
+3. `server/config/cors.js` had `http://localhost:5173` and `http://127.0.0.1:5173` in `STATIC_ALLOWED`, but lacked `http://127.0.0.1:3000`, causing CORS middleware to reject packaged desktop API calls with `Error: Not allowed by CORS: http://127.0.0.1:3000`.
+
+**Decision:**
+
+1. Add exact required origin `'http://127.0.0.1:3000'` to `STATIC_ALLOWED` in `server/config/cors.js`.
+2. Do not add `localhost:3000`, wildcards, or broaden LAN regex.
+3. Add regression tests in `server/__tests__/cors.test.js` covering:
+   - Acceptance of `http://127.0.0.1:3000` and all existing allowed static/LAN origins.
+   - Rejection of lookalike domains (e.g. `127.0.0.1.attacker.com`), untrusted external hosts, and unapproved ports on loopback.
+   - HTTP integration via supertest proving correct `Access-Control-Allow-Origin` header handling.
+
+**Consequences:**
+
+- Packaged desktop application can log in and communicate with local backend seamlessly.
+- Zero change to auth/session logic, database invariants, or network security boundaries.
