@@ -58,9 +58,9 @@ function checkLoginRateLimit(db, userId, ip, now = Date.now()) {
     }
     return { allowed: true, retryAfterMs: 0 };
   } catch (err) {
-    // Fail-open
-    console.error('Login throttle check failed:', err);
-    return { allowed: true, retryAfterMs: 0 };
+    // Fail-closed to prevent brute-force bypass during error conditions
+    console.error('Login throttle check failed (fail-closed):', err);
+    return { allowed: false, retryAfterMs: 60000 };
   }
 }
 

@@ -202,7 +202,7 @@ authRouter.post(
       return res.status(400).json({ code: validation.code });
     }
 
-    const result = await changePin(db, req.user.id || req.user.uid, currentPin, newPin);
+    const result = await changePin(db, req.user.id || req.user.uid, currentPin, newPin, req.ip);
     if (!result.ok) {
       if (
         result.code === 'INVALID_PIN' ||
@@ -235,10 +235,20 @@ authRouter.post(
   requirePermission('auth:change_credentials'),
   async (req, res) => {
     try {
+      const { currentPin } = req.body;
+      if (typeof currentPin !== 'string' || currentPin.length < 1) {
+        return res.status(400).json({ code: 'PIN_REQUIRED' });
+      }
+
       const { enrollRecoveryCode } = require('../services/auth.service');
-      const result = await enrollRecoveryCode(db, req.user.id || req.user.uid);
+      const result = await enrollRecoveryCode(db, req.user.id || req.user.uid, currentPin, req.ip);
       if (!result.ok) {
-        return res.status(400).json({ code: result.code });
+        const status =
+          result.code === 'TOO_MANY_ATTEMPTS' ? 429 : result.code === 'INVALID_PIN' ? 401 : 400;
+        if (result.code === 'TOO_MANY_ATTEMPTS') {
+          res.setHeader('Retry-After', Math.ceil((result.retryAfterMs || 0) / 1000));
+        }
+        return res.status(status).json({ code: result.code, retryAfterMs: result.retryAfterMs });
       }
       res.json({ ok: true, recoveryCode: result.recoveryCode });
     } catch (err) {

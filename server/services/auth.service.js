@@ -60,7 +60,10 @@ function getActiveOwner(db) {
       owners: owners.map(o => ({ id: o.id, fullName: o.full_name })),
     };
   }
-  return { ok: true, owner: { id: owners[0].id, fullName: owners[0].full_name } };
+  return {
+    ok: true,
+    owner: { id: owners[0].id, fullName: owners[0].full_name, isActive: true },
+  };
 }
 
 async function loginWithPin(db, userId, pin) {
@@ -89,23 +92,61 @@ function hasPermission(user, permission) {
   return user.role.permissions.includes(permission);
 }
 
-async function changePin(db, userId, currentPin, newPin) {
+async function changePin(db, userId, currentPin, newPin, ip = null) {
   const result = await loginWithPin(db, userId, currentPin);
   if (!result.ok) return result;
 
-  const newHash = await argon2.hash(newPin);
-  db.prepare('UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ?').run(
-    newHash,
-    userId
-  );
+  const pinValidation = validateNewPin(newPin, currentPin);
+  if (!pinValidation.ok) return pinValidation;
 
-  // Invalidate other sessions on PIN change
-  revokeUserSessions(db, userId);
+  const newHash = await argon2.hash(newPin);
+
+  const tx = db.transaction(() => {
+    const updateRes = db
+      .prepare(
+        'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1'
+      )
+      .run(newHash, userId);
+
+    if (updateRes.changes !== 1) {
+      throw new Error('USER_UPDATE_FAILED');
+    }
+
+    // Invalidate sessions inside the transaction
+    revokeUserSessions(db, userId);
+
+    // Record audit log
+    db.prepare(
+      `INSERT INTO audit_logs (actor, action, entity_type, entity_id, details, ip_address)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(`user:${userId}`, 'PIN_CHANGED', 'user', String(userId), JSON.stringify({ userId }), ip);
+  });
+
+  tx();
 
   return { ok: true };
 }
 
-async function enrollRecoveryCode(db, userId) {
+async function enrollRecoveryCode(db, userId, currentPin, ip = null) {
+  if (typeof currentPin !== 'string' || currentPin.length < 1) {
+    return { ok: false, code: 'PIN_REQUIRED' };
+  }
+
+  const { checkLoginRateLimit, recordFailedAttempt, clearAttempts } = require('./loginThrottle');
+
+  const throttleCheck = checkLoginRateLimit(db, userId, ip);
+  if (!throttleCheck.allowed) {
+    return { ok: false, code: 'TOO_MANY_ATTEMPTS', retryAfterMs: throttleCheck.retryAfterMs };
+  }
+
+  const pinCheck = await loginWithPin(db, userId, currentPin);
+  if (!pinCheck.ok) {
+    recordFailedAttempt(db, userId, ip);
+    return { ok: false, code: 'INVALID_PIN' };
+  }
+
+  clearAttempts(db, userId, ip);
+
   const user = loadUserById(db, userId);
   if (!user) return { ok: false, code: 'USER_NOT_FOUND' };
   if (!user.isActive) return { ok: false, code: 'USER_INACTIVE' };
@@ -117,12 +158,17 @@ async function enrollRecoveryCode(db, userId) {
   const recoveryCode = `REC-${chunks.join('-')}`;
 
   const verifierHash = await argon2.hash(recoveryCode);
+  const verifierPayload = JSON.stringify({
+    verifier: verifierHash,
+    ownerId: userId,
+    enrolledAt: new Date().toISOString(),
+  });
 
-  db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_recovery_key', ?)`).run(
-    verifierHash
-  );
+  const tx = db.transaction(() => {
+    db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_recovery_key', ?)`).run(
+      verifierPayload
+    );
 
-  try {
     db.prepare(
       `INSERT INTO audit_logs (actor, action, entity_type, entity_id, details, ip_address)
        VALUES (?, ?, ?, ?, ?, ?)`
@@ -132,17 +178,17 @@ async function enrollRecoveryCode(db, userId) {
       'user',
       String(userId),
       JSON.stringify({ userId }),
-      null
+      ip
     );
-  } catch {
-    // Non-fatal if audit_logs table is missing in minimal mock DBs
-  }
+  });
+
+  tx();
 
   return { ok: true, recoveryCode };
 }
 
 async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
-  if (typeof recoveryCode !== 'string' || recoveryCode.trim().length < 16) {
+  if (typeof recoveryCode !== 'string' || !/^REC(-[0-9A-F]{4}){4,8}$/i.test(recoveryCode.trim())) {
     return { ok: false, code: 'INVALID_RECOVERY_CODE' };
   }
 
@@ -159,10 +205,16 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
     return { ok: false, code: 'NO_RECOVERY_ENROLLED' };
   }
 
-  const normalizedCode = recoveryCode.trim().toUpperCase();
-  const valid = await argon2.verify(settingRow.value, normalizedCode);
-  if (!valid) {
-    return { ok: false, code: 'INVALID_RECOVERY_CODE' };
+  let verifierHash = settingRow.value;
+  let boundOwnerId = null;
+  try {
+    const parsed = JSON.parse(settingRow.value);
+    if (parsed && parsed.verifier) {
+      verifierHash = parsed.verifier;
+      boundOwnerId = parsed.ownerId;
+    }
+  } catch {
+    // Legacy plain string hash
   }
 
   const ownerResult = getActiveOwner(db);
@@ -171,28 +223,56 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
   }
   const owner = ownerResult.owner;
 
+  if (boundOwnerId != null && owner.id !== boundOwnerId) {
+    return { ok: false, code: 'OWNER_INELIGIBLE' };
+  }
+
+  const normalizedCode = recoveryCode.trim().toUpperCase();
+  const valid = await argon2.verify(verifierHash, normalizedCode);
+  if (!valid) {
+    return { ok: false, code: 'INVALID_RECOVERY_CODE' };
+  }
+
   const newHash = await argon2.hash(newPin);
 
-  const tx = db.transaction(() => {
-    db.prepare('UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ?').run(
-      newHash,
-      owner.id
-    );
+  try {
+    const tx = db.transaction(() => {
+      // 1. Conditionally consume the EXACT verifier value verified
+      const deleteRes = db
+        .prepare(`DELETE FROM settings WHERE key = 'admin_recovery_key' AND value = ?`)
+        .run(settingRow.value);
 
-    db.prepare(`DELETE FROM settings WHERE key = 'admin_recovery_key'`).run();
+      if (deleteRes.changes !== 1) {
+        throw new Error('RECOVERY_CONFLICT');
+      }
 
-    revokeUserSessions(db, owner.id);
+      // 2. Verify owner eligibility again inside transaction
+      const ownerNow = getActiveOwner(db);
+      if (!ownerNow.ok || ownerNow.owner.id !== owner.id) {
+        throw new Error('OWNER_INELIGIBLE');
+      }
 
-    try {
+      // 3. Atomically update owner's PIN
+      const userUpdate = db
+        .prepare(
+          'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1'
+        )
+        .run(newHash, owner.id);
+
+      if (userUpdate.changes !== 1) {
+        throw new Error('OWNER_INELIGIBLE');
+      }
+
+      // 4. Invalidate all existing owner sessions
+      revokeUserSessions(db, owner.id);
+
+      // 5. Clear login throttle for the owner
       db.prepare(`DELETE FROM login_attempts WHERE key LIKE ? OR key LIKE ?`).run(
         `u:${owner.id}|%`,
         `ip:%`
       );
-    } catch {
-      // non-fatal
-    }
 
-    try {
+      // 6. Record audit log without sensitive data
       db.prepare(
         `INSERT INTO audit_logs (actor, action, entity_type, entity_id, details, ip_address)
          VALUES (?, ?, ?, ?, ?, ?)`
@@ -204,12 +284,15 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
         JSON.stringify({ userId: owner.id }),
         ip
       );
-    } catch {
-      // non-fatal
-    }
-  });
+    });
 
-  tx();
+    tx();
+  } catch (err) {
+    if (err.message === 'RECOVERY_CONFLICT' || err.message === 'OWNER_INELIGIBLE') {
+      return { ok: false, code: err.message };
+    }
+    throw err;
+  }
 
   return { ok: true, owner };
 }

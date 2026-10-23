@@ -43,10 +43,13 @@ function validatePinFormat(pin) {
   return { ok: true };
 }
 
-function validateNewPin(pin) {
+function validateNewPin(pin, currentPin = null) {
   const format = validatePinFormat(pin);
   if (!format.ok) {
     return format;
+  }
+  if (currentPin && pin === currentPin) {
+    return { ok: false, code: 'PIN_UNCHANGED' };
   }
   if (isWeakPin(pin)) {
     return { ok: false, code: 'PIN_TOO_WEAK' };

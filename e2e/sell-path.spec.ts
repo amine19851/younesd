@@ -16,6 +16,9 @@ async function login(page) {
     await page.getByRole('button', { name: digit, exact: true }).click();
   }
 
+  // Explicit confirmation button (Q-75 / Owner login upgrade)
+  await page.getByRole('button', { name: 'دخول', exact: true }).click();
+
   // Check if we hit the pos screen
   await expect(page.getByTestId('pos-screen')).toBeVisible();
 }

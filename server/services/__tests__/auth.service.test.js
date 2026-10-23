@@ -11,6 +11,10 @@ describe('auth.service', () => {
     db.exec(`
       CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT, permissions TEXT);
       CREATE TABLE users (id INTEGER PRIMARY KEY, full_name TEXT, pin_hash TEXT, is_active INTEGER, role_id INTEGER, must_change_credentials INTEGER);
+      CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER, created_at TEXT, expires_at TEXT, last_activity_at TEXT, revoked_at TEXT);
+      CREATE TABLE audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, action TEXT, entity_type TEXT, entity_id TEXT, details TEXT, ip_address TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE login_attempts (key TEXT PRIMARY KEY, fail_count INTEGER DEFAULT 0, window_start_ms INTEGER DEFAULT 0, locked_until_ms INTEGER DEFAULT 0, updated_at_ms INTEGER DEFAULT 0);
     `);
     db.prepare(
       `INSERT INTO roles (id, name, permissions) VALUES (1, 'cashier', '["sale:create"]')`
@@ -41,13 +45,30 @@ describe('auth.service', () => {
     let user = db.prepare('SELECT must_change_credentials FROM users WHERE id = 1').get();
     expect(user.must_change_credentials).toBe(1);
 
-    const changeResult = await changePin(db, 1, '1234', '5678');
+    // Insert an active session for the user
+    db.prepare(
+      "INSERT INTO sessions (token, user_id, created_at, expires_at, last_activity_at) VALUES ('sess1', 1, '2026-01-01', '2026-12-31', '2026-01-01')"
+    ).run();
+
+    // 4829 is a non-trivial, non-weak PIN
+    const changeResult = await changePin(db, 1, '1234', '4829');
     expect(changeResult.ok).toBe(true);
 
     user = db.prepare('SELECT must_change_credentials FROM users WHERE id = 1').get();
     expect(user.must_change_credentials).toBe(0);
 
-    const loginResult = await loginWithPin(db, 1, '5678');
+    // Verify session revocation
+    const sess = db.prepare("SELECT revoked_at FROM sessions WHERE token = 'sess1'").get();
+    expect(sess.revoked_at).not.toBeNull();
+
+    // Verify audit log entry was written transactionally
+    const audit = db
+      .prepare("SELECT action, actor FROM audit_logs WHERE action = 'PIN_CHANGED'")
+      .get();
+    expect(audit).toBeDefined();
+    expect(audit.actor).toBe('user:1');
+
+    const loginResult = await loginWithPin(db, 1, '4829');
     expect(loginResult.ok).toBe(true);
   }, 30000);
 });

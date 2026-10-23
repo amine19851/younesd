@@ -22,6 +22,12 @@ describe('ChangePinScreen', () => {
         await Promise.resolve(); // flush promises
       });
     }
+    await act(async () => {
+      const nextBtn = screen.getByRole('button', { name: /(التالي|تأكيد وتغيير الرمز السري)/i });
+      fireEvent.click(nextBtn);
+      vi.advanceTimersByTime(250);
+      await Promise.resolve();
+    });
   };
 
   it('shows weak pin message and resets to step 1 keeping current pin', async () => {

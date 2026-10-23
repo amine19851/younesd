@@ -15,116 +15,152 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
   const [loading, setLoading] = useState(false);
 
   // Instead of useStore we use fetch directly since we already have the cookie
-  const handleChangePin = async (finalConfirmPin: string) => {
-    if (newPin !== finalConfirmPin) {
-      setError('الرمز السري الجديد غير متطابق');
-      setStep(1);
-      setNewPin('');
-      setConfirmPin('');
-      return;
-    }
+  const handleChangePin = React.useCallback(
+    async (finalConfirmPin: string) => {
+      if (newPin !== finalConfirmPin) {
+        setError('الرمز السري الجديد غير متطابق');
+        setStep(1);
+        setNewPin('');
+        setConfirmPin('');
+        return;
+      }
 
-    setLoading(true);
-    setError('');
+      setLoading(true);
+      setError('');
 
-    try {
-      const res = await fetch('/api/auth/change-pin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ currentPin, newPin }),
-      });
+      try {
+        const res = await fetch('/api/auth/change-pin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ currentPin, newPin }),
+        });
 
-      const body = await res.json();
-      if (!res.ok) {
-        if (body.code === 'TOO_MANY_ATTEMPTS') {
-          const secs = Math.ceil((body.retryAfterMs || 0) / 1000);
-          setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
-          setStep(0);
-          setCurrentPin('');
-          setNewPin('');
-          setConfirmPin('');
-        } else if (body.code === 'INVALID_PIN') {
-          setError('الرمز السري الحالي غير صحيح');
-          setStep(0);
-          setCurrentPin('');
-          setNewPin('');
-          setConfirmPin('');
-        } else if (body.code === 'PIN_TOO_WEAK') {
-          setError('الرمز ضعيف جداً (متكرر أو متسلسل)');
-          setStep(1);
-          setNewPin('');
-          setConfirmPin('');
-        } else if (body.code === 'PIN_UNCHANGED') {
-          setError('يجب أن يختلف الرمز الجديد عن القديم');
-          setStep(1);
-          setNewPin('');
-          setConfirmPin('');
-        } else if (body.code === 'PIN_TOO_SHORT') {
-          setError('الرمز قصير جداً');
-          setStep(1);
-          setNewPin('');
-          setConfirmPin('');
-        } else if (body.code === 'PIN_INVALID_FORMAT') {
-          setError('تنسيق الرمز غير صالح');
-          setStep(1);
-          setNewPin('');
-          setConfirmPin('');
+        const body = await res.json();
+        if (!res.ok) {
+          if (body.code === 'TOO_MANY_ATTEMPTS') {
+            const secs = Math.ceil((body.retryAfterMs || 0) / 1000);
+            setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
+            setStep(0);
+            setCurrentPin('');
+            setNewPin('');
+            setConfirmPin('');
+          } else if (body.code === 'INVALID_PIN') {
+            setError('الرمز السري الحالي غير صحيح');
+            setStep(0);
+            setCurrentPin('');
+            setNewPin('');
+            setConfirmPin('');
+          } else if (body.code === 'PIN_TOO_WEAK') {
+            setError('الرمز ضعيف جداً (متكرر أو متسلسل)');
+            setStep(1);
+            setNewPin('');
+            setConfirmPin('');
+          } else if (body.code === 'PIN_UNCHANGED') {
+            setError('يجب أن يختلف الرمز الجديد عن القديم');
+            setStep(1);
+            setNewPin('');
+            setConfirmPin('');
+          } else if (body.code === 'PIN_TOO_SHORT') {
+            setError('الرمز قصير جداً');
+            setStep(1);
+            setNewPin('');
+            setConfirmPin('');
+          } else if (body.code === 'PIN_INVALID_FORMAT') {
+            setError('تنسيق الرمز غير صالح');
+            setStep(1);
+            setNewPin('');
+            setConfirmPin('');
+          } else {
+            setError('حدث خطأ أثناء تغيير الرمز السري');
+            setStep(0);
+            setCurrentPin('');
+            setNewPin('');
+            setConfirmPin('');
+          }
         } else {
-          setError('حدث خطأ أثناء تغيير الرمز السري');
-          setStep(0);
-          setCurrentPin('');
-          setNewPin('');
-          setConfirmPin('');
+          toast.success('تم تغيير الرمز السري بنجاح');
+
+          // Update local state to remove the block
+          const currentUser = useStore.getState().currentUser;
+          if (currentUser) {
+            useStore.setState({ currentUser: { ...currentUser, mustChangeCredentials: false } });
+          }
+
+          onSuccess();
         }
-      } else {
-        toast.success('تم تغيير الرمز السري بنجاح');
-
-        // Update local state to remove the block
-        const currentUser = useStore.getState().currentUser;
-        if (currentUser) {
-          useStore.setState({ currentUser: { ...currentUser, mustChangeCredentials: false } });
-        }
-
-        onSuccess();
+      } catch {
+        setError('حدث خطأ في الاتصال');
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setError('حدث خطأ في الاتصال');
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [currentPin, newPin, onSuccess]
+  );
 
-  const handleNumpad = (num: string) => {
-    setError('');
-    if (step === 0) {
-      if (currentPin.length < 4) {
-        const val = currentPin + num;
-        setCurrentPin(val);
-        if (val.length === 4) setTimeout(() => setStep(1), 200);
-      }
-    } else if (step === 1) {
-      if (newPin.length < 4) {
-        const val = newPin + num;
-        setNewPin(val);
-        if (val.length === 4) setTimeout(() => setStep(2), 200);
-      }
-    } else if (step === 2) {
-      if (confirmPin.length < 4) {
-        const val = confirmPin + num;
-        setConfirmPin(val);
-        if (val.length === 4) {
-          handleChangePin(val);
-        }
-      }
-    }
-  };
-
-  const handleDelete = () => {
+  const handleDelete = React.useCallback(() => {
     if (step === 0) setCurrentPin(prev => prev.slice(0, -1));
     else if (step === 1) setNewPin(prev => prev.slice(0, -1));
     else if (step === 2) setConfirmPin(prev => prev.slice(0, -1));
-  };
+  }, [step]);
+
+  const handleNumpad = React.useCallback(
+    (num: string) => {
+      setError('');
+      if (step === 0) {
+        setCurrentPin(prev => (prev.length < 12 ? prev + num : prev));
+      } else if (step === 1) {
+        setNewPin(prev => (prev.length < 12 ? prev + num : prev));
+      } else if (step === 2) {
+        setConfirmPin(prev => (prev.length < 12 ? prev + num : prev));
+      }
+    },
+    [step]
+  );
+
+  const handleNext = React.useCallback(() => {
+    setError('');
+    if (step === 0) {
+      if (currentPin.length < 4) {
+        setError('الرمز السري الحالي يجب أن يتكون من 4 أرقام على الأقل');
+        return;
+      }
+      setStep(1);
+    } else if (step === 1) {
+      if (newPin.length < 4) {
+        setError('الرمز السري الجديد يجب أن يتكون من 4 أرقام على الأقل');
+        return;
+      }
+      setStep(2);
+    } else if (step === 2) {
+      if (confirmPin.length < 4) {
+        setError('تأكيد الرمز السري يجب أن يتكون من 4 أرقام على الأقل');
+        return;
+      }
+      handleChangePin(confirmPin);
+    }
+  }, [step, currentPin, newPin, confirmPin, handleChangePin]);
+
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (loading) return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        handleNumpad(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleDelete();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        handleNext();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleDelete, handleNext, handleNumpad, loading]);
 
   const getCurrentValue = () => {
     if (step === 0) return currentPin;
@@ -168,11 +204,11 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
           <h3 className="text-lg font-bold text-indigo-600 dark:text-indigo-400 mb-4">
             {getTitle()}
           </h3>
-          <div className="flex justify-center gap-4 mb-4">
-            {[0, 1, 2, 3].map(i => (
+          <div className="flex justify-center gap-3 mb-4 flex-wrap">
+            {Array.from({ length: Math.max(4, getCurrentValue().length) }).map((_, i) => (
               <div
                 key={i}
-                className={`w-5 h-5 rounded-full transition-all duration-300 ${
+                className={`w-4 h-4 rounded-full transition-all duration-300 ${
                   getCurrentValue().length > i
                     ? 'bg-indigo-600 scale-110 shadow-[0_0_10px_rgba(79,70,229,0.5)]'
                     : 'bg-slate-200 dark:bg-slate-700'
@@ -214,6 +250,21 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
             className="h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 hover:text-red-500 active:scale-95 transition-all flex items-center justify-center disabled:opacity-50"
           >
             مسح
+          </button>
+        </div>
+
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={handleNext}
+            disabled={loading || getCurrentValue().length < 4}
+            className="w-full py-3.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-base transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/25"
+          >
+            {loading ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <span>{step === 2 ? 'تأكيد وتغيير الرمز السري' : 'التالي'}</span>
+            )}
           </button>
         </div>
 

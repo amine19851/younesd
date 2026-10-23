@@ -191,22 +191,15 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     [loginWithPin, loginOwner, owner, onLogin]
   );
 
-  const handleNumpad = useCallback(
-    (num: string) => {
-      if (loggingInRef.current || isLockedRef.current || !selectedUserRef.current) return;
-      if (pinRef.current.length >= 4) return;
+  const handleNumpad = useCallback((num: string) => {
+    if (loggingInRef.current || isLockedRef.current || !selectedUserRef.current) return;
+    if (pinRef.current.length >= 12) return;
 
-      const newPin = pinRef.current + num;
-      pinRef.current = newPin;
-      setPin(newPin);
-      setError('');
-
-      if (newPin.length === 4) {
-        handleLogin(newPin);
-      }
-    },
-    [handleLogin]
-  );
+    const newPin = pinRef.current + num;
+    pinRef.current = newPin;
+    setPin(newPin);
+    setError('');
+  }, []);
 
   const handleDelete = useCallback(() => {
     if (loggingInRef.current || isLockedRef.current) return;
@@ -242,6 +235,9 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
       } else if (e.key === 'Escape') {
         e.preventDefault();
         handleCancel();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        handleLogin();
       }
     };
 
@@ -249,7 +245,16 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [selectedUser, loggingIn, isLocked, showRecovery, handleNumpad, handleDelete, handleCancel]);
+  }, [
+    selectedUser,
+    loggingIn,
+    isLocked,
+    showRecovery,
+    handleNumpad,
+    handleDelete,
+    handleCancel,
+    handleLogin,
+  ]);
 
   // معالجة استعادة الرمز السري للمالك
   const handleRecoverySubmit = async (e: React.FormEvent) => {
@@ -260,8 +265,8 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
       setRecoveryError('يرجى إدخال رمز الاستعادة');
       return;
     }
-    if (recoveryPin.length !== 4 || !/^\d{4}$/.test(recoveryPin)) {
-      setRecoveryError('الرمز السري الجديد يجب أن يتكون من 4 أرقام بالضبط');
+    if (recoveryPin.length < 4 || recoveryPin.length > 12 || !/^\d{4,12}$/.test(recoveryPin)) {
+      setRecoveryError('الرمز السري الجديد يجب أن يتكون من 4 إلى 12 رقماً');
       return;
     }
     if (recoveryPin !== recoveryConfirmPin) {
@@ -436,14 +441,14 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                 <h3 className="text-xl font-bold text-slate-800 dark:text-white mb-2">
                   أهلاً، {selectedUser.fullName}
                 </h3>
-                <p className="text-sm text-slate-500">أدخل الرمز السري (4 أرقام)</p>
+                <p className="text-sm text-slate-500">أدخل الرمز السري ثم اضغط دخول</p>
               </div>
 
-              <div className="flex justify-center gap-4 mb-3">
-                {[0, 1, 2, 3].map(i => (
+              <div className="flex justify-center gap-3 mb-3 flex-wrap">
+                {Array.from({ length: Math.max(4, pin.length) }).map((_, i) => (
                   <div
                     key={i}
-                    className={`w-5 h-5 rounded-full transition-all duration-300 ${
+                    className={`w-4 h-4 rounded-full transition-all duration-300 ${
                       pin.length > i
                         ? 'bg-indigo-600 scale-110 shadow-[0_0_10px_rgba(79,70,229,0.5)]'
                         : 'bg-slate-200 dark:bg-slate-700'
@@ -494,6 +499,17 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                   className="h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 hover:text-red-500 active:scale-95 transition-all flex items-center justify-center disabled:opacity-50"
                 >
                   مسح
+                </button>
+              </div>
+
+              <div className="mt-4 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleLogin()}
+                  disabled={loggingIn || isLocked || pin.length < 4}
+                  className="w-full py-3.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-base transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/25"
+                >
+                  {loggingIn ? <Loader2 className="w-5 h-5 animate-spin" /> : <span>دخول</span>}
                 </button>
               </div>
 

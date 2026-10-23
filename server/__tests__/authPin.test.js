@@ -183,6 +183,8 @@ describe('Auth PIN Routes', () => {
   describe('Owner Recovery System (Enrollment, Verifier Storage, Atomic Consumption)', () => {
     let adminToken;
     beforeEach(async () => {
+      db.prepare('DELETE FROM login_attempts').run();
+      db.prepare("DELETE FROM settings WHERE key = 'admin_recovery_key'").run();
       db.prepare('UPDATE users SET must_change_credentials = 0, is_active = 1 WHERE id = 1').run();
       db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
         '$argon2id$v=19$m=65536,p=4,t=3$sHhK6dWAH56Y0C70dZWl6A$xr5FnTHJAMEtr/19zf4pqBmPFYvBaRQ6PG+EKfnS/xs'
@@ -194,29 +196,49 @@ describe('Auth PIN Routes', () => {
       adminToken = cookieLine.split(';')[0].split('=')[1];
     });
 
-    it('enrolls high-entropy recovery code and stores Argon2 verifier in settings', async () => {
-      const res = await request(app)
+    it('requires fresh current-PIN verification for recovery enrollment', async () => {
+      // 1. Missing currentPin
+      const noPinRes = await request(app)
         .post('/api/auth/recovery/enroll')
-        .set('Cookie', [`session_token=${adminToken}`]);
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({});
+      expect(noPinRes.status).toBe(400);
+      expect(noPinRes.body.code).toBe('PIN_REQUIRED');
 
-      expect(res.status).toBe(200);
-      expect(res.body.ok).toBe(true);
-      expect(res.body.recoveryCode).toMatch(/^REC(-[0-9A-F]{4}){8}$/);
+      // 2. Wrong currentPin
+      const wrongPinRes = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '0000' });
+      expect(wrongPinRes.status).toBe(401);
+      expect(wrongPinRes.body.code).toBe('INVALID_PIN');
 
-      // Verify that settings row contains an Argon2 hash, NOT plaintext code
+      // 3. Correct currentPin succeeds
+      const okRes = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '4827' });
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.ok).toBe(true);
+      expect(okRes.body.recoveryCode).toMatch(/^REC(-[0-9A-F]{4}){8}$/);
+
+      // Verify that settings row contains structured JSON with verifier, NOT plaintext code
       const setting = db
         .prepare("SELECT value FROM settings WHERE key = 'admin_recovery_key'")
         .get();
       expect(setting).toBeDefined();
-      expect(setting.value).toMatch(/^\$argon2id\$/);
-      expect(setting.value).not.toContain(res.body.recoveryCode);
+      const parsed = JSON.parse(setting.value);
+      expect(parsed.verifier).toMatch(/^\$argon2id\$/);
+      expect(parsed.ownerId).toBe(1);
+      expect(setting.value).not.toContain(okRes.body.recoveryCode);
     });
 
     it('atomic consumption: recovers owner PIN, deletes recovery key, and logs in', async () => {
-      // 1. Enroll recovery code
+      // 1. Enroll recovery code with current PIN
       const enrollRes = await request(app)
         .post('/api/auth/recovery/enroll')
-        .set('Cookie', [`session_token=${adminToken}`]);
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '4827' });
       const code = enrollRes.body.recoveryCode;
 
       // 2. Execute recovery with a strong new PIN
@@ -245,6 +267,95 @@ describe('Auth PIN Routes', () => {
       const newLoginRes = await request(app).post('/api/auth/login-owner').send({ pin: '8392' });
       expect(newLoginRes.status).toBe(200);
       expect(newLoginRes.body.user.id).toBe(1);
+    });
+
+    it('concurrency-safe: simultaneous recovery attempts allow exactly one winner and roll back conflicts', async () => {
+      // 1. Enroll recovery code
+      const enrollRes = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '4827' });
+      const code = enrollRes.body.recoveryCode;
+
+      // 2. Launch 2 concurrent recovery requests with different new PINs
+      const [res1, res2] = await Promise.all([
+        request(app)
+          .post('/api/auth/recovery/recover')
+          .send({ recoveryCode: code, newPin: '8392' }),
+        request(app)
+          .post('/api/auth/recovery/recover')
+          .send({ recoveryCode: code, newPin: '4829' }),
+      ]);
+
+      const statuses = [res1.status, res2.status].sort();
+      // Exactly one must succeed (200) and the other must be rejected (400)
+      expect(statuses).toEqual([200, 400]);
+
+      const winner = res1.status === 200 ? res1 : res2;
+      const loser = res1.status === 400 ? res1 : res2;
+
+      expect(winner.body.ok).toBe(true);
+      expect(['RECOVERY_CONFLICT', 'NO_RECOVERY_ENROLLED', 'INVALID_RECOVERY_CODE']).toContain(
+        loser.body.code
+      );
+
+      // Key must be deleted
+      const keyRow = db
+        .prepare("SELECT value FROM settings WHERE key = 'admin_recovery_key'")
+        .get();
+      expect(keyRow).toBeUndefined();
+    });
+
+    it('re-enrollment race: invalidates in-flight older recovery attempts', async () => {
+      // 1. Enroll code A
+      const enrollA = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '4827' });
+      const codeA = enrollA.body.recoveryCode;
+
+      // 2. Re-enroll code B (e.g. rotation)
+      const enrollB = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '4827' });
+      const codeB = enrollB.body.recoveryCode;
+
+      // 3. Attempting recovery with superseded code A must fail
+      const tryOld = await request(app)
+        .post('/api/auth/recovery/recover')
+        .send({ recoveryCode: codeA, newPin: '8392' });
+      expect(tryOld.status).toBe(401);
+      expect(tryOld.body.code).toBe('INVALID_RECOVERY_CODE');
+
+      // 4. Code B succeeds
+      const tryNew = await request(app)
+        .post('/api/auth/recovery/recover')
+        .send({ recoveryCode: codeB, newPin: '8392' });
+      expect(tryNew.status).toBe(200);
+      expect(tryNew.body.ok).toBe(true);
+    });
+
+    it('owner eligibility changes: aborts recovery if owner is inactive or demoted', async () => {
+      // 1. Enroll recovery code
+      const enrollRes = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '4827' });
+      const code = enrollRes.body.recoveryCode;
+
+      // 2. Deactivate owner
+      db.prepare('UPDATE users SET is_active = 0 WHERE id = 1').run();
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/recovery/recover')
+          .send({ recoveryCode: code, newPin: '8392' });
+        expect(res.status).toBe(400);
+        expect(['NO_ACTIVE_OWNER', 'OWNER_INELIGIBLE']).toContain(res.body.code);
+      } finally {
+        db.prepare('UPDATE users SET is_active = 1 WHERE id = 1').run();
+      }
     });
   });
 });

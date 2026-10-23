@@ -64,8 +64,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.keyDown(window, { key: '1' });
     fireEvent.keyDown(window, { key: '5' });
     fireEvent.keyDown(window, { key: '9' });
+    fireEvent.keyDown(window, { key: '3' });
     await act(async () => {
-      fireEvent.keyDown(window, { key: '3' });
+      fireEvent.keyDown(window, { key: 'Enter' });
     });
 
     expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
@@ -84,8 +85,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.keyDown(window, { key: 'Backspace' });
     fireEvent.keyDown(window, { key: '9' });
     fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '7' });
     await act(async () => {
-      fireEvent.keyDown(window, { key: '7' });
+      fireEvent.keyDown(window, { key: 'Enter' });
     });
 
     expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
@@ -157,8 +159,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.click(screen.getByRole('button', { name: '1' }));
     fireEvent.click(screen.getByRole('button', { name: '2' }));
     fireEvent.click(screen.getByRole('button', { name: '3' }));
+    fireEvent.click(screen.getByRole('button', { name: '4' }));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '4' }));
+      fireEvent.click(screen.getByRole('button', { name: 'دخول' }));
     });
 
     expect(screen.getByText('محاولات كثيرة. حاول بعد 3 ثانية')).toBeInTheDocument();
@@ -186,8 +189,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.keyDown(window, { key: '1' });
     fireEvent.keyDown(window, { key: '2' });
     fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '4' });
     await act(async () => {
-      fireEvent.keyDown(window, { key: '4' });
+      fireEvent.keyDown(window, { key: 'Enter' });
     });
 
     expect(mockLoginWithPin).toHaveBeenCalledTimes(2);
@@ -236,8 +240,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.click(screen.getByRole('button', { name: '1' }));
     fireEvent.click(screen.getByRole('button', { name: '2' }));
     fireEvent.click(screen.getByRole('button', { name: '3' }));
+    fireEvent.click(screen.getByRole('button', { name: '4' }));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '4' }));
+      fireEvent.click(screen.getByRole('button', { name: 'دخول' }));
     });
 
     expect(screen.getByText('الرمز السري غير صحيح')).toBeInTheDocument();
