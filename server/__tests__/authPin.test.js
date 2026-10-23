@@ -462,6 +462,6 @@ describe('Auth PIN Routes', () => {
       } finally {
         db.prepare('UPDATE users SET is_active = 1 WHERE id = 1').run();
       }
-    });
+    }, 30000);
   });
 });

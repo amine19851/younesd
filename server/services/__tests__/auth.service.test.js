@@ -50,8 +50,8 @@ describe('auth.service', () => {
       "INSERT INTO sessions (token, user_id, created_at, expires_at, last_activity_at) VALUES ('sess1', 1, '2026-01-01', '2026-12-31', '2026-01-01')"
     ).run();
 
-    // 4829 is a non-trivial, non-weak PIN
-    const changeResult = await changePin(db, 1, '1234', '4829');
+    // 482915 is a non-trivial, non-weak 6-digit PIN
+    const changeResult = await changePin(db, 1, '1234', '482915');
     expect(changeResult.ok).toBe(true);
 
     user = db.prepare('SELECT must_change_credentials FROM users WHERE id = 1').get();
@@ -68,7 +68,7 @@ describe('auth.service', () => {
     expect(audit).toBeDefined();
     expect(audit.actor).toBe('user:1');
 
-    const loginResult = await loginWithPin(db, 1, '4829');
+    const loginResult = await loginWithPin(db, 1, '482915');
     expect(loginResult.ok).toBe(true);
   }, 30000);
 });

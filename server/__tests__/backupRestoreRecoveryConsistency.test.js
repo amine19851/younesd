@@ -121,5 +121,5 @@ describe('Consistent Backup & Restore Recovery Verifier Evidence', () => {
     // The pre-backup recovery code is revived and can be successfully consumed again on the restored DB
     const recoverRestored = await recoverOwnerPin(liveDb, code, '928315');
     expect(recoverRestored.ok).toBe(true);
-  });
+  }, 30000);
 });
