@@ -575,3 +575,116 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 - Production-grade, zero-migration owner authentication for YOUNES POS.
 - High-entropy, single-use recovery mechanism without plaintext secret exposure.
 - Fully synchronized session invalidation and account deactivation across all application pathways.
+
+## ADR-MONEY-INPUT-01 — Strict validation of shift money inputs (opening float, actual cash, cash-event amounts) and permission middleware restoration
+
+**Date:** 2026-10-23
+**Status:** Accepted
+**Accepted by:** Owner
+
+**Context:**
+
+1. **Vulnerability in Shift Monetary Inputs:** Static analysis and empirical verification on `main` (@ `595819b`) revealed that `server/routes/shift.routes.js` extracts `openingFloatCents`, `actualCashCents`, `amountCents`, and cash-event `type` directly from `req.body` without type, boundary, or sanity checks.
+2. **Empirical Measurement Findings on Migrated SQLite Database:** Calling shift service functions with edge-case and invalid inputs demonstrated silent data corruption:
+   - **(a) False-Success on Non-Numbers:** `closeShift` accepts `NaN`, `null`, `undefined`, and `"abc"`, storing `null` in `actual_cash_cents` and posting two zero-cent ledger rows (`debitCents: 0, creditCents: 0`) under `cash_over_short` and `cash` accounts, generating false-success closed shifts with corrupted accounting records.
+   - **(b) Fractional Cents Reaching Ledger:** Fractional cent amounts (e.g. `actualCashCents = 1.5`) reach the ledger as `debitCents = 998.5` (SQLite type: `real`), violating the integer-cents financial invariant.
+   - **(c) Negative and Arbitrary Inputs:** Negative numbers (e.g. `-1`) are accepted into `opening_float_cents` and cash-event amounts; arbitrary types (e.g. `type = 'unknown'` or `123`) are accepted into `shift_cash_events.type`, corrupting history.
+   - **(d) Check Constraint Failures:** Out-of-bounds numbers (e.g. `1e21`) cause SQLite CHECK constraint failures at write time rather than clean HTTP 400 rejection.
+3. **Trigger Invariant Confirmation:** Full-text analysis of `server/migrations/0029_cents_not_null.sql` confirmed that `postLedgerEntry` writes `debitCents` and `creditCents` authoritatively. The triggers (`trg_money_cents_ledger_debit_ai/_au`, `credit_ai/_au`) guard against NULL or zero cents when legacy REAL columns are populated; they never overwrite authoritative non-zero integer cents posted by `postLedgerEntry`.
+4. **Defense-in-Depth Gap:** `server/routes/shift.routes.js` currently defines a temporary shim `const requirePermission = () => requireAuth;`, completely bypassing route-level RBAC checks and deferring authorization entirely to internal service checks.
+5. **Scope:** Task `MONEY-INPUT-1` (Q-44 part A + F-05), tier T2. This phase is documentation and ADR only — no production code changes until written owner approval.
+
+**Decision:**
+
+1. **Decide, Do Not Delegate — Strict Integer Cents Parser (`server/lib/parseCents.js`):**
+   - Centralized utility `parseCents(value, { min, max, fieldName })`.
+   - **Strict Type Invariant:** Accepts **ONLY** `typeof value === 'number' && Number.isSafeInteger(value)`.
+   - Numeric strings (e.g. `"5000"` or `"abc"`), floats, `NaN`, `Infinity`, booleans, `null`, `undefined`, objects, and arrays are **unconditionally rejected**.
+   - Enforces `value >= min` and `value <= max`.
+   - Returns `{ ok: true, value }` on success, or `{ ok: false, code: 'INVALID_AMOUNT', field: fieldName }` on failure.
+
+2. **Service Layer Typed Error Throwing:**
+   - In `server/services/shift.service.js`, invalid monetary inputs or missing required fields strictly throw typed errors:
+     - Amounts: `class InvalidAmountError extends Error` (code `'INVALID_AMOUNT'`, `field`).
+     - Cash-event types: `class InvalidInputError extends Error` (code `'INVALID_TYPE'`, `allowed: ['cash_in', 'cash_out']`).
+   - Non-route callers (CLI scripts, background jobs, worker threads) cannot bypass validation or receive false successes.
+   - Route handlers in `shift.routes.js` catch `InvalidAmountError` and `InvalidInputError` and map them deterministically to HTTP 400 with their respective structured error payload (`{ code: 'INVALID_AMOUNT', field: err.field }` or `{ code: 'INVALID_TYPE', allowed: err.allowed }`).
+
+3. **Ceiling and Operational Boundaries (Proposed, Pending Owner Confirmation):**
+   - Ceiling: `max = 1_000_000_000` cents (10,000,000 DZD / 1 billion centimes) for `openingFloatCents`, `actualCashCents`, and `amountCents`. _(Owner may adjust this ceiling value)._
+   - `openingFloatCents`: `min: 0`, `max: 1_000_000_000` cents.
+   - `actualCashCents`: `min: 0`, `max: 1_000_000_000` cents.
+   - `amountCents` (cash events): `min: 1` (strictly positive, `amount > 0`), `max: 1_000_000_000` cents.
+
+4. **Frontend Hardening Scope (`ShiftCloseModal.tsx`):**
+   - `ShiftCloseModal` input handling is updated as a minimal frontend safety change:
+     (a) Blocks confirm when the entered value is `NaN`, negative (`< 0`), or above `10_000_000` DZD (`> 1_000_000_000` cents).
+     (b) Displays the server error message clearly (handling `INVALID_AMOUNT`) instead of failing silently.
+   - Stops sending `openingFloatCents` in the close request payload from `ShiftsAPI.closeShift`.
+   - Add a frontend unit test in `src/modules/Sales/POS/components/__tests__/ShiftCloseModal.test.tsx` verifying rejection and error display on HTTP 400.
+
+5. **Close Route Ignores `openingFloatCents`:**
+   - In `POST /api/shifts/:id/close`, `req.body.openingFloatCents` is **completely ignored** (not validated, not used).
+   - `shift.service.js` continues reading the authoritative `opening_float_cents` directly from the database shift record.
+
+6. **Restoration of `requirePermission` & Behavior Contract:**
+   - Replace the shim in `shift.routes.js` with `const { requirePermission } = require('../middleware/requirePermission');`.
+   - **Behavior of `server/middleware/requirePermission.js`:**
+     (a) **No session:** `!req.user` -> returns HTTP 401 `{ code: 'UNAUTHENTICATED' }`.
+     (b) **Session without permission:** `!hasPermission(req.user, permission)` -> returns HTTP 403 `{ code: 'FORBIDDEN', requiredPermission: permission }`.
+     (c) **Admin with `'*'`:** `req.user.role.permissions.includes('*')` -> evaluates to true in `hasPermission()`, calls `next()`.
+     (d) **Legacy JWT users with string role:** When `req.user.role` is a string (e.g. `'cashier'` where `user.role.permissions` is `undefined`), `hasPermission` checks `if (!user || !user.role || !Array.isArray(user.role.permissions)) return false;` and evaluates strictly to `false` without checking `role === 'admin'`, so `requirePermission` rejects unconditionally with HTTP 403 `{ code: 'FORBIDDEN', requiredPermission: permission }`.
+   - **Test Suite Continuity:** Existing `shiftRoutes.test.js` tests must pass unchanged (in test mode, `x-test-role: cashier` injects `permissions: ['*']` via `auth.js`).
+   - **Real Session Test:** Add a dedicated integration test proving that a real authenticated cashier session lacking `shift:open` / `shift:close` / `shift:cash_event` receives HTTP 403 from the route layer without mock headers.
+   - Route and Permission Matrix:
+     | Endpoint                     | HTTP Method | Route Guard Middleware                  | Required Permission   | Service Check                              |
+     | ---------------------------- | ----------- | --------------------------------------- | --------------------- | ------------------------------------------ |
+     | `/api/shifts/current`        | `GET`       | `requireAuth`                           | Authenticated session | `findOpenShiftForCashier`                  |
+     | `/api/shifts/open`           | `POST`      | `requirePermission('shift:open')`       | `shift:open`          | `hasPermission(actor, 'shift:open')`       |
+     | `/api/shifts/:id/cash-event` | `POST`      | `requirePermission('shift:cash_event')` | `shift:cash_event`    | `hasPermission(actor, 'shift:cash_event')` |
+     | `/api/shifts/:id/close`      | `POST`      | `requirePermission('shift:close')`      | `shift:close`         | `hasPermission(actor, 'shift:close')`      |
+
+7. **Closed Enum for Cash-Event Type:**
+   - Restrict cash-event `type` strictly to the closed set: `['cash_in', 'cash_out']`.
+   - Any unknown, empty, or differently cased type throws `InvalidInputError('INVALID_TYPE', ['cash_in', 'cash_out'])` and returns HTTP 400 `{ code: 'INVALID_TYPE', allowed: ['cash_in', 'cash_out'] }`.
+
+8. **Read-Only Data-Check Audit Queries (For Future DB Inspection):**
+   - The following read-only queries are defined for auditing existing shop databases. They are to be executed **strictly on a separate copy of the shop database, only after explicit owner permission**, and **NEVER** run on live production databases during this PR:
+     ```sql
+     -- 1. Check for non-integer opening float or actual cash in shifts
+     SELECT COUNT(*) FROM shifts WHERE typeof(opening_float_cents)!='integer' OR typeof(actual_cash_cents) NOT IN ('integer','null');
+
+     -- 2. Check for non-integer amounts, non-positive amounts, or invalid types in cash events
+     SELECT COUNT(*) FROM shift_cash_events WHERE typeof(amount_cents)!='integer' OR amount_cents<=0 OR type NOT IN ('cash_in','cash_out');
+
+     -- 3. Check for non-integer debit or credit cents in ledger entries
+     SELECT COUNT(*) FROM ledger WHERE typeof(debitCents)!='integer' OR typeof(creditCents)!='integer';
+     ```
+   - **Explicit Invariant:** This PR performs **NO data repair or migration**. Any remediation of historical data will be handled in a distinct, owner-approved wave.
+
+9. **Explicit Non-Goals:**
+   - NO database schema modifications or migrations.
+   - NO changes to ledger double-entry debit/credit balance arithmetic.
+   - NO changes to legacy `debit`/`credit` REAL columns or existing read fallbacks.
+   - NO changes to session token format, cookie flags, or authentication workflows.
+
+**Test Plan:**
+
+| Test Case                                      | Inputs / Scenario                                                                    | Expected Outcome                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| Invalid Input Matrix (Open Shift)              | `NaN`, `"abc"`, `"100"`, `1.5`, `-1`, `1e21`, `null`, `undefined`, `MAX_SAFE+1`      | HTTP 400 `INVALID_AMOUNT`, zero rows added to `shifts`                    |
+| Invalid Input Matrix (Cash Event Amount)       | `NaN`, `"abc"`, `"100"`, `1.5`, `-1`, `0`, `1e21`, `null`, `undefined`, `MAX_SAFE+1` | HTTP 400 `INVALID_AMOUNT`, zero rows added to `shift_cash_events`         |
+| Invalid Cash Event Type                        | `'unknown'`, `''`, `'CASH_IN'`, `123`, `null`                                        | HTTP 400 `INVALID_TYPE`, zero rows added to `shift_cash_events`           |
+| Invalid Input Matrix (Close Shift Cash)        | `NaN`, `"abc"`, `"100"`, `1.5`, `-1`, `1e21`, `null`, `undefined`, `MAX_SAFE+1`      | HTTP 400 `INVALID_AMOUNT`, shift remains open, zero ledger rows written   |
+| Upper Boundary Verification                    | Exact max `1_000_000_000` (10,000,000 DZD)                                           | Accepted (HTTP 200/201), valid integer stored                             |
+| Upper Boundary Exceeded                        | Max + 1 (`1_000_000_001`)                                                            | HTTP 400 `INVALID_AMOUNT`, rejected                                       |
+| Route-Level RBAC Enforcement (Real Session)    | Real cashier session without `shift:open` calling `POST /api/shifts/open`            | HTTP 403 `FORBIDDEN` at route layer without hitting service               |
+| Route-Level RBAC (Real Session - Cash & Close) | Real session without `shift:cash_event` or `shift:close`                             | HTTP 403 `FORBIDDEN` at route layer                                       |
+| Double-Close Idempotency                       | Closing an already-closed shift                                                      | HTTP 200, returns original Z-report, zero duplicate ledger rows           |
+| Balanced Ledger Invariant                      | Difference = 0, positive (+5000), negative (-5000)                                   | Ledger entries strictly balanced (`sum(debitCents) === sum(creditCents)`) |
+| Frontend Modal 400 Handling                    | Server responds with 400 `INVALID_AMOUNT`                                            | Modal displays error message, does not close or clear state               |
+
+**Risks and Rollback:**
+
+- **Risk:** Clients sending numeric strings (e.g. `"1000"`) will be rejected with HTTP 400. Client analysis confirms `ShiftCloseModal` sends JavaScript numbers via `Math.round(val * 100)`.
+- **Rollback:** Fully backward-compatible code change. Rollback is a direct Git revert of the feature commit; no database schema or migration revert required.

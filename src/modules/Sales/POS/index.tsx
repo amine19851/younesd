@@ -196,6 +196,7 @@ export default function POSModule({
   } | null>(null);
   const [isShiftOpenModalOpen, setIsShiftOpenModalOpen] = useState(false);
   const [isShiftCloseModalOpen, setIsShiftCloseModalOpen] = useState(false);
+  const [shiftCloseError, setShiftCloseError] = useState<string | null>(null);
   const [zReport, setZReport] = useState<ZReportData | null>(null);
 
   useEffect(() => {
@@ -750,19 +751,33 @@ export default function POSModule({
       />
       <ShiftCloseModal
         isOpen={isShiftCloseModalOpen}
-        onClose={() => setIsShiftCloseModalOpen(false)}
+        onClose={() => {
+          setIsShiftCloseModalOpen(false);
+          setShiftCloseError(null);
+        }}
         shiftData={currentShift}
+        serverError={shiftCloseError}
         onCloseShift={cash => {
           if (!currentShift?.id) return;
-          ShiftsAPI.closeShift(currentShift.id, currentShift.openingCash, cash).then(res => {
-            if (res?.success && res.zReport) {
-              setZReport(res.zReport as ZReportData);
-              setCurrentShift(null);
-              setIsShiftCloseModalOpen(false);
-            } else {
-              notify.error('Failed to close shift: ' + (res?.error || res?.code));
-            }
-          });
+          setShiftCloseError(null);
+          ShiftsAPI.closeShift(currentShift.id, cash)
+            .then(res => {
+              if (res?.success && res.zReport) {
+                setZReport(res.zReport as ZReportData);
+                setCurrentShift(null);
+                setIsShiftCloseModalOpen(false);
+                setShiftCloseError(null);
+              } else {
+                const errMsg = String(res?.error || res?.code || 'Failed to close shift');
+                setShiftCloseError(errMsg);
+                notify.error('Failed to close shift: ' + errMsg);
+              }
+            })
+            .catch(err => {
+              const errMsg = String(err?.payload?.code || err?.message || 'Failed to close shift');
+              setShiftCloseError(errMsg);
+              notify.error('Failed to close shift: ' + errMsg);
+            });
         }}
       />
       <ZReportModal isOpen={!!zReport} onClose={() => setZReport(null)} zReport={zReport} />

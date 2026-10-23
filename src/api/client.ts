@@ -324,14 +324,16 @@ export const ShiftsAPI = {
       method: 'POST',
       body: JSON.stringify({ openingFloatCents: Math.round(openingCash * 100) }),
     }),
-  closeShift: (shiftId: string, openingFloatCents: number, closingCash: number) =>
-    apiFetch<Record<string, unknown>>(`/api/shifts/${shiftId}/close`, {
+  closeShift: (shiftId: string, closingCashOrOpeningFloat: number, maybeClosingCash?: number) => {
+    const closingCash =
+      typeof maybeClosingCash === 'number' ? maybeClosingCash : closingCashOrOpeningFloat;
+    return apiFetch<Record<string, unknown>>(`/api/shifts/${shiftId}/close`, {
       method: 'POST',
       body: JSON.stringify({
-        openingFloatCents,
         actualCashCents: Math.round(closingCash * 100),
       }),
-    }),
+    });
+  },
 };
 
 export type SuspendedCartSummary = {

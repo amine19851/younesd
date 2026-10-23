@@ -3,6 +3,25 @@ const { randomUUID } = require('node:crypto');
 const { ShiftsRepository, ShiftAlreadyOpenError } = require('../repositories/shifts.repository');
 const { postLedgerEntry } = require('./ledger.service');
 const { hasPermission } = require('./auth.service');
+const { parseCents, MAX_CENTS } = require('../lib/parseCents');
+
+class InvalidAmountError extends Error {
+  constructor(field, message = `Invalid amount for ${field}`) {
+    super(message);
+    this.name = 'InvalidAmountError';
+    this.code = 'INVALID_AMOUNT';
+    this.field = field;
+  }
+}
+
+class InvalidInputError extends Error {
+  constructor(code, allowed, message = `Invalid input: ${code}`) {
+    super(message);
+    this.name = 'InvalidInputError';
+    this.code = code;
+    this.allowed = allowed;
+  }
+}
 
 /** @typedef {import('./auth.service').AuthenticatedUser} AuthenticatedUser */
 
@@ -19,13 +38,22 @@ const { hasPermission } = require('./auth.service');
  * @returns {{ ok: true, shiftId: string } | { ok: false, code: 'FORBIDDEN' | 'SHIFT_ALREADY_OPEN' }}
  */
 function openShift(db, actor, openingFloatCents, opts = {}) {
+  const parsed = parseCents(openingFloatCents, {
+    min: 0,
+    max: MAX_CENTS,
+    fieldName: 'openingFloatCents',
+  });
+  if (!parsed.ok) {
+    throw new InvalidAmountError('openingFloatCents');
+  }
+
   if (!hasPermission(actor, 'shift:open')) return { ok: false, code: 'FORBIDDEN' };
   const clock = opts.clock ?? (() => new Date());
   const idGenerator = opts.idGenerator ?? randomUUID;
   const repo = new ShiftsRepository(db);
   try {
     const shiftId = idGenerator();
-    repo.openShift(shiftId, actor.id, openingFloatCents, clock().toISOString());
+    repo.openShift(shiftId, actor.id, parsed.value, clock().toISOString());
     return { ok: true, shiftId };
   } catch (err) {
     if (err instanceof ShiftAlreadyOpenError) return { ok: false, code: 'SHIFT_ALREADY_OPEN' };
@@ -40,6 +68,14 @@ function openShift(db, actor, openingFloatCents, opts = {}) {
  * @returns {{ ok: true } | { ok: false, code: 'FORBIDDEN' | 'SHIFT_NOT_OPEN' }}
  */
 function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {}) {
+  if (typeof type !== 'string' || !['cash_in', 'cash_out'].includes(type)) {
+    throw new InvalidInputError('INVALID_TYPE', ['cash_in', 'cash_out']);
+  }
+  const parsed = parseCents(amountCents, { min: 1, max: MAX_CENTS, fieldName: 'amountCents' });
+  if (!parsed.ok) {
+    throw new InvalidAmountError('amountCents');
+  }
+
   if (!hasPermission(actor, 'shift:cash_event')) return { ok: false, code: 'FORBIDDEN' };
   const repo = new ShiftsRepository(db);
   const shift = repo.findById(shiftId);
@@ -47,7 +83,7 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
 
   const clock = opts.clock ?? (() => new Date());
   const idGenerator = opts.idGenerator ?? randomUUID;
-  repo.recordCashEvent(idGenerator(), shiftId, type, amountCents, reason, clock().toISOString());
+  repo.recordCashEvent(idGenerator(), shiftId, type, parsed.value, reason, clock().toISOString());
   return { ok: true };
 }
 
@@ -57,6 +93,15 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
  * @param {{ clock?: () => Date }} [opts]
  */
 function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts = {}) {
+  const parsed = parseCents(actualCashCents, {
+    min: 0,
+    max: MAX_CENTS,
+    fieldName: 'actualCashCents',
+  });
+  if (!parsed.ok) {
+    throw new InvalidAmountError('actualCashCents');
+  }
+
   if (!hasPermission(actor, 'shift:close')) return { ok: false, code: 'FORBIDDEN' };
 
   const clock = opts.clock ?? (() => new Date());
@@ -102,13 +147,13 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
 
     const { cashIn, cashOut } = repo.sumCashEvents(shiftId);
     const expectedCashCents = openingFloatCents + cashMovementsCents + cashIn - cashOut;
-    const differenceCents = actualCashCents - expectedCashCents;
+    const differenceCents = parsed.value - expectedCashCents;
     const closedAt = clock().toISOString();
 
     const changed = repo.closeShift(
       shiftId,
       expectedCashCents,
-      actualCashCents,
+      parsed.value,
       differenceCents,
       closedAt
     );
@@ -116,7 +161,7 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
       return {
         ok: true,
         alreadyClosed: true,
-        zReport: buildReport(expectedCashCents, actualCashCents, differenceCents, closedAt),
+        zReport: buildReport(expectedCashCents, parsed.value, differenceCents, closedAt),
       };
     }
 
@@ -146,11 +191,17 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
     return {
       ok: true,
       alreadyClosed: false,
-      zReport: buildReport(expectedCashCents, actualCashCents, differenceCents, closedAt),
+      zReport: buildReport(expectedCashCents, parsed.value, differenceCents, closedAt),
     };
   });
 
   return run();
 }
 
-module.exports = { openShift, recordCashEvent, closeShift };
+module.exports = {
+  openShift,
+  recordCashEvent,
+  closeShift,
+  InvalidAmountError,
+  InvalidInputError,
+};
