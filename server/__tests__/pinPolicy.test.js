@@ -11,26 +11,27 @@ describe('pinPolicy', () => {
 
     it('validates length correctly', () => {
       expect(validateNewPin('123')).toEqual({ ok: false, code: 'PIN_TOO_SHORT' });
-      expect(validateNewPin('1235').ok).toBe(true);
+      expect(validateNewPin('12345')).toEqual({ ok: false, code: 'PIN_TOO_SHORT' });
+      expect(validateNewPin('135790').ok).toBe(true); // 6 digits accepted
       expect(validateNewPin('123456789012').ok).toBe(true); // 12 digits accepted
     });
 
     it('rejects repetitions', () => {
-      const cases = ['1111', '0000', '1212', '123123', '000000'];
+      const cases = ['111111', '000000', '121212', '123123', '12341234'];
       cases.forEach(pin => {
         expect(validateNewPin(pin)).toEqual({ ok: false, code: 'PIN_TOO_WEAK' });
       });
     });
 
     it('rejects sequences', () => {
-      const cases = ['1234', '4321', '234567', '987654'];
+      const cases = ['123456', '654321', '234567', '987654'];
       cases.forEach(pin => {
         expect(validateNewPin(pin)).toEqual({ ok: false, code: 'PIN_TOO_WEAK' });
       });
     });
 
     it('accepts OK cases', () => {
-      const cases = ['1235', '4827', '135790', '2580', '1213'];
+      const cases = ['135790', '482915', '951268', '121315', '73910294'];
       cases.forEach(pin => {
         expect(validateNewPin(pin)).toEqual({ ok: true });
       });

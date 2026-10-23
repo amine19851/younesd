@@ -24,6 +24,12 @@ const attachSession = (req, res, next) => {
 
   const user = loadUserById(db, validation.userId);
   if (user) {
+    if (!user.isActive) {
+      res.clearCookie('session_token');
+      req.sessionExpiredReason = 'disabled';
+      req.user = null;
+      return next();
+    }
     req.user = user;
     // Legacy compatibility aliases for existing backend routes
     req.user.uid = user.id;

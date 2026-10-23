@@ -64,8 +64,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.keyDown(window, { key: '1' });
     fireEvent.keyDown(window, { key: '5' });
     fireEvent.keyDown(window, { key: '9' });
+    fireEvent.keyDown(window, { key: '3' });
     await act(async () => {
-      fireEvent.keyDown(window, { key: '3' });
+      fireEvent.keyDown(window, { key: 'Enter' });
     });
 
     expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
@@ -84,8 +85,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.keyDown(window, { key: 'Backspace' });
     fireEvent.keyDown(window, { key: '9' });
     fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '7' });
     await act(async () => {
-      fireEvent.keyDown(window, { key: '7' });
+      fireEvent.keyDown(window, { key: 'Enter' });
     });
 
     expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
@@ -157,8 +159,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.click(screen.getByRole('button', { name: '1' }));
     fireEvent.click(screen.getByRole('button', { name: '2' }));
     fireEvent.click(screen.getByRole('button', { name: '3' }));
+    fireEvent.click(screen.getByRole('button', { name: '4' }));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '4' }));
+      fireEvent.click(screen.getByRole('button', { name: 'دخول' }));
     });
 
     expect(screen.getByText('محاولات كثيرة. حاول بعد 3 ثانية')).toBeInTheDocument();
@@ -186,8 +189,9 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.keyDown(window, { key: '1' });
     fireEvent.keyDown(window, { key: '2' });
     fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '4' });
     await act(async () => {
-      fireEvent.keyDown(window, { key: '4' });
+      fireEvent.keyDown(window, { key: 'Enter' });
     });
 
     expect(mockLoginWithPin).toHaveBeenCalledTimes(2);
@@ -236,10 +240,79 @@ describe('PinLogin Component (Q-75)', () => {
     fireEvent.click(screen.getByRole('button', { name: '1' }));
     fireEvent.click(screen.getByRole('button', { name: '2' }));
     fireEvent.click(screen.getByRole('button', { name: '3' }));
+    fireEvent.click(screen.getByRole('button', { name: '4' }));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '4' }));
+      fireEvent.click(screen.getByRole('button', { name: 'دخول' }));
     });
 
     expect(screen.getByText('الرمز السري غير صحيح')).toBeInTheDocument();
+  });
+
+  it('i) resolves owner and shows "المالك (المدير)" badge, selects user and activates PIN pad', async () => {
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/users') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => [{ id: 1, fullName: 'Younes Owner' }],
+        } as unknown as Response);
+      }
+      if (url === '/api/auth/owner') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ ok: true, owner: { id: 1, fullName: 'Younes Owner' } }),
+        } as unknown as Response);
+      }
+      return Promise.reject(new Error('Unknown'));
+    });
+
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    expect(await screen.findByText('Younes Owner')).toBeInTheDocument();
+    expect(screen.getByText('اختر المستخدم')).toBeInTheDocument();
+    expect(screen.getByText('المالك (المدير)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Younes Owner'));
+    expect(screen.getByText('أهلاً، Younes Owner')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1' })).toBeInTheDocument();
+  });
+
+  it('j) owner recovery modal opens, validates inputs and submits recovery code', async () => {
+    const mockRecoverOwner = vi.fn().mockResolvedValue({ ok: true });
+    vi.mocked(useStore).mockImplementation(selector =>
+      selector({
+        loginWithPin: mockLoginWithPin,
+        recoverOwner: mockRecoverOwner,
+      } as unknown as AppState)
+    );
+
+    const onLogin = vi.fn();
+    render(<PinLogin onLogin={onLogin} />);
+
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    const recoveryBtn = screen.getByText('استعادة رمز المالك (Single-use Code)');
+    fireEvent.click(recoveryBtn);
+
+    expect(screen.getByText('استعادة رمز المالك')).toBeInTheDocument();
+
+    const codeInput = screen.getByPlaceholderText('REC-XXXX-XXXX-XXXX-XXXX');
+    const [pinInput, confirmPinInput] = screen.getAllByPlaceholderText('••••••');
+    expect(pinInput).toBeDefined();
+    expect(confirmPinInput).toBeDefined();
+    if (!pinInput || !confirmPinInput) throw new Error('PIN inputs not found');
+    const submitBtn = screen.getByRole('button', { name: /استعادة ودخول/ });
+
+    fireEvent.change(codeInput, { target: { value: 'REC-1234-5678-90AB-CDEF' } });
+    fireEvent.change(pinInput, { target: { value: '482915' } });
+    fireEvent.change(confirmPinInput, { target: { value: '482915' } });
+
+    await act(async () => {
+      fireEvent.click(submitBtn);
+    });
+
+    expect(mockRecoverOwner).toHaveBeenCalledWith('REC-1234-5678-90AB-CDEF', '482915');
+    expect(onLogin).toHaveBeenCalledTimes(1);
   });
 });

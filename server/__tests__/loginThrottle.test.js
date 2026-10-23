@@ -166,7 +166,7 @@ describe('loginThrottle service', () => {
     expect(remaining.c).toBe(2);
   });
 
-  test('fail-open handles database errors', () => {
+  test('fail-closed handles database errors', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const fakeDb = {
       prepare: () => {
@@ -178,7 +178,8 @@ describe('loginThrottle service', () => {
     };
 
     const res = checkLoginRateLimit(fakeDb, 1, '127.0.0.1', 1000);
-    expect(res.allowed).toBe(true); // Fail-open
+    expect(res.allowed).toBe(false); // Fail-closed per security hardening
+    expect(res.retryAfterMs).toBeGreaterThan(0);
 
     expect(() => {
       recordFailedAttempt(fakeDb, 1, '127.0.0.1', 1000);

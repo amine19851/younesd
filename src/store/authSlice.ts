@@ -14,6 +14,11 @@ export type AuthSlice = {
     userId: number,
     pin: string
   ) => Promise<{ ok: boolean; code?: string; retryAfterMs?: number }>;
+  loginOwner: (pin: string) => Promise<{ ok: boolean; code?: string; retryAfterMs?: number }>;
+  recoverOwner: (
+    recoveryCode: string,
+    newPin: string
+  ) => Promise<{ ok: boolean; code?: string; retryAfterMs?: number }>;
   logout: () => Promise<void>;
   fetchSession: () => Promise<void>;
   hasPermission: (permission: string) => boolean;
@@ -45,6 +50,38 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
     return { ok: true };
   },
 
+  loginOwner: async pin => {
+    const res = await fetch('/api/auth/login-owner', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ pin }),
+    });
+    if (!res.ok) {
+      const body = (await res.json()) as { code: string; retryAfterMs?: number };
+      return { ok: false, code: body.code, retryAfterMs: body.retryAfterMs };
+    }
+    const body = (await res.json()) as { user: CurrentUser };
+    set({ currentUser: body.user });
+    return { ok: true };
+  },
+
+  recoverOwner: async (recoveryCode, newPin) => {
+    const res = await fetch('/api/auth/recovery/recover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ recoveryCode, newPin }),
+    });
+    if (!res.ok) {
+      const body = (await res.json()) as { code: string; retryAfterMs?: number };
+      return { ok: false, code: body.code, retryAfterMs: body.retryAfterMs };
+    }
+    const body = (await res.json()) as { user: CurrentUser };
+    set({ currentUser: body.user });
+    return { ok: true };
+  },
+
   logout: async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
     set({ currentUser: null });
@@ -64,5 +101,10 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
     }
   },
 
-  hasPermission: permission => get().currentUser?.role.permissions.includes(permission) ?? false,
+  hasPermission: permission => {
+    const perms = get().currentUser?.role?.permissions;
+    if (!perms || !Array.isArray(perms)) return false;
+    if (perms.includes('*')) return true;
+    return perms.includes(permission);
+  },
 });

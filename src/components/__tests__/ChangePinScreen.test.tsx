@@ -22,6 +22,12 @@ describe('ChangePinScreen', () => {
         await Promise.resolve(); // flush promises
       });
     }
+    await act(async () => {
+      const nextBtn = screen.getByRole('button', { name: /(التالي|تأكيد وتغيير الرمز السري)/i });
+      fireEvent.click(nextBtn);
+      vi.advanceTimersByTime(250);
+      await Promise.resolve();
+    });
   };
 
   it('shows weak pin message and resets to step 1 keeping current pin', async () => {
@@ -36,12 +42,12 @@ describe('ChangePinScreen', () => {
     await enterPin('1234');
     expect(screen.getByText('أدخل الرمز السري الجديد')).not.toBeNull();
 
-    // Step 1: New PIN
-    await enterPin('1111');
+    // Step 1: New PIN (must be at least 6 digits to proceed)
+    await enterPin('111111');
     expect(screen.getByText('تأكيد الرمز السري الجديد')).not.toBeNull();
 
     // Step 2: Confirm PIN
-    await enterPin('1111');
+    await enterPin('111111');
 
     await act(async () => {
       vi.advanceTimersByTime(250);
@@ -63,9 +69,9 @@ describe('ChangePinScreen', () => {
 
     render(<ChangePinScreen onSuccess={vi.fn()} />);
 
-    await enterPin('1234');
-    await enterPin('1234');
-    await enterPin('1234');
+    await enterPin('123456');
+    await enterPin('123456');
+    await enterPin('123456');
 
     await act(async () => {
       vi.advanceTimersByTime(250);

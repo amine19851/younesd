@@ -2,6 +2,7 @@ const path = require('path');
 const readline = require('readline');
 const Database = require('better-sqlite3');
 const argon2 = require('argon2');
+const { validateNewPin } = require('../services/pinPolicy');
 
 function parseArgs(argv) {
   const args = { userId: null, dbPath: null };
@@ -24,22 +25,8 @@ function parseArgs(argv) {
 }
 
 function validatePin(pin) {
-  if (!/^\d{4}$/.test(pin)) return false; // exactly 4 digits, since UI only allows 4
-
-  // all same
-  if (pin === pin[0].repeat(4)) return false;
-
-  // ascending / descending run
-  let isAsc = true;
-  let isDesc = true;
-  for (let i = 1; i < pin.length; i++) {
-    const diff = pin.charCodeAt(i) - pin.charCodeAt(i - 1);
-    if (diff !== 1) isAsc = false;
-    if (diff !== -1) isDesc = false;
-  }
-  if (isAsc || isDesc) return false;
-
-  return true;
+  const res = validateNewPin(pin);
+  return res.ok;
 }
 
 async function resetAdminPin({ dbPath, userId, newPin, hostname }) {

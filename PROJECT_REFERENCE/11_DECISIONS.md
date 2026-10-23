@@ -513,3 +513,65 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 - Packaged desktop application can log in and communicate with local backend seamlessly.
 - Zero change to auth/session logic, database invariants, or network security boundaries.
+
+## ADR-AUTH-OWNER-01 — YOUNES POS owner-only sign-in upgrade, verifier-backed recovery, and authentication hardening
+
+**Date:** 2026-10-22
+**Status:** Accepted
+**Accepted by:** Owner (2026-10-22)
+
+**Context:**
+
+1. SuperPOS desktop is packaged and deployed primarily as a dedicated single-terminal supermarket and retail POS station under the brand `YOUNES POS`.
+2. The legacy login interface required selecting an account card from a user directory before entering a 4-digit PIN, creating unnecessary counter friction and exposing user lists in single-operator owner installations.
+3. Owner resolution previously lacked a dedicated server-side contract, risking client-side shortcuts (such as hardcoding user ID 1 or blind `users[0]` selection).
+4. Packaged desktop installations lack an external email/SMS recovery mechanism. If the owner forgets their PIN, offline recovery previously depended strictly on terminal CLI access (`reset-admin-pin.js`). A GUI-accessible, high-entropy single-use recovery workflow was needed without exposing plaintext secrets or storing reversible credentials.
+5. Storage justification for Zero Migrations: The database already contains a general key-value `settings` table (`key TEXT PRIMARY KEY, value TEXT NOT NULL`), and `server/services/settingsSecrets.js` already designates `'admin_recovery_key'` as an unreadable secret key hidden from all API responses. Storing an Argon2 verifier hash in `settings` with key `'admin_recovery_key'` provides cryptographic verifier-only storage without any schema alterations.
+6. Session security gaps: Session middleware (`auth.js` and `attachSession.js`) did not reject sessions when an account was disabled (`is_active = 0`), and PIN modifications did not invalidate concurrent sessions or rotate session tokens.
+7. PR #233 (loopback CORS origin) was merged into `main` by the owner at `17:22:36Z` (`988cda4`). Work proceeds on fresh feature branch `feat/younes-pos-owner-signin` branched directly from `origin/main`.
+
+**Decision:**
+
+1. **Server-Side Safe Owner Resolution:**
+   - Expose `GET /api/auth/owner` to resolve the active administrator (`role = 'admin'` AND `is_active = 1`). Returns `{ ok: true, owner: { id, fullName } }` if exactly one active admin exists.
+   - Expose `POST /api/auth/login-owner`: verifies the PIN against the server-resolved active owner, subject to IP and user rate-limiting via `loginThrottle`. Never relies on client-provided IDs or blind array indexing.
+2. **Modern Arabic RTL YOUNES POS Owner Sign-In:**
+   - Redesign `PinLogin.tsx` into a modern, accessible Arabic RTL interface prominently displaying `YOUNES POS`.
+   - On load, query `/api/auth/owner`. In single-owner mode, immediately focus the PIN pad for rapid counter entry.
+   - If other active cashiers exist, provide an accessible switch button to reveal the multi-user selection grid.
+   - Surface cooldown lockout countdowns in Arabic for HTTP 429 rate-limiting and handle network retries cleanly.
+3. **Verifier-Only Single-Use Owner Recovery System:**
+   - **Enrollment (`POST /api/auth/recovery/enroll`):** Authenticated owner generates a high-entropy recovery code (e.g. `REC-` + random 16 or 32-byte hex). Requires fresh, rate-limited `currentPin` verification (a valid session alone is insufficient). The server computes an Argon2 hash, encapsulates it with `ownerId` and metadata into a verifier payload, and stores it in `settings` under key `'admin_recovery_key'`. The plaintext code is displayed once to the owner for offline safekeeping.
+   - **Recovery (`POST /api/auth/recovery/recover`):** Unauthenticated recovery flow accepting `{ recoveryCode, newPin }`. Subject to rate limiting via `loginThrottle` with fail-closed behavior.
+   - **Concurrency-Safe Atomic Consumption & Audit:** Within an atomic SQLite transaction, the server validates the new PIN against `pinPolicy`, checks owner eligibility (`role = 'admin' AND is_active = 1`), verifies the recovery code against the stored verifier, updates the owner's `pin_hash`, revokes all active sessions, writes an audit event to `audit_logs`, and conditionally deletes the verifier:
+     `DELETE FROM settings WHERE key = 'admin_recovery_key' AND value = ?`
+     If `changes !== 1`, the transaction immediately rolls back and throws `RECOVERY_CONFLICT`, preventing concurrent double-spending or re-enrollment race conditions.
+4. **Unified PIN Policy & Explicit Confirmation:**
+   - Centralize format and strength rules in `server/services/pinPolicy.js`: New PIN policy strictly requires **6 to 12 digits** (`MIN_PIN_LENGTH = 6`, `MAX_PIN_LENGTH = 12`). Any new PIN submission (user creation, PIN change, owner recovery, CLI reset) with fewer than 6 digits is rejected with `PIN_TOO_SHORT`. Weak patterns (repeated digits like `111111` or sequential runs like `123456`) are rejected with `PIN_TOO_WEAK`.
+   - Legacy PIN compatibility: `loginWithPin` allows existing legacy 4-digit PINs to authenticate (`LEGACY_MIN_PIN_LENGTH = 4`), but unconditionally flags `must_change_credentials: 1` if the PIN is under 6 digits or weak, redirecting the user to `ChangePinScreen` to set a compliant 6–12 digit PIN.
+   - Remove four-digit auto-submit assumptions across all screens (`PinLogin`, `ChangePinScreen`, recovery modal); require explicit confirmation (clicking "دخول" / "التالي" or pressing Enter).
+   - Enforce unified validation across `changePin`, `reset-admin-pin.js`, and the recovery endpoint.
+
+5. **Stale-PIN Write Guard & Atomic Replacement Sessions:**
+   - Prior to async Argon2 hashing in `changePin` and `recoverOwnerPin`, the server captures an exact credential snapshot (`expectedPinHash`) and verifies owner eligibility.
+   - Inside the SQLite transaction, the credential snapshot and active status are strictly re-verified against live state. If another concurrent request altered the credentials during in-flight hashing, the transaction throws `STALE_CREDENTIALS` and rolls back completely.
+   - Replacement session issuance is 100% atomic: `revokeUserSessions()` and `INSERT INTO sessions` execute within the same SQLite transaction as the PIN update, eliminating any window where credentials mutate but session issuance fails.
+
+6. **Session Invalidation, Fail-Closed Throttling & Inactive Account Enforcement:**
+   - Throttle service (`loginThrottle.js`) is strictly fail-closed: database or unexpected errors block requests rather than failing open.
+   - Session middleware (`auth.js` and `attachSession.js`) verify `user.isActive`. Inactive accounts are immediately rejected and their session cookies cleared.
+   - `changePin` and `recoverOwnerPin` execute atomically within transactions, revoking all existing sessions and writing audit logs without swallowing errors. Test fixtures must provide full schemas rather than relying on swallowed errors.
+
+7. **Isolated SQLite Backup & Restore Verification & Revival Semantics:**
+   - Validate that backup (`VACUUM INTO`) and the actual application restore path (`restoreBackup` from `backupService.js`) preserve recovery verifier integrity and session tables without database corruption, proven via `backupRestoreRecoveryConsistency.test.js`.
+   - Documented restore semantics: Restoring an older backup snapshot revives the exact credential hash and recovery verifier captured at backup time, while post-backup credential rotations and consumed recovery codes are superseded and discarded.
+   - Automated GUI validation provided via isolated, mandatory Playwright suite `e2e/owner-auth.spec.ts` (with explicit navigation, logout, and full recovery round-trip).
+
+8. **Validation Provenance:**
+   - Git tree hashes (`git write-tree`) recorded before and after commit to prove that pre-commit hooks preserve exactly the tested repository content.
+
+**Consequences:**
+
+- Production-grade, zero-migration owner authentication for YOUNES POS.
+- High-entropy, single-use recovery mechanism without plaintext secret exposure.
+- Fully synchronized session invalidation and account deactivation across all application pathways.

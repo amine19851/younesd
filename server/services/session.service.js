@@ -51,9 +51,24 @@ function revokeSession(db, token) {
   );
 }
 
+function revokeUserSessions(db, userId, exceptToken = null) {
+  const now = new Date().toISOString();
+  if (exceptToken) {
+    return db
+      .prepare(
+        `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND token != ? AND revoked_at IS NULL`
+      )
+      .run(now, userId, exceptToken);
+  }
+  return db
+    .prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`)
+    .run(now, userId);
+}
+
 module.exports = {
   createSession,
   touchSession,
   validateSession,
   revokeSession,
+  revokeUserSessions,
 };

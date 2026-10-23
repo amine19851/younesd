@@ -54,16 +54,15 @@ describe('reset-admin-pin', () => {
 
   test('validatePin', () => {
     expect(validatePin('123')).toBe(false);
-    expect(validatePin('12345')).toBe(false);
-    expect(validatePin('a123')).toBe(false);
-    expect(validatePin('0000')).toBe(false);
-    expect(validatePin('1111')).toBe(false);
     expect(validatePin('1234')).toBe(false);
-    expect(validatePin('4321')).toBe(false);
-    expect(validatePin('6789')).toBe(false);
-    expect(validatePin('9876')).toBe(false);
-    expect(validatePin('1357')).toBe(true);
-    expect(validatePin('9512')).toBe(true);
+    expect(validatePin('12345')).toBe(false);
+    expect(validatePin('a12345')).toBe(false);
+    expect(validatePin('000000')).toBe(false);
+    expect(validatePin('111111')).toBe(false);
+    expect(validatePin('123456')).toBe(false);
+    expect(validatePin('654321')).toBe(false);
+    expect(validatePin('135790')).toBe(true);
+    expect(validatePin('951268')).toBe(true);
   });
 
   async function createTestDb(dir) {
@@ -105,7 +104,7 @@ describe('reset-admin-pin', () => {
     db.close();
 
     const io = captureIo();
-    const readSecret = async () => '4927';
+    const readSecret = async () => '492718';
 
     const result = await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
     expect(result).toEqual({ exitCode: 0, code: 'OK' });
@@ -120,7 +119,7 @@ describe('reset-admin-pin', () => {
     const checkDb = new Database(dbPath, { readonly: true });
     const admin = checkDb.prepare('SELECT * FROM users WHERE id = 1').get();
     expect(admin.must_change_credentials).toBe(1);
-    const isNewMatch = await argon2.verify(admin.pin_hash, '4927');
+    const isNewMatch = await argon2.verify(admin.pin_hash, '492718');
     expect(isNewMatch).toBe(true);
     const isOldMatch = await argon2.verify(admin.pin_hash, '1234');
     expect(isOldMatch).toBe(false);
@@ -147,12 +146,12 @@ describe('reset-admin-pin', () => {
     expect(audit.actor).toBe('cli:reset-admin-pin');
     expect(audit.entity_id).toBe('1');
     expect(audit.details).toContain('revokedSessions":2');
-    expect(audit.details).not.toContain('4927');
+    expect(audit.details).not.toContain('492718');
     expect(audit.details).not.toContain(admin.pin_hash);
 
-    expect(io.logs.join('\\n')).not.toContain('4927');
+    expect(io.logs.join('\\n')).not.toContain('492718');
     expect(io.logs.join('\\n')).not.toContain(admin.pin_hash);
-    expect(io.errors.join('\\n')).not.toContain('4927');
+    expect(io.errors.join('\\n')).not.toContain('492718');
     checkDb.close();
   }, 30000);
 
@@ -202,7 +201,7 @@ describe('reset-admin-pin', () => {
     db.close();
 
     const initialState = getDatabaseUsersState(dbPath);
-    const readSecret = async () => '4927';
+    const readSecret = async () => '492718';
 
     // MULTIPLE_ADMINS
     let io = captureIo();
@@ -246,7 +245,7 @@ describe('reset-admin-pin', () => {
     db.close();
 
     const io = captureIo();
-    const readSecret = async () => '8521';
+    const readSecret = async () => '852185';
     await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
 
     const checkDb = new Database(dbPath, { readonly: true });
@@ -287,7 +286,7 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     const dir = createTempDir();
     const dbPath = await createTestDb(dir);
     const io = captureIo();
-    const readSecret = async () => '7412';
+    const readSecret = async () => '741285';
     await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
 
     const db = new Database(dbPath);
@@ -296,7 +295,7 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     expect(oldRes).toEqual({ ok: false, code: 'INVALID_PIN' });
 
     // loginWithPin new
-    const newRes = await loginWithPin(db, 1, '7412');
+    const newRes = await loginWithPin(db, 1, '741285');
     expect(newRes.ok).toBe(true);
     expect(newRes.user.id).toBe(1);
     expect(newRes.user.mustChangeCredentials).toBe(true);
@@ -311,7 +310,7 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     db.close();
 
     const io = captureIo();
-    const readSecret = async () => '9632';
+    const readSecret = async () => '963285';
     const result = await runResetCli(['node', 'script', '--db', dbPath], io, { readSecret });
     expect(result).toEqual({ exitCode: 0, code: 'OK' });
     expect(io.logs.join('\\n')).toContain('WARNING: The selected admin user is inactive.');
@@ -326,7 +325,7 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     const dir = createTempDir();
     const dbPath = await createTestDb(dir);
 
-    const env = { ...process.env, SUPERPOS_NEW_PIN: '4927' };
+    const env = { ...process.env, SUPERPOS_NEW_PIN: '492718' };
 
     const result = spawnSync('node', ['server/scripts/reset-admin-pin.js', '--db', dbPath], {
       cwd: repoRoot,
@@ -336,15 +335,15 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('PIN reset successfully');
-    expect(result.stdout).not.toContain('4927');
-    expect(result.stderr).not.toContain('4927');
+    expect(result.stdout).not.toContain('492718');
+    expect(result.stderr).not.toContain('492718');
 
     const db = new Database(dbPath, { readonly: true });
     const admin = db.prepare('SELECT * FROM users WHERE id = 1').get();
     db.close();
 
     expect(admin.must_change_credentials).toBe(1);
-    const match = await argon2.verify(admin.pin_hash, '4927');
+    const match = await argon2.verify(admin.pin_hash, '492718');
     expect(match).toBe(true);
   }, 30000);
 
@@ -360,7 +359,7 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     const result1 = spawnSync('node', ['server/scripts/reset-admin-pin.js', '--db', dbPath], {
       cwd: repoRoot,
       env,
-      input: '4927\n4928\n',
+      input: '492718\n492818\n',
       encoding: 'utf-8',
     });
 
@@ -372,7 +371,7 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     const result2 = spawnSync('node', ['server/scripts/reset-admin-pin.js', '--db', dbPath], {
       cwd: repoRoot,
       env,
-      input: '4927\n4927\n',
+      input: '492718\n492718\n',
       encoding: 'utf-8',
     });
 
@@ -383,7 +382,7 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     db.close();
 
     expect(admin.must_change_credentials).toBe(1);
-    const match = await argon2.verify(admin.pin_hash, '4927');
+    const match = await argon2.verify(admin.pin_hash, '492718');
     expect(match).toBe(true);
   }, 30000);
 });
