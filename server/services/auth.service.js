@@ -89,6 +89,7 @@ async function loginWithPin(db, userId, pin) {
       mustChangeCredentials,
       role: user.role,
     },
+    verifiedPinHash: user.pinHash,
   };
 }
 
@@ -112,12 +113,9 @@ async function changePin(
   const pinValidation = validateNewPin(newPin, currentPin);
   if (!pinValidation.ok) return pinValidation;
 
-  // Capture pre-hash credential snapshot to prevent stale writes
-  const initialUser = db.prepare('SELECT pin_hash, is_active FROM users WHERE id = ?').get(userId);
-  if (!initialUser || !initialUser.is_active) {
-    return { ok: false, code: 'USER_INACTIVE' };
-  }
-  const expectedPinHash = initialUser.pin_hash;
+  // Carry the EXACT credential snapshot that Argon2 actually verified into the mutation transaction.
+  // Do not reread a newer hash as the expected value.
+  const expectedPinHash = result.verifiedPinHash;
 
   const newHash = await argon2.hash(newPin);
 
@@ -195,10 +193,14 @@ async function enrollRecoveryCode(db, userId, currentPin, ip = null) {
 
   clearAttempts(db, userId, ip);
 
-  const user = loadUserById(db, userId);
-  if (!user) return { ok: false, code: 'USER_NOT_FOUND' };
-  if (!user.isActive) return { ok: false, code: 'USER_INACTIVE' };
-  if (user.role.name !== 'admin') return { ok: false, code: 'NOT_AUTHORIZED' };
+  // Snapshot of credentials actually verified by Argon2
+  const verifiedPinHash = pinCheck.verifiedPinHash;
+
+  // Pre-check owner eligibility before hashing
+  const ownerCheck = getActiveOwner(db);
+  if (!ownerCheck.ok || ownerCheck.owner.id !== userId) {
+    return { ok: false, code: 'OWNER_INELIGIBLE' };
+  }
 
   // Generate high-entropy 16-byte code in uppercase groups (REC-XXXX-XXXX-XXXX-XXXX)
   const raw = crypto.randomBytes(16).toString('hex').toUpperCase();
@@ -212,25 +214,49 @@ async function enrollRecoveryCode(db, userId, currentPin, ip = null) {
     enrolledAt: new Date().toISOString(),
   });
 
-  const tx = db.transaction(() => {
-    db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_recovery_key', ?)`).run(
-      verifierPayload
-    );
+  try {
+    const tx = db.transaction(() => {
+      // 1. Re-validate exact credential snapshot verified by Argon2
+      const currentUser = db
+        .prepare('SELECT pin_hash, is_active FROM users WHERE id = ?')
+        .get(userId);
 
-    db.prepare(
-      `INSERT INTO audit_logs (actor, action, entity_type, entity_id, details, ip_address)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(
-      `user:${userId}`,
-      'RECOVERY_CODE_ENROLLED',
-      'user',
-      String(userId),
-      JSON.stringify({ userId }),
-      ip
-    );
-  });
+      if (!currentUser || !currentUser.is_active || currentUser.pin_hash !== verifiedPinHash) {
+        throw new Error('STALE_CREDENTIALS');
+      }
 
-  tx();
+      // 2. Re-check active owner eligibility inside the write transaction
+      const liveOwner = getActiveOwner(db);
+      if (!liveOwner.ok || liveOwner.owner.id !== userId) {
+        throw new Error('OWNER_INELIGIBLE');
+      }
+
+      // 3. Write new recovery key
+      db.prepare(
+        `INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_recovery_key', ?)`
+      ).run(verifierPayload);
+
+      // 4. Emit success audit log only on transaction commit
+      db.prepare(
+        `INSERT INTO audit_logs (actor, action, entity_type, entity_id, details, ip_address)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(
+        `user:${userId}`,
+        'RECOVERY_CODE_ENROLLED',
+        'user',
+        String(userId),
+        JSON.stringify({ userId }),
+        ip
+      );
+    });
+
+    tx();
+  } catch (err) {
+    if (err.message === 'STALE_CREDENTIALS' || err.message === 'OWNER_INELIGIBLE') {
+      return { ok: false, code: err.message };
+    }
+    throw err;
+  }
 
   return { ok: true, recoveryCode };
 }
@@ -275,17 +301,17 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
     return { ok: false, code: 'OWNER_INELIGIBLE' };
   }
 
+  // Capture pre-verification owner credential snapshot to prevent stale writes
+  const initialOwner = db
+    .prepare('SELECT pin_hash, is_active FROM users WHERE id = ?')
+    .get(owner.id);
+  const expectedOwnerPinHash = initialOwner ? initialOwner.pin_hash : null;
+
   const normalizedCode = recoveryCode.trim().toUpperCase();
   const valid = await argon2.verify(verifierHash, normalizedCode);
   if (!valid) {
     return { ok: false, code: 'INVALID_RECOVERY_CODE' };
   }
-
-  // Capture pre-hash owner credential snapshot to prevent stale writes
-  const initialOwner = db
-    .prepare('SELECT pin_hash, is_active FROM users WHERE id = ?')
-    .get(owner.id);
-  const expectedOwnerPinHash = initialOwner ? initialOwner.pin_hash : null;
 
   const newHash = await argon2.hash(newPin);
 

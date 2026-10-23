@@ -164,6 +164,59 @@ describe('Auth PIN Routes', () => {
         hashSpy.mockRestore();
       }
     });
+
+    it('controlled in-flight race: changePin rolls back with STALE_CREDENTIALS if PIN changed during verify', async () => {
+      const argon2 = require('argon2');
+      const realVerify = argon2.verify;
+      let verifyInterleaved = false;
+      const verifySpy = vi.spyOn(argon2, 'verify').mockImplementation(async (...args) => {
+        if (!verifyInterleaved) {
+          verifyInterleaved = true;
+          // While argon2.verify is in-flight in loginWithPin, another request changes the stored PIN
+          db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
+            '$argon2id$v=19$m=65536,p=4,t=3$concurrentVerifyInterleaving$mockhash'
+          );
+        }
+        return realVerify(...args);
+      });
+
+      const auditCountBefore = db
+        .prepare("SELECT count(*) as count FROM audit_logs WHERE action = 'PIN_CHANGED'")
+        .get().count;
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/change-pin')
+          .set('Cookie', [`session_token=${token}`])
+          .send({ currentPin: '1234', newPin: '482715' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('STALE_CREDENTIALS');
+
+        // Never expose credential hashes through API responses
+        const bodyStr = JSON.stringify(res.body);
+        expect(bodyStr).not.toContain('$argon2id$');
+        expect(res.body.verifiedPinHash).toBeUndefined();
+
+        // Verify transaction rolled back: caller session was NOT revoked
+        const callerSession = db
+          .prepare('SELECT revoked_at FROM sessions WHERE token = ?')
+          .get(token);
+        expect(callerSession.revoked_at).toBeNull();
+
+        // Stored pin hash was NOT replaced with newPin's hash
+        const currentDbUser = db.prepare('SELECT pin_hash FROM users WHERE id = 1').get();
+        expect(currentDbUser.pin_hash).toContain('concurrentVerifyInterleaving');
+
+        // No PIN_CHANGED audit log was written
+        const auditCountAfter = db
+          .prepare("SELECT count(*) as count FROM audit_logs WHERE action = 'PIN_CHANGED'")
+          .get().count;
+        expect(auditCountAfter).toBe(auditCountBefore);
+      } finally {
+        verifySpy.mockRestore();
+      }
+    });
   });
 
   describe('Server-side Safe Owner Resolution and Login', () => {
@@ -409,6 +462,225 @@ describe('Auth PIN Routes', () => {
         expect(key).toBeDefined();
       } finally {
         hashSpy.mockRestore();
+      }
+    });
+
+    it('controlled in-flight race: recoverOwnerPin rolls back with STALE_CREDENTIALS if owner credentials modified during verify', async () => {
+      const enrollRes = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '482715' });
+      const code = enrollRes.body.recoveryCode;
+
+      const argon2 = require('argon2');
+      const realVerify = argon2.verify;
+      let verifyInterleaved = false;
+      const verifySpy = vi.spyOn(argon2, 'verify').mockImplementation(async (...args) => {
+        if (!verifyInterleaved) {
+          verifyInterleaved = true;
+          // In-flight credential drift occurs on owner while verifying recovery code
+          db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
+            '$argon2id$v=19$concurrentOwnerDriftDuringVerify'
+          );
+        }
+        return realVerify(...args);
+      });
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/recovery/recover')
+          .send({ recoveryCode: code, newPin: '839215' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('STALE_CREDENTIALS');
+
+        // Never expose credential hashes
+        expect(JSON.stringify(res.body)).not.toContain('$argon2id$');
+
+        // Verify rollback: recovery key was NOT consumed
+        const key = db.prepare("SELECT value FROM settings WHERE key = 'admin_recovery_key'").get();
+        expect(key).toBeDefined();
+      } finally {
+        verifySpy.mockRestore();
+        // Restore PIN hash for subsequent tests
+        db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
+          '$argon2id$v=19$m=65536,p=4,t=3$z7/ZtlSqOr4fUE6r///Kdw$qezV33RBcuTLMrRgmb0E+dJfswm2em0kJ1h4aMRy3T4'
+        );
+      }
+    });
+
+    it('controlled in-flight race: enrollRecoveryCode rolls back with STALE_CREDENTIALS if PIN changed during verify', async () => {
+      // 1. Initial enrolled recovery code
+      db.prepare(
+        `INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_recovery_key', ?)`
+      ).run(
+        JSON.stringify({
+          verifier: '$argon2id$v=19$initialRecoveryKey',
+          ownerId: 1,
+          enrolledAt: '2026-01-01',
+        })
+      );
+
+      const argon2 = require('argon2');
+      const realVerify = argon2.verify;
+      let verifyInterleaved = false;
+      const verifySpy = vi.spyOn(argon2, 'verify').mockImplementation(async (...args) => {
+        if (!verifyInterleaved) {
+          verifyInterleaved = true;
+          // While argon2.verify is in-flight during recovery enrollment, PIN is changed
+          db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
+            '$argon2id$v=19$m=65536,p=4,t=3$concurrentEnrollVerifyDrift$mockhash'
+          );
+        }
+        return realVerify(...args);
+      });
+
+      const auditCountBefore = db
+        .prepare("SELECT count(*) as count FROM audit_logs WHERE action = 'RECOVERY_CODE_ENROLLED'")
+        .get().count;
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/recovery/enroll')
+          .set('Cookie', [`session_token=${adminToken}`])
+          .send({ currentPin: '482715' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('STALE_CREDENTIALS');
+
+        // Never expose credential hashes through API responses
+        const bodyStr = JSON.stringify(res.body);
+        expect(bodyStr).not.toContain('$argon2id$');
+        expect(res.body.verifiedPinHash).toBeUndefined();
+
+        // Verify previous recovery code is preserved on conflict
+        const setting = db
+          .prepare("SELECT value FROM settings WHERE key = 'admin_recovery_key'")
+          .get();
+        expect(setting.value).toContain('initialRecoveryKey');
+
+        // No new audit log written
+        const auditCountAfter = db
+          .prepare(
+            "SELECT count(*) as count FROM audit_logs WHERE action = 'RECOVERY_CODE_ENROLLED'"
+          )
+          .get().count;
+        expect(auditCountAfter).toBe(auditCountBefore);
+      } finally {
+        verifySpy.mockRestore();
+        // Restore PIN hash for subsequent tests
+        db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
+          '$argon2id$v=19$m=65536,p=4,t=3$z7/ZtlSqOr4fUE6r///Kdw$qezV33RBcuTLMrRgmb0E+dJfswm2em0kJ1h4aMRy3T4'
+        );
+      }
+    });
+
+    it('controlled in-flight race: enrollRecoveryCode rolls back if user deactivated during verify', async () => {
+      // 1. Initial enrolled recovery code
+      db.prepare(
+        `INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_recovery_key', ?)`
+      ).run(
+        JSON.stringify({ verifier: '$argon2id$v=19$initialRecoveryKeyDeactivate', ownerId: 1 })
+      );
+
+      const argon2 = require('argon2');
+      const realVerify = argon2.verify;
+      let verifyInterleaved = false;
+      const verifySpy = vi.spyOn(argon2, 'verify').mockImplementation(async (...args) => {
+        if (!verifyInterleaved) {
+          verifyInterleaved = true;
+          // While argon2.verify is in-flight, owner is deactivated
+          db.prepare('UPDATE users SET is_active = 0 WHERE id = 1').run();
+        }
+        return realVerify(...args);
+      });
+
+      const auditCountBefore = db
+        .prepare("SELECT count(*) as count FROM audit_logs WHERE action = 'RECOVERY_CODE_ENROLLED'")
+        .get().count;
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/recovery/enroll')
+          .set('Cookie', [`session_token=${adminToken}`])
+          .send({ currentPin: '482715' });
+
+        expect(res.status).toBe(400);
+        expect(['STALE_CREDENTIALS', 'OWNER_INELIGIBLE']).toContain(res.body.code);
+
+        // Never expose credential hashes
+        expect(JSON.stringify(res.body)).not.toContain('$argon2id$');
+
+        // Previous recovery key preserved
+        const setting = db
+          .prepare("SELECT value FROM settings WHERE key = 'admin_recovery_key'")
+          .get();
+        expect(setting.value).toContain('initialRecoveryKeyDeactivate');
+
+        // No audit log emitted
+        const auditCountAfter = db
+          .prepare(
+            "SELECT count(*) as count FROM audit_logs WHERE action = 'RECOVERY_CODE_ENROLLED'"
+          )
+          .get().count;
+        expect(auditCountAfter).toBe(auditCountBefore);
+      } finally {
+        verifySpy.mockRestore();
+        db.prepare('UPDATE users SET is_active = 1 WHERE id = 1').run();
+      }
+    });
+
+    it('controlled in-flight race: enrollRecoveryCode rolls back if owner demoted during verify', async () => {
+      // 1. Initial enrolled recovery code
+      db.prepare(
+        `INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_recovery_key', ?)`
+      ).run(JSON.stringify({ verifier: '$argon2id$v=19$initialRecoveryKeyDemote', ownerId: 1 }));
+
+      const argon2 = require('argon2');
+      const realVerify = argon2.verify;
+      let verifyInterleaved = false;
+      const verifySpy = vi.spyOn(argon2, 'verify').mockImplementation(async (...args) => {
+        if (!verifyInterleaved) {
+          verifyInterleaved = true;
+          // While argon2.verify is in-flight, owner is demoted to cashier (role_id = 1)
+          db.prepare('UPDATE users SET role_id = 1 WHERE id = 1').run();
+        }
+        return realVerify(...args);
+      });
+
+      const auditCountBefore = db
+        .prepare("SELECT count(*) as count FROM audit_logs WHERE action = 'RECOVERY_CODE_ENROLLED'")
+        .get().count;
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/recovery/enroll')
+          .set('Cookie', [`session_token=${adminToken}`])
+          .send({ currentPin: '482715' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('OWNER_INELIGIBLE');
+
+        // Never expose credential hashes
+        expect(JSON.stringify(res.body)).not.toContain('$argon2id$');
+
+        // Previous recovery key preserved
+        const setting = db
+          .prepare("SELECT value FROM settings WHERE key = 'admin_recovery_key'")
+          .get();
+        expect(setting.value).toContain('initialRecoveryKeyDemote');
+
+        // No audit log emitted
+        const auditCountAfter = db
+          .prepare(
+            "SELECT count(*) as count FROM audit_logs WHERE action = 'RECOVERY_CODE_ENROLLED'"
+          )
+          .get().count;
+        expect(auditCountAfter).toBe(auditCountBefore);
+      } finally {
+        verifySpy.mockRestore();
+        // Restore role to admin (role_id = 3)
+        db.prepare('UPDATE users SET role_id = 3 WHERE id = 1').run();
       }
     });
 

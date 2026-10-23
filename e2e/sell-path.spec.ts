@@ -4,11 +4,8 @@ import { E2E_API_URL } from './env';
 async function login(page) {
   await page.goto('/');
 
-  // If user selection is visible, select Admin; if owner was auto-selected directly, proceed
-  const adminBtn = page.getByRole('button', { name: /Admin/ });
-  if (await adminBtn.isVisible().catch(() => false)) {
-    await adminBtn.click();
-  }
+  // Wait for owner auto-selection and PIN pad to be ready
+  await expect(page.getByRole('heading', { name: /أهلاً/ })).toBeVisible({ timeout: 15000 });
 
   // Enter the PIN (e.g., 482715 conforming to 6-12 digit policy)
   const pin = process.env.E2E_PASS || '482715';
@@ -20,7 +17,7 @@ async function login(page) {
   await page.getByRole('button', { name: 'دخول', exact: true }).click();
 
   // Check if we hit the pos screen
-  await expect(page.getByTestId('pos-screen')).toBeVisible();
+  await expect(page.getByTestId('pos-screen')).toBeVisible({ timeout: 15000 });
 }
 
 test.beforeAll(async ({ request }) => {

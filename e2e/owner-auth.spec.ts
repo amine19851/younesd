@@ -45,12 +45,8 @@ test.describe('Owner Auth & Recovery E2E Flow', () => {
     // 1. UI Login with explicit submit
     await page.goto('/');
 
-    // With direct owner selection, owner PIN entry is activated directly;
-    // if user selection list is rendered, click Admin button
-    const userSelectBtn = page.getByRole('button', { name: /Admin/ });
-    if (await userSelectBtn.isVisible().catch(() => false)) {
-      await userSelectBtn.click();
-    }
+    // With direct owner selection, owner PIN entry is activated directly
+    await expect(page.getByRole('heading', { name: /أهلاً/ })).toBeVisible({ timeout: 15000 });
 
     for (const digit of currentPin) {
       await page.getByRole('button', { name: digit, exact: true }).click();
