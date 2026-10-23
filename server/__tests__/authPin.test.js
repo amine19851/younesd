@@ -29,12 +29,12 @@ describe('Auth PIN Routes', () => {
     });
 
     it('logs in ok and does not flag if stored PIN is strong', async () => {
-      // Set the hash for 4827 manually
+      // Set the hash for 482715 manually
       db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
-        '$argon2id$v=19$m=65536,p=4,t=3$sHhK6dWAH56Y0C70dZWl6A$xr5FnTHJAMEtr/19zf4pqBmPFYvBaRQ6PG+EKfnS/xs'
+        '$argon2id$v=19$m=65536,p=4,t=3$z7/ZtlSqOr4fUE6r///Kdw$qezV33RBcuTLMrRgmb0E+dJfswm2em0kJ1h4aMRy3T4'
       );
 
-      const res = await request(app).post('/api/auth/login-pin').send({ userId: 1, pin: '4827' });
+      const res = await request(app).post('/api/auth/login-pin').send({ userId: 1, pin: '482715' });
       expect(res.status).toBe(200);
       expect(res.body.user.mustChangeCredentials).toBe(false);
 
@@ -57,17 +57,27 @@ describe('Auth PIN Routes', () => {
       const res = await request(app)
         .post('/api/auth/change-pin')
         .set('Cookie', [`session_token=${token}`])
-        .send({ currentPin: '1234', newPin: 4827 });
+        .send({ currentPin: '1234', newPin: 482715 });
 
       expect(res.status).toBe(400);
       expect(res.body.code).toBe('BAD_REQUEST');
+    });
+
+    it('returns PIN_TOO_SHORT if newPin has fewer than 6 digits', async () => {
+      const res = await request(app)
+        .post('/api/auth/change-pin')
+        .set('Cookie', [`session_token=${token}`])
+        .send({ currentPin: '1234', newPin: '4827' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('PIN_TOO_SHORT');
     });
 
     it('returns PIN_TOO_WEAK if newPin is weak', async () => {
       const res = await request(app)
         .post('/api/auth/change-pin')
         .set('Cookie', [`session_token=${token}`])
-        .send({ currentPin: '1234', newPin: '1111' });
+        .send({ currentPin: '1234', newPin: '111111' });
 
       expect(res.status).toBe(400);
       expect(res.body.code).toBe('PIN_TOO_WEAK');
@@ -86,11 +96,11 @@ describe('Auth PIN Routes', () => {
       expect(dbUser.must_change_credentials).toBe(1);
     });
 
-    it('accepts a strong 4-digit pin and clears the flag', async () => {
+    it('accepts a strong 6-digit pin and clears the flag', async () => {
       const res = await request(app)
         .post('/api/auth/change-pin')
         .set('Cookie', [`session_token=${token}`])
-        .send({ currentPin: '1234', newPin: '4827' });
+        .send({ currentPin: '1234', newPin: '482715' });
 
       expect(res.status).toBe(200);
       expect(res.body.ok).toBe(true);
@@ -103,7 +113,7 @@ describe('Auth PIN Routes', () => {
       const res = await request(app)
         .post('/api/auth/change-pin')
         .set('Cookie', [`session_token=${token}`])
-        .send({ currentPin: '1234', newPin: '4827' });
+        .send({ currentPin: '1234', newPin: '482715' });
 
       expect(res.status).toBe(200);
 
@@ -123,6 +133,36 @@ describe('Auth PIN Routes', () => {
         .set('Cookie', [`session_token=${newToken}`]);
       expect(sessionRes.status).toBe(200);
       expect(sessionRes.body.user.id).toBe(1);
+    });
+
+    it('controlled in-flight race: changePin rolls back with STALE_CREDENTIALS if PIN changed during hash', async () => {
+      const argon2 = require('argon2');
+      const realHash = argon2.hash;
+      const hashSpy = vi.spyOn(argon2, 'hash').mockImplementation(async (...args) => {
+        // While argon2.hash is in-flight, an interleaving request changes the stored PIN hash
+        db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
+          '$argon2id$v=19$m=65536,p=4,t=3$concurrentInterleaving$mockhash'
+        );
+        return realHash(...args);
+      });
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/change-pin')
+          .set('Cookie', [`session_token=${token}`])
+          .send({ currentPin: '1234', newPin: '482715' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('STALE_CREDENTIALS');
+
+        // Verify transaction rolled back: caller session was NOT revoked
+        const callerSession = db
+          .prepare('SELECT revoked_at FROM sessions WHERE token = ?')
+          .get(token);
+        expect(callerSession.revoked_at).toBeNull();
+      } finally {
+        hashSpy.mockRestore();
+      }
     });
   });
 
@@ -187,11 +227,11 @@ describe('Auth PIN Routes', () => {
       db.prepare("DELETE FROM settings WHERE key = 'admin_recovery_key'").run();
       db.prepare('UPDATE users SET must_change_credentials = 0, is_active = 1 WHERE id = 1').run();
       db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
-        '$argon2id$v=19$m=65536,p=4,t=3$sHhK6dWAH56Y0C70dZWl6A$xr5FnTHJAMEtr/19zf4pqBmPFYvBaRQ6PG+EKfnS/xs'
+        '$argon2id$v=19$m=65536,p=4,t=3$z7/ZtlSqOr4fUE6r///Kdw$qezV33RBcuTLMrRgmb0E+dJfswm2em0kJ1h4aMRy3T4'
       );
       const loginRes = await request(app)
         .post('/api/auth/login-pin')
-        .send({ userId: 1, pin: '4827' });
+        .send({ userId: 1, pin: '482715' });
       const cookieLine = loginRes.headers['set-cookie'].find(c => c.startsWith('session_token='));
       adminToken = cookieLine.split(';')[0].split('=')[1];
     });
@@ -217,7 +257,7 @@ describe('Auth PIN Routes', () => {
       const okRes = await request(app)
         .post('/api/auth/recovery/enroll')
         .set('Cookie', [`session_token=${adminToken}`])
-        .send({ currentPin: '4827' });
+        .send({ currentPin: '482715' });
       expect(okRes.status).toBe(200);
       expect(okRes.body.ok).toBe(true);
       expect(okRes.body.recoveryCode).toMatch(/^REC(-[0-9A-F]{4}){8}$/);
@@ -238,13 +278,13 @@ describe('Auth PIN Routes', () => {
       const enrollRes = await request(app)
         .post('/api/auth/recovery/enroll')
         .set('Cookie', [`session_token=${adminToken}`])
-        .send({ currentPin: '4827' });
+        .send({ currentPin: '482715' });
       const code = enrollRes.body.recoveryCode;
 
       // 2. Execute recovery with a strong new PIN
       const recoverRes = await request(app)
         .post('/api/auth/recovery/recover')
-        .send({ recoveryCode: code, newPin: '8392' });
+        .send({ recoveryCode: code, newPin: '839215' });
 
       expect(recoverRes.status).toBe(200);
       expect(recoverRes.body.ok).toBe(true);
@@ -259,12 +299,12 @@ describe('Auth PIN Routes', () => {
       // 4. Second attempt with same code fails
       const secondRes = await request(app)
         .post('/api/auth/recovery/recover')
-        .send({ recoveryCode: code, newPin: '8392' });
+        .send({ recoveryCode: code, newPin: '839215' });
       expect(secondRes.status).toBe(400);
       expect(secondRes.body.code).toBe('NO_RECOVERY_ENROLLED');
 
       // 5. Owner can log in with new PIN immediately
-      const newLoginRes = await request(app).post('/api/auth/login-owner').send({ pin: '8392' });
+      const newLoginRes = await request(app).post('/api/auth/login-owner').send({ pin: '839215' });
       expect(newLoginRes.status).toBe(200);
       expect(newLoginRes.body.user.id).toBe(1);
     });
@@ -274,17 +314,17 @@ describe('Auth PIN Routes', () => {
       const enrollRes = await request(app)
         .post('/api/auth/recovery/enroll')
         .set('Cookie', [`session_token=${adminToken}`])
-        .send({ currentPin: '4827' });
+        .send({ currentPin: '482715' });
       const code = enrollRes.body.recoveryCode;
 
       // 2. Launch 2 concurrent recovery requests with different new PINs
       const [res1, res2] = await Promise.all([
         request(app)
           .post('/api/auth/recovery/recover')
-          .send({ recoveryCode: code, newPin: '8392' }),
+          .send({ recoveryCode: code, newPin: '839215' }),
         request(app)
           .post('/api/auth/recovery/recover')
-          .send({ recoveryCode: code, newPin: '4829' }),
+          .send({ recoveryCode: code, newPin: '482915' }),
       ]);
 
       const statuses = [res1.status, res2.status].sort();
@@ -306,32 +346,98 @@ describe('Auth PIN Routes', () => {
       expect(keyRow).toBeUndefined();
     });
 
+    it('controlled in-flight race: recoverOwnerPin rolls back with RECOVERY_CONFLICT if recovery key rotated during hash', async () => {
+      const enrollRes = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '482715' });
+      const code = enrollRes.body.recoveryCode;
+
+      const argon2 = require('argon2');
+      const realHash = argon2.hash;
+      const hashSpy = vi.spyOn(argon2, 'hash').mockImplementation(async (...args) => {
+        // Another concurrent request rotates the recovery key in-flight
+        db.prepare("UPDATE settings SET value = ? WHERE key = 'admin_recovery_key'").run(
+          JSON.stringify({ verifier: '$argon2id$v=19$rotatedKey', ownerId: 1 })
+        );
+        return realHash(...args);
+      });
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/recovery/recover')
+          .send({ recoveryCode: code, newPin: '839215' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('RECOVERY_CONFLICT');
+
+        // Verify transaction rolled back: rotated key remains
+        const key = db.prepare("SELECT value FROM settings WHERE key = 'admin_recovery_key'").get();
+        expect(key.value).toContain('rotatedKey');
+      } finally {
+        hashSpy.mockRestore();
+      }
+    });
+
+    it('controlled in-flight race: recoverOwnerPin rolls back with STALE_CREDENTIALS if owner credentials modified during hash', async () => {
+      const enrollRes = await request(app)
+        .post('/api/auth/recovery/enroll')
+        .set('Cookie', [`session_token=${adminToken}`])
+        .send({ currentPin: '482715' });
+      const code = enrollRes.body.recoveryCode;
+
+      const argon2 = require('argon2');
+      const realHash = argon2.hash;
+      const hashSpy = vi.spyOn(argon2, 'hash').mockImplementation(async (...args) => {
+        // In-flight credential change occurs on the owner
+        db.prepare('UPDATE users SET pin_hash = ? WHERE id = 1').run(
+          '$argon2id$v=19$concurrentOwnerDrift'
+        );
+        return realHash(...args);
+      });
+
+      try {
+        const res = await request(app)
+          .post('/api/auth/recovery/recover')
+          .send({ recoveryCode: code, newPin: '839215' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('STALE_CREDENTIALS');
+
+        // Verify rollback: recovery key was NOT consumed
+        const key = db.prepare("SELECT value FROM settings WHERE key = 'admin_recovery_key'").get();
+        expect(key).toBeDefined();
+      } finally {
+        hashSpy.mockRestore();
+      }
+    });
+
     it('re-enrollment race: invalidates in-flight older recovery attempts', async () => {
       // 1. Enroll code A
       const enrollA = await request(app)
         .post('/api/auth/recovery/enroll')
         .set('Cookie', [`session_token=${adminToken}`])
-        .send({ currentPin: '4827' });
+        .send({ currentPin: '482715' });
       const codeA = enrollA.body.recoveryCode;
 
       // 2. Re-enroll code B (e.g. rotation)
       const enrollB = await request(app)
         .post('/api/auth/recovery/enroll')
         .set('Cookie', [`session_token=${adminToken}`])
-        .send({ currentPin: '4827' });
+        .send({ currentPin: '482715' });
       const codeB = enrollB.body.recoveryCode;
 
       // 3. Attempting recovery with superseded code A must fail
       const tryOld = await request(app)
         .post('/api/auth/recovery/recover')
-        .send({ recoveryCode: codeA, newPin: '8392' });
+        .send({ recoveryCode: codeA, newPin: '839215' });
       expect(tryOld.status).toBe(401);
       expect(tryOld.body.code).toBe('INVALID_RECOVERY_CODE');
 
       // 4. Code B succeeds
       const tryNew = await request(app)
         .post('/api/auth/recovery/recover')
-        .send({ recoveryCode: codeB, newPin: '8392' });
+        .send({ recoveryCode: codeB, newPin: '839215' });
       expect(tryNew.status).toBe(200);
       expect(tryNew.body.ok).toBe(true);
     });
@@ -341,7 +447,7 @@ describe('Auth PIN Routes', () => {
       const enrollRes = await request(app)
         .post('/api/auth/recovery/enroll')
         .set('Cookie', [`session_token=${adminToken}`])
-        .send({ currentPin: '4827' });
+        .send({ currentPin: '482715' });
       const code = enrollRes.body.recoveryCode;
 
       // 2. Deactivate owner
@@ -350,7 +456,7 @@ describe('Auth PIN Routes', () => {
       try {
         const res = await request(app)
           .post('/api/auth/recovery/recover')
-          .send({ recoveryCode: code, newPin: '8392' });
+          .send({ recoveryCode: code, newPin: '839215' });
         expect(res.status).toBe(400);
         expect(['NO_ACTIVE_OWNER', 'OWNER_INELIGIBLE']).toContain(res.body.code);
       } finally {

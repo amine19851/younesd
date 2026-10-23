@@ -102,6 +102,8 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
           const ownerData = await ownerRes.json();
           if (ownerData && ownerData.ok && ownerData.owner) {
             setOwner(ownerData.owner);
+            // Direct owner PIN entry without account selection
+            setSelectedUser(prev => prev || ownerData.owner);
           }
         }
 
@@ -265,8 +267,8 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
       setRecoveryError('يرجى إدخال رمز الاستعادة');
       return;
     }
-    if (recoveryPin.length < 4 || recoveryPin.length > 12 || !/^\d{4,12}$/.test(recoveryPin)) {
-      setRecoveryError('الرمز السري الجديد يجب أن يتكون من 4 إلى 12 رقماً');
+    if (recoveryPin.length < 6 || recoveryPin.length > 12 || !/^\d{6,12}$/.test(recoveryPin)) {
+      setRecoveryError('الرمز السري الجديد يجب أن يتكون من 6 إلى 12 رقماً');
       return;
     }
     if (recoveryPin !== recoveryConfirmPin) {
@@ -577,14 +579,14 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">
-                    الرمز السري الجديد (4 أرقام)
+                    الرمز السري الجديد (6 إلى 12 رقماً)
                   </label>
                   <input
                     type="password"
-                    maxLength={4}
+                    maxLength={12}
                     value={recoveryPin}
                     onChange={e => setRecoveryPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="••••"
+                    placeholder="••••••"
                     dir="ltr"
                     className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     disabled={recoveryLoading}
@@ -597,10 +599,10 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                   </label>
                   <input
                     type="password"
-                    maxLength={4}
+                    maxLength={12}
                     value={recoveryConfirmPin}
                     onChange={e => setRecoveryConfirmPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="••••"
+                    placeholder="••••••"
                     dir="ltr"
                     className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     disabled={recoveryLoading}

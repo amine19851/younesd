@@ -196,12 +196,6 @@ authRouter.post(
         .json({ code: 'TOO_MANY_ATTEMPTS', retryAfterMs: limitCheck.retryAfterMs });
     }
 
-    const { validateNewPin } = require('../services/pinPolicy');
-    const validation = validateNewPin(newPin);
-    if (!validation.ok) {
-      return res.status(400).json({ code: validation.code });
-    }
-
     const result = await changePin(db, req.user.id || req.user.uid, currentPin, newPin, req.ip);
     if (!result.ok) {
       if (
@@ -216,15 +210,15 @@ authRouter.post(
 
     clearAttempts(db, req.user.id || req.user.uid, req.ip);
 
-    // Rotate session for current caller: issue new session token, set fresh cookie
-    const { createSession } = require('../services/session.service');
-    const { token, expiresAt } = createSession(db, { id: req.user.id || req.user.uid });
-    res.cookie('session_token', token, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: process.env.NODE_ENV === 'production',
-      expires: new Date(expiresAt),
-    });
+    // Replacement session was atomically issued inside changePin transaction
+    if (result.session) {
+      res.cookie('session_token', result.session.token, {
+        httpOnly: true,
+        sameSite: 'strict',
+        secure: process.env.NODE_ENV === 'production',
+        expires: new Date(result.session.expiresAt),
+      });
+    }
 
     res.json({ ok: true });
   }
@@ -288,16 +282,17 @@ authRouter.post('/api/auth/recovery/recover', async (req, res) => {
 
     clearAttempts(db, 'recovery', req.ip);
 
-    const user = loadUserById(db, result.owner.id);
-    const { createSession } = require('../services/session.service');
-    const { token, expiresAt } = createSession(db, user);
-    res.cookie('session_token', token, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: process.env.NODE_ENV === 'production',
-      expires: new Date(expiresAt),
-    });
+    // Replacement session was atomically issued inside recoverOwnerPin transaction
+    if (result.session) {
+      res.cookie('session_token', result.session.token, {
+        httpOnly: true,
+        sameSite: 'strict',
+        secure: process.env.NODE_ENV === 'production',
+        expires: new Date(result.session.expiresAt),
+      });
+    }
 
+    const user = loadUserById(db, result.owner.id);
     res.json({
       ok: true,
       user: {

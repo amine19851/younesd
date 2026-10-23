@@ -547,18 +547,27 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
      `DELETE FROM settings WHERE key = 'admin_recovery_key' AND value = ?`
      If `changes !== 1`, the transaction immediately rolls back and throws `RECOVERY_CONFLICT`, preventing concurrent double-spending or re-enrollment race conditions.
 4. **Unified PIN Policy & Explicit Confirmation:**
-   - Centralize format and strength rules in `server/services/pinPolicy.js` (4-12 digits, rejection of block repetitions, sequential runs, and unchanged PINs).
-   - Old-PIN compatibility: `loginWithPin` allows existing legacy PINs to authenticate, flagging `must_change_credentials: 1` if weak to enforce user rotation via `ChangePinScreen`.
-   - Remove four-digit auto-submit assumptions across all screens; require explicit confirmation (clicking "دخول" / "التالي" or pressing Enter).
+   - Centralize format and strength rules in `server/services/pinPolicy.js`: New PIN policy strictly requires **6 to 12 digits** (`MIN_PIN_LENGTH = 6`, `MAX_PIN_LENGTH = 12`). Any new PIN submission (user creation, PIN change, owner recovery, CLI reset) with fewer than 6 digits is rejected with `PIN_TOO_SHORT`. Weak patterns (repeated digits like `111111` or sequential runs like `123456`) are rejected with `PIN_TOO_WEAK`.
+   - Legacy PIN compatibility: `loginWithPin` allows existing legacy 4-digit PINs to authenticate (`LEGACY_MIN_PIN_LENGTH = 4`), but unconditionally flags `must_change_credentials: 1` if the PIN is under 6 digits or weak, redirecting the user to `ChangePinScreen` to set a compliant 6–12 digit PIN.
+   - Remove four-digit auto-submit assumptions across all screens (`PinLogin`, `ChangePinScreen`, recovery modal); require explicit confirmation (clicking "دخول" / "التالي" or pressing Enter).
    - Enforce unified validation across `changePin`, `reset-admin-pin.js`, and the recovery endpoint.
-5. **Session Invalidation, Fail-Closed Throttling & Inactive Account Enforcement:**
+
+5. **Stale-PIN Write Guard & Atomic Replacement Sessions:**
+   - Prior to async Argon2 hashing in `changePin` and `recoverOwnerPin`, the server captures an exact credential snapshot (`expectedPinHash`) and verifies owner eligibility.
+   - Inside the SQLite transaction, the credential snapshot and active status are strictly re-verified against live state. If another concurrent request altered the credentials during in-flight hashing, the transaction throws `STALE_CREDENTIALS` and rolls back completely.
+   - Replacement session issuance is 100% atomic: `revokeUserSessions()` and `INSERT INTO sessions` execute within the same SQLite transaction as the PIN update, eliminating any window where credentials mutate but session issuance fails.
+
+6. **Session Invalidation, Fail-Closed Throttling & Inactive Account Enforcement:**
    - Throttle service (`loginThrottle.js`) is strictly fail-closed: database or unexpected errors block requests rather than failing open.
    - Session middleware (`auth.js` and `attachSession.js`) verify `user.isActive`. Inactive accounts are immediately rejected and their session cookies cleared.
    - `changePin` and `recoverOwnerPin` execute atomically within transactions, revoking all existing sessions and writing audit logs without swallowing errors. Test fixtures must provide full schemas rather than relying on swallowed errors.
-6. **Isolated SQLite Backup & Restore Verification:**
-   - Validate that backup (`VACUUM INTO`) and restore procedures preserve recovery verifier integrity and session tables without database corruption, proven via `backupRestoreRecoveryConsistency.test.js`.
-   - Automated GUI validation provided via isolated Playwright suite `e2e/owner-auth.spec.ts`.
-7. **Validation Provenance:**
+
+7. **Isolated SQLite Backup & Restore Verification & Revival Semantics:**
+   - Validate that backup (`VACUUM INTO`) and the actual application restore path (`restoreBackup` from `backupService.js`) preserve recovery verifier integrity and session tables without database corruption, proven via `backupRestoreRecoveryConsistency.test.js`.
+   - Documented restore semantics: Restoring an older backup snapshot revives the exact credential hash and recovery verifier captured at backup time, while post-backup credential rotations and consumed recovery codes are superseded and discarded.
+   - Automated GUI validation provided via isolated, mandatory Playwright suite `e2e/owner-auth.spec.ts` (with explicit navigation, logout, and full recovery round-trip).
+
+8. **Validation Provenance:**
    - Git tree hashes (`git write-tree`) recorded before and after commit to prove that pre-commit hooks preserve exactly the tested repository content.
 
 **Consequences:**

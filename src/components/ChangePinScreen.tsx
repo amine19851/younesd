@@ -127,14 +127,14 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
       }
       setStep(1);
     } else if (step === 1) {
-      if (newPin.length < 4) {
-        setError('الرمز السري الجديد يجب أن يتكون من 4 أرقام على الأقل');
+      if (newPin.length < 6) {
+        setError('الرمز السري الجديد يجب أن يتكون من 6 أرقام على الأقل');
         return;
       }
       setStep(2);
     } else if (step === 2) {
-      if (confirmPin.length < 4) {
-        setError('تأكيد الرمز السري يجب أن يتكون من 4 أرقام على الأقل');
+      if (confirmPin.length < 6) {
+        setError('تأكيد الرمز السري يجب أن يتكون من 6 أرقام على الأقل');
         return;
       }
       handleChangePin(confirmPin);

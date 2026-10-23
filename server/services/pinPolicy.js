@@ -1,7 +1,10 @@
-const MIN_PIN_LENGTH = 4;
+const MIN_PIN_LENGTH = 6;
 const MAX_PIN_LENGTH = 12;
+const LEGACY_MIN_PIN_LENGTH = 4;
 
 function isWeakPin(pin) {
+  if (typeof pin !== 'string') return true;
+
   // 1. Repetitions of a block
   for (let blockLen = 1; blockLen <= Math.floor(pin.length / 2); blockLen++) {
     if (pin.length % blockLen !== 0) continue;
@@ -60,6 +63,7 @@ function validateNewPin(pin, currentPin = null) {
 module.exports = {
   MIN_PIN_LENGTH,
   MAX_PIN_LENGTH,
+  LEGACY_MIN_PIN_LENGTH,
   isWeakPin,
   validatePinFormat,
   validateNewPin,

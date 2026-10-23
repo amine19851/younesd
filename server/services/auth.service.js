@@ -1,7 +1,7 @@
 const argon2 = require('argon2');
 const crypto = require('crypto');
 const { revokeUserSessions } = require('./session.service');
-const { validateNewPin } = require('./pinPolicy');
+const { validateNewPin, isWeakPin } = require('./pinPolicy');
 
 /**
  * @contract Verifies a cashier PIN against the stored argon2 hash.
@@ -75,12 +75,18 @@ async function loginWithPin(db, userId, pin) {
   const valid = await argon2.verify(user.pinHash, pin);
   if (!valid) return { ok: false, code: 'INVALID_PIN' };
 
+  let mustChangeCredentials = user.mustChangeCredentials;
+  if (!mustChangeCredentials && (pin.length < 6 || isWeakPin(pin))) {
+    db.prepare('UPDATE users SET must_change_credentials = 1 WHERE id = ?').run(user.id);
+    mustChangeCredentials = true;
+  }
+
   return {
     ok: true,
     user: {
       id: user.id,
       fullName: user.fullName,
-      mustChangeCredentials: user.mustChangeCredentials,
+      mustChangeCredentials,
       role: user.role,
     },
   };
@@ -92,16 +98,40 @@ function hasPermission(user, permission) {
   return user.role.permissions.includes(permission);
 }
 
-async function changePin(db, userId, currentPin, newPin, ip = null) {
+async function changePin(
+  db,
+  userId,
+  currentPin,
+  newPin,
+  ip = null,
+  options = { issueReplacementSession: true }
+) {
   const result = await loginWithPin(db, userId, currentPin);
   if (!result.ok) return result;
 
   const pinValidation = validateNewPin(newPin, currentPin);
   if (!pinValidation.ok) return pinValidation;
 
+  // Capture pre-hash credential snapshot to prevent stale writes
+  const initialUser = db.prepare('SELECT pin_hash, is_active FROM users WHERE id = ?').get(userId);
+  if (!initialUser || !initialUser.is_active) {
+    return { ok: false, code: 'USER_INACTIVE' };
+  }
+  const expectedPinHash = initialUser.pin_hash;
+
   const newHash = await argon2.hash(newPin);
 
+  let newSession = null;
   const tx = db.transaction(() => {
+    // 1. Re-validate exact credential snapshot inside transaction
+    const currentUser = db
+      .prepare('SELECT pin_hash, is_active FROM users WHERE id = ?')
+      .get(userId);
+
+    if (!currentUser || !currentUser.is_active || currentUser.pin_hash !== expectedPinHash) {
+      throw new Error('STALE_CREDENTIALS');
+    }
+
     const updateRes = db
       .prepare(
         'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1'
@@ -109,22 +139,40 @@ async function changePin(db, userId, currentPin, newPin, ip = null) {
       .run(newHash, userId);
 
     if (updateRes.changes !== 1) {
-      throw new Error('USER_UPDATE_FAILED');
+      throw new Error('STALE_CREDENTIALS');
     }
 
-    // Invalidate sessions inside the transaction
+    // 2. Invalidate all previous sessions inside the transaction
     revokeUserSessions(db, userId);
 
-    // Record audit log
+    // 3. Issue replacement session atomically inside this transaction if requested
+    if (options.issueReplacementSession !== false) {
+      const nowIso = new Date().toISOString();
+      const sessionToken = crypto.randomBytes(32).toString('hex');
+      const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+      db.prepare(
+        'INSERT INTO sessions (token, user_id, created_at, expires_at, last_activity_at) VALUES (?, ?, ?, ?, ?)'
+      ).run(sessionToken, userId, nowIso, expiresAt, nowIso);
+      newSession = { token: sessionToken, expiresAt };
+    }
+
+    // 4. Record audit log
     db.prepare(
       `INSERT INTO audit_logs (actor, action, entity_type, entity_id, details, ip_address)
        VALUES (?, ?, ?, ?, ?, ?)`
     ).run(`user:${userId}`, 'PIN_CHANGED', 'user', String(userId), JSON.stringify({ userId }), ip);
   });
 
-  tx();
+  try {
+    tx();
+  } catch (err) {
+    if (err.message === 'STALE_CREDENTIALS') {
+      return { ok: false, code: 'STALE_CREDENTIALS' };
+    }
+    throw err;
+  }
 
-  return { ok: true };
+  return { ok: true, session: newSession };
 }
 
 async function enrollRecoveryCode(db, userId, currentPin, ip = null) {
@@ -233,8 +281,15 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
     return { ok: false, code: 'INVALID_RECOVERY_CODE' };
   }
 
+  // Capture pre-hash owner credential snapshot to prevent stale writes
+  const initialOwner = db
+    .prepare('SELECT pin_hash, is_active FROM users WHERE id = ?')
+    .get(owner.id);
+  const expectedOwnerPinHash = initialOwner ? initialOwner.pin_hash : null;
+
   const newHash = await argon2.hash(newPin);
 
+  let newSession = null;
   try {
     const tx = db.transaction(() => {
       // 1. Conditionally consume the EXACT verifier value verified
@@ -252,7 +307,19 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
         throw new Error('OWNER_INELIGIBLE');
       }
 
-      // 3. Atomically update owner's PIN
+      // 3. Verify owner credential state has not drifted (stale-write prevention)
+      const currentOwner = db
+        .prepare('SELECT pin_hash, is_active FROM users WHERE id = ?')
+        .get(owner.id);
+      if (
+        !currentOwner ||
+        !currentOwner.is_active ||
+        (expectedOwnerPinHash && currentOwner.pin_hash !== expectedOwnerPinHash)
+      ) {
+        throw new Error('STALE_CREDENTIALS');
+      }
+
+      // 4. Atomically update owner's PIN
       const userUpdate = db
         .prepare(
           'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1'
@@ -263,16 +330,25 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
         throw new Error('OWNER_INELIGIBLE');
       }
 
-      // 4. Invalidate all existing owner sessions
+      // 5. Invalidate all existing owner sessions
       revokeUserSessions(db, owner.id);
 
-      // 5. Clear login throttle for the owner
+      // 6. Issue replacement session atomically inside this transaction
+      const nowIso = new Date().toISOString();
+      const sessionToken = crypto.randomBytes(32).toString('hex');
+      const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+      db.prepare(
+        'INSERT INTO sessions (token, user_id, created_at, expires_at, last_activity_at) VALUES (?, ?, ?, ?, ?)'
+      ).run(sessionToken, owner.id, nowIso, expiresAt, nowIso);
+      newSession = { token: sessionToken, expiresAt };
+
+      // 7. Clear login throttle for the owner
       db.prepare(`DELETE FROM login_attempts WHERE key LIKE ? OR key LIKE ?`).run(
         `u:${owner.id}|%`,
         `ip:%`
       );
 
-      // 6. Record audit log without sensitive data
+      // 8. Record audit log without sensitive data
       db.prepare(
         `INSERT INTO audit_logs (actor, action, entity_type, entity_id, details, ip_address)
          VALUES (?, ?, ?, ?, ?, ?)`
@@ -288,13 +364,17 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
 
     tx();
   } catch (err) {
-    if (err.message === 'RECOVERY_CONFLICT' || err.message === 'OWNER_INELIGIBLE') {
+    if (
+      err.message === 'RECOVERY_CONFLICT' ||
+      err.message === 'OWNER_INELIGIBLE' ||
+      err.message === 'STALE_CREDENTIALS'
+    ) {
       return { ok: false, code: err.message };
     }
     throw err;
   }
 
-  return { ok: true, owner };
+  return { ok: true, owner, session: newSession };
 }
 
 module.exports = {

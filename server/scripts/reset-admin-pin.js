@@ -2,7 +2,7 @@ const path = require('path');
 const readline = require('readline');
 const Database = require('better-sqlite3');
 const argon2 = require('argon2');
-const { isWeakPin } = require('../services/pinPolicy');
+const { validateNewPin } = require('../services/pinPolicy');
 
 function parseArgs(argv) {
   const args = { userId: null, dbPath: null };
@@ -25,8 +25,8 @@ function parseArgs(argv) {
 }
 
 function validatePin(pin) {
-  if (typeof pin !== 'string' || !/^\d{4}$/.test(pin)) return false; // exactly 4 digits for POS numpad
-  return !isWeakPin(pin);
+  const res = validateNewPin(pin);
+  return res.ok;
 }
 
 async function resetAdminPin({ dbPath, userId, newPin, hostname }) {

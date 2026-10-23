@@ -298,21 +298,21 @@ describe('PinLogin Component (Q-75)', () => {
     expect(screen.getByText('استعادة رمز المالك')).toBeInTheDocument();
 
     const codeInput = screen.getByPlaceholderText('REC-XXXX-XXXX-XXXX-XXXX');
-    const [pinInput, confirmPinInput] = screen.getAllByPlaceholderText('••••');
+    const [pinInput, confirmPinInput] = screen.getAllByPlaceholderText('••••••');
     expect(pinInput).toBeDefined();
     expect(confirmPinInput).toBeDefined();
     if (!pinInput || !confirmPinInput) throw new Error('PIN inputs not found');
     const submitBtn = screen.getByRole('button', { name: /استعادة ودخول/ });
 
     fireEvent.change(codeInput, { target: { value: 'REC-1234-5678-90AB-CDEF' } });
-    fireEvent.change(pinInput, { target: { value: '4829' } });
-    fireEvent.change(confirmPinInput, { target: { value: '4829' } });
+    fireEvent.change(pinInput, { target: { value: '482915' } });
+    fireEvent.change(confirmPinInput, { target: { value: '482915' } });
 
     await act(async () => {
       fireEvent.click(submitBtn);
     });
 
-    expect(mockRecoverOwner).toHaveBeenCalledWith('REC-1234-5678-90AB-CDEF', '4829');
+    expect(mockRecoverOwner).toHaveBeenCalledWith('REC-1234-5678-90AB-CDEF', '482915');
     expect(onLogin).toHaveBeenCalledTimes(1);
   });
 });
