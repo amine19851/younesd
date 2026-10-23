@@ -1,12 +1,17 @@
 // @ts-check
 const { Router } = require('express');
 const { db } = require('../db');
-const { openShift, recordCashEvent, closeShift } = require('../services/shift.service');
+const {
+  openShift,
+  recordCashEvent,
+  closeShift,
+  InvalidAmountError,
+  InvalidInputError,
+} = require('../services/shift.service');
 const { requireAuth } = require('../middleware/auth');
+const { requirePermission } = require('../middleware/requirePermission');
+const { parseCents, MAX_CENTS } = require('../lib/parseCents');
 const shiftRouter = Router();
-
-// Temporary shim for requirePermission if it doesn't exist yet, we will just use requireAuth
-const requirePermission = () => requireAuth; // We can improve this later
 
 shiftRouter.get('/current', requireAuth, (req, res) => {
   const repo = new (require('../repositories/shifts.repository').ShiftsRepository)(db);
@@ -23,23 +28,81 @@ shiftRouter.get('/current', requireAuth, (req, res) => {
 });
 
 shiftRouter.post('/open', requirePermission('shift:open'), (req, res) => {
-  const result = openShift(db, req.user, req.body.openingFloatCents);
-  if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 409).json(result);
-  res.status(201).json(result);
+  const parsed = parseCents(req.body?.openingFloatCents, {
+    min: 0,
+    max: MAX_CENTS,
+    fieldName: 'openingFloatCents',
+  });
+  if (!parsed.ok) {
+    return res.status(400).json({ code: parsed.code, field: parsed.field });
+  }
+
+  try {
+    const result = openShift(db, req.user, parsed.value);
+    if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 409).json(result);
+    res.status(201).json(result);
+  } catch (err) {
+    if (err instanceof InvalidAmountError) {
+      return res.status(400).json({ code: err.code, field: err.field });
+    }
+    throw err;
+  }
 });
 
 shiftRouter.post('/:id/cash-event', requirePermission('shift:cash_event'), (req, res) => {
-  const { type, amountCents, reason } = req.body;
-  const result = recordCashEvent(db, req.user, req.params.id, type, amountCents, reason);
-  if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 409).json(result);
-  res.status(201).json(result);
+  const { type, amountCents, reason } = req.body || {};
+
+  if (typeof type !== 'string' || !['cash_in', 'cash_out'].includes(type)) {
+    return res.status(400).json({ code: 'INVALID_TYPE', allowed: ['cash_in', 'cash_out'] });
+  }
+
+  const parsed = parseCents(amountCents, {
+    min: 1,
+    max: MAX_CENTS,
+    fieldName: 'amountCents',
+  });
+  if (!parsed.ok) {
+    return res.status(400).json({ code: parsed.code, field: parsed.field });
+  }
+
+  try {
+    const result = recordCashEvent(db, req.user, req.params.id, type, parsed.value, reason);
+    if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 409).json(result);
+    res.status(201).json(result);
+  } catch (err) {
+    if (err instanceof InvalidInputError) {
+      return res.status(400).json({ code: err.code, allowed: err.allowed });
+    }
+    if (err instanceof InvalidAmountError) {
+      return res.status(400).json({ code: err.code, field: err.field });
+    }
+    throw err;
+  }
 });
 
 shiftRouter.post('/:id/close', requirePermission('shift:close'), (req, res) => {
-  const { openingFloatCents, actualCashCents } = req.body;
-  const result = closeShift(db, req.user, req.params.id, openingFloatCents, actualCashCents);
-  if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 404).json(result);
-  res.status(200).json({ success: true, zReport: result.zReport });
+  // openingFloatCents in req.body is completely ignored per ADR
+  const { actualCashCents } = req.body || {};
+
+  const parsed = parseCents(actualCashCents, {
+    min: 0,
+    max: MAX_CENTS,
+    fieldName: 'actualCashCents',
+  });
+  if (!parsed.ok) {
+    return res.status(400).json({ code: parsed.code, field: parsed.field });
+  }
+
+  try {
+    const result = closeShift(db, req.user, req.params.id, 0, parsed.value);
+    if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 404).json(result);
+    res.status(200).json({ success: true, zReport: result.zReport });
+  } catch (err) {
+    if (err instanceof InvalidAmountError) {
+      return res.status(400).json({ code: err.code, field: err.field });
+    }
+    throw err;
+  }
 });
 
 module.exports = { shiftRouter };

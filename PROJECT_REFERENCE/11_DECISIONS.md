@@ -579,8 +579,8 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 ## ADR-MONEY-INPUT-01 — Strict validation of shift money inputs (opening float, actual cash, cash-event amounts) and permission middleware restoration
 
 **Date:** 2026-10-23
-**Status:** Proposed (Awaiting Owner Review)
-**Accepted by:** Pending Owner Review
+**Status:** Accepted
+**Accepted by:** Owner
 
 **Context:**
 
@@ -604,10 +604,11 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
    - Returns `{ ok: true, value }` on success, or `{ ok: false, code: 'INVALID_AMOUNT', field: fieldName }` on failure.
 
 2. **Service Layer Typed Error Throwing:**
-   - In `server/services/shift.service.js`, invalid monetary inputs or missing required fields **strictly THROW a typed error**:
-     `class InvalidAmountError extends Error { constructor(field, message) { super(message); this.code = 'INVALID_AMOUNT'; this.field = field; } }`
+   - In `server/services/shift.service.js`, invalid monetary inputs or missing required fields strictly throw typed errors:
+     - Amounts: `class InvalidAmountError extends Error` (code `'INVALID_AMOUNT'`, `field`).
+     - Cash-event types: `class InvalidInputError extends Error` (code `'INVALID_TYPE'`, `allowed: ['cash_in', 'cash_out']`).
    - Non-route callers (CLI scripts, background jobs, worker threads) cannot bypass validation or receive false successes.
-   - Route handlers in `shift.routes.js` catch `InvalidAmountError` and map it deterministically to HTTP 400 `{ code: 'INVALID_AMOUNT', field: err.field }`.
+   - Route handlers in `shift.routes.js` catch `InvalidAmountError` and `InvalidInputError` and map them deterministically to HTTP 400 with their respective structured error payload (`{ code: 'INVALID_AMOUNT', field: err.field }` or `{ code: 'INVALID_TYPE', allowed: err.allowed }`).
 
 3. **Ceiling and Operational Boundaries (Proposed, Pending Owner Confirmation):**
    - Ceiling: `max = 1_000_000_000` cents (10,000,000 DZD / 1 billion centimes) for `openingFloatCents`, `actualCashCents`, and `amountCents`. _(Owner may adjust this ceiling value)._
@@ -632,7 +633,7 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
      (a) **No session:** `!req.user` -> returns HTTP 401 `{ code: 'UNAUTHENTICATED' }`.
      (b) **Session without permission:** `!hasPermission(req.user, permission)` -> returns HTTP 403 `{ code: 'FORBIDDEN', requiredPermission: permission }`.
      (c) **Admin with `'*'`:** `req.user.role.permissions.includes('*')` -> evaluates to true in `hasPermission()`, calls `next()`.
-     (d) **Legacy JWT users with string role:** When `req.user.role` is a string (e.g. `'cashier'` without permissions array), `hasPermission` returns `false` (or checks `user.role === 'admin'`), correctly returning 403 for non-admin actions.
+     (d) **Legacy JWT users with string role:** When `req.user.role` is a string (e.g. `'cashier'` where `user.role.permissions` is `undefined`), `hasPermission` checks `if (!user || !user.role || !Array.isArray(user.role.permissions)) return false;` and evaluates strictly to `false` without checking `role === 'admin'`, so `requirePermission` rejects unconditionally with HTTP 403 `{ code: 'FORBIDDEN', requiredPermission: permission }`.
    - **Test Suite Continuity:** Existing `shiftRoutes.test.js` tests must pass unchanged (in test mode, `x-test-role: cashier` injects `permissions: ['*']` via `auth.js`).
    - **Real Session Test:** Add a dedicated integration test proving that a real authenticated cashier session lacking `shift:open` / `shift:close` / `shift:cash_event` receives HTTP 403 from the route layer without mock headers.
    - Route and Permission Matrix:
@@ -645,7 +646,7 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 7. **Closed Enum for Cash-Event Type:**
    - Restrict cash-event `type` strictly to the closed set: `['cash_in', 'cash_out']`.
-   - Any unknown, empty, or differently cased type throws `InvalidAmountError` / returns HTTP 400 `{ code: 'INVALID_TYPE', allowed: ['cash_in', 'cash_out'] }`.
+   - Any unknown, empty, or differently cased type throws `InvalidInputError('INVALID_TYPE', ['cash_in', 'cash_out'])` and returns HTTP 400 `{ code: 'INVALID_TYPE', allowed: ['cash_in', 'cash_out'] }`.
 
 8. **Read-Only Data-Check Audit Queries (For Future DB Inspection):**
    - The following read-only queries are defined for auditing existing shop databases. They are to be executed **strictly on a separate copy of the shop database, only after explicit owner permission**, and **NEVER** run on live production databases during this PR:

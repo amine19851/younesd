@@ -2,11 +2,15 @@ import React, { useState } from 'react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 
+export const MAX_CLOSING_CASH_DZD = 10_000_000; // 1,000,000,000 cents ceiling
+
 interface ShiftCloseModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCloseShift: (closingCash: number) => void;
   shiftData: { openedAt: string; openingCash: number; [key: string]: unknown } | null;
+  serverError?: string | null;
+  initialCash?: number;
 }
 
 export const ShiftCloseModal = ({
@@ -14,11 +18,37 @@ export const ShiftCloseModal = ({
   onClose,
   onCloseShift,
   shiftData,
+  serverError,
+  initialCash = 0,
 }: ShiftCloseModalProps) => {
   const [numpadOpen, setNumpadOpen] = useState(false);
-  const [closingCash, setClosingCash] = useState(0);
+  const [closingCash, setClosingCash] = useState(initialCash);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   if (!isOpen || !shiftData) return null;
+
+  const validate = (val: number): string | null => {
+    if (typeof val !== 'number' || isNaN(val)) {
+      return 'المبلغ غير صالح';
+    }
+    if (val < 0) {
+      return 'المبلغ لا يمكن أن يكون سالباً';
+    }
+    if (val > MAX_CLOSING_CASH_DZD) {
+      return 'المبلغ يتجاوز الحد الأقصى المسموح به (10,000,000 دج)';
+    }
+    return null;
+  };
+
+  const handleConfirm = () => {
+    const err = validate(closingCash);
+    if (err) {
+      setValidationError(err);
+      return;
+    }
+    onCloseShift(closingCash);
+    posSounds.playSuccess();
+  };
 
   return (
     <div
@@ -42,6 +72,12 @@ export const ShiftCloseModal = ({
           </div>
         </div>
 
+        {(validationError || serverError) && (
+          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm font-bold rounded-xl text-center">
+            {validationError || serverError}
+          </div>
+        )}
+
         <div className="mb-6">
           <label className="block text-sm font-bold text-slate-700 mb-2">
             النقد الفعلي في الدرج (دج)
@@ -62,10 +98,7 @@ export const ShiftCloseModal = ({
             إلغاء
           </button>
           <button
-            onClick={() => {
-              onCloseShift(closingCash);
-              posSounds.playSuccess();
-            }}
+            onClick={handleConfirm}
             className="flex-1 h-12 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow-lg shadow-rose-600/30"
           >
             إغلاق الوردية
@@ -81,6 +114,7 @@ export const ShiftCloseModal = ({
           initialValue={closingCash}
           onConfirm={v => {
             setClosingCash(v);
+            setValidationError(validate(v));
             setNumpadOpen(false);
           }}
         />
