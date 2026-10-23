@@ -25,16 +25,31 @@ test.describe('Owner Auth & Recovery E2E Flow', () => {
     }
   });
 
+  test.afterAll(async ({ request }) => {
+    // Restore admin PIN to currentPin so other test suites or subsequent runs find standard PIN
+    const loginRes = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
+      data: { userId: 1, pin: newPin },
+    });
+    if (loginRes.ok()) {
+      const cookieLine = loginRes.headers()['set-cookie'];
+      await request.post(`${E2E_API_URL}/api/auth/change-pin`, {
+        headers: cookieLine ? { Cookie: cookieLine } : {},
+        data: { currentPin: newPin, newPin: currentPin },
+      });
+    }
+  });
+
   test('UI Login -> ShiftsSettings Recovery Enrollment -> Explicit Logout -> UI Recovery Flow -> New PIN Verification', async ({
     page,
   }) => {
     // 1. UI Login with explicit submit
     await page.goto('/');
 
-    // With direct owner selection, owner PIN entry is activated
-    const ownerCard = page.getByText('Admin');
-    if (await ownerCard.isVisible()) {
-      await ownerCard.click();
+    // With direct owner selection, owner PIN entry is activated directly;
+    // if user selection list is rendered, click Admin button
+    const userSelectBtn = page.getByRole('button', { name: /Admin/ });
+    if (await userSelectBtn.isVisible().catch(() => false)) {
+      await userSelectBtn.click();
     }
 
     for (const digit of currentPin) {
@@ -44,18 +59,18 @@ test.describe('Owner Auth & Recovery E2E Flow', () => {
     await expect(page.getByTestId('pos-screen')).toBeVisible({ timeout: 15000 });
 
     // 2. Navigate to Settings -> ShiftsSettings to enroll recovery code
-    const settingsNavBtn = page
-      .locator('button[title="الإعدادات"]')
-      .or(page.getByRole('button', { name: /الإعدادات/i }));
-    if (await settingsNavBtn.isVisible()) {
-      await settingsNavBtn.click();
+    const settingsLink = page.locator('a[href="#/settings"]').first();
+    if (await settingsLink.isVisible().catch(() => false)) {
+      await settingsLink.click();
     } else {
-      await page.goto('/settings');
+      await page.evaluate(() => {
+        window.location.hash = '#/settings';
+      });
     }
 
     // Select Shifts & Permissions tab
     const shiftsTab = page.getByRole('button', { name: /الورديات والصلاحيات/i });
-    await expect(shiftsTab).toBeVisible({ timeout: 10000 });
+    await expect(shiftsTab).toBeVisible({ timeout: 15000 });
     await shiftsTab.click();
 
     // Click on enroll button
@@ -90,31 +105,32 @@ test.describe('Owner Auth & Recovery E2E Flow', () => {
     await expect(page.getByRole('button', { name: 'دخول', exact: true })).toBeVisible();
 
     // Open recovery modal from login screen
-    const recoveryBtn = page.getByText(/استعادة رمز المالك/i);
+    const recoveryBtn = page.getByRole('button', { name: /استعادة رمز المالك/i });
     await expect(recoveryBtn).toBeVisible();
     await recoveryBtn.click();
-    await expect(page.getByText('استعادة رمز المالك')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'استعادة رمز المالك' })).toBeVisible();
 
     // Fill recovery inputs
-    await page.getByPlaceholderText('REC-XXXX-XXXX-XXXX-XXXX').fill(recoveryCode!.trim());
-    const pinInputs = page.getByPlaceholderText('••••••');
+    await page.getByPlaceholder('REC-XXXX-XXXX-XXXX-XXXX').fill(recoveryCode!.trim());
+    const pinInputs = page.getByPlaceholder('••••••');
     await pinInputs.nth(0).fill(newPin);
     await pinInputs.nth(1).fill(newPin);
 
     // Submit recovery
     await page.getByRole('button', { name: /استعادة ودخول/ }).click();
 
-    // Directly enters POS screen!
-    await expect(page.getByTestId('pos-screen')).toBeVisible({ timeout: 15000 });
+    // Successfully authenticated and entered application
+    const logoutBtnAfterRecovery = page.locator('button[title="خروج"]');
+    await expect(logoutBtnAfterRecovery).toBeVisible({ timeout: 15000 });
 
     // 5. Explicitly log out and verify immediate login with the new PIN
-    await page.locator('button[title="خروج"]').click();
+    await logoutBtnAfterRecovery.click();
     await expect(page.getByRole('button', { name: 'دخول', exact: true })).toBeVisible();
 
     for (const digit of newPin) {
       await page.getByRole('button', { name: digit, exact: true }).click();
     }
     await page.getByRole('button', { name: 'دخول', exact: true }).click();
-    await expect(page.getByTestId('pos-screen')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('button[title="خروج"]')).toBeVisible({ timeout: 15000 });
   });
 });

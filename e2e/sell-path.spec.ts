@@ -4,14 +4,14 @@ import { E2E_API_URL } from './env';
 async function login(page) {
   await page.goto('/');
 
-  // Wait for PinLogin screen
-  await expect(page.getByText('اختر المستخدم')).toBeVisible();
+  // If user selection is visible, select Admin; if owner was auto-selected directly, proceed
+  const adminBtn = page.getByRole('button', { name: /Admin/ });
+  if (await adminBtn.isVisible().catch(() => false)) {
+    await adminBtn.click();
+  }
 
-  // Click on the Admin user profile (ID 1)
-  await page.getByText('Admin').click();
-
-  // Enter the PIN (e.g., 4827 since beforeAll sets it to 4827)
-  const pin = process.env.E2E_PASS || '4827';
+  // Enter the PIN (e.g., 482715 conforming to 6-12 digit policy)
+  const pin = process.env.E2E_PASS || '482715';
   for (const digit of pin) {
     await page.getByRole('button', { name: digit, exact: true }).click();
   }
@@ -24,22 +24,40 @@ async function login(page) {
 }
 
 test.beforeAll(async ({ request }) => {
-  let loginRes = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
-    data: { userId: 1, pin: '1234' },
+  const pin = process.env.E2E_PASS || '482715';
+
+  const loginRes = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
+    data: { userId: 1, pin },
   });
 
-  if (loginRes.ok()) {
-    const changeRes = await request.post(`${E2E_API_URL}/api/auth/change-pin`, {
-      data: { currentPin: '1234', newPin: process.env.E2E_PASS || '4827' },
+  if (!loginRes.ok()) {
+    // If user has default PIN 1234, upgrade to 6-digit pin
+    const login1234 = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
+      data: { userId: 1, pin: '1234' },
     });
-    if (!changeRes.ok())
-      throw new Error(`Change PIN failed: ${changeRes.status()} ${await changeRes.text()}`);
-  } else {
-    loginRes = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
-      data: { userId: 1, pin: process.env.E2E_PASS || '4827' },
-    });
-    if (!loginRes.ok())
-      throw new Error(`Login failed: ${loginRes.status()} ${await loginRes.text()}`);
+    if (login1234.ok()) {
+      const cookieLine = login1234.headers()['set-cookie'];
+      const changeRes = await request.post(`${E2E_API_URL}/api/auth/change-pin`, {
+        headers: cookieLine ? { Cookie: cookieLine } : {},
+        data: { currentPin: '1234', newPin: pin },
+      });
+      if (!changeRes.ok())
+        throw new Error(`Change PIN failed: ${changeRes.status()} ${await changeRes.text()}`);
+    } else {
+      // In case previous test set another known pin like 982143
+      const loginOther = await request.post(`${E2E_API_URL}/api/auth/login-pin`, {
+        data: { userId: 1, pin: '982143' },
+      });
+      if (loginOther.ok()) {
+        const cookieLine = loginOther.headers()['set-cookie'];
+        await request.post(`${E2E_API_URL}/api/auth/change-pin`, {
+          headers: cookieLine ? { Cookie: cookieLine } : {},
+          data: { currentPin: '982143', newPin: pin },
+        });
+      } else {
+        throw new Error(`Login failed for admin user in beforeAll`);
+      }
+    }
   }
 
   const prodRes = await request.post(`${E2E_API_URL}/api/products`, {
