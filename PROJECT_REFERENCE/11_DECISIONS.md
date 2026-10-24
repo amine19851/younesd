@@ -688,3 +688,307 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 - **Risk:** Clients sending numeric strings (e.g. `"1000"`) will be rejected with HTTP 400. Client analysis confirms `ShiftCloseModal` sends JavaScript numbers via `Math.round(val * 100)`.
 - **Rollback:** Fully backward-compatible code change. Rollback is a direct Git revert of the feature commit; no database schema or migration revert required.
+
+## ADR-STOCK-LEDGER-01 — Atomic stock ledger entries, fail-closed error propagation, and strict validation (STOCK-LEDGER-1)
+
+**Date:** 2026-10-23
+**Status:** Proposed (NOT Accepted)
+**Accepted by:** Pending Owner Approval
+
+**Context:**
+
+1. **Background and Architectural Role of `stock_ledger`:**
+   - In SuperPOS, `stock_ledger` serves as the immutable audit trail for all inventory movements across `'shop'` and `'warehouse'` locations.
+   - Physical and logical inventory balances are cached on the `products` table in `shopStock` and `warehouseStock`.
+   - Architectural Invariant: For every change to `products.shopStock` or `products.warehouseStock`, there must be an exact corresponding record in `stock_ledger` such that `SUM(qty_change) == currentStock` (within floating tolerance `1e-6` for weighed items).
+   - `server/db.js` exports a central helper `recordStockLedgerEntry(productId, location, qtyChange, valuationRate, voucherType, voucherRef, createdBy)`.
+
+2. **Empirical Measurement Findings (Static & Dynamic Audit on Base `d6b9c4a`):**
+   - **(a) Schema Facts (`server/migrations/0029_cents_not_null.sql`):**
+     - Table DDL:
+       ```sql
+       CREATE TABLE new_stock_ledger (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         product_id INTEGER NOT NULL,
+         location TEXT NOT NULL, -- 'shop' or 'warehouse'
+         qty_change REAL NOT NULL,
+         valuation_rate REAL NOT NULL,
+         posting_date TEXT DEFAULT (datetime('now', 'localtime')),
+         voucher_type TEXT NOT NULL, -- (Sales Invoice, Purchase Receipt, Stock Reconciliation, Manual Adjustment)
+         voucher_ref TEXT,
+         created_by TEXT,
+         "valuationRateCents" INTEGER NOT NULL DEFAULT 0,
+         FOREIGN KEY (product_id) REFERENCES products(id)
+       );
+       ```
+     - Constraints: `FOREIGN KEY (product_id) REFERENCES products(id)` enforces referential integrity with default `RESTRICT` behavior (no cascade).
+     - Triggers: `trg_money_cents_stock_ledger_valuation_rate_ai` and `_au` calculate `valuationRateCents = CAST(ROUND(NEW.valuation_rate * 100) AS INTEGER)` only `WHEN (NEW.valuationRateCents IS NULL OR NEW.valuationRateCents = 0) AND NEW.valuation_rate IS NOT NULL AND NEW.valuation_rate != 0`.
+     - Stock Columns on `products`: `shopStock INTEGER DEFAULT 0`, `warehouseStock INTEGER DEFAULT 0`, `minStock INTEGER DEFAULT 10`.
+     - Measured SQLite Dynamic Affinity: Despite `INTEGER` in DDL, inserting or updating with a fractional float (e.g. `shopStock - 1.5`) dynamically stores storage type `real` (`typeof(shopStock) === 'real'`). Thus stock columns can and do become fractional in practice.
+   - **(b) Comprehensive Call-Site & Raw Write Inventory (Exact Count: 18 Write Call Sites across Codebase):**
+     There are **16 distinct calls** to `recordStockLedgerEntry` and **2 raw SQL insert executions** in `systemRoutes.js`:
+
+     | #   | File & Line                                         | Module / Route                                           | Operation                             | Location               | `qtyChange`                | `valuationRate` (Unit)                              | Inside Tx?         | DB Handle           | `voucherType`                           | `voucherRef`                 | `createdBy` Passed?         | `createdBy` Type    |
+     | --- | --------------------------------------------------- | -------------------------------------------------------- | ------------------------------------- | ---------------------- | -------------------------- | --------------------------------------------------- | ------------------ | ------------------- | --------------------------------------- | ---------------------------- | --------------------------- | ------------------- |
+     | 1   | `server/routes/importRoutes.js:84`                  | Import Route (`POST /api/import/products`)               | Initial Stock CSV                     | (object)               | (object)                   | (object)                                            | `db.transaction()` | Global `db`         | `type: 'INITIAL'` (in obj)              | `'CSV_IMPORT'`               | No                          | `undefined`         |
+     | 2   | `server/routes/inventoryOpsRoutes.js:33`            | Inventory Ops (`POST /api/inventory/pack-unpack`)        | Pack Breakdown (`shop`)               | `'shop'`               | `shopDiff`                 | `oldProduct.buyPrice \|\| 0` (Dinar REAL)           | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `'Pack/Unpack'`              | No                          | `null` (omitted)    |
+     | 3   | `server/routes/inventoryOpsRoutes.js:43`            | Inventory Ops (`POST /api/inventory/pack-unpack`)        | Pack Breakdown (`warehouse`)          | `'warehouse'`          | `warehouseDiff`            | `oldProduct.buyPrice \|\| 0` (Dinar REAL)           | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `'Pack/Unpack'`              | No                          | `null` (omitted)    |
+     | 4   | `server/routes/inventoryOpsRoutes.js:168`           | Inventory Ops (`POST /api/inventory/adjust`)             | Manual Adjust (`shop`)                | `'shop'`               | `diffShop`                 | `fromCents(unitCost)` (Dinar REAL)                  | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `docRef`                     | Yes (`req.user?.username`)  | `string`            |
+     | 5   | `server/routes/inventoryOpsRoutes.js:179`           | Inventory Ops (`POST /api/inventory/adjust`)             | Manual Adjust (`warehouse`)           | `'warehouse'`          | `diffWarehouse`            | `fromCents(unitCost)` (Dinar REAL)                  | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `docRef`                     | Yes (`req.user?.username`)  | `string`            |
+     | 6   | `server/routes/inventoryOpsRoutes.js:346`           | Inventory Ops (`POST /api/inventory/reconcile-bulk`)     | Bulk Reconcile (`shop`)               | `'shop'`               | `shopDiff`                 | `item.buyPrice \|\| p.buyPrice \|\| 0` (Dinar REAL) | `db.transaction()` | Global `db`         | `'Stock Reconciliation'`                | `'Bulk Reconcile'`           | No                          | `null` (omitted)    |
+     | 7   | `server/routes/inventoryOpsRoutes.js:356`           | Inventory Ops (`POST /api/inventory/reconcile-bulk`)     | Bulk Reconcile (`warehouse`)          | `'warehouse'`          | `warehouseDiff`            | `item.buyPrice \|\| p.buyPrice \|\| 0` (Dinar REAL) | `db.transaction()` | Global `db`         | `'Stock Reconciliation'`                | `'Bulk Reconcile'`           | No                          | `null` (omitted)    |
+     | 8   | `server/routes/posRoutes.js:483`                    | POS Routes (`POST /api/returns`)                         | Sales Return                          | `'shop'`               | `update.returnQty`         | `update.cost` (Dinar REAL)                          | `db.transaction()` | Global `db`         | `'Sales Return'`                        | `docId`                      | No                          | `null` (omitted)    |
+     | 9   | `server/routes/productRoutes.js:173`                | Product Routes (`POST /api/products`)                    | Create Product Initial Stock (`shop`) | `'shop'`               | `p.shopStock`              | `p.buyPrice \|\| 0` (Dinar REAL)                    | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `'Initial Stock'`            | No                          | `null` (omitted)    |
+     | 10  | `server/routes/productRoutes.js:183`                | Product Routes (`POST /api/products`)                    | Create Product Initial Stock (`wh`)   | `'warehouse'`          | `p.warehouseStock`         | `p.buyPrice \|\| 0` (Dinar REAL)                    | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | `'Initial Stock'`            | No                          | `null` (omitted)    |
+     | 11  | `server/routes/productRoutes.js:297`                | Product Routes (`PUT /api/products/:id`)                 | Edit Product Stock Diff (`shop`)      | `'shop'`               | `shopDiff`                 | `p.buyPrice \|\| 0` (Dinar REAL)                    | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | (none)                       | No                          | `null` (omitted)    |
+     | 12  | `server/routes/productRoutes.js:300`                | Product Routes (`PUT /api/products/:id`)                 | Edit Product Stock Diff (`wh`)        | `'warehouse'`          | `warehouseDiff`            | `p.buyPrice \|\| 0` (Dinar REAL)                    | `db.transaction()` | Global `db`         | `'Manual Adjustment'`                   | (none)                       | No                          | `null` (omitted)    |
+     | 13  | `server/routes/purchaseRoutes.js:79`                | Purchase Routes (`POST /api/purchase`)                   | Purchase Receipt Receive              | `location \|\| 'shop'` | `qtyAdded`                 | `p.buyPrice \|\| 0` (Dinar REAL)                    | `db.transaction()` | Global `db`         | `'Purchase Receipt'`                    | `docId`                      | No                          | `null` (omitted)    |
+     | 14  | `server/services/invoiceCancellationService.js:257` | Invoice Cancel Service (`POST /api/invoices/:id/cancel`) | Sales Invoice Cancellation            | `'shop'`               | `absQty`                   | `sRow.valuation_rate` (Dinar REAL)                  | `db.transaction()` | `dbModule` (Global) | `'Sales Invoice Cancel'`                | `invoiceId`                  | Yes (`actor`)               | `string`            |
+     | 15  | `server/services/posService.js:322`                 | POS Service (`POST /api/checkout`)                       | Composite Sale Component              | `'shop'`               | `-reqQty`                  | `fromCents(subBuyCents)` (Dinar REAL)               | `db.transaction()` | Global `db`         | `'Sales Invoice - Composite Component'` | `docId`                      | No                          | `null` (omitted)    |
+     | 16  | `server/services/posService.js:360`                 | POS Service (`POST /api/checkout`)                       | Standard Item Sale                    | `'shop'`               | `-qty`                     | `fromCents(lineBuyCents)` (Dinar REAL)              | `db.transaction()` | Global `db`         | `'Sales Invoice'`                       | `docId`                      | No                          | `null` (omitted)    |
+     | 17  | `server/routes/systemRoutes.js:413`                 | System Doctor Fix (`POST /api/system/doctor/fix`)        | Negative Stock Auto-fix (`wh`)        | `'warehouse'`          | `Math.abs(prod.whStock)`   | `0` (Dinar REAL)                                    | `db.transaction()` | Global `db`         | `'تصحيح'`                               | `'Auto-fix: negative stock'` | Yes (`req.user?.id \|\| 1`) | `number` (integer!) |
+     | 18  | `server/routes/systemRoutes.js:422`                 | System Doctor Fix (`POST /api/system/doctor/fix`)        | Negative Stock Auto-fix (`shop`)      | `'shop'`               | `Math.abs(prod.shopStock)` | `0` (Dinar REAL)                                    | `db.transaction()` | Global `db`         | `'تصحيح'`                               | `'Auto-fix: negative stock'` | Yes (`req.user?.id \|\| 1`) | `number` (integer!) |
+
+   - **(c) Readers of `stock_ledger.voucher_type` across the Codebase:**
+     A full static grep across `server/` and `src/` revealed the exact reading patterns:
+     1. `server/routes/posRoutes.js:122`: Explicit query filter `AND voucher_type = 'Sales Invoice'` (used for daily sales total cents).
+     2. `server/services/invoiceCancellationService.js:242`: Query filter `WHERE voucher_ref = ? AND voucher_type LIKE 'Sales Invoice%' AND qty_change < 0` (intentionally matches both `'Sales Invoice'` and `'Sales Invoice - Composite Component'`).
+     3. `server/tests/invoiceCancelReversal.test.js:212, 969`: Query filter `WHERE voucher_ref = ? AND voucher_type = 'Sales Invoice Cancel'`.
+     4. `server/routes/reportRoutes.js:167`: `SELECT sl.voucher_type ... FROM stock_ledger sl` (delivered directly to UI reports).
+     5. `server/routes/inventoryOpsRoutes.js:309`: `SELECT sl.* ... FROM stock_ledger sl` (delivered to `/api/inventory/ledger`).
+     6. `src/modules/Inventory/components/StockOperations.tsx:821, 859`: Displays `row.voucher_type` in the ledger UI and filters by substring `row.voucher_type?.includes(ledgerFilter)`.
+     - **Architectural Conclusion:** The closed enum MUST be derived character-exact from the 8 live strings in production code:
+       `['Sales Invoice', 'Sales Invoice - Composite Component', 'Purchase Receipt', 'Sales Return', 'Manual Adjustment', 'Stock Reconciliation', 'Sales Invoice Cancel', 'تصحيح']`.
+       Enforcing this exact whitelist will not break or alter any existing reader, and will not reject any valid production flow.
+       Legacy strings are kept as-is (no renaming in this wave).
+
+   - **(d) Unledgered Stock Mutation Gaps (Stock modified without calling `recordStockLedgerEntry`):**
+     1. `server/services/productMergeService.js:80`: Aggregates `shopStock` and `warehouseStock` of source products onto the target product via direct `UPDATE products`, then executes `DELETE FROM products WHERE id IN (...)` without recording entries in `stock_ledger`.
+        - **Evaluation of Options:**
+          - _Option A (Re-point ledger rows):_ `UPDATE stock_ledger SET product_id = target WHERE product_id IN (sources)`. Corrupts historical audit trails (re-links old sales receipts to a different product).
+          - _Option B (Offsetting entries + archive):_ Insert negative ledger entries to zero out sources, positive entry to target, and archive sources (`status = 'merged'`) rather than deleting.
+          - _Option C (Block merge on history):_ Forbid merging products that have existing ledger entries.
+        - **Measured FK-RESTRICT Behavior:** Because `stock_ledger.product_id` is an active foreign key referencing `products(id)` with default `RESTRICT`, merging any product with historical ledger entries throws `SQLITE_CONSTRAINT_FOREIGNKEY` and crashes the transaction today!
+        - **Recommendation:** Product merge is an administrative maintenance tool (`POST /api/system/doctor/merge`), completely separate from operational stock movements. Resolving its foreign key lifecycle and audit trail requires a dedicated T2 task (`STOCK-MERGE-01`). **Product merge is moved out of this PR.**
+     2. `server/services/checkout.service.js:27`: Experimental/prototype sales checkout service decrements stock without calling `recordStockLedgerEntry`.
+        - **Reachability Measurement:** Static grep across `server/` and `src/` confirms `checkout.service.js` is **NOT imported by any mounted route** in `server/index.js` or `server/routes/`. Live checkout traffic is handled exclusively by `posRoutes.js` via `posService.createSale`.
+        - **Decision:** `checkout.service.js` is an unmounted prototype, completely unreachable from production HTTP requests, and is **strictly out of scope** for this PR.
+     3. `server/routes/systemRoutes.js:406-424`: Negative stock auto-fix performs raw SQL `INSERT INTO stock_ledger`.
+        - **Measured Behavior:** It currently passes integer `req.user?.id || 1` into the `created_by TEXT` column, `valuation_rate = 0`, and runs inside `db.transaction()` (line 395).
+        - **Decision:** Migrate this raw INSERT to `recordStockLedgerEntry(db, { ... })` with `createdBy: String(req.user?.id || req.user?.username || 'system')`, `valuationRateCents: 0`, and `voucherType: 'تصحيح'`.
+
+   - **(e) Signature Mismatch Defect in `importRoutes.js:84` (Empirically Proven):**
+     - `importRoutes.js` invoked `recordStockLedgerEntry` passing a single dictionary:
+       `recordStockLedgerEntry({ productId: newId, type: 'INITIAL', qtyChanged: shopStock, ... })`
+     - The function expects positional arguments. `productId` received the options object; other parameters were `undefined`.
+     - `stmt.run(...)` failed with `RangeError: Too few parameter values were provided`.
+     - Error was swallowed by `server/db.js` `try/catch` and logged to `console.error`.
+     - Empirical Measurement: In a test database, CSV import of a product with 25 units increased `products.shopStock` to 25, while 0 rows were written to `stock_ledger`. **Initial stock imported via CSV is 100% missing from the stock ledger.**
+     - **Fix:** In `importRoutes.js`, initial stock will be recorded using `voucherType: 'Manual Adjustment'` with `voucherRef: 'CSV_IMPORT'`, matching the established convention of `productRoutes.js:178`.
+
+   - **(f) Silent Error Swallowing & Atomicity Hazard (Empirically Proven):**
+     - Current implementation in `server/db.js`:
+       ```javascript
+       function recordStockLedgerEntry(...) {
+         try {
+           const stmt = db.prepare(`INSERT INTO stock_ledger ... VALUES (?, ?, ?, ?, ?, ?, ?)`);
+           stmt.run(...);
+         } catch (err) {
+           console.error('Error logging stock ledger entry:', err);
+         }
+       }
+       ```
+     - Empirical Test: Deliberately passing an invalid parameter (e.g. `location = null`) inside a `db.transaction()` wrapper demonstrated that the exception was swallowed, the transaction committed successfully (`completed: true`), and `products.shopStock` changed while `stock_ledger` received 0 rows.
+     - **Hazard:** Any ledger error causes silent data divergence between cached stock and audit logs.
+
+   - **(g) Impact on Existing Tests:**
+     - `server/tests/invoiceCancelReversal.test.js:762`: Monkeypatches `dbModule.recordStockLedgerEntry` to throw `SIMULATED_CRASH_MID_REVERSAL` and asserts transaction rollback. `invoiceCancellationService` must keep calling via `dbModule.recordStockLedgerEntry(db, options)` to preserve this monkeypatch contract unmodified.
+     - `server/tests/moneyCentsM4Behavioral.test.js:137`: Calls `recordStockLedgerEntry` directly outside an explicit transaction block. Wrapping it in `db.transaction()` ensures it passes under the new transaction guard.
+
+**Decision:**
+
+1. **Fail-Closed Error Propagation (Unconditionally Remove Swallowed Catch):**
+   - Remove the `try / catch { console.error }` wrapper from `recordStockLedgerEntry`.
+   - Any database constraint failure, syntax error, or validation error MUST throw immediately out of the function.
+   - When called inside a `db.transaction()`, any ledger failure will automatically abort and roll back the entire transaction.
+
+2. **Mandatory Transaction Guard (Atomicity Enforcement):**
+   - `recordStockLedgerEntry` must strictly require that the database connection is currently inside an active transaction:
+     ```javascript
+     if (!dbHandle || typeof dbHandle.prepare !== 'function') {
+       throw new InvalidStockLedgerInputError(
+         'DB_HANDLE_REQUIRED',
+         'A valid database handle must be provided.'
+       );
+     }
+     if (!dbHandle.inTransaction) {
+       throw new InvalidStockLedgerInputError(
+         'TRANSACTION_REQUIRED',
+         'Stock ledger entries must be recorded within an active database transaction.'
+       );
+     }
+     ```
+   - Eliminates un-transactioned, non-atomic stock adjustments across the codebase.
+
+3. **Explicit Database Handle Passing & Named Options Interface (No Compatibility Shim):**
+   - Signature: `recordStockLedgerEntry(dbHandle, options)`
+   - No backward-compatibility shim for the old 7 positional parameters or arbitrary single-object calls. Passing an invalid signature throws immediately.
+   - `options` Interface:
+     ```typescript
+     interface StockLedgerEntryOptions {
+       productId: number;
+       location: 'shop' | 'warehouse';
+       qtyChange: number;
+       valuationRateCents?: number;
+       valuationRate?: number; // legacy dinar float, converted if valuationRateCents omitted
+       voucherType:
+         | 'Sales Invoice'
+         | 'Sales Invoice - Composite Component'
+         | 'Purchase Receipt'
+         | 'Sales Return'
+         | 'Manual Adjustment'
+         | 'Stock Reconciliation'
+         | 'Sales Invoice Cancel'
+         | 'تصحيح';
+       voucherRef?: string | null;
+       createdBy?: string | null;
+     }
+     ```
+
+4. **Valuation Rate Precedence, Conflict Rule, and Consistent Storage:**
+   - **Precedence & Conflict:** If caller passes BOTH `valuationRateCents` and `valuationRate`, `recordStockLedgerEntry` throws `InvalidStockLedgerInputError('VALUATION_RATE_CONFLICT', 'Cannot specify both valuationRateCents and valuationRate; specify valuationRateCents (preferred) or valuationRate.')`.
+   - **Resolution:**
+     - If `valuationRateCents` is passed: validate `Number.isSafeInteger(cents) && cents >= 0`. Compute `valuation_rate = cents / 100`.
+     - If legacy `valuationRate` is passed: validate `Number.isFinite(rate) && rate >= 0`. Compute `valuationRateCents = Math.round(rate * 100)` and `valuation_rate = rate`.
+     - If neither is passed: default both to `0`.
+   - **Consistency with Triggers:** The `INSERT` statement writes BOTH columns explicitly (`valuation_rate` and `valuationRateCents`). Since `valuationRateCents` is populated with the authoritative integer cents, `trg_money_cents_stock_ledger_valuation_rate_ai` does NOT recompute or overwrite it, eliminating trigger churn and float divergence.
+
+5. **Quantity Invariant and Weighed Goods:**
+   - `qtyChange`: Must be a finite non-zero number: `typeof q === 'number' && Number.isFinite(q) && q !== 0`.
+   - Weighed/fractional items are verified in callers via `assertValidQuantityValue` (allowing fractional quantities when `isScale === true` or barcode `'999999999'`).
+   - Invariant Comparison: For auditing `products stock == SUM(qty_change)`, comparison must use a tolerance of `1e-6` (`Math.abs(stock - ledger) <= 0.000001`), in exact accordance with `server/services/integrityCheck.js:326`.
+
+6. **Typed Error Class (`server/errors/stockLedgerErrors.js`):**
+   - `class InvalidStockLedgerInputError extends Error` with properties `code = 'INVALID_STOCK_LEDGER_INPUT'`, `field`, and descriptive message.
+
+7. **Strict Input Validation Matrix:**
+
+   | Field                | Validation Rule                                                                                                                                                                                                   | Invalid Value Behavior                                          |
+   | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+   | `productId`          | `typeof id === 'number' && Number.isSafeInteger(id) && id > 0`                                                                                                                                                    | Throws `InvalidStockLedgerInputError('INVALID_PRODUCT_ID')`     |
+   | `location`           | Closed enum: `'shop' \| 'warehouse'`                                                                                                                                                                              | Throws `InvalidStockLedgerInputError('INVALID_LOCATION')`       |
+   | `qtyChange`          | `typeof q === 'number' && Number.isFinite(q) && q !== 0`                                                                                                                                                          | Throws `InvalidStockLedgerInputError('INVALID_QTY_CHANGE')`     |
+   | `valuationRateCents` | Safe integer `>= 0`                                                                                                                                                                                               | Throws `InvalidStockLedgerInputError('INVALID_VALUATION_RATE')` |
+   | `valuationRate`      | Finite float `>= 0`                                                                                                                                                                                               | Throws `InvalidStockLedgerInputError('INVALID_VALUATION_RATE')` |
+   | `voucherType`        | Closed enum (8 strings): `'Sales Invoice'`, `'Sales Invoice - Composite Component'`, `'Purchase Receipt'`, `'Sales Return'`, `'Manual Adjustment'`, `'Stock Reconciliation'`, `'Sales Invoice Cancel'`, `'تصحيح'` | Throws `InvalidStockLedgerInputError('INVALID_VOUCHER_TYPE')`   |
+   | `voucherRef`         | `string` or `null`                                                                                                                                                                                                | Sanitized to trimmed string or `null`                           |
+   | `createdBy`          | `string` or `null`                                                                                                                                                                                                | Sanitized to trimmed string, defaults to `'system'`             |
+
+8. **Route-Level HTTP Status & Arabic User Error Mapping:**
+   When `recordStockLedgerEntry` or database constraints fail during a request, route handlers catch the error and map it deterministically:
+
+   | Route / Flow    | Endpoint                             | HTTP Status | Error Code            | Arabic User Message                                                                     |
+   | --------------- | ------------------------------------ | ----------- | --------------------- | --------------------------------------------------------------------------------------- |
+   | Checkout (Sale) | `POST /api/checkout`                 | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل حركة المخزون في الدفتر؛ تم إلغاء عملية البيع بالكامل لضمان سلامة المخزون."` |
+   | Purchase        | `POST /api/purchase`                 | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل حركة المخزون لفاتورة الشراء؛ تم إلغاء العملية."`                            |
+   | Sales Return    | `POST /api/returns`                  | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل إرجاع المخزون في الدفتر؛ تم إلغاء عملية المرتجع."`                          |
+   | Manual Adjust   | `POST /api/inventory/adjust`         | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل تسوية المخزون في دفتر المخزون."`                                            |
+   | Bulk Reconcile  | `POST /api/inventory/reconcile-bulk` | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل مطابقة المخزون في الدفتر."`                                                 |
+   | Pack / Unpack   | `POST /api/inventory/pack-unpack`    | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل حركة تفكيك أو تجميع البضاعة في الدفتر."`                                    |
+   | Product Create  | `POST /api/products`                 | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل الرصيد الافتتاحي للمنتج في دفتر المخزون."`                                  |
+   | Product Edit    | `PUT /api/products/:id`              | 500         | `LEDGER_WRITE_FAILED` | `"فشل تعديل رصيد المخزون في دفتر المخزون."`                                             |
+   | CSV Import      | `POST /api/import/products`          | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل الأرصدة الافتتاحية للمنتجات المستوردة في دفتر المخزون."`                    |
+   | Invoice Cancel  | `POST /api/invoices/:id/cancel`      | 500         | `LEDGER_WRITE_FAILED` | `"فشل عكس حركة المخزون لإلغاء الفاتورة؛ تم إلغاء العملية بالكامل."`                     |
+   | Doctor Auto-Fix | `POST /api/system/doctor/fix`        | 500         | `LEDGER_WRITE_FAILED` | `"فشل تسجيل حركة تصحيح المخزون السالب في الدفتر."`                                      |
+
+9. **Fix All Call Sites in Scope:**
+   - **`importRoutes.js:84`:** Pass `db` and named options `{ productId: newId, location: 'shop', qtyChange: shopStock, valuationRateCents: toCents(buyPrice), voucherType: 'Manual Adjustment', voucherRef: 'CSV_IMPORT', createdBy: req.user?.username || 'system' }`.
+   - **All 15 other active call sites in operational routes:** Update signature to pass `(db, options)` using the exact valid `voucherType`.
+   - **`systemRoutes.js:413, 422`:** Replace raw SQL INSERTs with `recordStockLedgerEntry(db, { productId: prod.id, location, qtyChange: Math.abs(prod.warehouseStock), valuationRateCents: 0, voucherType: 'تصحيح', voucherRef: 'Auto-fix: negative stock', createdBy: String(req.user?.id || req.user?.username || 'system') })`.
+   - **`invoiceCancellationService.js:257`:** Keep calling through `dbModule.recordStockLedgerEntry(db, options)` to preserve `invoiceCancelReversal.test.js` monkeypatching intact.
+
+10. **Read-Only Historical Stock Divergence Audit Query:**
+    - The following read-only query is defined for detecting existing historical stock discrepancies between `products` and `stock_ledger` on shop databases.
+    - **Rule:** This query is strictly read-only and **MUST NEVER** be executed on production databases without explicit written owner consent:
+      ```sql
+      SELECT
+        p.id,
+        p.name,
+        p.shopStock AS product_shop_stock,
+        COALESCE(sl_shop.total_qty, 0) AS ledger_shop_stock,
+        (p.shopStock - COALESCE(sl_shop.total_qty, 0)) AS shop_diff,
+        p.warehouseStock AS product_warehouse_stock,
+        COALESCE(sl_wh.total_qty, 0) AS ledger_warehouse_stock,
+        (p.warehouseStock - COALESCE(sl_wh.total_qty, 0)) AS warehouse_diff
+      FROM products p
+      LEFT JOIN (
+        SELECT product_id, SUM(qty_change) AS total_qty
+        FROM stock_ledger
+        WHERE location = 'shop'
+        GROUP BY product_id
+      ) sl_shop ON sl_shop.product_id = p.id
+      LEFT JOIN (
+        SELECT product_id, SUM(qty_change) AS total_qty
+        FROM stock_ledger
+        WHERE location = 'warehouse'
+        GROUP BY product_id
+      ) sl_wh ON sl_wh.product_id = p.id
+      WHERE ABS(p.shopStock - COALESCE(sl_shop.total_qty, 0)) > 0.000001
+         OR ABS(p.warehouseStock - COALESCE(sl_wh.total_qty, 0)) > 0.000001;
+      ```
+
+11. **Explicit Non-Goals (Scope Boundaries):**
+    - NO database schema modifications or migration files (existing `stock_ledger` schema is complete).
+    - NO automatic data reconciliation or retrospective data repair of historical shop databases in this wave.
+    - Product merge (`productMergeService.js`) is deferred to dedicated task `STOCK-MERGE-01`.
+    - Prototype `checkout.service.js` is unmounted and out of scope.
+
+**Test Plan (Fail-Before / Pass-After Matrix):**
+
+| Test Case                                    | Scenario / Input                                                                                                                                                | Expected Outcome                                                                                                    |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Fail-Closed Error Propagation                | Database constraint failure (e.g. invalid FK `productId = 999999`) inside `db.transaction()`                                                                    | Throws SQLite foreign key exception; outer transaction rolls back; stock UPDATE reverted                            |
+| Mandatory Transaction Guard                  | Call `recordStockLedgerEntry(db, validOptions)` while `db.inTransaction === false`                                                                              | Throws `InvalidStockLedgerInputError('TRANSACTION_REQUIRED')`; zero rows written                                    |
+| Invalid Location Rejection                   | `location: 'kitchen'` or `location: null`                                                                                                                       | Throws `InvalidStockLedgerInputError('INVALID_LOCATION')`; transaction aborted                                      |
+| Zero / Invalid `qtyChange`                   | `qtyChange: 0`, `NaN`, `Infinity`, `'5'`                                                                                                                        | Throws `InvalidStockLedgerInputError('INVALID_QTY_CHANGE')`; zero rows written                                      |
+| Negative / Conflict Valuation Rate           | `valuationRateCents: -500`, or passing both `valuationRateCents` and `valuationRate`                                                                            | Throws `InvalidStockLedgerInputError` (`'INVALID_VALUATION_RATE'` or `'VALUATION_RATE_CONFLICT'`)                   |
+| Null / 0 Cost Sale                           | Sale of item with `buyPrice = 0` or `costCents = 0`                                                                                                             | Accepted cleanly with `valuationRateCents: 0`; ledger row written successfully                                      |
+| Per-Flow Invariant & Voucher Verification    | Every real flow (sale, composite sale, return, purchase, adjust, reconcile, pack/unpack, product create, product edit, import, invoice cancel, doctor auto-fix) | All 12 flows pass through with their exact `voucherType` and preserve `products.stock == SUM(qty_change)`           |
+| Route Atomicity on Forced Failure (Sale)     | Inject ledger failure during `POST /api/checkout`                                                                                                               | HTTP 500 with Arabic message; `shopStock` unchanged, 0 documents created, 0 ledger rows, customer balance unchanged |
+| Route Atomicity on Forced Failure (Purchase) | Inject ledger failure during `POST /api/purchase`                                                                                                               | HTTP 500 with Arabic message; `shopStock` unchanged, 0 purchase rows, 0 ledger rows                                 |
+| Route Atomicity on Forced Failure (Return)   | Inject ledger failure during `POST /api/returns`                                                                                                                | HTTP 500 with Arabic message; `shopStock` unchanged, 0 return documents, 0 cash reversals                           |
+| Route Atomicity on Forced Failure (Adjust)   | Inject ledger failure during `POST /api/inventory/adjust`                                                                                                       | HTTP 500 with Arabic message; stock unchanged, 0 adjustment rows, 0 ledger rows                                     |
+| Route Atomicity on Forced Failure (Cancel)   | Inject ledger failure during `POST /api/invoices/:id/cancel`                                                                                                    | HTTP 500 with Arabic message; stock unchanged, document status remains `posted`, 0 cancellations                    |
+| CSV Import Flow Alignment                    | CSV import of product with `shopStock: 15` via `POST /api/import/products`                                                                                      | HTTP 200; `products.shopStock === 15`; exactly 1 row added to `stock_ledger` with `qty_change === 15`               |
+| Static Grep Guard Test                       | Scan `server/` codebase for obsolete 7-positional calls or direct raw INSERTs into `stock_ledger` outside migrations                                            | Zero occurrences found                                                                                              |
+| Test Suite Continuity                        | `server/tests/invoiceCancelReversal.test.js`                                                                                                                    | Passes cleanly (simulated failure triggers full rollback as designed)                                               |
+| Behavioral Test Adaptation                   | `server/tests/moneyCentsM4Behavioral.test.js`                                                                                                                   | Wrapped in `db.transaction()`; passes with 100% green assertions                                                    |
+
+**Defect Mapping (Fail-Before vs Pass-After):**
+
+| Defect ID | Defect Description                                         | Behavior on `main` (Fail-Before)                                                       | Behavior after Implementation (Pass-After)                                              |
+| --------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| D-01      | Broken CSV Import Signature (`importRoutes.js:84`)         | Throws `RangeError`, swallowed in catch, 0 ledger rows written, stock diverges         | Passes named options object, ledger row written, stock perfectly matches ledger         |
+| D-02      | Silent Error Swallowing (`server/db.js:95-111`)            | Caught and logged to `console.error`, transaction commits, cached stock desynchronizes | Throws immediately, enclosing `db.transaction()` rolls back completely                  |
+| D-03      | Missing Transaction Enforcement                            | Allowed writes outside transactions, risking non-atomic stock mutations                | Throws `TRANSACTION_REQUIRED` if `!db.inTransaction`, preventing non-atomic writes      |
+| D-04      | Raw Integer User ID in Text Column (`systemRoutes.js:417`) | Writes integer `req.user?.id` into `created_by TEXT` column directly                   | Passes sanitized string `String(req.user?.id \|\| 'system')` through central helper     |
+| D-05      | Cashier Error Experience on Failure                        | Unhandled exceptions or swallowed failures with no user notification                   | Returns HTTP 500 with clear Arabic explanation: `"فشل تسجيل حركة المخزون في الدفتر..."` |
+
+**Risks and Rollback:**
+
+- **Risk:** Existing routes or background tasks that previously executed un-transactioned stock ledger writes or relied on swallowed errors will fail fast with explicit exceptions rather than silently corrupting data.
+  - _Mitigation:_ Comprehensive grep audit of all 18 call/write sites was conducted; all active call sites are already inside transactions and will be updated together with the new contract.
+- **Rollback:** Fully backward-compatible code change (no migrations, no database schema changes). Rollback is a direct Git revert of the implementation commit.
+
+**Owner Decisions for Confirmation:**
+
+1. **Operation Blocking on Ledger Failure:**
+   - _Issue:_ A ledger failure now strictly blocks the whole operation (sale, purchase, return, etc.) via transaction rollback instead of silently ignoring the failure and proceeding.
+   - _Operational Risk:_ If a transient disk or DB error occurs during peak counter hours, a sale will be halted with an error message instead of completing.
+   - _Recommendation:_ **Approve blocking behavior unconditionally.** In accounting and POS systems, silent inventory and financial drift is far more costly and damaging to business integrity than an explicit transaction abort.
+2. **`voucherType` Closed Whitelist:**
+   - _Decision:_ Confirm the closed enum of 8 exact strings: `['Sales Invoice', 'Sales Invoice - Composite Component', 'Purchase Receipt', 'Sales Return', 'Manual Adjustment', 'Stock Reconciliation', 'Sales Invoice Cancel', 'تصحيح']`.
+   - _Recommendation:_ **Approve as-is.** These match character-for-character every active writer and reader in the system today.
+3. **Product Merge Service Scope:**
+   - _Decision:_ Confirm moving `productMergeService.js` out of this PR into a dedicated T2 task (`STOCK-MERGE-01`).
+   - _Recommendation:_ **Approve moving out.** Merging products touches complex foreign key constraints (`SQLITE_CONSTRAINT_FOREIGNKEY`) and historical audit trail re-pointing, requiring its own dedicated ADR.
