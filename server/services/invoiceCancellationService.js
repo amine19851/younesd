@@ -254,15 +254,15 @@ function cancelSaleInvoice(
 
     updateStockStmt.run(absQty, sRow.product_id);
 
-    dbModule.recordStockLedgerEntry(
-      sRow.product_id,
-      'shop',
-      absQty,
-      sRow.valuation_rate,
-      'Sales Invoice Cancel',
-      invoiceId,
-      actor
-    );
+    dbModule.recordStockLedgerEntry(db, {
+      productId: sRow.product_id,
+      location: 'shop',
+      qtyChange: absQty,
+      valuationRate: sRow.valuation_rate,
+      voucherType: 'Sales Invoice Cancel',
+      voucherRef: invoiceId,
+      createdBy: actor,
+    });
 
     const updatedProd = getProductStmt.get(sRow.product_id);
     if (updatedProd) restockedProducts.push(updatedProd);

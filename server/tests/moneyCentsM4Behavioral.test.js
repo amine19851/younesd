@@ -134,7 +134,16 @@ describe('M4 behavioral tests: cents columns preferred over legacy REAL', () => 
 
       // Insert stock ledger entry via the function (writes valuation_rate as REAL)
       const { recordStockLedgerEntry } = require(path.join((process.cwd().endsWith('server') ? process.cwd() : require('path').join(process.cwd(), 'server')), 'db.js'));
-      recordStockLedgerEntry(productId, 'shop', 5, 10.00, 'Purchase Receipt', 'DOC-SL-M4');
+      db.transaction(() => {
+        recordStockLedgerEntry(db, {
+          productId,
+          location: 'shop',
+          qtyChange: 5,
+          valuationRate: 10.00,
+          voucherType: 'Purchase Receipt',
+          voucherRef: 'DOC-SL-M4',
+        });
+      })();
 
       // Override valuationRateCents to disagree
       const slRow = db.prepare('SELECT id FROM stock_ledger WHERE voucher_ref = ?')

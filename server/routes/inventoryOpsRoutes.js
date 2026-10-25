@@ -1,7 +1,9 @@
 const express = require('express');
 const { requireRole } = require('../middleware/auth');
 const router = express.Router();
-const { db, recordStockLedgerEntry } = require('../db');
+const dbModule = require('../db');
+const { db } = dbModule;
+const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { logAudit } = require('../services/auditService');
 const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
@@ -30,24 +32,26 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
         const warehouseDiff = warehouseStock - (oldProduct.warehouseStock || 0);
 
         if (shopDiff !== 0) {
-          recordStockLedgerEntry(
+          dbModule.recordStockLedgerEntry(db, {
             productId,
-            'shop',
-            shopDiff,
-            oldProduct.buyPrice || 0,
-            'Manual Adjustment',
-            'Pack/Unpack'
-          );
+            location: 'shop',
+            qtyChange: shopDiff,
+            valuationRate: oldProduct.buyPrice || 0,
+            voucherType: 'Manual Adjustment',
+            voucherRef: 'Pack/Unpack',
+            createdBy: req.user?.username || 'system',
+          });
         }
         if (warehouseDiff !== 0) {
-          recordStockLedgerEntry(
+          dbModule.recordStockLedgerEntry(db, {
             productId,
-            'warehouse',
-            warehouseDiff,
-            oldProduct.buyPrice || 0,
-            'Manual Adjustment',
-            'Pack/Unpack'
-          );
+            location: 'warehouse',
+            qtyChange: warehouseDiff,
+            valuationRate: oldProduct.buyPrice || 0,
+            voucherType: 'Manual Adjustment',
+            voucherRef: 'Pack/Unpack',
+            createdBy: req.user?.username || 'system',
+          });
         }
       }
 
@@ -56,6 +60,12 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
     io.emit('products_delta', [updatedProduct]);
     res.json({ success: true, product: updatedProduct });
   } catch (error) {
+    if (isStockLedgerError(error)) {
+      return res.status(500).json({
+        error: 'فشل تسجيل حركة تفكيك أو تجميع البضاعة في الدفتر.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
     res.status(500).json({ error: error.message });
   }
 });
@@ -165,26 +175,26 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
       const txTime = Date.now();
 
       if (diffShop !== 0) {
-        recordStockLedgerEntry(
+        dbModule.recordStockLedgerEntry(db, {
           productId,
-          'shop',
-          diffShop,
-          fromCents(unitCost),
-          'Manual Adjustment',
-          docRef,
-          created_by
-        );
+          location: 'shop',
+          qtyChange: diffShop,
+          valuationRateCents: unitCost,
+          voucherType: 'Manual Adjustment',
+          voucherRef: docRef,
+          createdBy: created_by,
+        });
       }
       if (diffWarehouse !== 0) {
-        recordStockLedgerEntry(
+        dbModule.recordStockLedgerEntry(db, {
           productId,
-          'warehouse',
-          diffWarehouse,
-          fromCents(unitCost),
-          'Manual Adjustment',
-          docRef,
-          created_by
-        );
+          location: 'warehouse',
+          qtyChange: diffWarehouse,
+          valuationRateCents: unitCost,
+          voucherType: 'Manual Adjustment',
+          voucherRef: docRef,
+          createdBy: created_by,
+        });
       }
 
       if (valueDiff !== 0) {
@@ -264,6 +274,12 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
 
     res.json({ ok: true, duplicate: false, adjustment });
   } catch (e) {
+    if (isStockLedgerError(e)) {
+      return res.status(500).json({
+        error: 'فشل تسجيل تسوية المخزون في دفتر المخزون.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
     if (e && e.code === 'INVALID_QTY') {
       return res.status(400).json({ success: false, code: 'INVALID_QTY', error: 'كمية غير صالحة' });
     }
@@ -343,24 +359,26 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
           const warehouseDiff = item.warehouseStock - p.warehouseStock;
 
           if (shopDiff !== 0) {
-            recordStockLedgerEntry(
-              item.productId,
-              'shop',
-              shopDiff,
-              item.buyPrice || p.buyPrice || 0,
-              'Stock Reconciliation',
-              'Bulk Reconcile'
-            );
+            dbModule.recordStockLedgerEntry(db, {
+              productId: item.productId,
+              location: 'shop',
+              qtyChange: shopDiff,
+              valuationRate: item.buyPrice || p.buyPrice || 0,
+              voucherType: 'Stock Reconciliation',
+              voucherRef: 'Bulk Reconcile',
+              createdBy: req.user?.username || 'system',
+            });
           }
           if (warehouseDiff !== 0) {
-            recordStockLedgerEntry(
-              item.productId,
-              'warehouse',
-              warehouseDiff,
-              item.buyPrice || p.buyPrice || 0,
-              'Stock Reconciliation',
-              'Bulk Reconcile'
-            );
+            dbModule.recordStockLedgerEntry(db, {
+              productId: item.productId,
+              location: 'warehouse',
+              qtyChange: warehouseDiff,
+              valuationRate: item.buyPrice || p.buyPrice || 0,
+              voucherType: 'Stock Reconciliation',
+              voucherRef: 'Bulk Reconcile',
+              createdBy: req.user?.username || 'system',
+            });
           }
 
           updateProduct.run(item.shopStock, item.warehouseStock, item.productId);
@@ -372,6 +390,12 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
     io.emit('stock_ledger_updated', true);
     res.json({ success: true });
   } catch (err) {
+    if (isStockLedgerError(err)) {
+      return res.status(500).json({
+        error: 'فشل تسجيل مطابقة المخزون في الدفتر.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
     res.status(500).json({ error: err.message });
   }
 });

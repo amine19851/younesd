@@ -1,7 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const os = require('os');
-const { db } = require('../db');
+const dbModule = require('../db');
+const { db } = dbModule;
+const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { requireRole } = require('../middleware/auth');
 
 const { createBackup, logError, getBackupStatus } = require('../services/backupService');
@@ -403,23 +405,29 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
         const updateWh = db.prepare('UPDATE products SET warehouseStock = 0 WHERE id = ?');
         const updateShop = db.prepare('UPDATE products SET shopStock = 0 WHERE id = ?');
 
-        const insertLedger = db.prepare(`
-          INSERT INTO stock_ledger (product_id, location, qty_change, valuation_rate, voucher_type, voucher_ref, created_by)
-          VALUES (?, ?, ?, 0, 'تصحيح', 'Auto-fix: negative stock', ?)
-        `);
-
         for (const prod of negativeProducts) {
           if (prod.warehouseStock < 0) {
-            insertLedger.run(
-              prod.id,
-              'warehouse',
-              Math.abs(prod.warehouseStock),
-              req.user?.id || 1
-            );
+            dbModule.recordStockLedgerEntry(db, {
+              productId: prod.id,
+              location: 'warehouse',
+              qtyChange: Math.abs(prod.warehouseStock),
+              valuationRateCents: 0,
+              voucherType: 'تصحيح',
+              voucherRef: 'Auto-fix: negative stock',
+              createdBy: String(req.user?.id || req.user?.username || 'system'),
+            });
             updateWh.run(prod.id);
           }
           if (prod.shopStock < 0) {
-            insertLedger.run(prod.id, 'shop', Math.abs(prod.shopStock), req.user?.id || 1);
+            dbModule.recordStockLedgerEntry(db, {
+              productId: prod.id,
+              location: 'shop',
+              qtyChange: Math.abs(prod.shopStock),
+              valuationRateCents: 0,
+              voucherType: 'تصحيح',
+              voucherRef: 'Auto-fix: negative stock',
+              createdBy: String(req.user?.id || req.user?.username || 'system'),
+            });
             updateShop.run(prod.id);
           }
         }
@@ -443,6 +451,13 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
     sealIdempotencyKey(res, req.user?.id || 1, responseData);
     res.json(responseData);
   } catch (err) {
+    if (isStockLedgerError(err)) {
+      return res.status(500).json({
+        success: false,
+        error: 'فشل تسجيل حركة تصحيح المخزون السالب في الدفتر.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
     res.status(500).json({ success: false, error: err.message });
   }
 });

@@ -1,8 +1,10 @@
-﻿const express = require('express');
+const express = require('express');
 const { requireRole } = require('../middleware/auth');
-const { db, recordStockLedgerEntry } = require('../db');
+const dbModule = require('../db');
+const { db } = dbModule;
 const { logAudit } = require('../services/auditService');
 const { normalizeSalePriceDinars, validatePricing } = require('../money');
+const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const crypto = require('crypto');
 
 const router = express.Router();
@@ -18,13 +20,14 @@ router.post('/products', requireRole('admin'), (req, res) => {
       .json({ error: 'Ù…ØµÙÙˆÙØ© Ø§Ù„Ù…Ù†ØªØ¬Ø§Øª ÙØ§Ø±ØºØ© Ø£Ùˆ ØºÙŠØ± ØµØ§Ù„Ø­Ø©' });
   }
 
-  const result = db.transaction(prods => {
-    let imported = 0;
-    let skipped = 0;
-    let errors = [];
-    const createdProducts = [];
+  try {
+    const result = db.transaction(prods => {
+      let imported = 0;
+      let skipped = 0;
+      let errors = [];
+      const createdProducts = [];
 
-    const insertStmt = db.prepare(`
+      const insertStmt = db.prepare(`
       INSERT INTO products (
         barcode, name, category,
         buyPrice, sellPrice,
@@ -32,81 +35,89 @@ router.post('/products', requireRole('admin'), (req, res) => {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    for (let i = 0; i < prods.length; i++) {
-      const p = prods[i];
-      try {
-        if (!p.name || !p.barcode || p.price === undefined) {
-          skipped++;
-          errors.push(`Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø¨ÙŠØ§Ù†Ø§Øª Ù…ÙÙ‚ÙˆØ¯Ø©`);
-          continue;
-        }
+      for (let i = 0; i < prods.length; i++) {
+        const p = prods[i];
+        try {
+          if (!p.name || !p.barcode || p.price === undefined) {
+            skipped++;
+            errors.push(`Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø¨ÙŠØ§Ù†Ø§Øª Ù…ÙÙ‚ÙˆØ¯Ø©`);
+            continue;
+          }
 
-        // Ensure unique barcode
-        const existing = db.prepare('SELECT id FROM products WHERE barcode = ?').get(p.barcode);
-        if (existing) {
-          skipped++;
-          errors.push(
-            `Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø§Ù„Ø¨Ø§Ø±ÙƒÙˆØ¯ ${p.barcode} Ù…ÙˆØ¬ÙˆØ¯ Ù…Ø³Ø¨Ù‚Ø§Ù‹`
+          // Ensure unique barcode
+          const existing = db.prepare('SELECT id FROM products WHERE barcode = ?').get(p.barcode);
+          if (existing) {
+            skipped++;
+            errors.push(
+              `Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø§Ù„Ø¨Ø§Ø±ÙƒÙˆØ¯ ${p.barcode} Ù…ÙˆØ¬ÙˆØ¯ Ù…Ø³Ø¨Ù‚Ø§Ù‹`
+            );
+            continue;
+          }
+
+          const sellPrice = normalizeSalePriceDinars(Number(p.price) || 0);
+          const buyPrice = Number(p.cost) || 0; // if cost provided
+          const shopStock = Number(p.stock) || 0;
+          const idempotencyKey = crypto.randomUUID();
+
+          // Validate pricing
+          const priceCheck = validatePricing(buyPrice, { sellPrice });
+          if (!priceCheck.valid) {
+            skipped++;
+            errors.push(
+              `Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø³Ø¹Ø± Ø§Ù„Ø¨ÙŠØ¹ Ø£Ù‚Ù„ Ù…Ù† Ø³Ø¹Ø± Ø§Ù„ØªÙƒÙ„ÙØ©`
+            );
+            continue;
+          }
+
+          const info = insertStmt.run(
+            p.barcode,
+            String(p.name).trim(),
+            p.category || 'Ø¹Ø§Ù…',
+            buyPrice,
+            sellPrice,
+            shopStock,
+            10, // default minStock
+            idempotencyKey
           );
-          continue;
-        }
 
-        const sellPrice = normalizeSalePriceDinars(Number(p.price) || 0);
-        const buyPrice = Number(p.cost) || 0; // if cost provided
-        const shopStock = Number(p.stock) || 0;
-        const idempotencyKey = crypto.randomUUID();
+          const newId = info.lastInsertRowid;
 
-        // Validate pricing
-        const priceCheck = validatePricing(buyPrice, { sellPrice });
-        if (!priceCheck.valid) {
+          // If there's initial stock, record ledger
+          if (shopStock > 0) {
+            dbModule.recordStockLedgerEntry(db, {
+              productId: newId,
+              location: 'shop',
+              qtyChange: shopStock,
+              valuationRate: buyPrice,
+              voucherType: 'Manual Adjustment',
+              voucherRef: 'CSV_IMPORT',
+              createdBy: req.user?.username || 'system',
+            });
+          }
+
+          createdProducts.push({ id: newId, name: p.name, barcode: p.barcode });
+          imported++;
+        } catch (err) {
+          if (isStockLedgerError(err)) throw err;
           skipped++;
-          errors.push(
-            `Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø³Ø¹Ø± Ø§Ù„Ø¨ÙŠØ¹ Ø£Ù‚Ù„ Ù…Ù† Ø³Ø¹Ø± Ø§Ù„ØªÙƒÙ„ÙØ©`
-          );
-          continue;
+          errors.push(`Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: ${err.message}`);
         }
-
-        const info = insertStmt.run(
-          p.barcode,
-          String(p.name).trim(),
-          p.category || 'Ø¹Ø§Ù…',
-          buyPrice,
-          sellPrice,
-          shopStock,
-          10, // default minStock
-          idempotencyKey
-        );
-
-        const newId = info.lastInsertRowid;
-
-        // If there's initial stock, record ledger
-        if (shopStock > 0) {
-          recordStockLedgerEntry({
-            productId: newId,
-            type: 'INITIAL',
-            qtyChanged: shopStock,
-            balanceAfter: shopStock,
-            reference: 'CSV_IMPORT',
-            costPriceAtTime: buyPrice,
-            notes: 'Ø±ØµÙŠØ¯ Ø§ÙØªØªØ§Ø­ÙŠ Ø¹Ø¨Ø± Ø§Ù„Ø§Ø³ØªÙŠØ±Ø§Ø¯',
-            batchNo: null,
-            expiryDate: null,
-          });
-        }
-
-        createdProducts.push({ id: newId, name: p.name, barcode: p.barcode });
-        imported++;
-      } catch (err) {
-        skipped++;
-        errors.push(`Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: ${err.message}`);
       }
+
+      logAudit('IMPORT_PRODUCTS', req.user?.id || 1, 'products', null, { imported, skipped });
+      return { imported, skipped, errors, createdProducts };
+    })(products);
+
+    res.json({ success: true, ...result });
+  } catch (err) {
+    if (isStockLedgerError(err)) {
+      return res.status(500).json({
+        error: 'فشل تسجيل الأرصدة الافتتاحية للمنتجات المستوردة في دفتر المخزون.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
     }
-
-    logAudit('IMPORT_PRODUCTS', req.user?.id || 1, 'products', null, { imported, skipped });
-    return { imported, skipped, errors, createdProducts };
-  })(products);
-
-  res.json({ success: true, ...result });
+    res.status(500).json({ error: err.message });
+  }
 });
 
 /**

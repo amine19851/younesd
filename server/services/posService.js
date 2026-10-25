@@ -15,7 +15,7 @@ const {
   validateFinancials,
 } = require('../routes/treasuryRoutes');
 const { logAudit } = require('../services/auditService');
-const { recordStockLedgerEntry } = require('../db');
+const dbModule = require('../db');
 
 function createSale(payload, ctx) {
   const { db, req, io, broadcastLiveTicker } = ctx;
@@ -319,14 +319,15 @@ function createSale(payload, ctx) {
               void e;
               /* ignore */
             }
-            recordStockLedgerEntry(
-              subProd.id,
-              'shop',
-              -reqQty,
-              fromCents(subBuyCents),
-              'Sales Invoice - Composite Component',
-              docId
-            );
+            dbModule.recordStockLedgerEntry(db, {
+              productId: subProd.id,
+              location: 'shop',
+              qtyChange: -reqQty,
+              valuationRateCents: subBuyCents,
+              voucherType: 'Sales Invoice - Composite Component',
+              voucherRef: docId,
+              createdBy: req?.user?.username || 'system',
+            });
           });
           // Update main composite product history only, zero stock deduction
           upsertDailySales.run(item.id, todayStr, qty);
@@ -357,14 +358,15 @@ function createSale(payload, ctx) {
           name: prod.name,
         });
         if (!isComposite) {
-          recordStockLedgerEntry(
-            item.id,
-            'shop',
-            -qty,
-            fromCents(lineBuyCents),
-            'Sales Invoice',
-            docId
-          );
+          dbModule.recordStockLedgerEntry(db, {
+            productId: item.id,
+            location: 'shop',
+            qtyChange: -qty,
+            valuationRateCents: lineBuyCents,
+            voucherType: 'Sales Invoice',
+            voucherRef: docId,
+            createdBy: req?.user?.username || 'system',
+          });
         }
       });
 
