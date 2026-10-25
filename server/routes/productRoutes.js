@@ -261,7 +261,7 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
     let updatedProduct;
     db.transaction(() => {
       const oldProduct = db
-        .prepare('SELECT shopStock, warehouseStock FROM products WHERE id = ?')
+        .prepare('SELECT id, shopStock, warehouseStock FROM products WHERE id = ?')
         .get(id);
 
       const stmt = db.prepare(`
@@ -305,7 +305,7 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
 
         if (shopDiff !== 0) {
           dbModule.recordStockLedgerEntry(db, {
-            productId: id,
+            productId: oldProduct.id,
             location: 'shop',
             qtyChange: shopDiff,
             valuationRate: p.buyPrice || 0,
@@ -316,7 +316,7 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
         }
         if (warehouseDiff !== 0) {
           dbModule.recordStockLedgerEntry(db, {
-            productId: id,
+            productId: oldProduct.id,
             location: 'warehouse',
             qtyChange: warehouseDiff,
             valuationRate: p.buyPrice || 0,

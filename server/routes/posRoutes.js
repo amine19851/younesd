@@ -487,11 +487,15 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       const todayStr = nowStr.substring(0, 10);
 
       stockUpdates.forEach(update => {
-        updateStockStmt.run(update.returnQty, update.productId);
-        upsertDailySalesReturn.run(update.productId, todayStr, -update.returnQty);
+        const prod = getProductStmt.get(update.productId);
+        if (!prod) {
+          throw new Error(`Product ${update.productId} not found`);
+        }
+        updateStockStmt.run(update.returnQty, prod.id);
+        upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
 
         dbModule.recordStockLedgerEntry(db, {
-          productId: update.productId,
+          productId: prod.id,
           location: 'shop',
           qtyChange: update.returnQty,
           valuationRate: update.cost,
@@ -499,7 +503,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           voucherRef: docId,
           createdBy: req.user?.username || 'system',
         });
-        updatedProducts.push(getProductStmt.get(update.productId));
+        updatedProducts.push(prod);
       });
 
       // 5) Create Reversing Ledger Entries (All POSITIVE)

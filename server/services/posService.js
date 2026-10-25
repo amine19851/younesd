@@ -359,7 +359,7 @@ function createSale(payload, ctx) {
         });
         if (!isComposite) {
           dbModule.recordStockLedgerEntry(db, {
-            productId: item.id,
+            productId: prod.id,
             location: 'shop',
             qtyChange: -qty,
             valuationRateCents: lineBuyCents,

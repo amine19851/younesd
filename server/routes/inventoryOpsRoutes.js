@@ -19,7 +19,7 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
     let updatedProduct;
     db.transaction(() => {
       const oldProduct = db
-        .prepare('SELECT shopStock, warehouseStock, buyPrice FROM products WHERE id = ?')
+        .prepare('SELECT id, shopStock, warehouseStock, buyPrice FROM products WHERE id = ?')
         .get(productId);
       db.prepare('UPDATE products SET shopStock = ?, warehouseStock = ? WHERE id = ?').run(
         shopStock,
@@ -33,7 +33,7 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
 
         if (shopDiff !== 0) {
           dbModule.recordStockLedgerEntry(db, {
-            productId,
+            productId: oldProduct.id,
             location: 'shop',
             qtyChange: shopDiff,
             valuationRate: oldProduct.buyPrice || 0,
@@ -44,7 +44,7 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
         }
         if (warehouseDiff !== 0) {
           dbModule.recordStockLedgerEntry(db, {
-            productId,
+            productId: oldProduct.id,
             location: 'warehouse',
             qtyChange: warehouseDiff,
             valuationRate: oldProduct.buyPrice || 0,
@@ -176,7 +176,7 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
 
       if (diffShop !== 0) {
         dbModule.recordStockLedgerEntry(db, {
-          productId,
+          productId: product.id,
           location: 'shop',
           qtyChange: diffShop,
           valuationRateCents: unitCost,
@@ -187,7 +187,7 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
       }
       if (diffWarehouse !== 0) {
         dbModule.recordStockLedgerEntry(db, {
-          productId,
+          productId: product.id,
           location: 'warehouse',
           qtyChange: diffWarehouse,
           valuationRateCents: unitCost,
@@ -346,7 +346,7 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
 
     db.transaction(() => {
       const getProduct = db.prepare(
-        'SELECT shopStock, warehouseStock, buyPrice FROM products WHERE id=?'
+        'SELECT id, shopStock, warehouseStock, buyPrice FROM products WHERE id=?'
       );
       const updateProduct = db.prepare(
         'UPDATE products SET shopStock=?, warehouseStock=? WHERE id=?'
@@ -360,7 +360,7 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
 
           if (shopDiff !== 0) {
             dbModule.recordStockLedgerEntry(db, {
-              productId: item.productId,
+              productId: p.id,
               location: 'shop',
               qtyChange: shopDiff,
               valuationRate: item.buyPrice || p.buyPrice || 0,
@@ -371,7 +371,7 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
           }
           if (warehouseDiff !== 0) {
             dbModule.recordStockLedgerEntry(db, {
-              productId: item.productId,
+              productId: p.id,
               location: 'warehouse',
               qtyChange: warehouseDiff,
               valuationRate: item.buyPrice || p.buyPrice || 0,

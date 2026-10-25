@@ -21,14 +21,7 @@ function isStockLedgerError(err) {
     return true;
   }
   const msg = typeof err.message === 'string' ? err.message : '';
-  if (
-    msg.includes('stock_ledger') ||
-    msg.includes('SIMULATED_LEDGER_FAILURE') ||
-    msg.includes('SIMULATED_PURCHASE_LEDGER_FAILURE') ||
-    msg.includes('SIMULATED_RETURN_LEDGER_FAILURE') ||
-    msg.includes('SIMULATED_ADJUST_LEDGER_FAILURE') ||
-    msg.includes('SIMULATED_CANCEL_LEDGER_FAILURE')
-  ) {
+  if (msg.includes('stock_ledger')) {
     return true;
   }
   return false;
