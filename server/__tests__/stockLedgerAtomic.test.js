@@ -4,6 +4,7 @@ const { db } = require('../db');
 const dbModule = require('../db');
 const fs = require('fs');
 const path = require('path');
+const { InvalidStockLedgerInputError } = require('../errors/stockLedgerErrors');
 
 describe('STOCK-LEDGER-1: Atomic Stock Ledger Entries, Fail-Closed Error Propagation, and Strict Validation', () => {
   beforeAll(() => {
@@ -257,7 +258,7 @@ describe('STOCK-LEDGER-1: Atomic Stock Ledger Entries, Fail-Closed Error Propaga
 
       const originalRecord = dbModule.recordStockLedgerEntry;
       dbModule.recordStockLedgerEntry = () => {
-        throw new Error('SIMULATED_LEDGER_FAILURE');
+        throw new InvalidStockLedgerInputError('ledger_write', 'Simulated failure on checkout');
       };
 
       try {
@@ -302,7 +303,7 @@ describe('STOCK-LEDGER-1: Atomic Stock Ledger Entries, Fail-Closed Error Propaga
 
       const originalRecord = dbModule.recordStockLedgerEntry;
       dbModule.recordStockLedgerEntry = () => {
-        throw new Error('SIMULATED_PURCHASE_LEDGER_FAILURE');
+        throw new InvalidStockLedgerInputError('ledger_write', 'Simulated failure on purchase');
       };
 
       try {
@@ -359,7 +360,7 @@ describe('STOCK-LEDGER-1: Atomic Stock Ledger Entries, Fail-Closed Error Propaga
 
       const originalRecord = dbModule.recordStockLedgerEntry;
       dbModule.recordStockLedgerEntry = () => {
-        throw new Error('SIMULATED_RETURN_LEDGER_FAILURE');
+        throw new InvalidStockLedgerInputError('ledger_write', 'Simulated failure on return');
       };
 
       try {
@@ -393,7 +394,7 @@ describe('STOCK-LEDGER-1: Atomic Stock Ledger Entries, Fail-Closed Error Propaga
 
       const originalRecord = dbModule.recordStockLedgerEntry;
       dbModule.recordStockLedgerEntry = () => {
-        throw new Error('SIMULATED_ADJUST_LEDGER_FAILURE');
+        throw new InvalidStockLedgerInputError('ledger_write', 'Simulated failure on adjust');
       };
 
       try {
@@ -448,7 +449,7 @@ describe('STOCK-LEDGER-1: Atomic Stock Ledger Entries, Fail-Closed Error Propaga
 
       const originalRecord = dbModule.recordStockLedgerEntry;
       dbModule.recordStockLedgerEntry = () => {
-        throw new Error('SIMULATED_CANCEL_LEDGER_FAILURE');
+        throw new InvalidStockLedgerInputError('ledger_write', 'Simulated failure on cancellation');
       };
 
       try {
@@ -477,6 +478,104 @@ describe('STOCK-LEDGER-1: Atomic Stock Ledger Entries, Fail-Closed Error Propaga
       } finally {
         dbModule.recordStockLedgerEntry = originalRecord;
       }
+    });
+  });
+
+  describe('STOCK-LEDGER-1b: Numeric-String Product IDs in API Requests', () => {
+    it('POST /api/checkout with cart item id as numeric string "9005" succeeds and writes exactly one stock_ledger row with product_id 9005', async () => {
+      db.prepare('DELETE FROM stock_ledger WHERE product_id = 9005').run();
+      db.prepare('DELETE FROM products WHERE id = 9005').run();
+      db.prepare(
+        `INSERT INTO products (id, name, buyPrice, sellPrice, barcode, shopStock, warehouseStock)
+         VALUES (9005, 'String ID Checkout Prod', 50, 100, 'BAR-STR-9005', 20, 0)`
+      ).run();
+
+      const res = await request(app)
+        .post('/api/checkout')
+        .set('x-test-role', 'admin')
+        .set('x-test-uid', '1')
+        .send({
+          cart: [{ id: '9005', qty: 2, price: 100 }],
+          paymentMethod: 'cash',
+          paid: 200,
+          idempotencyKey: `str-sale-${Date.now()}`,
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+
+      const slRows = db.prepare('SELECT * FROM stock_ledger WHERE product_id = 9005').all();
+      expect(slRows).toHaveLength(1);
+      expect(slRows[0].product_id).toBe(9005);
+      expect(typeof slRows[0].product_id).toBe('number');
+      expect(slRows[0].qty_change).toBe(-2);
+      expect(slRows[0].voucher_type).toBe('Sales Invoice');
+    });
+
+    it('POST /api/inventory/adjust with string productId succeeds and writes stock_ledger row with integer product_id', async () => {
+      db.prepare('DELETE FROM stock_ledger WHERE product_id = 9015').run();
+      db.prepare('DELETE FROM products WHERE id = 9015').run();
+      db.prepare(
+        `INSERT INTO products (id, name, buyPrice, sellPrice, barcode, shopStock, warehouseStock)
+         VALUES (9015, 'String ID Adjust Prod', 50, 100, 'BAR-STR-9015', 10, 0)`
+      ).run();
+
+      const res = await request(app)
+        .post('/api/inventory/adjust')
+        .set('x-test-role', 'admin')
+        .set('x-test-uid', '1')
+        .send({
+          productId: '9015',
+          countedShop: 14,
+          countedWarehouse: 0,
+          baseShop: 10,
+          baseWarehouse: 0,
+          reason: 'String ID adjustment',
+          idempotencyKey: `str-adj-${Date.now()}`,
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+
+      const slRows = db.prepare('SELECT * FROM stock_ledger WHERE product_id = 9015').all();
+      expect(slRows).toHaveLength(1);
+      expect(slRows[0].product_id).toBe(9015);
+      expect(typeof slRows[0].product_id).toBe('number');
+      expect(slRows[0].qty_change).toBe(4);
+      expect(slRows[0].voucher_type).toBe('Manual Adjustment');
+    });
+
+    it('POST /api/inventory/pack-unpack with string productId succeeds and writes stock_ledger row with integer product_id', async () => {
+      db.prepare('DELETE FROM stock_ledger WHERE product_id = 9016').run();
+      db.prepare('DELETE FROM products WHERE id = 9016').run();
+      db.prepare(
+        `INSERT INTO products (id, name, buyPrice, sellPrice, barcode, shopStock, warehouseStock)
+         VALUES (9016, 'String ID Pack Prod', 50, 100, 'BAR-STR-9016', 10, 5)`
+      ).run();
+
+      const res = await request(app)
+        .post('/api/inventory/pack-unpack')
+        .set('x-test-role', 'admin')
+        .set('x-test-uid', '1')
+        .send({
+          productId: '9016',
+          shopStock: 15,
+          warehouseStock: 0,
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+
+      const slRows = db
+        .prepare('SELECT * FROM stock_ledger WHERE product_id = 9016 ORDER BY id ASC')
+        .all();
+      expect(slRows).toHaveLength(2);
+      expect(slRows[0].product_id).toBe(9016);
+      expect(typeof slRows[0].product_id).toBe('number');
+      expect(slRows[1].product_id).toBe(9016);
+      expect(typeof slRows[1].product_id).toBe('number');
+      expect(slRows[0].voucher_type).toBe('Manual Adjustment');
+      expect(slRows[1].voucher_type).toBe('Manual Adjustment');
     });
   });
 
