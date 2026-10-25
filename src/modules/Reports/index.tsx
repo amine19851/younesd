@@ -6,6 +6,7 @@ import {
   ShoppingCart,
   PackageMinus,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   Package,
 } from 'lucide-react';
@@ -210,6 +211,16 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           />
 
           <div className="p-6 flex-1 overflow-auto space-y-6">
+            {sum.data && (sum.data.linesWithoutCost ?? 0) > 0 && (
+              <div className="bg-amber-50 border border-amber-200 px-5 py-3 rounded-2xl flex items-center gap-3 text-amber-900 font-bold text-sm">
+                <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0" />
+                <p>
+                  تنبيه: يوجد {sum.data.linesWithoutCost} بند بيع بدون تكلفة شراء مسجلة في هذه
+                  الفترة — قد يؤدي لتضخيم هامش الربح المحسوب.
+                </p>
+              </div>
+            )}
+
             {/* 1) KPI Cards */}
             {sum.error ? (
               <ErrorState message={sum.error} onRetry={sum.refetch} />
@@ -232,7 +243,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   <h3 className="text-3xl font-black text-slate-800">
                     {formatDZDPlain(sum.data.revenue)}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-1">إجمالي الإيرادات</p>
+                  <p className="text-xs text-slate-400 mt-1">إجمالي الإيرادات الصافية</p>
                 </Card>
 
                 <Card className="p-5 !rounded-3xl relative overflow-hidden group">
@@ -254,9 +265,16 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                     </div>
                   </div>
                   <h3 className="text-3xl font-black text-slate-800">
-                    {formatDZDPlain(sum.data.profit)}
+                    {formatDZDPlain(sum.data.grossProfit ?? sum.data.profit)}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-1">صافي الربح</p>
+                  <p className="text-xs text-emerald-600 font-bold mt-1">
+                    مجمل الربح (الهامش: {sum.data.marginPercent ?? 0}%)
+                  </p>
+                  {sum.data.expenses && sum.data.expenses > 0 ? (
+                    <p className="text-[11px] text-slate-500 font-bold mt-0.5">
+                      صافي بعد المصاريف: {formatDZDPlain(sum.data.netProfit ?? 0)}
+                    </p>
+                  ) : null}
                 </Card>
 
                 <Card className="p-5 !rounded-3xl relative overflow-hidden group">

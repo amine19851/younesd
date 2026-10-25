@@ -1,9 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Sparkles,
   Package,
-  ArrowUpRight,
   AlertTriangle,
   ShieldCheck,
   Coins,
@@ -29,6 +28,8 @@ import { useStore } from '../store/useStore';
 import type { AppState } from '../store/useStore';
 import type { LedgerEntry, Product } from '../shared/types';
 import { formatDZD } from '../shared/utils/format';
+import { useReport } from '../hooks/useReport';
+import { fetchSummary } from '../api/reports';
 
 type DashboardCustomer = {
   id: string | number;
@@ -111,6 +112,51 @@ export default function Dashboard({
       todayInvoices: invoices.size,
     };
   }, [todayEntries]);
+
+  // 🚀 الفترة المحددة لجلب بيانات الأرباح الحقيقية من الخادم
+  const [periodPreset, setPeriodPreset] = useState<'today' | 'yesterday' | 'week' | 'month'>(
+    'today'
+  );
+
+  const reportFilters = useMemo(() => {
+    const to = new Date();
+    const from = new Date();
+    if (periodPreset === 'yesterday') {
+      from.setDate(from.getDate() - 1);
+      to.setDate(to.getDate() - 1);
+    } else if (periodPreset === 'week') {
+      from.setDate(from.getDate() - 6);
+    } else if (periodPreset === 'month') {
+      from.setDate(1);
+    }
+    const fmt = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+    return { from: fmt(from), to: fmt(to) };
+  }, [periodPreset]);
+
+  const summaryReport = useReport(fetchSummary, reportFilters);
+
+  const displaySales = summaryReport.data ? summaryReport.data.revenue : todaySales;
+  const displayGrossProfit = summaryReport.data
+    ? (summaryReport.data.grossProfit ?? summaryReport.data.profit)
+    : todayProfit;
+  const displayExpenses = summaryReport.data ? (summaryReport.data.expenses ?? 0) : 0;
+  const displayNetProfit = summaryReport.data
+    ? (summaryReport.data.netProfit ?? displayGrossProfit - displayExpenses)
+    : todayProfit;
+  const displayMarginPercent = summaryReport.data
+    ? (summaryReport.data.marginPercent ??
+      (displaySales > 0 ? Number(((displayGrossProfit / displaySales) * 100).toFixed(1)) : 0))
+    : displaySales > 0
+      ? Number(((displayGrossProfit / displaySales) * 100).toFixed(1))
+      : 0;
+  const displayInvoices = summaryReport.data ? summaryReport.data.salesCount : todayInvoices;
+  const linesWithoutCost = summaryReport.data?.linesWithoutCost ?? 0;
+  const creditSalesAmount = summaryReport.data?.creditSalesAmount ?? 0;
 
   // 🚀 تحسين الأداء 3: حساب المنتجات الحرجة
   const criticalItems = useMemo(() => {
@@ -268,45 +314,133 @@ export default function Dashboard({
           className="bg-white border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-3xl p-7 flex flex-col justify-between hover:shadow-[0_8px_30px_rgb(99,102,241,0.08)] hover:border-indigo-100 cursor-pointer transition-colors duration-300"
         >
           <div className="space-y-5">
-            <div className="flex justify-between items-center pb-4 border-b border-slate-50">
+            <div className="flex flex-wrap justify-between items-center pb-4 border-b border-slate-50 gap-2">
               <span className="text-xs font-black text-slate-500 uppercase flex items-center gap-2 tracking-wider">
                 <Coins className="w-4 h-4 text-indigo-500" />
-                {lang === 'ar' ? 'الأداء المالي اليومي' : 'Performance Financière'}
+                {lang === 'ar'
+                  ? 'الأداء المالي والأرباح الحقيقية'
+                  : 'Performance Financière & Bénéfices'}
               </span>
-              <span className="text-[10px] font-black text-emerald-600 bg-emerald-50 px-2 py-1 rounded-lg flex items-center gap-1">
-                <ArrowUpRight className="w-3 h-3" /> مباشر
-              </span>
+              <div
+                className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl"
+                onClick={e => e.stopPropagation()}
+              >
+                {(
+                  [
+                    { key: 'today', ar: 'اليوم', fr: "Aujourd'hui" },
+                    { key: 'yesterday', ar: 'الأمس', fr: 'Hier' },
+                    { key: 'week', ar: '7 أيام', fr: '7 Jours' },
+                    { key: 'month', ar: 'هذا الشهر', fr: 'Ce Mois' },
+                  ] as const
+                ).map(p => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => setPeriodPreset(p.key)}
+                    className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all ${
+                      periodPreset === p.key
+                        ? 'bg-white text-indigo-600 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {lang === 'ar' ? p.ar : p.fr}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-1">
               <p className="text-[11px] font-bold text-slate-400">
-                {lang === 'ar' ? 'إجمالي المبيعات اليومية' : 'Total Ventes Quotidiennes'}
+                {lang === 'ar' ? 'إجمالي المبيعات الصافية' : 'Total Ventes Nettes'}
               </p>
               <h3 className="text-4xl font-black text-slate-800 tracking-tight font-mono">
-                {formatDZD(todaySales)}
+                {formatDZD(displaySales)}
               </h3>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 pt-5 border-t border-slate-50">
-              <div>
-                <p className="text-[10px] font-bold text-slate-400 mb-0.5">
-                  {lang === 'ar' ? 'صافي الربح التقديري' : 'Bénéfice Net'}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-4 border-t border-slate-50">
+              <div className="bg-emerald-50/60 p-3 rounded-2xl border border-emerald-100/60">
+                <p className="text-[10px] font-bold text-emerald-700 mb-0.5">
+                  {lang === 'ar' ? 'مجمل الربح (Gross)' : 'Marge Brute'}
                 </p>
                 <p className="text-lg font-black text-emerald-600 font-mono">
-                  {formatDZD(todayProfit)}
+                  {formatDZD(displayGrossProfit)}
+                </p>
+                <p className="text-[10px] font-bold text-emerald-600/80 mt-0.5 font-mono">
+                  {lang === 'ar'
+                    ? `الهامش: ${displayMarginPercent}%`
+                    : `Marge: ${displayMarginPercent}%`}
                 </p>
               </div>
-              <div>
+
+              {displayExpenses > 0 ? (
+                <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                  <p className="text-[10px] font-bold text-slate-500 mb-0.5">
+                    {lang === 'ar' ? 'صافي الربح (Net)' : 'Bénéfice Net'}
+                  </p>
+                  <p className="text-lg font-black text-slate-800 font-mono">
+                    {formatDZD(displayNetProfit)}
+                  </p>
+                  <p className="text-[10px] font-semibold text-rose-500 mt-0.5 font-mono truncate">
+                    {lang === 'ar'
+                      ? `مصاريف: -${formatDZD(displayExpenses)}`
+                      : `Dépenses: -${formatDZD(displayExpenses)}`}
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                  <p className="text-[10px] font-bold text-slate-400 mb-0.5">
+                    {lang === 'ar' ? 'هامش الربح' : 'Marge %'}
+                  </p>
+                  <p className="text-lg font-black text-indigo-600 font-mono">
+                    {displayMarginPercent}%
+                  </p>
+                  <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+                    {lang === 'ar' ? 'من إجمالي الإيراد' : 'du C.A.'}
+                  </p>
+                </div>
+              )}
+
+              <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100">
                 <p className="text-[10px] font-bold text-slate-400 mb-0.5">
-                  {lang === 'ar' ? 'عدد الفواتير المصدرة' : 'Nombre de Factures'}
+                  {lang === 'ar' ? 'عدد الفواتير' : 'Factures'}
                 </p>
                 <p className="text-lg font-black text-slate-700 font-mono">
-                  {todayInvoices}{' '}
+                  {displayInvoices}{' '}
                   <span className="text-[10px] font-bold text-slate-400">
                     {lang === 'ar' ? 'فاتورة' : 'doc'}
                   </span>
                 </p>
+                <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+                  {lang === 'ar' ? 'عملية مكتملة' : 'finalisées'}
+                </p>
               </div>
+            </div>
+
+            {linesWithoutCost > 0 && (
+              <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200/80 rounded-2xl text-amber-900 text-xs font-bold shadow-sm">
+                <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? `⚠️ تنبيه: يوجد ${linesWithoutCost} بند بيع بدون تكلفة شراء مسجلة — قد يؤدي لتضخيم هامش الربح المحسوب`
+                    : `⚠️ Attention: ${linesWithoutCost} article(s) sans coût d'achat enregistré`}
+                </span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between text-[11px] font-medium text-slate-400 pt-3 border-t border-slate-50 gap-2">
+              <span>
+                {lang === 'ar'
+                  ? '• الأرباح مسجلة على أساس الاستحقاق (تشمل مبيعات الكريدي فور إصدارها)'
+                  : "• Bénéfices comptabilisés à l'engagement (crédit inclus)"}
+              </span>
+              {creditSalesAmount > 0 && (
+                <span className="text-indigo-600 font-bold font-mono">
+                  {lang === 'ar'
+                    ? `مبيعات الكريدي: ${formatDZD(creditSalesAmount)}`
+                    : `Crédit: ${formatDZD(creditSalesAmount)}`}
+                </span>
+              )}
             </div>
           </div>
         </motion.div>

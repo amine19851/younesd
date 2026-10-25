@@ -1,0 +1,365 @@
+const { db: defaultDb } = require('../db');
+const { readJsonMoneyCents, fromCents, toCents, mulCents, subCents } = require('../money');
+const { allocateDiscountCents } = require('../discountAllocation');
+
+const ALGIERS_TZ = 'Africa/Algiers';
+const algiersDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: ALGIERS_TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * Converts any stored date/timestamp string to a YYYY-MM-DD date in Africa/Algiers timezone.
+ * Handles ISO strings ('2026-10-24T23:30:00Z'), space-separated ('2026-10-24 23:30'),
+ * plain YYYY-MM-DD, or missing timezone suffix (treating stored timestamp as UTC).
+ */
+function getAlgiersDate(dateStr) {
+  if (!dateStr) return null;
+  const str = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return str;
+  }
+  let iso = str;
+  if (!iso.includes('T') && iso.includes(' ')) {
+    iso = iso.replace(' ', 'T');
+  }
+  if (!iso.endsWith('Z') && !/[+-]\d{2}(:\d{2})?$/.test(iso)) {
+    iso += 'Z';
+  }
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) {
+    return str.substring(0, 10);
+  }
+  return algiersDateFormatter.format(d);
+}
+
+/**
+ * Returns today's date formatted as YYYY-MM-DD in Africa/Algiers timezone.
+ */
+function getTodayAlgiers() {
+  return algiersDateFormatter.format(new Date());
+}
+
+/**
+ * Computes REAL profit, net revenue, COGS, expenses, and margins for a given date range
+ * in the shop's local timezone (Africa/Algiers).
+ *
+ * Real profit formula:
+ *   real profit = sum over sale lines (net revenue after line/invoice discount)
+ *                 - sum of COGS recorded at sale time (stored cost snapshot per line)
+ *                 - returns (revenue refunded and cost restored).
+ *
+ * Missing cost handling:
+ *   If a sale line has no stored cost (null/undefined/non-positive), it is counted in
+ *   `linesWithoutCost` counter instead of silently assuming 0 cost.
+ *
+ * Credit sales:
+ *   Profit is recognized at sale time (accrual basis), clearly tracked in `creditSalesCount`
+ *   and `creditSalesAmount`.
+ *
+ * Voided sales:
+ *   Cancelled/voided sales (status='cancelled' or isVoided=true) are completely excluded.
+ *
+ * @param {Object} options
+ * @param {string} [options.from] - Start date (YYYY-MM-DD) in Africa/Algiers
+ * @param {string} [options.to] - End date (YYYY-MM-DD) in Africa/Algiers
+ * @param {Object} [options.db] - Database handle (defaults to server db)
+ * @returns {Object} Comprehensive profit, revenue, COGS, expenses and margin summary
+ */
+function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
+  const today = getTodayAlgiers();
+  let fromDate = from ? getAlgiersDate(from) || from : today;
+  let toDate = to ? getAlgiersDate(to) || to : today;
+
+  if (fromDate > toDate) {
+    const tmp = fromDate;
+    fromDate = toDate;
+    toDate = tmp;
+  }
+
+  // To allow SQLite index on `date`, query candidate window: 1 day before fromDate up to toDate 23:59:59
+  const prevDate = new Date(`${fromDate}T00:00:00Z`);
+  prevDate.setUTCDate(prevDate.getUTCDate() - 1);
+  const candidateFrom = prevDate.toISOString().split('T')[0];
+  const candidateTo = `${toDate} 23:59:59`;
+
+  let totalSaleRevenueCents = 0;
+  let totalSaleCogsCents = 0;
+  let salesCount = 0;
+  let linesWithoutCostCount = 0;
+  let creditSalesCount = 0;
+  let creditSalesAmountCents = 0;
+  let corruptedDataCount = 0;
+
+  // 1. Sale documents
+  const salesRows = targetDb
+    .prepare(
+      `SELECT id, type, date, amount, amountCents, status, details, metadata 
+       FROM documents 
+       WHERE type = 'sale' 
+         AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
+         AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+         AND date >= ? AND date <= ?`
+    )
+    .all(candidateFrom, candidateTo);
+
+  for (const row of salesRows) {
+    const algiersDate = getAlgiersDate(row.date);
+    if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
+      continue;
+    }
+
+    let details = {};
+    try {
+      details = JSON.parse(row.details || '{}');
+    } catch {
+      corruptedDataCount++;
+      continue;
+    }
+
+    const cart = Array.isArray(details) ? details : details.cart || [];
+    if (cart.length === 0) continue;
+
+    salesCount++;
+
+    // Track credit (debt) sales (profit recognized at sale time)
+    const isCredit =
+      details.paymentMethod === 'credit' ||
+      details.paymentMethod === 'debt' ||
+      (details.effectiveTotalCents > 0 && details.amountPaidCents === 0);
+    if (isCredit) {
+      creditSalesCount++;
+      creditSalesAmountCents +=
+        row.amountCents || details.effectiveTotalCents || toCents(row.amount || 0);
+    }
+
+    // Check if lines already carry authoritative effectiveLineTotalCents (post-M2/M4 checkout)
+    const hasEffectiveTotals = cart.every(
+      item => item.effectiveLineTotalCents != null && Number.isInteger(item.effectiveLineTotalCents)
+    );
+
+    let lineRevenuesCents = [];
+    if (hasEffectiveTotals) {
+      lineRevenuesCents = cart.map(item => item.effectiveLineTotalCents);
+    } else {
+      // Calculate subtotals and allocate discounts proportionally across lines
+      const subtotals = cart.map(item => {
+        const qty = Number(item.qty) || 0;
+        const priceCents = readJsonMoneyCents(item, 'priceCents', 'price');
+        return mulCents(priceCents, qty);
+      });
+
+      const docDiscountCents =
+        details.discountCents != null
+          ? details.discountCents
+          : details.globalDiscountCents != null
+            ? details.globalDiscountCents
+            : details.globalDiscount != null
+              ? toCents(details.globalDiscount)
+              : 0;
+
+      let allocatedDiscounts = [];
+      if (docDiscountCents > 0) {
+        try {
+          allocatedDiscounts = allocateDiscountCents(subtotals, docDiscountCents);
+        } catch {
+          allocatedDiscounts = new Array(cart.length).fill(0);
+        }
+      } else {
+        allocatedDiscounts = new Array(cart.length).fill(0);
+      }
+
+      lineRevenuesCents = cart.map((item, idx) => {
+        const lineGross = subtotals[idx];
+        if (item.discountAllocCents != null && Number.isInteger(item.discountAllocCents)) {
+          return subCents(lineGross, item.discountAllocCents);
+        }
+        if (item.discountCents != null && Number.isInteger(item.discountCents)) {
+          return subCents(lineGross, item.discountCents);
+        }
+        if (item.discount != null && Number.isFinite(Number(item.discount))) {
+          return subCents(lineGross, toCents(Number(item.discount)));
+        }
+        return subCents(lineGross, allocatedDiscounts[idx] || 0);
+      });
+    }
+
+    // Process line COGS and missing-cost detection
+    for (let i = 0; i < cart.length; i++) {
+      const item = cart[i];
+      const qty = Number(item.qty) || 0;
+      if (qty <= 0) continue;
+
+      const lineRevenue = lineRevenuesCents[i] || 0;
+      totalSaleRevenueCents += lineRevenue;
+
+      // Has a stored cost at sale time?
+      const hasStoredCost =
+        (item.costCents != null && Number.isFinite(item.costCents) && item.costCents > 0) ||
+        (item.cost != null && Number.isFinite(Number(item.cost)) && Number(item.cost) > 0);
+
+      if (hasStoredCost) {
+        const unitCostCents = readJsonMoneyCents(item, 'costCents', 'cost');
+        totalSaleCogsCents += mulCents(unitCostCents, qty);
+      } else {
+        // Missing cost: track in separate counter, DO NOT silently guess from catalog
+        linesWithoutCostCount++;
+        // line COGS treated as 0
+      }
+    }
+  }
+
+  // 2. Return documents (refunds and COGS restorations)
+  const returnsRows = targetDb
+    .prepare(
+      `SELECT id, type, date, amount, amountCents, status, details, metadata 
+       FROM documents 
+       WHERE type = 'return' 
+         AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
+         AND date >= ? AND date <= ?`
+    )
+    .all(candidateFrom, candidateTo);
+
+  let totalReturnRefundCents = 0;
+  let totalReturnRestoredCogsCents = 0;
+  let returnsCount = 0;
+
+  for (const row of returnsRows) {
+    const algiersDate = getAlgiersDate(row.date);
+    if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
+      continue;
+    }
+
+    let details = {};
+    try {
+      details = JSON.parse(row.details || '{}');
+    } catch {
+      corruptedDataCount++;
+      continue;
+    }
+
+    const items = details.items || [];
+    let rowRefundCents = 0;
+    let rowCogsCents = 0;
+
+    for (const it of items) {
+      const lineRefund = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
+      const lineCogs = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
+      rowRefundCents += lineRefund;
+      rowCogsCents += lineCogs;
+    }
+
+    if (items.length === 0) {
+      rowRefundCents = row.amountCents || toCents(row.amount || 0);
+    }
+
+    totalReturnRefundCents += rowRefundCents;
+    totalReturnRestoredCogsCents += rowCogsCents;
+    returnsCount++;
+  }
+
+  // 3. Operating expenses in the period
+  let totalExpensesCents = 0;
+  try {
+    const expenseRows = targetDb
+      .prepare(
+        `SELECT id, amountCents, date 
+         FROM expenses 
+         WHERE date >= ? AND date <= ?`
+      )
+      .all(candidateFrom, candidateTo);
+
+    for (const row of expenseRows) {
+      const algiersDate = getAlgiersDate(row.date);
+      if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
+        continue;
+      }
+      totalExpensesCents += row.amountCents || 0;
+    }
+  } catch {
+    // ignore if table not present in test db
+  }
+
+  // 4. Supplier Purchases in the period (for cash flow reference)
+  let totalPurchasesCents = 0;
+  try {
+    const purchaseRows = targetDb
+      .prepare(
+        `SELECT totalAmountCents, date, status 
+         FROM supplier_invoices 
+         WHERE (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
+           AND date >= ? AND date <= ?`
+      )
+      .all(candidateFrom, candidateTo);
+
+    for (const row of purchaseRows) {
+      const algiersDate = getAlgiersDate(row.date);
+      if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
+        continue;
+      }
+      totalPurchasesCents += row.totalAmountCents || 0;
+    }
+  } catch {
+    // ignore if table not present in test db
+  }
+
+  // 5. Final profit and margin derivations
+  const netRevenueCents = totalSaleRevenueCents - totalReturnRefundCents;
+  const netCogsCents = totalSaleCogsCents - totalReturnRestoredCogsCents;
+  const grossProfitCents = netRevenueCents - netCogsCents;
+  const netProfitCents = grossProfitCents - totalExpensesCents;
+
+  const revenue = fromCents(netRevenueCents);
+  const cogs = fromCents(netCogsCents);
+  const grossProfit = fromCents(grossProfitCents);
+  const profit = grossProfit; // backwards compatibility with existing consumers
+  const expenses = fromCents(totalExpensesCents);
+  const netProfit = fromCents(netProfitCents);
+  const returnsTotal = fromCents(totalReturnRefundCents);
+  const totalPurchases = fromCents(totalPurchasesCents);
+  const cashFlow = fromCents(netRevenueCents - totalPurchasesCents - totalExpensesCents);
+
+  const margin = netRevenueCents > 0 ? grossProfitCents / netRevenueCents : 0;
+  const marginPercent =
+    netRevenueCents > 0 ? Number(((grossProfitCents / netRevenueCents) * 100).toFixed(2)) : 0;
+
+  return {
+    from: fromDate,
+    to: toDate,
+    revenue,
+    revenueCents: netRevenueCents,
+    cogs,
+    cogsCents: netCogsCents,
+    grossProfit,
+    grossProfitCents,
+    profit,
+    profitCents: grossProfitCents,
+    expenses,
+    expensesCents: totalExpensesCents,
+    netProfit,
+    netProfitCents,
+    margin,
+    marginPercent,
+    salesCount,
+    returnsCount,
+    returnsTotal,
+    returnsTotalCents: totalReturnRefundCents,
+    totalPurchases,
+    totalPurchasesCents,
+    cashFlow,
+    linesWithoutCost: linesWithoutCostCount,
+    hasMissingCost: linesWithoutCostCount > 0,
+    creditSalesCount,
+    creditSalesAmount: fromCents(creditSalesAmountCents),
+    creditSalesAmountCents,
+    corruptedDataCount,
+  };
+}
+
+module.exports = {
+  calculateProfit,
+  getAlgiersDate,
+  getTodayAlgiers,
+};
