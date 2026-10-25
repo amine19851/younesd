@@ -22,6 +22,10 @@ import { useStore } from '../store/useStore';
 import { useServerConnection } from '../hooks/useServerConnection';
 import { SyncIndicator } from './SyncIndicator';
 import { BackupStatusBanner } from './BackupStatusBanner';
+import { useUnsentCount } from '../db/outbox';
+import { UnsentSalesBadge } from './UnsentSalesBadge';
+import { LogoutWarningModal } from './LogoutWarningModal';
+import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard';
 
 const menuItems = [
   { id: 'dashboard', icon: LayoutDashboard, color: '#6366f1' },
@@ -58,6 +62,19 @@ export default function Layout({
   const currentUser = useStore(state => state.currentUser);
 
   useServerConnection();
+
+  const unsentCount = useUnsentCount();
+  useBeforeUnloadGuard(unsentCount);
+
+  const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
+
+  const handleLogoutClick = () => {
+    if (unsentCount > 0) {
+      setIsLogoutModalOpen(true);
+    } else {
+      onLogout();
+    }
+  };
 
   const [time, setTime] = useState(now);
   const [showQRModal, setShowQRModal] = useState(false);
@@ -151,6 +168,9 @@ export default function Layout({
 
           {/* Right Side: Controls */}
           <div className="flex items-center gap-3 h-full">
+            {/* Unsent Sales Badge (ARCH-1 PR1) */}
+            <UnsentSalesBadge lang={lang} />
+
             {/* Live Clock */}
             <div className="hidden lg:flex items-center px-3 py-1.5 bg-white rounded-lg border border-slate-200/60 shadow-sm font-mono text-[11px] font-bold text-slate-500">
               {time.toLocaleTimeString('fr-DZ')}
@@ -197,7 +217,8 @@ export default function Layout({
                 {(currentUser?.fullName || currentUser?.fullName || 'A').charAt(0)}
               </div>
               <button
-                onClick={onLogout}
+                data-testid="logout-button"
+                onClick={handleLogoutClick}
                 title={t.logout}
                 className="w-9 h-9 ml-1 rounded-xl bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center justify-center transition-all shadow-sm group"
               >
@@ -359,7 +380,8 @@ export default function Layout({
                     </div>
                   </div>
                   <button
-                    onClick={onLogout}
+                    data-testid="drawer-logout-button"
+                    onClick={handleLogoutClick}
                     title={t.logout}
                     className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center justify-center transition-all shadow-sm group"
                   >
@@ -393,6 +415,18 @@ export default function Layout({
           </>
         )}
       </AnimatePresence>
+
+      {/* Logout Warning Guard Modal (ARCH-1 PR1) */}
+      <LogoutWarningModal
+        isOpen={isLogoutModalOpen}
+        unsentCount={unsentCount}
+        onClose={() => setIsLogoutModalOpen(false)}
+        onConfirm={() => {
+          setIsLogoutModalOpen(false);
+          onLogout();
+        }}
+        lang={lang}
+      />
     </div>
   );
 }

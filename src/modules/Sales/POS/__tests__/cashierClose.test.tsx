@@ -8,7 +8,11 @@ import { apiFetch } from '../../../../api/client';
 vi.mock('../../../../shared/utils/audioUtils', () => ({
   posSounds: { playRemove: vi.fn(), playSuccess: vi.fn(), playError: vi.fn() },
 }));
-vi.mock('../../../../db/outbox', () => ({ enqueue: vi.fn() }));
+vi.mock('../../../../db/outbox', () => ({
+  enqueue: vi.fn(),
+  useUnsentCount: vi.fn(() => 0),
+  getUnsentCount: vi.fn().mockResolvedValue(0),
+}));
 vi.mock('../../../../api/client', () => ({
   apiFetch: vi.fn(),
   CustomersAPI: { fetchAll: vi.fn().mockResolvedValue([]) },

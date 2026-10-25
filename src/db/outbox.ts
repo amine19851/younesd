@@ -2,6 +2,7 @@ import { db } from './database';
 import { getApiBase, getApiToken } from '../api/client';
 import toast from 'react-hot-toast';
 import { uuid } from '../lib/uuid';
+import { useLiveQuery } from 'dexie-react-hooks';
 
 export type OutboxStatus =
   | 'pending'
@@ -268,6 +269,21 @@ export async function migrateLegacyQueue(): Promise<void> {
 
 export async function pendingCount(): Promise<number> {
   return db.outbox.where('status').anyOf('pending', 'failed', 'inflight').count();
+}
+
+/**
+ * Returns the total count of unsent items in the outbox (all items currently in the queue,
+ * including pending, inflight, failed, blocked, and deadletter items).
+ */
+export async function getUnsentCount(): Promise<number> {
+  return db.outbox.count();
+}
+
+/**
+ * Live React hook that updates whenever the outbox table changes in Dexie.
+ */
+export function useUnsentCount(): number {
+  return useLiveQuery(() => db.outbox.count(), [], 0);
 }
 
 if (typeof window !== 'undefined') {

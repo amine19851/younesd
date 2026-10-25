@@ -30,6 +30,7 @@ import { CustomersAPI, CartsAPI } from '../../../api/client';
 import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
 import HeldCartsPanel from './HeldCartsPanel';
+import { UnsentSalesBadge } from '../../../components/UnsentSalesBadge';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -483,6 +484,7 @@ export default function POSModule({
             />
             {currentShift ? `الوردية: ${currentShift.cashier}` : 'افتح الوردية'}
           </button>
+          <UnsentSalesBadge lang={_lang} />
           <button
             onClick={handleHoldSale}
             disabled={cartLogic.cart.length === 0}
