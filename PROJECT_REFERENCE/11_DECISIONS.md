@@ -692,8 +692,14 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 ## ADR-STOCK-LEDGER-01 — Atomic stock ledger entries, fail-closed error propagation, and strict validation (STOCK-LEDGER-1)
 
 **Date:** 2026-10-23
-**Status:** Proposed (NOT Accepted)
-**Accepted by:** Pending Owner Approval
+**Status:** Accepted
+**Accepted by:** Owner (written approval 2026-10-25)
+**Decisions Confirmed by Owner (2026-10-25):**
+
+1. Fractional qty accepted (finite non-zero, 1e-6 invariant tolerance).
+2. A ledger write failure BLOCKS the whole operation (transaction rollback, HTTP 500 LEDGER_WRITE_FAILED + Arabic message per route).
+3. voucherType is a closed enum of the 8 live strings.
+4. Product merge (productMergeService) is OUT of scope -> STOCK-MERGE-01.
 
 **Context:**
 
