@@ -3,7 +3,9 @@ const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { validateProduct } = require('../middleware/validate');
 const router = express.Router();
-const { db, recordStockLedgerEntry } = require('../db');
+const dbModule = require('../db');
+const { db } = dbModule;
+const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { idem } = require('../services/idempotencyService');
 const { io } = require('./ioShim');
 const { normalizeSalePriceDinars, validatePricing } = require('../money');
@@ -170,24 +172,26 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
         newProductId = info.lastInsertRowid;
       }
       if (p.shopStock && p.shopStock > 0) {
-        recordStockLedgerEntry(
-          newProductId,
-          'shop',
-          p.shopStock,
-          p.buyPrice || 0,
-          'Manual Adjustment',
-          'Initial Stock'
-        );
+        dbModule.recordStockLedgerEntry(db, {
+          productId: newProductId,
+          location: 'shop',
+          qtyChange: p.shopStock,
+          valuationRate: p.buyPrice || 0,
+          voucherType: 'Manual Adjustment',
+          voucherRef: 'Initial Stock',
+          createdBy: req.user?.username || 'system',
+        });
       }
       if (p.warehouseStock && p.warehouseStock > 0) {
-        recordStockLedgerEntry(
-          newProductId,
-          'warehouse',
-          p.warehouseStock,
-          p.buyPrice || 0,
-          'Manual Adjustment',
-          'Initial Stock'
-        );
+        dbModule.recordStockLedgerEntry(db, {
+          productId: newProductId,
+          location: 'warehouse',
+          qtyChange: p.warehouseStock,
+          valuationRate: p.buyPrice || 0,
+          voucherType: 'Manual Adjustment',
+          voucherRef: 'Initial Stock',
+          createdBy: req.user?.username || 'system',
+        });
       }
       newProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(newProductId);
 
@@ -201,6 +205,12 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
     io.emit('products_delta', [newProduct]);
     res.json({ success: true, product: newProduct, idMap });
   } catch (error) {
+    if (isStockLedgerError(error)) {
+      return res.status(500).json({
+        error: 'فشل تسجيل الرصيد الافتتاحي للمنتج في دفتر المخزون.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
       if (req.body.idempotencyKey) {
         const again = idem.findOp(req.body.idempotencyKey);
@@ -294,16 +304,26 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
         const warehouseDiff = (p.warehouseStock || 0) - (oldProduct.warehouseStock || 0);
 
         if (shopDiff !== 0) {
-          recordStockLedgerEntry(id, 'shop', shopDiff, p.buyPrice || 0, 'Manual Adjustment');
+          dbModule.recordStockLedgerEntry(db, {
+            productId: id,
+            location: 'shop',
+            qtyChange: shopDiff,
+            valuationRate: p.buyPrice || 0,
+            voucherType: 'Manual Adjustment',
+            voucherRef: null,
+            createdBy: req.user?.username || 'system',
+          });
         }
         if (warehouseDiff !== 0) {
-          recordStockLedgerEntry(
-            id,
-            'warehouse',
-            warehouseDiff,
-            p.buyPrice || 0,
-            'Manual Adjustment'
-          );
+          dbModule.recordStockLedgerEntry(db, {
+            productId: id,
+            location: 'warehouse',
+            qtyChange: warehouseDiff,
+            valuationRate: p.buyPrice || 0,
+            voucherType: 'Manual Adjustment',
+            voucherRef: null,
+            createdBy: req.user?.username || 'system',
+          });
         }
       }
 
@@ -312,6 +332,12 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
     io.emit('products_delta', [updatedProduct]);
     res.json({ success: true, product: updatedProduct });
   } catch (error) {
+    if (isStockLedgerError(error)) {
+      return res.status(500).json({
+        error: 'فشل تعديل رصيد المخزون في دفتر المخزون.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
     res.status(500).json({ error: error.message });
   }
 });

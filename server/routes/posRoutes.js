@@ -5,7 +5,9 @@ const posService = require('../services/posService');
 const AppError = require('../errors/AppError');
 const EPS = 1e-6;
 const { ceilToDinarCents } = require('../settlementRounding');
-const { db, recordStockLedgerEntry } = require('../db');
+const dbModule = require('../db');
+const { db } = dbModule;
+const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { requireRole, requireAuth } = require('../middleware/auth');
 const { validateCheckout } = require('../middleware/validate');
 const { cancelSaleInvoice } = require('../services/invoiceCancellationService');
@@ -234,6 +236,14 @@ router.post(
         manualRefundRequired: cancelResult.manualRefundRequired,
       });
     } catch (error) {
+      if (isStockLedgerError(error)) {
+        return res.status(500).json({
+          success: false,
+          code: 'LEDGER_WRITE_FAILED',
+          error: 'فشل عكس حركة المخزون لإلغاء الفاتورة؛ تم إلغاء العملية بالكامل.',
+        });
+      }
+
       if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
         const again = db
           .prepare('SELECT * FROM invoice_cancellations WHERE idempotencyKey = ?')
@@ -480,14 +490,15 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         updateStockStmt.run(update.returnQty, update.productId);
         upsertDailySalesReturn.run(update.productId, todayStr, -update.returnQty);
 
-        recordStockLedgerEntry(
-          update.productId,
-          'shop',
-          update.returnQty,
-          update.cost,
-          'Sales Return',
-          docId
-        );
+        dbModule.recordStockLedgerEntry(db, {
+          productId: update.productId,
+          location: 'shop',
+          qtyChange: update.returnQty,
+          valuationRate: update.cost,
+          voucherType: 'Sales Return',
+          voucherRef: docId,
+          createdBy: req.user?.username || 'system',
+        });
         updatedProducts.push(getProductStmt.get(update.productId));
       });
 
@@ -641,6 +652,12 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       forcedCreditOverride: Boolean(resultDoc.metadata?.forcedCreditOverride),
     });
   } catch (error) {
+    if (isStockLedgerError(error)) {
+      return res.status(500).json({
+        error: 'فشل تسجيل إرجاع المخزون في الدفتر؛ تم إلغاء عملية المرتجع.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
       const again = db
         .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
@@ -681,6 +698,13 @@ router.post(
       const result = posService.createSale(req.body, { db, req, io, broadcastLiveTicker });
       res.json(result);
     } catch (err) {
+      if (isStockLedgerError(err)) {
+        return res.status(500).json({
+          error:
+            'فشل تسجيل حركة المخزون في الدفتر؛ تم إلغاء عملية البيع بالكامل لضمان سلامة المخزون.',
+          code: 'LEDGER_WRITE_FAILED',
+        });
+      }
       if (err instanceof AppError) {
         const payload = { error: err.message, code: err.code };
         if (err.field) payload.field = err.field;

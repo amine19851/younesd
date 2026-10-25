@@ -82,33 +82,149 @@ function seedInitialAdmin() {
 
 seedInitialAdmin();
 
-// Helper to record stock ledger entry
-function recordStockLedgerEntry(
-  productId,
-  location,
-  qtyChange,
-  valuationRate,
-  voucherType,
-  voucherRef,
-  createdBy
-) {
-  try {
-    const stmt = db.prepare(`
-      INSERT INTO stock_ledger (product_id, location, qty_change, valuation_rate, voucher_type, voucher_ref, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-    stmt.run(
-      productId,
-      location,
-      qtyChange,
-      valuationRate,
-      voucherType,
-      voucherRef || null,
-      createdBy || null
+const { InvalidStockLedgerInputError } = require('./errors/stockLedgerErrors');
+
+const VALID_VOUCHER_TYPES = new Set([
+  'Sales Invoice',
+  'Sales Invoice - Composite Component',
+  'Purchase Receipt',
+  'Sales Return',
+  'Manual Adjustment',
+  'Stock Reconciliation',
+  'Sales Invoice Cancel',
+  'تصحيح',
+]);
+
+// Helper to record stock ledger entry (ADR-STOCK-LEDGER-01)
+function recordStockLedgerEntry(dbHandle, options) {
+  if (!dbHandle || typeof dbHandle.prepare !== 'function') {
+    throw new InvalidStockLedgerInputError(
+      'DB_HANDLE_REQUIRED',
+      'A valid database handle must be provided.'
     );
-  } catch (err) {
-    console.error('Error logging stock ledger entry:', err);
   }
+  if (!dbHandle.inTransaction) {
+    throw new InvalidStockLedgerInputError(
+      'TRANSACTION_REQUIRED',
+      'Stock ledger entries must be recorded within an active database transaction.'
+    );
+  }
+
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new InvalidStockLedgerInputError(
+      'OPTIONS_REQUIRED',
+      'Options object must be provided to recordStockLedgerEntry.'
+    );
+  }
+
+  const {
+    productId,
+    location,
+    qtyChange,
+    valuationRateCents,
+    valuationRate,
+    voucherType,
+    voucherRef,
+    createdBy,
+  } = options;
+
+  // 1. Validate productId: safe integer > 0
+  if (typeof productId !== 'number' || !Number.isSafeInteger(productId) || productId <= 0) {
+    throw new InvalidStockLedgerInputError(
+      'INVALID_PRODUCT_ID',
+      `productId must be a positive safe integer. Received: ${productId}`
+    );
+  }
+
+  // 2. Validate location: 'shop' | 'warehouse'
+  if (location !== 'shop' && location !== 'warehouse') {
+    throw new InvalidStockLedgerInputError(
+      'INVALID_LOCATION',
+      `location must be 'shop' or 'warehouse'. Received: ${location}`
+    );
+  }
+
+  // 3. Validate qtyChange: finite non-zero number
+  if (typeof qtyChange !== 'number' || !Number.isFinite(qtyChange) || qtyChange === 0) {
+    throw new InvalidStockLedgerInputError(
+      'INVALID_QTY_CHANGE',
+      `qtyChange must be a finite non-zero number. Received: ${qtyChange}`
+    );
+  }
+
+  // 4. Validate valuation rates: conflict check & resolution
+  if (valuationRateCents !== undefined && valuationRate !== undefined) {
+    throw new InvalidStockLedgerInputError(
+      'VALUATION_RATE_CONFLICT',
+      'Cannot specify both valuationRateCents and valuationRate; specify valuationRateCents (preferred) or valuationRate.'
+    );
+  }
+
+  let finalCents = 0;
+  let finalRate = 0;
+
+  if (valuationRateCents !== undefined && valuationRateCents !== null) {
+    if (
+      typeof valuationRateCents !== 'number' ||
+      !Number.isSafeInteger(valuationRateCents) ||
+      valuationRateCents < 0
+    ) {
+      throw new InvalidStockLedgerInputError(
+        'INVALID_VALUATION_RATE',
+        `valuationRateCents must be a non-negative safe integer. Received: ${valuationRateCents}`
+      );
+    }
+    finalCents = valuationRateCents;
+    finalRate = finalCents / 100;
+  } else if (valuationRate !== undefined && valuationRate !== null) {
+    if (typeof valuationRate !== 'number' || !Number.isFinite(valuationRate) || valuationRate < 0) {
+      throw new InvalidStockLedgerInputError(
+        'INVALID_VALUATION_RATE',
+        `valuationRate must be a non-negative finite number. Received: ${valuationRate}`
+      );
+    }
+    finalRate = valuationRate;
+    finalCents = Math.round(finalRate * 100);
+  }
+
+  // 5. Validate voucherType: closed enum of 8 live strings
+  if (typeof voucherType !== 'string' || !VALID_VOUCHER_TYPES.has(voucherType)) {
+    throw new InvalidStockLedgerInputError(
+      'INVALID_VOUCHER_TYPE',
+      `voucherType must be one of allowed strings: ${Array.from(VALID_VOUCHER_TYPES).join(', ')}. Received: ${voucherType}`
+    );
+  }
+
+  // 6. Sanitize voucherRef and createdBy
+  const cleanRef =
+    voucherRef !== undefined && voucherRef !== null ? String(voucherRef).trim() : null;
+  const cleanCreatedBy =
+    createdBy !== undefined && createdBy !== null ? String(createdBy).trim() : 'system';
+
+  // 7. Write both columns explicitly to eliminate trigger churn and float divergence
+  const stmt = dbHandle.prepare(`
+    INSERT INTO stock_ledger (
+      product_id,
+      location,
+      qty_change,
+      valuation_rate,
+      voucher_type,
+      voucher_ref,
+      created_by,
+      "valuationRateCents"
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  stmt.run(
+    productId,
+    location,
+    qtyChange,
+    finalRate,
+    voucherType,
+    cleanRef || null,
+    cleanCreatedBy || 'system',
+    finalCents
+  );
 }
 
 // 3) Removed legacy customers, products, and inventory_adjustments schema migrations

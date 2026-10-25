@@ -1,7 +1,9 @@
 const express = require('express');
 const { requireRole } = require('../middleware/auth');
 const router = express.Router();
-const { db, recordStockLedgerEntry } = require('../db');
+const dbModule = require('../db');
+const { db } = dbModule;
+const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { idem } = require('../services/idempotencyService');
 const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
@@ -76,14 +78,15 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
           existing.id
         );
         if (qtyAdded > 0) {
-          recordStockLedgerEntry(
-            existing.id,
-            'shop',
-            qtyAdded,
-            p.buyPrice || 0,
-            'Purchase Receipt',
-            docId
-          );
+          dbModule.recordStockLedgerEntry(db, {
+            productId: existing.id,
+            location: 'shop',
+            qtyChange: qtyAdded,
+            valuationRate: p.buyPrice || 0,
+            voucherType: 'Purchase Receipt',
+            voucherRef: docId,
+            createdBy: req.user?.username || 'system',
+          });
         }
 
         if (p.batchNumber && p.expiryDate) {
@@ -178,6 +181,12 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
     }
     res.json({ success: true, document: resultDoc, idMap });
   } catch (error) {
+    if (isStockLedgerError(error)) {
+      return res.status(500).json({
+        error: 'فشل تسجيل حركة المخزون لفاتورة الشراء؛ تم إلغاء العملية.',
+        code: 'LEDGER_WRITE_FAILED',
+      });
+    }
     if (error && error.code === 'INVALID_QTY') {
       return res.status(400).json({ success: false, code: 'INVALID_QTY', error: 'كمية غير صالحة' });
     }
