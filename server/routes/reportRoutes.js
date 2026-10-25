@@ -3,9 +3,10 @@ const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { readMoneyCents, fromCents, readJsonMoneyCents, mulCents } = require('../money');
+const { calculateProfit, getTodayAlgiers } = require('../services/profitService');
 
 function getRange(req) {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getTodayAlgiers();
   return { from: String(req.query.from || today), to: String(req.query.to || today) };
 }
 
@@ -13,91 +14,8 @@ function getRange(req) {
 router.get('/reports/summary', requireRole('admin'), (req, res) => {
   try {
     const { from, to } = getRange(req);
-    const sales = db
-      .prepare(
-        "SELECT id, details FROM documents WHERE type='sale' AND (status IS NULL OR status != 'cancelled') AND date(date) BETWEEN ? AND ?"
-      )
-      .all(from, to);
-    let revenueCents = 0,
-      cogsCents = 0,
-      salesCount = 0,
-      corruptedDataCount = 0;
-    for (const row of sales) {
-      let d = {};
-      try {
-        d = JSON.parse(row.details || '{}');
-      } catch (err) {
-        console.error(
-          `[REPORT] JSON parse error in sale document ${row.id || 'unknown'}:`,
-          err.message
-        );
-        corruptedDataCount++;
-      }
-      const cart = Array.isArray(d) ? d : d.cart || [];
-      if (cart.length) salesCount++;
-      for (const it of cart) {
-        const qty = Number(it.qty) || 0;
-        const linePriceCents = readJsonMoneyCents(it, 'priceCents', 'price');
-        const lineCostCents = readJsonMoneyCents(it, 'costCents', 'cost');
-        revenueCents += mulCents(linePriceCents, qty);
-        cogsCents += mulCents(lineCostCents, qty);
-      }
-    }
-    const returns = db
-      .prepare(
-        "SELECT id, details FROM documents WHERE type='return' AND date(date) BETWEEN ? AND ?"
-      )
-      .all(from, to);
-    let returnsTotalCents = 0;
-    for (const row of returns) {
-      let d = {};
-      try {
-        d = JSON.parse(row.details || '{}');
-      } catch (err) {
-        console.error(
-          `[REPORT] JSON parse error in return document ${row.id || 'unknown'}:`,
-          err.message
-        );
-        corruptedDataCount++;
-      }
-      for (const it of d.items || []) {
-        const lineRefundCents = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
-        const lineCogsCents = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
-        revenueCents -= lineRefundCents;
-        cogsCents -= lineCogsCents;
-        returnsTotalCents += lineRefundCents;
-      }
-    }
-    // Purchases from Supplier Invoices
-    const purchases = db
-      .prepare(
-        "SELECT totalAmountCents FROM supplier_invoices WHERE status != 'cancelled' AND date(date) BETWEEN ? AND ?"
-      )
-      .all(from, to);
-    let totalPurchasesCents = 0;
-    for (const row of purchases) {
-      totalPurchasesCents += row.totalAmountCents || 0;
-    }
-
-    const profitCents = revenueCents - cogsCents;
-    const cashFlowCents = revenueCents - returnsTotalCents - totalPurchasesCents;
-    const revenue = fromCents(revenueCents);
-    const profit = fromCents(profitCents);
-    const totalPurchases = fromCents(totalPurchasesCents);
-    const cashFlow = fromCents(cashFlowCents);
-    res.json({
-      from,
-      to,
-      revenue,
-      cogs: fromCents(cogsCents),
-      profit,
-      margin: revenue > 0 ? profit / revenue : 0,
-      salesCount,
-      returnsTotal: fromCents(returnsTotalCents),
-      totalPurchases,
-      cashFlow,
-      corruptedDataCount,
-    });
+    const summary = calculateProfit({ from, to, db });
+    res.json(summary);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

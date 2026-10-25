@@ -8,9 +8,18 @@ export const ReportSummarySchema = z
     revenue: cents,
     cogs: cents,
     profit: cents,
+    grossProfit: cents.optional(),
+    netProfit: cents.optional(),
+    expenses: cents.optional(),
     margin: z.coerce.number().catch(0),
+    marginPercent: z.coerce.number().optional(),
     salesCount: int,
     returnsTotal: cents,
+    returnsCount: int.optional(),
+    linesWithoutCost: int.optional(),
+    hasMissingCost: z.boolean().optional(),
+    creditSalesCount: int.optional(),
+    creditSalesAmount: cents.optional(),
   })
   .passthrough();
 
