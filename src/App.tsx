@@ -349,6 +349,20 @@ function App() {
     initDB();
   }, [loadData]);
 
+  // طلب ترخيص التخزين الدائم (Storage Persistence) لحماية بيانات IndexedDB والصندوق الصادر (ARCH-1 PR1)
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      navigator.storage
+        .persist()
+        .then(persisted => {
+          logger.info(`[Storage] Persistent storage granted: ${persisted}`);
+        })
+        .catch(err => {
+          logger.warn('[Storage] navigator.storage.persist() failed:', err);
+        });
+    }
+  }, []);
+
   // تحديث الإعدادات عند تغير حالة المخزون السالب
   useEffect(() => {
     updateSettings({ allowNegativeStock });

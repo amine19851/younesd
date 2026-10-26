@@ -38,6 +38,7 @@ vi.mock('../database', () => {
           const idx = store.findIndex((i: MockStoredItem) => i.id === id);
           if (idx > -1) store.splice(idx, 1);
         }),
+        count: vi.fn(async () => store.length),
         where: vi.fn(() => ({
           equals: vi.fn((val: OutboxItem['status']) => ({
             toArray: vi.fn(async () => {
