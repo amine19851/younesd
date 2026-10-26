@@ -380,7 +380,19 @@ export type BackupStatus = {
   offsiteMissing: boolean;
 };
 
+export type ManualBackupResponse = {
+  success: boolean;
+  message: string;
+  file: string;
+};
+
 export const SystemAPI = {
   getBackupStatus: () =>
     apiFetch<BackupStatus>('/api/system/backup-status', { retries: 0, timeoutMs: 5000 }),
+  createBackup: () =>
+    apiFetch<ManualBackupResponse>('/api/backup', {
+      method: 'POST',
+      retries: 0,
+      timeoutMs: 30000,
+    }),
 };
