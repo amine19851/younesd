@@ -2,6 +2,14 @@ import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
 import { Percent, Coins, ReceiptText, TrendingUp, Save, Loader2 } from 'lucide-react';
 
+function validatePercent(raw: string, emptyMsg: string, rangeMsg: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return emptyMsg;
+  const num = Number(trimmed);
+  if (Number.isNaN(num) || num < 0 || num > 100) return rangeMsg;
+  return undefined;
+}
+
 export default function TaxesSettings() {
   const settings = useStore(state => state.settings);
   const saveSettings = useStore(state => state.saveSettings);
@@ -9,23 +17,60 @@ export default function TaxesSettings() {
   const [isSaving, setIsSaving] = useState(false);
   const [form, setForm] = useState({
     currency: (settings.currency as string) || 'د.ج',
-    taxPercent: Number(settings.taxPercent ?? 0),
-    creditMarkupPct: Number(settings.creditMarkupPct ?? 5),
+    taxPercent: String(settings.taxPercent ?? 0),
+    creditMarkupPct: String(settings.creditMarkupPct ?? 5),
     invoiceFooter: (settings.invoiceFooter as string) || '',
   });
+
+  const [errors, setErrors] = useState<{
+    creditMarkupPct?: string;
+    taxPercent?: string;
+  }>({});
+
+  const validate = (): boolean => {
+    const nextErrors: { creditMarkupPct?: string; taxPercent?: string } = {};
+
+    const markupErr = validatePercent(
+      form.creditMarkupPct,
+      'يرجى إدخال نسبة هامش البيع بالآجل',
+      'يجب أن تكون النسبة بين 0 و 100%'
+    );
+    if (markupErr) nextErrors.creditMarkupPct = markupErr;
+
+    const taxErr = validatePercent(
+      form.taxPercent,
+      'يرجى إدخال نسبة الضريبة',
+      'يجب أن تكون نسبة الضريبة بين 0 و 100%'
+    );
+    if (taxErr) nextErrors.taxPercent = taxErr;
+
+    setErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
+
+    if (!validate()) {
+      return;
+    }
+
     setIsSaving(true);
 
-    const res = await saveSettings(form);
+    const res = await saveSettings({
+      currency: form.currency,
+      taxPercent: Number(form.taxPercent),
+      creditMarkupPct: Number(form.creditMarkupPct),
+      invoiceFooter: form.invoiceFooter,
+    });
+
     if (!res.success) {
       // Revert to store settings on failure
       setForm({
         currency: (settings.currency as string) || 'د.ج',
-        taxPercent: Number(settings.taxPercent ?? 0),
-        creditMarkupPct: Number(settings.creditMarkupPct ?? 5),
+        taxPercent: String(settings.taxPercent ?? 0),
+        creditMarkupPct: String(settings.creditMarkupPct ?? 5),
         invoiceFooter: (settings.invoiceFooter as string) || '',
       });
     }
@@ -35,6 +80,7 @@ export default function TaxesSettings() {
   return (
     <form
       onSubmit={handleSubmit}
+      noValidate
       className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6"
       dir="rtl"
     >
@@ -76,20 +122,29 @@ export default function TaxesSettings() {
               max="100"
               step="0.1"
               value={form.creditMarkupPct}
-              onChange={e =>
-                setForm(prev => ({
-                  ...prev,
-                  creditMarkupPct: isNaN(parseFloat(e.target.value))
-                    ? 0
-                    : parseFloat(e.target.value),
-                }))
-              }
-              className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-colors"
+              onChange={e => {
+                const val = e.target.value;
+                setForm(prev => ({ ...prev, creditMarkupPct: val }));
+                if (errors.creditMarkupPct) {
+                  setErrors(prev => ({ ...prev, creditMarkupPct: undefined }));
+                }
+              }}
+              className={`w-full bg-slate-50 border rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 transition-colors ${
+                errors.creditMarkupPct
+                  ? 'border-red-400 focus:ring-red-500/50 focus:border-red-500'
+                  : 'border-slate-200 focus:ring-indigo-500/50 focus:border-indigo-500'
+              } text-slate-800`}
               dir="ltr"
             />
-            <p className="text-xs text-slate-500 mt-1">
-              النسبة المضافة تلقائياً على إجمالي الفاتورة عند اختيار الدفع بالآجل (الكريدي).
-            </p>
+            {errors.creditMarkupPct ? (
+              <p className="text-xs text-red-600 font-bold mt-1" role="alert">
+                {errors.creditMarkupPct}
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500 mt-1">
+                النسبة المضافة تلقائياً على إجمالي الفاتورة عند اختيار الدفع بالآجل (الكريدي).
+              </p>
+            )}
           </div>
         </div>
 
@@ -104,19 +159,30 @@ export default function TaxesSettings() {
           </label>
           <input
             type="number"
+            data-testid="tax-percent-input"
             min="0"
             max="100"
             step="0.01"
             value={form.taxPercent}
-            onChange={e =>
-              setForm(prev => ({
-                ...prev,
-                taxPercent: isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value),
-              }))
-            }
-            className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-colors max-w-xs"
+            onChange={e => {
+              const val = e.target.value;
+              setForm(prev => ({ ...prev, taxPercent: val }));
+              if (errors.taxPercent) {
+                setErrors(prev => ({ ...prev, taxPercent: undefined }));
+              }
+            }}
+            className={`w-full bg-slate-50 border rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 transition-colors max-w-xs ${
+              errors.taxPercent
+                ? 'border-red-400 focus:ring-red-500/50 focus:border-red-500'
+                : 'border-slate-200 focus:ring-indigo-500/50 focus:border-indigo-500'
+            } text-slate-800`}
             dir="ltr"
           />
+          {errors.taxPercent && (
+            <p className="text-xs text-red-600 font-bold mt-1" role="alert">
+              {errors.taxPercent}
+            </p>
+          )}
         </div>
 
         {/* Invoice Footer */}

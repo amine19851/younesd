@@ -10,15 +10,12 @@ import {
   Loader2,
   AlertCircle,
   X,
-  Save,
 } from 'lucide-react';
 
 export default function ShiftsSettings() {
   const settings = useStore(state => state.settings);
-  const saveSettings = useStore(state => state.saveSettings);
 
-  const [lockDate, setLockDate] = useState((settings.lockDate as string) || '');
-  const [isSavingLockDate, setIsSavingLockDate] = useState(false);
+  const lockDate = (settings.lockDate as string) || '';
 
   const [showEnrollModal, setShowEnrollModal] = useState(false);
   const [currentPin, setCurrentPin] = useState('');
@@ -26,16 +23,6 @@ export default function ShiftsSettings() {
   const [enrollError, setEnrollError] = useState('');
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-
-  const handleSaveLockDate = async () => {
-    if (isSavingLockDate) return;
-    setIsSavingLockDate(true);
-    const res = await saveSettings({ lockDate });
-    if (!res.success) {
-      setLockDate((settings.lockDate as string) || '');
-    }
-    setIsSavingLockDate(false);
-  };
 
   const handleEnroll = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,32 +87,26 @@ export default function ShiftsSettings() {
               <Lock className="w-5 h-5" />
             </div>
             <div className="flex-1">
-              <label className="block text-sm font-bold text-slate-800 mb-1">
-                تاريخ الإقفال المحاسبي (Lock Date)
-              </label>
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <label htmlFor="lock-date-input" className="block text-sm font-bold text-slate-800">
+                  تاريخ الإقفال المحاسبي (Lock Date)
+                </label>
+                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                  قريباً — يُفعَّل بعد إصلاح منطق الإقفال (SETTINGS-2)
+                </span>
+              </div>
               <p className="text-xs text-slate-600 mb-3">
                 يمنع التعديل أو الحذف على أي حركة مالية أو فاتورة قبل هذا التاريخ.
               </p>
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
                 <input
+                  id="lock-date-input"
                   type="date"
                   value={lockDate}
-                  onChange={e => setLockDate(e.target.value)}
-                  className="w-full sm:w-64 bg-white border border-amber-300 text-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                  disabled={true}
+                  readOnly={true}
+                  className="w-full sm:w-64 bg-slate-100 border border-amber-200 text-slate-500 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
                 />
-                <button
-                  type="button"
-                  onClick={handleSaveLockDate}
-                  disabled={isSavingLockDate}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold rounded-lg shadow-sm transition-colors disabled:opacity-50"
-                >
-                  {isSavingLockDate ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4" />
-                  )}
-                  {isSavingLockDate ? 'جاري الحفظ...' : 'حفظ تاريخ الإقفال'}
-                </button>
               </div>
             </div>
           </div>

@@ -45,24 +45,32 @@ export default function HardwareSettings() {
     setTestingPrint(true);
     try {
       if (form.printMode === 'escpos_network') {
-        const dummyReceipt = Buffer.from('TEST PRINT - SUPERPOS\n\n\n\x1dV\x00').toString('base64');
-        const res = await apiFetch<{ success: boolean; message: string }>('/api/hardware/print', {
-          method: 'POST',
-          body: JSON.stringify({
-            ip: form.printerIp,
-            port: form.printerPort,
-            data: dummyReceipt,
-            encoding: 'base64',
-          }),
-        });
+        const cutCommand = String.fromCharCode(0x1d, 0x56, 0x00);
+        const dummyReceipt = btoa('TEST PRINT - SUPERPOS\n\n\n' + cutCommand);
+        const res = await apiFetch<{ success: boolean; message?: string; error?: string }>(
+          '/api/hardware/print',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              ip: form.printerIp,
+              port: form.printerPort,
+              data: dummyReceipt,
+              encoding: 'base64',
+            }),
+          }
+        );
         if (res?.success) {
-          toast.success('تمت الطباعة التجريبية بنجاح على طابعة الشبكة');
+          toast.success(res?.message || 'تمت الطباعة التجريبية بنجاح على طابعة الشبكة');
         } else {
-          toast.error(res?.message || 'فشلت الطباعة التجريبية');
+          toast.error(res?.error || res?.message || 'فشلت الطباعة التجريبية');
+        }
+      } else if (form.printMode === 'browser') {
+        toast('تم فتح معاينة طباعة المتصفح');
+        if (typeof window !== 'undefined' && typeof window.print === 'function') {
+          window.print();
         }
       } else {
-        toast.success('وضع الطباعة الحالي عبر المتصفح — تم تجهيز صفحة الطباعة');
-        window.print();
+        toast.error('الطباعة عبر هذا الوضع غير مدعومة مباشرة من المتصفح');
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'تعذر إرسال أمر الطباعة';
@@ -73,23 +81,24 @@ export default function HardwareSettings() {
   };
 
   const handleTestDrawer = async () => {
+    if (form.printMode !== 'escpos_network') {
+      toast.error('فتح الدرج عبر الشبكة متاح فقط في وضع طابعة الشبكة');
+      return;
+    }
+
     setTestingDrawer(true);
     try {
-      if (form.printMode === 'escpos_network') {
-        const res = await apiFetch<{ success: boolean; message: string }>(
-          '/api/hardware/open-drawer',
-          {
-            method: 'POST',
-            body: JSON.stringify({ ip: form.printerIp, port: form.printerPort }),
-          }
-        );
-        if (res?.success) {
-          toast.success('تم إرسال إشارة فتح الدرج بنجاح');
-        } else {
-          toast.error(res?.message || 'تعذر فتح الدرج عبر الشبكة');
+      const res = await apiFetch<{ success: boolean; message?: string; error?: string }>(
+        '/api/hardware/open-drawer',
+        {
+          method: 'POST',
+          body: JSON.stringify({ ip: form.printerIp, port: form.printerPort }),
         }
+      );
+      if (res?.success) {
+        toast.success(res?.message || 'تم إرسال إشارة فتح الدرج بنجاح');
       } else {
-        toast.success('إشارة فتح درج النقود مفعلة للمتصفح');
+        toast.error(res?.error || res?.message || 'تعذر فتح الدرج عبر الشبكة');
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'تعذر فتح درج النقود';
@@ -103,17 +112,19 @@ export default function HardwareSettings() {
     if (!form.printerIp) return;
     setTestingConn(true);
     try {
-      const res = await apiFetch<{ success: boolean; message: string; latencyMs?: number }>(
-        '/api/hardware/test-connection',
-        {
-          method: 'POST',
-          body: JSON.stringify({ ip: form.printerIp, port: form.printerPort }),
-        }
-      );
+      const res = await apiFetch<{
+        success: boolean;
+        message?: string;
+        error?: string;
+        latencyMs?: number;
+      }>('/api/hardware/test-connection', {
+        method: 'POST',
+        body: JSON.stringify({ ip: form.printerIp, port: form.printerPort }),
+      });
       if (res?.success) {
         toast.success(res.message || 'تم الاتصال بالطابعة بنجاح');
       } else {
-        toast.error(res?.message || 'فشل الاتصال بالطابعة');
+        toast.error(res?.error || res?.message || 'فشل الاتصال بالطابعة');
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'تعذر الاتصال بالطابعة عبر الشبكة';
@@ -271,8 +282,13 @@ export default function HardwareSettings() {
           <button
             type="button"
             onClick={handleTestDrawer}
-            disabled={testingDrawer}
-            className="inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-bold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors border border-slate-200 disabled:opacity-50"
+            disabled={testingDrawer || form.printMode !== 'escpos_network'}
+            title={
+              form.printMode !== 'escpos_network'
+                ? 'فتح الدرج عبر الشبكة متاح فقط في وضع طابعة الشبكة'
+                : 'فتح درج النقود'
+            }
+            className="inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-bold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors border border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Zap className="w-4 h-4 text-amber-500" />
             {testingDrawer ? 'جاري الفتح...' : 'فتح الدرج'}

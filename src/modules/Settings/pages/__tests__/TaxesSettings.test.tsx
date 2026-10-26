@@ -35,7 +35,7 @@ describe('TaxesSettings', () => {
     ).toBeInTheDocument();
   });
 
-  it('submits updated creditMarkupPct as number via saveSettings', async () => {
+  it('submits updated creditMarkupPct and taxPercent as numbers via saveSettings', async () => {
     const saveSpy = vi.fn().mockResolvedValue({ success: true });
     useStore.setState({
       saveSettings: saveSpy,
@@ -47,6 +47,10 @@ describe('TaxesSettings', () => {
     fireEvent.change(markupInput, { target: { value: '12' } });
     expect(markupInput).toHaveValue(12);
 
+    const taxInput = screen.getByTestId('tax-percent-input');
+    fireEvent.change(taxInput, { target: { value: '19' } });
+    expect(taxInput).toHaveValue(19);
+
     const submitBtn = screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i });
     fireEvent.click(submitBtn);
 
@@ -54,8 +58,57 @@ describe('TaxesSettings', () => {
       expect(saveSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           creditMarkupPct: 12,
+          taxPercent: 19,
         })
       );
     });
+  });
+
+  it('blocks saving and shows inline error when creditMarkupPct is empty or out of range', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({
+      saveSettings: saveSpy,
+    });
+
+    render(<TaxesSettings />);
+
+    const markupInput = screen.getByTestId('credit-markup-input');
+    const submitBtn = screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i });
+
+    // Empty field
+    fireEvent.change(markupInput, { target: { value: '' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText('يرجى إدخال نسبة هامش البيع بالآجل')).toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    // Out of range (> 100)
+    fireEvent.change(markupInput, { target: { value: '150' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText('يجب أن تكون النسبة بين 0 و 100%')).toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it('blocks saving and shows inline error when taxPercent is empty or out of range', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({
+      saveSettings: saveSpy,
+    });
+
+    render(<TaxesSettings />);
+
+    const taxInput = screen.getByTestId('tax-percent-input');
+    const submitBtn = screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i });
+
+    // Empty field
+    fireEvent.change(taxInput, { target: { value: '' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText('يرجى إدخال نسبة الضريبة')).toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    // Out of range (> 100 or < 0)
+    fireEvent.change(taxInput, { target: { value: '-5' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText('يجب أن تكون نسبة الضريبة بين 0 و 100%')).toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
   });
 });

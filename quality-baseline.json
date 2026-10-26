@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 203,
-  "tests": 1105,
+  "testFiles": 225,
+  "tests": 1333,
   "coverage": {
-    "lines": 69.76,
-    "statements": 68.98,
-    "functions": 64.39,
-    "branches": 57.82
+    "lines": 70.65,
+    "statements": 69.84,
+    "functions": 64.64,
+    "branches": 58.69
   },
   "coverageTolerance": 0.85,
-  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests) ; tightened after Q-31-1 (PIN policy tests) ; tightened after Q-30 (integrity check tests); tightened after Q-68 (CartPanel price units tests); tightened after Q-41 (invoice cancel reversal tests); tightened after Wave 5 T2 (checkout coverage, CustomerSelectModal, ProductGrid, ErrorBoundary, Assets, Loans, Expenses, CustomersList pagination)"
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests) ; tightened after Q-31-1 (PIN policy tests) ; tightened after Q-30 (integrity check tests); tightened after Q-68 (CartPanel price units tests); tightened after Q-41 (invoice cancel reversal tests); tightened after Wave 5 T2 (checkout coverage, CustomerSelectModal, ProductGrid, ErrorBoundary, Assets, Loans, Expenses, CustomersList pagination); tightened after SETTINGS-1 Notion AI review"
 }
