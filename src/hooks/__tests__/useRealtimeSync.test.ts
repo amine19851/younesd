@@ -31,6 +31,18 @@ vi.mock('../../db/repositories/repository', () => ({
 
 vi.mock('../../db/database', () => ({
   db: {
+    products: {
+      count: vi.fn().mockResolvedValue(0),
+      clear: vi.fn().mockResolvedValue(undefined),
+      bulkAdd: vi.fn().mockResolvedValue(undefined),
+      bulkPut: vi.fn().mockResolvedValue(undefined),
+    },
+    customers: {
+      count: vi.fn().mockResolvedValue(0),
+      clear: vi.fn().mockResolvedValue(undefined),
+      bulkAdd: vi.fn().mockResolvedValue(undefined),
+      bulkPut: vi.fn().mockResolvedValue(undefined),
+    },
     suppliers: {
       toArray: vi.fn().mockResolvedValue([]),
       bulkPut: vi.fn().mockResolvedValue(true),
