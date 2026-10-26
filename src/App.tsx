@@ -292,7 +292,7 @@ function App() {
   const [hasSystemError] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
 
-  const { setProducts, setCustomers, setLedger, setDocuments, setTransactions } = useStore();
+  const { setProducts, setCustomers, setLedger, setDocuments } = useStore();
   const updateSettings = useStore((state: AppState) => state.updateSettings);
   const loadData = useStore((state: AppState) => state.loadData);
 
@@ -412,9 +412,6 @@ function App() {
         if (ledgerData) setLedger(ledgerData);
         if (docData) setDocuments(docData);
 
-        const savedTxs = localStorage.getItem('younes_transactions');
-        if (savedTxs) setTransactions(JSON.parse(savedTxs));
-
         if (settingsRes?.success && settingsRes?.settings) {
           updateSettings(settingsRes.settings);
         }
@@ -427,16 +424,7 @@ function App() {
       }
     };
     initAndLoadData();
-  }, [
-    setProducts,
-    setCustomers,
-    setLedger,
-    setDocuments,
-    setTransactions,
-    effectiveIp,
-    updateSettings,
-    user,
-  ]);
+  }, [setProducts, setCustomers, setLedger, setDocuments, effectiveIp, updateSettings, user]);
 
   // دالة التنقل بين الصفحات
 
