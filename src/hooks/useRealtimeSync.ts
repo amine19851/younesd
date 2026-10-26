@@ -5,7 +5,8 @@ import { useStore, type AppState } from '../store/useStore';
 import type { Customer, ErpDocument, LedgerEntry, Product } from '../shared/types';
 import type { Expense, ExpenseTemplate, FixedAsset, Loan } from '../shared/types/treasury';
 import type { Supplier } from '../data/procurementTypes';
-import { parseProduct } from '../shared/utils/parseProduct';
+import { parseProduct, parseCustomer } from '../shared/utils/parseProduct';
+import { reconcileProducts, reconcileCustomers } from '../db/reconcile';
 import { getApiBase, getApiToken } from '../api/client';
 import toast from 'react-hot-toast';
 
@@ -101,7 +102,10 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         ]);
         if (prodRes.ok) {
           const products = (await prodRes.json()) as Product[];
-          setProducts(products.map(parseProduct));
+          const rec = await reconcileProducts(products);
+          if (rec.success) {
+            setProducts(products.map(parseProduct));
+          }
         }
         if (suppRes.ok) {
           const data = (await suppRes.json()) as { suppliers?: Supplier[] };
@@ -122,16 +126,22 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       updateProductsDelta(changedProducts);
     });
 
-    socket.on('products_updated', (allProducts: Product[]) => {
-      setProducts(Array.isArray(allProducts) ? allProducts : []);
+    socket.on('products_updated', async (allProducts: Product[]) => {
+      const rec = await reconcileProducts(allProducts);
+      if (rec.success) {
+        setProducts(Array.isArray(allProducts) ? allProducts.map(parseProduct) : []);
+      }
     });
 
     socket.on('products_deleted', (deletedId: string | number) => {
       removeProduct(deletedId);
     });
 
-    socket.on('customers_updated', (allCustomers: Customer[]) => {
-      setCustomers(allCustomers);
+    socket.on('customers_updated', async (allCustomers: Customer[]) => {
+      const rec = await reconcileCustomers(allCustomers);
+      if (rec.success) {
+        setCustomers(Array.isArray(allCustomers) ? allCustomers.map(parseCustomer) : []);
+      }
     });
 
     socket.on('suppliers_updated', (payload: unknown) => {

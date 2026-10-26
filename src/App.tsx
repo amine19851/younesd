@@ -1,7 +1,8 @@
 import { logger } from './shared/utils/logger';
 import type { LedgerEntry, ErpDocument } from './shared/types';
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
-import { parseProduct } from './shared/utils/parseProduct';
+import { parseProduct, parseCustomer } from './shared/utils/parseProduct';
+import { reconcileProducts, reconcileCustomers } from './db/reconcile';
 import { Wifi, RefreshCw, Lock, ShoppingCart } from 'lucide-react';
 import { ErrorBoundary } from './core/errors/ErrorBoundary';
 import toast from 'react-hot-toast';
@@ -390,14 +391,23 @@ function App() {
         ]);
 
         if (prodRes) {
-          const parsedProducts = prodRes.map(parseProduct);
-          setProducts(parsedProducts);
-          db.products.bulkPut(parsedProducts).catch(() => {});
+          const prodReconcile = await reconcileProducts(prodRes);
+          if (prodReconcile.success && Array.isArray(prodRes)) {
+            const parsedProducts = prodRes.map(parseProduct);
+            setProducts(parsedProducts);
+          }
+        } else {
+          await reconcileProducts(null);
         }
 
         if (custRes) {
-          setCustomers(custRes);
-          db.customers.bulkPut(custRes).catch(() => {});
+          const custReconcile = await reconcileCustomers(custRes);
+          if (custReconcile.success && Array.isArray(custRes)) {
+            const parsedCustomers = custRes.map(parseCustomer);
+            setCustomers(parsedCustomers);
+          }
+        } else {
+          await reconcileCustomers(null);
         }
         if (ledgerData) setLedger(ledgerData);
         if (docData) setDocuments(docData);

@@ -1,0 +1,205 @@
+import type { Table } from 'dexie';
+import { db } from './database';
+import type { Product, Customer } from '../shared/types';
+import { parseProduct, parseCustomer } from '../shared/utils/parseProduct';
+import { logger } from '../shared/utils/logger';
+
+export interface ReconcileOptions<T = unknown> {
+  entityName?: string;
+  isPartial?: boolean;
+  validateItem?: (item: unknown) => boolean;
+  transformItem?: (item: unknown) => T;
+  insertMode?: 'bulkAdd' | 'bulkPut';
+}
+
+export interface ReconcileResult {
+  success: boolean;
+  reason?: string;
+  count?: number;
+  error?: unknown;
+}
+
+/**
+ * Validates that an entity id is either a positive finite number or a non-empty string.
+ */
+export function isValidEntityId(id: unknown): boolean {
+  if (typeof id === 'number') {
+    return Number.isFinite(id) && !Number.isNaN(id) && id > 0;
+  }
+  if (typeof id === 'string') {
+    return id.trim().length > 0;
+  }
+  return false;
+}
+
+/**
+ * Validates that a row is a non-null object with a valid id property.
+ */
+export function isValidEntityRow(row: unknown): boolean {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+  const record = row as Record<string, unknown>;
+  return 'id' in record && isValidEntityId(record.id);
+}
+
+/**
+ * Reconciles a local Dexie table with server data in an atomic all-or-nothing transaction.
+ *
+ * SAFETY GUARDS — will NOT purge and will log console.warn when:
+ * 1. The fetch failed, timed out, was offline, or returned non-2xx (null/undefined/Error/error object).
+ * 2. The response is marked as partial or paginated.
+ * 3. The response is not an array.
+ * 4. Any row fails shape validation (each row must have a valid id).
+ * 5. The response is empty (0 items) while the local table is non-empty (suspicious).
+ */
+export async function reconcileTable<T, Key>(
+  table: Table<T, Key> | undefined,
+  data: unknown,
+  options?: ReconcileOptions<T>
+): Promise<ReconcileResult> {
+  const entityName = options?.entityName || table?.name || 'table';
+
+  if (!table) {
+    const msg = `[Reconcile] ${entityName} purge skipped: table is undefined or unavailable.`;
+    console.warn(msg);
+    logger.warn(msg);
+    return { success: false, reason: 'TABLE_UNAVAILABLE' };
+  }
+
+  // Guard 1: Fetch failed, timed out, offline, or returned non-2xx
+  if (
+    data === null ||
+    data === undefined ||
+    data instanceof Error ||
+    (typeof data === 'object' &&
+      ('error' in data || ('ok' in data && (data as { ok?: boolean }).ok === false))) ||
+    (typeof Response !== 'undefined' && data instanceof Response && !data.ok)
+  ) {
+    const msg = `[Reconcile] ${entityName} purge skipped: fetch failed, timed out, offline, or returned non-2xx.`;
+    console.warn(msg);
+    logger.warn(msg);
+    return { success: false, reason: 'FETCH_FAILED' };
+  }
+
+  // Guard 2: Paginated or partial response
+  if (
+    options?.isPartial === true ||
+    (typeof data === 'object' &&
+      data !== null &&
+      !Array.isArray(data) &&
+      (('page' in data && 'totalPages' in data) || 'hasMore' in data || 'nextCursor' in data))
+  ) {
+    const msg = `[Reconcile] ${entityName} purge skipped: response is paginated or partial.`;
+    console.warn(msg);
+    logger.warn(msg);
+    return { success: false, reason: 'PAGINATED_OR_PARTIAL' };
+  }
+
+  // Guard 3: Response is not an array
+  if (!Array.isArray(data)) {
+    const msg = `[Reconcile] ${entityName} purge skipped: response is not an array.`;
+    console.warn(msg);
+    logger.warn(msg);
+    return { success: false, reason: 'NOT_AN_ARRAY' };
+  }
+
+  // Guard 4: Shape validation (each row must have a valid id)
+  const validator = options?.validateItem || isValidEntityRow;
+  for (let i = 0; i < data.length; i++) {
+    const row = data[i];
+    if (!validator(row)) {
+      const msg = `[Reconcile] ${entityName} purge skipped: item at index ${i} failed shape validation (each row must have a valid id).`;
+      console.warn(msg);
+      logger.warn(msg);
+      return { success: false, reason: 'SHAPE_VALIDATION_FAILED' };
+    }
+  }
+
+  // Guard 5: Empty response while local table is non-empty (suspicious wipe attempt)
+  const localCount = typeof table.count === 'function' ? await table.count() : 0;
+  if (data.length === 0 && localCount > 0) {
+    const msg = `[Reconcile] ${entityName} purge skipped: server returned 0 items but local table has ${localCount} items (suspicious).`;
+    console.warn(msg);
+    logger.warn(msg);
+    return { success: false, reason: 'SUSPICIOUS_EMPTY_RESPONSE' };
+  }
+
+  // Prepare items for insertion
+  const transform = options?.transformItem || ((x: unknown) => x as T);
+  const itemsToInsert = data.map(transform);
+
+  // Atomic transaction: all-or-nothing
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dexieInstance = (table as any).db || db;
+  try {
+    if (dexieInstance && typeof dexieInstance.transaction === 'function') {
+      await dexieInstance.transaction('rw', table, async () => {
+        await table.clear();
+        if (itemsToInsert.length > 0) {
+          if (options?.insertMode === 'bulkPut') {
+            await table.bulkPut(itemsToInsert);
+          } else {
+            await table.bulkAdd(itemsToInsert);
+          }
+        }
+      });
+    } else {
+      await table.clear();
+      if (itemsToInsert.length > 0) {
+        if (options?.insertMode === 'bulkPut') {
+          await table.bulkPut(itemsToInsert);
+        } else {
+          await table.bulkAdd(itemsToInsert);
+        }
+      }
+    }
+
+    return { success: true, count: itemsToInsert.length };
+  } catch (err) {
+    const msg = `[Reconcile] ${entityName} purge aborted: transaction failed and rolled back.`;
+    console.warn(msg, err);
+    logger.warn(msg, err);
+    return { success: false, reason: 'TRANSACTION_FAILED', error: err };
+  }
+}
+
+/**
+ * Reconciles local db.products with server products.
+ * Never touches db.outbox, carts, held carts, shifts, or any other table.
+ */
+export async function reconcileProducts(
+  data: unknown,
+  options?: ReconcileOptions<Product>
+): Promise<ReconcileResult> {
+  if (!db?.products) {
+    const msg = '[Reconcile] products purge skipped: db.products is unavailable.';
+    console.warn(msg);
+    logger.warn(msg);
+    return { success: false, reason: 'TABLE_UNAVAILABLE' };
+  }
+  return reconcileTable(db.products, data, {
+    entityName: 'products',
+    transformItem: parseProduct,
+    ...options,
+  });
+}
+
+/**
+ * Reconciles local db.customers with server customers.
+ * Never touches db.outbox, carts, held carts, shifts, or any other table.
+ */
+export async function reconcileCustomers(
+  data: unknown,
+  options?: ReconcileOptions<Customer>
+): Promise<ReconcileResult> {
+  if (!db?.customers) {
+    const msg = '[Reconcile] customers purge skipped: db.customers is unavailable.';
+    console.warn(msg);
+    logger.warn(msg);
+    return { success: false, reason: 'TABLE_UNAVAILABLE' };
+  }
+  return reconcileTable(db.customers, data, {
+    entityName: 'customers',
+    transformItem: parseCustomer,
+    ...options,
+  });
+}
