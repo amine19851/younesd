@@ -185,4 +185,12 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
       expect(backupButton).not.toBeDisabled();
     });
   });
+
+  it('Cloud sync toggle is disabled with honest badge and explanation', () => {
+    render(<BackupSettings />);
+    expect(screen.getByText('المزامنة السحابية غير مفعلة في هذا الإصدار')).toBeInTheDocument();
+    const checkboxes = screen.getAllByRole('checkbox');
+    const cloudCheckbox = checkboxes[1];
+    expect(cloudCheckbox).toBeDisabled();
+  });
 });

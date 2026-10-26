@@ -1,22 +1,50 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
-import { Store, MapPin, Phone, FileText } from 'lucide-react';
+import { Store, MapPin, Phone, FileText, Save, Loader2 } from 'lucide-react';
 
 export default function StoreProfileSettings() {
   const settings = useStore(state => state.settings);
-  const updateSettings = useStore(state => state.updateSettings);
+  const saveSettings = useStore(state => state.saveSettings);
 
-  const handleChange = (key: string, value: string) => {
-    updateSettings({ [key]: value });
+  const [isSaving, setIsSaving] = useState(false);
+  const [form, setForm] = useState({
+    storeName: (settings.storeName as string) || '',
+    storeAddress: (settings.storeAddress as string) || '',
+    storePhone: (settings.storePhone as string) || '',
+    taxId: (settings.taxId as string) || '',
+  });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSaving) return;
+    setIsSaving(true);
+
+    const res = await saveSettings(form);
+    if (!res.success) {
+      // Revert to store values on failure
+      setForm({
+        storeName: (settings.storeName as string) || '',
+        storeAddress: (settings.storeAddress as string) || '',
+        storePhone: (settings.storePhone as string) || '',
+        taxId: (settings.taxId as string) || '',
+      });
+    }
+    setIsSaving(false);
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6" dir="rtl">
-      <div className="mb-6 border-b border-slate-100 pb-4">
-        <h2 className="text-xl font-black text-slate-800 mb-2">إعدادات المتجر</h2>
-        <p className="text-slate-500 text-sm leading-relaxed">
-          قم بإدارة معلومات المتجر الأساسية مثل الاسم والعنوان ورقم الهاتف الذي يظهر على الفواتير.
-        </p>
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6"
+      dir="rtl"
+    >
+      <div className="mb-6 border-b border-slate-100 pb-4 flex justify-between items-start">
+        <div>
+          <h2 className="text-xl font-black text-slate-800 mb-2">إعدادات المتجر</h2>
+          <p className="text-slate-500 text-sm leading-relaxed">
+            قم بإدارة معلومات المتجر الأساسية مثل الاسم والعنوان ورقم الهاتف الذي يظهر على الفواتير.
+          </p>
+        </div>
       </div>
 
       <div className="space-y-6 max-w-2xl">
@@ -28,9 +56,9 @@ export default function StoreProfileSettings() {
           </label>
           <input
             type="text"
-            value={(settings.storeName as string) || ''}
-            onChange={e => handleChange('storeName', e.target.value)}
-            placeholder="مثال: سوبر ماركت الأمل"
+            value={form.storeName}
+            onChange={e => setForm(prev => ({ ...prev, storeName: e.target.value }))}
+            placeholder="مثال: سوبر ماركت يونس"
             className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-colors"
           />
         </div>
@@ -43,9 +71,9 @@ export default function StoreProfileSettings() {
           </label>
           <input
             type="text"
-            value={(settings.storeAddress as string) || ''}
-            onChange={e => handleChange('storeAddress', e.target.value)}
-            placeholder="مثال: شارع الاستقلال، رقم 15"
+            value={form.storeAddress}
+            onChange={e => setForm(prev => ({ ...prev, storeAddress: e.target.value }))}
+            placeholder="مثال: حي 5 جويلية، باب الزوار، الجزائر"
             className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-colors"
           />
         </div>
@@ -59,9 +87,9 @@ export default function StoreProfileSettings() {
             </label>
             <input
               type="text"
-              value={(settings.storePhone as string) || ''}
-              onChange={e => handleChange('storePhone', e.target.value)}
-              placeholder="مثال: 0555123456"
+              value={form.storePhone}
+              onChange={e => setForm(prev => ({ ...prev, storePhone: e.target.value }))}
+              placeholder="مثال: 0550112233"
               className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-colors text-right"
               dir="ltr"
             />
@@ -75,14 +103,25 @@ export default function StoreProfileSettings() {
             </label>
             <input
               type="text"
-              value={(settings.taxId as string) || ''}
-              onChange={e => handleChange('taxId', e.target.value)}
+              value={form.taxId}
+              onChange={e => setForm(prev => ({ ...prev, taxId: e.target.value }))}
               placeholder="الرقم الضريبي أو السجل التجاري"
               className="w-full bg-slate-50 border border-slate-200 text-slate-800 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-colors"
             />
           </div>
         </div>
+
+        <div className="pt-4 border-t border-slate-100 flex justify-end">
+          <button
+            type="submit"
+            disabled={isSaving}
+            className="inline-flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm transition-colors disabled:opacity-50"
+          >
+            {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {isSaving ? 'جاري الحفظ في الخادم...' : 'حفظ بيانات المتجر'}
+          </button>
+        </div>
       </div>
-    </div>
+    </form>
   );
 }

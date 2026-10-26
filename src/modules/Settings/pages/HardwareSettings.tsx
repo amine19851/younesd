@@ -1,47 +1,134 @@
 import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
-import { Printer, Zap, Wifi } from 'lucide-react';
+import { Printer, Zap, Wifi, Save, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { apiFetch } from '../../../api/client';
 
 export default function HardwareSettings() {
   const settings = useStore(state => state.settings);
-  const updateSettings = useStore(state => state.updateSettings);
+  const saveSettings = useStore(state => state.saveSettings);
 
+  const [isSaving, setIsSaving] = useState(false);
   const [testingPrint, setTestingPrint] = useState(false);
   const [testingDrawer, setTestingDrawer] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
 
-  const handleChange = (key: string, value: unknown) => {
-    updateSettings({ [key]: value });
+  const [form, setForm] = useState({
+    paperSize: (settings.paperSize as '58mm' | '80mm' | 'A4') || '80mm',
+    printMode: (settings.printMode as 'browser' | 'escpos_network' | 'escpos_usb') || 'browser',
+    printerIp: (settings.printerIp as string) || '192.168.1.100',
+    printerPort: Number(settings.printerPort ?? 9100),
+    autoPrintInvoice: Boolean(settings.autoPrintInvoice),
+    autoOpenDrawer: Boolean(settings.autoOpenDrawer),
+  });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSaving) return;
+    setIsSaving(true);
+
+    const res = await saveSettings(form);
+    if (!res.success) {
+      setForm({
+        paperSize: (settings.paperSize as '58mm' | '80mm' | 'A4') || '80mm',
+        printMode: (settings.printMode as 'browser' | 'escpos_network' | 'escpos_usb') || 'browser',
+        printerIp: (settings.printerIp as string) || '192.168.1.100',
+        printerPort: Number(settings.printerPort ?? 9100),
+        autoPrintInvoice: Boolean(settings.autoPrintInvoice),
+        autoOpenDrawer: Boolean(settings.autoOpenDrawer),
+      });
+    }
+    setIsSaving(false);
   };
 
-  const handleTestPrint = () => {
+  const handleTestPrint = async () => {
     setTestingPrint(true);
-    setTimeout(() => {
+    try {
+      if (form.printMode === 'escpos_network') {
+        const dummyReceipt = Buffer.from('TEST PRINT - SUPERPOS\n\n\n\x1dV\x00').toString('base64');
+        const res = await apiFetch<{ success: boolean; message: string }>('/api/hardware/print', {
+          method: 'POST',
+          body: JSON.stringify({
+            ip: form.printerIp,
+            port: form.printerPort,
+            data: dummyReceipt,
+            encoding: 'base64',
+          }),
+        });
+        if (res?.success) {
+          toast.success('تمت الطباعة التجريبية بنجاح على طابعة الشبكة');
+        } else {
+          toast.error(res?.message || 'فشلت الطباعة التجريبية');
+        }
+      } else {
+        toast.success('وضع الطباعة الحالي عبر المتصفح — تم تجهيز صفحة الطباعة');
+        window.print();
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر إرسال أمر الطباعة';
+      toast.error(`فشل أمر الطباعة: ${msg}`);
+    } finally {
       setTestingPrint(false);
-      toast.success('تمت الطباعة التجريبية بنجاح');
-    }, 1000);
+    }
   };
 
-  const handleTestDrawer = () => {
+  const handleTestDrawer = async () => {
     setTestingDrawer(true);
-    setTimeout(() => {
+    try {
+      if (form.printMode === 'escpos_network') {
+        const res = await apiFetch<{ success: boolean; message: string }>(
+          '/api/hardware/open-drawer',
+          {
+            method: 'POST',
+            body: JSON.stringify({ ip: form.printerIp, port: form.printerPort }),
+          }
+        );
+        if (res?.success) {
+          toast.success('تم إرسال إشارة فتح الدرج بنجاح');
+        } else {
+          toast.error(res?.message || 'تعذر فتح الدرج عبر الشبكة');
+        }
+      } else {
+        toast.success('إشارة فتح درج النقود مفعلة للمتصفح');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر فتح درج النقود';
+      toast.error(`فشل فتح الدرج: ${msg}`);
+    } finally {
       setTestingDrawer(false);
-      toast.success('تم إرسال إشارة فتح الدرج');
-    }, 1000);
+    }
   };
 
-  const handleTestConn = () => {
-    if (!settings.printerIp) return;
+  const handleTestConn = async () => {
+    if (!form.printerIp) return;
     setTestingConn(true);
-    setTimeout(() => {
+    try {
+      const res = await apiFetch<{ success: boolean; message: string; latencyMs?: number }>(
+        '/api/hardware/test-connection',
+        {
+          method: 'POST',
+          body: JSON.stringify({ ip: form.printerIp, port: form.printerPort }),
+        }
+      );
+      if (res?.success) {
+        toast.success(res.message || 'تم الاتصال بالطابعة بنجاح');
+      } else {
+        toast.error(res?.message || 'فشل الاتصال بالطابعة');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر الاتصال بالطابعة عبر الشبكة';
+      toast.error(`فشل فحص الاتصال: ${msg}`);
+    } finally {
       setTestingConn(false);
-      toast.success('تم الاتصال بالطابعة بنجاح');
-    }, 1000);
+    }
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6" dir="rtl">
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6"
+      dir="rtl"
+    >
       <div className="mb-6 border-b border-slate-100 pb-4">
         <h2 className="text-xl font-black text-slate-800 mb-2">الأجهزة والطابعات</h2>
         <p className="text-slate-500 text-sm leading-relaxed">
@@ -54,13 +141,13 @@ export default function HardwareSettings() {
         <div>
           <label className="block text-sm font-bold text-slate-700 mb-3">حجم ورق الطباعة</label>
           <div className="grid grid-cols-3 gap-3">
-            {['58mm', '80mm', 'A4'].map(size => (
+            {(['58mm', '80mm', 'A4'] as const).map(size => (
               <button
                 key={size}
                 type="button"
-                onClick={() => handleChange('paperSize', size)}
+                onClick={() => setForm(prev => ({ ...prev, paperSize: size }))}
                 className={`py-3 rounded-xl font-bold text-sm transition-colors border ${
-                  settings.paperSize === size
+                  form.paperSize === size
                     ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                     : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
                 }`}
@@ -83,9 +170,14 @@ export default function HardwareSettings() {
               <button
                 key={mode.id}
                 type="button"
-                onClick={() => handleChange('printMode', mode.id)}
+                onClick={() =>
+                  setForm(prev => ({
+                    ...prev,
+                    printMode: mode.id as 'browser' | 'escpos_network' | 'escpos_usb',
+                  }))
+                }
                 className={`p-3 rounded-xl font-medium text-xs transition-colors border text-center ${
-                  settings.printMode === mode.id
+                  form.printMode === mode.id
                     ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                     : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
                 }`}
@@ -97,15 +189,15 @@ export default function HardwareSettings() {
         </div>
 
         {/* Network Printer Settings */}
-        {settings.printMode === 'escpos_network' && (
+        {form.printMode === 'escpos_network' && (
           <div className="p-4 bg-emerald-50/50 border border-emerald-200 rounded-xl space-y-4">
             <div className="grid grid-cols-3 gap-4">
               <div className="col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1">IP الطابعة</label>
                 <input
                   type="text"
-                  value={(settings.printerIp as string) || ''}
-                  onChange={e => handleChange('printerIp', e.target.value)}
+                  value={form.printerIp}
+                  onChange={e => setForm(prev => ({ ...prev, printerIp: e.target.value }))}
                   placeholder="192.168.1.100"
                   className="w-full bg-white border border-emerald-200 text-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-colors"
                   dir="ltr"
@@ -115,8 +207,13 @@ export default function HardwareSettings() {
                 <label className="block text-xs font-bold text-slate-700 mb-1">المنفذ</label>
                 <input
                   type="number"
-                  value={(settings.printerPort as number) || 9100}
-                  onChange={e => handleChange('printerPort', Number(e.target.value))}
+                  value={form.printerPort}
+                  onChange={e =>
+                    setForm(prev => ({
+                      ...prev,
+                      printerPort: parseInt(e.target.value, 10) || 9100,
+                    }))
+                  }
                   className="w-full bg-white border border-emerald-200 text-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-colors"
                   dir="ltr"
                 />
@@ -125,7 +222,7 @@ export default function HardwareSettings() {
             <button
               type="button"
               onClick={handleTestConn}
-              disabled={testingConn || !settings.printerIp}
+              disabled={testingConn || !form.printerIp}
               className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50"
             >
               <Wifi className="w-4 h-4" />
@@ -139,8 +236,8 @@ export default function HardwareSettings() {
           <label className="flex items-center gap-3 cursor-pointer">
             <input
               type="checkbox"
-              checked={!!settings.autoPrintInvoice}
-              onChange={e => handleChange('autoPrintInvoice', e.target.checked)}
+              checked={form.autoPrintInvoice}
+              onChange={e => setForm(prev => ({ ...prev, autoPrintInvoice: e.target.checked }))}
               className="w-5 h-5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
             />
             <span className="text-sm font-medium text-slate-700">
@@ -150,8 +247,8 @@ export default function HardwareSettings() {
           <label className="flex items-center gap-3 cursor-pointer">
             <input
               type="checkbox"
-              checked={!!settings.autoOpenDrawer}
-              onChange={e => handleChange('autoOpenDrawer', e.target.checked)}
+              checked={form.autoOpenDrawer}
+              onChange={e => setForm(prev => ({ ...prev, autoOpenDrawer: e.target.checked }))}
               className="w-5 h-5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
             />
             <span className="text-sm font-medium text-slate-700">
@@ -181,7 +278,18 @@ export default function HardwareSettings() {
             {testingDrawer ? 'جاري الفتح...' : 'فتح الدرج'}
           </button>
         </div>
+
+        <div className="pt-4 border-t border-slate-100 flex justify-end">
+          <button
+            type="submit"
+            disabled={isSaving}
+            className="inline-flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm transition-colors disabled:opacity-50"
+          >
+            {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {isSaving ? 'جاري الحفظ في الخادم...' : 'حفظ إعدادات الأجهزة'}
+          </button>
+        </div>
       </div>
-    </div>
+    </form>
   );
 }

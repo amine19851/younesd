@@ -13,7 +13,7 @@ import toast from 'react-hot-toast';
 
 export default function BackupSettings() {
   const settings = useStore(state => state.settings);
-  const updateSettings = useStore(state => state.updateSettings);
+  const saveSettings = useStore(state => state.saveSettings);
 
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [lastBackupInfo, setLastBackupInfo] = useState<{
@@ -23,8 +23,8 @@ export default function BackupSettings() {
   } | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
 
-  const handleChange = (key: string, value: unknown) => {
-    updateSettings({ [key]: value });
+  const handleAutoBackupToggle = async (checked: boolean) => {
+    await saveSettings({ autoBackupLocal: checked });
   };
 
   const handleManualBackup = async () => {
@@ -98,7 +98,7 @@ export default function BackupSettings() {
               <input
                 type="checkbox"
                 checked={!!settings.autoBackupLocal}
-                onChange={e => handleChange('autoBackupLocal', e.target.checked)}
+                onChange={e => handleAutoBackupToggle(e.target.checked)}
                 className="w-5 h-5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
               />
             </label>
@@ -179,36 +179,30 @@ export default function BackupSettings() {
             المزامنة السحابية (SuperPOS Cloud)
           </h3>
 
-          <div className="p-4 border border-slate-200 rounded-xl space-y-4">
-            <label className="flex items-center justify-between cursor-pointer">
+          <div className="p-4 border border-slate-200 rounded-xl space-y-4 bg-slate-50/70">
+            <div className="flex items-center justify-between">
               <div>
-                <span className="block text-sm font-bold text-slate-700">
-                  المزامنة الحية للفواتير والمخزون
-                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="block text-sm font-bold text-slate-700">
+                    المزامنة الحية للفواتير والمخزون
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-700 border border-slate-300">
+                    المزامنة السحابية غير مفعلة في هذا الإصدار
+                  </span>
+                </div>
                 <span className="block text-xs text-slate-500 mt-1">
-                  المزامنة السحابية غير متوفرة حالياً — النظام يعمل محلياً في المتجر
+                  المزامنة السحابية غير متوفرة حالياً — النظام يعمل محلياً في المتجر بالكامل
                   (Offline-First).
                 </span>
               </div>
               <input
                 type="checkbox"
-                checked={!!settings.autoSyncCloud}
-                onChange={e => handleChange('autoSyncCloud', e.target.checked)}
-                className="w-5 h-5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                checked={false}
+                disabled={true}
+                className="w-5 h-5 text-slate-400 rounded border-slate-300 cursor-not-allowed"
+                title="المزامنة السحابية غير مفعلة في هذا الإصدار"
               />
-            </label>
-
-            {!!settings.autoSyncCloud && (
-              <div className="pt-4 border-t border-slate-100">
-                <div className="flex items-start gap-3 p-3 bg-blue-50 text-blue-800 rounded-lg text-xs leading-relaxed">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <p>
-                    تنبيه: ميزة السحابة غير مفعّلة في الإصدار المحلي الحالي. يتم حفظ كافة البيانات
-                    محلياً في الخادم والمتصفح.
-                  </p>
-                </div>
-              </div>
-            )}
+            </div>
           </div>
         </div>
       </div>
