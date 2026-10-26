@@ -82,7 +82,7 @@ export default function HardwareSettings() {
 
   const handleTestDrawer = async () => {
     if (form.printMode !== 'escpos_network') {
-      toast.error('فتح الدرج عبر الشبكة متاح فقط في وضع طابعة الشبكة');
+      toast('فتح الدرج من هذه الشاشة متاح فقط في وضع طابعة الشبكة');
       return;
     }
 
@@ -285,7 +285,7 @@ export default function HardwareSettings() {
             disabled={testingDrawer || form.printMode !== 'escpos_network'}
             title={
               form.printMode !== 'escpos_network'
-                ? 'فتح الدرج عبر الشبكة متاح فقط في وضع طابعة الشبكة'
+                ? 'فتح الدرج من هذه الشاشة متاح فقط في وضع طابعة الشبكة'
                 : 'فتح درج النقود'
             }
             className="inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-bold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors border border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed"
