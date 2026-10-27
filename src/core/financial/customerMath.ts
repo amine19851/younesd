@@ -1,5 +1,5 @@
 import type { Customer } from '../../shared/types';
-import { addMoney, subMoney, roundMoney, moneyGt } from './money';
+import { addMoney, subMoney, roundMoney, moneyGt, toCents } from './money';
 
 /**
  * Calculates new customer balances after a transaction
@@ -26,7 +26,9 @@ export function calculateCustomerBalancesAfterSale(
   return {
     ...customer,
     debt: txDebt,
+    currentDebtCents: toCents(txDebt),
     creditBalance: newCreditBalance,
+    creditBalanceCents: toCents(newCreditBalance),
     loyaltyPoints: Math.max(
       0,
       (customer.loyaltyPoints || 0) + Math.floor(Math.abs(finalAmount) / 100)

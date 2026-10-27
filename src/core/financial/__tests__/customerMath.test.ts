@@ -27,6 +27,7 @@ describe('customerMath', () => {
     );
 
     expect(result.debt).toBe(350); // 100 + 250
+    expect(result.currentDebtCents).toBe(35000);
     expect(result.loyaltyPoints).toBe(12); // 10 + Math.floor(250/100) = 12
     expect(result.lifetimeValue).toBe(750); // 500 + 250
   });

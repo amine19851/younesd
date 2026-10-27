@@ -1,5 +1,5 @@
 import { LedgerEntry } from '../../shared/types';
-import { roundMoney, subMoney, moneyGt, sumMoney, moneyEq } from './money';
+import { roundMoney, subMoney, moneyGt, sumMoney, moneyEq, toCents } from './money';
 
 export interface LedgerBuilderInput {
   now: number;
@@ -45,48 +45,31 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
 
   const dateStr = new Date(now).toISOString();
   let entries: LedgerEntry[] = [];
+  const makeEntry = (
+    suffix: string,
+    account: LedgerEntry['account'],
+    debit: number,
+    credit: number,
+    description: string
+  ): LedgerEntry => ({
+    id: `LED-${now}-${suffix}`,
+    date: dateStr,
+    account,
+    debit,
+    credit,
+    description,
+    documentRef: newDocId,
+  });
 
   if (isDebtSettlement) {
     entries = [
-      {
-        id: `LED-${now}-1`,
-        date: dateStr,
-        account: 'Cash',
-        debit: advancePayment,
-        credit: 0,
-        description: 'تسديد',
-        documentRef: newDocId,
-      },
-      {
-        id: `LED-${now}-2`,
-        date: dateStr,
-        account: 'AccountsReceivable',
-        debit: 0,
-        credit: advancePayment,
-        description: 'تسديد',
-        documentRef: newDocId,
-      },
+      makeEntry('1', 'Cash', advancePayment, 0, 'تسديد'),
+      makeEntry('2', 'AccountsReceivable', 0, advancePayment, 'تسديد'),
     ];
   } else if (isNetReturn) {
     entries = [
-      {
-        id: `LED-${now}-1`,
-        date: dateStr,
-        account: 'AccountsReceivable',
-        debit: 0,
-        credit: effectiveTotal,
-        description: 'إرجاع مبيعات (رصيد دائن)',
-        documentRef: newDocId,
-      },
-      {
-        id: `LED-${now}-2`,
-        date: dateStr,
-        account: 'SalesRevenue',
-        debit: effectiveTotal,
-        credit: 0,
-        description: 'إرجاع مبيعات',
-        documentRef: newDocId,
-      },
+      makeEntry('1', 'AccountsReceivable', 0, effectiveTotal, 'إرجاع مبيعات (رصيد دائن)'),
+      makeEntry('2', 'SalesRevenue', effectiveTotal, 0, 'إرجاع مبيعات'),
     ];
   } else {
     // Normal Sale
@@ -180,5 +163,9 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
     throw new Error(`القيد غير متوازن: المدين ${totalDebit} والدائن ${totalCredit}`);
   }
 
-  return entries;
+  return entries.map(entry => ({
+    ...entry,
+    debitCents: toCents(entry.debit),
+    creditCents: toCents(entry.credit),
+  }));
 }

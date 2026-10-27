@@ -147,6 +147,7 @@ export function useCheckoutSubmit({
         type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
         date: new Date(now).toISOString(),
         amount: isDebtSettlement ? advancePayment : finalAmount,
+        amountCents: toCents(isDebtSettlement ? advancePayment : finalAmount),
         cashier: cashierName,
         details: isDebtSettlement
           ? []

@@ -7,6 +7,7 @@ import type { Product } from '../../../shared/types';
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
 import { uuid } from '../../../lib/uuid';
+import { toCents } from '../../../core/financial/money';
 
 type InventoryMutationResponse = {
   success?: boolean;
@@ -124,6 +125,18 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     if (field === 'sellPrice') {
       updated.wholesalePrice = Math.round((numericValue * 0.95) / 5) * 5;
       updated.semiWholesalePrice = Math.round((numericValue * 0.97) / 5) * 5;
+    }
+
+    updated.buyPriceCents = toCents(updated.buyPrice || 0);
+    updated.sellPriceCents = toCents(updated.sellPrice || 0);
+    if (typeof updated.wholesalePrice === 'number') {
+      updated.wholesalePriceCents = toCents(updated.wholesalePrice);
+    }
+    if (typeof updated.semiWholesalePrice === 'number') {
+      updated.semiWholesalePriceCents = toCents(updated.semiWholesalePrice);
+    }
+    if (typeof updated.creditPrice === 'number') {
+      updated.creditPriceCents = toCents(updated.creditPrice);
     }
 
     // Reevaluate status

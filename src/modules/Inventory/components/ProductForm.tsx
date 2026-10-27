@@ -7,6 +7,7 @@ import { useStore, type AppState } from '../../../store/useStore';
 import type { Product } from '../../../shared/types';
 import { ProductsAPI } from '../../../api/client';
 import { uuid } from '../../../lib/uuid';
+import { toCents } from '../../../core/financial/money';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 
 type ProductMetadata = Record<string, unknown> & {
@@ -443,9 +444,11 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     const normalizedFormData = {
       ...formData,
       sellPrice: sPrice,
+      sellPriceCents: toCents(sPrice),
       wholesalePrice: wholesalePrice || undefined,
       semiWholesalePrice: semiWholesalePrice || undefined,
       buyPrice: bPrice,
+      buyPriceCents: toCents(bPrice),
       creditPrice: undefined,
     };
 
@@ -531,7 +534,9 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
         unitType: normalizedFormData.unitType,
         unitsPerPack: Number(normalizedFormData.unitsPerPack) || 1,
         buyPrice: bPrice,
+        buyPriceCents: toCents(bPrice),
         sellPrice: sPrice,
+        sellPriceCents: toCents(sPrice),
         creditPrice: undefined,
         wholesalePrice: wholesalePrice || undefined,
         semiWholesalePrice: semiWholesalePrice || undefined,
