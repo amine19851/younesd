@@ -187,7 +187,6 @@ export const createInventorySlice: StateCreator<
           });
         }
 
-        const wholesalePrice = fromCents(mulCents(toCents(p.sellPrice), 0.9));
         const newProduct: Product = {
           id: `tmp_${uuid()}`,
           barcode: finalBarcode,
@@ -197,8 +196,8 @@ export const createInventorySlice: StateCreator<
           buyPriceCents: toCents(p.buyPrice),
           sellPrice: p.sellPrice,
           sellPriceCents: toCents(p.sellPrice),
-          wholesalePrice,
-          wholesalePriceCents: toCents(wholesalePrice),
+          wholesalePrice: fromCents(mulCents(toCents(p.sellPrice), 0.9)),
+          wholesalePriceCents: mulCents(toCents(p.sellPrice), 0.9),
           shopStock: 0,
           warehouseStock: qty,
           minStock: 10,

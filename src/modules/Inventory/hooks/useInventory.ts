@@ -127,16 +127,16 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       updated.semiWholesalePrice = Math.round((numericValue * 0.97) / 5) * 5;
     }
 
-    updated.buyPriceCents = toCents(updated.buyPrice || 0);
-    updated.sellPriceCents = toCents(updated.sellPrice || 0);
-    if (typeof updated.wholesalePrice === 'number') {
-      updated.wholesalePriceCents = toCents(updated.wholesalePrice);
-    }
-    if (typeof updated.semiWholesalePrice === 'number') {
-      updated.semiWholesalePriceCents = toCents(updated.semiWholesalePrice);
-    }
-    if (typeof updated.creditPrice === 'number') {
-      updated.creditPriceCents = toCents(updated.creditPrice);
+    for (const k of [
+      'buyPrice',
+      'sellPrice',
+      'wholesalePrice',
+      'semiWholesalePrice',
+      'creditPrice',
+    ] as const) {
+      if (typeof updated[k] === 'number') {
+        (updated as Record<string, unknown>)[`${k}Cents`] = toCents(updated[k] as number);
+      }
     }
 
     // Reevaluate status
