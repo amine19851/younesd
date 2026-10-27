@@ -36,9 +36,9 @@ export interface AppSettings {
   creditMarkupPct: number;
 
   // Secondary / Optional
-  defaultMinStock?: number;
-  barcodeSound?: boolean;
-  showLogoOnInvoice?: boolean;
+  defaultMinStock: number;
+  barcodeSound: boolean;
+  showLogoOnInvoice: boolean;
 
   [key: string]: unknown;
 }
@@ -70,26 +70,23 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showLogoOnInvoice: false,
 };
 
+const TRUE_TOKENS = new Set<unknown>([true, 1, 'true', '1']);
+const FALSE_TOKENS = new Set<unknown>([false, 0, 'false', '0']);
+const EMPTY_TOKENS = new Set<unknown>([undefined, null, '']);
+const VALID_PAPER_SIZES = new Set(['58mm', '80mm', 'A4']);
+const VALID_PRINT_MODES = new Set(['browser', 'escpos_network', 'escpos_usb']);
+
 export function parseBoolean(value: unknown, defaultValue: boolean): boolean {
-  if (value === undefined || value === null || value === '') return defaultValue;
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'number') return value !== 0;
-  if (typeof value === 'string') {
-    const trimmed = value.trim().toLowerCase();
-    if (trimmed === 'true' || trimmed === '1') return true;
-    if (trimmed === 'false' || trimmed === '0') return false;
-  }
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : value;
+  if (TRUE_TOKENS.has(normalized)) return true;
+  if (FALSE_TOKENS.has(normalized)) return false;
   return defaultValue;
 }
 
 export function parseNumber(value: unknown, defaultValue: number): number {
-  if (value === undefined || value === null || value === '') return defaultValue;
-  if (typeof value === 'number') return isNaN(value) ? defaultValue : value;
-  if (typeof value === 'string') {
-    const num = Number(value);
-    return isNaN(num) ? defaultValue : num;
-  }
-  return defaultValue;
+  if (EMPTY_TOKENS.has(value)) return defaultValue;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : defaultValue;
 }
 
 export function parseString(value: unknown, defaultValue: string): string {
@@ -97,56 +94,17 @@ export function parseString(value: unknown, defaultValue: string): string {
   return String(value);
 }
 
-export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {
-  if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_SETTINGS };
-  }
-
-  const rawPaperSize = String(raw.paperSize ?? '');
-  const paperSize = ['58mm', '80mm', 'A4'].includes(rawPaperSize)
-    ? (rawPaperSize as '58mm' | '80mm' | 'A4')
-    : DEFAULT_SETTINGS.paperSize;
-
-  const rawPrintMode = String(raw.printMode ?? '');
-  const printMode = ['browser', 'escpos_network', 'escpos_usb'].includes(rawPrintMode)
-    ? (rawPrintMode as 'browser' | 'escpos_network' | 'escpos_usb')
-    : DEFAULT_SETTINGS.printMode;
-
-  return {
-    ...DEFAULT_SETTINGS,
-    ...raw,
-    storeName: parseString(raw.storeName, DEFAULT_SETTINGS.storeName),
-    storeAddress: parseString(raw.storeAddress, DEFAULT_SETTINGS.storeAddress),
-    storePhone: parseString(raw.storePhone, DEFAULT_SETTINGS.storePhone),
-    storeFooter: parseString(raw.storeFooter, DEFAULT_SETTINGS.storeFooter),
-    invoiceFooter: parseString(raw.invoiceFooter, DEFAULT_SETTINGS.invoiceFooter),
-    taxId: parseString(raw.taxId, DEFAULT_SETTINGS.taxId),
-    currency: parseString(raw.currency, DEFAULT_SETTINGS.currency),
-    paperSize,
-    printMode,
-    printerIp: parseString(raw.printerIp, DEFAULT_SETTINGS.printerIp),
-    printerPort: parseNumber(raw.printerPort, DEFAULT_SETTINGS.printerPort),
-    autoPrintInvoice: parseBoolean(raw.autoPrintInvoice, DEFAULT_SETTINGS.autoPrintInvoice),
-    autoOpenDrawer: parseBoolean(raw.autoOpenDrawer, DEFAULT_SETTINGS.autoOpenDrawer),
-    autoBackupLocal: parseBoolean(raw.autoBackupLocal, DEFAULT_SETTINGS.autoBackupLocal),
-    autoSyncCloud: parseBoolean(raw.autoSyncCloud, DEFAULT_SETTINGS.autoSyncCloud),
-    requirePinForVoid: parseBoolean(raw.requirePinForVoid, DEFAULT_SETTINGS.requirePinForVoid),
-    enforceShiftBalance: parseBoolean(
-      raw.enforceShiftBalance,
-      DEFAULT_SETTINGS.enforceShiftBalance
-    ),
-    allowNegativeStock: parseBoolean(raw.allowNegativeStock, DEFAULT_SETTINGS.allowNegativeStock),
-    lockDate: parseString(raw.lockDate, DEFAULT_SETTINGS.lockDate),
-    taxPercent: parseNumber(raw.taxPercent, DEFAULT_SETTINGS.taxPercent),
-    creditMarkupPct: parseNumber(raw.creditMarkupPct, DEFAULT_SETTINGS.creditMarkupPct),
-    defaultMinStock: parseNumber(raw.defaultMinStock, DEFAULT_SETTINGS.defaultMinStock ?? 5),
-    barcodeSound: parseBoolean(raw.barcodeSound, DEFAULT_SETTINGS.barcodeSound ?? true),
-    showLogoOnInvoice: parseBoolean(
-      raw.showLogoOnInvoice,
-      DEFAULT_SETTINGS.showLogoOnInvoice ?? false
-    ),
-  };
-}
+const STRING_KEYS: Array<keyof AppSettings> = [
+  'storeName',
+  'storeAddress',
+  'storePhone',
+  'storeFooter',
+  'invoiceFooter',
+  'taxId',
+  'currency',
+  'printerIp',
+  'lockDate',
+];
 
 export const ALLOWLISTED_KEYS = new Set([
   'storeName',
@@ -188,6 +146,39 @@ const BOOLEAN_KEYS = new Set([
 ]);
 
 const NUMBER_KEYS = new Set(['taxPercent', 'creditMarkupPct', 'printerPort', 'defaultMinStock']);
+
+export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_SETTINGS };
+  }
+
+  const result: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    ...raw,
+  };
+
+  for (const key of STRING_KEYS) {
+    result[key] = parseString(raw[key as string], DEFAULT_SETTINGS[key] as string);
+  }
+  for (const key of NUMBER_KEYS) {
+    result[key] = parseNumber(raw[key], DEFAULT_SETTINGS[key] as number);
+  }
+  for (const key of BOOLEAN_KEYS) {
+    result[key] = parseBoolean(raw[key], DEFAULT_SETTINGS[key] as boolean);
+  }
+
+  const rawPaperSize = String(raw.paperSize ?? '');
+  result.paperSize = VALID_PAPER_SIZES.has(rawPaperSize)
+    ? (rawPaperSize as AppSettings['paperSize'])
+    : DEFAULT_SETTINGS.paperSize;
+
+  const rawPrintMode = String(raw.printMode ?? '');
+  result.printMode = VALID_PRINT_MODES.has(rawPrintMode)
+    ? (rawPrintMode as AppSettings['printMode'])
+    : DEFAULT_SETTINGS.printMode;
+
+  return result;
+}
 
 export function sanitizeSettingsForServer(
   updates: Record<string, unknown>
