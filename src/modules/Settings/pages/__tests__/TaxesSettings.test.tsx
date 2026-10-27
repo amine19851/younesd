@@ -1,0 +1,114 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import '@testing-library/jest-dom';
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import TaxesSettings from '../TaxesSettings';
+import { useStore } from '../../../../store/useStore';
+import { DEFAULT_SETTINGS } from '../../parseSettings';
+
+describe('TaxesSettings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useStore.setState({
+      settings: { ...DEFAULT_SETTINGS },
+    });
+  });
+
+  it('renders creditMarkupPct and pricing fields with store values', () => {
+    useStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        currency: 'د.ج',
+        creditMarkupPct: 7.5,
+        taxPercent: 0,
+      },
+    });
+
+    render(<TaxesSettings />);
+
+    expect(screen.getByDisplayValue('د.ج')).toBeInTheDocument();
+    const markupInput = screen.getByTestId('credit-markup-input');
+    expect(markupInput).toHaveValue(7.5);
+    expect(screen.getAllByText(/نسبة هامش البيع بالآجل/i).length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i })
+    ).toBeInTheDocument();
+  });
+
+  it('submits updated creditMarkupPct and taxPercent as numbers via saveSettings', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({
+      saveSettings: saveSpy,
+    });
+
+    render(<TaxesSettings />);
+
+    const markupInput = screen.getByTestId('credit-markup-input');
+    fireEvent.change(markupInput, { target: { value: '12' } });
+    expect(markupInput).toHaveValue(12);
+
+    const taxInput = screen.getByTestId('tax-percent-input');
+    fireEvent.change(taxInput, { target: { value: '19' } });
+    expect(taxInput).toHaveValue(19);
+
+    const submitBtn = screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          creditMarkupPct: 12,
+          taxPercent: 19,
+        })
+      );
+    });
+  });
+
+  it('blocks saving and shows inline error when creditMarkupPct is empty or out of range', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({
+      saveSettings: saveSpy,
+    });
+
+    render(<TaxesSettings />);
+
+    const markupInput = screen.getByTestId('credit-markup-input');
+    const submitBtn = screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i });
+
+    // Empty field
+    fireEvent.change(markupInput, { target: { value: '' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText('يرجى إدخال نسبة هامش البيع بالآجل')).toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    // Out of range (> 100)
+    fireEvent.change(markupInput, { target: { value: '150' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText('يجب أن تكون النسبة بين 0 و 100%')).toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+
+  it('blocks saving and shows inline error when taxPercent is empty or out of range', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({
+      saveSettings: saveSpy,
+    });
+
+    render(<TaxesSettings />);
+
+    const taxInput = screen.getByTestId('tax-percent-input');
+    const submitBtn = screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i });
+
+    // Empty field
+    fireEvent.change(taxInput, { target: { value: '' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText('يرجى إدخال نسبة الضريبة')).toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    // Out of range (> 100 or < 0)
+    fireEvent.change(taxInput, { target: { value: '-5' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText('يجب أن تكون نسبة الضريبة بين 0 و 100%')).toBeInTheDocument();
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+});

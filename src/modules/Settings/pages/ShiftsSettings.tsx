@@ -14,7 +14,8 @@ import {
 
 export default function ShiftsSettings() {
   const settings = useStore(state => state.settings);
-  const updateSettings = useStore(state => state.updateSettings);
+
+  const lockDate = (settings.lockDate as string) || '';
 
   const [showEnrollModal, setShowEnrollModal] = useState(false);
   const [currentPin, setCurrentPin] = useState('');
@@ -22,10 +23,6 @@ export default function ShiftsSettings() {
   const [enrollError, setEnrollError] = useState('');
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-
-  const handleChange = (key: string, value: unknown) => {
-    updateSettings({ [key]: value });
-  };
 
   const handleEnroll = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,18 +87,27 @@ export default function ShiftsSettings() {
               <Lock className="w-5 h-5" />
             </div>
             <div className="flex-1">
-              <label className="block text-sm font-bold text-slate-800 mb-1">
-                تاريخ الإقفال المحاسبي (Lock Date)
-              </label>
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <label htmlFor="lock-date-input" className="block text-sm font-bold text-slate-800">
+                  تاريخ الإقفال المحاسبي (Lock Date)
+                </label>
+                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                  قريباً — يُفعَّل بعد إصلاح منطق الإقفال (SETTINGS-2)
+                </span>
+              </div>
               <p className="text-xs text-slate-600 mb-3">
                 يمنع التعديل أو الحذف على أي حركة مالية أو فاتورة قبل هذا التاريخ.
               </p>
-              <input
-                type="date"
-                value={(settings.lockDate as string) || ''}
-                onChange={e => handleChange('lockDate', e.target.value)}
-                className="w-full sm:w-64 bg-white border border-amber-300 text-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/50"
-              />
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+                <input
+                  id="lock-date-input"
+                  type="date"
+                  value={lockDate}
+                  disabled={true}
+                  readOnly={true}
+                  className="w-full sm:w-64 bg-slate-100 border border-amber-200 text-slate-500 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -113,56 +119,71 @@ export default function ShiftsSettings() {
             سياسات الحماية
           </h3>
           <div className="space-y-4">
-            <label className="flex items-start gap-3 cursor-pointer">
+            <div className="flex items-start gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl opacity-80">
               <input
                 type="checkbox"
-                checked={!!settings.requirePinForVoid}
-                onChange={e => handleChange('requirePinForVoid', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                checked={false}
+                disabled={true}
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-not-allowed"
               />
-              <div>
-                <span className="block text-sm font-bold text-slate-700">
-                  طلب رمز المشرف لإلغاء الفواتير
-                </span>
+              <div className="flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-bold text-slate-700">
+                    طلب رمز المشرف لإلغاء الفواتير
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                    قريباً — غير مفعل حالياً
+                  </span>
+                </div>
                 <span className="block text-xs text-slate-500 mt-1">
-                  لا يمكن للكاشير العادي إلغاء فاتورة بعد حفظها بدون رمز مرور المشرف.
+                  لا يمكن للكاشير العادي إلغاء فاتورة بعد حفظها بدون رمز مرور المشرف (قيد التطوير).
                 </span>
               </div>
-            </label>
+            </div>
 
-            <label className="flex items-start gap-3 cursor-pointer">
+            <div className="flex items-start gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl opacity-80">
               <input
                 type="checkbox"
-                checked={!!settings.enforceShiftBalance}
-                onChange={e => handleChange('enforceShiftBalance', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                checked={false}
+                disabled={true}
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-not-allowed"
               />
-              <div>
-                <span className="block text-sm font-bold text-slate-700">
-                  إلزام تطابق الدرج عند إغلاق الوردية
-                </span>
+              <div className="flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-bold text-slate-700">
+                    إلزام تطابق الدرج عند إغلاق الوردية
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                    قريباً — غير مفعل حالياً
+                  </span>
+                </div>
                 <span className="block text-xs text-slate-500 mt-1">
-                  يمنع إغلاق الوردية إذا كان هناك عجز أو زيادة غير مبررة في الصندوق.
+                  يمنع إغلاق الوردية إذا كان هناك عجز أو زيادة غير مبررة في الصندوق (قيد التطوير).
                 </span>
               </div>
-            </label>
+            </div>
 
-            <label className="flex items-start gap-3 cursor-pointer">
+            <div className="flex items-start gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl opacity-80">
               <input
                 type="checkbox"
-                checked={!!settings.allowNegativeStock}
-                onChange={e => handleChange('allowNegativeStock', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                checked={false}
+                disabled={true}
+                className="w-5 h-5 mt-0.5 text-slate-400 rounded border-slate-300 cursor-not-allowed"
               />
-              <div>
-                <span className="block text-sm font-bold text-slate-700">
-                  السماح بالبيع بالسالب (Negative Stock)
-                </span>
+              <div className="flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-bold text-slate-700">
+                    السماح بالبيع بالسالب (Negative Stock)
+                  </span>
+                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-700 border border-slate-300">
+                    معطل — الخادم يمنع البيع بالسالب دائماً
+                  </span>
+                </div>
                 <span className="block text-xs text-slate-500 mt-1">
-                  يسمح ببيع المنتجات حتى لو كان رصيدها في المخزن صفر.
+                  معطل حمايةً لسلامة المخزون؛ خادم نقاط البيع يرفض إتمام بيع أي منتج برصيد منعدم.
                 </span>
               </div>
-            </label>
+            </div>
           </div>
         </div>
 

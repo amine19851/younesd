@@ -8,6 +8,7 @@ import type {
 } from '../shared/types';
 import type { Supplier, PurchaseOrder, SupplierInvoice } from '../data/procurementTypes';
 import type { FixedAsset, Loan, Expense, ExpenseTemplate } from '../shared/types/treasury';
+import type { AppSettings } from '../modules/Settings/parseSettings';
 
 export interface AppUser {
   id: string;
@@ -94,18 +95,16 @@ export interface TreasurySlice {
 }
 
 export interface SettingsSlice {
-  settings: {
-    allowNegativeStock: boolean;
-    lockDate?: string;
-    creditMarkupPct?: number;
-    [key: string]: unknown;
-  };
+  settings: AppSettings;
   users: AppUser[];
   isTrainingMode: boolean;
   isHydrated: boolean;
   lastSyncTimestamp: number;
 
-  updateSettings: (newSettings: Partial<SettingsSlice['settings']>) => void;
+  updateSettings: (newSettings: Partial<AppSettings>) => void;
+  saveSettings: (
+    newSettings: Partial<AppSettings>
+  ) => Promise<{ success: boolean; error?: string }>;
   isDateLocked: (date: string) => boolean;
   toggleTrainingMode: () => void;
   setUsers: (users: AppUser[]) => void;

@@ -396,3 +396,18 @@ export const SystemAPI = {
       timeoutMs: 30000,
     }),
 };
+
+export type SaveSettingsResponse = {
+  success: boolean;
+  message: string;
+  ignored?: string[];
+};
+
+export const SettingsAPI = {
+  getAll: () => apiFetch<{ success: boolean; settings: Record<string, unknown> }>('/api/settings'),
+  saveSettings: (settings: Record<string, unknown>) =>
+    apiFetch<SaveSettingsResponse>('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify(settings),
+    }),
+};

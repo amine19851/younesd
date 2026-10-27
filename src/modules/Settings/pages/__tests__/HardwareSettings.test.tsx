@@ -1,14 +1,124 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import '@testing-library/jest-dom';
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import HardwareSettings from '../HardwareSettings';
+import { useStore } from '../../../../store/useStore';
+import { apiFetch } from '../../../../api/client';
+import toast from 'react-hot-toast';
+import { DEFAULT_SETTINGS } from '../../parseSettings';
 
-vi.mock('../../../../shared/retool/retoolClient', () => ({
+vi.mock('../../../../api/client', () => ({
   apiFetch: vi.fn(),
 }));
 
+vi.mock('react-hot-toast', () => {
+  const toastFn = vi.fn();
+  (
+    toastFn as unknown as { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> }
+  ).success = vi.fn();
+  (
+    toastFn as unknown as { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> }
+  ).error = vi.fn();
+  return {
+    default: toastFn,
+  };
+});
+
 describe('HardwareSettings', () => {
-  it('renders hardware settings page', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        paperSize: '80mm',
+        printMode: 'browser',
+        printerIp: '192.168.1.100',
+        printerPort: 9100,
+        autoPrintInvoice: false,
+        autoOpenDrawer: false,
+      },
+    });
+  });
+
+  it('renders hardware settings page with default values', () => {
     render(<HardwareSettings />);
-    expect(screen.getByText('الأجهزة والطابعات')).toBeDefined();
+    expect(screen.getByText('الأجهزة والطابعات')).toBeInTheDocument();
+    expect(screen.getByText('حجم ورق الطباعة')).toBeInTheDocument();
+    expect(screen.getByText('وضع الطباعة')).toBeInTheDocument();
+  });
+
+  it('network mode: sends valid base64 data to /api/hardware/print and shows success toast when res.success is true', async () => {
+    (apiFetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: true,
+      message: 'تم إرسال أمر الطباعة بنجاح',
+    });
+
+    useStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        printMode: 'escpos_network',
+        printerIp: '192.168.1.200',
+        printerPort: 9100,
+      },
+    });
+
+    render(<HardwareSettings />);
+
+    const testPrintBtn = screen.getByRole('button', { name: /طباعة تجريبية/i });
+    fireEvent.click(testPrintBtn);
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledTimes(1);
+    });
+
+    const calls = (apiFetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls;
+    const firstCall = calls[0];
+    expect(firstCall).toBeDefined();
+    const [url, options] = firstCall!;
+    expect(url).toBe('/api/hardware/print');
+    expect(options.method).toBe('POST');
+
+    const body = JSON.parse(options.body as string);
+    expect(body.ip).toBe('192.168.1.200');
+    expect(body.port).toBe(9100);
+    expect(body.encoding).toBe('base64');
+    expect(typeof body.data).toBe('string');
+
+    // Assert data is valid base64
+    expect(() => atob(body.data)).not.toThrow();
+    const decoded = atob(body.data);
+    expect(decoded).toContain('TEST PRINT - SUPERPOS');
+
+    // Success toast shown
+    expect(toast.success).toHaveBeenCalledWith('تم إرسال أمر الطباعة بنجاح');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('network mode: displays res.error in error toast on test print failure', async () => {
+    (apiFetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: false,
+      error: 'الطابعة لا تستجيب على المنفذ 9100',
+    });
+
+    useStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        printMode: 'escpos_network',
+        printerIp: '192.168.1.200',
+        printerPort: 9100,
+      },
+    });
+
+    render(<HardwareSettings />);
+
+    const testPrintBtn = screen.getByRole('button', { name: /طباعة تجريبية/i });
+    fireEvent.click(testPrintBtn);
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('الطابعة لا تستجيب على المنفذ 9100');
+    });
+
+    expect(toast.success).not.toHaveBeenCalled();
   });
 });

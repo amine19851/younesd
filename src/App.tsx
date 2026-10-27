@@ -2,6 +2,7 @@ import { logger } from './shared/utils/logger';
 import type { LedgerEntry, ErpDocument } from './shared/types';
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { parseProduct, parseCustomer } from './shared/utils/parseProduct';
+import { parseSettings } from './modules/Settings/parseSettings';
 import { reconcileProducts, reconcileCustomers } from './db/reconcile';
 import { Wifi, RefreshCw, Lock, ShoppingCart } from 'lucide-react';
 import { ErrorBoundary } from './core/errors/ErrorBoundary';
@@ -413,7 +414,8 @@ function App() {
         if (docData) setDocuments(docData);
 
         if (settingsRes?.success && settingsRes?.settings) {
-          updateSettings(settingsRes.settings);
+          const parsed = parseSettings(settingsRes.settings);
+          updateSettings(parsed);
         }
 
         setIsLoading(false);

@@ -1,4 +1,5 @@
 import { StateCreator } from 'zustand';
+import toast from 'react-hot-toast';
 import { AppState, AppUser } from '../storeTypes';
 import {
   parseProduct,
@@ -8,6 +9,12 @@ import {
 } from '../../shared/utils/parseProduct';
 import { db } from '../../db/database';
 import { logger } from '../../shared/utils/logger';
+import { SettingsAPI } from '../../api/client';
+import {
+  parseSettings,
+  sanitizeSettingsForServer,
+  DEFAULT_SETTINGS,
+} from '../../modules/Settings/parseSettings';
 
 export const createSettingsSlice: StateCreator<
   AppState,
@@ -22,6 +29,7 @@ export const createSettingsSlice: StateCreator<
         | 'isHydrated'
         | 'lastSyncTimestamp'
         | 'updateSettings'
+        | 'saveSettings'
         | 'isDateLocked'
         | 'toggleTrainingMode'
         | 'setUsers'
@@ -33,8 +41,7 @@ export const createSettingsSlice: StateCreator<
     : never
 > = (set, get) => ({
   settings: {
-    allowNegativeStock: true,
-    creditMarkupPct: 5,
+    ...DEFAULT_SETTINGS,
   },
   isTrainingMode: false,
   isHydrated: false,
@@ -45,8 +52,29 @@ export const createSettingsSlice: StateCreator<
 
   updateSettings: (newSettings: Partial<AppState['settings']>) =>
     set((state: AppState) => ({
-      settings: { ...state.settings, ...newSettings },
+      settings: parseSettings({ ...state.settings, ...newSettings }),
     })),
+
+  saveSettings: async (newSettings: Partial<AppState['settings']>) => {
+    try {
+      const sanitized = sanitizeSettingsForServer(newSettings);
+      const res = await SettingsAPI.saveSettings(sanitized);
+      if (!res || !res.success) {
+        const errMsg = res?.message || 'فشل حفظ الإعدادات على الخادم';
+        toast.error(`تعذر حفظ الإعدادات: ${errMsg}`);
+        return { success: false, error: errMsg };
+      }
+      const current = get().settings;
+      const updated = parseSettings({ ...current, ...sanitized });
+      set({ settings: updated });
+      toast.success('تم حفظ الإعدادات بنجاح');
+      return { success: true };
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'خطأ في الاتصال بالخادم';
+      toast.error(`تعذر حفظ الإعدادات: ${errMsg}`);
+      return { success: false, error: errMsg };
+    }
+  },
 
   isDateLocked: (dateString: string) => {
     const lockDateStr = get().settings.lockDate;

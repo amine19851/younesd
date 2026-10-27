@@ -1,0 +1,202 @@
+/**
+ * Settings Schema, Parser, and Serializer
+ * Ensures strict round-trip typecasting between SQLite text storage and frontend types.
+ */
+
+export interface AppSettings {
+  // Store Identity
+  storeName: string;
+  storeAddress: string;
+  storePhone: string;
+  storeFooter: string;
+  invoiceFooter: string;
+  taxId: string;
+  currency: string;
+
+  // Hardware & Printing
+  paperSize: '58mm' | '80mm' | 'A4';
+  printMode: 'browser' | 'escpos_network' | 'escpos_usb';
+  printerIp: string;
+  printerPort: number;
+  autoPrintInvoice: boolean;
+  autoOpenDrawer: boolean;
+
+  // Backup & Sync
+  autoBackupLocal: boolean;
+  autoSyncCloud: boolean;
+
+  // Shifts, RBAC & Stock
+  requirePinForVoid: boolean;
+  enforceShiftBalance: boolean;
+  allowNegativeStock: boolean;
+  lockDate: string;
+
+  // Pricing & Taxes
+  taxPercent: number;
+  creditMarkupPct: number;
+
+  // Secondary / Optional
+  defaultMinStock: number;
+  barcodeSound: boolean;
+  showLogoOnInvoice: boolean;
+
+  [key: string]: unknown;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  storeName: 'سوبرماركت يونس (YOUNES SUPERMARKET)',
+  storeAddress: 'حي 5 جويلية، باب الزوار، الجزائر',
+  storePhone: '0550112233',
+  storeFooter: 'شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.',
+  invoiceFooter: '',
+  taxId: '',
+  currency: 'د.ج',
+  paperSize: '80mm',
+  printMode: 'browser',
+  printerIp: '192.168.1.100',
+  printerPort: 9100,
+  autoPrintInvoice: true,
+  autoOpenDrawer: true,
+  autoBackupLocal: false,
+  autoSyncCloud: false,
+  requirePinForVoid: false,
+  enforceShiftBalance: false,
+  allowNegativeStock: true, // matches initial Zustand state
+  lockDate: '',
+  taxPercent: 0,
+  creditMarkupPct: 5,
+  defaultMinStock: 5,
+  barcodeSound: true,
+  showLogoOnInvoice: false,
+};
+
+const TRUE_TOKENS = new Set<unknown>([true, 1, 'true', '1']);
+const FALSE_TOKENS = new Set<unknown>([false, 0, 'false', '0']);
+const EMPTY_TOKENS = new Set<unknown>([undefined, null, '']);
+const VALID_PAPER_SIZES = new Set(['58mm', '80mm', 'A4']);
+const VALID_PRINT_MODES = new Set(['browser', 'escpos_network', 'escpos_usb']);
+
+export function parseBoolean(value: unknown, defaultValue: boolean): boolean {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : value;
+  if (TRUE_TOKENS.has(normalized)) return true;
+  if (FALSE_TOKENS.has(normalized)) return false;
+  return defaultValue;
+}
+
+export function parseNumber(value: unknown, defaultValue: number): number {
+  if (EMPTY_TOKENS.has(value)) return defaultValue;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : defaultValue;
+}
+
+export function parseString(value: unknown, defaultValue: string): string {
+  if (value === undefined || value === null) return defaultValue;
+  return String(value);
+}
+
+const STRING_KEYS: Array<keyof AppSettings> = [
+  'storeName',
+  'storeAddress',
+  'storePhone',
+  'storeFooter',
+  'invoiceFooter',
+  'taxId',
+  'currency',
+  'printerIp',
+  'lockDate',
+];
+
+export const ALLOWLISTED_KEYS = new Set([
+  'storeName',
+  'storeAddress',
+  'storePhone',
+  'taxId',
+  'currency',
+  'taxPercent',
+  'invoiceFooter',
+  'paperSize',
+  'showLogoOnInvoice',
+  'creditMarkupPct',
+  'defaultMinStock',
+  'barcodeSound',
+  'lockDate',
+  'allowNegativeStock',
+  'printMode',
+  'printerIp',
+  'printerPort',
+  'autoOpenDrawer',
+  'autoPrintInvoice',
+  'storeFooter',
+  'autoBackupLocal',
+  'autoSyncCloud',
+  'requirePinForVoid',
+  'enforceShiftBalance',
+]);
+
+const BOOLEAN_KEYS = new Set([
+  'autoPrintInvoice',
+  'autoOpenDrawer',
+  'autoBackupLocal',
+  'autoSyncCloud',
+  'requirePinForVoid',
+  'enforceShiftBalance',
+  'allowNegativeStock',
+  'showLogoOnInvoice',
+  'barcodeSound',
+]);
+
+const NUMBER_KEYS = new Set(['taxPercent', 'creditMarkupPct', 'printerPort', 'defaultMinStock']);
+
+export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_SETTINGS };
+  }
+
+  const result: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    ...raw,
+  };
+
+  for (const key of STRING_KEYS) {
+    result[key] = parseString(raw[key as string], DEFAULT_SETTINGS[key] as string);
+  }
+  for (const key of NUMBER_KEYS) {
+    result[key] = parseNumber(raw[key], DEFAULT_SETTINGS[key] as number);
+  }
+  for (const key of BOOLEAN_KEYS) {
+    result[key] = parseBoolean(raw[key], DEFAULT_SETTINGS[key] as boolean);
+  }
+
+  const rawPaperSize = String(raw.paperSize ?? '');
+  result.paperSize = VALID_PAPER_SIZES.has(rawPaperSize)
+    ? (rawPaperSize as AppSettings['paperSize'])
+    : DEFAULT_SETTINGS.paperSize;
+
+  const rawPrintMode = String(raw.printMode ?? '');
+  result.printMode = VALID_PRINT_MODES.has(rawPrintMode)
+    ? (rawPrintMode as AppSettings['printMode'])
+    : DEFAULT_SETTINGS.printMode;
+
+  return result;
+}
+
+export function sanitizeSettingsForServer(
+  updates: Record<string, unknown>
+): Record<string, string | number | boolean> {
+  const result: Record<string, string | number | boolean> = {};
+
+  for (const [key, value] of Object.entries(updates)) {
+    if (!ALLOWLISTED_KEYS.has(key)) continue;
+    if (value === undefined || value === null) continue;
+
+    if (BOOLEAN_KEYS.has(key)) {
+      result[key] = parseBoolean(value, false);
+    } else if (NUMBER_KEYS.has(key)) {
+      result[key] = parseNumber(value, 0);
+    } else {
+      result[key] = String(value);
+    }
+  }
+
+  return result;
+}
