@@ -69,13 +69,12 @@ export const parseCustomer = (c: unknown): Customer => {
     ...base,
     id: typeof base.id === 'string' || typeof base.id === 'number' ? base.id : '',
     name: typeof base.name === 'string' ? base.name : '',
-    debt: (typeof base.currentDebtCents === 'number' ? base.currentDebtCents : 0) / 100,
-    creditBalance:
-      (typeof base.creditBalanceCents === 'number' ? base.creditBalanceCents : 0) / 100,
+    debt: toSafeDinar(base.currentDebtCents),
+    creditBalance: toSafeDinar(base.creditBalanceCents),
     loyaltyPoints: typeof base.loyaltyPoints === 'number' ? base.loyaltyPoints : null,
     lifetimeValue: typeof base.lifetimeValue === 'number' ? base.lifetimeValue : null,
     creditLimit: creditLimitCents !== null ? creditLimitCents / 100 : null,
-    balance: (typeof base.balanceCents === 'number' ? base.balanceCents : 0) / 100,
+    balance: toSafeDinar(base.balanceCents),
     blacklist: Boolean(base.blacklist),
   };
 };
@@ -87,7 +86,7 @@ export const parseDocument = (d: unknown): ErpDocument => {
     id: typeof base.id === 'string' ? base.id : '',
     type: typeof base.type === 'string' ? base.type : '',
     date: typeof base.date === 'string' ? base.date : '',
-    amount: (typeof base.amountCents === 'number' ? base.amountCents : 0) / 100,
+    amount: toSafeDinar(base.amountCents),
     details: toArr(base.details),
     metadata: toObj(base.metadata),
   };
@@ -100,8 +99,8 @@ export const parseLedgerEntry = (e: unknown): LedgerEntry => {
     id: typeof base.id === 'string' ? base.id : '',
     date: typeof base.date === 'string' ? base.date : '',
     account: typeof base.account === 'string' ? base.account : '',
-    debit: (typeof base.debitCents === 'number' ? base.debitCents : 0) / 100,
-    credit: (typeof base.creditCents === 'number' ? base.creditCents : 0) / 100,
+    debit: toSafeDinar(base.debitCents),
+    credit: toSafeDinar(base.creditCents),
     description: typeof base.description === 'string' ? base.description : '',
   };
   if ('details' in base) res.details = toArr(base.details);
