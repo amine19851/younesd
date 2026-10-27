@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { calculateCustomerBalancesAfterSale } from '../customerMath';
+import { parseCustomer } from '../../../shared/utils/parseProduct';
 import type { Customer } from '../../../shared/types';
 
 describe('customerMath', () => {
@@ -27,8 +28,12 @@ describe('customerMath', () => {
     );
 
     expect(result.debt).toBe(350); // 100 + 250
+    expect(result.currentDebtCents).toBe(35000);
     expect(result.loyaltyPoints).toBe(12); // 10 + Math.floor(250/100) = 12
     expect(result.lifetimeValue).toBe(750); // 500 + 250
+    expect(result.lifetimeValueCents).toBe(75000);
+    expect(parseCustomer(result).debt).toBe(350);
+    expect(parseCustomer(result).lifetimeValue).toBe(750);
   });
 
   it('decreases debt during a return', () => {

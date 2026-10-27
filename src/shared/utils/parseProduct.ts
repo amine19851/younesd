@@ -36,9 +36,20 @@ export const parseProduct = (p: unknown): Product => {
   const base = toObj(p);
   const buyPriceCents = typeof base.buyPriceCents === 'number' ? base.buyPriceCents : 0;
   const sellPriceCents = typeof base.sellPriceCents === 'number' ? base.sellPriceCents : 0;
+  const tierPrices: Partial<Product> = {};
+  if (typeof base.wholesalePriceCents === 'number') {
+    tierPrices.wholesalePrice = base.wholesalePriceCents / 100;
+  }
+  if (typeof base.semiWholesalePriceCents === 'number') {
+    tierPrices.semiWholesalePrice = base.semiWholesalePriceCents / 100;
+  }
+  if (typeof base.creditPriceCents === 'number') {
+    tierPrices.creditPrice = base.creditPriceCents / 100;
+  }
 
   return {
     ...base,
+    ...tierPrices,
     id: typeof base.id === 'string' || typeof base.id === 'number' ? base.id : '',
     barcode: typeof base.barcode === 'string' ? base.barcode : '',
     name: typeof base.name === 'string' ? base.name : '',
@@ -62,6 +73,8 @@ export const parseCustomer = (c: unknown): Customer => {
   const balanceCents = typeof base.balanceCents === 'number' ? base.balanceCents : 0;
   const creditBalanceCents =
     typeof base.creditBalanceCents === 'number' ? base.creditBalanceCents : 0;
+  const lifetimeValueCents =
+    typeof base.lifetimeValueCents === 'number' ? base.lifetimeValueCents : null;
 
   return {
     ...base,
@@ -70,7 +83,12 @@ export const parseCustomer = (c: unknown): Customer => {
     debt: currentDebtCents / 100,
     creditBalance: creditBalanceCents / 100,
     loyaltyPoints: typeof base.loyaltyPoints === 'number' ? base.loyaltyPoints : null,
-    lifetimeValue: typeof base.lifetimeValue === 'number' ? base.lifetimeValue : null,
+    lifetimeValue:
+      lifetimeValueCents !== null
+        ? lifetimeValueCents / 100
+        : typeof base.lifetimeValue === 'number'
+          ? base.lifetimeValue
+          : null,
     creditLimit: creditLimitCents !== null ? creditLimitCents / 100 : null,
     balance: balanceCents / 100,
     blacklist: Boolean(base.blacklist),

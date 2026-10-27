@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildLedgerEntries } from './ledgerBuilder';
+import { parseLedgerEntry } from '../../shared/utils/parseProduct';
 
 describe('ledgerBuilder', () => {
   const baseInput = {
@@ -27,6 +28,9 @@ describe('ledgerBuilder', () => {
     const credit = entries.reduce((s, e) => s + e.credit, 0);
     expect(debit).toBe(credit);
     expect(debit).toBe(100);
+    const parsed = entries.map(parseLedgerEntry);
+    expect(parsed.reduce((s, e) => s + e.debit, 0)).toBe(100);
+    expect(parsed.reduce((s, e) => s + e.credit, 0)).toBe(100);
   });
 
   it('كاش جزئي', () => {

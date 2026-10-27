@@ -1,5 +1,5 @@
 import { LedgerEntry } from '../../shared/types';
-import { roundMoney, subMoney, moneyGt, sumMoney, moneyEq } from './money';
+import { roundMoney, subMoney, moneyGt, sumMoney, moneyEq, toCents } from './money';
 
 export interface LedgerBuilderInput {
   now: number;
@@ -180,5 +180,9 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
     throw new Error(`القيد غير متوازن: المدين ${totalDebit} والدائن ${totalCredit}`);
   }
 
-  return entries;
+  return entries.map(entry => ({
+    ...entry,
+    debitCents: toCents(entry.debit),
+    creditCents: toCents(entry.credit),
+  }));
 }

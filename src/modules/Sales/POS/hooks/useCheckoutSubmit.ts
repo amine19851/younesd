@@ -142,11 +142,13 @@ export function useCheckoutSubmit({
       const isCreditSale = !isNetReturn && cartLogic.paymentMethod === 'credit';
       let remainingTotal = mathResult.effectiveTotal;
 
+      const docAmount = isDebtSettlement ? advancePayment : finalAmount;
       const newDoc = {
         id: newDocId,
         type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
         date: new Date(now).toISOString(),
-        amount: isDebtSettlement ? advancePayment : finalAmount,
+        amount: docAmount,
+        amountCents: toCents(docAmount),
         cashier: cashierName,
         details: isDebtSettlement
           ? []

@@ -32,15 +32,22 @@ describe('parseProduct utils', () => {
         id: 'p1',
         name: 'Product 1',
         buyPriceCents: 1000,
+        sellPriceCents: 1500,
+        wholesalePriceCents: 1350,
+        semiWholesalePriceCents: 1400,
+        creditPriceCents: 1650,
       })
     ).toMatchObject({
       id: 'p1',
       name: 'Product 1',
       buyPrice: 10,
+      sellPrice: 15,
+      wholesalePrice: 13.5,
+      semiWholesalePrice: 14,
+      creditPrice: 16.5,
       category: '',
       shopStock: 0,
       warehouseStock: 0,
-      sellPrice: 0,
     });
 
     expect(parseProduct('invalid')).toMatchObject({ id: '', name: '', buyPrice: 0 });

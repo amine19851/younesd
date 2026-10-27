@@ -169,7 +169,9 @@ export const createInventorySlice: StateCreator<
           ...existingProduct,
           barcode: existingProduct.barcode || finalBarcode || '',
           buyPrice: newBuyPrice,
+          buyPriceCents: toCents(newBuyPrice),
           sellPrice: p.sellPrice,
+          sellPriceCents: toCents(p.sellPrice),
           warehouseStock: oldQty + qty,
           expiryBatches: newBatches,
         };
@@ -185,14 +187,18 @@ export const createInventorySlice: StateCreator<
           });
         }
 
+        const wholesalePrice = fromCents(mulCents(toCents(p.sellPrice), 0.9));
         const newProduct: Product = {
           id: `tmp_${uuid()}`,
           barcode: finalBarcode,
           name: p.name,
           category: p.category || 'غير مصنف',
           buyPrice: p.buyPrice,
+          buyPriceCents: toCents(p.buyPrice),
           sellPrice: p.sellPrice,
-          wholesalePrice: fromCents(mulCents(toCents(p.sellPrice), 0.9)),
+          sellPriceCents: toCents(p.sellPrice),
+          wholesalePrice,
+          wholesalePriceCents: toCents(wholesalePrice),
           shopStock: 0,
           warehouseStock: qty,
           minStock: 10,
