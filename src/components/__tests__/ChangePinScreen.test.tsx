@@ -82,4 +82,40 @@ describe('ChangePinScreen', () => {
     expect(screen.getByText('يجب أن يختلف الرمز الجديد عن القديم')).not.toBeNull();
     expect(screen.getByText('أدخل الرمز السري الجديد')).not.toBeNull();
   });
+
+  it('step 1 disables next button until 6 digits entered and renders at least 6 dots (UX-01)', async () => {
+    const { container } = render(<ChangePinScreen onSuccess={vi.fn()} />);
+
+    // Step 0: Current PIN (4 dots)
+    let dots = container.querySelectorAll('.rounded-full.w-4.h-4');
+    expect(dots.length).toBe(4);
+
+    await enterPin('1234');
+    expect(screen.getByText('أدخل الرمز السري الجديد')).not.toBeNull();
+
+    // Step 1: New PIN should have at least 6 dots
+    dots = container.querySelectorAll('.rounded-full.w-4.h-4');
+    expect(dots.length).toBe(6);
+
+    const nextBtn = screen.getByRole('button', { name: 'التالي' });
+    expect(nextBtn).toBeDisabled();
+
+    // Enter 5 digits
+    for (const digit of ['9', '8', '7', '1', '2']) {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: digit }));
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+      });
+    }
+    expect(nextBtn).toBeDisabled();
+
+    // Enter 6th digit -> becomes enabled
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '3' }));
+      vi.advanceTimersByTime(250);
+      await Promise.resolve();
+    });
+    expect(nextBtn).not.toBeDisabled();
+  });
 });

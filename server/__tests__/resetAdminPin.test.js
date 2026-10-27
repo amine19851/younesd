@@ -262,11 +262,11 @@ describe('reset-admin-pin', () => {
     const dir = createTempDir();
     const code = `
 require('./server/scripts/reset-admin-pin.js');
-console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)));
+process.stdout.write(String(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k))) + '\\n');
 process.env.DATABASE_DIR=process.argv[1];
 process.env.JWT_SECRET='a'.repeat(32);
 require('./server/db.js');
-console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)));
+process.stdout.write(String(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k))) + '\\n');
     `;
     let out = execFileSync(process.execPath, ['-e', code, dir], {
       cwd: repoRoot,
@@ -385,4 +385,17 @@ console.log(Object.keys(require.cache).some(k=>/server[\\\\/]db\\.js$/.test(k)))
     const match = await argon2.verify(admin.pin_hash, '492718');
     expect(match).toBe(true);
   }, 30000);
+
+  test('R13: help flag --help and -h (UX-01)', async () => {
+    const io1 = captureIo();
+    const res1 = await runResetCli(['node', 'script', '--help'], io1);
+    expect(res1).toEqual({ exitCode: 0, code: 'HELP' });
+    expect(io1.logs.join('\n')).toContain('Usage:');
+    expect(io1.logs.join('\n')).toContain('6–12 digits');
+
+    const io2 = captureIo();
+    const res2 = await runResetCli(['node', 'script', '-h'], io2);
+    expect(res2).toEqual({ exitCode: 0, code: 'HELP' });
+    expect(io2.logs.join('\n')).toContain('Usage:');
+  });
 });

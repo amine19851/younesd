@@ -315,4 +315,35 @@ describe('PinLogin Component (Q-75)', () => {
     expect(mockRecoverOwner).toHaveBeenCalledWith('REC-1234-5678-90AB-CDEF', '482915');
     expect(onLogin).toHaveBeenCalledTimes(1);
   });
+
+  it('k) shows owner-specific recovery help text and renders at least 6 dots (UX-01)', async () => {
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/users') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => [{ id: 1, fullName: 'Younes Owner' }],
+        } as unknown as Response);
+      }
+      if (url === '/api/auth/owner') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ ok: true, owner: { id: 1, fullName: 'Younes Owner' } }),
+        } as unknown as Response);
+      }
+      return Promise.reject(new Error('Unknown'));
+    });
+
+    const { container } = render(<PinLogin onLogin={vi.fn()} />);
+
+    expect(await screen.findByText('Younes Owner')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Younes Owner'));
+
+    expect(
+      screen.getByText('نسيت الرمز؟ استخدم رمز الاستعادة بالأسفل أو أمر الطرفية CLI.')
+    ).toBeInTheDocument();
+
+    const dots = container.querySelectorAll('.rounded-full.w-4.h-4');
+    expect(dots.length).toBe(6);
+  });
 });

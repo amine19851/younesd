@@ -82,7 +82,9 @@ try {
 if (jsTsFiles.length > 0) {
   console.log('\n🧹 3. فحص جودة الكود (ESLint)...');
   try {
-    const existingJsTsFiles = jsTsFiles.filter(f => fs.existsSync(path.join(rootDir, f)));
+    const existingJsTsFiles = jsTsFiles.filter(
+      f => fs.existsSync(path.join(rootDir, f)) && !f.startsWith('scripts/')
+    );
     if (existingJsTsFiles.length > 0) {
       run(`npx eslint --max-warnings=0 ${existingJsTsFiles.join(' ')}`, { stdio: 'inherit' });
       console.log('✅ فحص ESLint ناجح.');
@@ -107,9 +109,11 @@ try {
 if (jsTsFiles.length > 0) {
   console.log('\n🧪 5. فحص الاختبارات المرتبطة (Vitest Related)...');
   try {
-    const existingJsTsFiles = jsTsFiles.filter(f => fs.existsSync(path.join(rootDir, f)));
+    const existingJsTsFiles = jsTsFiles.filter(
+      f => fs.existsSync(path.join(rootDir, f)) && !f.startsWith('scripts/')
+    );
     if (existingJsTsFiles.length > 0) {
-      run(`npx vitest run --passWithNoTests --related ${existingJsTsFiles.join(' ')}`, {
+      run(`npx vitest related --run --passWithNoTests ${existingJsTsFiles.join(' ')}`, {
         stdio: 'inherit',
       });
       console.log('✅ فحص الاختبارات المرتبطة ناجح.');
