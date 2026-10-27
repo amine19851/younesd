@@ -447,7 +447,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
               </div>
 
               <div className="flex justify-center gap-3 mb-3 flex-wrap">
-                {Array.from({ length: Math.max(4, pin.length) }).map((_, i) => (
+                {Array.from({ length: Math.max(6, pin.length) }).map((_, i) => (
                   <div
                     key={i}
                     className={`w-4 h-4 rounded-full transition-all duration-300 ${
@@ -460,7 +460,9 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
               </div>
 
               <p className="text-center text-xs text-slate-400 dark:text-slate-500 mb-5">
-                نسيت الرمز؟ تواصل مع المدير لإعادة ضبطه
+                {owner && selectedUser?.id === owner.id
+                  ? 'نسيت الرمز؟ استخدم رمز الاستعادة بالأسفل أو أمر الطرفية CLI.'
+                  : 'نسيت الرمز؟ تواصل مع المدير لإعادة ضبطه'}
               </p>
 
               {error && (

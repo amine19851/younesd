@@ -192,10 +192,11 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
             تغيير الرمز السري
           </h2>
           <p className="text-sm text-slate-500 mt-2">
-            يجب تغيير الرمز السري الافتراضي (1234) للمتابعة واستخدام النظام بأمان.
+            يجب تغيير الرمز السري للمتابعة واستخدام النظام بأمان (6 إلى 12 رقماً).
             <br />
             <span className="text-xs">
-              لا تستخدم أرقاماً متكررة أو متسلسلة (مثل 1111 أو 1234)، ويجب أن يختلف عن الرمز الحالي.
+              لا تستخدم أرقاماً متكررة أو متسلسلة (مثل 111111 أو 123456)، ويجب أن يختلف عن الرمز
+              الحالي.
             </span>
           </p>
         </div>
@@ -205,16 +206,18 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
             {getTitle()}
           </h3>
           <div className="flex justify-center gap-3 mb-4 flex-wrap">
-            {Array.from({ length: Math.max(4, getCurrentValue().length) }).map((_, i) => (
-              <div
-                key={i}
-                className={`w-4 h-4 rounded-full transition-all duration-300 ${
-                  getCurrentValue().length > i
-                    ? 'bg-indigo-600 scale-110 shadow-[0_0_10px_rgba(79,70,229,0.5)]'
-                    : 'bg-slate-200 dark:bg-slate-700'
-                }`}
-              />
-            ))}
+            {Array.from({ length: Math.max(step === 0 ? 4 : 6, getCurrentValue().length) }).map(
+              (_, i) => (
+                <div
+                  key={i}
+                  className={`w-4 h-4 rounded-full transition-all duration-300 ${
+                    getCurrentValue().length > i
+                      ? 'bg-indigo-600 scale-110 shadow-[0_0_10px_rgba(79,70,229,0.5)]'
+                      : 'bg-slate-200 dark:bg-slate-700'
+                  }`}
+                />
+              )
+            )}
           </div>
         </div>
 
@@ -257,7 +260,9 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
           <button
             type="button"
             onClick={handleNext}
-            disabled={loading || getCurrentValue().length < 4}
+            disabled={
+              loading || (step === 0 ? getCurrentValue().length < 4 : getCurrentValue().length < 6)
+            }
             className="w-full py-3.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-base transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/25"
           >
             {loading ? (

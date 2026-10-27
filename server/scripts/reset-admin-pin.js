@@ -5,9 +5,11 @@ const argon2 = require('argon2');
 const { validateNewPin } = require('../services/pinPolicy');
 
 function parseArgs(argv) {
-  const args = { userId: null, dbPath: null };
+  const args = { userId: null, dbPath: null, help: false };
   for (let i = 2; i < argv.length; i++) {
-    if (argv[i] === '--user-id' && argv[i + 1]) {
+    if (argv[i] === '--help' || argv[i] === '-h') {
+      args.help = true;
+    } else if (argv[i] === '--user-id' && argv[i + 1]) {
       args.userId = parseInt(argv[i + 1], 10);
       i++;
     } else if (argv[i] === '--db' && argv[i + 1]) {
@@ -147,10 +149,10 @@ async function defaultReadSecret(isTty) {
     return lines[0];
   }
 
-  const pin1 = await promptSecret('Enter new temporary PIN (4 digits): ');
-  console.log();
+  const pin1 = await promptSecret('Enter new temporary PIN (6 to 12 digits): ');
+  process.stdout.write('\n');
   const pin2 = await promptSecret('Confirm new temporary PIN: ');
-  console.log();
+  process.stdout.write('\n');
 
   if (pin1 !== pin2) {
     throw Object.assign(new Error('PIN_MISMATCH'), { code: 'PIN_MISMATCH' });
@@ -160,6 +162,11 @@ async function defaultReadSecret(isTty) {
 
 async function runResetCli(argv, io = console, deps = {}) {
   const args = parseArgs(argv);
+  if (args.help) {
+    io.log('Usage: node server/scripts/reset-admin-pin.js [--db <path>] [--user-id <id>]');
+    io.log('Resets the admin PIN to a temporary PIN (6–12 digits, non-sequential, non-repeating).');
+    return { exitCode: 0, code: 'HELP' };
+  }
   const readSecret = deps.readSecret || (() => defaultReadSecret(process.stdin.isTTY));
 
   let db;
