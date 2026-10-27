@@ -32,13 +32,15 @@ export const toObj = (v: unknown): Record<string, unknown> => {
 };
 
 const TIER_KEYS = ['wholesalePrice', 'semiWholesalePrice', 'creditPrice'] as const;
+const toSafeDinar = (v: unknown, fallback = 0): number =>
+  typeof v === 'number' ? (Number.isFinite(v) ? v / 100 : fallback) : fallback;
 
 export const parseProduct = (p: unknown): Product => {
   const base = toObj(p);
   const tierPrices: Partial<Product> = {};
   for (const key of TIER_KEYS) {
     const cents = base[`${key}Cents`];
-    if (typeof cents === 'number') tierPrices[key] = cents / 100;
+    if (typeof cents === 'number') tierPrices[key] = Number.isFinite(cents) ? cents / 100 : 0;
   }
 
   return {
@@ -51,8 +53,8 @@ export const parseProduct = (p: unknown): Product => {
     shopStock: typeof base.shopStock === 'number' ? base.shopStock : 0,
     warehouseStock: typeof base.warehouseStock === 'number' ? base.warehouseStock : 0,
     minStock: typeof base.minStock === 'number' ? base.minStock : 0,
-    buyPrice: (typeof base.buyPriceCents === 'number' ? base.buyPriceCents : 0) / 100,
-    sellPrice: (typeof base.sellPriceCents === 'number' ? base.sellPriceCents : 0) / 100,
+    buyPrice: toSafeDinar(base.buyPriceCents),
+    sellPrice: toSafeDinar(base.sellPriceCents),
     expiryBatches: toArr(base.expiryBatches) as Product['expiryBatches'],
     salesHistory: toArr(base.salesHistory) as Product['salesHistory'],
     metadata: toObj(base.metadata),
@@ -102,8 +104,6 @@ export const parseLedgerEntry = (e: unknown): LedgerEntry => {
     credit: (typeof base.creditCents === 'number' ? base.creditCents : 0) / 100,
     description: typeof base.description === 'string' ? base.description : '',
   };
-  if ('details' in base) {
-    res.details = toArr(base.details);
-  }
+  if ('details' in base) res.details = toArr(base.details);
   return res as unknown as LedgerEntry;
 };
