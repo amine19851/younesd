@@ -9,19 +9,41 @@ import {
   isDeleteKeyEvent,
 } from '../shared/utils/normalizeArabic';
 
-export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }) {
-  const [currentPin, setCurrentPin] = useState('');
+export default function ChangePinScreen({
+  initialCurrentPin,
+  onSuccess,
+}: {
+  initialCurrentPin?: string;
+  onSuccess: () => void;
+}) {
+  const [currentPin, setCurrentPin] = useState(initialCurrentPin || '');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
 
+  // direct: skips currentPin (step 1 -> 2), full: asks for currentPin first (step 0 -> 1 -> 2)
+  const [mode, setMode] = useState<'direct' | 'full'>(initialCurrentPin ? 'direct' : 'full');
   // 0: currentPin, 1: newPin, 2: confirmPin
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(initialCurrentPin ? 1 : 0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // If initialCurrentPin prop arrives asynchronously (e.g. was empty on mount), transition smoothly to direct mode
+  const prevInitialPinRef = React.useRef(initialCurrentPin);
+  React.useEffect(() => {
+    if (initialCurrentPin && initialCurrentPin !== prevInitialPinRef.current && step === 0) {
+      prevInitialPinRef.current = initialCurrentPin;
+      setCurrentPin(initialCurrentPin);
+      setMode('direct');
+      setStep(1);
+    }
+  }, [initialCurrentPin, step]);
+
+  const submittingRef = React.useRef(false);
 
   // Instead of useStore we use fetch directly since we already have the cookie
   const handleChangePin = React.useCallback(
     async (finalConfirmPin: string) => {
+      if (submittingRef.current) return;
       if (newPin !== finalConfirmPin) {
         setError('الرمز السري الجديد غير متطابق');
         setStep(1);
@@ -30,6 +52,7 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
         return;
       }
 
+      submittingRef.current = true;
       setLoading(true);
       setError('');
 
@@ -41,17 +64,32 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
           body: JSON.stringify({ currentPin, newPin }),
         });
 
-        const body = await res.json();
+        const body = (await res.json().catch(() => ({}))) as {
+          code?: string;
+          retryAfterMs?: number;
+        };
+        if (res.status === 401) {
+          toast.error('انتهت الجلسة. سجّل الدخول من جديد');
+          await useStore.getState().logout();
+          return;
+        }
         if (!res.ok) {
           if (body.code === 'TOO_MANY_ATTEMPTS') {
             const secs = Math.ceil((body.retryAfterMs || 0) / 1000);
             setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
+            setMode('full');
             setStep(0);
             setCurrentPin('');
             setNewPin('');
             setConfirmPin('');
           } else if (body.code === 'INVALID_PIN') {
-            setError('الرمز السري الحالي غير صحيح');
+            setError('الرمز السري الحالي غير صحيح. يرجى إدخال رمز الدخول مجدداً');
+            try {
+              sessionStorage.removeItem('current_pin_temp');
+            } catch {
+              // ignore
+            }
+            setMode('full');
             setStep(0);
             setCurrentPin('');
             setNewPin('');
@@ -76,8 +114,16 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
             setStep(1);
             setNewPin('');
             setConfirmPin('');
+          } else if (body.code === 'STALE_CREDENTIALS') {
+            setError('تغيّر الرمز أثناء العملية. أعد المحاولة من البداية');
+            setMode('full');
+            setStep(0);
+            setCurrentPin('');
+            setNewPin('');
+            setConfirmPin('');
           } else {
             setError('حدث خطأ أثناء تغيير الرمز السري');
+            setMode('full');
             setStep(0);
             setCurrentPin('');
             setNewPin('');
@@ -85,6 +131,11 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
           }
         } else {
           toast.success('تم تغيير الرمز السري بنجاح');
+          try {
+            sessionStorage.removeItem('current_pin_temp');
+          } catch {
+            // ignore
+          }
 
           // Update local state to remove the block
           const currentUser = useStore.getState().currentUser;
@@ -97,11 +148,23 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
       } catch {
         setError('حدث خطأ في الاتصال');
       } finally {
+        submittingRef.current = false;
         setLoading(false);
       }
     },
     [currentPin, newPin, onSuccess]
   );
+
+  const handleBack = React.useCallback(() => {
+    setError('');
+    if (step === 2) {
+      setStep(1);
+      setConfirmPin('');
+    } else if (step === 1 && mode === 'full') {
+      setStep(0);
+      setNewPin('');
+    }
+  }, [step, mode]);
 
   const handleDelete = React.useCallback(() => {
     if (step === 0) setCurrentPin(prev => prev.slice(0, -1));
@@ -157,6 +220,13 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
       } else if (isDeleteKeyEvent(e)) {
         e.preventDefault();
         handleDelete();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        if (step > (mode === 'direct' ? 1 : 0)) {
+          handleBack();
+        } else {
+          handleDelete();
+        }
       } else if (isSubmitKeyEvent(e)) {
         e.preventDefault();
         handleNext();
@@ -165,7 +235,7 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleDelete, handleNext, handleNumpad, loading]);
+  }, [handleDelete, handleNext, handleNumpad, handleBack, loading, step, mode]);
 
   const getCurrentValue = () => {
     if (step === 0) return currentPin;
@@ -173,10 +243,19 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
     return confirmPin;
   };
 
+  const totalSteps = mode === 'direct' ? 2 : 3;
+  const currentStepNum = mode === 'direct' ? step : step + 1;
+
   const getTitle = () => {
     if (step === 0) return 'أدخل الرمز السري الحالي';
     if (step === 1) return 'أدخل الرمز السري الجديد';
     return 'تأكيد الرمز السري الجديد';
+  };
+
+  const getSubtitle = () => {
+    if (step === 0) return 'أدخل رمز الدخول الحالي (المؤقت الذي سجلت به للدخول)';
+    if (step === 1) return 'اختر رمزاً جديداً قوياً من 6 إلى 12 رقماً (تجنب 123456 أو 111111)';
+    return 'أعد إدخال نفس الرمز الجديد للتأكيد ومتابعة استخدام النظام';
   };
 
   return (
@@ -196,17 +275,15 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
           <h2 className="text-2xl font-black text-slate-800 dark:text-slate-100">
             تغيير الرمز السري
           </h2>
-          <p className="text-sm text-slate-500 mt-2">
-            يجب تغيير الرمز السري للمتابعة واستخدام النظام بأمان (6 إلى 12 رقماً).
-            <br />
-            <span className="text-xs">
-              لا تستخدم أرقاماً متكررة أو متسلسلة (مثل 111111 أو 123456)، ويجب أن يختلف عن الرمز
-              الحالي.
-            </span>
-          </p>
+          <p className="text-sm font-medium text-slate-500 mt-2">{getSubtitle()}</p>
         </div>
 
         <div className="text-center mb-6">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 rounded-full text-xs font-bold mb-3">
+            <span>
+              الخطوة {currentStepNum} من {totalSteps}
+            </span>
+          </div>
           <h3 className="text-lg font-bold text-indigo-600 dark:text-indigo-400 mb-4">
             {getTitle()}
           </h3>
@@ -215,18 +292,18 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
             transition={{ duration: 0.35 }}
             className="flex justify-center gap-3 mb-4 flex-wrap"
           >
-            {Array.from({ length: Math.max(step === 0 ? 4 : 6, getCurrentValue().length) }).map(
-              (_, i) => (
-                <div
-                  key={i}
-                  className={`w-4 h-4 rounded-full transition-all duration-300 ${
-                    getCurrentValue().length > i
-                      ? 'bg-indigo-600 scale-110 shadow-[0_0_10px_rgba(79,70,229,0.5)]'
-                      : 'bg-slate-200 dark:bg-slate-700'
-                  }`}
-                />
-              )
-            )}
+            {Array.from({
+              length: Math.max(6, getCurrentValue().length),
+            }).map((_, i) => (
+              <div
+                key={i}
+                className={`w-4 h-4 rounded-full transition-all duration-300 ${
+                  getCurrentValue().length > i
+                    ? 'bg-indigo-600 scale-110 shadow-[0_0_10px_rgba(79,70,229,0.5)]'
+                    : 'bg-slate-200 dark:bg-slate-700'
+                }`}
+              />
+            ))}
           </motion.div>
         </div>
 
@@ -248,7 +325,27 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
               {num}
             </button>
           ))}
-          <div className="h-16"></div> {/* Empty space */}
+          {step > (mode === 'direct' ? 1 : 0) ? (
+            <button
+              onClick={handleBack}
+              disabled={loading}
+              className="h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 active:scale-95 transition-all flex items-center justify-center disabled:opacity-50"
+            >
+              رجوع
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                if (step === 0) setCurrentPin('');
+                else if (step === 1) setNewPin('');
+                else setConfirmPin('');
+              }}
+              disabled={loading || getCurrentValue().length === 0}
+              className="h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 active:scale-95 transition-all flex items-center justify-center disabled:opacity-50"
+            >
+              مسح الكل
+            </button>
+          )}
           <button
             onClick={() => handleNumpad('0')}
             disabled={loading}
@@ -279,6 +376,14 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
             ) : (
               <span>{step === 2 ? 'تأكيد وتغيير الرمز السري' : 'التالي'}</span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => void useStore.getState().logout()}
+            disabled={loading}
+            className="w-full mt-3 py-2 text-sm font-semibold text-slate-500 hover:text-red-600 transition-colors disabled:opacity-50"
+          >
+            تسجيل الخروج
           </button>
         </div>
 

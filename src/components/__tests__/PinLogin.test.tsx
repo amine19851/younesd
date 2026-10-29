@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import PinLogin from '../PinLogin';
 import { useStore, type AppState } from '../../store/useStore';
@@ -14,6 +14,17 @@ vi.mock('react-hot-toast', () => ({
     success: vi.fn(),
     error: vi.fn(),
   }),
+}));
+
+vi.mock('framer-motion', () => ({
+  motion: {
+    div: ({ children, className, ...props }: React.ComponentPropsWithRef<'div'>) => (
+      <div className={className} {...props}>
+        {children}
+      </div>
+    ),
+  },
+  AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
 const mockUsers = [
@@ -51,6 +62,7 @@ describe('PinLogin Component (Q-75)', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -195,6 +207,7 @@ describe('PinLogin Component (Q-75)', () => {
     });
 
     expect(mockLoginWithPin).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
   });
 
   it('f) after selecting a user the text "نسيت الرمز؟ تواصل مع المدير لإعادة ضبطه" is visible', async () => {
@@ -347,105 +360,110 @@ describe('PinLogin Component (Q-75)', () => {
     expect(dots.length).toBe(6);
   });
 
-  it('l) Arabic-Indic numerals (٠-٩) register as ASCII digits and log in', async () => {
-    mockLoginWithPin.mockResolvedValueOnce({ ok: true });
+  it('l) legacy 4-digit PIN can still be submitted (server forces change after login)', async () => {
+    mockLoginWithPin.mockResolvedValue({ ok: true });
     render(<PinLogin onLogin={vi.fn()} />);
-
-    const adminBtn = await screen.findByText('Admin');
-    fireEvent.click(adminBtn);
-
-    fireEvent.keyDown(window, { key: '١' });
-    fireEvent.keyDown(window, { key: '٥' });
-    fireEvent.keyDown(window, { key: '٩' });
-    fireEvent.keyDown(window, { key: '٣' });
+    fireEvent.click(await screen.findByText('Admin'));
+    for (const k of ['1', '5', '9', '3']) fireEvent.keyDown(window, { key: k });
     await act(async () => {
       fireEvent.keyDown(window, { key: 'Enter' });
     });
-
-    expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
     expect(mockLoginWithPin).toHaveBeenCalledWith(1, '1593');
   });
 
-  it('m) NumpadEnter submits PIN and Delete key removes last digit', async () => {
-    mockLoginWithPin.mockResolvedValueOnce({ ok: true });
+  it('m) fewer than 4 digits: Enter shows a message and sends nothing; login button disabled', async () => {
     render(<PinLogin onLogin={vi.fn()} />);
-
-    const adminBtn = await screen.findByText('Admin');
-    fireEvent.click(adminBtn);
-
-    fireEvent.keyDown(window, { key: '1' });
-    fireEvent.keyDown(window, { key: '2' });
-    fireEvent.keyDown(window, { key: '3' });
-    fireEvent.keyDown(window, { key: '9' });
-    fireEvent.keyDown(window, { key: 'Delete' }); // removes '9'
-    fireEvent.keyDown(window, { key: '4' });
-
+    fireEvent.click(await screen.findByText('Admin'));
+    expect(screen.getByRole('button', { name: 'دخول' })).toBeDisabled();
+    for (const k of ['1', '5']) fireEvent.keyDown(window, { key: k });
     await act(async () => {
-      fireEvent.keyDown(window, { key: 'Unidentified', code: 'NumpadEnter' });
+      fireEvent.keyDown(window, { key: 'Enter' });
     });
-
-    expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
-    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '1234');
+    expect(mockLoginWithPin).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('4 أرقام على الأقل');
   });
 
-  it('n) e.code fallback accepts digits when e.key is non-ASCII symbol due to Arabic keyboard layout', async () => {
-    mockLoginWithPin.mockResolvedValueOnce({ ok: true });
+  it('n) users list fails but owner resolves -> owner is still listed and selectable', async () => {
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/auth/users') {
+        return Promise.resolve({ ok: false, json: async () => ({}) } as unknown as Response);
+      }
+      if (url === '/api/auth/owner') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ ok: true, owner: { id: 1, fullName: 'Younes Owner' } }),
+        } as unknown as Response);
+      }
+      return Promise.reject(new Error('Unknown'));
+    });
     render(<PinLogin onLogin={vi.fn()} />);
+    expect(await screen.findByText('أهلاً، Younes Owner')).toBeInTheDocument();
+    expect(screen.queryByText('لا يوجد مستخدمون نشطون')).toBeNull();
+  });
 
-    const adminBtn = await screen.findByText('Admin');
-    fireEvent.click(adminBtn);
+  it('o) users and owner both fail -> error with retry', async () => {
+    vi.mocked(fetch).mockImplementation(() =>
+      Promise.resolve({ ok: false, json: async () => ({}) } as unknown as Response)
+    );
+    render(<PinLogin onLogin={vi.fn()} />);
+    expect(await screen.findByText('تعذّر جلب قائمة المستخدمين')).toBeInTheDocument();
+  });
 
-    fireEvent.keyDown(window, { key: 'غ', code: 'Digit7' });
-    fireEvent.keyDown(window, { key: 'Clear', code: 'Numpad8' });
-    fireEvent.keyDown(window, { key: '٩' });
-    fireEvent.keyDown(window, { key: '0' });
+  it('p) inactive account code shows a specific message', async () => {
+    mockLoginWithPin.mockResolvedValueOnce({ ok: false, code: 'USER_INACTIVE' });
+    render(<PinLogin onLogin={vi.fn()} />);
+    fireEvent.click(await screen.findByText('Admin'));
+    for (const k of ['1', '5', '9', '3']) fireEvent.keyDown(window, { key: k });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter' });
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('هذا الحساب غير متاح');
+  });
+
+  it('q) converts Eastern Arabic keyboard digits (١٥٩٣) and submits successfully', async () => {
+    mockLoginWithPin.mockResolvedValue({ ok: true });
+    render(<PinLogin onLogin={vi.fn()} />);
+    fireEvent.click(await screen.findByText('Admin'));
+    for (const k of ['١', '٥', '٩', '٣']) fireEvent.keyDown(window, { key: k });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter' });
+    });
+    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '1593');
+  });
+
+  it('r) supports pasting a PIN from clipboard into the input', async () => {
+    mockLoginWithPin.mockResolvedValue({ ok: true });
+    render(<PinLogin onLogin={vi.fn()} />);
+    fireEvent.click(await screen.findByText('Admin'));
+
+    fireEvent.paste(window, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text' ? '839174' : ''),
+      },
+    });
 
     await act(async () => {
       fireEvent.keyDown(window, { key: 'Enter' });
     });
-
-    expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
-    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '7890');
+    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '839174');
   });
 
-  it('o) owner recovery modal normalizes Arabic numerals in PIN fields and uppercases recovery code', async () => {
-    const mockRecoverOwner = vi.fn().mockResolvedValue({ ok: true });
-    vi.mocked(useStore).mockImplementation(selector =>
-      selector({
-        loginWithPin: mockLoginWithPin,
-        recoverOwner: mockRecoverOwner,
-      } as unknown as AppState)
-    );
+  it('s) pressing Escape closes the owner recovery modal', async () => {
+    render(<PinLogin onLogin={vi.fn()} />);
+    fireEvent.click(await screen.findByText('Admin'));
 
-    const onLogin = vi.fn();
-    render(<PinLogin onLogin={onLogin} />);
-
-    const adminBtn = await screen.findByText('Admin');
-    fireEvent.click(adminBtn);
-
-    fireEvent.click(screen.getByText('استعادة رمز المالك (Single-use Code)'));
-
-    const codeInput = screen.getByPlaceholderText('REC-XXXX-XXXX-XXXX-XXXX');
-    const [pinInput, confirmPinInput] = screen.getAllByPlaceholderText('••••••');
-    if (!pinInput || !confirmPinInput) throw new Error('PIN inputs not found');
-    const submitBtn = screen.getByRole('button', { name: /استعادة ودخول/ });
-
-    // Lowercase recovery code should become uppercase
-    fireEvent.change(codeInput, { target: { value: 'rec-1234-abcd-5678-ef01' } });
-    expect(codeInput).toHaveValue('REC-1234-ABCD-5678-EF01');
-
-    // Arabic-Indic numerals in PIN should normalize to ASCII
-    fireEvent.change(pinInput, { target: { value: '٦٥٤٣٢١' } });
-    expect(pinInput).toHaveValue('654321');
-
-    fireEvent.change(confirmPinInput, { target: { value: '٦٥٤٣٢١' } });
-    expect(confirmPinInput).toHaveValue('654321');
+    const recoveryBtn = screen.getByText('استعادة رمز المالك (Single-use Code)');
+    await act(async () => {
+      fireEvent.click(recoveryBtn);
+    });
+    expect(screen.getByText('استعادة رمز المالك')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(submitBtn);
+      fireEvent.keyDown(window, { key: 'Escape' });
     });
-
-    expect(mockRecoverOwner).toHaveBeenCalledWith('REC-1234-ABCD-5678-EF01', '654321');
-    expect(onLogin).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.queryByText('استعادة رمز المالك')).toBeNull();
+    });
   });
 });

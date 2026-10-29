@@ -197,6 +197,7 @@ function App() {
   const fetchSession = useStore(state => state.fetchSession);
 
   const [sessionInitialized, setSessionInitialized] = useState(false);
+  const [lastEnteredPin, setLastEnteredPin] = useState<string>('');
 
   useEffect(() => {
     fetchSession().then(() => setSessionInitialized(true));
@@ -298,11 +299,11 @@ function App() {
   const loadData = useStore((state: AppState) => state.loadData);
 
   // تشغيل المزامنة اللحظية
-  useRealtimeSync(effectiveIp, !!user);
+  useRealtimeSync(effectiveIp, !!user && !user.mustChangeCredentials);
 
   // تشغيل محرك المزامنة الخلفي
   useEffect(() => {
-    if (!user) return;
+    if (!user || user.mustChangeCredentials) return;
 
     void flushOutbox();
     syncEngine.start(10000); // كل 10 ثواني
@@ -373,7 +374,7 @@ function App() {
   // تحميل البيانات الأولية من الخادم
   useEffect(() => {
     const initAndLoadData = async () => {
-      if (!user) {
+      if (!user || user.mustChangeCredentials) {
         setIsLoading(false);
         return;
       }
@@ -444,7 +445,7 @@ function App() {
     window.addEventListener('remote_lock', handleRemoteLock);
 
     const fetchLockStatus = async () => {
-      if (!user) return;
+      if (!user || user.mustChangeCredentials) return;
       try {
         const data = await apiFetch<unknown>('/api/phone/remote-status').catch(() => null);
         if (data) setIsLocked((data as { locked: boolean }).locked);
@@ -576,11 +577,25 @@ function App() {
   }
 
   if (!user) {
-    return <PinLogin onLogin={() => {}} />;
+    return <PinLogin onLogin={pin => setLastEnteredPin(pin || '')} />;
   }
 
   if (user?.mustChangeCredentials) {
-    return <ChangePinScreen onSuccess={() => {}} />;
+    const effectivePin = lastEnteredPin || sessionStorage.getItem('current_pin_temp') || '';
+    return (
+      <ChangePinScreen
+        key={effectivePin ? 'has-pin' : 'no-pin'}
+        initialCurrentPin={effectivePin}
+        onSuccess={() => {
+          setLastEnteredPin('');
+          try {
+            sessionStorage.removeItem('current_pin_temp');
+          } catch {
+            // ignore
+          }
+        }}
+      />
+    );
   }
 
   return (
