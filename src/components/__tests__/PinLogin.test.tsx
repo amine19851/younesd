@@ -346,4 +346,106 @@ describe('PinLogin Component (Q-75)', () => {
     const dots = container.querySelectorAll('.rounded-full.w-4.h-4');
     expect(dots.length).toBe(6);
   });
+
+  it('l) Arabic-Indic numerals (٠-٩) register as ASCII digits and log in', async () => {
+    mockLoginWithPin.mockResolvedValueOnce({ ok: true });
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    fireEvent.keyDown(window, { key: '١' });
+    fireEvent.keyDown(window, { key: '٥' });
+    fireEvent.keyDown(window, { key: '٩' });
+    fireEvent.keyDown(window, { key: '٣' });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter' });
+    });
+
+    expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
+    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '1593');
+  });
+
+  it('m) NumpadEnter submits PIN and Delete key removes last digit', async () => {
+    mockLoginWithPin.mockResolvedValueOnce({ ok: true });
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    fireEvent.keyDown(window, { key: '1' });
+    fireEvent.keyDown(window, { key: '2' });
+    fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '9' });
+    fireEvent.keyDown(window, { key: 'Delete' }); // removes '9'
+    fireEvent.keyDown(window, { key: '4' });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Unidentified', code: 'NumpadEnter' });
+    });
+
+    expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
+    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '1234');
+  });
+
+  it('n) e.code fallback accepts digits when e.key is non-ASCII symbol due to Arabic keyboard layout', async () => {
+    mockLoginWithPin.mockResolvedValueOnce({ ok: true });
+    render(<PinLogin onLogin={vi.fn()} />);
+
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    fireEvent.keyDown(window, { key: 'غ', code: 'Digit7' });
+    fireEvent.keyDown(window, { key: 'Clear', code: 'Numpad8' });
+    fireEvent.keyDown(window, { key: '٩' });
+    fireEvent.keyDown(window, { key: '0' });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Enter' });
+    });
+
+    expect(mockLoginWithPin).toHaveBeenCalledTimes(1);
+    expect(mockLoginWithPin).toHaveBeenCalledWith(1, '7890');
+  });
+
+  it('o) owner recovery modal normalizes Arabic numerals in PIN fields and uppercases recovery code', async () => {
+    const mockRecoverOwner = vi.fn().mockResolvedValue({ ok: true });
+    vi.mocked(useStore).mockImplementation(selector =>
+      selector({
+        loginWithPin: mockLoginWithPin,
+        recoverOwner: mockRecoverOwner,
+      } as unknown as AppState)
+    );
+
+    const onLogin = vi.fn();
+    render(<PinLogin onLogin={onLogin} />);
+
+    const adminBtn = await screen.findByText('Admin');
+    fireEvent.click(adminBtn);
+
+    fireEvent.click(screen.getByText('استعادة رمز المالك (Single-use Code)'));
+
+    const codeInput = screen.getByPlaceholderText('REC-XXXX-XXXX-XXXX-XXXX');
+    const [pinInput, confirmPinInput] = screen.getAllByPlaceholderText('••••••');
+    if (!pinInput || !confirmPinInput) throw new Error('PIN inputs not found');
+    const submitBtn = screen.getByRole('button', { name: /استعادة ودخول/ });
+
+    // Lowercase recovery code should become uppercase
+    fireEvent.change(codeInput, { target: { value: 'rec-1234-abcd-5678-ef01' } });
+    expect(codeInput).toHaveValue('REC-1234-ABCD-5678-EF01');
+
+    // Arabic-Indic numerals in PIN should normalize to ASCII
+    fireEvent.change(pinInput, { target: { value: '٦٥٤٣٢١' } });
+    expect(pinInput).toHaveValue('654321');
+
+    fireEvent.change(confirmPinInput, { target: { value: '٦٥٤٣٢١' } });
+    expect(confirmPinInput).toHaveValue('654321');
+
+    await act(async () => {
+      fireEvent.click(submitBtn);
+    });
+
+    expect(mockRecoverOwner).toHaveBeenCalledWith('REC-1234-ABCD-5678-EF01', '654321');
+    expect(onLogin).toHaveBeenCalledTimes(1);
+  });
 });

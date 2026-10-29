@@ -3,6 +3,11 @@ import { motion } from 'framer-motion';
 import { KeyRound, AlertCircle, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useStore } from '../store/useStore';
+import {
+  extractDigitFromKeyEvent,
+  isSubmitKeyEvent,
+  isDeleteKeyEvent,
+} from '../shared/utils/normalizeArabic';
 
 export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }) {
   const [currentPin, setCurrentPin] = useState('');
@@ -144,15 +149,15 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (loading) return;
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
 
-      if (/^[0-9]$/.test(e.key)) {
+      const digit = extractDigitFromKeyEvent(e);
+      if (digit !== null) {
         e.preventDefault();
-        handleNumpad(e.key);
-      } else if (e.key === 'Backspace') {
+        handleNumpad(digit);
+      } else if (isDeleteKeyEvent(e)) {
         e.preventDefault();
         handleDelete();
-      } else if (e.key === 'Enter') {
+      } else if (isSubmitKeyEvent(e)) {
         e.preventDefault();
         handleNext();
       }
@@ -205,7 +210,11 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
           <h3 className="text-lg font-bold text-indigo-600 dark:text-indigo-400 mb-4">
             {getTitle()}
           </h3>
-          <div className="flex justify-center gap-3 mb-4 flex-wrap">
+          <motion.div
+            animate={error ? { x: [-8, 8, -6, 6, -3, 3, 0] } : {}}
+            transition={{ duration: 0.35 }}
+            className="flex justify-center gap-3 mb-4 flex-wrap"
+          >
             {Array.from({ length: Math.max(step === 0 ? 4 : 6, getCurrentValue().length) }).map(
               (_, i) => (
                 <div
@@ -218,7 +227,7 @@ export default function ChangePinScreen({ onSuccess }: { onSuccess: () => void }
                 />
               )
             )}
-          </div>
+          </motion.div>
         </div>
 
         {error && (

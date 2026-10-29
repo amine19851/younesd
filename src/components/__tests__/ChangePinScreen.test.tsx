@@ -118,4 +118,25 @@ describe('ChangePinScreen', () => {
     });
     expect(nextBtn).not.toBeDisabled();
   });
+
+  it('supports keyboard with Arabic-Indic numerals, Delete key, and NumpadEnter', async () => {
+    render(<ChangePinScreen onSuccess={vi.fn()} />);
+
+    // Step 0: type current PIN via Arabic-Indic numeral keys + Delete key test
+    fireEvent.keyDown(window, { key: '١' });
+    fireEvent.keyDown(window, { key: '٢' });
+    fireEvent.keyDown(window, { key: '٩' }); // accidental 9
+    fireEvent.keyDown(window, { key: 'Delete' }); // delete 9
+    fireEvent.keyDown(window, { key: '٣' });
+    fireEvent.keyDown(window, { key: '٤' });
+
+    // Press NumpadEnter to proceed to step 1
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Unidentified', code: 'NumpadEnter' });
+      vi.advanceTimersByTime(250);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('أدخل الرمز السري الجديد')).not.toBeNull();
+  });
 });
