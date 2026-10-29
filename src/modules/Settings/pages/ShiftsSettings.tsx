@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
+import { normalizeArabicNumerals } from '../../../shared/utils/normalizeArabic';
 import {
   Shield,
   Lock,
@@ -297,7 +298,9 @@ export default function ShiftsSettings() {
                     type="password"
                     maxLength={12}
                     value={currentPin}
-                    onChange={e => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+                    onChange={e =>
+                      setCurrentPin(normalizeArabicNumerals(e.target.value).replace(/\D/g, ''))
+                    }
                     placeholder="••••"
                     dir="ltr"
                     className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-slate-50 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"

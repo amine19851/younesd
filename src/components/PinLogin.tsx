@@ -11,6 +11,12 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import toast from 'react-hot-toast';
+import {
+  extractDigitFromKeyEvent,
+  isSubmitKeyEvent,
+  isDeleteKeyEvent,
+  normalizeArabicNumerals,
+} from '../shared/utils/normalizeArabic';
 
 type UserInfo = { id: number; fullName: string };
 type OwnerInfo = { id: number; fullName: string };
@@ -226,18 +232,18 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (showRecovery) return;
       if (!selectedUser || loggingIn || isLocked) return;
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
 
-      if (/^[0-9]$/.test(e.key)) {
+      const digit = extractDigitFromKeyEvent(e);
+      if (digit !== null) {
         e.preventDefault();
-        handleNumpad(e.key);
-      } else if (e.key === 'Backspace') {
+        handleNumpad(digit);
+      } else if (isDeleteKeyEvent(e)) {
         e.preventDefault();
         handleDelete();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         handleCancel();
-      } else if (e.key === 'Enter') {
+      } else if (isSubmitKeyEvent(e)) {
         e.preventDefault();
         handleLogin();
       }
@@ -263,15 +269,18 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     e.preventDefault();
     setRecoveryError('');
 
-    if (!recoveryCode.trim()) {
+    const cleanCode = recoveryCode.trim().toUpperCase();
+    if (!cleanCode) {
       setRecoveryError('يرجى إدخال رمز الاستعادة');
       return;
     }
-    if (recoveryPin.length < 6 || recoveryPin.length > 12 || !/^\d{6,12}$/.test(recoveryPin)) {
+    const cleanPin = normalizeArabicNumerals(recoveryPin).replace(/\D/g, '');
+    const cleanConfirmPin = normalizeArabicNumerals(recoveryConfirmPin).replace(/\D/g, '');
+    if (cleanPin.length < 6 || cleanPin.length > 12 || !/^\d{6,12}$/.test(cleanPin)) {
       setRecoveryError('الرمز السري الجديد يجب أن يتكون من 6 إلى 12 رقماً');
       return;
     }
-    if (recoveryPin !== recoveryConfirmPin) {
+    if (cleanPin !== cleanConfirmPin) {
       setRecoveryError('الرمز السري الجديد غير متطابق');
       return;
     }
@@ -280,13 +289,13 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     try {
       let res: { ok: boolean; code?: string; retryAfterMs?: number };
       if (recoverOwner) {
-        res = await recoverOwner(recoveryCode.trim(), recoveryPin);
+        res = await recoverOwner(cleanCode, cleanPin);
       } else {
         const rawRes = await fetch('/api/auth/recovery/recover', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ recoveryCode: recoveryCode.trim(), newPin: recoveryPin }),
+          body: JSON.stringify({ recoveryCode: cleanCode, newPin: cleanPin }),
         });
         const body = await rawRes.json();
         res = rawRes.ok
@@ -443,10 +452,16 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                 <h3 className="text-xl font-bold text-slate-800 dark:text-white mb-2">
                   أهلاً، {selectedUser.fullName}
                 </h3>
-                <p className="text-sm text-slate-500">أدخل الرمز السري ثم اضغط دخول</p>
+                <p className="text-sm text-slate-500">
+                  أدخل الرمز السري (6 إلى 12 رقماً) ثم اضغط دخول
+                </p>
               </div>
 
-              <div className="flex justify-center gap-3 mb-3 flex-wrap">
+              <motion.div
+                animate={error ? { x: [-8, 8, -6, 6, -3, 3, 0] } : {}}
+                transition={{ duration: 0.35 }}
+                className="flex justify-center gap-3 mb-3 flex-wrap"
+              >
                 {Array.from({ length: Math.max(6, pin.length) }).map((_, i) => (
                   <div
                     key={i}
@@ -457,7 +472,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                     }`}
                   />
                 ))}
-              </div>
+              </motion.div>
 
               <p className="text-center text-xs text-slate-400 dark:text-slate-500 mb-5">
                 {owner && selectedUser?.id === owner.id
@@ -570,10 +585,10 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                   <input
                     type="text"
                     value={recoveryCode}
-                    onChange={e => setRecoveryCode(e.target.value)}
+                    onChange={e => setRecoveryCode(e.target.value.toUpperCase())}
                     placeholder="REC-XXXX-XXXX-XXXX-XXXX"
                     dir="ltr"
-                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-center tracking-wider text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-center tracking-wider text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 uppercase"
                     disabled={recoveryLoading}
                     autoFocus
                   />
@@ -587,7 +602,9 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                     type="password"
                     maxLength={12}
                     value={recoveryPin}
-                    onChange={e => setRecoveryPin(e.target.value.replace(/\D/g, ''))}
+                    onChange={e =>
+                      setRecoveryPin(normalizeArabicNumerals(e.target.value).replace(/\D/g, ''))
+                    }
                     placeholder="••••••"
                     dir="ltr"
                     className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -603,7 +620,11 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                     type="password"
                     maxLength={12}
                     value={recoveryConfirmPin}
-                    onChange={e => setRecoveryConfirmPin(e.target.value.replace(/\D/g, ''))}
+                    onChange={e =>
+                      setRecoveryConfirmPin(
+                        normalizeArabicNumerals(e.target.value).replace(/\D/g, '')
+                      )
+                    }
                     placeholder="••••••"
                     dir="ltr"
                     className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
