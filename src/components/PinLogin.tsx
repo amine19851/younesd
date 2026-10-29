@@ -21,7 +21,32 @@ import {
 type UserInfo = { id: number; fullName: string };
 type OwnerInfo = { id: number; fullName: string };
 
-export default function PinLogin({ onLogin }: { onLogin: () => void }) {
+/**
+ * أقل طول مقبول عند الدخول: 4 لأن الخادم يقبل الرموز القديمة (4–5 أرقام)
+ * ويُجبر صاحبها على تغييرها بعد الدخول (auth.service.js). السياسة الجديدة 6–12
+ * تُفرض عند إنشاء/تغيير الرمز فقط، لا عند الدخول، حتى لا تُحبس الحسابات الحالية.
+ */
+const LOGIN_MIN_PIN_LENGTH = 4;
+const MAX_PIN_LENGTH = 12;
+
+function loginErrorMessage(code?: string): string {
+  switch (code) {
+    case 'INVALID_PIN':
+      return 'الرمز السري غير صحيح';
+    case 'USER_INACTIVE':
+    case 'USER_NOT_FOUND':
+      return 'هذا الحساب غير متاح. تواصل مع المالك';
+    case 'NO_ACTIVE_OWNER':
+    case 'MULTIPLE_OWNERS':
+      return 'تعذّر تحديد حساب المالك. يرجى مراجعة إعدادات الحسابات';
+    case 'UNAUTHENTICATED':
+      return 'انتهت الجلسة. حاول مرة أخرى';
+    default:
+      return 'خطأ في تسجيل الدخول';
+  }
+}
+
+export default function PinLogin({ onLogin }: { onLogin: (pin?: string) => void }) {
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [owner, setOwner] = useState<OwnerInfo | null>(null);
   const [selectedUser, setSelectedUser] = useState<UserInfo | null>(null);
@@ -35,6 +60,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
 
   // Recovery modal state
   const [showRecovery, setShowRecovery] = useState(false);
+  const showRecoveryRef = useRef(false);
   const [recoveryCode, setRecoveryCode] = useState('');
   const [recoveryPin, setRecoveryPin] = useState('');
   const [recoveryConfirmPin, setRecoveryConfirmPin] = useState('');
@@ -68,6 +94,10 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     selectedUserRef.current = selectedUser;
   }, [selectedUser]);
 
+  useEffect(() => {
+    showRecoveryRef.current = showRecovery;
+  }, [showRecovery]);
+
   // عرض رسالة انتهاء الجلسة بسبب الخمول إن وُجدت
   useEffect(() => {
     const reason = sessionStorage.getItem('logout_reason');
@@ -93,24 +123,36 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
 
         if (!mounted) return;
 
+        let usersList: UserInfo[] | null = null;
         if (usersRes && usersRes.ok) {
-          const data = await usersRes.json();
-          if (Array.isArray(data)) {
-            setUsers(data);
-          }
-        } else if (!ownerRes || !ownerRes.ok) {
+          const data = await usersRes.json().catch(() => null);
+          if (Array.isArray(data)) usersList = data;
+        }
+
+        let ownerInfo: OwnerInfo | null = null;
+        if (ownerRes && ownerRes.ok) {
+          const ownerData = await ownerRes.json().catch(() => null);
+          if (ownerData && ownerData.ok && ownerData.owner) ownerInfo = ownerData.owner;
+        }
+
+        if (!mounted) return;
+
+        // فشل جلب القائمة مع نجاح جلب المالك: يبقى الدخول ممكناً للمالك بدل شاشة فارغة مضلّلة
+        if (!usersList && ownerInfo) {
+          usersList = [{ id: ownerInfo.id, fullName: ownerInfo.fullName }];
+        }
+
+        if (!usersList) {
           setLoadError(true);
           setLoading(false);
           return;
         }
 
-        if (ownerRes && ownerRes.ok) {
-          const ownerData = await ownerRes.json();
-          if (ownerData && ownerData.ok && ownerData.owner) {
-            setOwner(ownerData.owner);
-            // Direct owner PIN entry without account selection
-            setSelectedUser(prev => prev || ownerData.owner);
-          }
+        setUsers(usersList);
+        if (ownerInfo) {
+          setOwner(ownerInfo);
+          // Direct owner PIN entry without account selection
+          setSelectedUser(prev => prev || ownerInfo);
         }
 
         setLoading(false);
@@ -157,7 +199,11 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     async (currentPin?: string) => {
       const user = selectedUserRef.current;
       const pinToUse = currentPin || pinRef.current;
-      if (!user || pinToUse.length < 4 || loggingInRef.current || isLockedRef.current) return;
+      if (!user || loggingInRef.current || isLockedRef.current) return;
+      if (pinToUse.length < LOGIN_MIN_PIN_LENGTH) {
+        setError(`الرمز السري يتكون من ${LOGIN_MIN_PIN_LENGTH} أرقام على الأقل`);
+        return;
+      }
 
       loggingInRef.current = true;
       setLoggingIn(true);
@@ -173,7 +219,12 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
 
         if (res.ok) {
           toast.success('تم تسجيل الدخول بنجاح');
-          onLogin();
+          try {
+            sessionStorage.setItem('current_pin_temp', pinToUse);
+          } catch {
+            // ignore storage errors
+          }
+          onLogin(pinToUse);
         } else {
           if (res.code === 'TOO_MANY_ATTEMPTS') {
             const retryMs = res.retryAfterMs || 0;
@@ -182,7 +233,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
             const secs = Math.max(1, Math.ceil(retryMs / 1000));
             setError(`محاولات كثيرة. حاول بعد ${secs} ثانية`);
           } else {
-            setError(res.code === 'INVALID_PIN' ? 'الرمز السري غير صحيح' : 'خطأ في تسجيل الدخول');
+            setError(loginErrorMessage(res.code));
           }
           pinRef.current = '';
           setPin('');
@@ -201,7 +252,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
 
   const handleNumpad = useCallback((num: string) => {
     if (loggingInRef.current || isLockedRef.current || !selectedUserRef.current) return;
-    if (pinRef.current.length >= 12) return;
+    if (pinRef.current.length >= MAX_PIN_LENGTH) return;
 
     const newPin = pinRef.current + num;
     pinRef.current = newPin;
@@ -230,7 +281,16 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
   // دعم لوحة المفاتيح
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (showRecovery) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (showRecoveryRef.current) {
+          setShowRecovery(false);
+          return;
+        }
+        handleCancel();
+        return;
+      }
+      if (showRecoveryRef.current) return;
       if (!selectedUser || loggingIn || isLocked) return;
 
       const digit = extractDigitFromKeyEvent(e);
@@ -240,9 +300,6 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
       } else if (isDeleteKeyEvent(e)) {
         e.preventDefault();
         handleDelete();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        handleCancel();
       } else if (isSubmitKeyEvent(e)) {
         e.preventDefault();
         handleLogin();
@@ -264,6 +321,26 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     handleLogin,
   ]);
 
+  // دعم لصق الرمز السري من الحافظة
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      if (showRecovery || !selectedUserRef.current || loggingInRef.current || isLockedRef.current)
+        return;
+      const text = e.clipboardData?.getData('text') || '';
+      const normalized = normalizeArabicNumerals(text);
+      const digits = normalized.replace(/\D/g, '').slice(0, MAX_PIN_LENGTH);
+      if (digits.length >= LOGIN_MIN_PIN_LENGTH) {
+        e.preventDefault();
+        pinRef.current = digits;
+        setPin(digits);
+        setError('');
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [showRecovery]);
+
   // معالجة استعادة الرمز السري للمالك
   const handleRecoverySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -274,13 +351,11 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
       setRecoveryError('يرجى إدخال رمز الاستعادة');
       return;
     }
-    const cleanPin = normalizeArabicNumerals(recoveryPin).replace(/\D/g, '');
-    const cleanConfirmPin = normalizeArabicNumerals(recoveryConfirmPin).replace(/\D/g, '');
-    if (cleanPin.length < 6 || cleanPin.length > 12 || !/^\d{6,12}$/.test(cleanPin)) {
+    if (recoveryPin.length < 6 || recoveryPin.length > 12 || !/^\d{6,12}$/.test(recoveryPin)) {
       setRecoveryError('الرمز السري الجديد يجب أن يتكون من 6 إلى 12 رقماً');
       return;
     }
-    if (cleanPin !== cleanConfirmPin) {
+    if (recoveryPin !== recoveryConfirmPin) {
       setRecoveryError('الرمز السري الجديد غير متطابق');
       return;
     }
@@ -289,13 +364,13 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
     try {
       let res: { ok: boolean; code?: string; retryAfterMs?: number };
       if (recoverOwner) {
-        res = await recoverOwner(cleanCode, cleanPin);
+        res = await recoverOwner(cleanCode, recoveryPin);
       } else {
         const rawRes = await fetch('/api/auth/recovery/recover', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ recoveryCode: cleanCode, newPin: cleanPin }),
+          body: JSON.stringify({ recoveryCode: recoveryCode.trim(), newPin: recoveryPin }),
         });
         const body = await rawRes.json();
         res = rawRes.ok
@@ -306,7 +381,12 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
       if (res.ok) {
         toast.success('تمت استعادة رمز المالك بنجاح!');
         setShowRecovery(false);
-        onLogin();
+        try {
+          sessionStorage.setItem('current_pin_temp', recoveryPin);
+        } catch {
+          // ignore storage errors
+        }
+        onLogin(recoveryPin);
       } else {
         if (res.code === 'TOO_MANY_ATTEMPTS') {
           const secs = Math.ceil((res.retryAfterMs || 0) / 1000);
@@ -317,6 +397,16 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
           setRecoveryError('لم يتم تفعيل رمز الاستعادة مسبقاً على هذا النظام');
         } else if (res.code === 'PIN_TOO_WEAK') {
           setRecoveryError('الرمز السري الجديد ضعيف (متكرر أو متسلسل)');
+        } else if (res.code === 'PIN_TOO_SHORT' || res.code === 'PIN_INVALID_FORMAT') {
+          setRecoveryError('الرمز السري الجديد يجب أن يتكون من 6 إلى 12 رقماً');
+        } else if (
+          res.code === 'RECOVERY_CONFLICT' ||
+          res.code === 'STALE_CREDENTIALS' ||
+          res.code === 'OWNER_INELIGIBLE'
+        ) {
+          setRecoveryError('تغيّرت بيانات الحساب أثناء العملية. أعد المحاولة');
+        } else if (res.code === 'NO_ACTIVE_OWNER' || res.code === 'MULTIPLE_OWNERS') {
+          setRecoveryError('تعذّر تحديد حساب المالك. يرجى مراجعة إعدادات الحسابات');
         } else {
           setRecoveryError('فشلت عملية الاستعادة. يرجى التأكد من البيانات');
         }
@@ -452,15 +542,15 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                 <h3 className="text-xl font-bold text-slate-800 dark:text-white mb-2">
                   أهلاً، {selectedUser.fullName}
                 </h3>
-                <p className="text-sm text-slate-500">
-                  أدخل الرمز السري (6 إلى 12 رقماً) ثم اضغط دخول
-                </p>
+                <p className="text-sm text-slate-500">أدخل الرمز السري ثم اضغط دخول</p>
               </div>
 
               <motion.div
                 animate={error ? { x: [-8, 8, -6, 6, -3, 3, 0] } : {}}
                 transition={{ duration: 0.35 }}
                 className="flex justify-center gap-3 mb-3 flex-wrap"
+                role="img"
+                aria-label={`تم إدخال ${pin.length} من الأرقام`}
               >
                 {Array.from({ length: Math.max(6, pin.length) }).map((_, i) => (
                   <div
@@ -481,7 +571,10 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
               </p>
 
               {error && (
-                <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-xl text-center text-sm font-bold flex items-center justify-center gap-2">
+                <div
+                  role="alert"
+                  className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-xl text-center text-sm font-bold flex items-center justify-center gap-2"
+                >
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{error}</span>
                 </div>
@@ -503,7 +596,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                   disabled={loggingIn}
                   className="h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 active:scale-95 transition-all flex items-center justify-center disabled:opacity-50"
                 >
-                  إلغاء
+                  {users.length > 1 ? 'إلغاء' : 'مسح الكل'}
                 </button>
                 <button
                   onClick={() => handleNumpad('0')}
@@ -525,7 +618,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                 <button
                   type="button"
                   onClick={() => handleLogin()}
-                  disabled={loggingIn || isLocked || pin.length < 4}
+                  disabled={loggingIn || isLocked || pin.length < LOGIN_MIN_PIN_LENGTH}
                   className="w-full py-3.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-base transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/25"
                 >
                   {loggingIn ? <Loader2 className="w-5 h-5 animate-spin" /> : <span>دخول</span>}
@@ -548,11 +641,17 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
       {/* Owner Recovery Modal */}
       <AnimatePresence>
         {showRecovery && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <motion.div
+            key="recovery-modal-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              initial={{ scale: 0.95, y: 10 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, y: 10 }}
               className="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800"
               dir="rtl"
             >
@@ -588,7 +687,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                     onChange={e => setRecoveryCode(e.target.value.toUpperCase())}
                     placeholder="REC-XXXX-XXXX-XXXX-XXXX"
                     dir="ltr"
-                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-center tracking-wider text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 uppercase"
+                    className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-center tracking-wider text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     disabled={recoveryLoading}
                     autoFocus
                   />
@@ -658,7 +757,7 @@ export default function PinLogin({ onLogin }: { onLogin: () => void }) {
                 </div>
               </form>
             </motion.div>
-          </div>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

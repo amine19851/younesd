@@ -24,6 +24,17 @@ export type AuthSlice = {
   hasPermission: (permission: string) => boolean;
 };
 
+/** يقرأ جسم الخطأ بأمان: الاستجابة غير JSON (502، جسم فارغ) لا يجب أن تتحول إلى استثناء. */
+async function readFailure(
+  res: Response
+): Promise<{ ok: false; code?: string; retryAfterMs?: number }> {
+  const body = (await res.json().catch(() => null)) as {
+    code?: string;
+    retryAfterMs?: number;
+  } | null;
+  return { ok: false, code: body?.code ?? `HTTP_${res.status}`, retryAfterMs: body?.retryAfterMs };
+}
+
 /**
  * @contract UI-only mirror of the server session, for conditional rendering.
  * @invariant Never persisted (no `persist` middleware) — a hard refresh always
@@ -42,10 +53,14 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       body: JSON.stringify({ userId, pin }),
     });
     if (!res.ok) {
-      const body = (await res.json()) as { code: string; retryAfterMs?: number };
-      return { ok: false, code: body.code, retryAfterMs: body.retryAfterMs };
+      return await readFailure(res);
     }
     const body = (await res.json()) as { user: CurrentUser };
+    try {
+      sessionStorage.setItem('current_pin_temp', pin);
+    } catch {
+      // ignore
+    }
     set({ currentUser: body.user });
     return { ok: true };
   },
@@ -58,10 +73,14 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       body: JSON.stringify({ pin }),
     });
     if (!res.ok) {
-      const body = (await res.json()) as { code: string; retryAfterMs?: number };
-      return { ok: false, code: body.code, retryAfterMs: body.retryAfterMs };
+      return await readFailure(res);
     }
     const body = (await res.json()) as { user: CurrentUser };
+    try {
+      sessionStorage.setItem('current_pin_temp', pin);
+    } catch {
+      // ignore
+    }
     set({ currentUser: body.user });
     return { ok: true };
   },
@@ -74,8 +93,7 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       body: JSON.stringify({ recoveryCode, newPin }),
     });
     if (!res.ok) {
-      const body = (await res.json()) as { code: string; retryAfterMs?: number };
-      return { ok: false, code: body.code, retryAfterMs: body.retryAfterMs };
+      return await readFailure(res);
     }
     const body = (await res.json()) as { user: CurrentUser };
     set({ currentUser: body.user });
@@ -83,6 +101,11 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
   },
 
   logout: async () => {
+    try {
+      sessionStorage.removeItem('current_pin_temp');
+    } catch {
+      // ignore
+    }
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
     set({ currentUser: null });
   },
