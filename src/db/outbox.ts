@@ -93,6 +93,7 @@ export async function flushOutbox(): Promise<void> {
             'Idempotency-Key': item.idempotencyKey,
             ...(token ? { Authorization: 'Bearer ' + token } : {}),
           },
+          credentials: 'include',
           body: JSON.stringify(item.payload),
         });
 
@@ -234,6 +235,27 @@ export async function replayItem(id: number): Promise<void> {
     updatedAt: Date.now(),
   });
   void flushOutbox();
+}
+
+// Remove a specific outbox item (e.g. invalid or superseded operation).
+export async function deleteOutboxItem(id: number): Promise<void> {
+  await db.outbox.delete(id);
+}
+
+// Clear all permanently quarantined items (deadletter / blocked).
+export async function clearQuarantinedItems(): Promise<number> {
+  const items = await db.outbox.where('status').anyOf('blocked', 'deadletter').toArray();
+  for (const item of items) {
+    if (item.id !== undefined) await db.outbox.delete(item.id);
+  }
+  return items.length;
+}
+
+// Clear all outbox items completely (emergency reset).
+export async function clearAllOutboxItems(): Promise<number> {
+  const count = await db.outbox.count();
+  await db.outbox.clear();
+  return count;
 }
 
 export async function migrateLegacyQueue(): Promise<void> {

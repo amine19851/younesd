@@ -32,6 +32,7 @@ import type { TopProducts, Valuation } from '../../schemas/reports';
 import { exportToExcel, exportToPDF } from './utils/exportReports';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/database';
+import { OutboxManagerModal } from '../../components/OutboxManagerModal';
 
 // --- SHARED UI PRIMITIVES ---
 
@@ -82,6 +83,7 @@ import { Sparkles } from 'lucide-react';
 export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [datePreset, setDatePreset] = useState('today');
   const [activeTab, setActiveTab] = useState<'reports' | 'audit' | 'ai'>('reports');
+  const [showOutboxModal, setShowOutboxModal] = useState(false);
 
   // Convert preset to absolute YYYY-MM-DD
   const filters = useMemo(() => {
@@ -132,12 +134,21 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   return (
     <div className="flex flex-col h-full bg-slate-50" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
       {pendingOps > 0 && (
-        <div className="bg-amber-50 border-b border-amber-200 px-5 py-3 flex items-center gap-3 text-amber-800">
-          <AlertCircle className="w-5 h-5 flex-shrink-0" />
-          <p className="text-sm font-medium">
-            تنبيه: توجد {pendingOps} حركات غير متزامنة (Offline). الأرقام المعروضة حالياً قد لا تشمل
-            العمليات قيد الانتظار.
-          </p>
+        <div className="bg-amber-50 border-b border-amber-200 px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-amber-800">
+          <div className="flex items-center gap-3">
+            <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600" />
+            <p className="text-sm font-medium">
+              تنبيه: توجد {pendingOps} حركات غير متزامنة (Offline). الأرقام المعروضة حالياً قد لا
+              تشمل العمليات قيد الانتظار.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowOutboxModal(true)}
+            className="px-3.5 py-1.5 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5"
+          >
+            <span>عرض وإدارة الحركات</span>
+          </button>
         </div>
       )}
 
@@ -449,6 +460,13 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           </div>
         </>
       )}
+
+      {/* Outbox Manager Modal */}
+      <OutboxManagerModal
+        isOpen={showOutboxModal}
+        onClose={() => setShowOutboxModal(false)}
+        lang={lang}
+      />
     </div>
   );
 }

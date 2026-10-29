@@ -4,6 +4,9 @@ import {
   flushOutbox,
   pendingCount,
   resumeBlockedItems,
+  deleteOutboxItem,
+  clearQuarantinedItems,
+  clearAllOutboxItems,
   __resetForTests,
   type OutboxItem,
 } from '../outbox';
@@ -37,6 +40,9 @@ vi.mock('../database', () => {
         delete: vi.fn(async (id: number) => {
           const idx = store.findIndex((i: MockStoredItem) => i.id === id);
           if (idx > -1) store.splice(idx, 1);
+        }),
+        clear: vi.fn(async () => {
+          store.length = 0;
         }),
         count: vi.fn(async () => store.length),
         where: vi.fn(() => ({
@@ -276,7 +282,103 @@ describe('outbox.ts - Offline Queue & Sync', () => {
       'http://test.api/api/checkout',
       expect.objectContaining({
         headers: expect.objectContaining({ 'Idempotency-Key': 'stable-key' }),
+        credentials: 'include',
       })
     );
+  });
+
+  it('includes credentials: include in fetch request', async () => {
+    await enqueue({
+      endpoint: '/checkout',
+      method: 'POST',
+      payload: { amount: 100 },
+    });
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+    await flushOutbox();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://test.api/api/checkout',
+      expect.objectContaining({
+        credentials: 'include',
+      })
+    );
+  });
+
+  it('deletes an outbox item by id', async () => {
+    await enqueue({
+      endpoint: '/checkout',
+      method: 'POST',
+      payload: { test: 1 },
+    });
+    const store = mockedDb._getStore();
+    expect(store.length).toBe(1);
+    const item = store[0];
+    expect(item).toBeDefined();
+    if (item && item.id !== undefined) {
+      await deleteOutboxItem(item.id);
+    }
+    expect(store.length).toBe(0);
+  });
+
+  it('clears quarantined items (blocked and deadletter)', async () => {
+    const store = mockedDb._getStore();
+    store.push({
+      id: 10,
+      endpoint: '/api/checkout',
+      method: 'POST',
+      payload: {},
+      idempotencyKey: 'k1',
+      status: 'blocked',
+      retries: 1,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    store.push({
+      id: 11,
+      endpoint: '/api/expenses',
+      method: 'POST',
+      payload: {},
+      idempotencyKey: 'k2',
+      status: 'deadletter',
+      retries: 5,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    store.push({
+      id: 12,
+      endpoint: '/api/inventory',
+      method: 'POST',
+      payload: {},
+      idempotencyKey: 'k3',
+      status: 'pending',
+      retries: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    const cleared = await clearQuarantinedItems();
+    expect(cleared).toBe(2);
+    expect(store.some(i => i.id === 10)).toBe(false);
+    expect(store.some(i => i.id === 11)).toBe(false);
+    expect(store.some(i => i.id === 12)).toBe(true);
+  });
+
+  it('clears all outbox items on emergency reset', async () => {
+    const store = mockedDb._getStore();
+    store.push({
+      id: 20,
+      endpoint: '/api/checkout',
+      method: 'POST',
+      payload: {},
+      idempotencyKey: 'k20',
+      status: 'pending',
+      retries: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    const total = await clearAllOutboxItems();
+    expect(total).toBeGreaterThanOrEqual(1);
+    expect(store.length).toBe(0);
   });
 });

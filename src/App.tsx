@@ -39,7 +39,7 @@ import { migrateTreasuryFromLocalStorage } from './core/sync/treasuryMigration';
 
 import { db } from './db/database';
 import { syncEngine } from './core/sync/syncEngine';
-import { migrateLegacyQueue, flushOutbox } from './db/outbox';
+import { migrateLegacyQueue } from './db/outbox';
 
 // Suppress Recharts ResizeObserver / dimension warnings that spam the console
 const originalWarn = console.warn;
@@ -305,7 +305,9 @@ function App() {
   useEffect(() => {
     if (!user || user.mustChangeCredentials) return;
 
-    void flushOutbox();
+    import('./db/outbox').then(({ resumeBlockedItems }) => {
+      void resumeBlockedItems();
+    });
     syncEngine.start(10000); // كل 10 ثواني
     return () => syncEngine.stop();
   }, [user]);
@@ -593,6 +595,9 @@ function App() {
           } catch {
             // ignore
           }
+          import('./db/outbox').then(({ resumeBlockedItems }) => {
+            void resumeBlockedItems();
+          });
         }}
       />
     );
