@@ -52,7 +52,7 @@ function getTargetRef() {
   }
 }
 
-const targetRef = getTargetRef();
+const targetRef = process.env.PREPUSH_TARGET_REF || getTargetRef();
 
 function getChangedFiles(ref) {
   const set = new Set();
