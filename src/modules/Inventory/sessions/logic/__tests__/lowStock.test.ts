@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { isLowStock, toLowStockRow, getProductThreshold } from '../lowStock';
 import { DEFAULT_LOW_STOCK_THRESHOLD } from '../../../constants';
 import type { Product } from '../../../../../shared/types';
+import sharedFixtureCases from '../../../../../../server/tests/fixtures/lowStockCases.json';
 
 describe('lowStock - unified shortage definition', () => {
   const baseProduct: Partial<Product> = {
@@ -137,5 +138,28 @@ describe('lowStock - unified shortage definition', () => {
     expect(statCardCount).toBe(4);
     expect(shortageReportCount).toBe(4);
     expect(statCardCount).toBe(shortageReportCount);
+  });
+
+  it('CROSS-CHECK: verifies that client isLowStock() returns the exact same IDs (9 items) as the server endpoint for sharedFixtureCases', () => {
+    // Shared fixture imported from server/tests/fixtures/lowStockCases.json
+    const typedFixtures = sharedFixtureCases as unknown as Product[];
+
+    const clientLowStockProducts = typedFixtures.filter(isLowStock);
+    const clientLowStockIds = clientLowStockProducts.map(p => Number(p.id)).sort((a, b) => a - b);
+
+    const EXPECTED_COUNT = 9;
+    const EXPECTED_IDS = [101, 103, 105, 107, 109, 110, 111, 113, 114];
+    const EXCLUDED_IDS = [102, 104, 106, 108, 112];
+
+    expect(clientLowStockProducts.length).toBe(EXPECTED_COUNT);
+    expect(clientLowStockIds).toEqual(EXPECTED_IDS);
+
+    for (const excludedId of EXCLUDED_IDS) {
+      expect(clientLowStockIds).not.toContain(excludedId);
+    }
+
+    // Verify row generation matches client shortage report
+    const shortageReportRows = typedFixtures.map(toLowStockRow).filter(Boolean);
+    expect(shortageReportRows.length).toBe(EXPECTED_COUNT);
   });
 });

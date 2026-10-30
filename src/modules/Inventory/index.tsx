@@ -154,7 +154,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
               ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/20'
               : 'border-slate-200'
           }`}
-          title="تصفية وععرض نواقص المخزون"
+          title="تصفية وعرض نواقص المخزون"
         >
           <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
             <AlertTriangle className="w-6 h-6" />

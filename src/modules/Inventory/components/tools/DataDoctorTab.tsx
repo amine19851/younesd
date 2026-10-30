@@ -640,7 +640,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
               <h2 className="text-xl font-black text-slate-800 flex items-center gap-2">
                 طبيب النظام المتقدم{' '}
                 <span className="text-sm font-bold text-red-500 bg-red-50 px-2 py-0.5 rounded-full">
-                  Advanced Doctor
+                  الفحص المتقدم
                 </span>
               </h2>
               <p className="text-sm text-slate-500 font-medium mt-0.5">
