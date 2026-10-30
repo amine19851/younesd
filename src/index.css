@@ -282,17 +282,24 @@ aside {
   body * {
     visibility: hidden;
   }
+  .printable-area,
+  .printable-area *,
+  .print-area,
+  .print-area *,
   .report-container,
   .report-container * {
     visibility: visible;
   }
+  .printable-area,
+  .print-area,
   .report-container {
     position: absolute;
     left: 0;
     top: 0;
     width: 100%;
   }
-  button {
+  button,
+  .no-print {
     display: none !important;
   }
 }

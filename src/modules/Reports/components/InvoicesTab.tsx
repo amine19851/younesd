@@ -11,6 +11,8 @@ import {
   History,
   FileText,
   CornerDownLeft,
+  Printer,
+  CloudOff,
 } from 'lucide-react';
 import { apiFetch } from '../../../api/client';
 import type { ErpDocument } from '../../../shared/types';
@@ -450,8 +452,9 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                         <td className="px-5 py-4 font-mono font-bold text-slate-800 flex items-center gap-2">
                           <span>{doc.id}</span>
                           {isOffline && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                              محلي (غير متزامن)
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
+                              <CloudOff className="w-3 h-3 text-amber-700" />
+                              <span>محلي (غير متزامن)</span>
                             </span>
                           )}
                         </td>
@@ -502,17 +505,30 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                           )}
                         </td>
                         <td className="px-5 py-4 text-center">
-                          <button
-                            type="button"
-                            onClick={e => {
-                              e.stopPropagation();
-                              handleOpenDetails(doc);
-                            }}
-                            className="p-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 rounded-lg transition-colors"
-                            title="عرض تفاصيل الفاتورة"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                handleOpenDetails(doc);
+                              }}
+                              className="p-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 rounded-lg transition-colors"
+                              title="عرض تفاصيل الفاتورة"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                handleOpenDetails(doc);
+                              }}
+                              className="p-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 rounded-lg transition-colors"
+                              title="طباعة الفاتورة"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -558,6 +574,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
         }}
         document={selectedDoc}
         onRefund={handleCancelInvoice}
+        isOffline={selectedDoc ? offlineDocIds.has(selectedDoc.id) : false}
       />
     </div>
   );
