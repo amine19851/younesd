@@ -9,6 +9,8 @@ import {
   AlertTriangle,
   RefreshCw,
   Package,
+  Receipt,
+  Sparkles,
 } from 'lucide-react';
 import {
   BarChart,
@@ -76,34 +78,44 @@ const ErrorState = ({ message, onRetry }: { message: string; onRetry: () => void
 
 import { AuditLogsTab } from './components/AuditLogsTab';
 import { AIInsightsTab } from './components/AIInsightsTab';
-import { Sparkles } from 'lucide-react';
+import { InvoicesTab } from './components/InvoicesTab';
 
 // --- MAIN PAGE ---
 
-export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
+export default function ReportsPage({
+  lang = 'ar',
+  initialSubTab,
+}: {
+  lang?: 'ar' | 'fr';
+  initialSubTab?: string;
+}) {
   const [datePreset, setDatePreset] = useState('today');
-  const [activeTab, setActiveTab] = useState<'reports' | 'audit' | 'ai'>('reports');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<'reports' | 'invoices' | 'audit' | 'ai'>(() => {
+    if (initialSubTab === 'invoices') return 'invoices';
+    if (initialSubTab === 'audit') return 'audit';
+    if (initialSubTab === 'ai') return 'ai';
+    return 'reports';
+  });
   const [showOutboxModal, setShowOutboxModal] = useState(false);
+  const [prevInitialSubTab, setPrevInitialSubTab] = useState(initialSubTab);
+
+  if (initialSubTab !== prevInitialSubTab) {
+    setPrevInitialSubTab(initialSubTab);
+    if (
+      initialSubTab === 'invoices' ||
+      initialSubTab === 'audit' ||
+      initialSubTab === 'ai' ||
+      initialSubTab === 'reports'
+    ) {
+      setActiveTab(initialSubTab);
+    }
+  }
 
   // Convert preset to absolute YYYY-MM-DD
   const filters = useMemo(() => {
-    const today = new Date();
-    const toDate = new Date();
-    const fromDate = new Date();
-
-    if (datePreset === 'yesterday') {
-      fromDate.setDate(today.getDate() - 1);
-      toDate.setDate(today.getDate() - 1);
-    } else if (datePreset === 'week') {
-      fromDate.setDate(today.getDate() - 7);
-    } else if (datePreset === 'month') {
-      fromDate.setMonth(today.getMonth() - 1);
-    } else if (datePreset === 'year') {
-      fromDate.setFullYear(today.getFullYear() - 1);
-    } else if (datePreset === 'all') {
-      fromDate.setFullYear(2000); // basically all
-    }
-
     const fmt = (d: Date) => {
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -111,8 +123,37 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       return `${y}-${m}-${day}`;
     };
 
+    if (datePreset === 'custom') {
+      return {
+        from: customStart || '2000-01-01',
+        to: customEnd || fmt(new Date()),
+      };
+    }
+
+    const today = new Date();
+    const toDate = new Date();
+    let fromDate = new Date();
+
+    if (datePreset === 'yesterday') {
+      fromDate.setDate(today.getDate() - 1);
+      toDate.setDate(today.getDate() - 1);
+    } else if (datePreset === 'week') {
+      fromDate.setDate(today.getDate() - 7);
+    } else if (datePreset === 'month') {
+      // Current calendar month (from the 1st of this month)
+      fromDate = new Date(today.getFullYear(), today.getMonth(), 1);
+    } else if (datePreset === 'lastMonth') {
+      // Previous calendar month
+      fromDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+      toDate.setDate(0); // Last day of previous month
+    } else if (datePreset === 'year') {
+      fromDate = new Date(today.getFullYear(), 0, 1);
+    } else if (datePreset === 'all') {
+      fromDate = new Date(2000, 0, 1);
+    }
+
     return { from: fmt(fromDate), to: fmt(toDate) };
-  }, [datePreset]);
+  }, [datePreset, customStart, customEnd]);
 
   // Data fetching hooks
   const sum = useReport(fetchSummary, filters);
@@ -164,6 +205,17 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           التقارير المالية
         </button>
         <button
+          onClick={() => setActiveTab('invoices')}
+          className={`pb-3 font-bold px-2 border-b-2 transition-colors flex items-center gap-1.5 ${
+            activeTab === 'invoices'
+              ? 'border-indigo-600 text-indigo-700'
+              : 'border-transparent text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          <Receipt className="w-4 h-4" />
+          سجل الفواتير والمبيعات
+        </button>
+        <button
           onClick={() => setActiveTab('audit')}
           className={`pb-3 font-bold px-2 border-b-2 transition-colors ${
             activeTab === 'audit'
@@ -186,7 +238,26 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         </button>
       </div>
 
-      {activeTab === 'audit' ? (
+      {activeTab === 'invoices' ? (
+        <div className="flex flex-col flex-1 overflow-hidden">
+          <ReportFilterBar
+            title="سجل الفواتير والمبيعات"
+            description="مراجعة وتفاصيل الفواتير، طرق الدفع، الأرباح، وإلغاء/إرجاع العمليات"
+            dateRange={datePreset}
+            setDateRange={setDatePreset}
+            customStartDate={customStart}
+            setCustomStartDate={setCustomStart}
+            customEndDate={customEnd}
+            setCustomEndDate={setCustomEnd}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            onPrint={() => window.print()}
+          />
+          <div className="p-6 flex-1 overflow-auto">
+            <InvoicesTab filters={filters} searchQuery={searchQuery} />
+          </div>
+        </div>
+      ) : activeTab === 'audit' ? (
         <div className="p-6 flex-1 overflow-auto">
           <AuditLogsTab />
         </div>
@@ -201,8 +272,15 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             description="نظرة عامة ومفصلة من الخادم"
             dateRange={datePreset}
             setDateRange={setDatePreset}
+            customStartDate={customStart}
+            setCustomStartDate={setCustomStart}
+            customEndDate={customEnd}
+            setCustomEndDate={setCustomEnd}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
             onRefresh={handleRefresh}
             isRefreshing={isRefreshing}
+            onPrint={() => window.print()}
             onExport={(type: 'excel' | 'pdf') => {
               const data = {
                 summary: sum.data

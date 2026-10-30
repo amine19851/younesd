@@ -6,6 +6,10 @@ interface ReportFilterBarProps {
   description: string;
   dateRange: string;
   setDateRange: (range: string) => void;
+  customStartDate?: string;
+  setCustomStartDate?: (date: string) => void;
+  customEndDate?: string;
+  setCustomEndDate?: (date: string) => void;
   searchQuery?: string;
   setSearchQuery?: (q: string) => void;
   onExport?: (type: 'excel' | 'pdf') => void;
@@ -20,6 +24,10 @@ export const ReportFilterBar = ({
   description,
   dateRange,
   setDateRange,
+  customStartDate,
+  setCustomStartDate,
+  customEndDate,
+  setCustomEndDate,
   searchQuery,
   setSearchQuery,
   onExport,
@@ -92,11 +100,35 @@ export const ReportFilterBar = ({
             <option value="today">اليوم</option>
             <option value="yesterday">الأمس</option>
             <option value="week">آخر 7 أيام</option>
-            <option value="month">هذا الشهر</option>
+            <option value="month">هذا الشهر (التقويمي)</option>
+            <option value="lastMonth">الشهر الماضي</option>
             <option value="year">هذا العام</option>
             <option value="all">كل الأوقات</option>
+            <option value="custom">نطاق مخصص...</option>
           </select>
         </div>
+
+        {/* Custom Date Pickers */}
+        {dateRange === 'custom' && (
+          <div className="flex items-center gap-2 bg-white px-3 py-2 border border-slate-300 rounded-xl shadow-sm text-sm font-bold text-slate-700">
+            <span className="text-slate-400 text-xs font-semibold">من:</span>
+            <input
+              type="date"
+              value={customStartDate || ''}
+              onChange={e => setCustomStartDate?.(e.target.value)}
+              className="outline-none bg-transparent text-slate-700 text-xs font-bold cursor-pointer"
+              aria-label="تاريخ البداية"
+            />
+            <span className="text-slate-400 text-xs font-semibold">إلى:</span>
+            <input
+              type="date"
+              value={customEndDate || ''}
+              onChange={e => setCustomEndDate?.(e.target.value)}
+              className="outline-none bg-transparent text-slate-700 text-xs font-bold cursor-pointer"
+              aria-label="تاريخ النهاية"
+            />
+          </div>
+        )}
 
         {/* Search Filter */}
         {setSearchQuery && (
