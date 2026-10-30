@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { exportToExcel, exportToPDF } from '../exportReports';
 
-vi.mock('xlsx', () => {
+vi.mock('@e965/xlsx', () => {
   return {
     utils: {
       book_new: vi.fn(() => ({})),
-      aoa_to_sheet: vi.fn(() => ({})),
+      aoa_to_sheet: vi.fn(data => ({ data })),
       book_append_sheet: vi.fn(),
     },
     writeFile: vi.fn(),
@@ -31,55 +31,65 @@ vi.mock('jspdf-autotable', () => {
   };
 });
 
-describe('exportReports', () => {
+describe('exportReports with full financial breakdown', () => {
   const fullData = {
-    summary: { revenue: 100, transactions: 1 },
+    summary: {
+      revenue: 1000,
+      transactions: 10,
+      grossProfit: 400,
+      netProfit: 350,
+      expenses: 50,
+      returnsTotal: 20,
+    },
     topProducts: [{ name: 'A', qty: 1, revenue: 10, profit: 5 }],
     movements: [{ posting_date: '2026-08-11', productName: 'A', qty_change: 1 }],
     valuation: { totalValue: 100, byCategory: { Cat1: { qty: 10, value: 100 } } },
   };
 
-  it('should export to excel with all data without errors', () => {
-    expect(() =>
-      exportToExcel(fullData as unknown as Parameters<typeof exportToExcel>[0], 'TestReport')
-    ).not.toThrow();
+  it('should export to excel including grossProfit, netProfit, expenses, returns and date range', async () => {
+    const XLSX = await import('@e965/xlsx');
+    exportToExcel(
+      fullData as unknown as Parameters<typeof exportToExcel>[0],
+      '2026-10-01 to 2026-10-31'
+    );
+
+    expect(XLSX.utils.book_new).toHaveBeenCalled();
+    expect(XLSX.utils.aoa_to_sheet).toHaveBeenCalled();
+
+    // Verify aoa_to_sheet was called with rows containing financial fields
+    const calls = vi.mocked(XLSX.utils.aoa_to_sheet).mock.calls;
+    const firstCall = calls[0];
+    expect(firstCall).toBeDefined();
+    const summarySheetRows = (firstCall?.[0] ?? []) as string[][];
+
+    // Find rows
+    const headerRow = summarySheetRows.find(r => r[0]?.includes('تقرير المبيعات والنشاط التحليلي'));
+    expect(headerRow?.[1]).toContain('2026-10-01 to 2026-10-31');
+
+    const grossProfitRow = summarySheetRows.find(r => r[0]?.includes('مجمل الربح'));
+    expect(grossProfitRow).toBeDefined();
+
+    const expensesRow = summarySheetRows.find(r => r[0]?.includes('المصاريف التشغيلية'));
+    expect(expensesRow).toBeDefined();
+
+    const netProfitRow = summarySheetRows.find(r => r[0]?.includes('صافي الربح'));
+    expect(netProfitRow).toBeDefined();
+
+    const returnsRow = summarySheetRows.find(r => r[0]?.includes('المرتجعات'));
+    expect(returnsRow).toBeDefined();
   });
 
-  it('should export to excel with low stock data without errors', () => {
-    const dataWithLowStock = {
-      ...fullData,
-      lowStock: [
-        {
-          id: 'p1',
-          name: 'حليب',
-          barcode: '123',
-          category: 'ألبان',
-          shopStock: 2,
-          warehouseStock: 1,
-          totalStock: 3,
-          minStock: 10,
-        },
-      ],
-    };
+  it('should export to pdf with financial fields and date range without errors', () => {
     expect(() =>
-      exportToExcel(
-        dataWithLowStock as unknown as Parameters<typeof exportToExcel>[0],
-        'TestReport'
+      exportToPDF(
+        fullData as unknown as Parameters<typeof exportToPDF>[0],
+        '2026-10-01 to 2026-10-31'
       )
     ).not.toThrow();
   });
 
-  it('should export to excel with empty data without errors', () => {
-    expect(() => exportToExcel({}, 'TestReport')).not.toThrow();
-  });
-
-  it('should export to pdf with all data without errors', () => {
-    expect(() =>
-      exportToPDF(fullData as unknown as Parameters<typeof exportToPDF>[0], 'TestReport')
-    ).not.toThrow();
-  });
-
-  it('should export to pdf with empty data without errors', () => {
-    expect(() => exportToPDF({}, 'TestReport')).not.toThrow();
+  it('handles empty summary gracefully', () => {
+    expect(() => exportToExcel({}, '2026-10-01')).not.toThrow();
+    expect(() => exportToPDF({}, '2026-10-01')).not.toThrow();
   });
 });

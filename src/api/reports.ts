@@ -9,12 +9,17 @@ import {
   LowStockResponseSchema,
 } from '../schemas/reports';
 
-export type ReportFilters = { from: string; to: string };
+export type ReportFilters = {
+  from: string;
+  to: string;
+  sortBy?: 'profit' | 'revenue' | 'qty';
+};
 
 const qs = (f: ReportFilters) => {
   const p = new URLSearchParams();
   if (f.from) p.set('from', f.from);
   if (f.to) p.set('to', f.to);
+  if (f.sortBy) p.set('sortBy', f.sortBy);
   const s = p.toString();
   return s ? `?${s}` : '';
 };

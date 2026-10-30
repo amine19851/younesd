@@ -4,8 +4,15 @@ import 'jspdf-autotable';
 import { formatDZD } from '../../../shared/utils/format';
 import type { TopProducts, Valuation, Movements, LowStockItem } from '../../../schemas/reports';
 
-interface ReportData {
-  summary?: { revenue: number; transactions: number };
+export interface ReportData {
+  summary?: {
+    revenue: number;
+    transactions: number;
+    grossProfit?: number;
+    netProfit?: number;
+    expenses?: number;
+    returnsTotal?: number;
+  };
   topProducts?: TopProducts['items'];
   movements?: Movements['movements'];
   valuation?: Valuation;
@@ -16,10 +23,28 @@ export const exportToExcel = (data: ReportData, dateRange: string) => {
   const wb = XLSX.utils.book_new();
 
   const summaryData = [
-    ['تقرير المبيعات', `الفترة: ${dateRange}`],
+    ['تقرير المبيعات والنشاط التحليلي', `الفترة المحددة: ${dateRange}`],
     [],
-    ['إجمالي الإيرادات', data.summary ? formatDZD(data.summary.revenue) : '0'],
-    ['عدد المعاملات', data.summary ? data.summary.transactions : '0'],
+    ['إجمالي الإيرادات (Revenue)', data.summary ? formatDZD(data.summary.revenue) : '0'],
+    ['عدد المعاملات (Transactions)', data.summary ? data.summary.transactions : '0'],
+    [
+      'مجمل الربح (Gross Profit)',
+      data.summary && data.summary.grossProfit != null ? formatDZD(data.summary.grossProfit) : '0',
+    ],
+    [
+      'المصاريف التشغيلية (Expenses)',
+      data.summary && data.summary.expenses != null ? formatDZD(data.summary.expenses) : '0',
+    ],
+    [
+      'صافي الربح بعد المصاريف (Net Profit)',
+      data.summary && data.summary.netProfit != null ? formatDZD(data.summary.netProfit) : '0',
+    ],
+    [
+      'إجمالي المرتجعات (Returns)',
+      data.summary && data.summary.returnsTotal != null
+        ? formatDZD(data.summary.returnsTotal)
+        : '0',
+    ],
     [],
     ['المنتجات الأكثر مبيعا'],
     ['الترتيب', 'المنتج', 'الكمية المباعة', 'الإيرادات', 'الربح'],
@@ -104,7 +129,8 @@ export const exportToExcel = (data: ReportData, dateRange: string) => {
     XLSX.utils.book_append_sheet(wb, wsLowStock, 'نواقص المخزون');
   }
 
-  XLSX.writeFile(wb, `SuperPOS_Report_${dateRange}.xlsx`);
+  const safeFilename = dateRange.replace(/[/\\?%*:|"<>]/g, '_');
+  XLSX.writeFile(wb, `SuperPOS_Report_${safeFilename}.xlsx`);
 };
 
 export const exportToPDF = (data: ReportData, dateRange: string) => {
@@ -114,18 +140,28 @@ export const exportToPDF = (data: ReportData, dateRange: string) => {
   doc.text(`SuperPOS Analytical Report`, 14, 20);
 
   doc.setFontSize(12);
-  doc.text(`Date Range: ${dateRange}`, 14, 30);
+  doc.text(`Date Range: ${dateRange}`, 14, 28);
 
-  let yPos = 40;
+  let yPos = 38;
 
   if (data.summary) {
+    doc.setFontSize(10);
     doc.text(`Total Revenue: ${formatDZD(data.summary.revenue)}`, 14, yPos);
-    yPos += 10;
+    yPos += 7;
     doc.text(`Total Transactions: ${data.summary.transactions}`, 14, yPos);
-    yPos += 15;
+    yPos += 7;
+    doc.text(`Gross Profit: ${formatDZD(data.summary.grossProfit ?? 0)}`, 14, yPos);
+    yPos += 7;
+    doc.text(`Expenses: ${formatDZD(data.summary.expenses ?? 0)}`, 14, yPos);
+    yPos += 7;
+    doc.text(`Net Profit: ${formatDZD(data.summary.netProfit ?? 0)}`, 14, yPos);
+    yPos += 7;
+    doc.text(`Returns Total: ${formatDZD(data.summary.returnsTotal ?? 0)}`, 14, yPos);
+    yPos += 12;
   }
 
   if (data.topProducts && data.topProducts.length > 0) {
+    doc.setFontSize(12);
     doc.text(`Top Selling Products:`, 14, yPos);
     yPos += 5;
 
@@ -139,14 +175,15 @@ export const exportToPDF = (data: ReportData, dateRange: string) => {
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    yPos = (doc as any).lastAutoTable.finalY + 15;
+    yPos = (doc as any).lastAutoTable.finalY + 12;
   }
 
   if (data.valuation && data.valuation.byCategory) {
-    if (yPos > 250) {
+    if (yPos > 240) {
       doc.addPage();
       yPos = 20;
     }
+    doc.setFontSize(12);
     doc.text(`Inventory Valuation: ${formatDZD(data.valuation.totalValue)}`, 14, yPos);
     yPos += 5;
 
@@ -166,5 +203,6 @@ export const exportToPDF = (data: ReportData, dateRange: string) => {
     });
   }
 
-  doc.save(`SuperPOS_Report_${dateRange}.pdf`);
+  const safeFilename = dateRange.replace(/[/\\?%*:|"<>]/g, '_');
+  doc.save(`SuperPOS_Report_${safeFilename}.pdf`);
 };
