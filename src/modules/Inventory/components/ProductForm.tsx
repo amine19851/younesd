@@ -54,6 +54,7 @@ const getAdditionalBarcodes = (metadata: Product['metadata']): string[] => {
 };
 
 import { PRODUCT_CATEGORIES } from '../../../shared/constants/productCategories';
+import { DEFAULT_LOW_STOCK_THRESHOLD } from '../constants';
 
 // ─── Category chips ────────────────────────────────────────────────────────────
 
@@ -162,7 +163,7 @@ interface ProductFormProps {
   lang?: 'ar' | 'fr';
 }
 
-export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: ProductFormProps) {
+export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: ProductFormProps) {
   const products = useStore((state: AppState) => state.products);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
 
@@ -182,7 +183,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
     semiWholesalePrice: 0,
     shopStock: 0,
     warehouseStock: 0,
-    minStock: 10,
+    minStock: DEFAULT_LOW_STOCK_THRESHOLD,
     expiryDate: '',
     batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
     imageUrl: '',
@@ -301,7 +302,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
           semiWholesalePrice: Number(p.semiWholesalePrice || 0),
           shopStock: p.shopStock || 0,
           warehouseStock: p.warehouseStock || 0,
-          minStock: p.minStock || 10,
+          minStock: p.minStock || DEFAULT_LOW_STOCK_THRESHOLD,
           expiryDate: p.expiryBatches?.[0]?.expiryDate || '',
           batchNo:
             p.expiryBatches?.[0]?.batchNo ||
@@ -328,7 +329,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
         semiWholesalePrice: 0,
         shopStock: 0,
         warehouseStock: 0,
-        minStock: 10,
+        minStock: DEFAULT_LOW_STOCK_THRESHOLD,
         expiryDate: '',
         batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
         imageUrl: '',
@@ -423,17 +424,13 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
       wholesalePrice = formData.wholesalePrice ? Number(formData.wholesalePrice) : 0;
       semiWholesalePrice = formData.semiWholesalePrice ? Number(formData.semiWholesalePrice) : 0;
     } catch {
-      notify.error(lang === 'ar' ? 'صيغة السعر غير صحيحة' : 'Invalid price format');
+      notify.error('صيغة السعر غير صحيحة');
       setIsSubmitting(false);
       return;
     }
 
     if (bPrice < 0) {
-      notify.warning(
-        lang === 'ar'
-          ? 'يجب أن يكون سعر الشراء أكبر من أو يساوي الصفر'
-          : 'Purchase price must be >= 0'
-      );
+      notify.warning('يجب أن يكون سعر الشراء أكبر من أو يساوي الصفر');
       setIsSubmitting(false);
       return;
     }
@@ -505,16 +502,12 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
               onClose();
             } catch (forceErr) {
               logger.error('Error updating product (forced):', forceErr);
-              notify.error(lang === 'ar' ? 'فشل التحديث.' : 'Échec de la mise à jour.');
+              notify.error('فشل التحديث.');
             }
           }
         } else {
           logger.error('Error updating product:', err);
-          notify.error(
-            lang === 'ar'
-              ? 'فشل تحديث المنتج. تحقق من البيانات أو الاتصال بالخادم.'
-              : 'Échec de la mise à jour du produit.'
-          );
+          notify.error('فشل تحديث المنتج. تحقق من البيانات أو الاتصال بالخادم.');
         }
       } finally {
         setIsSubmitting(false);
@@ -591,16 +584,12 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
               onClose();
             } catch (forceErr) {
               logger.error('Error saving new product (forced):', forceErr);
-              notify.error(lang === 'ar' ? 'فشل الحفظ.' : "Échec de l'enregistrement.");
+              notify.error('فشل الحفظ.');
             }
           }
         } else {
           logger.error('Error saving new product:', err);
-          notify.error(
-            lang === 'ar'
-              ? 'فشل حفظ المنتج. تحقق من البيانات أو الاتصال بالخادم.'
-              : "Échec de l'enregistrement du produit."
-          );
+          notify.error('فشل حفظ المنتج. تحقق من البيانات أو الاتصال بالخادم.');
         }
       } finally {
         setIsSubmitting(false);
@@ -648,16 +637,10 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
               </div>
               <div>
                 <p className="text-[11px] font-semibold text-white/50 uppercase tracking-widest">
-                  {productId
-                    ? lang === 'ar'
-                      ? 'تعديل منتج'
-                      : 'Modifier'
-                    : lang === 'ar'
-                      ? 'إضافة منتج جديد'
-                      : 'Nouveau produit'}
+                  {productId ? 'تعديل منتج' : 'إضافة منتج جديد'}
                 </p>
                 <h2 className="text-lg font-black text-white leading-tight">
-                  {formData.name || (lang === 'ar' ? 'منتج جديد' : 'Nouveau')}
+                  {formData.name || 'منتج جديد'}
                 </h2>
               </div>
             </div>
@@ -1314,7 +1297,7 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
               disabled={isSubmitting}
               className="px-6 py-2.5 rounded-xl text-sm font-bold text-slate-600 border border-slate-200 bg-white hover:bg-slate-50 active:scale-[0.97] transition-all duration-200 disabled:opacity-50"
             >
-              {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+              إلغاء
             </button>
             <button
               type="submit"
@@ -1328,18 +1311,12 @@ export function ProductForm({ isOpen, onClose, productId, lang = 'ar' }: Product
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  {lang === 'ar' ? 'جاري الحفظ...' : 'Enregistrement...'}
+                  جاري الحفظ...
                 </>
               ) : productId ? (
-                lang === 'ar' ? (
-                  'حفظ التعديلات'
-                ) : (
-                  'Enregistrer'
-                )
-              ) : lang === 'ar' ? (
-                'إضافة المنتج'
+                'حفظ التعديلات'
               ) : (
-                'Ajouter'
+                'إضافة المنتج'
               )}
             </button>
           </div>

@@ -8,6 +8,7 @@ import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialo
 
 import { uuid } from '../../../lib/uuid';
 import { toCents } from '../../../core/financial/money';
+import { isLowStock, getProductThreshold } from '../sessions/logic/lowStock';
 
 type InventoryMutationResponse = {
   success?: boolean;
@@ -186,11 +187,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     newBatchForm: { batchNo: string; expiryDate: string; qty: number }
   ) => {
     if (!newBatchForm.expiryDate || newBatchForm.qty <= 0) {
-      notify.warning(
-        lang === 'ar'
-          ? 'الرجاء إدخال تاريخ انتهاء وكمية صحيحة!'
-          : 'Invalid expiry date or quantity!'
-      );
+      notify.warning('الرجاء إدخال تاريخ انتهاء وكمية صحيحة!');
       return false;
     }
 
@@ -201,7 +198,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     const updatedBatches = [...(p.expiryBatches || [])];
 
     if (updatedBatches.some(b => b.batchNo === batchNo)) {
-      notify.warning(lang === 'ar' ? 'رقم الدفعة موجود بالفعل!' : 'Batch number already exists!');
+      notify.warning('رقم الدفعة موجود بالفعل!');
       return false;
     }
 
@@ -218,7 +215,8 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     };
 
     const total = updated.warehouseStock + updated.shopStock;
-    updated.status = total === 0 ? 'out' : total <= p.minStock ? 'low' : 'good';
+    const threshold = getProductThreshold(p);
+    updated.status = total === 0 ? 'out' : total <= threshold ? 'low' : 'good';
 
     try {
       const res = await ProductsAPI.update(productId, updated);
@@ -234,13 +232,10 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 
   const handleDeleteBatch = async (productId: string | number, index: number) => {
     const confirmed = await confirmDialog({
-      title: lang === 'ar' ? 'تأكيد الحذف' : 'Confirmer la suppression',
-      message:
-        lang === 'ar'
-          ? 'هل أنت متأكد من حذف هذه الدفعة نهائياً من الصلاحية والمخزن؟'
-          : 'Are you sure you want to delete this batch permanently?',
-      confirmLabel: lang === 'ar' ? 'حذف' : 'Supprimer',
-      cancelLabel: lang === 'ar' ? 'إلغاء' : 'Annuler',
+      title: 'تأكيد الحذف',
+      message: 'هل أنت متأكد من حذف هذه الدفعة نهائياً من الصلاحية والمخزن؟',
+      confirmLabel: 'حذف',
+      cancelLabel: 'إلغاء',
       variant: 'danger',
     });
     if (!confirmed) return false;
@@ -276,7 +271,8 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     };
 
     const total = updated.warehouseStock + updated.shopStock;
-    updated.status = total === 0 ? 'out' : total <= p.minStock ? 'low' : 'good';
+    const threshold = getProductThreshold(p);
+    updated.status = total === 0 ? 'out' : total <= threshold ? 'low' : 'good';
 
     try {
       const res = await ProductsAPI.update(productId, updated);
@@ -298,9 +294,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         acc + (item.buyPrice || 0) * ((item.shopStock || 0) + (item.warehouseStock || 0)),
       0
     );
-    const lowStockCount = products.filter(
-      (item: Product) => (item.shopStock || 0) + (item.warehouseStock || 0) <= (item.minStock ?? 5)
-    ).length;
+    const lowStockCount = products.filter(isLowStock).length;
 
     const today = new Date();
     const thirtyDaysFromNow = new Date();

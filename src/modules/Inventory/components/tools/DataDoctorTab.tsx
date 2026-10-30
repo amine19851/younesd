@@ -67,9 +67,12 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
         'missingImages',
         'duplicateNames',
       ] as const;
-      const raw = (res ?? {}) as Record<string, unknown>;
+      const envelope =
+        res && typeof res === 'object' && 'data' in res && res.data && typeof res.data === 'object'
+          ? (res.data as Record<string, unknown>)
+          : ((res ?? {}) as Record<string, unknown>);
       const safe = Object.fromEntries(
-        KEYS.map(k => [k, Array.isArray(raw[k]) ? (raw[k] as Product[]) : []])
+        KEYS.map(k => [k, Array.isArray(envelope[k]) ? (envelope[k] as Product[]) : []])
       ) as DiagnosisData;
       setData(safe);
     } catch (err: unknown) {
@@ -310,21 +313,24 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
             <p className="text-slate-500 text-sm mt-1 mb-4">
               نسبة سلامة البيانات من الأخطاء الحرجة
             </p>
-            <button
-              onClick={() => {
-                setShowAiAnalysis(true);
-                setAiAnalyzing(true);
-                setTimeout(() => {
-                  setAiAnalyzing(false);
-                  setAiReport(
-                    'بناءً على تحليل البيانات الحالية: \n1. هناك منتجات تباع بخسارة، يُنصح بتعديل سعر البيع لتجنب فقدان رأس المال.\n2. المخزون السالب يشير إلى عمليات بيع تمت دون تسجيل المشتريات أولاً، يجب عمل جرد.\n3. بعض المنتجات تفتقر للباركود مما يعطل سرعة نقطة البيع.'
-                  );
-                }, 2000);
-              }}
-              className="flex items-center gap-2 bg-indigo-50 text-indigo-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-indigo-100 transition-all border border-indigo-100 shadow-sm active:scale-95"
-            >
-              <Sparkles className="w-4 h-4" />✨ تحليل ذكي (اختياري)
-            </button>
+            {/* Static smart analysis hidden per INV-CLEAN-1 (hide UI only; do not delete code) */}
+            {import.meta.env.VITE_SHOW_AI_ANALYSIS === 'true' && (
+              <button
+                onClick={() => {
+                  setShowAiAnalysis(true);
+                  setAiAnalyzing(true);
+                  setTimeout(() => {
+                    setAiAnalyzing(false);
+                    setAiReport(
+                      'بناءً على تحليل البيانات الحالية: \n1. هناك منتجات تباع بخسارة، يُنصح بتعديل سعر البيع لتجنب فقدان رأس المال.\n2. المخزون السالب يشير إلى عمليات بيع تمت دون تسجيل المشتريات أولاً، يجب عمل جرد.\n3. بعض المنتجات تفتقر للباركود مما يعطل سرعة نقطة البيع.'
+                    );
+                  }, 2000);
+                }}
+                className="flex items-center gap-2 bg-indigo-50 text-indigo-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-indigo-100 transition-all border border-indigo-100 shadow-sm active:scale-95"
+              >
+                <Sparkles className="w-4 h-4" />✨ تحليل ذكي (اختياري)
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-4">
             <div className="text-right">
