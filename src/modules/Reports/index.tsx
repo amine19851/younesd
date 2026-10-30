@@ -7,11 +7,8 @@ import {
   PackageMinus,
   AlertCircle,
   AlertTriangle,
-  AlertOctagon,
   RefreshCw,
   Package,
-  Receipt,
-  Sparkles,
 } from 'lucide-react';
 import {
   BarChart,
@@ -47,6 +44,9 @@ import { LowStockRadar } from './components/LowStockRadar';
 import { PaymentMethodsChart } from './components/PaymentMethodsChart';
 import { DailySalesTrendChart } from './components/DailySalesTrendChart';
 import { CashierPerformanceCard } from './components/CashierPerformanceCard';
+import { AuditLogsTab } from './components/AuditLogsTab';
+import { AIInsightsTab } from './components/AIInsightsTab';
+import { InvoicesTab } from './components/InvoicesTab';
 
 // --- SHARED UI PRIMITIVES ---
 
@@ -88,10 +88,6 @@ const ErrorState = ({ message, onRetry }: { message: string; onRetry: () => void
   </div>
 );
 
-import { AuditLogsTab } from './components/AuditLogsTab';
-import { AIInsightsTab } from './components/AIInsightsTab';
-import { InvoicesTab } from './components/InvoicesTab';
-
 // --- MAIN PAGE ---
 
 export default function ReportsPage({
@@ -104,7 +100,6 @@ export default function ReportsPage({
   const [datePreset, setDatePreset] = useState('today');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'reports' | 'invoices' | 'lowStock' | 'audit' | 'ai'>(
     () => {
       if (initialSubTab === 'invoices') return 'invoices';
@@ -156,12 +151,10 @@ export default function ReportsPage({
     } else if (datePreset === 'week') {
       fromDate.setDate(today.getDate() - 7);
     } else if (datePreset === 'month') {
-      // Current calendar month (from the 1st of this month)
       fromDate = new Date(today.getFullYear(), today.getMonth(), 1);
     } else if (datePreset === 'lastMonth') {
-      // Previous calendar month
       fromDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      toDate.setDate(0); // Last day of previous month
+      toDate.setDate(0);
     } else if (datePreset === 'year') {
       fromDate = new Date(today.getFullYear(), 0, 1);
     } else if (datePreset === 'all') {
@@ -213,10 +206,29 @@ export default function ReportsPage({
     lowStock.isLoading ||
     loadingDocs;
 
+  const handleExport = (type: 'excel' | 'pdf') => {
+    const data = {
+      summary: sum.data
+        ? { revenue: sum.data.revenue, transactions: sum.data.salesCount }
+        : undefined,
+      topProducts: top.data?.items,
+      movements: mov.data?.movements,
+      valuation: val.data || undefined,
+      lowStock: lowStock.data?.items,
+    };
+
+    if (type === 'excel') {
+      exportToExcel(data, datePreset);
+    } else {
+      exportToPDF(data, datePreset);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-slate-50" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+      {/* Offline Pending Ops Banner */}
       {pendingOps > 0 && (
-        <div className="bg-amber-50 border-b border-amber-200 px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-amber-800">
+        <div className="bg-amber-50 border-b border-amber-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-amber-800 flex-shrink-0">
           <div className="flex items-center gap-3">
             <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600" />
             <p className="text-sm font-medium">
@@ -227,146 +239,75 @@ export default function ReportsPage({
           <button
             type="button"
             onClick={() => setShowOutboxModal(true)}
-            className="px-3.5 py-1.5 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5"
+            className="px-3.5 py-1.5 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
           >
             <span>عرض وإدارة الحركات</span>
           </button>
         </div>
       )}
 
-      <div className="px-6 py-3 flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white no-print">
-        <button
-          onClick={() => setActiveTab('reports')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
-            activeTab === 'reports'
-              ? 'bg-indigo-600 text-white shadow-indigo-200'
-              : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
-          }`}
-        >
-          <TrendingUp className="w-4 h-4" />
-          <span>التقارير المالية</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('invoices')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
-            activeTab === 'invoices'
-              ? 'bg-indigo-600 text-white shadow-indigo-200'
-              : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
-          }`}
-        >
-          <Receipt className="w-4 h-4" />
-          <span>سجل الفواتير والمبيعات</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('lowStock')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
-            activeTab === 'lowStock'
-              ? 'bg-amber-600 text-white shadow-amber-200'
-              : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
-          }`}
-        >
-          <AlertOctagon className="w-4 h-4 text-amber-600" />
-          <span>نواقص المخزون</span>
-          {lowStock.data && lowStock.data.items.length > 0 && (
-            <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded-full text-[10px] font-black">
-              {lowStock.data.items.length}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => setActiveTab('audit')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
-            activeTab === 'audit'
-              ? 'bg-indigo-600 text-white shadow-indigo-200'
-              : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
-          }`}
-        >
-          <Activity className="w-4 h-4" />
-          <span>سجل النشاطات (Audit)</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('ai')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
-            activeTab === 'ai'
-              ? 'bg-purple-600 text-white shadow-purple-200'
-              : 'bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200'
-          }`}
-        >
-          <Sparkles className="w-4 h-4 text-purple-400" />
-          <span>التحليلات الذكية (AI)</span>
-        </button>
-      </div>
+      {/* Unified Compact Ribbon Header (Sticky 50px) */}
+      <ReportFilterBar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        lowStockCount={lowStock.data?.items?.length || 0}
+        dateRange={datePreset}
+        setDateRange={setDatePreset}
+        customStartDate={customStart}
+        setCustomStartDate={setCustomStart}
+        customEndDate={customEnd}
+        setCustomEndDate={setCustomEnd}
+        onRefresh={handleRefresh}
+        isRefreshing={isRefreshing}
+        onPrint={() => window.print()}
+        onExport={activeTab === 'reports' ? handleExport : undefined}
+      />
 
-      {activeTab === 'invoices' ? (
-        <div className="flex flex-col flex-1 overflow-hidden">
-          <ReportFilterBar
-            title="سجل الفواتير والمبيعات"
-            description="مراجعة وتفاصيل الفواتير، طرق الدفع، الأرباح، وإلغاء/إرجاع العمليات"
-            dateRange={datePreset}
-            setDateRange={setDatePreset}
-            customStartDate={customStart}
-            setCustomStartDate={setCustomStart}
-            customEndDate={customEnd}
-            setCustomEndDate={setCustomEnd}
-            onPrint={() => window.print()}
-          />
-          <div className="p-6 flex-1 overflow-auto">
-            <InvoicesTab filters={filters} searchQuery={searchQuery} />
+      {/* Fluid Scrollable Content Area */}
+      <main className="flex-1 overflow-y-auto">
+        {activeTab === 'invoices' ? (
+          <div className="p-4 md:p-6">
+            <InvoicesTab filters={filters} />
           </div>
-        </div>
-      ) : activeTab === 'lowStock' ? (
-        <div className="p-6 flex-1 overflow-auto">
-          <LowStockRadar
-            items={lowStock.data?.items || []}
-            isLoading={lowStock.isLoading}
-            error={lowStock.error}
-            onRefresh={lowStock.refetch}
-          />
-        </div>
-      ) : activeTab === 'audit' ? (
-        <div className="p-6 flex-1 overflow-auto">
-          <AuditLogsTab />
-        </div>
-      ) : activeTab === 'ai' ? (
-        <div className="p-6 flex-1 overflow-auto">
-          <AIInsightsTab />
-        </div>
-      ) : (
-        <>
-          <ReportFilterBar
-            title="التقارير التحليلية"
-            description="نظرة عامة ومفصلة من الخادم"
-            dateRange={datePreset}
-            setDateRange={setDatePreset}
-            customStartDate={customStart}
-            setCustomStartDate={setCustomStart}
-            customEndDate={customEnd}
-            setCustomEndDate={setCustomEnd}
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            onRefresh={handleRefresh}
-            isRefreshing={isRefreshing}
-            onPrint={() => window.print()}
-            onExport={(type: 'excel' | 'pdf') => {
-              const data = {
-                summary: sum.data
-                  ? { revenue: sum.data.revenue, transactions: sum.data.salesCount }
-                  : undefined,
-                topProducts: top.data?.items,
-                movements: mov.data?.movements,
-                valuation: val.data || undefined,
-                lowStock: lowStock.data?.items,
-              };
+        ) : activeTab === 'lowStock' ? (
+          <div className="p-4 md:p-6">
+            <LowStockRadar
+              items={lowStock.data?.items || []}
+              isLoading={lowStock.isLoading}
+              error={lowStock.error}
+              onRefresh={lowStock.refetch}
+            />
+          </div>
+        ) : activeTab === 'audit' ? (
+          <div className="p-4 md:p-6">
+            <AuditLogsTab />
+          </div>
+        ) : activeTab === 'ai' ? (
+          <div className="p-4 md:p-6">
+            <AIInsightsTab />
+          </div>
+        ) : (
+          <div className="p-4 md:p-6 space-y-6">
+            {/* Natural Scrolling Content Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+              <div>
+                <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+                  <TrendingUp className="w-6 h-6 text-indigo-600" />
+                  <span>التقارير التحليلية</span>
+                </h2>
+                <p className="text-xs sm:text-sm font-medium text-slate-500 mt-0.5">
+                  نظرة عامة ومفصلة من الخادم
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-500 bg-slate-100/80 px-3 py-1.5 rounded-xl border border-slate-200/60 w-fit">
+                <span>الفترة:</span>
+                <span className="text-indigo-700 font-mono">{filters.from}</span>
+                <span>إلى</span>
+                <span className="text-indigo-700 font-mono">{filters.to}</span>
+              </div>
+            </div>
 
-              if (type === 'excel') {
-                exportToExcel(data, datePreset);
-              } else {
-                exportToPDF(data, datePreset);
-              }
-            }}
-          />
-
-          <div className="p-6 flex-1 overflow-auto space-y-6">
+            {/* linesWithoutCost warning */}
             {sum.data && (sum.data.linesWithoutCost ?? 0) > 0 && (
               <div className="bg-amber-50 border border-amber-200 px-5 py-3 rounded-2xl flex items-center gap-3 text-amber-900 font-bold text-sm">
                 <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0" />
@@ -388,7 +329,7 @@ export default function ReportsPage({
                 <SkeletonCard />
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <Card className="p-5 !rounded-3xl relative overflow-hidden group">
                   <div className="flex justify-between items-start mb-2">
                     <p className="text-sm font-bold text-slate-500">المبيعات</p>
@@ -448,6 +389,7 @@ export default function ReportsPage({
               </div>
             )}
 
+            {/* 2) Charts & Detailed Analytics Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Daily Sales Trend Chart */}
               <DailySalesTrendChart documents={filteredDocs} isLoading={loadingDocs} />
@@ -648,8 +590,8 @@ export default function ReportsPage({
               </Card>
             </div>
           </div>
-        </>
-      )}
+        )}
+      </main>
 
       {/* Outbox Manager Modal */}
       <OutboxManagerModal
