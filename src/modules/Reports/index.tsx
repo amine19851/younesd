@@ -7,6 +7,7 @@ import {
   PackageMinus,
   AlertCircle,
   AlertTriangle,
+  AlertOctagon,
   RefreshCw,
   Package,
   Receipt,
@@ -29,12 +30,23 @@ import { ReportFilterBar } from './components/ReportFilterBar';
 // /api/reports/* return DINARS (not cents) - use formatDZD, never money()
 import { formatDZD, formatDZDPlain, num } from '../../shared/utils/format';
 import { useReport } from '../../hooks/useReport';
-import { fetchSummary, fetchValuation, fetchMovements, fetchTopProducts } from '../../api/reports';
+import {
+  fetchSummary,
+  fetchValuation,
+  fetchMovements,
+  fetchTopProducts,
+  fetchLowStock,
+  fetchErpDocuments,
+} from '../../api/reports';
 import type { TopProducts, Valuation } from '../../schemas/reports';
 import { exportToExcel, exportToPDF } from './utils/exportReports';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/database';
 import { OutboxManagerModal } from '../../components/OutboxManagerModal';
+import { LowStockRadar } from './components/LowStockRadar';
+import { PaymentMethodsChart } from './components/PaymentMethodsChart';
+import { DailySalesTrendChart } from './components/DailySalesTrendChart';
+import { CashierPerformanceCard } from './components/CashierPerformanceCard';
 
 // --- SHARED UI PRIMITIVES ---
 
@@ -93,12 +105,15 @@ export default function ReportsPage({
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'reports' | 'invoices' | 'audit' | 'ai'>(() => {
-    if (initialSubTab === 'invoices') return 'invoices';
-    if (initialSubTab === 'audit') return 'audit';
-    if (initialSubTab === 'ai') return 'ai';
-    return 'reports';
-  });
+  const [activeTab, setActiveTab] = useState<'reports' | 'invoices' | 'lowStock' | 'audit' | 'ai'>(
+    () => {
+      if (initialSubTab === 'invoices') return 'invoices';
+      if (initialSubTab === 'lowStock') return 'lowStock';
+      if (initialSubTab === 'audit') return 'audit';
+      if (initialSubTab === 'ai') return 'ai';
+      return 'reports';
+    }
+  );
   const [showOutboxModal, setShowOutboxModal] = useState(false);
   const [prevInitialSubTab, setPrevInitialSubTab] = useState(initialSubTab);
 
@@ -106,6 +121,7 @@ export default function ReportsPage({
     setPrevInitialSubTab(initialSubTab);
     if (
       initialSubTab === 'invoices' ||
+      initialSubTab === 'lowStock' ||
       initialSubTab === 'audit' ||
       initialSubTab === 'ai' ||
       initialSubTab === 'reports'
@@ -160,6 +176,23 @@ export default function ReportsPage({
   const val = useReport(fetchValuation, filters);
   const mov = useReport(fetchMovements, filters);
   const top = useReport(fetchTopProducts, filters);
+  const lowStock = useReport(fetchLowStock, filters);
+  const docsReport = useReport(fetchErpDocuments, filters);
+
+  const documents = useMemo(
+    () => (Array.isArray(docsReport.data) ? docsReport.data : []),
+    [docsReport.data]
+  );
+  const loadingDocs = docsReport.isLoading;
+
+  const filteredDocs = useMemo(() => {
+    if (!Array.isArray(documents)) return [];
+    if (!filters?.from || !filters?.to) return documents;
+    return documents.filter(d => {
+      const day = (d.date || '').slice(0, 10);
+      return day >= filters.from && day <= filters.to;
+    });
+  }, [documents, filters]);
 
   const pendingOps = useLiveQuery(() => db.outbox.count(), [], 0);
 
@@ -168,9 +201,17 @@ export default function ReportsPage({
     val.refetch();
     mov.refetch();
     top.refetch();
+    lowStock.refetch();
+    docsReport.refetch();
   };
 
-  const isRefreshing = sum.isLoading || val.isLoading || mov.isLoading || top.isLoading;
+  const isRefreshing =
+    sum.isLoading ||
+    val.isLoading ||
+    mov.isLoading ||
+    top.isLoading ||
+    lowStock.isLoading ||
+    loadingDocs;
 
   return (
     <div className="flex flex-col h-full bg-slate-50" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
@@ -217,6 +258,22 @@ export default function ReportsPage({
           <span>سجل الفواتير والمبيعات</span>
         </button>
         <button
+          onClick={() => setActiveTab('lowStock')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
+            activeTab === 'lowStock'
+              ? 'bg-amber-600 text-white shadow-amber-200'
+              : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+          }`}
+        >
+          <AlertOctagon className="w-4 h-4 text-amber-600" />
+          <span>نواقص المخزون</span>
+          {lowStock.data && lowStock.data.items.length > 0 && (
+            <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded-full text-[10px] font-black">
+              {lowStock.data.items.length}
+            </span>
+          )}
+        </button>
+        <button
           onClick={() => setActiveTab('audit')}
           className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
             activeTab === 'audit'
@@ -257,6 +314,15 @@ export default function ReportsPage({
             <InvoicesTab filters={filters} searchQuery={searchQuery} />
           </div>
         </div>
+      ) : activeTab === 'lowStock' ? (
+        <div className="p-6 flex-1 overflow-auto">
+          <LowStockRadar
+            items={lowStock.data?.items || []}
+            isLoading={lowStock.isLoading}
+            error={lowStock.error}
+            onRefresh={lowStock.refetch}
+          />
+        </div>
       ) : activeTab === 'audit' ? (
         <div className="p-6 flex-1 overflow-auto">
           <AuditLogsTab />
@@ -289,6 +355,7 @@ export default function ReportsPage({
                 topProducts: top.data?.items,
                 movements: mov.data?.movements,
                 valuation: val.data || undefined,
+                lowStock: lowStock.data?.items,
               };
 
               if (type === 'excel') {
@@ -382,7 +449,16 @@ export default function ReportsPage({
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* 2) Inventory Valuation */}
+              {/* Daily Sales Trend Chart */}
+              <DailySalesTrendChart documents={filteredDocs} isLoading={loadingDocs} />
+
+              {/* Payment Methods Mix Chart */}
+              <PaymentMethodsChart documents={filteredDocs} isLoading={loadingDocs} />
+
+              {/* Cashier & Shifts Productivity */}
+              <CashierPerformanceCard documents={filteredDocs} isLoading={loadingDocs} />
+
+              {/* Inventory Valuation */}
               <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
                 <h3 className="font-bold text-slate-800 text-lg mb-4">تقييم المخزون</h3>
                 {val.error ? (
@@ -391,7 +467,7 @@ export default function ReportsPage({
                   <div className="space-y-3 flex-1">
                     <SkeletonCard className="!shadow-none border border-slate-100" />
                   </div>
-                ) : Object.keys(val.data.byCategory).length === 0 ? (
+                ) : !val.data.byCategory || Object.keys(val.data.byCategory).length === 0 ? (
                   <EmptyState
                     icon={Package}
                     title="لا توجد بيانات"
@@ -410,7 +486,7 @@ export default function ReportsPage({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {Object.entries(val.data.byCategory).map(
+                          {Object.entries(val.data.byCategory || {}).map(
                             ([cat, stat]: [string, Valuation['byCategory'][string]]) => {
                               const pct =
                                 val.data && val.data.totalValue > 0
@@ -463,7 +539,7 @@ export default function ReportsPage({
                   <div className="space-y-3 flex-1">
                     <SkeletonCard className="!shadow-none border border-slate-100" />
                   </div>
-                ) : mov.data.movements.length === 0 ? (
+                ) : !mov.data.movements || mov.data.movements.length === 0 ? (
                   <EmptyState
                     icon={Activity}
                     title="لا توجد حركات"
@@ -472,7 +548,7 @@ export default function ReportsPage({
                 ) : (
                   <div className="flex-1 h-64 w-full dir-ltr">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={mov.data.movements.slice(0, 10)}>
+                      <BarChart data={(mov.data.movements || []).slice(0, 10)}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                         <XAxis
                           dataKey="productName"
@@ -514,7 +590,7 @@ export default function ReportsPage({
                   <div className="space-y-3">
                     <SkeletonCard className="!shadow-none border border-slate-100" />
                   </div>
-                ) : top.data.items.length === 0 ? (
+                ) : !top.data.items || top.data.items.length === 0 ? (
                   <EmptyState
                     icon={Package}
                     title="لا توجد مبيعات"
@@ -522,7 +598,7 @@ export default function ReportsPage({
                   />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {top.data.items.map((p: TopProducts['items'][number], i: number) => {
+                    {(top.data.items || []).map((p: TopProducts['items'][number], i: number) => {
                       const maxRevenue = top.data?.items[0]?.revenue || 1;
                       const revenuePct = Math.min(100, Math.round((p.revenue / maxRevenue) * 100));
 

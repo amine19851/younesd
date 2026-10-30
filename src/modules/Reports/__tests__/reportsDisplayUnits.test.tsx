@@ -35,6 +35,8 @@ vi.mock('../../../api/reports', () => ({
   fetchTopProducts: vi.fn().mockResolvedValue({
     items: [{ id: 'p1', name: 'Lait', qty: 5, revenue: 25000, profit: 5000 }],
   }),
+  fetchLowStock: vi.fn().mockResolvedValue({ items: [] }),
+  fetchErpDocuments: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock('dexie-react-hooks', () => ({

@@ -1,0 +1,126 @@
+import React, { useMemo } from 'react';
+import { Card } from '../../../shared/components/ui/Card';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from 'recharts';
+import { TrendingUp } from 'lucide-react';
+import { formatDZD } from '../../../shared/utils/format';
+import type { ErpDocument } from '../../../shared/types';
+
+interface DailySalesTrendChartProps {
+  documents: ErpDocument[];
+  isLoading?: boolean;
+}
+
+export function DailySalesTrendChart({ documents, isLoading }: DailySalesTrendChartProps) {
+  const chartData = useMemo(() => {
+    const dayMap = new Map<string, { date: string; revenue: number; count: number }>();
+
+    for (const doc of documents) {
+      const isCancelled =
+        doc.status === 'cancelled' || doc.status === 'ملغاة' || doc.isVoided === true;
+      if (isCancelled) continue;
+
+      const dayStr = (doc.date || '').slice(0, 10);
+      if (!dayStr) continue;
+
+      const amt = Number(doc.amount || 0);
+      const entry = dayMap.get(dayStr) || { date: dayStr, revenue: 0, count: 0 };
+
+      if (doc.type === 'return') {
+        entry.revenue -= Math.abs(amt);
+      } else {
+        entry.revenue += Math.abs(amt);
+        entry.count++;
+      }
+
+      dayMap.set(dayStr, entry);
+    }
+
+    const list = Array.from(dayMap.values());
+    // Sort chronological
+    list.sort((a, b) => a.date.localeCompare(b.date));
+
+    return list.map(item => ({
+      ...item,
+      displayDate: item.date.slice(5), // MM-DD
+    }));
+  }, [documents]);
+
+  const hasData = chartData.length > 0;
+
+  return (
+    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white border border-slate-200 shadow-sm">
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+            <TrendingUp className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="font-black text-slate-800 text-lg">مسار المبيعات اليومية</h3>
+            <p className="text-xs text-slate-500 font-medium">
+              تطور صافي الإيرادات اليومية وحجم النشاط خلال الفترة المحددة
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="flex-1 flex items-center justify-center text-slate-400">
+          <p className="text-xs font-bold">جاري رسم مسار المبيعات...</p>
+        </div>
+      ) : !hasData ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+          <TrendingUp className="w-10 h-10 text-slate-300 mb-2" />
+          <h4 className="text-slate-700 font-bold text-sm">لا توجد مبيعات في الفترة</h4>
+          <p className="text-xs text-slate-500">اختر نطاقاً زمنياً أوسع لعرض المخطط</p>
+        </div>
+      ) : (
+        <div className="flex-1 h-64 w-full dir-ltr">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="revenueGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0.0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+              <XAxis dataKey="displayDate" tick={{ fontSize: 11 }} />
+              <YAxis
+                tick={{ fontSize: 11 }}
+                tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : `${v}`)}
+              />
+              <Tooltip
+                formatter={(value: unknown) => [formatDZD(Number(value || 0)), 'صافي المبيعات']}
+                labelFormatter={(label: React.ReactNode) => `التاريخ: ${String(label ?? '')}`}
+                contentStyle={{
+                  borderRadius: '12px',
+                  border: 'none',
+                  boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
+                }}
+              />
+              <Legend />
+              <Area
+                type="monotone"
+                dataKey="revenue"
+                name="صافي المبيعات"
+                stroke="#4f46e5"
+                strokeWidth={2.5}
+                fillOpacity={1}
+                fill="url(#revenueGrad)"
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </Card>
+  );
+}
