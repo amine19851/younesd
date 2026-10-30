@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+
+import { execFileSync, execSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
+
+function log(msg) {
+  process.stdout.write(`${msg}\n`);
+}
+
+// 1. Run repository guard first (guard-git push - unchanged behavior)
+log('🛡️  [1/4] Checking git guard (guard-git push)...');
+let gitStdin = '';
+if (!process.stdin.isTTY) {
+  try {
+    gitStdin = fs.readFileSync(0, 'utf-8');
+  } catch {
+    gitStdin = '';
+  }
+}
+
+try {
+  execFileSync(process.execPath, [path.join(rootDir, 'scripts', 'guard-git.mjs'), 'push'], {
+    cwd: rootDir,
+    input: gitStdin,
+    stdio: ['pipe', 'inherit', 'inherit'],
+  });
+} catch (err) {
+  process.exit(err.status ?? 1);
+}
+
+// Ensure JWT_SECRET is available for any test execution
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+  process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
+}
+
+const isFullMode = process.env.PREPUSH_FULL === '1';
+
+// 2. Identify target ref and changed files against origin/main
+function getTargetRef() {
+  try {
+    execSync('git rev-parse --verify origin/main', { cwd: rootDir, stdio: 'ignore' });
+    return 'origin/main';
+  } catch {
+    return 'main';
+  }
+}
+
+const targetRef = process.env.PREPUSH_TARGET_REF || getTargetRef();
+
+function getChangedFiles(ref) {
+  const set = new Set();
+  const commands = [
+    `git diff --name-only ${ref}...HEAD`,
+    `git diff --name-only ${ref}`,
+    'git diff --name-only HEAD',
+  ];
+  for (const cmd of commands) {
+    try {
+      const out = execSync(cmd, { cwd: rootDir, encoding: 'utf-8' });
+      for (const line of out.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed) set.add(trimmed.replace(/\\/g, '/'));
+      }
+    } catch {
+      // ignore errors from specific diff ranges
+    }
+  }
+  return Array.from(set);
+}
+
+const changedFiles = getChangedFiles(targetRef);
+
+function requiresFullTestSuite(files) {
+  for (const f of files) {
+    const base = path.basename(f);
+    if (base === 'package.json') return { required: true, file: f };
+    if (base === 'package-lock.json') return { required: true, file: f };
+    if (base.includes('vitest.config')) return { required: true, file: f };
+    if (base.includes('vite.config')) return { required: true, file: f };
+  }
+  return { required: false };
+}
+
+const fullSuiteTrigger = isFullMode
+  ? { required: true, file: 'PREPUSH_FULL=1' }
+  : requiresFullTestSuite(changedFiles);
+
+const hasServerChanges = changedFiles.some(f => f.startsWith('server/'));
+
+log(`📋 [prepush] Target branch: ${targetRef}`);
+log(`📋 [prepush] Changed files detected: ${changedFiles.length}`);
+
+// 3. Typecheck with QUALITY_RATCHET_MODE=tsc
+log('\n🔍 [2/4] Running typecheck ratchet (QUALITY_RATCHET_MODE=tsc)...');
+try {
+  execFileSync(process.execPath, [path.join(rootDir, 'scripts', 'typecheck-ratchet.mjs')], {
+    cwd: rootDir,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      QUALITY_RATCHET_MODE: 'tsc',
+    },
+  });
+} catch (err) {
+  console.error('\n❌ Typecheck failed.');
+  process.exit(err.status ?? 1);
+}
+
+// 4. Vitest execution
+log('\n🧪 [3/4] Running tests...');
+if (fullSuiteTrigger.required) {
+  log(`⚡ Running full test suite (triggered by ${fullSuiteTrigger.file})...`);
+  try {
+    execSync('npx vitest run', {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: process.env,
+    });
+  } catch (err) {
+    console.error('\n❌ Full test suite failed.');
+    process.exit(err.status ?? 1);
+  }
+} else {
+  log(`⚡ Running affected tests: vitest run --changed ${targetRef} --passWithNoTests...`);
+  try {
+    execSync(`npx vitest run --changed ${targetRef} --passWithNoTests`, {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: process.env,
+    });
+  } catch (err) {
+    console.error('\n❌ Affected tests failed.');
+    process.exit(err.status ?? 1);
+  }
+}
+
+// 5. Server check if any file under server/ changed
+if (hasServerChanges || isFullMode) {
+  log('\n🖥️  [4/4] Server files modified: running server check (npm --prefix server run check)...');
+  try {
+    execSync('npm --prefix server run check', {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: process.env,
+    });
+  } catch (err) {
+    console.error('\n❌ Server check failed.');
+    process.exit(err.status ?? 1);
+  }
+} else {
+  log('\n⏭️  [4/4] No server/ changes detected; skipping server check.');
+}
+
+log('\n✨ Pre-push verification passed successfully!\n');
