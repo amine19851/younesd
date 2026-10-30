@@ -25,6 +25,7 @@ import { BackupStatusBanner } from './BackupStatusBanner';
 import { useUnsentCount } from '../db/outbox';
 import { UnsentSalesBadge } from './UnsentSalesBadge';
 import { LogoutWarningModal } from './LogoutWarningModal';
+import { OutboxManagerModal } from './OutboxManagerModal';
 import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard';
 
 const menuItems = [
@@ -67,6 +68,7 @@ export default function Layout({
   useBeforeUnloadGuard(unsentCount);
 
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
+  const [showOutboxModal, setShowOutboxModal] = useState(false);
 
   const handleLogoutClick = () => {
     if (unsentCount > 0) {
@@ -169,7 +171,7 @@ export default function Layout({
           {/* Right Side: Controls */}
           <div className="flex items-center gap-3 h-full">
             {/* Unsent Sales Badge (ARCH-1 PR1) */}
-            <UnsentSalesBadge lang={lang} />
+            <UnsentSalesBadge lang={lang} onClick={() => setShowOutboxModal(true)} />
 
             {/* Live Clock */}
             <div className="hidden lg:flex items-center px-3 py-1.5 bg-white rounded-lg border border-slate-200/60 shadow-sm font-mono text-[11px] font-bold text-slate-500">
@@ -425,6 +427,13 @@ export default function Layout({
           setIsLogoutModalOpen(false);
           onLogout();
         }}
+        lang={lang}
+      />
+
+      {/* Outbox Manager Modal */}
+      <OutboxManagerModal
+        isOpen={showOutboxModal}
+        onClose={() => setShowOutboxModal(false)}
         lang={lang}
       />
     </div>

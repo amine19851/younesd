@@ -31,6 +31,7 @@ import { enqueue } from '../../../db/outbox';
 import { useServerConnection } from '../../../hooks/useServerConnection';
 import HeldCartsPanel from './HeldCartsPanel';
 import { UnsentSalesBadge } from '../../../components/UnsentSalesBadge';
+import { OutboxManagerModal } from '../../../components/OutboxManagerModal';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -47,6 +48,7 @@ export default function POSModule({
 
   const customers = useStore((state: AppState) => state.customers);
   const setCustomers = useStore((state: AppState) => state.setCustomers);
+  const [showOutboxModal, setShowOutboxModal] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | number | null>(null);
   const selectedCustomer = useMemo(() => {
     return customers.find((c: Customer) => c.id === selectedCustomerId) || null;
@@ -484,7 +486,7 @@ export default function POSModule({
             />
             {currentShift ? `الوردية: ${currentShift.cashier}` : 'افتح الوردية'}
           </button>
-          <UnsentSalesBadge lang={_lang} />
+          <UnsentSalesBadge lang={_lang} onClick={() => setShowOutboxModal(true)} />
           <button
             onClick={handleHoldSale}
             disabled={cartLogic.cart.length === 0}
@@ -783,6 +785,11 @@ export default function POSModule({
         }}
       />
       <ZReportModal isOpen={!!zReport} onClose={() => setZReport(null)} zReport={zReport} />
+      <OutboxManagerModal
+        isOpen={showOutboxModal}
+        onClose={() => setShowOutboxModal(false)}
+        lang={_lang}
+      />
     </div>
   );
 }

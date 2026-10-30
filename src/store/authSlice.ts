@@ -62,6 +62,11 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       // ignore
     }
     set({ currentUser: body.user });
+    if (!body.user.mustChangeCredentials) {
+      import('../db/outbox').then(({ resumeBlockedItems }) => {
+        resumeBlockedItems().catch(console.error);
+      });
+    }
     return { ok: true };
   },
 
@@ -82,6 +87,11 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       // ignore
     }
     set({ currentUser: body.user });
+    if (!body.user.mustChangeCredentials) {
+      import('../db/outbox').then(({ resumeBlockedItems }) => {
+        resumeBlockedItems().catch(console.error);
+      });
+    }
     return { ok: true };
   },
 
@@ -97,6 +107,11 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
     }
     const body = (await res.json()) as { user: CurrentUser };
     set({ currentUser: body.user });
+    if (!body.user.mustChangeCredentials) {
+      import('../db/outbox').then(({ resumeBlockedItems }) => {
+        resumeBlockedItems().catch(console.error);
+      });
+    }
     return { ok: true };
   },
 
@@ -116,6 +131,11 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       if (res.ok) {
         const body = (await res.json()) as { user: CurrentUser };
         set({ currentUser: body.user });
+        if (!body.user.mustChangeCredentials) {
+          import('../db/outbox').then(({ resumeBlockedItems }) => {
+            resumeBlockedItems().catch(console.error);
+          });
+        }
       } else {
         set({ currentUser: null });
       }
