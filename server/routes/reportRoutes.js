@@ -11,7 +11,7 @@ function getRange(req) {
 }
 
 // Real revenue/COGS/profit from sale line costs, net of returns.
-router.get('/reports/summary', requireRole('admin'), (req, res) => {
+router.get('/reports/summary', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { from, to } = getRange(req);
     const summary = calculateProfit({ from, to, db });
@@ -21,7 +21,7 @@ router.get('/reports/summary', requireRole('admin'), (req, res) => {
   }
 });
 
-router.get('/reports/low-stock', requireRole('admin'), (req, res) => {
+router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => {
   try {
     const rows = db
       .prepare(
@@ -40,7 +40,7 @@ router.get('/reports/low-stock', requireRole('admin'), (req, res) => {
   }
 });
 
-router.get('/reports/valuation', requireRole('admin'), (req, res) => {
+router.get('/reports/valuation', requireRole('admin', 'manager'), (req, res) => {
   try {
     const products = db
       .prepare('SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products')
@@ -73,7 +73,7 @@ router.get('/reports/valuation', requireRole('admin'), (req, res) => {
   }
 });
 
-router.get('/reports/movements', requireRole('admin'), (req, res) => {
+router.get('/reports/movements', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { from, to } = getRange(req);
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
@@ -97,16 +97,43 @@ router.get('/reports/movements', requireRole('admin'), (req, res) => {
       if (r.qty_change >= 0) totalIn += r.qty_change;
       else totalOut += Math.abs(r.qty_change);
     }
-    res.json({ from, to, totalIn, totalOut, count: rows.length, movements: rows });
+
+    // Top 10 products aggregated over the WHOLE selected range
+    const aggregatedProducts = db
+      .prepare(
+        `
+      SELECT sl.product_id, p.name AS productName,
+             SUM(sl.qty_change) AS qty_change,
+             SUM(ABS(sl.qty_change)) AS total_movement
+      FROM stock_ledger sl
+      JOIN products p ON p.id = sl.product_id
+      WHERE date(sl.posting_date) BETWEEN ? AND ?
+      GROUP BY sl.product_id, p.name
+      ORDER BY total_movement DESC
+      LIMIT 10
+    `
+      )
+      .all(from, to);
+
+    res.json({
+      from,
+      to,
+      totalIn,
+      totalOut,
+      count: rows.length,
+      movements: rows,
+      aggregatedProducts,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.get('/reports/top-products', requireRole('admin'), (req, res) => {
+router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { from, to } = getRange(req);
     const limit = Math.min(Number(req.query.limit) || 10, 50);
+    const sortBy = String(req.query.sortBy || req.query.sort || 'profit');
     const sales = db
       .prepare(
         "SELECT id, details FROM documents WHERE type='sale' AND (status IS NULL OR status != 'cancelled') AND date(date) BETWEEN ? AND ?"
@@ -145,20 +172,30 @@ router.get('/reports/top-products', requireRole('admin'), (req, res) => {
         map[key].profitCents += revenueCents - cogsCents;
       }
     }
-    const items = Object.values(map)
-      .map(item => ({
-        ...item,
-        revenue: fromCents(item.revenueCents),
-        profit: fromCents(item.profitCents),
-      }))
-      .sort((a, b) => b.qty - a.qty)
-      .slice(0, limit);
+    const items = Object.values(map).map(item => ({
+      ...item,
+      revenue: fromCents(item.revenueCents),
+      profit: fromCents(item.profitCents),
+    }));
+
+    // Sort toggle (quantity / revenue / profit) applied BEFORE truncating to top N (default = profit)
+    if (sortBy === 'revenue') {
+      items.sort((a, b) => b.revenueCents - a.revenueCents);
+    } else if (sortBy === 'qty') {
+      items.sort((a, b) => b.qty - a.qty);
+    } else {
+      // default: profit
+      items.sort((a, b) => b.profitCents - a.profitCents);
+    }
+
+    const topItems = items.slice(0, limit);
+
     // Remove the cents fields from the API response to preserve shape
-    items.forEach(i => {
+    topItems.forEach(i => {
       delete i.revenueCents;
       delete i.profitCents;
     });
-    res.json({ from, to, items, corruptedDataCount });
+    res.json({ from, to, items: topItems, corruptedDataCount });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

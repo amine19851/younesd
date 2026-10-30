@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import ReportsPage from '../index';
 import * as useReportHook from '../../../hooks/useReport';
+import type { CurrentUser } from '../../../store/authSlice';
 
 vi.mock('../../../api/client', () => ({
   apiFetch: vi.fn().mockResolvedValue([]),
@@ -91,7 +92,7 @@ describe('ReportsPage Smoke Test', () => {
     expect(errorElements.length).toBeGreaterThan(0);
   });
 
-  it('switches to AI Insights tab', async () => {
+  it('hides AI Insights tab from the UI (REPORTS-FIX-1)', () => {
     vi.spyOn(useReportHook, 'useReport').mockReturnValue({
       data: null,
       isLoading: false,
@@ -100,15 +101,8 @@ describe('ReportsPage Smoke Test', () => {
     });
 
     render(<ReportsPage />);
-
-    const { fireEvent, waitFor } = await import('@testing-library/react');
-    const aiTabButton = screen.getByRole('button', { name: /التحليلات الذكية/i });
-    fireEvent.click(aiTabButton);
-
-    await waitFor(() => {
-      // Look for a text that belongs to the AIInsightsTab component
-      expect(screen.getByText('التقارير الذكية غير مفعلة')).toBeDefined();
-    });
+    const aiTabButton = screen.queryByRole('button', { name: /التحليلات الذكية/i });
+    expect(aiTabButton).toBeNull();
   });
 
   it('switches to Invoices tab', async () => {
@@ -211,5 +205,87 @@ describe('ReportsPage Smoke Test', () => {
 
     expect(screen.getByLabelText('تاريخ البداية')).toBeDefined();
     expect(screen.getByLabelText('تاريخ النهاية')).toBeDefined();
+  });
+
+  it('renders inventory valuation card titled «الرصيد الآن»', () => {
+    vi.spyOn(useReportHook, 'useReport').mockImplementation((fetcher: { name: string }) => {
+      if (fetcher.name === 'fetchValuation') {
+        return {
+          data: {
+            totalValue: 50000,
+            totalQty: 100,
+            categoryCount: 1,
+            byCategory: { مشروبات: { qty: 100, value: 50000 } },
+          },
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        };
+      }
+      return { data: null, isLoading: false, error: null, refetch: vi.fn() };
+    });
+
+    render(<ReportsPage />);
+    expect(screen.getByText('الرصيد الآن')).toBeDefined();
+  });
+
+  it('renders top products sort toggles (profit, revenue, qty)', async () => {
+    vi.spyOn(useReportHook, 'useReport').mockImplementation((fetcher: { name: string }) => {
+      if (fetcher.name === 'fetchTopProducts') {
+        return {
+          data: { items: [{ name: 'قهوة', qty: 10, revenue: 2000, profit: 800 }] },
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        };
+      }
+      return { data: null, isLoading: false, error: null, refetch: vi.fn() };
+    });
+
+    render(<ReportsPage />);
+    expect(screen.getByRole('button', { name: 'الربح' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'الإيرادات' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'الكمية' })).toBeDefined();
+  });
+
+  it('blocks cashier role and allows manager/admin role (REPORTS-FIX-1)', async () => {
+    const { useStore } = await import('../../../store/useStore');
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    // 1. Test cashier blocked
+    useStore.setState({
+      currentUser: {
+        id: 2,
+        fullName: 'Cashier User',
+        role: { id: 2, name: 'cashier', permissions: [] },
+      } as CurrentUser,
+    });
+
+    const { unmount } = render(<ReportsPage />);
+    expect(screen.getByText('غير مصرح بالدخول')).toBeDefined();
+    expect(screen.getByText(/الوصول إلى صفحة التقارير متاح للمشرف والمدير فقط/)).toBeDefined();
+    unmount();
+
+    // 2. Test manager allowed
+    useStore.setState({
+      currentUser: {
+        id: 3,
+        fullName: 'Manager User',
+        role: { id: 3, name: 'manager', permissions: ['*'] },
+      } as CurrentUser,
+    });
+
+    const { unmount: unmountManager } = render(<ReportsPage />);
+    expect(screen.queryByText('غير مصرح بالدخول')).toBeNull();
+    expect(screen.getByText('التقارير التحليلية')).toBeDefined();
+    unmountManager();
+
+    // Cleanup state after all components are unmounted
+    useStore.setState({ currentUser: null });
   });
 });

@@ -37,6 +37,8 @@ import {
 } from '../../api/reports';
 import type { TopProducts, Valuation } from '../../schemas/reports';
 import { exportToExcel, exportToPDF } from './utils/exportReports';
+import { computeAlgiersQuickRange } from './utils/algiersDateRanges';
+import { useStore } from '../../store/useStore';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/database';
 import { OutboxManagerModal } from '../../components/OutboxManagerModal';
@@ -97,15 +99,19 @@ export default function ReportsPage({
   lang?: 'ar' | 'fr';
   initialSubTab?: string;
 }) {
+  const currentUser = useStore(state => state.currentUser);
+  const roleName = currentUser?.role?.name;
+
   const [datePreset, setDatePreset] = useState('today');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
+  const [topSortBy, setTopSortBy] = useState<'profit' | 'revenue' | 'qty'>('profit');
   const [activeTab, setActiveTab] = useState<'reports' | 'invoices' | 'lowStock' | 'audit' | 'ai'>(
     () => {
       if (initialSubTab === 'invoices') return 'invoices';
       if (initialSubTab === 'lowStock') return 'lowStock';
       if (initialSubTab === 'audit') return 'audit';
-      if (initialSubTab === 'ai') return 'ai';
+      // AI tab hidden per REPORTS-FIX-1
       return 'reports';
     }
   );
@@ -118,59 +124,43 @@ export default function ReportsPage({
       initialSubTab === 'invoices' ||
       initialSubTab === 'lowStock' ||
       initialSubTab === 'audit' ||
-      initialSubTab === 'ai' ||
       initialSubTab === 'reports'
     ) {
       setActiveTab(initialSubTab);
     }
   }
 
-  // Convert preset to absolute YYYY-MM-DD
+  // Convert preset to absolute YYYY-MM-DD in Africa/Algiers timezone
   const filters = useMemo(() => {
-    const fmt = (d: Date) => {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
-    };
-
-    if (datePreset === 'custom') {
-      return {
-        from: customStart || '2000-01-01',
-        to: customEnd || fmt(new Date()),
-      };
-    }
-
-    const today = new Date();
-    const toDate = new Date();
-    let fromDate = new Date();
-
-    if (datePreset === 'yesterday') {
-      fromDate.setDate(today.getDate() - 1);
-      toDate.setDate(today.getDate() - 1);
-    } else if (datePreset === 'week') {
-      fromDate.setDate(today.getDate() - 7);
-    } else if (datePreset === 'month') {
-      fromDate = new Date(today.getFullYear(), today.getMonth(), 1);
-    } else if (datePreset === 'lastMonth') {
-      fromDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      toDate.setDate(0);
-    } else if (datePreset === 'year') {
-      fromDate = new Date(today.getFullYear(), 0, 1);
-    } else if (datePreset === 'all') {
-      fromDate = new Date(2000, 0, 1);
-    }
-
-    return { from: fmt(fromDate), to: fmt(toDate) };
+    return computeAlgiersQuickRange(datePreset, new Date(), customStart, customEnd);
   }, [datePreset, customStart, customEnd]);
 
   // Data fetching hooks
   const sum = useReport(fetchSummary, filters);
-  const val = useReport(fetchValuation, filters);
+  // Static valuation params so it does not change with date range (الرصيد الآن)
+  const staticValFilters = useMemo(() => ({ from: '', to: '' }), []);
+  const val = useReport(fetchValuation, staticValFilters);
   const mov = useReport(fetchMovements, filters);
-  const top = useReport(fetchTopProducts, filters);
+  const topFilters = useMemo(() => ({ ...filters, sortBy: topSortBy }), [filters, topSortBy]);
+  const top = useReport(fetchTopProducts, topFilters);
   const lowStock = useReport(fetchLowStock, filters);
   const docsReport = useReport(fetchErpDocuments, filters);
+
+  const movementChartData = useMemo(() => {
+    if (mov.data?.aggregatedProducts && mov.data.aggregatedProducts.length > 0) {
+      return mov.data.aggregatedProducts;
+    }
+    const map = new Map<string, { productName: string; qty_change: number }>();
+    for (const m of mov.data?.movements || []) {
+      const key = m.product_id || m.productName;
+      const existing = map.get(key) || { productName: m.productName, qty_change: 0 };
+      existing.qty_change += m.qty_change;
+      map.set(key, existing);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => Math.abs(b.qty_change) - Math.abs(a.qty_change))
+      .slice(0, 10);
+  }, [mov.data]);
 
   const documents = useMemo(
     () => (Array.isArray(docsReport.data) ? docsReport.data : []),
@@ -207,9 +197,17 @@ export default function ReportsPage({
     loadingDocs;
 
   const handleExport = (type: 'excel' | 'pdf') => {
+    const dateRangeText = `${filters.from} إلى ${filters.to}`;
     const data = {
       summary: sum.data
-        ? { revenue: sum.data.revenue, transactions: sum.data.salesCount }
+        ? {
+            revenue: sum.data.revenue,
+            transactions: sum.data.salesCount,
+            grossProfit: sum.data.grossProfit ?? sum.data.profit,
+            netProfit: sum.data.netProfit ?? 0,
+            expenses: sum.data.expenses ?? 0,
+            returnsTotal: sum.data.returnsTotal ?? 0,
+          }
         : undefined,
       topProducts: top.data?.items,
       movements: mov.data?.movements,
@@ -218,11 +216,28 @@ export default function ReportsPage({
     };
 
     if (type === 'excel') {
-      exportToExcel(data, datePreset);
+      exportToExcel(data, dateRangeText);
     } else {
-      exportToPDF(data, datePreset);
+      exportToPDF(data, dateRangeText);
     }
   };
+
+  if (roleName === 'cashier') {
+    return (
+      <div
+        className="flex flex-col items-center justify-center h-full p-8 text-center bg-slate-50"
+        dir={lang === 'ar' ? 'rtl' : 'ltr'}
+      >
+        <div className="p-6 bg-rose-50 border border-rose-200 rounded-3xl max-w-md shadow-xs">
+          <AlertTriangle className="w-12 h-12 text-rose-500 mx-auto mb-3" />
+          <h2 className="text-lg font-black text-slate-800 mb-1">غير مصرح بالدخول</h2>
+          <p className="text-sm text-slate-600">
+            عذراً، الوصول إلى صفحة التقارير متاح للمشرف والمدير فقط.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full bg-slate-50" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
@@ -400,9 +415,9 @@ export default function ReportsPage({
               {/* Cashier & Shifts Productivity */}
               <CashierPerformanceCard documents={filteredDocs} isLoading={loadingDocs} />
 
-              {/* Inventory Valuation */}
+              {/* Inventory Valuation - الرصيد الآن */}
               <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
-                <h3 className="font-bold text-slate-800 text-lg mb-4">تقييم المخزون</h3>
+                <h3 className="font-bold text-slate-800 text-lg mb-4">الرصيد الآن</h3>
                 {val.error ? (
                   <ErrorState message={val.error} onRetry={val.refetch} />
                 ) : val.isLoading || !val.data ? (
@@ -413,7 +428,7 @@ export default function ReportsPage({
                   <EmptyState
                     icon={Package}
                     title="لا توجد بيانات"
-                    subtitle="لم يتم العثور على تقييم للفترة المحددة"
+                    subtitle="لا توجد بيانات للرصيد الآن"
                   />
                 ) : (
                   <div className="flex-1 flex flex-col">
@@ -490,7 +505,7 @@ export default function ReportsPage({
                 ) : (
                   <div className="flex-1 h-64 w-full dir-ltr">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={(mov.data.movements || []).slice(0, 10)}>
+                      <BarChart data={movementChartData}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                         <XAxis
                           dataKey="productName"
@@ -525,7 +540,45 @@ export default function ReportsPage({
 
               {/* 4) Top Products */}
               <Card className="p-6 !rounded-3xl lg:col-span-2">
-                <h3 className="font-bold text-slate-800 text-lg mb-4">أفضل المنتجات مبيعاً</h3>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                  <h3 className="font-bold text-slate-800 text-lg">أفضل المنتجات مبيعاً</h3>
+                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold border border-slate-200/80">
+                    <span className="text-slate-500 px-2 text-[11px]">ترتيب حسب:</span>
+                    <button
+                      type="button"
+                      onClick={() => setTopSortBy('profit')}
+                      className={`px-2.5 py-1 rounded-lg transition-all ${
+                        topSortBy === 'profit'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                      }`}
+                    >
+                      الربح
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTopSortBy('revenue')}
+                      className={`px-2.5 py-1 rounded-lg transition-all ${
+                        topSortBy === 'revenue'
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                      }`}
+                    >
+                      الإيرادات
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTopSortBy('qty')}
+                      className={`px-2.5 py-1 rounded-lg transition-all ${
+                        topSortBy === 'qty'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                      }`}
+                    >
+                      الكمية
+                    </button>
+                  </div>
+                </div>
                 {top.error ? (
                   <ErrorState message={top.error} onRetry={top.refetch} />
                 ) : top.isLoading || !top.data ? (

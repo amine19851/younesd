@@ -30,22 +30,34 @@ export const ValuationSchema = z.object({
   byCategory: z.record(z.string(), z.object({ qty: int, value: cents })).catch({}),
 });
 
-export const MovementsSchema = z.object({
-  totalIn: int,
-  totalOut: int,
-  count: int,
-  movements: z
-    .array(
-      z.object({
-        id: int,
-        product_id: z.string().catch(''),
-        productName: z.string().catch('—'),
-        qty_change: int,
-        posting_date: z.string(),
-      })
-    )
-    .catch([]),
-});
+export const MovementsSchema = z
+  .object({
+    totalIn: int,
+    totalOut: int,
+    count: int,
+    movements: z
+      .array(
+        z.object({
+          id: int,
+          product_id: z.string().catch(''),
+          productName: z.string().catch('—'),
+          qty_change: int,
+          posting_date: z.string(),
+        })
+      )
+      .catch([]),
+    aggregatedProducts: z
+      .array(
+        z.object({
+          product_id: z.string().catch(''),
+          productName: z.string().catch('—'),
+          qty_change: int,
+          total_movement: int.optional(),
+        })
+      )
+      .optional(),
+  })
+  .passthrough();
 
 export const TopProductsSchema = z.object({
   items: z
