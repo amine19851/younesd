@@ -431,11 +431,14 @@ function App() {
     initAndLoadData();
   }, [setProducts, setCustomers, setLedger, setDocuments, effectiveIp, updateSettings, user]);
 
-  // دالة التنقل بين الصفحات
+  const [reportsSubTab, setReportsSubTab] = useState<string | undefined>(undefined);
 
-  const handleNavigate = (tab: string) => {
+  // دالة التنقل بين الصفحات
+  const handleNavigate = (tab: string, subTab?: string) => {
     setActiveTab(tab);
-    // Note: old reports routing was removed
+    if (tab === 'reports' && subTab) {
+      setReportsSubTab(subTab);
+    }
   };
 
   // مراقبة حالة قفل الشاشة عن بعد
@@ -644,7 +647,7 @@ function App() {
                 case 'customers':
                   return <CustomersModule lang={lang} setActiveTab={handleNavigate} />;
                 case 'reports':
-                  return <Reports lang={lang} />;
+                  return <Reports lang={lang} initialSubTab={reportsSubTab} />;
                 case 'settings':
                   return <Settings />;
                 default:

@@ -4,7 +4,23 @@ import { describe, it, expect, vi } from 'vitest';
 import ReportsPage from '../index';
 import * as useReportHook from '../../../hooks/useReport';
 
+vi.mock('../../../api/client', () => ({
+  apiFetch: vi.fn().mockResolvedValue([]),
+}));
+vi.mock('../../../db/database', () => ({
+  db: {
+    documents: {
+      toArray: vi.fn().mockResolvedValue([]),
+    },
+    outbox: {
+      count: vi.fn().mockResolvedValue(0),
+    },
+  },
+}));
 vi.mock('../../../hooks/useReport');
+vi.mock('../components/InvoicesTab', () => ({
+  InvoicesTab: () => <div data-testid="invoices-tab">محتوى سجل الفواتير والمبيعات</div>,
+}));
 
 // Mock ResizeObserver for Recharts
 global.ResizeObserver = class ResizeObserver {
@@ -93,5 +109,107 @@ describe('ReportsPage Smoke Test', () => {
       // Look for a text that belongs to the AIInsightsTab component
       expect(screen.getByText('التقارير الذكية غير مفعلة')).toBeDefined();
     });
+  });
+
+  it('switches to Invoices tab', async () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<ReportsPage />);
+
+    const { fireEvent, waitFor } = await import('@testing-library/react');
+    const invoicesTabButton = screen.getByRole('button', { name: /سجل الفواتير والمبيعات/i });
+    fireEvent.click(invoicesTabButton);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('invoices-tab')).toBeDefined();
+    });
+  });
+
+  it('honors initialSubTab="invoices"', async () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<ReportsPage initialSubTab="invoices" />);
+
+    const { waitFor } = await import('@testing-library/react');
+    await waitFor(() => {
+      expect(screen.getByTestId('invoices-tab')).toBeDefined();
+    });
+  });
+
+  it('switches to lowStock tab', async () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 'p1',
+            name: 'شيبس',
+            barcode: '123',
+            category: 'أغذية',
+            shopStock: 2,
+            warehouseStock: 0,
+            totalStock: 2,
+            minStock: 10,
+          },
+        ],
+      },
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<ReportsPage />);
+
+    const { fireEvent, waitFor } = await import('@testing-library/react');
+    const lowStockTabButton = screen.getByRole('button', { name: /نواقص المخزون/i });
+    fireEvent.click(lowStockTabButton);
+
+    await waitFor(() => {
+      expect(screen.getByText('رادار نواقص المخزون')).toBeDefined();
+      expect(screen.getAllByText('شيبس').length).toBeGreaterThan(0);
+    });
+  });
+
+  it('honors initialSubTab="lowStock"', async () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: { items: [] },
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<ReportsPage initialSubTab="lowStock" />);
+
+    const { waitFor } = await import('@testing-library/react');
+    await waitFor(() => {
+      expect(screen.getByText('رادار نواقص المخزون')).toBeDefined();
+    });
+  });
+
+  it('shows custom date inputs when dateRange is set to custom', async () => {
+    vi.spyOn(useReportHook, 'useReport').mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<ReportsPage />);
+
+    const { fireEvent } = await import('@testing-library/react');
+    const select = screen.getByRole('combobox');
+    fireEvent.change(select, { target: { value: 'custom' } });
+
+    expect(screen.getByLabelText('تاريخ البداية')).toBeDefined();
+    expect(screen.getByLabelText('تاريخ النهاية')).toBeDefined();
   });
 });

@@ -61,7 +61,27 @@ export const TopProductsSchema = z.object({
     .catch([]),
 });
 
+export const LowStockItemSchema = z.object({
+  id: z.union([z.string(), z.number()]),
+  name: z.string().catch('—'),
+  barcode: z.string().optional(),
+  category: z.string().optional(),
+  shopStock: z.coerce.number().catch(0),
+  warehouseStock: z.coerce.number().catch(0),
+  minStock: z.coerce.number().catch(10),
+  totalStock: z.coerce.number().catch(0),
+  buyPrice: z.coerce.number().catch(0),
+  sellPrice: z.coerce.number().catch(0),
+});
+
+export const LowStockResponseSchema = z.object({
+  count: z.number().int().catch(0),
+  items: z.array(LowStockItemSchema).catch([]),
+});
+
 export type ReportSummary = z.infer<typeof ReportSummarySchema>;
 export type Valuation = z.infer<typeof ValuationSchema>;
 export type Movements = z.infer<typeof MovementsSchema>;
 export type TopProducts = z.infer<typeof TopProductsSchema>;
+export type LowStockItem = z.infer<typeof LowStockItemSchema>;
+export type LowStockResponse = z.infer<typeof LowStockResponseSchema>;

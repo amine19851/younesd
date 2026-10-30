@@ -3,7 +3,10 @@ import { AppError } from '../api/client';
 import type { ReportFilters } from '../api/reports';
 import { useStore, type AppState } from '../store/useStore';
 
-export function useReport<T>(fetcher: (f: ReportFilters) => Promise<T>, filters: ReportFilters) {
+export function useReport<T>(
+  fetcher: (f: ReportFilters) => Promise<T>,
+  filters: ReportFilters = { from: '', to: '' }
+) {
   const lastSyncTimestamp = useStore((state: AppState) => state.lastSyncTimestamp);
   const [data, setData] = useState<T | null>(null);
   const [isLoading, setLoading] = useState(true);
@@ -27,9 +30,28 @@ export function useReport<T>(fetcher: (f: ReportFilters) => Promise<T>, filters:
   }, [fetcher, filterString]);
 
   useEffect(() => {
-    const execute = async () => await load();
+    let isMounted = true;
+    const execute = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await fetcher(filters);
+        if (isMounted) setData(result);
+      } catch (e) {
+        if (isMounted) {
+          setError(e instanceof AppError ? e.message : 'Error fetching report');
+          setData(null);
+        }
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
     execute();
-  }, [load, lastSyncTimestamp]);
+    return () => {
+      isMounted = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetcher, filterString, lastSyncTimestamp]);
 
   return { data, isLoading, error, refetch: load };
 }

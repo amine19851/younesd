@@ -2,13 +2,14 @@ import * as XLSX from '@e965/xlsx';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import { formatDZD } from '../../../shared/utils/format';
-import type { TopProducts, Valuation, Movements } from '../../../schemas/reports';
+import type { TopProducts, Valuation, Movements, LowStockItem } from '../../../schemas/reports';
 
 interface ReportData {
   summary?: { revenue: number; transactions: number };
   topProducts?: TopProducts['items'];
   movements?: Movements['movements'];
   valuation?: Valuation;
+  lowStock?: LowStockItem[];
 }
 
 export const exportToExcel = (data: ReportData, dateRange: string) => {
@@ -65,6 +66,42 @@ export const exportToExcel = (data: ReportData, dateRange: string) => {
     });
     const wsValuation = XLSX.utils.aoa_to_sheet(valuationData);
     XLSX.utils.book_append_sheet(wb, wsValuation, 'تقييم المخزون');
+  }
+
+  if (data.lowStock && data.lowStock.length > 0) {
+    const lowStockData = [
+      ['كشف نواقص المخزون وأوامر التوريد'],
+      [],
+      [
+        '#',
+        'المنتج',
+        'الباركود',
+        'الفئة',
+        'المتجر',
+        'المخزن',
+        'الرصيد الكلي',
+        'الحد الأدنى',
+        'العجز المطلوب',
+      ],
+    ];
+    data.lowStock.forEach((item, i) => {
+      const total = item.totalStock ?? item.shopStock + item.warehouseStock;
+      const min = item.minStock || 10;
+      const deficit = Math.max(0, min - total);
+      lowStockData.push([
+        (i + 1).toString(),
+        item.name,
+        item.barcode || '—',
+        item.category || 'عام',
+        item.shopStock.toString(),
+        item.warehouseStock.toString(),
+        total.toString(),
+        min.toString(),
+        deficit.toString(),
+      ]);
+    });
+    const wsLowStock = XLSX.utils.aoa_to_sheet(lowStockData);
+    XLSX.utils.book_append_sheet(wb, wsLowStock, 'نواقص المخزون');
   }
 
   XLSX.writeFile(wb, `SuperPOS_Report_${dateRange}.xlsx`);

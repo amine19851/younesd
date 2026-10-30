@@ -1,9 +1,12 @@
 import { apiFetch } from './client';
+import { db } from '../db/database';
+import type { ErpDocument } from '../shared/types';
 import {
   ReportSummarySchema,
   ValuationSchema,
   MovementsSchema,
   TopProductsSchema,
+  LowStockResponseSchema,
 } from '../schemas/reports';
 
 export type ReportFilters = { from: string; to: string };
@@ -27,3 +30,20 @@ export const fetchMovements = async (f: ReportFilters) =>
 
 export const fetchTopProducts = async (f: ReportFilters) =>
   TopProductsSchema.parse(await apiFetch(`/api/reports/top-products${qs(f)}`));
+
+export const fetchLowStock = async () =>
+  LowStockResponseSchema.parse(await apiFetch('/api/reports/low-stock'));
+
+export const fetchErpDocuments = async (_f?: ReportFilters): Promise<ErpDocument[]> => {
+  const serverDocs = await apiFetch<ErpDocument[]>('/api/documents').catch(() => []);
+  let localDocs: ErpDocument[] = [];
+  try {
+    localDocs = await db.documents.toArray();
+  } catch {
+    localDocs = [];
+  }
+  const map = new Map<string, ErpDocument>();
+  for (const d of serverDocs) map.set(d.id, d);
+  for (const d of localDocs) if (!map.has(d.id)) map.set(d.id, d);
+  return Array.from(map.values());
+};

@@ -7,8 +7,11 @@ import {
   PackageMinus,
   AlertCircle,
   AlertTriangle,
+  AlertOctagon,
   RefreshCw,
   Package,
+  Receipt,
+  Sparkles,
 } from 'lucide-react';
 import {
   BarChart,
@@ -27,12 +30,23 @@ import { ReportFilterBar } from './components/ReportFilterBar';
 // /api/reports/* return DINARS (not cents) - use formatDZD, never money()
 import { formatDZD, formatDZDPlain, num } from '../../shared/utils/format';
 import { useReport } from '../../hooks/useReport';
-import { fetchSummary, fetchValuation, fetchMovements, fetchTopProducts } from '../../api/reports';
+import {
+  fetchSummary,
+  fetchValuation,
+  fetchMovements,
+  fetchTopProducts,
+  fetchLowStock,
+  fetchErpDocuments,
+} from '../../api/reports';
 import type { TopProducts, Valuation } from '../../schemas/reports';
 import { exportToExcel, exportToPDF } from './utils/exportReports';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/database';
 import { OutboxManagerModal } from '../../components/OutboxManagerModal';
+import { LowStockRadar } from './components/LowStockRadar';
+import { PaymentMethodsChart } from './components/PaymentMethodsChart';
+import { DailySalesTrendChart } from './components/DailySalesTrendChart';
+import { CashierPerformanceCard } from './components/CashierPerformanceCard';
 
 // --- SHARED UI PRIMITIVES ---
 
@@ -76,34 +90,48 @@ const ErrorState = ({ message, onRetry }: { message: string; onRetry: () => void
 
 import { AuditLogsTab } from './components/AuditLogsTab';
 import { AIInsightsTab } from './components/AIInsightsTab';
-import { Sparkles } from 'lucide-react';
+import { InvoicesTab } from './components/InvoicesTab';
 
 // --- MAIN PAGE ---
 
-export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
+export default function ReportsPage({
+  lang = 'ar',
+  initialSubTab,
+}: {
+  lang?: 'ar' | 'fr';
+  initialSubTab?: string;
+}) {
   const [datePreset, setDatePreset] = useState('today');
-  const [activeTab, setActiveTab] = useState<'reports' | 'audit' | 'ai'>('reports');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<'reports' | 'invoices' | 'lowStock' | 'audit' | 'ai'>(
+    () => {
+      if (initialSubTab === 'invoices') return 'invoices';
+      if (initialSubTab === 'lowStock') return 'lowStock';
+      if (initialSubTab === 'audit') return 'audit';
+      if (initialSubTab === 'ai') return 'ai';
+      return 'reports';
+    }
+  );
   const [showOutboxModal, setShowOutboxModal] = useState(false);
+  const [prevInitialSubTab, setPrevInitialSubTab] = useState(initialSubTab);
+
+  if (initialSubTab !== prevInitialSubTab) {
+    setPrevInitialSubTab(initialSubTab);
+    if (
+      initialSubTab === 'invoices' ||
+      initialSubTab === 'lowStock' ||
+      initialSubTab === 'audit' ||
+      initialSubTab === 'ai' ||
+      initialSubTab === 'reports'
+    ) {
+      setActiveTab(initialSubTab);
+    }
+  }
 
   // Convert preset to absolute YYYY-MM-DD
   const filters = useMemo(() => {
-    const today = new Date();
-    const toDate = new Date();
-    const fromDate = new Date();
-
-    if (datePreset === 'yesterday') {
-      fromDate.setDate(today.getDate() - 1);
-      toDate.setDate(today.getDate() - 1);
-    } else if (datePreset === 'week') {
-      fromDate.setDate(today.getDate() - 7);
-    } else if (datePreset === 'month') {
-      fromDate.setMonth(today.getMonth() - 1);
-    } else if (datePreset === 'year') {
-      fromDate.setFullYear(today.getFullYear() - 1);
-    } else if (datePreset === 'all') {
-      fromDate.setFullYear(2000); // basically all
-    }
-
     const fmt = (d: Date) => {
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -111,14 +139,60 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       return `${y}-${m}-${day}`;
     };
 
+    if (datePreset === 'custom') {
+      return {
+        from: customStart || '2000-01-01',
+        to: customEnd || fmt(new Date()),
+      };
+    }
+
+    const today = new Date();
+    const toDate = new Date();
+    let fromDate = new Date();
+
+    if (datePreset === 'yesterday') {
+      fromDate.setDate(today.getDate() - 1);
+      toDate.setDate(today.getDate() - 1);
+    } else if (datePreset === 'week') {
+      fromDate.setDate(today.getDate() - 7);
+    } else if (datePreset === 'month') {
+      // Current calendar month (from the 1st of this month)
+      fromDate = new Date(today.getFullYear(), today.getMonth(), 1);
+    } else if (datePreset === 'lastMonth') {
+      // Previous calendar month
+      fromDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+      toDate.setDate(0); // Last day of previous month
+    } else if (datePreset === 'year') {
+      fromDate = new Date(today.getFullYear(), 0, 1);
+    } else if (datePreset === 'all') {
+      fromDate = new Date(2000, 0, 1);
+    }
+
     return { from: fmt(fromDate), to: fmt(toDate) };
-  }, [datePreset]);
+  }, [datePreset, customStart, customEnd]);
 
   // Data fetching hooks
   const sum = useReport(fetchSummary, filters);
   const val = useReport(fetchValuation, filters);
   const mov = useReport(fetchMovements, filters);
   const top = useReport(fetchTopProducts, filters);
+  const lowStock = useReport(fetchLowStock, filters);
+  const docsReport = useReport(fetchErpDocuments, filters);
+
+  const documents = useMemo(
+    () => (Array.isArray(docsReport.data) ? docsReport.data : []),
+    [docsReport.data]
+  );
+  const loadingDocs = docsReport.isLoading;
+
+  const filteredDocs = useMemo(() => {
+    if (!Array.isArray(documents)) return [];
+    if (!filters?.from || !filters?.to) return documents;
+    return documents.filter(d => {
+      const day = (d.date || '').slice(0, 10);
+      return day >= filters.from && day <= filters.to;
+    });
+  }, [documents, filters]);
 
   const pendingOps = useLiveQuery(() => db.outbox.count(), [], 0);
 
@@ -127,9 +201,17 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     val.refetch();
     mov.refetch();
     top.refetch();
+    lowStock.refetch();
+    docsReport.refetch();
   };
 
-  const isRefreshing = sum.isLoading || val.isLoading || mov.isLoading || top.isLoading;
+  const isRefreshing =
+    sum.isLoading ||
+    val.isLoading ||
+    mov.isLoading ||
+    top.isLoading ||
+    lowStock.isLoading ||
+    loadingDocs;
 
   return (
     <div className="flex flex-col h-full bg-slate-50" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
@@ -152,41 +234,96 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         </div>
       )}
 
-      <div className="px-6 pt-4 flex gap-4 border-b border-slate-200 bg-white">
+      <div className="px-6 py-3 flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white no-print">
         <button
           onClick={() => setActiveTab('reports')}
-          className={`pb-3 font-bold px-2 border-b-2 transition-colors ${
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
             activeTab === 'reports'
-              ? 'border-indigo-600 text-indigo-700'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
+              ? 'bg-indigo-600 text-white shadow-indigo-200'
+              : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
           }`}
         >
-          التقارير المالية
+          <TrendingUp className="w-4 h-4" />
+          <span>التقارير المالية</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('invoices')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
+            activeTab === 'invoices'
+              ? 'bg-indigo-600 text-white shadow-indigo-200'
+              : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
+          }`}
+        >
+          <Receipt className="w-4 h-4" />
+          <span>سجل الفواتير والمبيعات</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('lowStock')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
+            activeTab === 'lowStock'
+              ? 'bg-amber-600 text-white shadow-amber-200'
+              : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+          }`}
+        >
+          <AlertOctagon className="w-4 h-4 text-amber-600" />
+          <span>نواقص المخزون</span>
+          {lowStock.data && lowStock.data.items.length > 0 && (
+            <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded-full text-[10px] font-black">
+              {lowStock.data.items.length}
+            </span>
+          )}
         </button>
         <button
           onClick={() => setActiveTab('audit')}
-          className={`pb-3 font-bold px-2 border-b-2 transition-colors ${
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
             activeTab === 'audit'
-              ? 'border-indigo-600 text-indigo-700'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
+              ? 'bg-indigo-600 text-white shadow-indigo-200'
+              : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200'
           }`}
         >
-          سجل النشاطات (Audit)
+          <Activity className="w-4 h-4" />
+          <span>سجل النشاطات (Audit)</span>
         </button>
         <button
           onClick={() => setActiveTab('ai')}
-          className={`pb-3 font-bold px-2 border-b-2 transition-colors flex items-center gap-2 ${
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-xs ${
             activeTab === 'ai'
-              ? 'border-purple-600 text-purple-700'
-              : 'border-transparent text-purple-500/70 hover:text-purple-600'
+              ? 'bg-purple-600 text-white shadow-purple-200'
+              : 'bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200'
           }`}
         >
-          <Sparkles className="w-4 h-4" />
-          التحليلات الذكية (AI)
+          <Sparkles className="w-4 h-4 text-purple-400" />
+          <span>التحليلات الذكية (AI)</span>
         </button>
       </div>
 
-      {activeTab === 'audit' ? (
+      {activeTab === 'invoices' ? (
+        <div className="flex flex-col flex-1 overflow-hidden">
+          <ReportFilterBar
+            title="سجل الفواتير والمبيعات"
+            description="مراجعة وتفاصيل الفواتير، طرق الدفع، الأرباح، وإلغاء/إرجاع العمليات"
+            dateRange={datePreset}
+            setDateRange={setDatePreset}
+            customStartDate={customStart}
+            setCustomStartDate={setCustomStart}
+            customEndDate={customEnd}
+            setCustomEndDate={setCustomEnd}
+            onPrint={() => window.print()}
+          />
+          <div className="p-6 flex-1 overflow-auto">
+            <InvoicesTab filters={filters} searchQuery={searchQuery} />
+          </div>
+        </div>
+      ) : activeTab === 'lowStock' ? (
+        <div className="p-6 flex-1 overflow-auto">
+          <LowStockRadar
+            items={lowStock.data?.items || []}
+            isLoading={lowStock.isLoading}
+            error={lowStock.error}
+            onRefresh={lowStock.refetch}
+          />
+        </div>
+      ) : activeTab === 'audit' ? (
         <div className="p-6 flex-1 overflow-auto">
           <AuditLogsTab />
         </div>
@@ -201,8 +338,15 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             description="نظرة عامة ومفصلة من الخادم"
             dateRange={datePreset}
             setDateRange={setDatePreset}
+            customStartDate={customStart}
+            setCustomStartDate={setCustomStart}
+            customEndDate={customEnd}
+            setCustomEndDate={setCustomEnd}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
             onRefresh={handleRefresh}
             isRefreshing={isRefreshing}
+            onPrint={() => window.print()}
             onExport={(type: 'excel' | 'pdf') => {
               const data = {
                 summary: sum.data
@@ -211,6 +355,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 topProducts: top.data?.items,
                 movements: mov.data?.movements,
                 valuation: val.data || undefined,
+                lowStock: lowStock.data?.items,
               };
 
               if (type === 'excel') {
@@ -304,7 +449,16 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* 2) Inventory Valuation */}
+              {/* Daily Sales Trend Chart */}
+              <DailySalesTrendChart documents={filteredDocs} isLoading={loadingDocs} />
+
+              {/* Payment Methods Mix Chart */}
+              <PaymentMethodsChart documents={filteredDocs} isLoading={loadingDocs} />
+
+              {/* Cashier & Shifts Productivity */}
+              <CashierPerformanceCard documents={filteredDocs} isLoading={loadingDocs} />
+
+              {/* Inventory Valuation */}
               <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
                 <h3 className="font-bold text-slate-800 text-lg mb-4">تقييم المخزون</h3>
                 {val.error ? (
@@ -313,7 +467,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   <div className="space-y-3 flex-1">
                     <SkeletonCard className="!shadow-none border border-slate-100" />
                   </div>
-                ) : Object.keys(val.data.byCategory).length === 0 ? (
+                ) : !val.data.byCategory || Object.keys(val.data.byCategory).length === 0 ? (
                   <EmptyState
                     icon={Package}
                     title="لا توجد بيانات"
@@ -321,38 +475,53 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   />
                 ) : (
                   <div className="flex-1 flex flex-col">
-                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <div className="overflow-x-auto max-h-[320px] overflow-y-auto border border-slate-200 rounded-2xl relative shadow-2xs">
                       <table className="w-full text-sm text-right">
-                        <thead className="bg-slate-50 text-slate-500">
+                        <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10 shadow-xs border-b border-slate-200 text-xs">
                           <tr>
                             <th className="px-4 py-3 font-bold">الفئة</th>
-                            <th className="px-4 py-3 font-bold">الكمية</th>
+                            <th className="px-4 py-3 font-bold text-center">الكمية</th>
                             <th className="px-4 py-3 font-bold">القيمة</th>
+                            <th className="px-4 py-3 font-bold text-center">النسبة</th>
                           </tr>
                         </thead>
-                        <tbody>
-                          {Object.entries(val.data.byCategory).map(
-                            ([cat, stat]: [string, Valuation['byCategory'][string]]) => (
-                              <tr
-                                key={cat}
-                                className="border-t border-slate-100 hover:bg-slate-50/50"
-                              >
-                                <td className="px-4 py-3 font-medium text-slate-800">{cat}</td>
-                                <td className="px-4 py-3 text-slate-600">{num(stat.qty)}</td>
-                                <td className="px-4 py-3 text-slate-600">
-                                  {formatDZD(stat.value)}
-                                </td>
-                              </tr>
-                            )
+                        <tbody className="divide-y divide-slate-100">
+                          {Object.entries(val.data.byCategory || {}).map(
+                            ([cat, stat]: [string, Valuation['byCategory'][string]]) => {
+                              const pct =
+                                val.data && val.data.totalValue > 0
+                                  ? Math.round((stat.value / val.data.totalValue) * 100)
+                                  : 0;
+                              return (
+                                <tr
+                                  key={cat}
+                                  className="border-t border-slate-100 hover:bg-slate-50/70 transition-colors"
+                                >
+                                  <td className="px-4 py-3 font-bold text-slate-800">{cat}</td>
+                                  <td className="px-4 py-3 text-center text-slate-600 font-mono">
+                                    {num(stat.qty)}
+                                  </td>
+                                  <td className="px-4 py-3 font-medium text-slate-700">
+                                    {formatDZD(stat.value)}
+                                  </td>
+                                  <td className="px-4 py-3 text-center">
+                                    <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700">
+                                      {pct}%
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            }
                           )}
                         </tbody>
-                        <tfoot className="bg-slate-50 font-bold border-t border-slate-200 text-slate-800">
+                        <tfoot className="bg-slate-100 font-bold sticky bottom-0 z-10 border-t-2 border-slate-200 text-slate-900 text-xs">
                           <tr>
                             <td className="px-4 py-3">الإجمالي</td>
-                            <td className="px-4 py-3">{num(val.data.totalQty)}</td>
-                            <td className="px-4 py-3 text-indigo-600">
+                            <td className="px-4 py-3 text-center">{num(val.data.totalQty)}</td>
+                            <td className="px-4 py-3 text-indigo-700 font-black">
                               {formatDZD(val.data.totalValue)}
                             </td>
+                            <td className="px-4 py-3 text-center">100%</td>
                           </tr>
                         </tfoot>
                       </table>
@@ -370,7 +539,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   <div className="space-y-3 flex-1">
                     <SkeletonCard className="!shadow-none border border-slate-100" />
                   </div>
-                ) : mov.data.movements.length === 0 ? (
+                ) : !mov.data.movements || mov.data.movements.length === 0 ? (
                   <EmptyState
                     icon={Activity}
                     title="لا توجد حركات"
@@ -379,12 +548,14 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 ) : (
                   <div className="flex-1 h-64 w-full dir-ltr">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={mov.data.movements.slice(0, 10)}>
+                      <BarChart data={(mov.data.movements || []).slice(0, 10)}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                         <XAxis
                           dataKey="productName"
                           tick={{ fontSize: 11 }}
-                          tickFormatter={(val: string) => val.substring(0, 8) + '..'}
+                          tickFormatter={(val: string) =>
+                            val.length > 10 ? val.substring(0, 9) + '…' : val
+                          }
                         />
                         <YAxis tick={{ fontSize: 12 }} />
                         <Tooltip
@@ -393,6 +564,9 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                             border: 'none',
                             boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
                           }}
+                          labelFormatter={(label: React.ReactNode) =>
+                            `المنتج: ${String(label ?? '')}`
+                          }
                         />
                         <Legend />
                         <Bar
@@ -416,7 +590,7 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   <div className="space-y-3">
                     <SkeletonCard className="!shadow-none border border-slate-100" />
                   </div>
-                ) : top.data.items.length === 0 ? (
+                ) : !top.data.items || top.data.items.length === 0 ? (
                   <EmptyState
                     icon={Package}
                     title="لا توجد مبيعات"
@@ -424,35 +598,51 @@ export default function ReportsPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {top.data.items.map((p: TopProducts['items'][number], i: number) => (
-                      <div
-                        key={p.id || i}
-                        className="flex items-center justify-between p-4 bg-white border border-slate-200 rounded-2xl hover:shadow-md transition-shadow"
-                      >
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-black text-sm">
-                            {i + 1}
+                    {(top.data.items || []).map((p: TopProducts['items'][number], i: number) => {
+                      const maxRevenue = top.data?.items[0]?.revenue || 1;
+                      const revenuePct = Math.min(100, Math.round((p.revenue / maxRevenue) * 100));
+
+                      return (
+                        <div
+                          key={p.id || i}
+                          className="flex flex-col justify-between p-4 bg-white border border-slate-200/90 rounded-2xl hover:shadow-md transition-shadow relative overflow-hidden"
+                        >
+                          <div className="flex items-center justify-between mb-3">
+                            <div className="flex items-center gap-3">
+                              <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-black text-xs">
+                                #{i + 1}
+                              </div>
+                              <div className="min-w-0">
+                                <p
+                                  className="font-bold text-sm text-slate-800 line-clamp-1"
+                                  title={p.name}
+                                >
+                                  {p.name}
+                                </p>
+                                <p className="text-xs text-slate-500 font-medium">
+                                  {num(p.qty)} مباعة
+                                </p>
+                              </div>
+                            </div>
+                            <div className="text-left">
+                              <p className="font-black text-sm text-indigo-700">
+                                {formatDZD(p.revenue)}
+                              </p>
+                              <p className="text-xs text-emerald-600 font-bold">
+                                +{formatDZD(p.profit)} ربح
+                              </p>
+                            </div>
                           </div>
-                          <div>
-                            <p
-                              className="font-bold text-sm text-slate-800 line-clamp-1"
-                              title={p.name}
-                            >
-                              {p.name}
-                            </p>
-                            <p className="text-xs text-slate-500">{num(p.qty)} مباعة</p>
+                          {/* Mini Progress Bar */}
+                          <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                            <div
+                              className="bg-indigo-500 h-full rounded-full transition-all"
+                              style={{ width: `${revenuePct}%` }}
+                            />
                           </div>
                         </div>
-                        <div className="text-right">
-                          <p className="font-black text-sm text-indigo-600">
-                            {formatDZD(p.revenue)}
-                          </p>
-                          <p className="text-xs text-emerald-600 font-medium">
-                            +{formatDZD(p.profit)} ربح
-                          </p>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </Card>

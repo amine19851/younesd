@@ -45,6 +45,30 @@ describe('exportReports', () => {
     ).not.toThrow();
   });
 
+  it('should export to excel with low stock data without errors', () => {
+    const dataWithLowStock = {
+      ...fullData,
+      lowStock: [
+        {
+          id: 'p1',
+          name: 'حليب',
+          barcode: '123',
+          category: 'ألبان',
+          shopStock: 2,
+          warehouseStock: 1,
+          totalStock: 3,
+          minStock: 10,
+        },
+      ],
+    };
+    expect(() =>
+      exportToExcel(
+        dataWithLowStock as unknown as Parameters<typeof exportToExcel>[0],
+        'TestReport'
+      )
+    ).not.toThrow();
+  });
+
   it('should export to excel with empty data without errors', () => {
     expect(() => exportToExcel({}, 'TestReport')).not.toThrow();
   });
