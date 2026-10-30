@@ -124,7 +124,7 @@ export const ReportFilterBar = ({
             </button>
 
             {/* AI tab hidden per REPORTS-FIX-1 (hide UI only; do not delete code) */}
-            {Boolean(process.env.VITE_SHOW_AI_REPORTS) && (
+            {import.meta.env.VITE_SHOW_AI_REPORTS === 'true' && (
               <button
                 type="button"
                 onClick={() => setActiveTab('ai')}
