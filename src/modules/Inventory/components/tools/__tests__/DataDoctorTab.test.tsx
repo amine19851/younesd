@@ -17,6 +17,15 @@ vi.mock('../../../../../api/client', () => ({
   getApiToken: () => 'test-token',
 }));
 
+// Mock unrelated child modals outside the diagnose response envelope workflow
+vi.mock('../SmartMergeModal', () => ({
+  SmartMergeModal: () => null,
+}));
+
+vi.mock('../../../Sales/POS/components/QuickEditProductModal', () => ({
+  QuickEditProductModal: () => null,
+}));
+
 describe('INV-CLEAN-1: DataDoctorTab diagnose response envelope unwrapping', () => {
   beforeEach(() => {
     vi.clearAllMocks();

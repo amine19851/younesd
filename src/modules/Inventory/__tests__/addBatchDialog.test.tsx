@@ -52,6 +52,26 @@ vi.mock('../../../hooks/useBarcodeScanner', () => ({
   useBarcodeScanner: vi.fn(),
 }));
 
+// Mock unrelated heavyweight child screens outside the add-batch workflow
+vi.mock('../components/ProductForm', () => ({
+  ProductForm: () => null,
+}));
+vi.mock('../components/StockOperations', () => ({
+  StockOperations: () => null,
+}));
+vi.mock('../components/BatchManager', () => ({
+  BatchManager: () => null,
+}));
+vi.mock('../components/InventoryToolsModal', () => ({
+  InventoryToolsModal: () => null,
+}));
+vi.mock('../sessions/pages/InventoryReportsPage', () => ({
+  InventoryReportsPage: () => null,
+}));
+vi.mock('../components/StockAdjustmentModal', () => ({
+  StockAdjustmentModal: () => null,
+}));
+
 // Mock framer-motion animations
 vi.mock('framer-motion', () => ({
   motion: {
