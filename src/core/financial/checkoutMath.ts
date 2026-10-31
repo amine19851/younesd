@@ -5,7 +5,7 @@ export interface CheckoutInput {
   amountPaid: number;
   hasCustomer: boolean;
   paymentMethod: 'cash' | 'credit' | 'split';
-  creditMarkupPct: number;
+  creditMarkupPct?: number | null;
   customerDebt?: number;
   customerCreditBalance?: number;
   isReturn?: boolean;
