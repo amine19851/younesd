@@ -34,7 +34,7 @@ function createSale(payload, ctx) {
     clientTotalCents,
     globalDiscount, // M2: order-level discount in currency units (default 0)
     globalDiscountCents,
-    creditMarkupPct = 0, // M4: apply credit markup on backend
+    creditMarkupPct: _creditMarkupPct = 0, // Server is authoritative; client value ignored (Rule 6)
     newDoc,
     entries,
   } = payload;
@@ -455,13 +455,27 @@ function createSale(payload, ctx) {
         throw err;
       }
 
+      // Authoritative creditMarkupPct strictly from SQLite settings table (Rule 6)
+      let authoritativeCreditMarkupPct = 0;
+      try {
+        const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('creditMarkupPct');
+        if (row && row.value !== null && row.value !== undefined) {
+          const parsed = Number(row.value);
+          if (Number.isFinite(parsed) && parsed > 0) {
+            authoritativeCreditMarkupPct = parsed;
+          }
+        }
+      } catch {
+        authoritativeCreditMarkupPct = 0;
+      }
+
       const isReturn = settledTotalCents < 0;
       const calcCents = checkoutLogic.calculateCheckout({
         cartTotal: Math.abs(settledTotalCents),
         amountPaid: amountPaidCents,
         hasCustomer: !!customerId,
         paymentMethod,
-        creditMarkupPct: creditMarkupPct,
+        creditMarkupPct: authoritativeCreditMarkupPct,
         customerDebt: customerDebtCents,
         customerCreditBalance: customerCreditBalanceCents,
         isReturn: isReturn,
@@ -503,6 +517,8 @@ function createSale(payload, ctx) {
         roundingAdjustmentCents,
         settlementRounded: settlement.rounded,
         effectiveTotalCents: calcCents.effectiveTotal,
+        markupAmountCents: calcCents.markupAmount,
+        markupPct: authoritativeCreditMarkupPct,
         belowCogs,
         paymentMethod,
       };
@@ -573,6 +589,7 @@ function createSale(payload, ctx) {
         newDebtFromSale,
         usedCreditBalance,
         surplusToCredit,
+        markupAmount: fromCents(calcCents.markupAmount),
       });
 
       const insertLedger = db.prepare(

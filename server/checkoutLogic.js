@@ -15,17 +15,9 @@ function calculateCheckout(input) {
   let finalDebt = customerDebt;
   let finalCredit = customerCreditBalance;
 
-  // 1. Calculate effective total and markup
-  if (
-    hasCustomer &&
-    paymentMethod === 'credit' &&
-    creditMarkupPct > 0 &&
-    cartTotal > 0 &&
-    !input.isReturn
-  ) {
-    markupAmount = mulCents(cartTotal, creditMarkupPct / 100);
-    effectiveTotal = addCents(cartTotal, markupAmount);
-  }
+  // 1. Sanitize creditMarkupPct (fail-closed: missing, NaN, null, undefined, <= 0 => 0%)
+  const rawPct = Number(creditMarkupPct);
+  const safeMarkupPct = !Number.isFinite(rawPct) || rawPct <= 0 ? 0 : rawPct;
 
   // 2. No customer case
   if (!hasCustomer) {
@@ -34,7 +26,7 @@ function calculateCheckout(input) {
     }
     return {
       effectiveTotal,
-      markupAmount,
+      markupAmount: 0,
       usedCreditBalance: 0,
       newDebtFromSale: 0,
       surplusToCredit: 0,
@@ -48,18 +40,41 @@ function calculateCheckout(input) {
   // 3. With Customer
   if (cartTotal === 0) {
     surplusToCredit = amountPaid;
-  } else if (paymentMethod === 'cash') {
-    if (amountPaid >= effectiveTotal) {
-      changeDue = subCents(amountPaid, effectiveTotal);
-    } else {
-      newDebtFromSale = subCents(effectiveTotal, amountPaid);
+  } else if (cartTotal < 0 || input.isReturn) {
+    // Return mode: no markup
+    if (paymentMethod === 'cash') {
+      if (amountPaid >= effectiveTotal) {
+        changeDue = subCents(amountPaid, effectiveTotal);
+      } else {
+        newDebtFromSale = subCents(effectiveTotal, amountPaid);
+      }
+    } else if (paymentMethod === 'credit') {
+      if (amountPaid >= effectiveTotal) {
+        surplusToCredit = subCents(amountPaid, effectiveTotal);
+      } else {
+        newDebtFromSale = subCents(effectiveTotal, amountPaid);
+      }
+    } else if (paymentMethod === 'split') {
+      if (amountPaid >= effectiveTotal) {
+        changeDue = subCents(amountPaid, effectiveTotal);
+      } else {
+        newDebtFromSale = subCents(effectiveTotal, amountPaid);
+      }
     }
-  } else if (paymentMethod === 'credit') {
-    if (amountPaid >= effectiveTotal) {
-      surplusToCredit = subCents(amountPaid, effectiveTotal);
-    } else {
-      let remainingToPay = subCents(effectiveTotal, amountPaid);
+  } else {
+    // Standard sale: cartTotal > 0
+    let remainingToPay = subCents(cartTotal, amountPaid);
 
+    if (remainingToPay <= 0) {
+      // Full payment or overpayment
+      if (paymentMethod === 'credit') {
+        surplusToCredit = subCents(amountPaid, cartTotal);
+      } else {
+        changeDue = subCents(amountPaid, cartTotal);
+      }
+    } else {
+      // Underpayment: customer leaves debt
+      // Rule 3: Customer's prepaid credit balance is consumed FIRST to reduce the base
       if (customerCreditBalance > 0) {
         if (customerCreditBalance >= remainingToPay) {
           usedCreditBalance = remainingToPay;
@@ -70,25 +85,14 @@ function calculateCheckout(input) {
         }
       }
 
-      newDebtFromSale = remainingToPay;
-    }
-  } else if (paymentMethod === 'split') {
-    if (amountPaid >= effectiveTotal) {
-      changeDue = subCents(amountPaid, effectiveTotal);
-    } else {
-      let remainingToPay = subCents(effectiveTotal, amountPaid);
-
-      if (customerCreditBalance > 0) {
-        if (customerCreditBalance >= remainingToPay) {
-          usedCreditBalance = remainingToPay;
-          remainingToPay = 0;
-        } else {
-          usedCreditBalance = customerCreditBalance;
-          remainingToPay = subCents(remainingToPay, usedCreditBalance);
-        }
+      // Rule 1 & 2: Markup base = unpaid principal only (remainingToPay)
+      // Applies whenever customer is selected and leaves new debt > 0 regardless of payment method
+      if (remainingToPay > 0 && safeMarkupPct > 0) {
+        markupAmount = mulCents(remainingToPay, safeMarkupPct / 100);
       }
 
-      newDebtFromSale = remainingToPay;
+      effectiveTotal = addCents(cartTotal, markupAmount);
+      newDebtFromSale = addCents(remainingToPay, markupAmount);
     }
   }
 
@@ -133,6 +137,7 @@ function buildLedgerEntries(input) {
     newDebtFromSale,
     usedCreditBalance,
     cardAmount = 0,
+    markupAmount = 0,
   } = input;
 
   let surplusToCredit = input.surplusToCredit;
@@ -209,15 +214,28 @@ function buildLedgerEntries(input) {
       cashAmount = Math.max(0, cashAmount - overpaid);
     }
 
+    const baseSalesRevenue = Math.max(0, effectiveTotal - markupAmount);
     entries.push({
       id: `LED-${now}-SR`,
       date: dateStr,
       account: 'SalesRevenue',
       debit: 0,
-      credit: effectiveTotal,
+      credit: baseSalesRevenue,
       description: 'مبيعات',
       documentRef: newDocId,
     });
+
+    if (markupAmount > 0) {
+      entries.push({
+        id: `LED-${now}-CM`,
+        date: dateStr,
+        account: 'CreditMarkup',
+        debit: 0,
+        credit: markupAmount,
+        description: 'هامش بيع آجل',
+        documentRef: newDocId,
+      });
+    }
 
     if (cashAmount > 0) {
       entries.push({

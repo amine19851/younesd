@@ -28,7 +28,9 @@ export function calculateCheckout(input: CheckoutInput): CheckoutResult {
   const amountPaid = roundMoney(input.amountPaid);
   const hasCustomer = input.hasCustomer;
   const paymentMethod = input.paymentMethod;
-  const creditMarkupPct = input.creditMarkupPct;
+
+  const rawPct = Number(input.creditMarkupPct);
+  const safeMarkupPct = !Number.isFinite(rawPct) || rawPct <= 0 ? 0 : rawPct;
 
   const customerDebt = roundMoney(input.customerDebt || 0);
   const customerCreditBalance = roundMoney(input.customerCreditBalance || 0);
@@ -41,31 +43,16 @@ export function calculateCheckout(input: CheckoutInput): CheckoutResult {
   let changeDue = 0;
 
   let finalDebt = customerDebt;
-
   let finalCredit = customerCreditBalance;
 
-  // 1. Calculate effective total and markup
-  if (
-    hasCustomer &&
-    paymentMethod === 'credit' &&
-    creditMarkupPct > 0 &&
-    moneyGt(cartTotal, 0) &&
-    !input.isReturn
-  ) {
-    markupAmount = pctOf(cartTotal, creditMarkupPct);
-    effectiveTotal = addMoney(cartTotal, markupAmount);
-  }
-
-  effectiveTotal = roundMoney(effectiveTotal);
-
-  // 2. No customer case
+  // 1. No customer case
   if (!hasCustomer) {
     if (moneyGt(amountPaid, effectiveTotal)) {
       changeDue = subMoney(amountPaid, effectiveTotal);
     }
     return {
       effectiveTotal,
-      markupAmount,
+      markupAmount: 0,
       usedCreditBalance: 0,
       newDebtFromSale: 0,
       surplusToCredit: 0,
@@ -76,22 +63,44 @@ export function calculateCheckout(input: CheckoutInput): CheckoutResult {
     };
   }
 
-  // 3. With Customer
+  // 2. With Customer
   if (cartTotal === 0) {
     surplusToCredit = amountPaid;
-  } else if (paymentMethod === 'cash') {
-    if (moneyGte(amountPaid, effectiveTotal)) {
-      changeDue = subMoney(amountPaid, effectiveTotal);
-    } else {
-      newDebtFromSale = subMoney(effectiveTotal, amountPaid);
+  } else if (cartTotal < 0 || input.isReturn) {
+    // Return mode: no markup
+    if (paymentMethod === 'cash') {
+      if (moneyGte(amountPaid, effectiveTotal)) {
+        changeDue = subMoney(amountPaid, effectiveTotal);
+      } else {
+        newDebtFromSale = subMoney(effectiveTotal, amountPaid);
+      }
+    } else if (paymentMethod === 'credit') {
+      if (moneyGte(amountPaid, effectiveTotal)) {
+        surplusToCredit = subMoney(amountPaid, effectiveTotal);
+      } else {
+        newDebtFromSale = subMoney(effectiveTotal, amountPaid);
+      }
+    } else if (paymentMethod === 'split') {
+      if (moneyGte(amountPaid, effectiveTotal)) {
+        changeDue = subMoney(amountPaid, effectiveTotal);
+      } else {
+        newDebtFromSale = subMoney(effectiveTotal, amountPaid);
+      }
     }
-  } else if (paymentMethod === 'credit') {
-    if (moneyGte(amountPaid, effectiveTotal)) {
-      // Overpaid on a credit sale? Goes to surplus/credit balance
-      surplusToCredit = subMoney(amountPaid, effectiveTotal);
-    } else {
-      let remainingToPay = subMoney(effectiveTotal, amountPaid);
+  } else {
+    // Standard sale: cartTotal > 0
+    let remainingToPay = subMoney(cartTotal, amountPaid);
 
+    if (remainingToPay <= 0) {
+      // Overpayment or full payment
+      if (paymentMethod === 'credit') {
+        surplusToCredit = subMoney(amountPaid, cartTotal);
+      } else {
+        changeDue = subMoney(amountPaid, cartTotal);
+      }
+    } else {
+      // Underpayment: customer leaves debt
+      // Rule 3: consume customer credit balance first
       if (moneyGt(customerCreditBalance, 0)) {
         if (moneyGte(customerCreditBalance, remainingToPay)) {
           usedCreditBalance = remainingToPay;
@@ -102,25 +111,13 @@ export function calculateCheckout(input: CheckoutInput): CheckoutResult {
         }
       }
 
-      newDebtFromSale = remainingToPay;
-    }
-  } else if (paymentMethod === 'split') {
-    if (moneyGte(amountPaid, effectiveTotal)) {
-      changeDue = subMoney(amountPaid, effectiveTotal);
-    } else {
-      let remainingToPay = subMoney(effectiveTotal, amountPaid);
-
-      if (moneyGt(customerCreditBalance, 0)) {
-        if (moneyGte(customerCreditBalance, remainingToPay)) {
-          usedCreditBalance = remainingToPay;
-          remainingToPay = 0;
-        } else {
-          usedCreditBalance = customerCreditBalance;
-          remainingToPay = subMoney(remainingToPay, usedCreditBalance);
-        }
+      // Rule 1 & 2: Markup base = unpaid principal only (remainingToPay)
+      if (remainingToPay > 0 && safeMarkupPct > 0) {
+        markupAmount = pctOf(remainingToPay, safeMarkupPct);
       }
 
-      newDebtFromSale = remainingToPay;
+      effectiveTotal = addMoney(cartTotal, markupAmount);
+      newDebtFromSale = addMoney(remainingToPay, markupAmount);
     }
   }
 

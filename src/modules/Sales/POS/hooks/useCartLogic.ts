@@ -33,7 +33,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
   const [cashReceived, setCashReceived] = useState(0);
   const [cardReceived, setCardReceived] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
-  const creditMarkupPct = (settings.creditMarkupPct || 0) / 100;
+  const creditMarkupPct = Number(settings.creditMarkupPct ?? 0);
 
   useEffect(() => {
     localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));

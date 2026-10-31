@@ -1,6 +1,7 @@
 // globals: true in vitest config provides describe, it, expect, beforeEach, afterEach
 const { calculateCheckout, buildLedgerEntries } = require('../checkoutLogic');
 const { toCents, fromCents } = require('../money');
+const { ShiftsRepository } = require('../repositories/shifts.repository');
 const { app } = require('../index');
 const { db } = require('../db');
 const request = require('supertest');
@@ -305,9 +306,19 @@ describe('CREDIT-MARKUP-1: Server-Authoritative Credit Markup on Unpaid Principa
     });
 
     it('full invoice cancellation reverses the markup line and the customer debt atomically', async () => {
+      const shiftsRepo = new ShiftsRepository(db);
+      const shiftId = 'SHIFT-TEST-' + Date.now();
+      let shift = shiftsRepo.findOpenShiftForCashier(1);
+      if (!shift) {
+        shiftsRepo.openShift(shiftId, 1, 10000, new Date().toISOString());
+        shift = shiftsRepo.findById(shiftId);
+      }
+
       const idempotencyKey = 'IDEM-MKP-CANCEL-' + Date.now();
       const res = await request(app)
         .post('/api/checkout')
+        .set('x-test-role', 'admin')
+        .set('x-test-uid', '1')
         .send({
           cart: [{ id: testProductId, qty: 1 }],
           paymentMethod: 'credit',
@@ -332,7 +343,8 @@ describe('CREDIT-MARKUP-1: Server-Authoritative Credit Markup on Unpaid Principa
       // Now cancel the invoice
       const cancelRes = await request(app)
         .post(`/api/invoices/${doc.id}/cancel`)
-        .set('x-role', 'admin')
+        .set('x-test-role', 'admin')
+        .set('x-test-uid', '1')
         .send({
           idempotencyKey: 'CANCEL-' + idempotencyKey,
           reason: 'Customer cancelled credit order',
@@ -352,6 +364,25 @@ describe('CREDIT-MARKUP-1: Server-Authoritative Credit Markup on Unpaid Principa
         )
         .get(doc.id);
       expect(cancelLedger).toBeDefined();
+    });
+
+    it('updating creditMarkupPct via POST /api/settings requires admin and writes an audit log', async () => {
+      const res = await request(app)
+        .post('/api/settings')
+        .set('x-role', 'admin')
+        .send({ creditMarkupPct: 8 });
+
+      expect(res.status).toBe(200);
+
+      const auditRow = db
+        .prepare(
+          "SELECT * FROM audit_logs WHERE action = 'UPDATE_CREDIT_MARKUP_SETTING' ORDER BY timestamp DESC LIMIT 1"
+        )
+        .get();
+      expect(auditRow).toBeDefined();
+      expect(auditRow.entity_id).toBe('creditMarkupPct');
+      const details = JSON.parse(auditRow.details);
+      expect(details.newValue).toBe(8);
     });
   });
 });
