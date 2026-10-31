@@ -1,0 +1,156 @@
+[
+  {
+    "id": 101,
+    "name": "P1_ExactThreshold",
+    "barcode": "BAR-101",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 10,
+    "shopStock": 6,
+    "warehouseStock": 4
+  },
+  {
+    "id": 102,
+    "name": "P2_ThresholdPlusOne",
+    "barcode": "BAR-102",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 10,
+    "shopStock": 6,
+    "warehouseStock": 5
+  },
+  {
+    "id": 103,
+    "name": "P3_MinStockNull_Low",
+    "barcode": "BAR-103",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": null,
+    "shopStock": 5,
+    "warehouseStock": 5
+  },
+  {
+    "id": 104,
+    "name": "P4_MinStockNull_Safe",
+    "barcode": "BAR-104",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": null,
+    "shopStock": 6,
+    "warehouseStock": 5
+  },
+  {
+    "id": 105,
+    "name": "P5_MinStockZero_Low",
+    "barcode": "BAR-105",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 0,
+    "shopStock": 7,
+    "warehouseStock": 3
+  },
+  {
+    "id": 106,
+    "name": "P6_MinStockZero_Safe",
+    "barcode": "BAR-106",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 0,
+    "shopStock": 8,
+    "warehouseStock": 3
+  },
+  {
+    "id": 107,
+    "name": "P7_MinStockNegative_Low",
+    "barcode": "BAR-107",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": -5,
+    "shopStock": 4,
+    "warehouseStock": 5
+  },
+  {
+    "id": 108,
+    "name": "P8_MinStockNegative_Safe",
+    "barcode": "BAR-108",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": -5,
+    "shopStock": 6,
+    "warehouseStock": 5
+  },
+  {
+    "id": 109,
+    "name": "P9_ShopStockNull_Low",
+    "barcode": "BAR-109",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 8,
+    "shopStock": null,
+    "warehouseStock": 5
+  },
+  {
+    "id": 110,
+    "name": "P10_WarehouseStockNull_Low",
+    "barcode": "BAR-110",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 8,
+    "shopStock": 4,
+    "warehouseStock": null
+  },
+  {
+    "id": 111,
+    "name": "P11_BothStocksNull_Low",
+    "barcode": "BAR-111",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 5,
+    "shopStock": null,
+    "warehouseStock": null
+  },
+  {
+    "id": 112,
+    "name": "P12_BothStocksNull_Safe",
+    "barcode": "BAR-112",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 5,
+    "shopStock": 6,
+    "warehouseStock": null
+  },
+  {
+    "id": 113,
+    "name": "P13_StockZero_Low",
+    "barcode": "BAR-113",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 10,
+    "shopStock": 0,
+    "warehouseStock": 0
+  },
+  {
+    "id": 114,
+    "name": "P14_StockZero_MinStockCustom_Low",
+    "barcode": "BAR-114",
+    "category": "عام",
+    "buyPrice": 100,
+    "sellPrice": 150,
+    "minStock": 3,
+    "shopStock": 0,
+    "warehouseStock": 0
+  }
+]

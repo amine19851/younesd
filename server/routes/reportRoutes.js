@@ -27,9 +27,12 @@ router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => 
       .prepare(
         `
       SELECT id, name, barcode, category, shopStock, warehouseStock, minStock, buyPrice, sellPrice,
-             (shopStock + warehouseStock) AS totalStock
+             (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) AS totalStock
       FROM products
-      WHERE (shopStock + warehouseStock) <= COALESCE(minStock, 10)
+      WHERE (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
+        WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
+        ELSE 10
+      END
       ORDER BY totalStock ASC
     `
       )

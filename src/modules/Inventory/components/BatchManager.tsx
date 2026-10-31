@@ -1,6 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Clock, ShieldCheck, Trash2 } from 'lucide-react';
-import { notify } from '../../../shared/notify';
+import { AlertTriangle, Clock, ShieldCheck } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
 
@@ -71,13 +70,12 @@ export function BatchManager() {
                   الأيام المتبقية
                 </th>
                 <th className="p-4 text-sm font-semibold text-slate-500 text-center">الحالة</th>
-                <th className="p-4 text-sm font-semibold text-slate-500 text-center">إجراءات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {expirationBatches.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-400">
+                  <td colSpan={6} className="p-8 text-center text-slate-400">
                     لا توجد بيانات للصلاحية حالياً
                   </td>
                 </tr>
@@ -118,17 +116,6 @@ export function BatchManager() {
                                 ? 'مراقبة'
                                 : 'سليمة'}
                         </span>
-                      </td>
-                      <td className="p-4 text-center">
-                        <button
-                          onClick={() => {
-                            notify.info('يتم الحذف قريبا.. استخدم قائمة المنتجات.');
-                          }}
-                          className="p-2 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors"
-                          title="حذف هذه الدفعة"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       </td>
                     </motion.tr>
                   ))}

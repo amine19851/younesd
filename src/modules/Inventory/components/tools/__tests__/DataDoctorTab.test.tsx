@@ -1,0 +1,88 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { DataDoctorTab } from '../DataDoctorTab';
+import { InventoryAPI } from '../../../../../api/client';
+
+vi.mock('../../../../../api/client', () => ({
+  InventoryAPI: {
+    diagnose: vi.fn(),
+    fix: vi.fn(),
+    merge: vi.fn(),
+  },
+  ProductsAPI: {
+    update: vi.fn(),
+  },
+  getApiBase: () => 'http://localhost:3001',
+  getApiToken: () => 'test-token',
+}));
+
+// Mock unrelated child modals outside the diagnose response envelope workflow
+vi.mock('../SmartMergeModal', () => ({
+  SmartMergeModal: () => null,
+}));
+
+vi.mock('../../../Sales/POS/components/QuickEditProductModal', () => ({
+  QuickEditProductModal: () => null,
+}));
+
+describe('INV-CLEAN-1: DataDoctorTab diagnose response envelope unwrapping', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders counts when diagnose() returns enveloped response {success: true, data: {...}}', async () => {
+    vi.mocked(InventoryAPI.diagnose).mockResolvedValueOnce({
+      success: true,
+      data: {
+        negativeStock: [
+          { id: 1, name: 'منتج سالب 1', shopStock: -2, warehouseStock: 0 },
+          { id: 2, name: 'منتج سالب 2', shopStock: 0, warehouseStock: -5 },
+        ],
+        barcode: [{ id: 3, name: 'منتج بدون باركود', barcode: '' }],
+        loss: [],
+        zeroPrice: [],
+        zeroCost: [],
+        uncategorized: [],
+        missingImages: [],
+        duplicateNames: [],
+      },
+    });
+
+    render(<DataDoctorTab />);
+
+    // Wait until diagnosis is fetched and loading spinner disappears
+    await waitFor(() => {
+      expect(screen.getByText('مؤشر صحة النظام')).toBeDefined();
+    });
+
+    // 2 negative stock items -> should display '2 أخطاء'
+    expect(screen.getByText('2 أخطاء')).toBeDefined();
+
+    // 1 barcode issue item -> should display '1 أخطاء'
+    expect(screen.getByText('1 أخطاء')).toBeDefined();
+  });
+
+  it('does not crash and renders correctly when diagnose() returns legacy flat response without data envelope', async () => {
+    vi.mocked(InventoryAPI.diagnose).mockResolvedValueOnce({
+      negativeStock: [{ id: 10, name: 'منتج قديم سالب', shopStock: -1 }],
+      barcode: [],
+      loss: [{ id: 11, name: 'منتج خاسر', buyPrice: 500, sellPrice: 400 }],
+      zeroPrice: [],
+      zeroCost: [],
+      uncategorized: [],
+      missingImages: [],
+      duplicateNames: [],
+    });
+
+    render(<DataDoctorTab />);
+
+    await waitFor(() => {
+      expect(screen.getByText('مؤشر صحة النظام')).toBeDefined();
+    });
+
+    // 1 negative stock and 1 loss -> each should display '1 أخطاء'
+    const errorBadges = screen.getAllByText('1 أخطاء');
+    expect(errorBadges.length).toBe(2);
+  });
+});

@@ -37,7 +37,15 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
   // Mini modal for adding a batch from ProductList
   const [batchModalProductId, setBatchModalProductId] = useState<string | number | null>(null);
-  const [batchForm, setBatchForm] = useState({ batchNo: '', expiryDate: '', qty: 10 });
+  const [batchForm, setBatchForm] = useState<{
+    batchNo: string;
+    expiryDate: string;
+    qty: number | '';
+  }>({
+    batchNo: '',
+    expiryDate: '',
+    qty: '',
+  });
   const [showDoctorModal, setShowDoctorModal] = useState(false);
 
   const openAddProduct = () => {
@@ -52,15 +60,22 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
   const openAddBatch = (id: string | number) => {
     setBatchModalProductId(id);
-    setBatchForm({ batchNo: '', expiryDate: '', qty: 10 });
+    setBatchForm({ batchNo: '', expiryDate: '', qty: '' });
   };
 
   const submitAddBatch = async () => {
-    if (batchModalProductId) {
-      const success = await handleAddBatch(batchModalProductId, batchForm);
-      if (success) {
-        setBatchModalProductId(null);
-      }
+    if (!batchModalProductId) return;
+    if (batchForm.qty === '' || typeof batchForm.qty !== 'number' || batchForm.qty <= 0) {
+      notify.error('يرجى إدخال كمية صحيحة أكبر من الصفر');
+      return;
+    }
+    const success = await handleAddBatch(batchModalProductId, {
+      batchNo: batchForm.batchNo.trim(),
+      expiryDate: batchForm.expiryDate,
+      qty: batchForm.qty,
+    });
+    if (success) {
+      setBatchModalProductId(null);
     }
   };
 
@@ -69,14 +84,8 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
       {/* Header & KPIs */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-800">
-            {lang === 'ar' ? 'إدارة المخزون المتقدمة' : 'Gestion des Stocks'}
-          </h1>
-          <p className="text-slate-500 mt-1">
-            {lang === 'ar'
-              ? 'نظام ERPNext متكامل للتحكم بالمخزون'
-              : 'Système ERPNext complet pour le contrôle'}
-          </p>
+          <h1 className="text-2xl font-black text-slate-800">إدارة المخزون المتقدمة</h1>
+          <p className="text-slate-500 mt-1">نظام متكامل لإدارة ومراقبة المخزون</p>
         </div>
         <div className="flex gap-3">
           <button
@@ -91,7 +100,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 shadow-sm transition-colors active:scale-95"
           >
             <Plus className="w-5 h-5" />
-            {lang === 'ar' ? 'إضافة منتج جديد' : 'Ajouter un produit'}
+            إضافة منتج جديد
           </button>
         </div>
       </div>
@@ -113,9 +122,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             <PackageSearch className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">
-              {lang === 'ar' ? 'إجمالي الأصناف' : 'Total Articles'}
-            </p>
+            <p className="text-sm font-medium text-slate-500">إجمالي الأصناف</p>
             <p className="text-2xl font-bold text-slate-800">{stats.totalItems}</p>
           </div>
         </div>
@@ -132,9 +139,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             <Scale className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">
-              {lang === 'ar' ? 'القيمة الإجمالية للمخزون' : 'Valeur Totale'}
-            </p>
+            <p className="text-sm font-medium text-slate-500">القيمة الإجمالية للمخزون</p>
             <p className="text-xl font-bold text-slate-800">{formatDZD(stats.totalValuation)}</p>
           </div>
         </div>
@@ -155,9 +160,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             <AlertTriangle className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">
-              {lang === 'ar' ? 'نواقص المخزون' : 'Rupture de stock'}
-            </p>
+            <p className="text-sm font-medium text-slate-500">نواقص المخزون</p>
             <p className="text-2xl font-bold text-rose-600">{stats.lowStockCount}</p>
           </div>
         </div>
@@ -175,9 +178,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             <Layers className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">
-              {lang === 'ar' ? 'دفعات حرجة (صلاحية)' : 'Lots critiques'}
-            </p>
+            <p className="text-sm font-medium text-slate-500">دفعات حرجة (صلاحية)</p>
             <p className="text-2xl font-bold text-amber-600">{stats.nearExpiryCount}</p>
           </div>
         </div>
@@ -187,21 +188,21 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
       <div className="flex items-center gap-2 border-b border-slate-200 pb-px overflow-x-auto custom-scrollbar">
         {(
           [
-            { id: 'list', icon: Boxes, label: lang === 'ar' ? 'المنتجات' : 'Produits' },
+            { id: 'list', icon: Boxes, label: 'المنتجات' },
             {
               id: 'operations',
               icon: RefreshCcw,
-              label: lang === 'ar' ? 'التسويات والجرد' : 'Ajustements',
+              label: 'التسويات والجرد',
             },
             {
               id: 'batches',
               icon: Layers,
-              label: lang === 'ar' ? 'دفعات الصلاحية (FEFO)' : 'Lots (FEFO)',
+              label: 'دفعات الصلاحية (FEFO)',
             },
             {
               id: 'reports',
               icon: FileBarChart,
-              label: lang === 'ar' ? 'تقارير الجرد' : 'Rapports',
+              label: 'تقارير الجرد',
             },
           ] as { id: TabId; icon: React.ElementType; label: string }[]
         ).map(tab => (
@@ -234,20 +235,13 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
                 if (res && res.success) {
                   const removeProduct = useStore.getState().removeProduct;
                   await removeProduct(id);
-                  notify.success(
-                    lang === 'ar' ? 'تم حذف المنتج بنجاح' : 'Produit supprimé avec succès'
-                  );
+                  notify.success('تم حذف المنتج بنجاح');
                 } else {
-                  notify.error(
-                    lang === 'ar' ? 'فشل حذف المنتج' : 'Échec de la suppression du produit'
-                  );
+                  notify.error('فشل حذف المنتج');
                 }
               } catch (err) {
                 logger.error('Failed to delete product:', err);
-                notifyError(
-                  err,
-                  lang === 'ar' ? 'حدث خطأ أثناء حذف المنتج' : 'Erreur lors de la suppression'
-                );
+                notifyError(err, 'حدث خطأ أثناء حذف المنتج');
               }
             }}
             onAddBatch={openAddBatch}
@@ -284,7 +278,21 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             >
               <h3 className="text-xl font-bold text-slate-800 mb-4">إضافة دفعة جديدة (FEFO)</h3>
 
-              <div className="space-y-4 mb-6">
+              <div className="space-y-4 mb-4">
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">
+                    رقم الدفعة
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="مثال: BATCH-001 (اختياري)"
+                    value={batchForm.batchNo}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setBatchForm({ ...batchForm, batchNo: e.target.value })
+                    }
+                    className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                  />
+                </div>
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-1">
                     تاريخ الانتهاء
@@ -295,20 +303,30 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                       setBatchForm({ ...batchForm, expiryDate: e.target.value })
                     }
-                    className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
                   />
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-1">الكمية</label>
                   <input
                     type="number"
+                    min="1"
+                    placeholder="أدخل الكمية"
                     value={batchForm.qty}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setBatchForm({ ...batchForm, qty: Number(e.target.value) })
-                    }
-                    className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500"
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                      const val = e.target.value;
+                      setBatchForm({ ...batchForm, qty: val === '' ? '' : Number(val) });
+                    }}
+                    className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
                   />
                 </div>
+              </div>
+
+              <div className="mb-6 p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
+                <span>
+                  ملاحظة: إضافة دفعة جديدة تزيد رصيد المستودع تلقائياً بمقدار الكمية المحددة.
+                </span>
               </div>
 
               <div className="flex gap-3">
