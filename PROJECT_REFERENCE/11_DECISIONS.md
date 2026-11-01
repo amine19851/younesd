@@ -1032,3 +1032,30 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 8. **Client-Server Calculation Parity:**
    Client-side `src/core/financial/checkoutMath.ts` and server-side `server/checkoutLogic.js` implement the identical mathematical specification, verified continuously by automated parity tests (`checkoutParity.test.ts`).
+
+---
+
+## ADR-OUTBOX-409-01 — Preservation and Deadletter Quarantine of Checkout Business Rejections (409)
+
+- Status: Accepted (Owner approved: "موافق على OUTBOX-409-1")
+- Implements: OUTBOX-409-1 (T2 Outbox Sync Resilience)
+
+### Context and Core Rules
+
+1. **Target Scope and Rejection Codes:**
+   Applies strictly to `POST /api/checkout` (normalized via `normalizeEndpoint`) when the server returns an HTTP 409 Conflict carrying a business error code of either `INSUFFICIENT_STOCK` or `UNDERPAID_ANONYMOUS`. All other 409 conflicts (including idempotent replay deduplication) and non-checkout endpoints remain unchanged.
+
+2. **Quarantine Mechanism and Status:**
+   Instead of deleting the outbox item as an accepted duplicate (`await db.outbox.delete(item.id!)`), the rejected item is retained in Dexie and transitioned to the existing `'deadletter'` status (`OutboxStatus`). No new database schema changes, tables, or migrations are required.
+
+3. **Flush Eligibility and Queue Non-Blocking:**
+   `flushOutbox()` selects items with `status in ('pending', 'failed')`. Setting `status: 'deadletter'` renders the item ineligible for future automated flush passes, preventing repeated network attempts with rejected payloads. Concurrently, other unrelated valid operations in the queue continue processing without being stalled.
+
+4. **Preserved Fields and Diagnostics:**
+   The outbox row retains its original `payload`, `idempotencyKey`, `endpoint`, and `method` byte-for-byte. The update increments `retries`, updates `updatedAt`, and records a human-readable `lastError` capturing the specific 409 business rejection code and server message. The item remains discoverable through existing queue diagnostics (`getQuarantinedItems()`).
+
+5. **Retry and Resume Boundaries:**
+   Standard transient network retries and auth-unblocking routines (`resumeBlockedItems()`) do not reactivate `'deadletter'` rows. Only explicit administrative replay (`replayItem(id)`) can re-queue the item.
+
+6. **Out of Scope (Financial & Invariant Boundaries):**
+   This decision makes zero mutations to invoices, customer debt, ledger, or stock. No automatic document rollback or reverse ledger entries are created. End-to-end financial reconciliation and dedicated cashier resolution UI are explicitly out of scope. Full reconciliation was not tested.
