@@ -998,3 +998,37 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 3. **Product Merge Service Scope:**
    - _Decision:_ Confirm moving `productMergeService.js` out of this PR into a dedicated T2 task (`STOCK-MERGE-01`).
    - _Recommendation:_ **Approve moving out.** Merging products touches complex foreign key constraints (`SQLITE_CONSTRAINT_FOREIGNKEY`) and historical audit trail re-pointing, requiring its own dedicated ADR.
+
+---
+
+## ADR-CREDIT-MARKUP-01 — Authoritative Credit Markup on Unpaid Principal and Prepaid Balance Consumption
+
+- Status: Accepted (Owner written approval 2026-11-01, PR #261 and PR fix/credit-markup-1b)
+- Implements: CREDIT-MARKUP-1 / CREDIT-MARKUP-1b (T2 Financial)
+
+### Context and Core Rules
+
+1. **Markup Base (Unpaid Principal Only):**
+   `unpaid = max(0, settledTotalCents - effectivePaidCents)`.
+   `markup = round(unpaid * creditMarkupPct / 100)` in integer cents using `mulCents` (no floating-point money).
+
+2. **Universal Debt Trigger:**
+   Applies whenever a customer is selected and the sale leaves new debt > 0, regardless of the payment method label (`cash`, `credit`, or `split`).
+
+3. **Prepaid Balance Consumption (Cash and Credit):**
+   When a customer is selected and their advance payment is less than the cart total (underpayment), the customer's prepaid credit balance (`creditBalance`) is consumed FIRST to reduce the unpaid principal before any credit markup is calculated. If the cash paid plus the prepaid balance covers the total, no debt remains, no markup is added, and the remaining prepaid balance is preserved.
+
+4. **Rounding Invariant:**
+   Maintain exact cents on markup and debt; do not round debt to whole dinars.
+
+5. **Exclusions (No Compounding):**
+   No markup on returns/refunds, debt collections/settlements (`isDebtSettlement`), or previously accumulated customer debt.
+
+6. **Server Authoritative:**
+   The SQLite `settings` table `creditMarkupPct` is authoritative at checkout time in `posService.js`. Client payload `creditMarkupPct` is ignored. Missing, NULL, NaN, or non-positive values default fail-closed to 0%.
+
+7. **Ledger Alignment:**
+   A dedicated `CreditMarkup` credit entry is generated alongside `SalesRevenue` (base sales revenue) balancing the `AccountsReceivable` debit entry. Sales cancellations and returns explicitly reverse this line.
+
+8. **Client-Server Calculation Parity:**
+   Client-side `src/core/financial/checkoutMath.ts` and server-side `server/checkoutLogic.js` implement the identical mathematical specification, verified continuously by automated parity tests (`checkoutParity.test.ts`).
