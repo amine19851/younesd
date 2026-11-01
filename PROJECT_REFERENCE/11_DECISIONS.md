@@ -1059,3 +1059,30 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 6. **Out of Scope (Financial & Invariant Boundaries):**
    This decision makes zero mutations to invoices, customer debt, ledger, or stock. No automatic document rollback or reverse ledger entries are created. End-to-end financial reconciliation and dedicated cashier resolution UI are explicitly out of scope. Full reconciliation was not tested.
+
+---
+
+## ADR-F10-TEMP-01 — Temporary Safety Mitigation Disabling Unfiltered F10 Cashier Close Report
+
+- Status: Accepted (Owner instructed: "تصرف كخبير وقم بتصليح الاخطاء")
+- Implements: OUTBOX-409-1 / F10 Temporary Safety Mitigation (POS Hardening)
+
+### Context and Core Rules
+
+1. **Context and Owner Instruction:**
+   Following the implementation of ADR-OUTBOX-409-01 (preserving business-rejected 409 sales in Dexie `outbox` as `'deadletter'`), audit revealed that the F10 keyboard shortcut (`usePOSKeyboardShortcuts.ts`) queried `db.outbox` for checkout items without status filtering. This risked adding quarantined/deadlettered rejected sales to the printed cashier sales total. Upon review, the owner instructed: "تصرف كخبير وقم بتصليح الاخطاء".
+
+2. **Temporary Safety Mitigation:**
+   The F10 cashier close report shortcut is disabled unconditionally. When F10 is pressed, the handler calls `e.preventDefault()`, displays an intelligible Arabic warning notification (`notify.warning`) explaining that the report is temporarily unavailable for safety reasons, and returns immediately.
+
+3. **Invariants Preserved on Keypress:**
+   Pressing F10 strictly returns before any cart hold (`handleHoldSale`), cart mutation, user prompt/confirmation dialog, API fetch (`/sales/today`), outbox table query, popup window (`window.open`), or printing invocation. It does not alter the cart state or claim that a shift was closed.
+
+4. **Deliberate Trade-off:**
+   The temporary loss of F10 report availability is accepted as a conscious safety trade-off to ensure cashier sales reports do not present corrupted or overstated totals.
+
+5. **Follow-up and Permanent Resolution (Q-45):**
+   Permanent filtering policy, outbox status reconciliation in reporting, and cashier shift closure reporting are deferred to task Q-45. This decision does not implement the permanent report policy and does not claim Q-45 is complete.
+
+6. **Out of Scope & Invariant Boundaries:**
+   Zero changes to other keyboard shortcuts, normal sales flows, the formal shift-close modal workflow, outbox records, sync retries, accounting ledgers, invoices, customer debt, or database schema. No operations are reclassified as accepted or rejected, and full financial reconciliation is not claimed.
