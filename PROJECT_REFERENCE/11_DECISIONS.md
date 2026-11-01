@@ -1003,7 +1003,7 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 ## ADR-CREDIT-MARKUP-01 — Authoritative Credit Markup on Unpaid Principal and Prepaid Balance Consumption
 
-- Status: Accepted (Owner written approval 2026-11-01, PR #261 and PR fix/credit-markup-1b)
+- Status: ADR accepted by owner before PR #261; hardening PR #262 approved in writing 2026-11-01
 - Implements: CREDIT-MARKUP-1 / CREDIT-MARKUP-1b (T2 Financial)
 
 ### Context and Core Rules

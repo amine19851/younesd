@@ -2,6 +2,8 @@
 const { calculateCheckout, buildLedgerEntries } = require('../checkoutLogic');
 const { toCents, fromCents } = require('../money');
 const { ShiftsRepository } = require('../repositories/shifts.repository');
+const { cancelSaleInvoice } = require('../services/invoiceCancellationService');
+const posService = require('../services/posService');
 const { app } = require('../index');
 const { db } = require('../db');
 const request = require('supertest');
@@ -364,6 +366,111 @@ describe('CREDIT-MARKUP-1: Server-Authoritative Credit Markup on Unpaid Principa
         )
         .get(doc.id);
       expect(cancelLedger).toBeDefined();
+    });
+
+    it('cancelSaleInvoice reverses AccountsReceivable, SalesRevenue and CreditMarkup ledger balances to 0 and restores customer debt and lifetimeValue', () => {
+      const shiftsRepo = new ShiftsRepository(db);
+      const shiftId = 'SHIFT-REV-' + Date.now();
+      let shift = shiftsRepo.findOpenShiftForCashier(1);
+      if (!shift) {
+        shiftsRepo.openShift(shiftId, 1, 10000, new Date().toISOString());
+        shift = shiftsRepo.findById(shiftId);
+      }
+
+      // Ensure authoritative creditMarkupPct is set to 5%
+      db.prepare(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('creditMarkupPct', '5')"
+      ).run();
+
+      // Ensure known baseline customer debt and lifetimeValue
+      const initialDebtCents = 15000; // 150 DZD
+      const initialLtv = 500; // 500 DZD
+      db.prepare(
+        `
+        UPDATE customers 
+        SET currentDebtCents = ?, currentDebt = ?, creditBalanceCents = 0, creditBalance = 0, lifetimeValue = ?
+        WHERE id = ?
+      `
+      ).run(initialDebtCents, fromCents(initialDebtCents), initialLtv, testCustomerId);
+
+      const customerBefore = db
+        .prepare('SELECT currentDebtCents, lifetimeValue FROM customers WHERE id = ?')
+        .get(testCustomerId);
+      expect(customerBefore.currentDebtCents).toBe(initialDebtCents);
+      expect(customerBefore.lifetimeValue).toBe(initialLtv);
+
+      // Create credit sale via real posService path
+      // Product price: 1000 DZD (100000 cents). Partial payment: 400 DZD (40000 cents).
+      // Unpaid principal: 600 DZD. Markup (5%): 30 DZD. Total: 1030 DZD. New debt: 630 DZD.
+      const idempotencyKey = 'IDEM-REV-' + Date.now();
+      const saleResult = posService.createSale(
+        {
+          cart: [{ id: testProductId, qty: 1 }],
+          paymentMethod: 'credit',
+          customerId: testCustomerId,
+          amountPaid: 400,
+          amountPaidCents: 40000,
+          idempotencyKey,
+        },
+        {
+          db,
+          req: { user: { id: 1, username: 'admin' }, ip: '127.0.0.1' },
+          io: { emit: () => {} },
+          broadcastLiveTicker: () => {},
+        }
+      );
+
+      const doc = saleResult.document;
+      expect(doc).toBeDefined();
+      expect(doc.id).toBeDefined();
+
+      // Verify customer debt and LTV after sale
+      const customerAfterSale = db
+        .prepare('SELECT currentDebtCents, lifetimeValue FROM customers WHERE id = ?')
+        .get(testCustomerId);
+      expect(customerAfterSale.currentDebtCents).toBe(initialDebtCents + 63000);
+      expect(customerAfterSale.lifetimeValue).toBe(initialLtv + 1030);
+
+      // Verify CreditMarkup line was created
+      const mkpRow = db
+        .prepare("SELECT * FROM ledger WHERE documentRef = ? AND account = 'CreditMarkup'")
+        .get(doc.id);
+      expect(mkpRow).toBeDefined();
+      expect(mkpRow.credit).toBe(30);
+
+      // Cancel the invoice using real cancelSaleInvoice in invoiceCancellationService
+      let cancelResult;
+      db.transaction(() => {
+        cancelResult = cancelSaleInvoice(db, {
+          invoiceId: doc.id,
+          idempotencyKey: 'CANCEL-' + idempotencyKey,
+          reason: 'Customer dispute credit order',
+          actor: 'admin',
+        });
+      })();
+
+      expect(cancelResult).toBeDefined();
+
+      // (a) Assert net balance per ledger account is 0 for AccountsReceivable, SalesRevenue AND CreditMarkup
+      const accountsToCheck = ['AccountsReceivable', 'SalesRevenue', 'CreditMarkup'];
+      for (const account of accountsToCheck) {
+        const rows = db
+          .prepare('SELECT debit, credit FROM ledger WHERE documentRef = ? AND account = ?')
+          .all(doc.id, account);
+
+        expect(rows.length).toBeGreaterThan(0);
+        const totalDebit = rows.reduce((sum, r) => sum + (Number(r.debit) || 0), 0);
+        const totalCredit = rows.reduce((sum, r) => sum + (Number(r.credit) || 0), 0);
+        const netDifference = Math.round((totalDebit - totalCredit) * 100) / 100;
+        expect(netDifference).toBe(0);
+      }
+
+      // (b) Assert customer debt and lifetimeValue return to their pre-sale values
+      const customerAfterCancel = db
+        .prepare('SELECT currentDebtCents, lifetimeValue FROM customers WHERE id = ?')
+        .get(testCustomerId);
+      expect(customerAfterCancel.currentDebtCents).toBe(initialDebtCents);
+      expect(customerAfterCancel.lifetimeValue).toBe(initialLtv);
     });
 
     it('updating creditMarkupPct via POST /api/settings requires admin and writes an audit log', async () => {
