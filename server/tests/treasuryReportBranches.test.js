@@ -60,10 +60,10 @@ describe('Treasury and Report Branches Coverage', () => {
     );
 
     db.prepare(
-      "INSERT INTO documents (id, type, date, amount, details) VALUES ('test-sale-1', 'sale', datetime('now'), 100, '{corrupt')"
+      "INSERT INTO documents (id, type, date, amount, details) VALUES ('test-sale-1', 'sale', '2026-05-15 12:00:00', 100, '{corrupt')"
     ).run();
     db.prepare(
-      "INSERT INTO documents (id, type, date, amount, details) VALUES ('test-return-1', 'return', datetime('now'), 100, '{corrupt')"
+      "INSERT INTO documents (id, type, date, amount, details) VALUES ('test-return-1', 'return', '2026-05-15 12:00:00', 100, '{corrupt')"
     ).run();
   });
 
@@ -85,16 +85,22 @@ describe('Treasury and Report Branches Coverage', () => {
     const originalError = console.error;
     console.error = () => {}; // Suppress to prevent the test harness from throwing on console.error
     try {
-      const resSummary = await fetch(`${baseUrl}/api/reports/summary?period=today`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const resSummary = await fetch(
+        `${baseUrl}/api/reports/summary?from=2026-05-15&to=2026-05-15`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
       const summary = await resSummary.json();
       expect(resSummary.status).toBe(200);
       expect(summary.corruptedDataCount).toBeGreaterThan(0);
 
-      const resTop = await fetch(`${baseUrl}/api/reports/top-products?period=today`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const resTop = await fetch(
+        `${baseUrl}/api/reports/top-products?from=2026-05-15&to=2026-05-15`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
       const top = await resTop.json();
       expect(resTop.status).toBe(200);
       expect(top.corruptedDataCount).toBeGreaterThan(0);
