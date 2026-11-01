@@ -14,6 +14,7 @@ export interface LedgerBuilderInput {
   usedCreditBalance: number;
   surplusToCredit: number;
   cardAmount?: number;
+  markupAmount?: number;
 }
 
 export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
@@ -24,6 +25,7 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   const effectiveTotal = roundMoney(input.effectiveTotal);
   const newDebtFromSale = roundMoney(input.newDebtFromSale);
   const usedCreditBalance = roundMoney(input.usedCreditBalance);
+  const markupAmount = roundMoney(input.markupAmount || 0);
 
   let surplusToCredit = roundMoney(input.surplusToCredit);
 
@@ -85,15 +87,28 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
       cashAmount = Math.max(0, subMoney(cashAmount, overpaid));
     }
 
+    const baseSalesRevenue = Math.max(0, subMoney(effectiveTotal, markupAmount));
     entries.push({
       id: `LED-${now}-SR`,
       date: dateStr,
       account: 'SalesRevenue',
       debit: 0,
-      credit: effectiveTotal,
+      credit: baseSalesRevenue,
       description: 'مبيعات نقاط البيع',
       documentRef: newDocId,
     });
+
+    if (moneyGt(markupAmount, 0)) {
+      entries.push({
+        id: `LED-${now}-CM`,
+        date: dateStr,
+        account: 'CreditMarkup',
+        debit: 0,
+        credit: markupAmount,
+        description: 'هامش بيع آجل',
+        documentRef: newDocId,
+      });
+    }
 
     if (moneyGt(cashAmount, 0)) {
       entries.push({

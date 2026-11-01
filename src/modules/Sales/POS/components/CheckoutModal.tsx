@@ -65,7 +65,7 @@ export interface CheckoutModalProps {
   selectedCustomer: Customer | null;
   customers: Customer[];
   setSelectedCustomerId?: (id: string | number | null) => void;
-  creditMarkupPct: number;
+  creditMarkupPct?: number;
   isSubmitting?: boolean;
 }
 
@@ -84,7 +84,7 @@ export const CheckoutModal = ({
   selectedCustomer,
   customers,
   setSelectedCustomerId,
-  creditMarkupPct = 0.05,
+  creditMarkupPct = 0,
   isSubmitting = false,
 }: CheckoutModalProps) => {
   const [confirming, setConfirming] = useState(false);
@@ -109,7 +109,7 @@ export const CheckoutModal = ({
     amountPaid: effectivePaid,
     hasCustomer: !!selectedCustomer,
     paymentMethod,
-    creditMarkupPct: creditMarkupPct * 100,
+    creditMarkupPct: creditMarkupPct,
     customerDebt: selectedCustomer?.debt || 0,
     customerCreditBalance: selectedCustomer?.creditBalance || 0,
     isReturn: isNetReturn,

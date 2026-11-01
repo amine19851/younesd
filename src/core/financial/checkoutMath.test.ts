@@ -238,4 +238,166 @@ describe('checkoutMath', () => {
       expect(r.finalCredit).toBe(0);
     });
   });
+
+  describe('CREDIT-MARKUP-1 Acceptance Matrix', () => {
+    it('TC-01: total 1000, paid 1000, cash or credit => markup 0, new debt 0', () => {
+      const resCredit = calculateCheckout({
+        cartTotal: 1000,
+        amountPaid: 1000,
+        hasCustomer: true,
+        paymentMethod: 'credit',
+        creditMarkupPct: 5,
+        customerDebt: 0,
+        customerCreditBalance: 0,
+      });
+      expect(resCredit.markupAmount).toBe(0);
+      expect(resCredit.effectiveTotal).toBe(1000);
+      expect(resCredit.newDebtFromSale).toBe(0);
+
+      const resCash = calculateCheckout({
+        cartTotal: 1000,
+        amountPaid: 1000,
+        hasCustomer: true,
+        paymentMethod: 'cash',
+        creditMarkupPct: 5,
+        customerDebt: 0,
+        customerCreditBalance: 0,
+      });
+      expect(resCash.markupAmount).toBe(0);
+      expect(resCash.effectiveTotal).toBe(1000);
+      expect(resCash.newDebtFromSale).toBe(0);
+    });
+
+    it('TC-02: total 1000, paid 400, credit => markup 30, final total 1030, new debt 630', () => {
+      const res = calculateCheckout({
+        cartTotal: 1000,
+        amountPaid: 400,
+        hasCustomer: true,
+        paymentMethod: 'credit',
+        creditMarkupPct: 5,
+        customerDebt: 0,
+        customerCreditBalance: 0,
+      });
+      expect(res.markupAmount).toBe(30);
+      expect(res.effectiveTotal).toBe(1030);
+      expect(res.newDebtFromSale).toBe(630);
+      expect(res.finalDebt).toBe(630);
+    });
+
+    it('TC-03: total 1000, paid 0, credit => markup 50, total 1050, debt 1050', () => {
+      const res = calculateCheckout({
+        cartTotal: 1000,
+        amountPaid: 0,
+        hasCustomer: true,
+        paymentMethod: 'credit',
+        creditMarkupPct: 5,
+        customerDebt: 0,
+        customerCreditBalance: 0,
+      });
+      expect(res.markupAmount).toBe(50);
+      expect(res.effectiveTotal).toBe(1050);
+      expect(res.newDebtFromSale).toBe(1050);
+      expect(res.finalDebt).toBe(1050);
+    });
+
+    it('TC-04: total 1000, paid 400, cash => markup 30, debt 630', () => {
+      const res = calculateCheckout({
+        cartTotal: 1000,
+        amountPaid: 400,
+        hasCustomer: true,
+        paymentMethod: 'cash',
+        creditMarkupPct: 5,
+        customerDebt: 0,
+        customerCreditBalance: 0,
+      });
+      expect(res.markupAmount).toBe(30);
+      expect(res.effectiveTotal).toBe(1030);
+      expect(res.newDebtFromSale).toBe(630);
+      expect(res.finalDebt).toBe(630);
+    });
+
+    it('TC-05: total 1000, paid 400, split => markup 30, debt 630', () => {
+      const res = calculateCheckout({
+        cartTotal: 1000,
+        amountPaid: 400,
+        hasCustomer: true,
+        paymentMethod: 'split',
+        creditMarkupPct: 5,
+        customerDebt: 0,
+        customerCreditBalance: 0,
+      });
+      expect(res.markupAmount).toBe(30);
+      expect(res.effectiveTotal).toBe(1030);
+      expect(res.newDebtFromSale).toBe(630);
+      expect(res.finalDebt).toBe(630);
+    });
+
+    it('TC-06: pct=0, paid 0 => markup 0, debt 1000', () => {
+      const res = calculateCheckout({
+        cartTotal: 1000,
+        amountPaid: 0,
+        hasCustomer: true,
+        paymentMethod: 'credit',
+        creditMarkupPct: 0,
+        customerDebt: 0,
+        customerCreditBalance: 0,
+      });
+      expect(res.markupAmount).toBe(0);
+      expect(res.effectiveTotal).toBe(1000);
+      expect(res.newDebtFromSale).toBe(1000);
+      expect(res.finalDebt).toBe(1000);
+    });
+
+    it('TC-07: debt settlement of 500 cash => markup 0, debt -500', () => {
+      const res = calculateCheckout({
+        cartTotal: 0,
+        amountPaid: 500,
+        hasCustomer: true,
+        paymentMethod: 'cash',
+        creditMarkupPct: 5,
+        customerDebt: 1000,
+        customerCreditBalance: 0,
+      });
+      expect(res.markupAmount).toBe(0);
+      expect(res.effectiveTotal).toBe(0);
+      expect(res.newDebtFromSale).toBe(0);
+      expect(res.surplusToCredit).toBe(500);
+      expect(res.finalDebt).toBe(500);
+    });
+
+    it('prepaid balance 400 + total 1000 + paid 0 => base 600, markup 30, debt 630', () => {
+      const res = calculateCheckout({
+        cartTotal: 1000,
+        amountPaid: 0,
+        hasCustomer: true,
+        paymentMethod: 'credit',
+        creditMarkupPct: 5,
+        customerDebt: 0,
+        customerCreditBalance: 400,
+      });
+      expect(res.usedCreditBalance).toBe(400);
+      expect(res.markupAmount).toBe(30);
+      expect(res.effectiveTotal).toBe(1030);
+      expect(res.newDebtFromSale).toBe(630);
+      expect(res.finalDebt).toBe(630);
+      expect(res.finalCredit).toBe(0);
+    });
+
+    it('missing/invalid setting => 0% markup (fail-closed)', () => {
+      for (const invalidPct of [null, undefined, -5, NaN, 'invalid' as unknown as number]) {
+        const res = calculateCheckout({
+          cartTotal: 1000,
+          amountPaid: 0,
+          hasCustomer: true,
+          paymentMethod: 'credit',
+          creditMarkupPct: invalidPct,
+          customerDebt: 0,
+          customerCreditBalance: 0,
+        });
+        expect(res.markupAmount).toBe(0);
+        expect(res.effectiveTotal).toBe(1000);
+        expect(res.newDebtFromSale).toBe(1000);
+      }
+    });
+  });
 });

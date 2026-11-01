@@ -6,12 +6,7 @@ import { calculateCustomerBalancesAfterSale } from '../../../../core/financial/c
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
 import { updateInventoryAfterSale } from '../../../../core/financial/inventoryMath';
 import { buildLedgerEntries } from '../../../../core/financial/ledgerBuilder';
-import {
-  lineTotal as calcLine,
-  roundMoney,
-  subMoney,
-  toCents,
-} from '../../../../core/financial/money';
+import { toCents } from '../../../../core/financial/money';
 import { enqueue } from '../../../../db/outbox';
 import { uuid } from '../../../../lib/uuid';
 import { useStore } from '../../../../store/useStore';
@@ -127,7 +122,7 @@ export function useCheckoutSubmit({
         amountPaid: effectivePaid,
         hasCustomer: !!selectedCustomer,
         paymentMethod: cartLogic.paymentMethod,
-        creditMarkupPct: cartLogic.creditMarkupPct * 100,
+        creditMarkupPct: cartLogic.creditMarkupPct,
         customerDebt: selectedCustomer?.debt || 0,
         customerCreditBalance: selectedCustomer?.creditBalance || 0,
         isReturn: isNetReturn,
@@ -139,9 +134,6 @@ export function useCheckoutSubmit({
       const newDebtFromSale = isNetReturn ? 0 : mathResult.newDebtFromSale;
       const surplusToCredit = isNetReturn ? Math.abs(finalAmount) : mathResult.surplusToCredit;
 
-      const isCreditSale = !isNetReturn && cartLogic.paymentMethod === 'credit';
-      let remainingTotal = mathResult.effectiveTotal;
-
       const newDoc = {
         id: newDocId,
         type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
@@ -149,30 +141,17 @@ export function useCheckoutSubmit({
         amount: isDebtSettlement ? advancePayment : finalAmount,
         amountCents: toCents(isDebtSettlement ? advancePayment : finalAmount),
         cashier: cashierName,
+        markupAmount: mathResult.markupAmount,
+        markupAmountCents: toCents(mathResult.markupAmount),
+        markupPct: cartLogic.creditMarkupPct,
         details: isDebtSettlement
           ? []
-          : cartLogic.cart.map((item: CartItem, index: number, arr: CartItem[]) => {
-              let lineTotal = 0;
-              if (isCreditSale) {
-                if (index === arr.length - 1) {
-                  lineTotal = remainingTotal;
-                } else {
-                  lineTotal = roundMoney(
-                    calcLine(item.price || item.sellPrice || 0, item.qty || 0) *
-                      (1 + cartLogic.creditMarkupPct)
-                  );
-                  remainingTotal = subMoney(remainingTotal, lineTotal);
-                }
-              } else {
-                lineTotal = calcLine(item.price || item.sellPrice || 0, Math.abs(item.qty || 0));
-              }
+          : cartLogic.cart.map((item: CartItem) => {
               return {
                 id: item.id,
                 name: item.name,
                 qty: item.qty,
-                price: isCreditSale
-                  ? roundMoney(lineTotal / Math.abs(item.qty || 1))
-                  : item.price || item.sellPrice || 0,
+                price: item.price || item.sellPrice || 0,
                 cost: item.buyPrice || 0,
               };
             }),
@@ -191,6 +170,7 @@ export function useCheckoutSubmit({
         newDebtFromSale,
         usedCreditBalance,
         surplusToCredit,
+        markupAmount: mathResult.markupAmount,
       });
 
       try {
@@ -218,7 +198,7 @@ export function useCheckoutSubmit({
             clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
             globalDiscount: cartLogic.globalDiscount || 0,
             globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
-            creditMarkupPct: cartLogic.creditMarkupPct * 100,
+            creditMarkupPct: cartLogic.creditMarkupPct,
           },
           idempotencyKey,
         });

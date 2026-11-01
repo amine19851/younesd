@@ -156,5 +156,27 @@ describe('ledgerBuilder', () => {
       expect(cashEntry?.debit).toBe(150); // 200 - 50 change
       expect(bankEntry?.debit).toBe(150);
     });
+
+    it('بيع آجل مع هامش بيع آجل: يقسم الدائن بين SalesRevenue و CreditMarkup', () => {
+      const entries = buildLedgerEntries({
+        ...baseInput,
+        paymentMethod: 'credit',
+        effectiveTotal: 1030,
+        advancePayment: 400,
+        newDebtFromSale: 630,
+        markupAmount: 30,
+      });
+      const debit = entries.reduce((s, e) => s + e.debit, 0);
+      const credit = entries.reduce((s, e) => s + e.credit, 0);
+      expect(debit).toBe(credit);
+      expect(debit).toBe(1030);
+
+      const salesEntry = entries.find(e => e.account === 'SalesRevenue');
+      expect(salesEntry?.credit).toBe(1000); // 1030 - 30
+
+      const markupEntry = entries.find(e => e.account === 'CreditMarkup');
+      expect(markupEntry?.credit).toBe(30);
+      expect(markupEntry?.description).toBe('هامش بيع آجل');
+    });
   });
 });

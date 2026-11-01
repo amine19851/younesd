@@ -137,6 +137,7 @@ router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => 
 });
 
 const { isSecretSettingKey } = require('../services/settingsSecrets');
+const { logAudit } = require('../services/auditService');
 const {
   PUBLIC_SETTING_KEYS,
   SETTINGS_KEY_ALLOWLIST,
@@ -197,6 +198,26 @@ router.post('/settings', requireRole('admin'), (req, res) => {
         if (isSecretSettingKey(key)) {
           const strVal = String(value || '').trim();
           if (!strVal) continue;
+        }
+
+        if (key === 'creditMarkupPct') {
+          const oldRow = db
+            .prepare('SELECT value FROM settings WHERE key = ?')
+            .get('creditMarkupPct');
+          const oldVal = oldRow ? oldRow.value : null;
+          const actor =
+            req.user?.username ||
+            (typeof req.user?.id === 'string' || typeof req.user?.id === 'number'
+              ? `user_${req.user.id}`
+              : 'admin');
+          logAudit(
+            actor,
+            'UPDATE_CREDIT_MARKUP_SETTING',
+            'setting',
+            'creditMarkupPct',
+            { oldValue: oldVal, newValue: value },
+            req.ip
+          );
         }
 
         updateStmt.run(key, typeof value === 'string' ? value : JSON.stringify(value));
