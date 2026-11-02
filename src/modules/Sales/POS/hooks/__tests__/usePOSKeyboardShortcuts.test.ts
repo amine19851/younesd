@@ -1,8 +1,27 @@
 import { renderHook } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { usePOSKeyboardShortcuts } from '../usePOSKeyboardShortcuts';
 
+vi.mock('../../../../../shared/notify', () => ({
+  notify: {
+    warning: vi.fn(),
+    error: vi.fn(),
+    success: vi.fn(),
+    info: vi.fn(),
+    confirm: vi.fn().mockResolvedValue(true),
+  },
+}));
+
 describe('usePOSKeyboardShortcuts hook', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   it('triggers setIsDiscountOpen on F6 keydown', () => {
     const setIsDiscountOpen = vi.fn();
     const setIsHoldOpen = vi.fn();
@@ -97,5 +116,103 @@ describe('usePOSKeyboardShortcuts hook', () => {
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5' }));
     expect(setIsCustomerModalOpen).toHaveBeenCalledWith(true);
+  });
+
+  describe('F10 Temporary Safety Mitigation (ADR-F10-TEMP-01)', () => {
+    it('[RED->GREEN] F10 with empty cart: prevents default, warns report is unavailable, and does not open window or hold cart', async () => {
+      const handleHoldSale = vi.fn();
+      const openSpy = vi.fn();
+      vi.stubGlobal('open', openSpy);
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          cartLogicRef: { current: { cart: [] } as any },
+          activeCartItemIdRef: { current: null },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: handleHoldSale },
+        })
+      );
+
+      const event = new KeyboardEvent('keydown', { key: 'F10', cancelable: true });
+      const preventDefaultSpy = vi.spyOn(event, 'preventDefault');
+
+      window.dispatchEvent(event);
+
+      // 1. Must prevent browser default F10 behavior
+      expect(preventDefaultSpy).toHaveBeenCalled();
+
+      // 2. Must show clear Arabic disabled warning
+      const { notify } = await import('../../../../../shared/notify');
+      expect(notify.warning).toHaveBeenCalledWith(expect.stringContaining('غير متاح مؤقتاً'));
+
+      // 3. Must NOT open any popup window or trigger print
+      expect(openSpy).not.toHaveBeenCalled();
+
+      // 4. Must NOT invoke hold sale or mutate cart
+      expect(handleHoldSale).not.toHaveBeenCalled();
+    });
+
+    it('[RED->GREEN] F10 with non-empty cart: prevents default, does not confirm hold, and does not open popup', async () => {
+      const handleHoldSale = vi.fn();
+      const openSpy = vi.fn();
+      vi.stubGlobal('open', openSpy);
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const sampleCartItem = { id: 'prod-1', name: 'Item', price: 100, qty: 1 } as any;
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          cartLogicRef: { current: { cart: [sampleCartItem] } as any },
+          activeCartItemIdRef: { current: null },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: handleHoldSale },
+        })
+      );
+
+      const event = new KeyboardEvent('keydown', { key: 'F10', cancelable: true });
+      const preventDefaultSpy = vi.spyOn(event, 'preventDefault');
+
+      window.dispatchEvent(event);
+
+      expect(preventDefaultSpy).toHaveBeenCalled();
+
+      const { notify } = await import('../../../../../shared/notify');
+      expect(notify.warning).toHaveBeenCalledWith(expect.stringContaining('غير متاح مؤقتاً'));
+
+      // Must NOT prompt for confirmation or hold cart
+      expect(notify.confirm).not.toHaveBeenCalled();
+      expect(handleHoldSale).not.toHaveBeenCalled();
+      expect(openSpy).not.toHaveBeenCalled();
+    });
+
+    it('[CONTROL] F8 shortcut still triggers hold sale as existing behavior', () => {
+      const handleHoldSale = vi.fn();
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: null },
+          activeCartItemIdRef: { current: null },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: handleHoldSale },
+        })
+      );
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8' }));
+      expect(handleHoldSale).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -120,9 +120,14 @@ export async function flushOutbox(): Promise<void> {
           continue;
         }
 
-        // 409 — already processed (idempotent dedupe). Safe to drop, unless it's a conflict for cancel.
+        // 409 — already processed (idempotent dedupe). Safe to drop, unless it's a conflict for cancel or checkout business rejection.
         if (res.status === 409) {
           const body = await res.json().catch(() => null);
+          const isCheckout = item.method === 'POST' && finalEndpoint === '/api/checkout';
+          const isCheckoutBusinessRejection =
+            isCheckout &&
+            (body?.code === 'INSUFFICIENT_STOCK' || body?.code === 'UNDERPAID_ANONYMOUS');
+
           if (
             body?.code === 'INVOICE_ALREADY_CANCELLED' &&
             item.rollback?.type === 'cancel_invoice'
@@ -135,6 +140,14 @@ export async function flushOutbox(): Promise<void> {
               retries: item.retries + 1,
               lastError:
                 'Conflict 409 — Invoice already cancelled with different key. Rolled back.',
+              updatedAt: Date.now(),
+            });
+          } else if (isCheckoutBusinessRejection) {
+            const reason = body?.error || body?.message || 'Checkout business rejection';
+            await db.outbox.update(item.id!, {
+              status: 'deadletter',
+              retries: item.retries + 1,
+              lastError: `Business rejection 409 (${body.code}): ${reason}`,
               updatedAt: Date.now(),
             });
           } else {

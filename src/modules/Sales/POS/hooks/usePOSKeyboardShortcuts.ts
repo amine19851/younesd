@@ -1,11 +1,6 @@
 import { notify } from '../../../../shared/notify';
 import { useEffect, MutableRefObject } from 'react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
-import { apiFetch } from '../../../../api/client';
-import { db } from '../../../../db/database';
-import { formatDZD } from '../../../../shared/utils/format';
-import { escapeHtml } from '../../../../shared/utils/escapeHtml';
-import { logger } from '../../../../shared/utils/logger';
 import type { CartItem } from '../../../../shared/types';
 import type { useCartLogic } from './useCartLogic';
 
@@ -148,93 +143,7 @@ export function usePOSKeyboardShortcuts({
 
       if (e.key === 'F10') {
         e.preventDefault();
-        const cart = cartLogicRef.current?.cart || [];
-        if (
-          cart.length > 0 &&
-          !(await notify.confirm('هناك مبيعات في السلة، هل تريد إغلاق الكاشير مع ترك السلة معلقة؟'))
-        )
-          return;
-        if (cart.length > 0) handleHoldSaleRef.current();
-        const printWin = window.open('', '_blank', 'width=320,height=600');
-        if (printWin) {
-          const salesUrl = currentShiftId
-            ? `/sales/today?shiftId=${encodeURIComponent(currentShiftId)}`
-            : '/sales/today';
-          Promise.all([
-            apiFetch<{ total: number; count: number; returns: number }>(salesUrl).catch(err => {
-              logger.error('Failed to fetch server sales report:', err);
-              return { total: 0, count: 0, returns: 0 };
-            }),
-            db.outbox
-              .toArray()
-              .catch(err => {
-                logger.error('Failed to fetch offline items:', err);
-                return [];
-              })
-              .then(items =>
-                items.filter(i => i.endpoint === '/api/checkout' || i.endpoint === '/checkout')
-              ),
-          ])
-            .then(([serverData, outboxItems]) => {
-              let offlineTotal = 0;
-              let offlineCount = 0;
-              let offlineReturns = 0;
-
-              outboxItems.forEach(item => {
-                const payload = item.payload as Record<string, unknown>;
-                if (payload && typeof payload.clientTotalCents === 'number') {
-                  const clientTotal = payload.clientTotalCents / 100;
-                  if (clientTotal > 0) {
-                    offlineTotal += clientTotal;
-                    offlineCount += 1;
-                  } else if (clientTotal < 0) {
-                    offlineReturns += 1;
-                    offlineTotal += clientTotal;
-                  }
-                } else if (payload && typeof payload.clientTotal === 'number') {
-                  if (payload.clientTotal > 0) {
-                    offlineTotal += payload.clientTotal;
-                    offlineCount += 1;
-                  } else if (payload.clientTotal < 0) {
-                    offlineReturns += 1;
-                    offlineTotal += payload.clientTotal;
-                  }
-                }
-              });
-
-              const total = (serverData?.total || 0) + offlineTotal;
-              const count = (serverData?.count || 0) + offlineCount;
-              const returns = (serverData?.returns || 0) + offlineReturns;
-              const avg = count > 0 ? Math.round(total / count) : 0;
-              const now = new Date().toLocaleString('ar-DZ');
-              printWin.document.write(`
-                <html><head><title>تقرير ختام الكاشير</title>
-                <style>
-                  body { font-family: 'Tajawal', sans-serif; padding: 20px; direction: rtl; text-align: center; }
-                  h2 { font-size: 18px; border-bottom: 2px dashed #ccc; padding-bottom: 10px; }
-                  .row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 14px; border-bottom: 1px dashed #eee; }
-                  .total { font-size: 22px; font-weight: 900; color: #10b981; margin: 15px 0; }
-                  .footer { margin-top: 20px; font-size: 12px; color: #888; }
-                </style></head>
-                <body>
-                  <h2>📋 تقرير ختام الكاشير</h2>
-                  <p style="color:#64748b;font-size:12px;">${escapeHtml(now)}</p>
-                  <div class="row"><span>عدد الفواتير</span><strong>${escapeHtml(count)} ${offlineCount > 0 ? `(+${offlineCount} غير متزامن)` : ''}</strong></div>
-                  <div class="row"><span>متوسط الفاتورة</span><strong>${escapeHtml(formatDZD(avg))}</strong></div>
-                  <div class="row"><span>عمليات الإرجاع</span><strong>${escapeHtml(returns)}</strong></div>
-                  <div class="total">إجمالي المبيعات: ${escapeHtml(formatDZD(total))}</div>
-                  <div class="footer">تم الإغلاق بتاريخ: ${escapeHtml(now)}</div>
-                </body></html>
-              `);
-              printWin.document.close();
-              printWin.focus();
-              printWin.print();
-              setTimeout(() => printWin.close(), 500);
-            })
-            .catch(() => {
-              printWin.close();
-            });
-        }
+        notify.warning('تقرير ختام الكاشير (F10) غير متاح مؤقتاً لدواعي السلامة');
         return;
       }
 
