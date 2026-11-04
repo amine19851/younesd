@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import vm from 'vm';
+import { Writable } from 'stream';
 import { execFileSync } from 'child_process';
 import {
   getSecretPath,
@@ -329,11 +330,30 @@ describe('electron-secret-helper', () => {
           error: vi.fn(),
         };
 
+        const capturedLogChunks = [];
+        const mockLogStream = new Writable({
+          write(chunk, encoding, callback) {
+            capturedLogChunks.push(chunk.toString());
+            callback();
+          },
+        });
+
+        const mockedFs = {
+          ...fs,
+          createWriteStream: vi.fn((filePath, opts) => {
+            if (typeof filePath === 'string' && filePath.endsWith('backend.log')) {
+              return mockLogStream;
+            }
+            return fs.createWriteStream(filePath, opts);
+          }),
+        };
+
         const sandbox = {
           require: id => {
             if (id === 'electron') return { app: mockApp, BrowserWindow: MockBrowserWindow };
             if (id === 'child_process') return { spawn: mockSpawn };
             if (id === 'http') return mockHttp;
+            if (id === 'fs') return mockedFs;
             if (id === './electron-db-helper.cjs') return require('../electron-db-helper.cjs');
             if (id === './electron-secret-helper.cjs') return helperMock;
             if (id === 'electron-updater') throw new Error('electron-updater not available');
@@ -370,6 +390,7 @@ describe('electron-secret-helper', () => {
             capturedConsole,
             mockApp,
             defaultSecret,
+            capturedLogOutput: capturedLogChunks.join(''),
           });
         });
       });
@@ -432,6 +453,12 @@ describe('electron-secret-helper', () => {
       const loggedErrorText = result.capturedConsole.error.mock.calls.flat().join(' ');
       expect(loggedErrorText.includes('Storage device write-protected or unreadable')).toBe(true);
       expect(loggedErrorText.includes(result.defaultSecret)).toBe(false);
+
+      // Assert synthetic log output captured error and does not expose secret
+      expect(
+        result.capturedLogOutput.includes('Storage device write-protected or unreadable')
+      ).toBe(true);
+      expect(result.capturedLogOutput.includes(result.defaultSecret)).toBe(false);
     });
   });
 });
