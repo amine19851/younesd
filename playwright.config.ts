@@ -37,7 +37,7 @@ export default defineConfig({
       },
     },
     {
-      command: `npx vite --host --port ${E2E_WEB_PORT} --strictPort`,
+      command: `npx vite --host 127.0.0.1 --port ${E2E_WEB_PORT} --strictPort`,
       url: `http://localhost:${E2E_WEB_PORT}`,
       reuseExistingServer: false,
       timeout: 120_000,
