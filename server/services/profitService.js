@@ -25,7 +25,7 @@ function getAlgiersDate(dateStr) {
   if (!iso.includes('T') && iso.includes(' ')) {
     iso = iso.replace(' ', 'T');
   }
-  if (!iso.endsWith('Z') && !/[+-]\d{2}(:\d{2})?$/.test(iso)) {
+  if (!iso.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(iso)) {
     iso += 'Z';
   }
   const d = new Date(iso);

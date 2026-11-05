@@ -9,6 +9,7 @@ describe('REPORT-DATE-1 Regression Test Suite', () => {
   let db;
   let app;
   let calculateProfit;
+  let getAlgiersDate;
   let reportRoutes;
 
   beforeAll(() => {
@@ -31,6 +32,7 @@ describe('REPORT-DATE-1 Regression Test Suite', () => {
 
     const profitService = require('../services/profitService');
     calculateProfit = profitService.calculateProfit;
+    getAlgiersDate = profitService.getAlgiersDate;
     reportRoutes = require('../routes/reportRoutes');
 
     const { authMiddleware } = require('../middleware/auth');
@@ -288,23 +290,21 @@ describe('REPORT-DATE-1 Regression Test Suite', () => {
     expect(names24).not.toContain('Prod_Reg_T2_Oct25');
   });
 
-  // 5. Returns, Expenses and Purchases sharing the candidate window in summary
-  it('5. returns, expenses and purchases with ISO timestamps on final day are included and calculated accurately', async () => {
-    // Normal sale
+  // 5. Inclusions and Exclusions across all four summary queries (sales, returns, expenses, purchases)
+  it('5. returns, expenses and purchases with ISO timestamps on final day are included, and out-of-range documents are excluded', async () => {
+    // In-range documents on 2026-10-25
     insertSale({
-      id: 'DOC-SALE-FIN',
+      id: 'DOC-SALE-IN',
       date: '2026-10-25T10:00:00.000Z',
       productId: 401,
-      productName: 'Prod_Fin',
+      productName: 'Prod_In',
       price: 200,
       priceCents: 20000,
       cost: 80,
       costCents: 8000,
     });
-
-    // Return with ISO on final day
     insertReturn({
-      id: 'DOC-RET-FIN',
+      id: 'DOC-RET-IN',
       date: '2026-10-25T14:00:00.000Z',
       productId: 401,
       returnQty: 1,
@@ -312,76 +312,231 @@ describe('REPORT-DATE-1 Regression Test Suite', () => {
       refundCents: 5000,
       restoredCogsCents: 2000,
     });
-
-    // Expense with ISO on final day
     insertExpense({
-      id: 'EXP-FIN',
+      id: 'EXP-IN',
       date: '2026-10-25T15:00:00.000Z',
       amount: 30,
       amountCents: 3000,
     });
-
-    // Purchase with ISO on final day
     insertPurchase({
-      id: 'PUR-FIN',
+      id: 'PUR-IN',
       date: '2026-10-25T16:00:00.000Z',
-      amount: 40,
       amountCents: 4000,
+    });
+
+    // Out-of-range documents: prior day (2026-10-24 22:59:00 UTC -> 23:59:00 Algiers on Oct 24)
+    insertSale({
+      id: 'DOC-SALE-OUT-PREV',
+      date: '2026-10-24 22:59:00',
+      productId: 490,
+      productName: 'Prod_Out_Prev',
+      price: 900,
+      priceCents: 90000,
+      cost: 400,
+      costCents: 40000,
+    });
+    insertReturn({
+      id: 'DOC-RET-OUT-PREV',
+      date: '2026-10-24 22:59:00',
+      productId: 490,
+      refund: 200,
+      refundCents: 20000,
+      restoredCogsCents: 10000,
+    });
+    insertExpense({
+      id: 'EXP-OUT-PREV',
+      date: '2026-10-24 22:59:00',
+      amount: 150,
+      amountCents: 15000,
+    });
+    insertPurchase({
+      id: 'PUR-OUT-PREV',
+      date: '2026-10-24 22:59:00',
+      amountCents: 18000,
+    });
+
+    // Out-of-range documents: next day (2026-10-25 23:01:00 UTC -> 00:01:00 Algiers on Oct 26)
+    insertSale({
+      id: 'DOC-SALE-OUT-NEXT',
+      date: '2026-10-25 23:01:00',
+      productId: 491,
+      productName: 'Prod_Out_Next',
+      price: 700,
+      priceCents: 70000,
+      cost: 300,
+      costCents: 30000,
+    });
+    insertReturn({
+      id: 'DOC-RET-OUT-NEXT',
+      date: '2026-10-25 23:01:00',
+      productId: 491,
+      refund: 100,
+      refundCents: 10000,
+      restoredCogsCents: 5000,
+    });
+    insertExpense({
+      id: 'EXP-OUT-NEXT',
+      date: '2026-10-25 23:01:00',
+      amount: 80,
+      amountCents: 8000,
+    });
+    insertPurchase({
+      id: 'PUR-OUT-NEXT',
+      date: '2026-10-25 23:01:00',
+      amountCents: 9000,
     });
 
     const summary = calculateProfit({ from: '2026-10-25', to: '2026-10-25', db });
 
-    // Net Revenue: 200 - 50 = 150
+    // Net Revenue: only in-range (200 - 50 = 150)
     expect(summary.revenue).toBe(150);
-    // Net COGS: 80 - 20 = 60
+    expect(summary.salesCount).toBe(1);
+    expect(summary.returnsCount).toBe(1);
+    // Net COGS: only in-range (80 - 20 = 60)
     expect(summary.cogs).toBe(60);
     // Gross Profit: 150 - 60 = 90
     expect(summary.grossProfit).toBe(90);
-    // Expenses: 30
+    // Expenses: only in-range (30)
     expect(summary.expenses).toBe(30);
     // Net Profit: 90 - 30 = 60
     expect(summary.netProfit).toBe(60);
-    // Purchases: 40
+    // Purchases: only in-range (40)
     expect(summary.totalPurchases).toBe(40);
     // Cash Flow: 150 - 40 - 30 = 80
     expect(summary.cashFlow).toBe(80);
   });
 
-  // 6. Top-products sort, limit, and response shape preservation
-  it('6. top-products preserves sort (qty/revenue/profit), limit, and response shape', async () => {
+  // 6. Top-products independent sort (qty, revenue, profit), limit, and response shape
+  it('6. top-products independently covers sort by profit, revenue, qty, limit truncation, and response shape', async () => {
+    // Item Qty: high quantity (100 units), low unit price/cost
     insertSale({
-      id: 'DOC-TOP-1',
+      id: 'DOC-SORT-QTY',
       date: '2026-10-25 10:00:00',
       productId: 501,
-      productName: 'HighQty',
-      qty: 10,
+      productName: 'LeaderQty',
+      qty: 100,
       price: 10,
       priceCents: 1000,
-      cost: 5,
-      costCents: 500,
+      cost: 9,
+      costCents: 900,
     });
+    // Item Rev: high revenue (2 units @ 1000 = 2000), low margin
     insertSale({
-      id: 'DOC-TOP-2',
+      id: 'DOC-SORT-REV',
       date: '2026-10-25 11:00:00',
       productId: 502,
-      productName: 'HighProfit',
-      qty: 1,
-      price: 500,
-      priceCents: 50000,
+      productName: 'LeaderRevenue',
+      qty: 2,
+      price: 1000,
+      priceCents: 100000,
+      cost: 950,
+      costCents: 95000,
+    });
+    // Item Profit: high profit (5 units @ 300 = 1500, cost = 100, profit = 1000)
+    insertSale({
+      id: 'DOC-SORT-PROF',
+      date: '2026-10-25 12:00:00',
+      productId: 503,
+      productName: 'LeaderProfit',
+      qty: 5,
+      price: 300,
+      priceCents: 30000,
       cost: 100,
       costCents: 10000,
     });
 
-    const res = await request(app)
-      .get('/api/reports/top-products?from=2026-10-25&to=2026-10-25&limit=1&sortBy=profit')
+    // 6a. Default sort = profit (top product must be LeaderProfit)
+    const resDefault = await request(app)
+      .get('/api/reports/top-products?from=2026-10-25&to=2026-10-25&limit=1')
       .set('x-test-role', 'admin');
+    expect(resDefault.status).toBe(200);
+    expect(resDefault.body.items).toHaveLength(1);
+    expect(resDefault.body.items[0].name).toBe('LeaderProfit');
+    expect(resDefault.body.items[0].profit).toBe(1000);
 
-    expect(res.status).toBe(200);
-    expect(res.body).toHaveProperty('from', '2026-10-25');
-    expect(res.body).toHaveProperty('to', '2026-10-25');
-    expect(res.body).toHaveProperty('items');
-    expect(res.body).toHaveProperty('corruptedDataCount');
-    expect(res.body.items).toHaveLength(1);
-    expect(res.body.items[0].name).toBe('HighProfit');
+    // 6b. Explicit sort = revenue (top product must be LeaderRevenue)
+    const resRev = await request(app)
+      .get('/api/reports/top-products?from=2026-10-25&to=2026-10-25&limit=1&sortBy=revenue')
+      .set('x-test-role', 'admin');
+    expect(resRev.status).toBe(200);
+    expect(resRev.body.items).toHaveLength(1);
+    expect(resRev.body.items[0].name).toBe('LeaderRevenue');
+    expect(resRev.body.items[0].revenue).toBe(2000);
+
+    // 6c. Explicit sort = qty (top product must be LeaderQty)
+    const resQty = await request(app)
+      .get('/api/reports/top-products?from=2026-10-25&to=2026-10-25&limit=1&sortBy=qty')
+      .set('x-test-role', 'admin');
+    expect(resQty.status).toBe(200);
+    expect(resQty.body.items).toHaveLength(1);
+    expect(resQty.body.items[0].name).toBe('LeaderQty');
+    expect(resQty.body.items[0].qty).toBe(100);
+
+    // 6d. Limit truncation and response shape contract
+    const resLimit = await request(app)
+      .get('/api/reports/top-products?from=2026-10-25&to=2026-10-25&limit=2&sortBy=revenue')
+      .set('x-test-role', 'admin');
+    expect(resLimit.status).toBe(200);
+    expect(resLimit.body).toHaveProperty('from', '2026-10-25');
+    expect(resLimit.body).toHaveProperty('to', '2026-10-25');
+    expect(resLimit.body).toHaveProperty('corruptedDataCount', 0);
+    expect(resLimit.body.items).toHaveLength(2);
+    for (const item of resLimit.body.items) {
+      expect(item).toHaveProperty('id');
+      expect(item).toHaveProperty('name');
+      expect(item).toHaveProperty('qty');
+      expect(item).toHaveProperty('revenue');
+      expect(item).toHaveProperty('profit');
+      expect(item).not.toHaveProperty('revenueCents');
+      expect(item).not.toHaveProperty('profitCents');
+    }
+  });
+
+  // 7. Reversed and invalid date range handling in top-products (Contract Preservation)
+  it('7. top-products preserves contract on reversed and invalid date ranges without throwing 500', async () => {
+    insertSale({
+      id: 'DOC-REV-1',
+      date: '2026-10-25 10:00:00',
+      productId: 601,
+      productName: 'SampleItem',
+    });
+
+    // 7a. Reversed range: from > to echoes requested params and returns empty items (no silent swap)
+    const resReversed = await request(app)
+      .get('/api/reports/top-products?from=2026-10-26&to=2026-10-25')
+      .set('x-test-role', 'admin');
+    expect(resReversed.status).toBe(200);
+    expect(resReversed.body.from).toBe('2026-10-26');
+    expect(resReversed.body.to).toBe('2026-10-25');
+    expect(resReversed.body.items).toEqual([]);
+    expect(resReversed.body.corruptedDataCount).toBe(0);
+
+    // 7b. Invalid date strings: does not throw 500, returns empty items
+    const resInvalid = await request(app)
+      .get('/api/reports/top-products?from=not-a-date&to=invalid-date')
+      .set('x-test-role', 'admin');
+    expect(resInvalid.status).toBe(200);
+    expect(resInvalid.body.from).toBe('not-a-date');
+    expect(resInvalid.body.to).toBe('invalid-date');
+    expect(resInvalid.body.items).toEqual([]);
+    expect(resInvalid.body.corruptedDataCount).toBe(0);
+  });
+
+  // 8. Timezone offsets and boundary attribution in getAlgiersDate
+  it('8. getAlgiersDate handles ISO with colon offset, non-colon offset, negative offset, and boundary transitions', () => {
+    // Positive colon offset (+02:00): 00:30 on Oct 25 in +02 is 22:30 on Oct 24 in UTC -> 23:30 on Oct 24 in Algiers
+    expect(getAlgiersDate('2026-10-25T00:30:00+02:00')).toBe('2026-10-24');
+
+    // Positive non-colon offset (+0200): same instant
+    expect(getAlgiersDate('2026-10-25T00:30:00+0200')).toBe('2026-10-24');
+
+    // Negative offset (-05:00): 20:00 on Oct 25 in -05 is 01:00 on Oct 26 in UTC -> 02:00 on Oct 26 in Algiers
+    expect(getAlgiersDate('2026-10-25T20:00:00-05:00')).toBe('2026-10-26');
+
+    // Algiers midnight boundaries
+    expect(getAlgiersDate('2026-10-24 22:59:59')).toBe('2026-10-24');
+    expect(getAlgiersDate('2026-10-24 23:00:00')).toBe('2026-10-25');
+    expect(getAlgiersDate('2026-10-25 22:59:59')).toBe('2026-10-25');
+    expect(getAlgiersDate('2026-10-25 23:00:00')).toBe('2026-10-26');
   });
 });

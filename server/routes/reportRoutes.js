@@ -138,16 +138,19 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
     let fromDate = from ? getAlgiersDate(from) || from : getTodayAlgiers();
     let toDate = to ? getAlgiersDate(to) || to : getTodayAlgiers();
 
+    // Preserve baseline contract: if range is reversed or invalid, return empty list without throwing 500
     if (fromDate > toDate) {
-      const tmp = fromDate;
-      fromDate = toDate;
-      toDate = tmp;
+      return res.json({ from, to, items: [], corruptedDataCount: 0 });
     }
 
     const prevDate = new Date(`${fromDate}T00:00:00Z`);
+    const nextDate = new Date(`${toDate}T00:00:00Z`);
+    if (isNaN(prevDate.getTime()) || isNaN(nextDate.getTime())) {
+      return res.json({ from, to, items: [], corruptedDataCount: 0 });
+    }
+
     prevDate.setUTCDate(prevDate.getUTCDate() - 1);
     const candidateFrom = prevDate.toISOString().split('T')[0];
-    const nextDate = new Date(`${toDate}T00:00:00Z`);
     nextDate.setUTCDate(nextDate.getUTCDate() + 2);
     const candidateTo = nextDate.toISOString().split('T')[0];
 
