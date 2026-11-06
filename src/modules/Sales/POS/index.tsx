@@ -301,6 +301,17 @@ export default function POSModule({
     handleHoldSaleRef.current = handleHoldSale;
   }, [handleHoldSale]);
 
+  const isAnyModalOpen =
+    isCheckoutOpen ||
+    isCustomerModalOpen ||
+    isDiscountOpen ||
+    isHeldCartsOpen ||
+    isCashflowOpen ||
+    isShiftOpenModalOpen ||
+    isShiftCloseModalOpen ||
+    !!zReport ||
+    showOutboxModal;
+
   usePOSKeyboardShortcuts({
     cartLogicRef,
     activeCartItemIdRef,
@@ -314,6 +325,7 @@ export default function POSModule({
     setIsCustomerModalOpen,
     setIsDiscountOpen,
     currentShiftId: currentShift?.id,
+    isAnyModalOpen,
   });
 
   const handleOpenCustomerSelect = () => {
