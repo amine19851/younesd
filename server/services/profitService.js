@@ -25,7 +25,7 @@ function getAlgiersDate(dateStr) {
   if (!iso.includes('T') && iso.includes(' ')) {
     iso = iso.replace(' ', 'T');
   }
-  if (!iso.endsWith('Z') && !/[+-]\d{2}(:\d{2})?$/.test(iso)) {
+  if (!iso.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(iso)) {
     iso += 'Z';
   }
   const d = new Date(iso);
@@ -79,11 +79,13 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
     toDate = tmp;
   }
 
-  // To allow SQLite index on `date`, query candidate window: 1 day before fromDate up to toDate 23:59:59
+  // To allow SQLite index on `date`, query candidate window: 1 day before fromDate up to 2 days after toDate (exclusive)
   const prevDate = new Date(`${fromDate}T00:00:00Z`);
   prevDate.setUTCDate(prevDate.getUTCDate() - 1);
   const candidateFrom = prevDate.toISOString().split('T')[0];
-  const candidateTo = `${toDate} 23:59:59`;
+  const nextDate = new Date(`${toDate}T00:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 2);
+  const candidateTo = nextDate.toISOString().split('T')[0];
 
   let totalSaleRevenueCents = 0;
   let totalSaleCogsCents = 0;
@@ -101,7 +103,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
        WHERE type = 'sale' 
          AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
          AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
-         AND date >= ? AND date <= ?`
+         AND date >= ? AND date < ?`
     )
     .all(candidateFrom, candidateTo);
 
@@ -218,7 +220,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
        FROM documents 
        WHERE type = 'return' 
          AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
-         AND date >= ? AND date <= ?`
+         AND date >= ? AND date < ?`
     )
     .all(candidateFrom, candidateTo);
 
@@ -267,7 +269,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       .prepare(
         `SELECT id, amountCents, date 
          FROM expenses 
-         WHERE date >= ? AND date <= ?`
+         WHERE date >= ? AND date < ?`
       )
       .all(candidateFrom, candidateTo);
 
@@ -290,7 +292,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
         `SELECT totalAmountCents, date, status 
          FROM supplier_invoices 
          WHERE (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
-           AND date >= ? AND date <= ?`
+           AND date >= ? AND date < ?`
       )
       .all(candidateFrom, candidateTo);
 

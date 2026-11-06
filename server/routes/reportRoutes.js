@@ -3,7 +3,7 @@ const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { readMoneyCents, fromCents, readJsonMoneyCents, mulCents } = require('../money');
-const { calculateProfit, getTodayAlgiers } = require('../services/profitService');
+const { calculateProfit, getTodayAlgiers, getAlgiersDate } = require('../services/profitService');
 
 function getRange(req) {
   const today = getTodayAlgiers();
@@ -135,16 +135,39 @@ router.get('/reports/movements', requireRole('admin', 'manager'), (req, res) => 
 router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { from, to } = getRange(req);
+    let fromDate = from ? getAlgiersDate(from) || from : getTodayAlgiers();
+    let toDate = to ? getAlgiersDate(to) || to : getTodayAlgiers();
+
+    // Preserve baseline contract: if range is reversed or invalid, return empty list without throwing 500
+    if (fromDate > toDate) {
+      return res.json({ from, to, items: [], corruptedDataCount: 0 });
+    }
+
+    const prevDate = new Date(`${fromDate}T00:00:00Z`);
+    const nextDate = new Date(`${toDate}T00:00:00Z`);
+    if (isNaN(prevDate.getTime()) || isNaN(nextDate.getTime())) {
+      return res.json({ from, to, items: [], corruptedDataCount: 0 });
+    }
+
+    prevDate.setUTCDate(prevDate.getUTCDate() - 1);
+    const candidateFrom = prevDate.toISOString().split('T')[0];
+    nextDate.setUTCDate(nextDate.getUTCDate() + 2);
+    const candidateTo = nextDate.toISOString().split('T')[0];
+
     const limit = Math.min(Number(req.query.limit) || 10, 50);
     const sortBy = String(req.query.sortBy || req.query.sort || 'profit');
     const sales = db
       .prepare(
-        "SELECT id, details FROM documents WHERE type='sale' AND (status IS NULL OR status != 'cancelled') AND date(date) BETWEEN ? AND ?"
+        "SELECT id, date, details FROM documents WHERE type='sale' AND (status IS NULL OR status != 'cancelled') AND date >= ? AND date < ?"
       )
-      .all(from, to);
+      .all(candidateFrom, candidateTo);
     const map = {};
     let corruptedDataCount = 0;
     for (const row of sales) {
+      const algiersDate = getAlgiersDate(row.date);
+      if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
+        continue;
+      }
       let d = {};
       try {
         d = JSON.parse(row.details || '{}');
