@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { parseCSV } from '../../../shared/utils/csvParser';
+import { apiFetch } from '../../../api/client';
 
 interface PreviewRow {
   row: number;
@@ -128,23 +129,16 @@ export default function ImportCenterSettings() {
       const endpoint = activeTab === 'products' ? '/api/import/products' : '/api/import/customers';
       const payloadKey = activeTab === 'products' ? 'products' : 'customers';
 
-      const token = localStorage.getItem('token');
-      const response = await fetch(endpoint, {
+      const data = await apiFetch<{
+        imported?: number;
+        skipped?: number;
+        errors?: unknown[];
+      }>(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({ [payloadKey]: validRows }),
       });
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'فشل الاستيراد من الخادم');
-      }
-
-      toast.success(`تم استيراد ${data.imported} بنجاح! تم تخطي ${data.skipped}`);
+      toast.success(`تم استيراد ${data.imported ?? 0} بنجاح! تم تخطي ${data.skipped ?? 0}`);
       if (data.errors && data.errors.length > 0) {
         console.warn('Import errors:', data.errors);
         toast.error(`يوجد ${data.errors.length} خطأ، يرجى مراجعة وحدة التحكم (Console)`);
