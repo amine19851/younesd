@@ -499,6 +499,8 @@ describe('REPORT-DATE-1 Regression Test Suite', () => {
       date: '2026-10-25 10:00:00',
       productId: 601,
       productName: 'SampleItem',
+      price: 50,
+      priceCents: 5000,
     });
 
     // 7a. Reversed range: from > to echoes requested params and returns empty items (no silent swap)
@@ -522,18 +524,60 @@ describe('REPORT-DATE-1 Regression Test Suite', () => {
     expect(resInvalid.body.corruptedDataCount).toBe(0);
   });
 
-  // 8. Timezone offsets and boundary attribution in getAlgiersDate
-  it('8. getAlgiersDate handles ISO with colon offset, non-colon offset, negative offset, and boundary transitions', () => {
-    // Positive colon offset (+02:00): 00:30 on Oct 25 in +02 is 22:30 on Oct 24 in UTC -> 23:30 on Oct 24 in Algiers
+  // 8. Timezone offsets (+02:00, +0200, -05:00) at endpoint and unit levels
+  it('8. handles ISO with colon offset, non-colon offset, and negative offset at endpoint and unit levels', async () => {
+    // Sale 1: +02:00 colon offset (00:30 on Oct 25 in +02 is 22:30 on Oct 24 in UTC -> 23:30 on Oct 24 in Algiers)
+    insertSale({
+      id: 'DOC-OFFSET-COLON',
+      date: '2026-10-25T00:30:00+02:00',
+      productId: 701,
+      productName: 'OffsetColonItem',
+      price: 100,
+      priceCents: 10000,
+    });
+
+    // Sale 2: +0200 non-colon offset (00:45 on Oct 25 in +02 is 22:45 on Oct 24 in UTC -> 23:45 on Oct 24 in Algiers)
+    insertSale({
+      id: 'DOC-OFFSET-NOCOLON',
+      date: '2026-10-25T00:45:00+0200',
+      productId: 702,
+      productName: 'OffsetNoColonItem',
+      price: 150,
+      priceCents: 15000,
+    });
+
+    // Endpoint checks on Oct 24: top-products includes both
+    const res24Top = await request(app)
+      .get('/api/reports/top-products?from=2026-10-24&to=2026-10-24')
+      .set('x-test-role', 'admin');
+    expect(res24Top.status).toBe(200);
+    const names24 = res24Top.body.items.map(i => i.name);
+    expect(names24).toContain('OffsetColonItem');
+    expect(names24).toContain('OffsetNoColonItem');
+
+    // Service check on Oct 24: calculateProfit includes both
+    const sum24 = calculateProfit({ from: '2026-10-24', to: '2026-10-24', db });
+    expect(sum24.salesCount).toBe(2);
+    expect(sum24.revenue).toBe(250);
+
+    // Endpoint checks on Oct 25: top-products excludes both
+    const res25Top = await request(app)
+      .get('/api/reports/top-products?from=2026-10-25&to=2026-10-25')
+      .set('x-test-role', 'admin');
+    expect(res25Top.status).toBe(200);
+    const names25 = res25Top.body.items.map(i => i.name);
+    expect(names25).not.toContain('OffsetColonItem');
+    expect(names25).not.toContain('OffsetNoColonItem');
+
+    // Service check on Oct 25: calculateProfit excludes both
+    const sum25 = calculateProfit({ from: '2026-10-25', to: '2026-10-25', db });
+    expect(sum25.salesCount).toBe(0);
+    expect(sum25.revenue).toBe(0);
+
+    // Unit-level assertions on getAlgiersDate
     expect(getAlgiersDate('2026-10-25T00:30:00+02:00')).toBe('2026-10-24');
-
-    // Positive non-colon offset (+0200): same instant
     expect(getAlgiersDate('2026-10-25T00:30:00+0200')).toBe('2026-10-24');
-
-    // Negative offset (-05:00): 20:00 on Oct 25 in -05 is 01:00 on Oct 26 in UTC -> 02:00 on Oct 26 in Algiers
     expect(getAlgiersDate('2026-10-25T20:00:00-05:00')).toBe('2026-10-26');
-
-    // Algiers midnight boundaries
     expect(getAlgiersDate('2026-10-24 22:59:59')).toBe('2026-10-24');
     expect(getAlgiersDate('2026-10-24 23:00:00')).toBe('2026-10-25');
     expect(getAlgiersDate('2026-10-25 22:59:59')).toBe('2026-10-25');

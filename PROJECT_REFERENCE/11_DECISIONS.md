@@ -1091,7 +1091,7 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
 
 ## ADR-REPORT-DATE-01 — Unified Algeria Business Date Selection in Summary and Top-Products Reports
 
-- Status: Accepted (Owner approved: "T2 date fix for summary and top-products only")
+- Status: Accepted (Approved by owner for the T2 date fix in summary and top-products only)
 - Implements: REPORT-DATE-1 (T2 Reporting Precision)
 
 ### Context and Core Rules
@@ -1107,22 +1107,20 @@ During the completion of the POS V2 Z-Report and Shift closing features, several
    - Measured query plan: on `documents`, SQLite's cost-based optimizer executes `SEARCH documents USING INDEX idx_documents_type (type=?)` and evaluates the candidate window bounds without per-row date parsing; `expenses` and `supplier_invoices` lack date indexes and execute table scans. Because `nextDate` (+2 days) strictly exceeds any ISO or space-separated timestamp belonging to `toDate`, no valid records are dropped at the SQL pre-filter stage.
 
 3. **Authoritative In-Memory Africa/Algiers Filtering & Supported Formats:**
-   All candidate rows are strictly evaluated in JavaScript using `getAlgiersDate(row.date)`. A record is included if and only if `algiersDate >= fromDate && algiersDate <= toDate`. Supported date formats comprise:
-   - ISO 8601 UTC with `Z` (e.g., `'2026-10-25T14:30:00.123Z'`).
-   - Space-separated timestamps without offset (e.g., `'2026-10-25 11:00:00'`, treated as UTC in SQLite convention).
-   - Date-only strings (`'YYYY-MM-DD'`).
-   - ISO 8601 with explicit positive/negative offsets (both colon format `+02:00` / `-05:00` and non-colon format `+0200` / `-0500`), correctly parsed and attributed to local Algiers business dates.
-     Arbitrary unparseable strings fall back safely to substring or invalid date without throwing unhandled exceptions.
+   All candidate rows are strictly evaluated in JavaScript using `getAlgiersDate(row.date)`. A record is included if and only if `algiersDate >= fromDate && algiersDate <= toDate`.
+   - Production date-writing paths: The application in production writes standard ISO 8601 UTC with `Z` (`new Date().toISOString()`), space-separated timestamps (`YYYY-MM-DD HH:mm:ss`, treated as UTC), or date-only strings (`YYYY-MM-DD`).
+   - Extended and hypothetical formats: ISO 8601 timestamps with explicit positive/negative offsets (both colon format `+02:00` / `-05:00` and non-colon format `+0200` / `-0500`) are also correctly parsed and attributed to local Algiers business dates.
+   - Fallback: Arbitrary unparseable strings fall back safely to substring or invalid date without throwing unhandled exceptions.
 
 4. **Preservation of Route & Service Contracts:**
    - In `/api/reports/top-products`: sorting (`profit`, `revenue`, `qty`), pagination/limit (`slice(0, limit)`), shape stripping of intermediate cents fields (`delete i.revenueCents`, `delete i.profitCents`), corrupted JSON resilience, and cancellation exclusions (`status IS NULL OR status != 'cancelled'`) remain strictly identical.
    - Reversed ranges in `top-products`: when `fromDate > toDate`, the handler returns `{ from, to, items: [], corruptedDataCount: 0 }`, echoing the requested inputs and preserving the baseline contract without silent swapping.
-   - Invalid dates in `top-products`: invalid date inputs return HTTP 200 with `{ from, to, items: [], corruptedDataCount: 0 }`, preserving the baseline contract without introducing HTTP 500 errors.
+   - Invalid dates in `top-products`: invalid date inputs return HTTP 200 with `{ from, to, items: [], corruptedDataCount: 0 }`, avoiding HTTP 500 crashes and returning empty items.
    - In `calculateProfit`: revenue, COGS, returns, expenses, supplier invoices, credit sales tracking, and missing cost indicators retain their exact integer-cents arithmetic formulas.
 
 5. **Test Evidence & Diagnostic Red/Green Sequence:**
    - Unpatched baseline reached 4 RED test failures (final-day ISO sales in summary, multi-day ISO sales in summary, Algiers midnight boundary attribution in top-products, and final-day ISO returns/expenses/purchases in summary), while 2 baseline controls passed in RED (space-separated/date-only formats, and basic top-products sort/shape).
-   - All 8 comprehensive regression tests in `server/tests/reportDateRegression.test.js` pass (GREEN) on the patched code.
+   - All regression tests in `server/tests/reportDateRegression.test.js` pass (GREEN) on the patched code.
 
 6. **Out of Scope & Invariant Boundaries:**
    Zero changes to cancellation or voiding policies (`'ملغاة'`, `isVoided`), returns policies, inventory/stock ledger queries, financial arithmetic formulas (`server/money.js`), schema migrations, or production data. No real or production databases were altered.
