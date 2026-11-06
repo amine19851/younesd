@@ -174,45 +174,51 @@ export default function CustomersModule({
 
       return CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey })
         .then(async _res => {
-          const currentDebtCents =
-            customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
-          let creditBalanceCents =
-            customer.creditBalanceCents ??
-            (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+          try {
+            const currentDebtCents =
+              customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
+            let creditBalanceCents =
+              customer.creditBalanceCents ??
+              (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
 
-          let newDebtCents = currentDebtCents;
-          if (amountCents > currentDebtCents) {
-            creditBalanceCents += amountCents - currentDebtCents;
-            newDebtCents = 0;
-          } else {
-            newDebtCents -= amountCents;
+            let newDebtCents = currentDebtCents;
+            if (amountCents > currentDebtCents) {
+              creditBalanceCents += amountCents - currentDebtCents;
+              newDebtCents = 0;
+            } else {
+              newDebtCents -= amountCents;
+            }
+
+            const updatedCustomer = {
+              ...customer,
+              debt: newDebtCents / 100,
+              currentDebt: newDebtCents / 100,
+              currentDebtCents: newDebtCents,
+              creditBalance: creditBalanceCents / 100,
+              creditBalanceCents: creditBalanceCents,
+            };
+
+            setCustomers((prev: Customer[]) =>
+              prev.map((c: Customer) => {
+                if (c.id === customerId) {
+                  return updatedCustomer;
+                }
+                return c;
+              })
+            );
+            // Server will broadcast ledger and documents updates via socket.
+
+            await db.customers.put(updatedCustomer);
+
+            setIsPaymentOpen(false);
+            notify.success(
+              `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
+            );
+          } catch (localErr) {
+            logger.error('Error updating local state/db after successful payment:', localErr);
+            setIsPaymentOpen(false);
+            notify.error('تم تسجيل الدفعة في الخادم لكن تعذر تحديث العرض المحلي، أعد تحميل الصفحة');
           }
-
-          const updatedCustomer = {
-            ...customer,
-            debt: newDebtCents / 100,
-            currentDebt: newDebtCents / 100,
-            currentDebtCents: newDebtCents,
-            creditBalance: creditBalanceCents / 100,
-            creditBalanceCents: creditBalanceCents,
-          };
-
-          setCustomers((prev: Customer[]) =>
-            prev.map((c: Customer) => {
-              if (c.id === customerId) {
-                return updatedCustomer;
-              }
-              return c;
-            })
-          );
-          // Server will broadcast ledger and documents updates via socket.
-
-          await db.customers.put(updatedCustomer);
-
-          setIsPaymentOpen(false);
-          notify.success(
-            `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
-          );
         })
         .catch(err => {
           logger.error('Error confirming payment:', err);
