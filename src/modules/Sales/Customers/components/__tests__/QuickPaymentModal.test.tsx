@@ -13,6 +13,9 @@ describe('QuickPaymentModal (AF-02)', () => {
     debt: 5000,
     creditBalance: 0,
     creditLimit: 10000,
+    loyaltyPoints: 0,
+    lifetimeValue: 0,
+    balance: -5000,
   };
 
   const defaultProps = {
@@ -113,7 +116,7 @@ describe('QuickPaymentModal (AF-02)', () => {
       expect(onConfirmPayment).toHaveBeenCalledTimes(1);
     });
 
-    const firstKey = onConfirmPayment.mock.calls[0][2];
+    const firstKey = onConfirmPayment.mock.calls[0]?.[2];
     expect(firstKey).toBeDefined();
 
     // Click confirm again without changing amount (retry)
@@ -123,7 +126,7 @@ describe('QuickPaymentModal (AF-02)', () => {
       expect(onConfirmPayment).toHaveBeenCalledTimes(2);
     });
 
-    const secondKey = onConfirmPayment.mock.calls[1][2];
+    const secondKey = onConfirmPayment.mock.calls[1]?.[2];
     expect(secondKey).toBe(firstKey);
   });
 
@@ -143,7 +146,7 @@ describe('QuickPaymentModal (AF-02)', () => {
     await waitFor(() => {
       expect(onConfirmPayment).toHaveBeenCalledTimes(1);
     });
-    const key1 = onConfirmPayment.mock.calls[0][2];
+    const key1 = onConfirmPayment.mock.calls[0]?.[2];
 
     // Close and reopen modal for next payment
     rerender(
@@ -162,7 +165,7 @@ describe('QuickPaymentModal (AF-02)', () => {
     await waitFor(() => {
       expect(onConfirmPayment).toHaveBeenCalledTimes(2);
     });
-    const key2 = onConfirmPayment.mock.calls[1][2];
+    const key2 = onConfirmPayment.mock.calls[1]?.[2];
 
     expect(key2).not.toBe(key1);
   });
