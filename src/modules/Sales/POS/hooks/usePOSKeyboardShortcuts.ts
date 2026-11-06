@@ -1,5 +1,5 @@
 import { notify } from '../../../../shared/notify';
-import { useEffect, MutableRefObject } from 'react';
+import { useEffect, useRef, MutableRefObject } from 'react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import type { CartItem } from '../../../../shared/types';
 import type { useCartLogic } from './useCartLogic';
@@ -28,6 +28,7 @@ interface UsePOSKeyboardShortcutsProps {
   setIsCustomerModalOpen?: (val: boolean) => void;
   setIsDiscountOpen?: (val: boolean) => void;
   currentShiftId?: string | null;
+  isAnyModalOpen?: boolean;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -43,7 +44,13 @@ export function usePOSKeyboardShortcuts({
   setIsCustomerModalOpen,
   setIsDiscountOpen,
   currentShiftId,
+  isAnyModalOpen = false,
 }: UsePOSKeyboardShortcutsProps) {
+  const isAnyModalOpenRef = useRef(isAnyModalOpen);
+  useEffect(() => {
+    isAnyModalOpenRef.current = isAnyModalOpen;
+  }, [isAnyModalOpen]);
+
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
       // Defensive guard against non-string keys
@@ -199,6 +206,9 @@ export function usePOSKeyboardShortcuts({
 
       // ─── 5. ESCAPE KEY (إفراغ السلة وبدء زبون جديد) ─────────────────
       if (e.key === 'Escape' && !targetInput) {
+        if (isAnyModalOpenRef.current) {
+          return;
+        }
         if (currentCart.length > 0) {
           e.preventDefault();
           cartLogicRef.current?.clearCart();

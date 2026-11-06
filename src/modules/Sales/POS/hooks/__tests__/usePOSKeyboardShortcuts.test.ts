@@ -215,4 +215,119 @@ describe('usePOSKeyboardShortcuts hook', () => {
       expect(handleHoldSale).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('Escape key and modal guard (L-03/POS-KEYS-1)', () => {
+    const mockCartItem = {
+      id: 1,
+      cartItemId: 'item-1',
+      name: 'منتج تجريبي',
+      price: 100,
+      qty: 1,
+    };
+
+    it('1. cart non-empty, no modal, Escape outside an input -> clearCart called (existing behavior preserved)', () => {
+      const clearCart = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        clearCart,
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: null },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(clearCart).toHaveBeenCalledTimes(1);
+    });
+
+    it('2. cart non-empty, modal open (isAnyModalOpen=true) -> clearCart NOT called on Escape', () => {
+      const clearCart = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        clearCart,
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: null },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: true,
+        })
+      );
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(clearCart).not.toHaveBeenCalled();
+    });
+
+    it('3. Escape inside an input element does NOT clear the cart', () => {
+      const clearCart = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        clearCart,
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: null },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.body.removeChild(input);
+
+      expect(clearCart).not.toHaveBeenCalled();
+    });
+
+    it('4. keyboard shortcuts still operate when modal is closed', () => {
+      const handleUpdateQty = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        handleUpdateQty,
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: 'item-1' },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      // F1 increments qty
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1' }));
+      expect(handleUpdateQty).toHaveBeenCalledWith('item-1', 2);
+    });
+  });
 });
