@@ -157,19 +157,22 @@ export default function CustomersModule({
             setIsFormOpen(false);
           }
         })
-        .catch(err => logger.error('Error saving customer:', err));
+        .catch(err => {
+          logger.error('Error saving customer:', err);
+          notify.error(err?.message || 'فشل حفظ بيانات الزبون');
+        });
     },
     [setCustomers]
   );
 
   const handleConfirmPayment = useCallback(
-    (customerId: string | number, amount: number) => {
+    (customerId: string | number, amount: number, customIdempotencyKey?: string) => {
       const customer = customers.find(c => c.id === customerId);
-      if (!customer) return;
-      const idempotencyKey = uuid();
+      if (!customer) return Promise.reject(new Error('الزبون غير موجود'));
+      const idempotencyKey = customIdempotencyKey || uuid();
       const amountCents = Math.round(amount * 100);
 
-      CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey })
+      return CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey })
         .then(async _res => {
           const currentDebtCents =
             customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
@@ -211,7 +214,12 @@ export default function CustomersModule({
             `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
           );
         })
-        .catch(err => logger.error('Error confirming payment:', err));
+        .catch(err => {
+          logger.error('Error confirming payment:', err);
+          const msg = err?.message || 'فشل تسجيل الدفعة، لم يتم تسجيل أي مبلغ';
+          notify.error(msg);
+          throw err;
+        });
     },
     [customers, setCustomers]
   );

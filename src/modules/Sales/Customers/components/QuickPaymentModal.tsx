@@ -4,12 +4,17 @@ import { X, CornerDownLeft, User, Calculator, CheckCircle2 } from 'lucide-react'
 import type { Customer } from '../../../../shared/types';
 import { formatDZD } from '../../../../shared/utils/format';
 import { subMoney, addMoney, moneyGt } from '../../../../core/financial/money';
+import { uuid } from '../../../../lib/uuid';
 
 interface QuickPaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
   customer: Customer | null;
-  onConfirmPayment: (customerId: string | number, amount: number) => void;
+  onConfirmPayment: (
+    customerId: string | number,
+    amount: number,
+    idempotencyKey?: string
+  ) => Promise<void> | void;
 }
 
 export const QuickPaymentModal = ({
@@ -19,19 +24,37 @@ export const QuickPaymentModal = ({
   onConfirmPayment,
 }: QuickPaymentModalProps) => {
   const [cashReceived, setCashReceived] = useState(0);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState(() => uuid());
 
   // Reset when opened
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (isOpen) setCashReceived(0);
+    if (isOpen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCashReceived(0);
+      setIsSubmitting(false);
+      setIdempotencyKey(uuid());
+    }
   }, [isOpen]);
 
   if (!isOpen || !customer) return null;
 
-  const handleConfirm = () => {
-    if (cashReceived <= 0) return;
-    onConfirmPayment(customer.id, cashReceived);
-    onClose();
+  const handleAmountChange = (val: number) => {
+    setCashReceived(val);
+    setIdempotencyKey(uuid());
+  };
+
+  const handleConfirm = async () => {
+    if (cashReceived <= 0 || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await onConfirmPayment(customer.id, cashReceived, idempotencyKey);
+      onClose();
+    } catch {
+      // Keep modal open and preserve cashReceived on failure
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const cDebt = customer.debt || 0;
@@ -41,7 +64,7 @@ export const QuickPaymentModal = ({
     ? addMoney(cCred, subMoney(cashReceived, cDebt))
     : cCred;
   const isFullySettled = remainingDebt === 0 && cDebt > 0;
-  const isConfirmDisabled = cashReceived <= 0;
+  const isConfirmDisabled = cashReceived <= 0 || isSubmitting;
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6" dir="rtl">
@@ -117,7 +140,7 @@ export const QuickPaymentModal = ({
                   type="number"
                   value={cashReceived || ''}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                    setCashReceived(Number(e.target.value))
+                    handleAmountChange(Number(e.target.value))
                   }
                   className="w-full text-center py-8 text-6xl font-black font-digital bg-slate-50 border-2 border-slate-200 text-emerald-600 focus:bg-white focus:border-emerald-500 focus:ring-8 focus:ring-emerald-500/10 rounded-[2rem] outline-none transition-all shadow-inner focus:shadow-sm placeholder:text-slate-300"
                   placeholder="0"
@@ -126,7 +149,7 @@ export const QuickPaymentModal = ({
 
               {cDebt > 0 && (
                 <button
-                  onClick={() => setCashReceived(cDebt)}
+                  onClick={() => handleAmountChange(cDebt)}
                   className="w-full mt-3 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm transition-colors border border-slate-200 flex items-center justify-center gap-2"
                 >
                   <CheckCircle2 size={16} /> تعبئة إجمالي الديون ({formatDZD(cDebt)})
@@ -234,7 +257,7 @@ export const QuickPaymentModal = ({
                   className={`w-full h-16 rounded-2xl font-black text-xl text-white shadow-xl transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed bg-slate-900 hover:bg-black flex items-center justify-center gap-3`}
                 >
                   <CornerDownLeft size={24} className="opacity-90" />
-                  <span>تأكيد التسوية</span>
+                  <span>{isSubmitting ? 'جارٍ تسجيل التسوية...' : 'تأكيد التسوية'}</span>
                 </button>
               </div>
             </div>
