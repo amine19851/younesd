@@ -14,6 +14,7 @@ import {
   CornerDownLeft,
   Wallet,
   ShieldAlert,
+  CreditCard,
 } from 'lucide-react';
 import { Customer, CartItem } from '../../../../shared/types';
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
@@ -23,6 +24,7 @@ const METHODS = [
     id: 'cash',
     label: 'دفع نقدي',
     sub: 'تسليم كاش',
+    hotkey: 'F1',
     icon: Banknote,
     colors: {
       from: 'from-emerald-400',
@@ -37,6 +39,7 @@ const METHODS = [
     id: 'credit',
     label: 'تسجيل آجل',
     sub: 'تسجيل في الدفتر',
+    hotkey: 'F2',
     icon: BookOpen,
     colors: {
       from: 'from-amber-400',
@@ -45,6 +48,21 @@ const METHODS = [
       bg: 'bg-amber-50',
       text: 'text-amber-700',
       shadow: 'shadow-amber-500/30',
+    },
+  },
+  {
+    id: 'split',
+    label: 'دفع مختلط / بطاقة',
+    sub: 'كاش + CIB / ذهبية',
+    hotkey: 'F3',
+    icon: CreditCard,
+    colors: {
+      from: 'from-blue-400',
+      to: 'to-blue-600',
+      border: 'border-blue-500',
+      bg: 'bg-blue-50',
+      text: 'text-blue-700',
+      shadow: 'shadow-blue-500/30',
     },
   },
 ] as const;
@@ -72,6 +90,7 @@ export interface CheckoutModalProps {
 export const CheckoutModal = ({
   isOpen,
   onClose,
+  cart = [],
   total,
   cashReceived,
   setCashReceived,
@@ -96,6 +115,15 @@ export const CheckoutModal = ({
   const cash = cashReceived || 0;
   const card = cardReceived || 0;
   const effectivePaid = isSplit ? cash + card : cash;
+
+  const subtotalBeforeDiscount =
+    cart && cart.length > 0
+      ? cart.reduce((acc, it) => {
+          const itemPrice = it.sellPrice ?? it.price ?? 0;
+          return acc + itemPrice * it.qty;
+        }, 0)
+      : total;
+  const appliedDiscount = subtotalBeforeDiscount > total ? subtotalBeforeDiscount - total : 0;
 
   useEffect(() => {
     if (isOpen) {
@@ -195,13 +223,45 @@ export const CheckoutModal = ({
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && !isConfirmDisabled && !isSubmitting && !confirmingRef.current)
-        handleConfirm();
-      if (e.key === 'Escape') onClose();
+      // Allow Escape always
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+
+      // If user is typing in a search or text input, handle Enter for confirmation
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        } else if (e.key === 'Enter') {
+          if (!isConfirmDisabled && !isSubmitting && !confirmingRef.current) {
+            e.preventDefault();
+            handleConfirm();
+          }
+        }
+        return;
+      }
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setPaymentMethod('cash');
+      } else if (e.key === 'F2') {
+        e.preventDefault();
+        setPaymentMethod('credit');
+      } else if (e.key === 'F3') {
+        e.preventDefault();
+        setPaymentMethod('split');
+      } else if (e.key === 'Enter') {
+        if (!isConfirmDisabled && !isSubmitting && !confirmingRef.current) {
+          e.preventDefault();
+          handleConfirm();
+        }
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [isOpen, isConfirmDisabled, handleConfirm, onClose, isSubmitting]);
+  }, [isOpen, isConfirmDisabled, handleConfirm, onClose, isSubmitting, setPaymentMethod]);
 
   if (!isOpen) return null;
 
@@ -344,7 +404,7 @@ export const CheckoutModal = ({
               {/* Payment Methods */}
               {total > 0 && (
                 <div className="flex flex-col gap-2 mb-8">
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {METHODS.map(m => {
                       const isSelected = paymentMethod === m.id;
                       return (
@@ -366,6 +426,9 @@ export const CheckoutModal = ({
                             className={`font-black text-base ${isSelected ? m.colors.text : 'text-slate-600'}`}
                           >
                             {m.label}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 mt-1 rounded bg-slate-200/60 text-slate-500 font-mono">
+                            {m.hotkey}
                           </span>
 
                           {isSelected && (
@@ -615,15 +678,24 @@ export const CheckoutModal = ({
 
                   {/* Row 2: New Purchases */}
                   {total > 0 && (
-                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
-                      <div className="flex flex-col">
+                    <div className="flex flex-col gap-2 pb-6 border-b border-white/5">
+                      <div className="flex justify-between items-center">
                         <span className="font-bold text-slate-300 text-lg">
                           مشتريات الفاتورة الحالية:
                         </span>
+                        <span
+                          className="font-black text-rose-400 text-3xl tracking-tight"
+                          dir="ltr"
+                        >
+                          -{formatDZD(mathResult.effectiveTotal)}
+                        </span>
                       </div>
-                      <span className="font-black text-rose-400 text-3xl tracking-tight" dir="ltr">
-                        -{formatDZD(mathResult.effectiveTotal)}
-                      </span>
+                      {appliedDiscount > 0 && (
+                        <div className="flex justify-between items-center text-xs font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1.5 rounded-lg border border-emerald-500/20">
+                          <span>الخصم المطبق على الفاتورة:</span>
+                          <span dir="ltr">-{formatDZD(appliedDiscount)}</span>
+                        </div>
+                      )}
                     </div>
                   )}
 

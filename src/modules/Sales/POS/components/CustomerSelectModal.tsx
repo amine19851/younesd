@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { notify } from '../../../../shared/notify';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -34,6 +34,7 @@ export const CustomerSelectModal = ({
   onAddCustomer,
 }: CustomerSelectModalProps) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [newCustomer, setNewCustomer] = useState({
     name: '',
@@ -47,6 +48,59 @@ export const CustomerSelectModal = ({
       c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (c.phone && c.phone.includes(searchTerm))
   );
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setHighlightedIndex(0);
+  }, [searchTerm, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (isAddingNew) {
+          setIsAddingNew(false);
+        } else {
+          onClose();
+        }
+        return;
+      }
+
+      if (isAddingNew) return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightedIndex(prev => Math.min(prev + 1, filteredCustomers.length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightedIndex(prev => Math.max(prev - 1, 0));
+      } else if (e.key === 'Enter') {
+        const selected = filteredCustomers[highlightedIndex];
+        if (selected) {
+          e.preventDefault();
+          const debt =
+            selected.debt && selected.debt > 0
+              ? selected.debt
+              : selected.currentDebt && selected.currentDebt > 0
+                ? selected.currentDebt
+                : selected.balance && selected.balance > 0
+                  ? selected.balance
+                  : 0;
+          const limit = selected.creditLimit || 0;
+          if (limit > 0 && debt >= limit) {
+            notify.warning('تنبيه: هذا الزبون تجاوز سقف الكريدي المسموح به!');
+          }
+          posSounds.playSuccess();
+          onSelectCustomer(selected);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isAddingNew, filteredCustomers, highlightedIndex, onSelectCustomer, onClose]);
 
   return (
     <AnimatePresence>
@@ -211,7 +265,7 @@ export const CustomerSelectModal = ({
                   {filteredCustomers.length === 0 ? (
                     <div className="text-center py-10 text-gray-500">لا يوجد زبون مطابق للبحث</div>
                   ) : (
-                    filteredCustomers.map((customer: Customer) => {
+                    filteredCustomers.map((customer: Customer, index: number) => {
                       const debt =
                         customer.debt && customer.debt > 0
                           ? customer.debt
@@ -223,6 +277,9 @@ export const CustomerSelectModal = ({
                       const limit = customer.creditLimit || 0;
                       const availableCredit = limit > 0 ? limit - debt : 0;
                       const isOverLimit = limit > 0 && debt >= limit;
+                      const debtPct =
+                        limit > 0 ? Math.min(100, Math.round((debt / limit) * 100)) : 0;
+                      const isHighlighted = !isAddingNew && index === highlightedIndex;
 
                       return (
                         <button
@@ -234,10 +291,23 @@ export const CustomerSelectModal = ({
                             posSounds.playSuccess();
                             onSelectCustomer(customer);
                           }}
-                          className={`w-full text-right p-4 rounded-2xl border transition-all flex items-center justify-between ${isOverLimit ? 'bg-red-50/50 border-red-200 hover:border-red-400 hover:shadow-md' : 'bg-white border-gray-100 hover:border-blue-300 hover:shadow-md'}`}
+                          className={`w-full text-right p-4 rounded-2xl border transition-all flex items-center justify-between ${
+                            isHighlighted
+                              ? 'ring-2 ring-blue-500 bg-blue-50/70 border-blue-400 shadow-md'
+                              : isOverLimit
+                                ? 'bg-red-50/50 border-red-200 hover:border-red-400 hover:shadow-md'
+                                : 'bg-white border-gray-100 hover:border-blue-300 hover:shadow-md'
+                          }`}
                         >
                           <div>
-                            <div className="font-bold text-gray-800 text-lg">{customer.name}</div>
+                            <div className="font-bold text-gray-800 text-lg flex items-center gap-2">
+                              <span>{customer.name}</span>
+                              {isHighlighted && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-600 text-white font-mono">
+                                  Enter ↵
+                                </span>
+                              )}
+                            </div>
                             <div className="text-sm text-gray-500 flex gap-4 mt-1">
                               <span>الهاتف: {customer.phone || 'غير متوفر'}</span>
                               <span className="text-blue-600">
@@ -269,6 +339,20 @@ export const CustomerSelectModal = ({
                                 </span>
                               )}
                             </div>
+                            {limit > 0 && (
+                              <div className="w-28 bg-gray-100 dark:bg-gray-700 h-1.5 rounded-full overflow-hidden mt-1.5">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    isOverLimit
+                                      ? 'bg-rose-500'
+                                      : debtPct >= 70
+                                        ? 'bg-amber-500'
+                                        : 'bg-emerald-500'
+                                  }`}
+                                  style={{ width: `${debtPct}%` }}
+                                />
+                              </div>
+                            )}
                           </div>
                         </button>
                       );

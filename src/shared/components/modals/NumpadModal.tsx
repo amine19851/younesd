@@ -10,6 +10,7 @@ interface NumpadModalProps {
   title: string;
   initialValue?: number;
   isPrice?: boolean; // If true, allows decimals easily
+  presets?: number[]; // Optional quick preset chips
 }
 
 export const NumpadModal = ({
@@ -19,6 +20,7 @@ export const NumpadModal = ({
   title,
   initialValue = 0,
   isPrice = false,
+  presets,
 }: NumpadModalProps) => {
   const [value, setValue] = useState(initialValue.toString());
 
@@ -90,6 +92,18 @@ export const NumpadModal = ({
 
   const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'C', '0', isPrice ? '.' : '00'];
 
+  const isDiscount = title.includes('خصم') || title.toLowerCase().includes('discount');
+  const isWeight = title.includes('وزن') || title.toLowerCase().includes('weight');
+
+  const activePresets =
+    presets && presets.length > 0
+      ? presets
+      : isDiscount
+        ? [5, 10, 15, 20, 25, 50]
+        : isWeight
+          ? [0.25, 0.5, 1, 1.5, 2]
+          : null;
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -121,6 +135,24 @@ export const NumpadModal = ({
                 <Delete size={24} />
               </button>
             </div>
+
+            {activePresets && activePresets.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-4" dir="ltr">
+                {activePresets.map((p, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => {
+                      setValue(p.toString());
+                      posSounds.playAdd();
+                    }}
+                    className="flex-1 min-w-[50px] py-2 px-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black text-xs rounded-xl border border-indigo-200 transition-all active:scale-95 text-center shadow-xs"
+                  >
+                    {isDiscount ? `${p}%` : isWeight ? `${p} كغ` : p}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="grid grid-cols-3 gap-3 mb-4">
               {keys.map((k, i) => (
