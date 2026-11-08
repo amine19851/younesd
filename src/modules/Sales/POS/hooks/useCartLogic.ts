@@ -42,11 +42,19 @@ export const useCartLogic = (customerCategory?: string | null) => {
   // Auto-apply pricing tier based on customer category (wholesale / semi-wholesale / retail)
   useEffect(() => {
     if (!customerCategory) return;
+    const cat = customerCategory.trim().toLowerCase();
+    const isWholesale = cat === 'wholesale' || cat === 'تاجر جملة' || cat === 'جملة';
+    const isSemiWholesale =
+      cat === 'semi_wholesale' ||
+      cat === 'semi-wholesale' ||
+      cat === 'شبه جملة' ||
+      cat === 'نصف جملة';
+
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCart((prev: CartItem[]) =>
       prev.map((item: CartItem) => {
-        if (item.isScale) return item;
-        if (customerCategory === 'تاجر جملة') {
+        if (item.isScale || item.isManualPrice) return item;
+        if (isWholesale) {
           return {
             ...item,
             isWholesale: true,
@@ -54,7 +62,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
             price: item.wholesalePrice || item.sellPrice,
           };
         }
-        if (customerCategory === 'شبه جملة') {
+        if (isSemiWholesale) {
           return {
             ...item,
             isWholesale: false,
@@ -76,6 +84,22 @@ export const useCartLogic = (customerCategory?: string | null) => {
     (product: Product, qty: number = 1, isScale: boolean = false, customPrice?: number) => {
       setCart((prev: CartItem[]) => {
         const actualQty = isReturnMode ? -qty : qty;
+        const cat = (customerCategory || '').trim().toLowerCase();
+        const isWholesaleCat = cat === 'wholesale' || cat === 'تاجر جملة' || cat === 'جملة';
+        const isSemiWholesaleCat =
+          cat === 'semi_wholesale' ||
+          cat === 'semi-wholesale' ||
+          cat === 'شبه جملة' ||
+          cat === 'نصف جملة';
+
+        const initialIsWholesale = !isScale && isWholesaleCat;
+        const initialIsSemiWholesale = !isScale && isSemiWholesaleCat;
+        const tierPrice = initialIsWholesale
+          ? product.wholesalePrice || product.sellPrice
+          : initialIsSemiWholesale
+            ? product.semiWholesalePrice || product.wholesalePrice || product.sellPrice
+            : product.sellPrice;
+
         const isDivers = product.barcode === '999999999';
         if (isDivers || isScale)
           return [
@@ -83,9 +107,10 @@ export const useCartLogic = (customerCategory?: string | null) => {
               ...product,
               cartItemId: `tmp_${uuid()}`,
               qty: actualQty,
-              price: customPrice ?? product.sellPrice,
+              price: customPrice ?? (isScale ? product.sellPrice : tierPrice),
               isScale,
               isWholesale: false,
+              isSemiWholesale: false,
             } as CartItem),
             ...prev,
           ];
@@ -114,8 +139,9 @@ export const useCartLogic = (customerCategory?: string | null) => {
             ...product,
             cartItemId: `tmp_${uuid()}`,
             qty: actualQty,
-            price: product.sellPrice,
-            isWholesale: false,
+            price: customPrice ?? tierPrice,
+            isWholesale: initialIsWholesale,
+            isSemiWholesale: initialIsSemiWholesale,
           } as CartItem),
           ...prev,
         ];
@@ -124,7 +150,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
       // The reset of isReturnMode will be handled during checkout, or they meant they want to disable it right after adding?
       // "اتمام العملية" means completing the whole checkout operation. So clearCart will handle it.
     },
-    [isReturnMode]
+    [customerCategory, isReturnMode]
   );
 
   // Intentional: Manual memoization prevents unneeded renders in grid components
@@ -158,16 +184,62 @@ export const useCartLogic = (customerCategory?: string | null) => {
   const toggleItemPriceMode = useCallback((cartItemId: string) => {
     setCart((prev: CartItem[]) =>
       prev.map((item: CartItem) => {
-        if (item.cartItemId === cartItemId) {
-          const newIsWholesale = !item.isWholesale;
+        if (item.cartItemId !== cartItemId) return item;
+
+        const hasSemi = Boolean(item.semiWholesalePrice && item.semiWholesalePrice > 0);
+        const hasWhole = Boolean(item.wholesalePrice && item.wholesalePrice > 0);
+
+        // State 1: Retail -> SemiWholesale (if exists) -> Wholesale (if exists)
+        if (!item.isWholesale && !item.isSemiWholesale) {
+          if (hasSemi) {
+            return {
+              ...item,
+              isSemiWholesale: true,
+              isWholesale: false,
+              isManualPrice: false,
+              price: item.semiWholesalePrice || item.sellPrice,
+            };
+          }
+          if (hasWhole) {
+            return {
+              ...item,
+              isSemiWholesale: false,
+              isWholesale: true,
+              isManualPrice: false,
+              price: item.wholesalePrice || item.sellPrice,
+            };
+          }
+          return item;
+        }
+
+        // State 2: SemiWholesale -> Wholesale (if exists) -> Retail
+        if (item.isSemiWholesale) {
+          if (hasWhole) {
+            return {
+              ...item,
+              isSemiWholesale: false,
+              isWholesale: true,
+              isManualPrice: false,
+              price: item.wholesalePrice || item.sellPrice,
+            };
+          }
           return {
             ...item,
-            isWholesale: newIsWholesale,
             isSemiWholesale: false,
-            price: newIsWholesale ? item.wholesalePrice || item.sellPrice : item.sellPrice,
+            isWholesale: false,
+            isManualPrice: false,
+            price: item.sellPrice,
           };
         }
-        return item;
+
+        // State 3: Wholesale -> Retail
+        return {
+          ...item,
+          isSemiWholesale: false,
+          isWholesale: false,
+          isManualPrice: false,
+          price: item.sellPrice,
+        };
       })
     );
   }, []);
@@ -219,8 +291,21 @@ export const useCartLogic = (customerCategory?: string | null) => {
   useEffect(() => {
     try {
       const bc = new BroadcastChannel('pos_cart_channel');
-      bc.postMessage({ cart, total, isReturnMode, discount: appliedDiscount });
-      bc.close();
+      bc.postMessage({
+        cart: cart.map(item => ({
+          cartItemId: item.cartItemId,
+          name: item.name,
+          price: item.price,
+          qty: item.qty,
+          isScale: item.isScale,
+        })),
+        total,
+        isReturnMode,
+        discount: appliedDiscount,
+      });
+      return () => {
+        bc.close();
+      };
     } catch (e) {
       logger.warn('BroadcastChannel error', e);
     }

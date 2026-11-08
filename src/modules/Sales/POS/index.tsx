@@ -75,30 +75,6 @@ export default function POSModule({
     return () => clearInterval(timer);
   }, []);
 
-  // Broadcast cart changes to Customer Display screen in real time
-  useEffect(() => {
-    try {
-      const bc = new BroadcastChannel('pos_cart_channel');
-      bc.postMessage({
-        cart: cartLogic.cart.map(item => ({
-          cartItemId: item.cartItemId,
-          name: item.name,
-          price: item.price,
-          qty: item.qty,
-          isScale: item.isScale,
-        })),
-        total: cartLogic.total,
-        isReturnMode: cartLogic.isReturnMode,
-        discount: cartLogic.globalDiscount,
-      });
-      return () => {
-        bc.close();
-      };
-    } catch (e) {
-      logger.warn('BroadcastChannel not supported', e);
-    }
-  }, [cartLogic.cart, cartLogic.total, cartLogic.isReturnMode, cartLogic.globalDiscount]);
-
   const handleHoldSale = useCallback(async () => {
     if (cartLogic.cart.length === 0) {
       setIsHeldCartsOpen(true);
@@ -454,6 +430,9 @@ export default function POSModule({
         product.barcode !== '999999999'
       ) {
         posSounds.playError();
+        notify.warning(
+          `المخزون المتوفر (${product.shopStock}) لا يكفي للكمية المطلوبة (${expectedQty})`
+        );
         logger.warn(
           `[Stock Guard] المنتج "${product.name}" غير متوفر في المخزون بالكمية المطلوبة.`
         );
@@ -598,6 +577,8 @@ export default function POSModule({
             globalDiscount={cartLogic.globalDiscount}
             setGlobalDiscount={cartLogic.setGlobalDiscount}
             isReturnMode={cartLogic.isReturnMode}
+            onToggleReturnMode={() => cartLogic.setIsReturnMode((prev: boolean) => !prev)}
+            toggleItemPriceMode={cartLogic.toggleItemPriceMode}
             onConfirmSale={() =>
               handleConfirmSale({ sendWhatsApp: false, addChangeToCredit: false })
             } // الدفع المباشر
