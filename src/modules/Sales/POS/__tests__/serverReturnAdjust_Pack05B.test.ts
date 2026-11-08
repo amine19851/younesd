@@ -69,6 +69,47 @@ describe('Pack 05B: Return and Stock Adjustment Idempotency & Atomicity', () => 
       origSale.details,
       origSale.metadata
     );
+
+    db.prepare('DELETE FROM ledger WHERE documentRef = ?').run(origSale.id);
+    const insOrigSaleLedger = db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    insOrigSaleLedger.run(
+      `LED-${origSale.id}-CASH`,
+      origSale.date,
+      'Cash',
+      500,
+      0,
+      'Sale',
+      origSale.id
+    );
+    insOrigSaleLedger.run(
+      `LED-${origSale.id}-SR`,
+      origSale.date,
+      'SalesRevenue',
+      0,
+      500,
+      'Sale',
+      origSale.id
+    );
+    insOrigSaleLedger.run(
+      `LED-${origSale.id}-COGS`,
+      origSale.date,
+      'COGS',
+      250,
+      0,
+      'COGS',
+      origSale.id
+    );
+    insOrigSaleLedger.run(
+      `LED-${origSale.id}-INV`,
+      origSale.date,
+      'Inventory',
+      0,
+      250,
+      'Inventory',
+      origSale.id
+    );
   });
 
   afterAll(async () => {

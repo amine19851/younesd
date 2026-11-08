@@ -361,49 +361,197 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
 
       // Query prior returns for this sale document
       const priorReturnDocs = db
-        .prepare("SELECT id, status, details FROM documents WHERE type = 'return'")
+        .prepare(
+          "SELECT id, status, amount, amountCents, details, metadata FROM documents WHERE type = 'return'"
+        )
         .all();
       const priorReturnedByProduct = new Map();
-      const priorReturnDocIds = [];
+      const activePriorReturns = [];
       let recordedPriorLineCogsCents = 0;
       let hasAmbiguousPriorReturn = false;
+      const getRetLedgerAllStmt = db.prepare(
+        'SELECT account, debit, credit, debitCents, creditCents FROM ledger WHERE documentRef = ?'
+      );
+      const getRetStockAllStmt = db.prepare(
+        'SELECT product_id, location, qty_change FROM stock_ledger WHERE voucher_ref = ?'
+      );
 
       for (const r of priorReturnDocs) {
-        if (r.status === 'cancelled') continue;
+        let d;
         try {
-          const d = JSON.parse(r.details || '{}');
-          if (d.originalDocId === originalDocId) {
-            if (!Array.isArray(d.items)) {
-              hasAmbiguousPriorReturn = true;
-              continue;
-            }
-            priorReturnDocIds.push(r.id);
-            d.items.forEach(it => {
-              const qtyNum = Number(it?.returnQty);
-              if (!it || !it.productId || !Number.isFinite(qtyNum) || qtyNum <= 0) {
-                hasAmbiguousPriorReturn = true;
-                return;
-              }
-              const k = String(it.productId);
-              priorReturnedByProduct.set(k, (priorReturnedByProduct.get(k) || 0) + qtyNum);
-              if (it.lineCogsCents === undefined && it.lineCogs === undefined) {
-                hasAmbiguousPriorReturn = true;
-                return;
-              }
-              const itCogsCents = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
-              if (!Number.isFinite(itCogsCents) || itCogsCents < 0) {
-                hasAmbiguousPriorReturn = true;
-                return;
-              }
-              recordedPriorLineCogsCents += itCogsCents;
-            });
-          }
+          d = JSON.parse(r.details || '{}');
         } catch (error) {
           if (String(r.details || '').includes(originalDocId)) {
             hasAmbiguousPriorReturn = true;
           }
           console.warn('priorReturns JSON parse error (details):', error);
+          continue;
         }
+        if (!d || d.originalDocId !== originalDocId) continue;
+
+        if (!Array.isArray(d.items) || d.items.length === 0) {
+          hasAmbiguousPriorReturn = true;
+          continue;
+        }
+
+        const docItemQtyByProduct = new Map();
+        let docRefundCents = 0;
+        let docLineCogsCents = 0;
+        let docItemsValid = true;
+
+        d.items.forEach(it => {
+          const qtyNum = Number(it?.returnQty);
+          if (!it || !it.productId || !Number.isFinite(qtyNum) || qtyNum <= 0) {
+            docItemsValid = false;
+            return;
+          }
+          const k = String(it.productId);
+          docItemQtyByProduct.set(k, (docItemQtyByProduct.get(k) || 0) + qtyNum);
+
+          if (
+            (it.lineCogsCents === undefined && it.lineCogs === undefined) ||
+            (it.lineRefundCents === undefined && it.lineRefund === undefined)
+          ) {
+            docItemsValid = false;
+            return;
+          }
+          const itCogsCents = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
+          const itRefundCents = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
+          if (
+            !Number.isFinite(itCogsCents) ||
+            itCogsCents < 0 ||
+            !Number.isFinite(itRefundCents) ||
+            itRefundCents < 0
+          ) {
+            docItemsValid = false;
+            return;
+          }
+          docLineCogsCents += itCogsCents;
+          docRefundCents += itRefundCents;
+        });
+
+        const isCancelledStatus = r.status === 'cancelled' || r.status === 'ملغاة';
+        if (isCancelledStatus) {
+          let reversalProven = docItemsValid;
+          const rMeta = safeJsonParse(r.metadata, {});
+          if (rMeta.refundMethod === 'credit' && origMetadata.customerId) {
+            reversalProven = false;
+          }
+          if (reversalProven) {
+            const rLedger = getRetLedgerAllStmt.all(r.id);
+            if ((docRefundCents > 0 || docLineCogsCents > 0) && rLedger.length === 0) {
+              reversalProven = false;
+            }
+            const acctTotals = new Map();
+            for (const row of rLedger) {
+              const dCents = readMoneyCents(row, 'debitCents', 'debit');
+              const cCents = readMoneyCents(row, 'creditCents', 'credit');
+              if (
+                !Number.isFinite(dCents) ||
+                !Number.isFinite(cCents) ||
+                dCents < 0 ||
+                cCents < 0
+              ) {
+                reversalProven = false;
+                break;
+              }
+              const cur = acctTotals.get(row.account) || { debitCents: 0, creditCents: 0 };
+              cur.debitCents += dCents;
+              cur.creditCents += cCents;
+              acctTotals.set(row.account, cur);
+            }
+            for (const [, totals] of acctTotals.entries()) {
+              if (totals.debitCents !== totals.creditCents) {
+                reversalProven = false;
+                break;
+              }
+            }
+            if (docRefundCents > 0) {
+              const sr = acctTotals.get('SalesRevenue');
+              const cash = acctTotals.get('Cash');
+              const ar = acctTotals.get('AccountsReceivable');
+              const settle = cash || ar;
+              if (
+                !sr ||
+                sr.debitCents !== docRefundCents ||
+                !settle ||
+                settle.creditCents !== docRefundCents
+              ) {
+                reversalProven = false;
+              }
+            }
+            const cogsT = acctTotals.get('COGS');
+            const invT = acctTotals.get('Inventory');
+            if (Boolean(cogsT) !== Boolean(invT)) {
+              reversalProven = false;
+            } else if (cogsT && invT && cogsT.creditCents !== invT.debitCents) {
+              reversalProven = false;
+            }
+
+            const rStock = getRetStockAllStmt.all(r.id);
+            if (rStock.length === 0) {
+              reversalProven = false;
+            } else {
+              const stockByProd = new Map();
+              for (const sRow of rStock) {
+                const q = Number(sRow.qty_change);
+                if (!Number.isFinite(q) || sRow.location !== 'shop') {
+                  reversalProven = false;
+                  break;
+                }
+                const pk = String(sRow.product_id);
+                const curS = stockByProd.get(pk) || { posQty: 0, netQty: 0 };
+                if (q > 0) curS.posQty += q;
+                curS.netQty += q;
+                stockByProd.set(pk, curS);
+              }
+              if (stockByProd.size !== docItemQtyByProduct.size) {
+                reversalProven = false;
+              }
+              for (const [pk, expectedQty] of docItemQtyByProduct.entries()) {
+                const st = stockByProd.get(pk);
+                if (!st || Math.abs(st.posQty - expectedQty) > EPS || Math.abs(st.netQty) > EPS) {
+                  reversalProven = false;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (!reversalProven) {
+            hasAmbiguousPriorReturn = true;
+            for (const [pk, q] of docItemQtyByProduct.entries()) {
+              priorReturnedByProduct.set(pk, (priorReturnedByProduct.get(pk) || 0) + q);
+            }
+          }
+          continue;
+        }
+
+        for (const [pk, q] of docItemQtyByProduct.entries()) {
+          priorReturnedByProduct.set(pk, (priorReturnedByProduct.get(pk) || 0) + q);
+        }
+
+        if (r.status !== 'completed' && r.status !== 'posted') {
+          hasAmbiguousPriorReturn = true;
+          continue;
+        }
+
+        const headerRefundCents = readMoneyCents(r, 'amountCents', 'amount');
+        if (
+          !docItemsValid ||
+          !Number.isFinite(headerRefundCents) ||
+          headerRefundCents !== docRefundCents
+        ) {
+          hasAmbiguousPriorReturn = true;
+          continue;
+        }
+
+        recordedPriorLineCogsCents += docLineCogsCents;
+        activePriorReturns.push({
+          id: r.id,
+          docRefundCents,
+          docLineCogsCents,
+        });
       }
 
       // Pre-validate aggregated return quantities against original sale quantities
@@ -456,26 +604,50 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           'SELECT account, debit, credit, debitCents, creditCents FROM ledger WHERE documentRef = ?'
         )
         .all(originalDocId);
-      if (saleLedgerRows.length > 0) {
-        const saleCogsRows = saleLedgerRows.filter(r => r.account === 'COGS');
-        if (salePostedCogsCents > 0 && saleCogsRows.length === 0) {
-          const err = new Error('Ambiguous original sale COGS in ledger');
+      if (saleLedgerRows.length === 0) {
+        const err = new Error('Missing original sale ledger entries');
+        err.code = 'AMBIGUOUS_SALE_COGS';
+        throw err;
+      }
+      const saleCogsRows = saleLedgerRows.filter(r => r.account === 'COGS');
+      const saleInvRows = saleLedgerRows.filter(r => r.account === 'Inventory');
+      if (
+        (salePostedCogsCents > 0 && (saleCogsRows.length === 0 || saleInvRows.length === 0)) ||
+        saleCogsRows.length > 0 !== saleInvRows.length > 0
+      ) {
+        const err = new Error('Ambiguous original sale COGS in ledger');
+        err.code = 'AMBIGUOUS_SALE_COGS';
+        throw err;
+      }
+      let ledgerSaleCogsCents = 0;
+      for (const r of saleCogsRows) {
+        const dCents = readMoneyCents(r, 'debitCents', 'debit');
+        const cCents = readMoneyCents(r, 'creditCents', 'credit');
+        if (!Number.isFinite(dCents) || !Number.isFinite(cCents) || dCents < 0 || cCents !== 0) {
+          const err = new Error('Invalid original sale COGS ledger entry');
           err.code = 'AMBIGUOUS_SALE_COGS';
           throw err;
         }
-        if (saleCogsRows.length > 0) {
-          let ledgerSaleCogsCents = 0;
-          for (const r of saleCogsRows) {
-            const dCents = readMoneyCents(r, 'debitCents', 'debit');
-            const cCents = readMoneyCents(r, 'creditCents', 'credit');
-            ledgerSaleCogsCents += dCents - cCents;
-          }
-          if (ledgerSaleCogsCents !== salePostedCogsCents) {
-            const err = new Error('Original sale ledger COGS does not match sale items cost');
-            err.code = 'AMBIGUOUS_SALE_COGS';
-            throw err;
-          }
+        ledgerSaleCogsCents += dCents;
+      }
+      let ledgerSaleInvCents = 0;
+      for (const r of saleInvRows) {
+        const dCents = readMoneyCents(r, 'debitCents', 'debit');
+        const cCents = readMoneyCents(r, 'creditCents', 'credit');
+        if (!Number.isFinite(dCents) || !Number.isFinite(cCents) || cCents < 0 || dCents !== 0) {
+          const err = new Error('Invalid original sale Inventory ledger entry');
+          err.code = 'AMBIGUOUS_SALE_COGS';
+          throw err;
         }
+        ledgerSaleInvCents += cCents;
+      }
+      if (
+        ledgerSaleCogsCents !== salePostedCogsCents ||
+        ledgerSaleInvCents !== salePostedCogsCents
+      ) {
+        const err = new Error('Original sale ledger COGS does not match sale items cost');
+        err.code = 'AMBIGUOUS_SALE_COGS';
+        throw err;
       }
 
       if (hasAmbiguousPriorReturn) {
@@ -506,17 +678,97 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       }
 
       let priorLedgerCogsCents = 0;
-      if (priorReturnDocIds.length > 0) {
-        const getRetLedgerStmt = db.prepare(
-          "SELECT debit, credit, debitCents, creditCents FROM ledger WHERE documentRef = ? AND account = 'COGS'"
+      let priorLedgerInvCents = 0;
+      for (const pr of activePriorReturns) {
+        const rLedger = getRetLedgerAllStmt.all(pr.id);
+        if (pr.docRefundCents > 0 && rLedger.length === 0) {
+          const err = new Error('Missing prior return ledger entries');
+          err.code = 'AMBIGUOUS_RETURN_COGS';
+          throw err;
+        }
+        const srRows = rLedger.filter(row => row.account === 'SalesRevenue');
+        const settleRows = rLedger.filter(
+          row => row.account === 'Cash' || row.account === 'AccountsReceivable'
         );
-        for (const rDocId of priorReturnDocIds) {
-          const cogsRows = getRetLedgerStmt.all(rDocId);
-          for (const row of cogsRows) {
-            const dCents = readMoneyCents(row, 'debitCents', 'debit');
-            const cCents = readMoneyCents(row, 'creditCents', 'credit');
-            priorLedgerCogsCents += cCents - dCents;
+        if (pr.docRefundCents > 0 && (srRows.length === 0 || settleRows.length === 0)) {
+          const err = new Error('Incomplete prior return revenue or settlement ledger entries');
+          err.code = 'AMBIGUOUS_RETURN_COGS';
+          throw err;
+        }
+        let srDebitCents = 0;
+        for (const row of srRows) {
+          const dCents = readMoneyCents(row, 'debitCents', 'debit');
+          const cCents = readMoneyCents(row, 'creditCents', 'credit');
+          if (!Number.isFinite(dCents) || !Number.isFinite(cCents) || dCents < 0 || cCents !== 0) {
+            const err = new Error('Invalid prior return SalesRevenue ledger entry');
+            err.code = 'AMBIGUOUS_RETURN_COGS';
+            throw err;
           }
+          srDebitCents += dCents;
+        }
+        let settleCreditCents = 0;
+        for (const row of settleRows) {
+          const dCents = readMoneyCents(row, 'debitCents', 'debit');
+          const cCents = readMoneyCents(row, 'creditCents', 'credit');
+          if (!Number.isFinite(dCents) || !Number.isFinite(cCents) || cCents < 0 || dCents !== 0) {
+            const err = new Error('Invalid prior return settlement ledger entry');
+            err.code = 'AMBIGUOUS_RETURN_COGS';
+            throw err;
+          }
+          settleCreditCents += cCents;
+        }
+        if (srDebitCents !== pr.docRefundCents || settleCreditCents !== pr.docRefundCents) {
+          const err = new Error(
+            'Prior return revenue/settlement ledger does not match return amount'
+          );
+          err.code = 'AMBIGUOUS_RETURN_COGS';
+          throw err;
+        }
+
+        const cogsRows = rLedger.filter(row => row.account === 'COGS');
+        const invRows = rLedger.filter(row => row.account === 'Inventory');
+        let docCogsCreditCents = 0;
+        for (const row of cogsRows) {
+          const dCents = readMoneyCents(row, 'debitCents', 'debit');
+          const cCents = readMoneyCents(row, 'creditCents', 'credit');
+          if (!Number.isFinite(dCents) || !Number.isFinite(cCents) || cCents < 0 || dCents !== 0) {
+            const err = new Error('Invalid prior return COGS ledger entry');
+            err.code = 'AMBIGUOUS_RETURN_COGS';
+            throw err;
+          }
+          docCogsCreditCents += cCents;
+        }
+        let docInvDebitCents = 0;
+        for (const row of invRows) {
+          const dCents = readMoneyCents(row, 'debitCents', 'debit');
+          const cCents = readMoneyCents(row, 'creditCents', 'credit');
+          if (!Number.isFinite(dCents) || !Number.isFinite(cCents) || dCents < 0 || cCents !== 0) {
+            const err = new Error('Invalid prior return Inventory ledger entry');
+            err.code = 'AMBIGUOUS_RETURN_COGS';
+            throw err;
+          }
+          docInvDebitCents += dCents;
+        }
+
+        priorLedgerCogsCents += docCogsCreditCents;
+        priorLedgerInvCents += docInvDebitCents;
+
+        if (cogsRows.length > 0 !== invRows.length > 0 || docCogsCreditCents !== docInvDebitCents) {
+          if (
+            docCogsCreditCents > salePostedCogsCents ||
+            docInvDebitCents > salePostedCogsCents ||
+            priorLedgerCogsCents > salePostedCogsCents ||
+            priorLedgerInvCents > salePostedCogsCents
+          ) {
+            const err = new Error('Prior returns have already over-reversed COGS in the ledger');
+            err.code = 'COGS_ALREADY_OVER_REVERSED';
+            throw err;
+          }
+          const err = new Error(
+            'Incomplete or unbalanced prior return COGS/Inventory ledger entries'
+          );
+          err.code = 'AMBIGUOUS_RETURN_COGS';
+          throw err;
         }
       }
 
@@ -524,12 +776,15 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         salePostedCogsCents,
         ceilToDinarCents(priorCumulativeCogsCents)
       );
-      if (priorLedgerCogsCents > salePostedCogsCents) {
+      if (priorLedgerCogsCents > salePostedCogsCents || priorLedgerInvCents > salePostedCogsCents) {
         const err = new Error('Prior returns have already over-reversed COGS in the ledger');
         err.code = 'COGS_ALREADY_OVER_REVERSED';
         throw err;
       }
-      if (priorLedgerCogsCents !== expectedPriorLedgerCogsCents) {
+      if (
+        priorLedgerCogsCents !== expectedPriorLedgerCogsCents ||
+        priorLedgerInvCents !== expectedPriorLedgerCogsCents
+      ) {
         const err = new Error('Ambiguous prior return COGS ledger entries');
         err.code = 'AMBIGUOUS_RETURN_COGS';
         throw err;
