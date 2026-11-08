@@ -1647,6 +1647,38 @@ describe('M4 Refund Parity', () => {
     expect(zeroRetRes.status).toBe(200);
     const zeroRetBody = await zeroRetRes.json();
     expect(zeroRetBody.document.details.items[0].lineCogsCents).toBe(0);
+
+    // (f) Unbalanced zero-cost sale ledger (Cash debit != SalesRevenue credit) is rejected
+    db.prepare(
+      "UPDATE ledger SET debit = 9, debitCents = 900 WHERE documentRef = ? AND account = 'Cash'"
+    ).run(zeroSaleId);
+    const unbalZeroRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: zeroSaleId,
+        items: [{ productId: pZero, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-slg-zero-unbal-' + Date.now(),
+      }),
+    });
+    expect(unbalZeroRes.status).toBe(400);
+    expect((await unbalZeroRes.json()).code).toBe('AMBIGUOUS_SALE_COGS');
+
+    // (g) Zero-cost sale with all sale ledger rows deleted is rejected
+    db.prepare('DELETE FROM ledger WHERE documentRef = ?').run(zeroSaleId);
+    const noLedgerZeroRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: zeroSaleId,
+        items: [{ productId: pZero, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-slg-zero-noled-' + Date.now(),
+      }),
+    });
+    expect(noLedgerZeroRes.status).toBe(400);
+    expect((await noLedgerZeroRes.json()).code).toBe('AMBIGUOUS_SALE_COGS');
   });
 
   it('28. Cancelled return history WITHOUT demonstrable reversal preserves excess-return safety and fails safely with full rollback', async () => {
@@ -1754,6 +1786,50 @@ describe('M4 Refund Parity', () => {
         .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = ?')
         .get(custId)
     ).toEqual(snapCust);
+
+    // (c) Partial reversal: reverse SalesRevenue/Cash and stock_ledger, but delete COGS/Inventory rows -> must still be rejected
+    const nowPartial = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const insLedPartial = db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    insLedPartial.run(
+      `LED-PREV-${ret1DocId}-SR`,
+      nowPartial,
+      'SalesRevenue',
+      0,
+      5,
+      'عكس إيراد فقط',
+      ret1DocId
+    );
+    insLedPartial.run(
+      `LED-PREV-${ret1DocId}-CASH`,
+      nowPartial,
+      'Cash',
+      5,
+      0,
+      'عكس نقدية فقط',
+      ret1DocId
+    );
+    db.prepare("DELETE FROM ledger WHERE documentRef = ? AND account IN ('COGS', 'Inventory')").run(
+      ret1DocId
+    );
+    db.prepare(
+      `INSERT INTO stock_ledger (product_id, location, qty_change, valuation_rate, voucher_type, voucher_ref, created_by)
+       VALUES (?, 'shop', ?, 1, 'Sales Return Cancel', ?, 'admin')`
+    ).run(pCancelUnrev, -0.5, ret1DocId);
+
+    const partialRevRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pCancelUnrev, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-canc-partial-rev-' + Date.now(),
+      }),
+    });
+    expect(partialRevRes.status).toBe(400);
+    expect((await partialRevRes.json()).code).toBe('AMBIGUOUS_RETURN_COGS');
   });
 
   it('29. Cancelled return history WITH demonstrable financial and inventory reversal allows subsequent valid return without over-reversing COGS', async () => {
@@ -1905,6 +1981,9 @@ describe('M4 Refund Parity', () => {
     const savedInvRow = db
       .prepare("SELECT * FROM ledger WHERE documentRef = ? AND account = 'Inventory'")
       .get(ret1DocId);
+    const savedSrRow = db
+      .prepare("SELECT * FROM ledger WHERE documentRef = ? AND account = 'SalesRevenue'")
+      .get(ret1DocId);
 
     // (a) Delete only Inventory row of ret1 (COGS credit row remains = 1 DA, so COGS-only check would miss this!)
     db.prepare("DELETE FROM ledger WHERE documentRef = ? AND account = 'Inventory'").run(ret1DocId);
@@ -1967,7 +2046,22 @@ describe('M4 Refund Parity', () => {
     );
     await checkRejectedWithRollback('missing-prior-sr');
 
-    // (c) Delete all ledger rows of ret1
+    // (c) Restore SalesRevenue row (all 4 ledger rows intact), delete stock_ledger row of ret1
+    db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      savedSrRow.id,
+      savedSrRow.date,
+      savedSrRow.account,
+      savedSrRow.debit,
+      savedSrRow.credit,
+      savedSrRow.description,
+      savedSrRow.documentRef
+    );
+    db.prepare('DELETE FROM stock_ledger WHERE voucher_ref = ?').run(ret1DocId);
+    await checkRejectedWithRollback('missing-prior-stock-ledger');
+
+    // (d) Delete all ledger rows of ret1
     db.prepare('DELETE FROM ledger WHERE documentRef = ?').run(ret1DocId);
     await checkRejectedWithRollback('missing-all-prior-ledger');
   });

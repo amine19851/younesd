@@ -432,7 +432,11 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
 
         const isCancelledStatus = r.status === 'cancelled' || r.status === 'ملغاة';
         if (isCancelledStatus) {
-          let reversalProven = docItemsValid;
+          const headerRefundCents = readMoneyCents(r, 'amountCents', 'amount');
+          let reversalProven =
+            docItemsValid &&
+            Number.isFinite(headerRefundCents) &&
+            headerRefundCents === docRefundCents;
           const rMeta = safeJsonParse(r.metadata, {});
           if (rMeta.refundMethod === 'credit' && origMetadata.customerId) {
             reversalProven = false;
@@ -484,7 +488,14 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
             const invT = acctTotals.get('Inventory');
             if (Boolean(cogsT) !== Boolean(invT)) {
               reversalProven = false;
-            } else if (cogsT && invT && cogsT.creditCents !== invT.debitCents) {
+            } else if (docLineCogsCents > 0 && (!cogsT || !invT || cogsT.creditCents <= 0)) {
+              reversalProven = false;
+            } else if (
+              cogsT &&
+              invT &&
+              (cogsT.creditCents !== invT.debitCents ||
+                cogsT.creditCents > ceilToDinarCents(docLineCogsCents))
+            ) {
               reversalProven = false;
             }
 
@@ -551,6 +562,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           id: r.id,
           docRefundCents,
           docLineCogsCents,
+          docItemQtyByProduct,
         });
       }
 
@@ -609,6 +621,33 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         err.code = 'AMBIGUOUS_SALE_COGS';
         throw err;
       }
+      let totalSaleDebitCents = 0;
+      let totalSaleCreditCents = 0;
+      let saleRevenueCreditCents = 0;
+      for (const r of saleLedgerRows) {
+        const dCents = readMoneyCents(r, 'debitCents', 'debit');
+        const cCents = readMoneyCents(r, 'creditCents', 'credit');
+        if (!Number.isFinite(dCents) || !Number.isFinite(cCents) || dCents < 0 || cCents < 0) {
+          const err = new Error('Invalid original sale ledger entry');
+          err.code = 'AMBIGUOUS_SALE_COGS';
+          throw err;
+        }
+        totalSaleDebitCents += dCents;
+        totalSaleCreditCents += cCents;
+        if (r.account === 'SalesRevenue') {
+          saleRevenueCreditCents += cCents - dCents;
+        }
+      }
+      const origDocAmountCents = readMoneyCents(origDoc, 'amountCents', 'amount');
+      if (
+        totalSaleDebitCents !== totalSaleCreditCents ||
+        (origDocAmountCents > 0 && saleRevenueCreditCents <= 0)
+      ) {
+        const err = new Error('Unbalanced or incomplete original sale ledger entries');
+        err.code = 'AMBIGUOUS_SALE_COGS';
+        throw err;
+      }
+
       const saleCogsRows = saleLedgerRows.filter(r => r.account === 'COGS');
       const saleInvRows = saleLedgerRows.filter(r => r.account === 'Inventory');
       if (
@@ -681,7 +720,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       let priorLedgerInvCents = 0;
       for (const pr of activePriorReturns) {
         const rLedger = getRetLedgerAllStmt.all(pr.id);
-        if (pr.docRefundCents > 0 && rLedger.length === 0) {
+        if ((pr.docRefundCents > 0 || pr.docLineCogsCents > 0) && rLedger.length === 0) {
           const err = new Error('Missing prior return ledger entries');
           err.code = 'AMBIGUOUS_RETURN_COGS';
           throw err;
@@ -769,6 +808,49 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           );
           err.code = 'AMBIGUOUS_RETURN_COGS';
           throw err;
+        }
+
+        let totalRetDebitCents = 0;
+        let totalRetCreditCents = 0;
+        for (const row of rLedger) {
+          totalRetDebitCents += readMoneyCents(row, 'debitCents', 'debit');
+          totalRetCreditCents += readMoneyCents(row, 'creditCents', 'credit');
+        }
+        if (totalRetDebitCents !== totalRetCreditCents) {
+          const err = new Error('Unbalanced prior return ledger entries');
+          err.code = 'AMBIGUOUS_RETURN_COGS';
+          throw err;
+        }
+
+        const prStockRows = getRetStockAllStmt.all(pr.id);
+        if (prStockRows.length === 0) {
+          const err = new Error('Missing prior return stock movement entries');
+          err.code = 'AMBIGUOUS_RETURN_COGS';
+          throw err;
+        }
+        const prStockByProd = new Map();
+        for (const sRow of prStockRows) {
+          const q = Number(sRow.qty_change);
+          if (!Number.isFinite(q) || q <= 0 || sRow.location !== 'shop') {
+            const err = new Error('Invalid prior return stock movement entry');
+            err.code = 'AMBIGUOUS_RETURN_COGS';
+            throw err;
+          }
+          const pk = String(sRow.product_id);
+          prStockByProd.set(pk, (prStockByProd.get(pk) || 0) + q);
+        }
+        if (prStockByProd.size !== pr.docItemQtyByProduct.size) {
+          const err = new Error('Incomplete prior return stock movement product entries');
+          err.code = 'AMBIGUOUS_RETURN_COGS';
+          throw err;
+        }
+        for (const [pk, expectedQty] of pr.docItemQtyByProduct.entries()) {
+          const recordedStockQty = prStockByProd.get(pk) || 0;
+          if (Math.abs(recordedStockQty - expectedQty) > EPS) {
+            const err = new Error('Mismatched prior return stock movement quantity');
+            err.code = 'AMBIGUOUS_RETURN_COGS';
+            throw err;
+          }
         }
       }
 
