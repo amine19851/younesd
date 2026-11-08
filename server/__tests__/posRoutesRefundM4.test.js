@@ -21,6 +21,11 @@ describe('M4 Refund Parity', () => {
   let productId;
 
   beforeAll(async () => {
+    console.log('[ISOLATION] db.name:', db.name);
+    expect(db.name.startsWith(os.tmpdir())).toBe(true);
+    expect(db.name).not.toContain('SuperPOS_home');
+    expect(db.name).not.toContain('SuperPOS_wt_cogs_1');
+
     // Start local HTTP server
     await new Promise(resolve => {
       testServer = app.listen(0, '127.0.0.1', () => {
@@ -33,8 +38,6 @@ describe('M4 Refund Parity', () => {
     token = jwt.sign({ uid: 1, username: 'admin', role: 'admin' }, process.env.JWT_SECRET);
 
     const uniqueBarcode = 'REF123-' + Date.now();
-    expect(db.name.startsWith(os.tmpdir())).toBe(true);
-    expect(db.name).not.toContain('SuperPOS_home');
     const info = db
       .prepare(
         'INSERT INTO products (name, buyPrice, sellPrice, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?)'
@@ -201,6 +204,31 @@ describe('M4 Refund Parity', () => {
         ],
       }),
       '{}'
+    );
+
+    const nowLegacy = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const insLegacyLedger = db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    insLegacyLedger.run(`LED-${saleId}-CASH`, nowLegacy, 'Cash', 40, 0, 'Legacy Sale', saleId);
+    insLegacyLedger.run(
+      `LED-${saleId}-SR`,
+      nowLegacy,
+      'SalesRevenue',
+      0,
+      40,
+      'Legacy Sale',
+      saleId
+    );
+    insLegacyLedger.run(`LED-${saleId}-COGS`, nowLegacy, 'COGS', 20, 0, 'Legacy COGS', saleId);
+    insLegacyLedger.run(
+      `LED-${saleId}-INV`,
+      nowLegacy,
+      'Inventory',
+      0,
+      20,
+      'Legacy Inventory',
+      saleId
     );
 
     const returnRes = await fetch(`${baseUrl}/api/returns`, {
@@ -1120,5 +1148,921 @@ describe('M4 Refund Parity', () => {
           .currentDebtCents
       ).toBe(debtAfterSale);
     }
+  });
+
+  it('23. Repeated partial returns (0.5 + 0.5 of 1-unit sale with 1 DA cost) do not over-reverse COGS in ledger and remain idempotent', async () => {
+    const prod1Info = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run('Prod 1DA Cost', 1, 10, 100, 1000, 'COGS-1DA-' + Date.now(), 10, 0);
+    const prod1DaId = prod1Info.lastInsertRowid;
+
+    // Original sale: 1 unit, cost 1 DA (100 cents), sell 10 DA (1000 cents)
+    const saleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: prod1DaId, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        idempotencyKey: 'chk-cogs-cap-1-' + Date.now(),
+      }),
+    });
+    expect(saleRes.status).toBe(200);
+    const saleDocId = (await saleRes.json()).document.id;
+
+    const saleCogsRow = db
+      .prepare("SELECT debit, credit FROM ledger WHERE documentRef = ? AND account = 'COGS'")
+      .get(saleDocId);
+    const saleInvRow = db
+      .prepare("SELECT debit, credit FROM ledger WHERE documentRef = ? AND account = 'Inventory'")
+      .get(saleDocId);
+    expect(saleCogsRow).toEqual({ debit: 1, credit: 0 });
+    expect(saleInvRow).toEqual({ debit: 0, credit: 1 });
+
+    // Return 1: 0.5 units
+    const ret1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleDocId,
+        items: [{ productId: prod1DaId, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-cogs-cap-1-' + Date.now(),
+      }),
+    });
+    expect(ret1Res.status).toBe(200);
+    const ret1Body = await ret1Res.json();
+    const ret1DocId = ret1Body.document.id;
+    expect(ret1Body.document.details.items[0].lineRefundCents).toBe(500);
+    expect(ret1Body.document.details.items[0].lineCogsCents).toBe(50);
+
+    // Return 2: remaining 0.5 units
+    const ret2IdemKey = 'ret-cogs-cap-2-' + Date.now();
+    const ret2Payload = {
+      originalDocId: saleDocId,
+      items: [{ productId: prod1DaId, returnQty: 0.5 }],
+      refundMethod: 'cash',
+      idempotencyKey: ret2IdemKey,
+    };
+    const ret2Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(ret2Payload),
+    });
+    expect(ret2Res.status).toBe(200);
+    const ret2Body = await ret2Res.json();
+    const ret2DocId = ret2Body.document.id;
+    expect(ret2Body.document.details.items[0].lineRefundCents).toBe(500);
+    expect(ret2Body.document.details.items[0].lineCogsCents).toBe(50);
+
+    // Replay Return 2 with same idempotencyKey -> zero duplicate writes
+    const ledgerCountBeforeReplay = db.prepare('SELECT COUNT(*) as c FROM ledger').get().c;
+    const ret2ReplayRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(ret2Payload),
+    });
+    expect(ret2ReplayRes.status).toBe(200);
+    const ret2ReplayBody = await ret2ReplayRes.json();
+    expect(ret2ReplayBody.duplicate).toBe(true);
+    expect(ret2ReplayBody.document.id).toBe(ret2DocId);
+    expect(db.prepare('SELECT COUNT(*) as c FROM ledger').get().c).toBe(ledgerCountBeforeReplay);
+
+    // Cumulative ledger COGS & Inventory reversal across both returns must equal the original sale (1 DZD), NOT 2 DZD
+    const retLedgerRows = db
+      .prepare(
+        "SELECT account, debit, credit FROM ledger WHERE documentRef IN (?, ?) AND account IN ('COGS', 'Inventory')"
+      )
+      .all(ret1DocId, ret2DocId);
+
+    const totalReversedCogsCredit = retLedgerRows
+      .filter(r => r.account === 'COGS')
+      .reduce((s, r) => s + r.credit - r.debit, 0);
+    const totalReversedInvDebit = retLedgerRows
+      .filter(r => r.account === 'Inventory')
+      .reduce((s, r) => s + r.debit - r.credit, 0);
+
+    expect(totalReversedCogsCredit).toBe(saleCogsRow.debit);
+    expect(totalReversedCogsCredit).toBe(1);
+    expect(totalReversedInvDebit).toBe(saleInvRow.credit);
+    expect(totalReversedInvDebit).toBe(1);
+
+    const finalStock = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(prod1DaId).shopStock;
+    expect(finalStock).toBe(10);
+  });
+
+  it('24. Controls: full return of 1 DA cost product reverses 1 DA exactly, and zero-cost product partial returns post 0 COGS', async () => {
+    const prod1Info = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run('Control 1DA Prod', 1, 10, 100, 1000, 'CTRL-1DA-' + Date.now(), 10, 0);
+    const ctrl1DaId = prod1Info.lastInsertRowid;
+
+    // (a) Full return in one request
+    const saleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: ctrl1DaId, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        idempotencyKey: 'chk-ctrl-full-1da-' + Date.now(),
+      }),
+    });
+    expect(saleRes.status).toBe(200);
+    const saleDocId = (await saleRes.json()).document.id;
+
+    const fullRetRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleDocId,
+        items: [{ productId: ctrl1DaId, returnQty: 1 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-ctrl-full-1da-' + Date.now(),
+      }),
+    });
+    expect(fullRetRes.status).toBe(200);
+    const fullRetDocId = (await fullRetRes.json()).document.id;
+    const fullRetCogs = db
+      .prepare("SELECT debit, credit FROM ledger WHERE documentRef = ? AND account = 'COGS'")
+      .get(fullRetDocId);
+    const fullRetInv = db
+      .prepare("SELECT debit, credit FROM ledger WHERE documentRef = ? AND account = 'Inventory'")
+      .get(fullRetDocId);
+    expect(fullRetCogs).toEqual({ debit: 0, credit: 1 });
+    expect(fullRetInv).toEqual({ debit: 1, credit: 0 });
+
+    // (b) Zero-cost product partial returns
+    const zeroProdInfo = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run('Zero Cost Prod', 0, 10, 0, 1000, 'ZERO-COST-' + Date.now(), 10, 0);
+    const zeroProdId = zeroProdInfo.lastInsertRowid;
+
+    const zeroSaleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: zeroProdId, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        idempotencyKey: 'chk-zero-cost-' + Date.now(),
+      }),
+    });
+    expect(zeroSaleRes.status).toBe(200);
+    const zeroSaleDocId = (await zeroSaleRes.json()).document.id;
+
+    const zRet1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: zeroSaleDocId,
+        items: [{ productId: zeroProdId, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-zero-cost-1-' + Date.now(),
+      }),
+    });
+    expect(zRet1Res.status).toBe(200);
+    const zRet1Doc = (await zRet1Res.json()).document;
+    expect(zRet1Doc.details.items[0].lineCogsCents).toBe(0);
+
+    const zRet2Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: zeroSaleDocId,
+        items: [{ productId: zeroProdId, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-zero-cost-2-' + Date.now(),
+      }),
+    });
+    expect(zRet2Res.status).toBe(200);
+    const zRet2Doc = (await zRet2Res.json()).document;
+    expect(zRet2Doc.details.items[0].lineCogsCents).toBe(0);
+
+    const zeroRetCogsRows = db
+      .prepare(
+        "SELECT * FROM ledger WHERE documentRef IN (?, ?) AND account IN ('COGS', 'Inventory')"
+      )
+      .all(zRet1Doc.id, zRet2Doc.id);
+    expect(zeroRetCogsRows.length).toBe(0);
+  });
+
+  it('25. Multi-item sale with fractional item costs returned across separate requests reverses exact sale COGS without over-reversing', async () => {
+    const pA = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run('Multi Item A', 1, 10, 100, 1000, 'MULTI-A-' + Date.now(), 20, 0).lastInsertRowid;
+    const pB = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run('Multi Item B', 1, 20, 100, 2000, 'MULTI-B-' + Date.now(), 20, 0).lastInsertRowid;
+
+    // Sell 0.5 of A (cost 50c, sell 5 DA) and 0.5 of B (cost 50c, sell 10 DA)
+    // Total sale cost = 100 cents -> sale posts COGS debit = 1 DA
+    const saleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [
+          { id: pA, qty: 0.5, isScale: true, subtotal: 5 },
+          { id: pB, qty: 0.5, isScale: true, subtotal: 10 },
+        ],
+        amountPaid: 15,
+        idempotencyKey: 'chk-multi-cogs-' + Date.now(),
+      }),
+    });
+    expect(saleRes.status).toBe(200);
+    const saleDocId = (await saleRes.json()).document.id;
+
+    const saleCogsRow = db
+      .prepare("SELECT debit, credit FROM ledger WHERE documentRef = ? AND account = 'COGS'")
+      .get(saleDocId);
+    expect(saleCogsRow).toEqual({ debit: 1, credit: 0 });
+
+    // Return 1: return Product A (0.5 units, lineCogsCents = 50)
+    const ret1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleDocId,
+        items: [{ productId: pA, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-multi-cogs-1-' + Date.now(),
+      }),
+    });
+    expect(ret1Res.status).toBe(200);
+    const ret1Body = await ret1Res.json();
+    const ret1DocId = ret1Body.document.id;
+    expect(ret1Body.document.details.items[0].lineRefundCents).toBe(500);
+    expect(ret1Body.document.details.items[0].lineCogsCents).toBe(50);
+
+    // Return 2: return Product B (0.5 units, lineCogsCents = 50)
+    const ret2Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleDocId,
+        items: [{ productId: pB, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-multi-cogs-2-' + Date.now(),
+      }),
+    });
+    expect(ret2Res.status).toBe(200);
+    const ret2Body = await ret2Res.json();
+    const ret2DocId = ret2Body.document.id;
+    expect(ret2Body.document.details.items[0].lineRefundCents).toBe(1000);
+    expect(ret2Body.document.details.items[0].lineCogsCents).toBe(50);
+
+    const retLedgerRows = db
+      .prepare(
+        "SELECT account, debit, credit FROM ledger WHERE documentRef IN (?, ?) AND account IN ('COGS', 'Inventory')"
+      )
+      .all(ret1DocId, ret2DocId);
+
+    const totalReversedCogsCredit = retLedgerRows
+      .filter(r => r.account === 'COGS')
+      .reduce((s, r) => s + r.credit - r.debit, 0);
+    const totalReversedInvDebit = retLedgerRows
+      .filter(r => r.account === 'Inventory')
+      .reduce((s, r) => s + r.debit - r.credit, 0);
+
+    expect(totalReversedCogsCredit).toBe(1);
+    expect(totalReversedInvDebit).toBe(1);
+  });
+
+  it('26. Legacy/corrupted return history that is already over-reversed or ambiguous is rejected without silent alteration', async () => {
+    const pCorrupt = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        'Corrupt History Prod',
+        1,
+        10,
+        100,
+        1000,
+        'CORR-1DA-' + Date.now(),
+        10,
+        0
+      ).lastInsertRowid;
+
+    const saleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: pCorrupt, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        idempotencyKey: 'chk-corrupt-hist-' + Date.now(),
+      }),
+    });
+    expect(saleRes.status).toBe(200);
+    const saleDocId = (await saleRes.json()).document.id;
+
+    // Return 1: 0.3 units (posts 1 DA COGS credit)
+    const ret1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleDocId,
+        items: [{ productId: pCorrupt, returnQty: 0.3 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-corrupt-hist-1-' + Date.now(),
+      }),
+    });
+    expect(ret1Res.status).toBe(200);
+    const ret1DocId = (await ret1Res.json()).document.id;
+
+    // Simulate legacy already-over-reversed state on ret1 in ledger (2 DA credit on a 1 DA sale)
+    db.prepare(
+      "UPDATE ledger SET credit = 2, creditCents = 200 WHERE documentRef = ? AND account = 'COGS'"
+    ).run(ret1DocId);
+
+    const docsBefore = db.prepare('SELECT COUNT(*) as c FROM documents').get().c;
+    const ledgerBefore = db.prepare('SELECT COUNT(*) as c FROM ledger').get().c;
+    const stockBefore = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(pCorrupt).shopStock;
+
+    // Attempt subsequent partial return -> must stop and reject rather than silently clamping
+    const ret2Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleDocId,
+        items: [{ productId: pCorrupt, returnQty: 0.3 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-corrupt-hist-2-' + Date.now(),
+      }),
+    });
+    const ret2Body = await ret2Res.json();
+    expect(ret2Res.status).toBe(400);
+    expect(ret2Body.success).toBe(false);
+    expect(ret2Body.code).toBe('COGS_ALREADY_OVER_REVERSED');
+
+    expect(db.prepare('SELECT COUNT(*) as c FROM documents').get().c).toBe(docsBefore);
+    expect(db.prepare('SELECT COUNT(*) as c FROM ledger').get().c).toBe(ledgerBefore);
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(pCorrupt).shopStock).toBe(
+      stockBefore
+    );
+  });
+
+  it('27. Missing or inconsistent original sale ledger (no sale ledger, missing COGS/Inventory, mismatched amounts) fails safely with full rollback, while valid zero-cost sale succeeds', async () => {
+    const pTest = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        'Sale Ledger Guard Prod',
+        1,
+        10,
+        100,
+        1000,
+        'SLG-1DA-' + Date.now(),
+        20,
+        0
+      ).lastInsertRowid;
+
+    const custId = db
+      .prepare(
+        'INSERT INTO customers (name, phone, currentDebt, currentDebtCents, creditBalance, creditBalanceCents) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('SLG Debtor', '0555999001', 50, 5000, 0, 0).lastInsertRowid;
+
+    const assertNoSideEffects = async (saleDocId, tag) => {
+      const snapDocs = db.prepare('SELECT COUNT(*) as c FROM documents').get().c;
+      const snapLedger = db.prepare('SELECT COUNT(*) as c FROM ledger').get().c;
+      const snapStockLedger = db.prepare('SELECT COUNT(*) as c FROM stock_ledger').get().c;
+      const snapStock = db
+        .prepare('SELECT shopStock FROM products WHERE id = ?')
+        .get(pTest).shopStock;
+      const snapCust = db
+        .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = ?')
+        .get(custId);
+
+      const res = await fetch(`${baseUrl}/api/returns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          originalDocId: saleDocId,
+          items: [{ productId: pTest, returnQty: 0.5 }],
+          refundMethod: 'cash',
+          idempotencyKey: `ret-slg-${tag}-${Date.now()}`,
+        }),
+      });
+      const body = await res.json();
+      expect(res.status).toBe(400);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('AMBIGUOUS_SALE_COGS');
+
+      expect(db.prepare('SELECT COUNT(*) as c FROM documents').get().c).toBe(snapDocs);
+      expect(db.prepare('SELECT COUNT(*) as c FROM ledger').get().c).toBe(snapLedger);
+      expect(db.prepare('SELECT COUNT(*) as c FROM stock_ledger').get().c).toBe(snapStockLedger);
+      expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(pTest).shopStock).toBe(
+        snapStock
+      );
+      expect(
+        db
+          .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = ?')
+          .get(custId)
+      ).toEqual(snapCust);
+    };
+
+    // Create a sale via checkout
+    const sale1Res = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: pTest, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        customerId: custId,
+        idempotencyKey: 'chk-slg-1-' + Date.now(),
+      }),
+    });
+    expect(sale1Res.status).toBe(200);
+    const sale1Id = (await sale1Res.json()).document.id;
+
+    // (a) Mismatched amounts in original sale ledger (COGS/Inventory = 2 DA instead of 1 DA)
+    db.prepare(
+      "UPDATE ledger SET debit = 2, debitCents = 200 WHERE documentRef = ? AND account = 'COGS'"
+    ).run(sale1Id);
+    await assertNoSideEffects(sale1Id, 'mismatch-cogs');
+
+    // Restore COGS to 1 DA, mismatch Inventory to 2 DA
+    db.prepare(
+      "UPDATE ledger SET debit = 1, debitCents = 100 WHERE documentRef = ? AND account = 'COGS'"
+    ).run(sale1Id);
+    db.prepare(
+      "UPDATE ledger SET credit = 2, creditCents = 200 WHERE documentRef = ? AND account = 'Inventory'"
+    ).run(sale1Id);
+    await assertNoSideEffects(sale1Id, 'mismatch-inv');
+
+    // (b) Missing Inventory row on original sale
+    db.prepare("DELETE FROM ledger WHERE documentRef = ? AND account = 'Inventory'").run(sale1Id);
+    await assertNoSideEffects(sale1Id, 'missing-inv');
+
+    // (c) Missing COGS row on original sale (while SalesRevenue/Cash remain)
+    db.prepare("DELETE FROM ledger WHERE documentRef = ? AND account = 'COGS'").run(sale1Id);
+    await assertNoSideEffects(sale1Id, 'missing-cogs');
+
+    // (d) No sale ledger rows at all
+    db.prepare('DELETE FROM ledger WHERE documentRef = ?').run(sale1Id);
+    await assertNoSideEffects(sale1Id, 'no-sale-ledger');
+
+    // (e) Valid zero-cost sale succeeds when sale ledger exists, and fails if all sale ledger rows are missing
+    const pZero = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run('Valid Zero Cost Prod', 0, 10, 0, 1000, 'SLG-ZERO-' + Date.now(), 10, 0).lastInsertRowid;
+
+    const zeroSaleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: pZero, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        idempotencyKey: 'chk-slg-zero-' + Date.now(),
+      }),
+    });
+    expect(zeroSaleRes.status).toBe(200);
+    const zeroSaleId = (await zeroSaleRes.json()).document.id;
+
+    const zeroRetRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: zeroSaleId,
+        items: [{ productId: pZero, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-slg-zero-ok-' + Date.now(),
+      }),
+    });
+    expect(zeroRetRes.status).toBe(200);
+    const zeroRetBody = await zeroRetRes.json();
+    expect(zeroRetBody.document.details.items[0].lineCogsCents).toBe(0);
+
+    // (f) Unbalanced zero-cost sale ledger (Cash debit != SalesRevenue credit) is rejected
+    db.prepare(
+      "UPDATE ledger SET debit = 9, debitCents = 900 WHERE documentRef = ? AND account = 'Cash'"
+    ).run(zeroSaleId);
+    const unbalZeroRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: zeroSaleId,
+        items: [{ productId: pZero, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-slg-zero-unbal-' + Date.now(),
+      }),
+    });
+    expect(unbalZeroRes.status).toBe(400);
+    expect((await unbalZeroRes.json()).code).toBe('AMBIGUOUS_SALE_COGS');
+
+    // (g) Zero-cost sale with all sale ledger rows deleted is rejected
+    db.prepare('DELETE FROM ledger WHERE documentRef = ?').run(zeroSaleId);
+    const noLedgerZeroRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: zeroSaleId,
+        items: [{ productId: pZero, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-slg-zero-noled-' + Date.now(),
+      }),
+    });
+    expect(noLedgerZeroRes.status).toBe(400);
+    expect((await noLedgerZeroRes.json()).code).toBe('AMBIGUOUS_SALE_COGS');
+  });
+
+  it('28. Cancelled return history WITHOUT demonstrable reversal preserves excess-return safety and fails safely with full rollback', async () => {
+    const pCancelUnrev = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        'Cancel Unrev Prod',
+        1,
+        10,
+        100,
+        1000,
+        'CANC-UNREV-' + Date.now(),
+        10,
+        0
+      ).lastInsertRowid;
+
+    const custId = db
+      .prepare(
+        'INSERT INTO customers (name, phone, currentDebt, currentDebtCents, creditBalance, creditBalanceCents) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('Cancel Unrev Debtor', '0555999002', 50, 5000, 0, 0).lastInsertRowid;
+
+    const saleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: pCancelUnrev, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        customerId: custId,
+        idempotencyKey: 'chk-canc-unrev-' + Date.now(),
+      }),
+    });
+    expect(saleRes.status).toBe(200);
+    const saleId = (await saleRes.json()).document.id;
+
+    // First partial return of 0.5 units
+    const ret1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pCancelUnrev, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-canc-unrev-1-' + Date.now(),
+      }),
+    });
+    expect(ret1Res.status).toBe(200);
+    const ret1DocId = (await ret1Res.json()).document.id;
+
+    // Mark ret1 as status='cancelled' WITHOUT reversing its ledger or stock_ledger entries
+    db.prepare("UPDATE documents SET status = 'cancelled' WHERE id = ?").run(ret1DocId);
+
+    const snapDocs = db.prepare('SELECT COUNT(*) as c FROM documents').get().c;
+    const snapLedger = db.prepare('SELECT COUNT(*) as c FROM ledger').get().c;
+    const snapStockLedger = db.prepare('SELECT COUNT(*) as c FROM stock_ledger').get().c;
+    const snapStock = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(pCancelUnrev).shopStock;
+    const snapCust = db
+      .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = ?')
+      .get(custId);
+
+    // (a) Excess return attempt (requesting 1.0 unit when 0.5 was already returned in unreversed cancelled return)
+    const excessRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pCancelUnrev, returnQty: 1 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-canc-unrev-excess-' + Date.now(),
+      }),
+    });
+    const excessBody = await excessRes.json();
+    expect(excessRes.status).toBe(400);
+    expect(excessBody.success).toBe(false);
+    expect(excessBody.error).toMatch(/Cumulative return exceeds sold qty/);
+
+    // (b) Remaining 0.5 unit return attempt must ALSO fail safely because ret1 reversal is not proven
+    const remRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pCancelUnrev, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-canc-unrev-rem-' + Date.now(),
+      }),
+    });
+    const remBody = await remRes.json();
+    expect(remRes.status).toBe(400);
+    expect(remBody.success).toBe(false);
+    expect(remBody.code).toBe('AMBIGUOUS_RETURN_COGS');
+
+    expect(db.prepare('SELECT COUNT(*) as c FROM documents').get().c).toBe(snapDocs);
+    expect(db.prepare('SELECT COUNT(*) as c FROM ledger').get().c).toBe(snapLedger);
+    expect(db.prepare('SELECT COUNT(*) as c FROM stock_ledger').get().c).toBe(snapStockLedger);
+    expect(
+      db.prepare('SELECT shopStock FROM products WHERE id = ?').get(pCancelUnrev).shopStock
+    ).toBe(snapStock);
+    expect(
+      db
+        .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = ?')
+        .get(custId)
+    ).toEqual(snapCust);
+
+    // (c) Partial reversal: reverse SalesRevenue/Cash and stock_ledger, but delete COGS/Inventory rows -> must still be rejected
+    const nowPartial = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const insLedPartial = db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    insLedPartial.run(
+      `LED-PREV-${ret1DocId}-SR`,
+      nowPartial,
+      'SalesRevenue',
+      0,
+      5,
+      'عكس إيراد فقط',
+      ret1DocId
+    );
+    insLedPartial.run(
+      `LED-PREV-${ret1DocId}-CASH`,
+      nowPartial,
+      'Cash',
+      5,
+      0,
+      'عكس نقدية فقط',
+      ret1DocId
+    );
+    db.prepare("DELETE FROM ledger WHERE documentRef = ? AND account IN ('COGS', 'Inventory')").run(
+      ret1DocId
+    );
+    db.prepare(
+      `INSERT INTO stock_ledger (product_id, location, qty_change, valuation_rate, voucher_type, voucher_ref, created_by)
+       VALUES (?, 'shop', ?, 1, 'Sales Return Cancel', ?, 'admin')`
+    ).run(pCancelUnrev, -0.5, ret1DocId);
+
+    const partialRevRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pCancelUnrev, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-canc-partial-rev-' + Date.now(),
+      }),
+    });
+    expect(partialRevRes.status).toBe(400);
+    expect((await partialRevRes.json()).code).toBe('AMBIGUOUS_RETURN_COGS');
+  });
+
+  it('29. Cancelled return history WITH demonstrable financial and inventory reversal allows subsequent valid return without over-reversing COGS', async () => {
+    const pCancelRev = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run('Cancel Rev Prod', 1, 10, 100, 1000, 'CANC-REV-' + Date.now(), 10, 0).lastInsertRowid;
+
+    const saleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: pCancelRev, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        idempotencyKey: 'chk-canc-rev-' + Date.now(),
+      }),
+    });
+    expect(saleRes.status).toBe(200);
+    const saleId = (await saleRes.json()).document.id;
+
+    // Return 1: 0.5 units (cash refund 5 DA, COGS reversal 1 DA)
+    const ret1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pCancelRev, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-canc-rev-1-' + Date.now(),
+      }),
+    });
+    expect(ret1Res.status).toBe(200);
+    const ret1DocId = (await ret1Res.json()).document.id;
+
+    // Record demonstrable financial (ledger) and inventory (stock_ledger) reversal for ret1
+    const nowRev = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const insLed = db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    insLed.run(`LED-REV-${ret1DocId}-SR`, nowRev, 'SalesRevenue', 0, 5, 'عكس مرتجع', ret1DocId);
+    insLed.run(`LED-REV-${ret1DocId}-CASH`, nowRev, 'Cash', 5, 0, 'عكس مرتجع', ret1DocId);
+    insLed.run(`LED-REV-${ret1DocId}-INV`, nowRev, 'Inventory', 0, 1, 'عكس تكلفة مرتجع', ret1DocId);
+    insLed.run(`LED-REV-${ret1DocId}-COGS`, nowRev, 'COGS', 1, 0, 'عكس تكلفة مرتجع', ret1DocId);
+
+    db.prepare('UPDATE products SET shopStock = shopStock - ? WHERE id = ?').run(0.5, pCancelRev);
+    db.prepare(
+      `INSERT INTO stock_ledger (product_id, location, qty_change, valuation_rate, voucher_type, voucher_ref, created_by)
+       VALUES (?, 'shop', ?, 1, 'Sales Return Cancel', ?, 'admin')`
+    ).run(pCancelRev, -0.5, ret1DocId);
+    db.prepare("UPDATE documents SET status = 'cancelled' WHERE id = ?").run(ret1DocId);
+
+    // Subsequent partial returns of 0.5 + 0.5 units now succeed and reverse at most 1 DA net COGS
+    const ret2Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pCancelRev, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-canc-rev-2-' + Date.now(),
+      }),
+    });
+    expect(ret2Res.status).toBe(200);
+    const ret2DocId = (await ret2Res.json()).document.id;
+
+    const ret3Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pCancelRev, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-canc-rev-3-' + Date.now(),
+      }),
+    });
+    expect(ret3Res.status).toBe(200);
+    const ret3DocId = (await ret3Res.json()).document.id;
+
+    const allRetLedger = db
+      .prepare(
+        "SELECT account, debit, credit FROM ledger WHERE documentRef IN (?, ?, ?) AND account IN ('COGS', 'Inventory')"
+      )
+      .all(ret1DocId, ret2DocId, ret3DocId);
+
+    const netCogsCredit = allRetLedger
+      .filter(r => r.account === 'COGS')
+      .reduce((s, r) => s + r.credit - r.debit, 0);
+    const netInvDebit = allRetLedger
+      .filter(r => r.account === 'Inventory')
+      .reduce((s, r) => s + r.debit - r.credit, 0);
+
+    expect(netCogsCredit).toBe(1);
+    expect(netInvDebit).toBe(1);
+    expect(
+      db.prepare('SELECT shopStock FROM products WHERE id = ?').get(pCancelRev).shopStock
+    ).toBe(10);
+  });
+
+  it('30. Missing or incomplete prior-return ledger evidence (missing Inventory pair, missing revenue/settlement, or missing all entries) is rejected with 400 and full rollback', async () => {
+    const pInc = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        'Incomplete Prior Prod',
+        1,
+        10,
+        100,
+        1000,
+        'INC-PRIOR-' + Date.now(),
+        10,
+        0
+      ).lastInsertRowid;
+
+    const custId = db
+      .prepare(
+        'INSERT INTO customers (name, phone, currentDebt, currentDebtCents, creditBalance, creditBalanceCents) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('Incomplete Prior Debtor', '0555999003', 50, 5000, 0, 0).lastInsertRowid;
+
+    const saleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: pInc, qty: 1, isScale: false, subtotal: 10 }],
+        amountPaid: 10,
+        customerId: custId,
+        idempotencyKey: 'chk-inc-prior-' + Date.now(),
+      }),
+    });
+    expect(saleRes.status).toBe(200);
+    const saleId = (await saleRes.json()).document.id;
+
+    // Return 1: 0.5 units
+    const ret1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId: pInc, returnQty: 0.5 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-inc-prior-1-' + Date.now(),
+      }),
+    });
+    expect(ret1Res.status).toBe(200);
+    const ret1DocId = (await ret1Res.json()).document.id;
+
+    const savedInvRow = db
+      .prepare("SELECT * FROM ledger WHERE documentRef = ? AND account = 'Inventory'")
+      .get(ret1DocId);
+    const savedSrRow = db
+      .prepare("SELECT * FROM ledger WHERE documentRef = ? AND account = 'SalesRevenue'")
+      .get(ret1DocId);
+
+    // (a) Delete only Inventory row of ret1 (COGS credit row remains = 1 DA, so COGS-only check would miss this!)
+    db.prepare("DELETE FROM ledger WHERE documentRef = ? AND account = 'Inventory'").run(ret1DocId);
+
+    const checkRejectedWithRollback = async tag => {
+      const snapDocs = db.prepare('SELECT COUNT(*) as c FROM documents').get().c;
+      const snapLedger = db.prepare('SELECT COUNT(*) as c FROM ledger').get().c;
+      const snapStockLedger = db.prepare('SELECT COUNT(*) as c FROM stock_ledger').get().c;
+      const snapStock = db
+        .prepare('SELECT shopStock FROM products WHERE id = ?')
+        .get(pInc).shopStock;
+      const snapCust = db
+        .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = ?')
+        .get(custId);
+
+      const res = await fetch(`${baseUrl}/api/returns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          originalDocId: saleId,
+          items: [{ productId: pInc, returnQty: 0.5 }],
+          refundMethod: 'cash',
+          idempotencyKey: `ret-inc-prior-${tag}-${Date.now()}`,
+        }),
+      });
+      const body = await res.json();
+      expect(res.status).toBe(400);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('AMBIGUOUS_RETURN_COGS');
+
+      expect(db.prepare('SELECT COUNT(*) as c FROM documents').get().c).toBe(snapDocs);
+      expect(db.prepare('SELECT COUNT(*) as c FROM ledger').get().c).toBe(snapLedger);
+      expect(db.prepare('SELECT COUNT(*) as c FROM stock_ledger').get().c).toBe(snapStockLedger);
+      expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(pInc).shopStock).toBe(
+        snapStock
+      );
+      expect(
+        db
+          .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = ?')
+          .get(custId)
+      ).toEqual(snapCust);
+    };
+
+    await checkRejectedWithRollback('missing-prior-inv');
+
+    // (b) Restore Inventory row, delete SalesRevenue row of ret1 (incomplete revenue/settlement pair)
+    db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      savedInvRow.id,
+      savedInvRow.date,
+      savedInvRow.account,
+      savedInvRow.debit,
+      savedInvRow.credit,
+      savedInvRow.description,
+      savedInvRow.documentRef
+    );
+    db.prepare("DELETE FROM ledger WHERE documentRef = ? AND account = 'SalesRevenue'").run(
+      ret1DocId
+    );
+    await checkRejectedWithRollback('missing-prior-sr');
+
+    // (c) Restore SalesRevenue row (all 4 ledger rows intact), delete stock_ledger row of ret1
+    db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      savedSrRow.id,
+      savedSrRow.date,
+      savedSrRow.account,
+      savedSrRow.debit,
+      savedSrRow.credit,
+      savedSrRow.description,
+      savedSrRow.documentRef
+    );
+    db.prepare('DELETE FROM stock_ledger WHERE voucher_ref = ?').run(ret1DocId);
+    await checkRejectedWithRollback('missing-prior-stock-ledger');
+
+    // (d) Delete all ledger rows of ret1
+    db.prepare('DELETE FROM ledger WHERE documentRef = ?').run(ret1DocId);
+    await checkRejectedWithRollback('missing-all-prior-ledger');
   });
 });

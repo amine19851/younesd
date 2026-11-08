@@ -358,6 +358,14 @@ describe('STOCK-LEDGER-1: Atomic Stock Ledger Entries, Fail-Closed Error Propaga
         JSON.stringify({ shiftId: 'shift-sl-test' })
       );
 
+      const insOrigSaleLedger = db.prepare(
+        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      insOrigSaleLedger.run(`LED-${docId}-CASH`, nowIso, 'Cash', 100, 0, 'Sale', docId);
+      insOrigSaleLedger.run(`LED-${docId}-SR`, nowIso, 'SalesRevenue', 0, 100, 'Sale', docId);
+      insOrigSaleLedger.run(`LED-${docId}-COGS`, nowIso, 'COGS', 50, 0, 'COGS', docId);
+      insOrigSaleLedger.run(`LED-${docId}-INV`, nowIso, 'Inventory', 0, 50, 'Inventory', docId);
+
       const originalRecord = dbModule.recordStockLedgerEntry;
       dbModule.recordStockLedgerEntry = () => {
         throw new InvalidStockLedgerInputError('ledger_write', 'Simulated failure on return');
