@@ -348,14 +348,70 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       const stockUpdates = [];
 
       // 3) Recompute on server
+      // Pre-aggregate requested quantities per productId
+      const requestedQtyByProduct = new Map();
       items.forEach(reqItem => {
         const { productId, returnQty } = reqItem;
         if (!productId || typeof returnQty !== 'number' || returnQty <= 0) {
           throw new Error('Invalid return item format');
         }
+        const prodKey = String(productId);
+        requestedQtyByProduct.set(prodKey, (requestedQtyByProduct.get(prodKey) || 0) + returnQty);
+      });
+
+      // Query prior returns for this sale document
+      const priorReturnDocs = db
+        .prepare("SELECT details FROM documents WHERE type = 'return'")
+        .all();
+      const priorReturnedByProduct = new Map();
+      for (const r of priorReturnDocs) {
+        try {
+          const d = JSON.parse(r.details || '{}');
+          if (d.originalDocId === originalDocId && Array.isArray(d.items)) {
+            d.items.forEach(it => {
+              if (it && it.productId) {
+                const k = String(it.productId);
+                priorReturnedByProduct.set(
+                  k,
+                  (priorReturnedByProduct.get(k) || 0) + (Number(it.returnQty) || 0)
+                );
+              }
+            });
+          }
+        } catch (error) {
+          console.warn('priorReturns JSON parse error (details):', error);
+        }
+      }
+
+      // Pre-validate aggregated return quantities against original sale quantities
+      for (const [prodKey, totalRequestedQty] of requestedQtyByProduct.entries()) {
+        const saleLines = origItems.filter(
+          d => String(d.id) === prodKey || String(d.productId) === prodKey
+        );
+        if (saleLines.length === 0) throw new Error(`Product ${prodKey} was not in original sale`);
+
+        let origQty = 0;
+        saleLines.forEach(line => {
+          origQty += line.qty || 1;
+        });
+
+        if (totalRequestedQty > origQty + EPS)
+          throw new Error(`Cannot return more than sold for product ${prodKey}`);
+
+        const priorQty = priorReturnedByProduct.get(prodKey) || 0;
+        if (priorQty + totalRequestedQty > origQty + EPS) {
+          throw new Error(`Cumulative return exceeds sold qty for product ${prodKey}`);
+        }
+      }
+
+      const runningReturnedByProduct = new Map();
+
+      items.forEach(reqItem => {
+        const { productId, returnQty } = reqItem;
+        const prodKey = String(productId);
 
         const saleLines = origItems.filter(
-          d => String(d.id) === String(productId) || String(d.productId) === String(productId)
+          d => String(d.id) === prodKey || String(d.productId) === prodKey
         );
         if (saleLines.length === 0)
           throw new Error(`Product ${productId} was not in original sale`);
@@ -384,28 +440,14 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           totalCostCents += mulCents(lCostCents, lQty);
         });
 
-        if (returnQty > originalQty + EPS)
-          throw new Error(`Cannot return more than sold for product ${productId}`);
-
-        const priorReturnDocs = db
-          .prepare("SELECT details FROM documents WHERE type = 'return'")
-          .all();
-        let priorReturnedQty = 0;
-        for (const r of priorReturnDocs) {
-          try {
-            const d = JSON.parse(r.details || '{}');
-            if (d.originalDocId === originalDocId && Array.isArray(d.items)) {
-              d.items.forEach(it => {
-                if (String(it.productId) === String(productId))
-                  priorReturnedQty += it.returnQty || 0;
-              });
-            }
-          } catch (error) {
-            console.warn('priorReturns JSON parse error (details):', error);
-          }
-        }
-
+        const basePrior = priorReturnedByProduct.get(prodKey) || 0;
+        const priorReturnedQty = basePrior + (runningReturnedByProduct.get(prodKey) || 0);
         const cumulativeQty = priorReturnedQty + returnQty;
+        runningReturnedByProduct.set(
+          prodKey,
+          (runningReturnedByProduct.get(prodKey) || 0) + returnQty
+        );
+
         if (cumulativeQty > originalQty + EPS) {
           throw new Error(`Cumulative return exceeds sold qty for product ${productId}`);
         }
