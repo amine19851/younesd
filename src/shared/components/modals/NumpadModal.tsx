@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Delete } from 'lucide-react';
 import { posSounds } from '../../utils/audioUtils';
@@ -29,27 +29,64 @@ export const NumpadModal = ({
     }
   }, [isOpen, initialValue]);
 
-  const handleKeyPress = (key: string) => {
+  const handleKeyPress = useCallback((key: string) => {
     posSounds.playAdd();
     if (key === 'C') {
       setValue('');
     } else if (key === 'DEL') {
       setValue((prev: string) => prev.slice(0, -1));
     } else if (key === '.') {
-      if (!value.includes('.')) setValue((prev: string) => prev + '.');
+      setValue((prev: string) => (prev.includes('.') ? prev : (prev || '0') + '.'));
+    } else if (key === '00') {
+      setValue((prev: string) => (prev === '0' || !prev ? '0' : prev + '00'));
     } else {
       setValue((prev: string) => (prev === '0' ? key : prev + key));
     }
-  };
+  }, []);
 
-  const handleConfirm = () => {
+  const handleConfirm = useCallback(() => {
     const num = parseFloat(value);
     if (!isNaN(num)) {
       onConfirm(num);
       posSounds.playSuccess();
     }
     onClose();
-  };
+  }, [value, onConfirm, onClose]);
+
+  // Keyboard navigation listener (BUG-POS-07: cashier numpad accessibility)
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        handleKeyPress(e.key);
+      } else if (e.key === '.' || e.key === ',') {
+        e.preventDefault();
+        if (isPrice) {
+          handleKeyPress('.');
+        }
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleKeyPress('DEL');
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        handleConfirm();
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        handleKeyPress('C');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isPrice, handleKeyPress, handleConfirm, onClose]);
 
   const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'C', '0', isPrice ? '.' : '00'];
 

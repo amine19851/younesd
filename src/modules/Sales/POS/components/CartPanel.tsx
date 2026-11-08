@@ -101,9 +101,14 @@ const CartItemRow = React.memo(
               }}
               title="تعديل السعر الفردي"
               aria-label={`تعديل السعر لـ ${item.name}`}
-              className="hover:text-indigo-600 hover:underline font-mono"
+              className="hover:text-indigo-600 hover:underline font-mono inline-flex items-center gap-1"
             >
-              {formatDZDPlain(itemPrice)} دج
+              {item.sellPrice && itemPrice !== toInt(item.sellPrice) && (
+                <span className="line-through text-slate-400 text-[10px]">
+                  {formatDZDPlain(toInt(item.sellPrice))}
+                </span>
+              )}
+              <span>{formatDZDPlain(itemPrice)} دج</span>
             </button>
             {toggleItemPriceMode && (
               <button
@@ -111,15 +116,31 @@ const CartItemRow = React.memo(
                   e.stopPropagation();
                   toggleItemPriceMode(item.cartItemId);
                 }}
-                title={item.isWholesale ? 'التحويل لسعر التجزئة' : 'التحويل لسعر الجملة'}
-                aria-label={`تبديل وضع السعر لـ ${item.name}`}
-                className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                title={
                   item.isWholesale
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-slate-200/70 text-slate-600 hover:bg-slate-300'
+                    ? 'التحويل لسعر التجزئة'
+                    : item.isSemiWholesale
+                      ? 'التحويل لسعر الجملة'
+                      : 'التحويل لسعر شبه الجملة أو الجملة'
+                }
+                aria-label={`تبديل وضع السعر لـ ${item.name}`}
+                className={`px-1.5 py-0.2 rounded text-[9px] font-bold transition-colors ${
+                  item.isWholesale
+                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                    : item.isSemiWholesale
+                      ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                      : item.isManualPrice
+                        ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                        : 'bg-slate-200/70 text-slate-600 hover:bg-slate-300'
                 }`}
               >
-                {item.isWholesale ? 'جملة' : 'تجزئة'}
+                {item.isWholesale
+                  ? 'جملة'
+                  : item.isSemiWholesale
+                    ? 'نصف جملة'
+                    : item.isManualPrice
+                      ? 'سعر خاص'
+                      : 'تجزئة'}
               </button>
             )}
           </div>
@@ -130,36 +151,53 @@ const CartItemRow = React.memo(
           <button
             onClick={e => {
               e.stopPropagation();
-              if (Math.abs(itemQty) <= 1) removeFromCart(item.cartItemId);
-              else updateQty(item.cartItemId, itemQty - (isNegative ? -1 : 1));
+              if (item.isScale) {
+                const cur = Math.abs(item.qty);
+                const next = Math.round((cur - 0.1) * 1000) / 1000;
+                if (next <= 0) removeFromCart(item.cartItemId);
+                else updateQty(item.cartItemId, isNegative ? -next : next);
+              } else {
+                if (Math.abs(itemQty) <= 1) removeFromCart(item.cartItemId);
+                else updateQty(item.cartItemId, itemQty - (isNegative ? -1 : 1));
+              }
             }}
-            title="تقليل الكمية"
+            title={item.isScale ? 'تقليل الوزن (0.1 كغ)' : 'تقليل الكمية'}
             aria-label={`تقليل كمية ${item.name}`}
             className="w-5 h-5 flex items-center justify-center rounded bg-slate-200/70 hover:bg-rose-100 text-slate-600 hover:text-rose-600 transition-colors"
           >
-            {Math.abs(itemQty) <= 1 ? <Trash2 size={11} /> : <Minus size={11} />}
+            {(item.isScale ? Math.abs(item.qty) <= 0.1 : Math.abs(itemQty) <= 1) ? (
+              <Trash2 size={11} />
+            ) : (
+              <Minus size={11} />
+            )}
           </button>
           <button
             onClick={e => {
               e.stopPropagation();
               setQtyEditItem(item);
             }}
-            title="تعديل الكمية يدوياً"
+            title={item.isScale ? 'تعديل الوزن يدوياً' : 'تعديل الكمية يدوياً'}
             aria-label={`تعديل كمية ${item.name} يدوياً`}
             className="font-mono font-black text-slate-800 hover:text-indigo-600 hover:underline min-w-[28px] text-center text-xs"
           >
             {item.isScale
               ? Math.abs(item.qty) < 1
-                ? item.qty.toFixed(3)
-                : item.qty
+                ? Number(Math.abs(item.qty).toFixed(3)).toString()
+                : Math.abs(item.qty)
               : Math.abs(itemQty)}
           </button>
           <button
             onClick={e => {
               e.stopPropagation();
-              updateQty(item.cartItemId, itemQty + (isNegative ? -1 : 1));
+              if (item.isScale) {
+                const cur = Math.abs(item.qty);
+                const next = Math.round((cur + 0.1) * 1000) / 1000;
+                updateQty(item.cartItemId, isNegative ? -next : next);
+              } else {
+                updateQty(item.cartItemId, itemQty + (isNegative ? -1 : 1));
+              }
             }}
-            title="زيادة الكمية"
+            title={item.isScale ? 'زيادة الوزن (0.1 كغ)' : 'زيادة الكمية'}
             aria-label={`زيادة كمية ${item.name}`}
             className="w-5 h-5 flex items-center justify-center rounded bg-slate-200/70 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 transition-colors"
           >
@@ -220,6 +258,7 @@ interface CartPanelProps {
   onOpenCashflow: () => void;
   reorderCart: (cart: CartItem[]) => void;
   isReturnMode: boolean;
+  onToggleReturnMode?: () => void;
   toggleItemPriceMode?: (id: string) => void;
   isDiscountOpen?: boolean;
   setIsDiscountOpen?: (val: boolean) => void;
@@ -244,6 +283,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   activeCartItemId,
   setActiveCartItemId,
   isReturnMode,
+  onToggleReturnMode,
   toggleItemPriceMode,
   isDiscountOpen,
   setIsDiscountOpen,
@@ -259,7 +299,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   const custCredit = toInt(selectedCustomer?.creditBalance ?? 0);
   const custName = selectedCustomer?.name ?? '';
   const custPhone = selectedCustomer?.phone ?? '';
-  const totalPieces = cart.reduce((s, it) => s + Math.abs(toInt(it.qty)), 0);
+  const totalPieces = cart.reduce((s, it) => s + (it.isScale ? 1 : Math.abs(toInt(it.qty))), 0);
 
   // Single dominant action label based on mode
   const primaryAction = (() => {
@@ -317,9 +357,21 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       {/* ── ZONE 1: Top Compact Customer & Mode Bar (38px) ─────────── */}
       <div className="bg-white border-b border-slate-200 px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 shadow-xs">
         {isReturnMode ? (
-          <div className="flex-1 flex items-center justify-center gap-1.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs">
-            <RotateCcw size={13} className="animate-spin" />
-            <span>⚠️ وضع الإرجاع نشط</span>
+          <div className="flex-1 flex items-center justify-between px-2.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs shadow-xs">
+            <div className="flex items-center gap-1.5">
+              <RotateCcw size={13} className="animate-spin" />
+              <span>⚠️ وضع الإرجاع نشط</span>
+            </div>
+            {onToggleReturnMode && (
+              <button
+                onClick={onToggleReturnMode}
+                className="bg-white/20 hover:bg-white/30 text-white text-[10px] px-2 py-0.5 rounded transition-colors"
+                title="إلغاء وضع الإرجاع"
+                aria-label="إلغاء وضع الإرجاع"
+              >
+                إلغاء الإرجاع
+              </button>
+            )}
           </div>
         ) : !selectedCustomer ? (
           <div className="flex-1 flex items-center gap-2">
@@ -335,7 +387,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               </kbd>
             </button>
             <button
-              onClick={onOpenCheckout}
+              onClick={onToggleReturnMode || onOpenCheckout}
               aria-label="تفعيل وضع الإرجاع (F3)"
               className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors border border-slate-200"
             >
@@ -537,12 +589,19 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         <NumpadModal
           isOpen={true}
           onClose={() => setQtyEditItem(null)}
-          title="تعديل الكمية"
-          initialValue={Math.abs(toInt(qtyEditItem.qty))}
+          title={qtyEditItem.isScale ? 'تعديل الوزن (كغ)' : 'تعديل الكمية'}
+          isPrice={Boolean(qtyEditItem.isScale)}
+          initialValue={
+            qtyEditItem.isScale ? Math.abs(qtyEditItem.qty) : Math.abs(toInt(qtyEditItem.qty))
+          }
           onConfirm={(val: number) => {
-            const finalVal = toInt(val);
-            if (finalVal > 0) updateQty(qtyEditItem.cartItemId, finalVal);
-            else removeFromCart(qtyEditItem.cartItemId);
+            const finalVal = qtyEditItem.isScale ? Math.round(val * 1000) / 1000 : toInt(val);
+            if (finalVal > 0) {
+              const sign = qtyEditItem.qty < 0 || isReturnMode ? -1 : 1;
+              updateQty(qtyEditItem.cartItemId, sign * finalVal);
+            } else {
+              removeFromCart(qtyEditItem.cartItemId);
+            }
             setQtyEditItem(null);
           }}
         />

@@ -17,6 +17,15 @@ interface CustomerSelectModalProps {
   onAddCustomer: (customer: Customer) => void;
 }
 
+const getCategoryLabel = (cat?: string | null) => {
+  if (!cat) return 'تجزئة';
+  const c = cat.trim().toLowerCase();
+  if (c === 'wholesale' || c === 'تاجر جملة' || c === 'جملة') return 'جملة';
+  if (c === 'semi_wholesale' || c === 'semi-wholesale' || c === 'شبه جملة' || c === 'نصف جملة')
+    return 'شبه جملة';
+  return 'تجزئة';
+};
+
 export const CustomerSelectModal = ({
   isOpen,
   onClose,
@@ -108,6 +117,22 @@ export const CustomerSelectModal = ({
                       className="w-full p-3 rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
                     />
                   </div>
+                  <div>
+                    <label className="block text-sm font-bold text-gray-700 mb-1">
+                      الفئة السعرية
+                    </label>
+                    <select
+                      value={newCustomer.category}
+                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                        setNewCustomer({ ...newCustomer, category: e.target.value })
+                      }
+                      className="w-full p-3 rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                    >
+                      <option value="retail">تجزئة (سعر عادي)</option>
+                      <option value="wholesale">تاجر جملة (سعر الجملة)</option>
+                      <option value="semi_wholesale">شبه جملة (سعر نصف الجملة)</option>
+                    </select>
+                  </div>
                   <div className="pt-4 flex gap-3">
                     <button
                       onClick={() => setIsAddingNew(false)}
@@ -187,7 +212,14 @@ export const CustomerSelectModal = ({
                     <div className="text-center py-10 text-gray-500">لا يوجد زبون مطابق للبحث</div>
                   ) : (
                     filteredCustomers.map((customer: Customer) => {
-                      const debt = customer.debt || 0;
+                      const debt =
+                        customer.debt && customer.debt > 0
+                          ? customer.debt
+                          : customer.currentDebt && customer.currentDebt > 0
+                            ? customer.currentDebt
+                            : customer.balance && customer.balance > 0
+                              ? customer.balance
+                              : 0;
                       const limit = customer.creditLimit || 0;
                       const availableCredit = limit > 0 ? limit - debt : 0;
                       const isOverLimit = limit > 0 && debt >= limit;
@@ -209,7 +241,7 @@ export const CustomerSelectModal = ({
                             <div className="text-sm text-gray-500 flex gap-4 mt-1">
                               <span>الهاتف: {customer.phone || 'غير متوفر'}</span>
                               <span className="text-blue-600">
-                                الفئة: {customer.category === 'wholesale' ? 'جملة' : 'تجزئة'}
+                                الفئة: {getCategoryLabel(customer.category)}
                               </span>
                             </div>
                           </div>
