@@ -361,24 +361,47 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
 
       // Query prior returns for this sale document
       const priorReturnDocs = db
-        .prepare("SELECT details FROM documents WHERE type = 'return'")
+        .prepare("SELECT id, status, details FROM documents WHERE type = 'return'")
         .all();
       const priorReturnedByProduct = new Map();
+      const priorReturnDocIds = [];
+      let recordedPriorLineCogsCents = 0;
+      let hasAmbiguousPriorReturn = false;
+
       for (const r of priorReturnDocs) {
+        if (r.status === 'cancelled') continue;
         try {
           const d = JSON.parse(r.details || '{}');
-          if (d.originalDocId === originalDocId && Array.isArray(d.items)) {
+          if (d.originalDocId === originalDocId) {
+            if (!Array.isArray(d.items)) {
+              hasAmbiguousPriorReturn = true;
+              continue;
+            }
+            priorReturnDocIds.push(r.id);
             d.items.forEach(it => {
-              if (it && it.productId) {
-                const k = String(it.productId);
-                priorReturnedByProduct.set(
-                  k,
-                  (priorReturnedByProduct.get(k) || 0) + (Number(it.returnQty) || 0)
-                );
+              const qtyNum = Number(it?.returnQty);
+              if (!it || !it.productId || !Number.isFinite(qtyNum) || qtyNum <= 0) {
+                hasAmbiguousPriorReturn = true;
+                return;
               }
+              const k = String(it.productId);
+              priorReturnedByProduct.set(k, (priorReturnedByProduct.get(k) || 0) + qtyNum);
+              if (it.lineCogsCents === undefined && it.lineCogs === undefined) {
+                hasAmbiguousPriorReturn = true;
+                return;
+              }
+              const itCogsCents = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
+              if (!Number.isFinite(itCogsCents) || itCogsCents < 0) {
+                hasAmbiguousPriorReturn = true;
+                return;
+              }
+              recordedPriorLineCogsCents += itCogsCents;
             });
           }
         } catch (error) {
+          if (String(r.details || '').includes(originalDocId)) {
+            hasAmbiguousPriorReturn = true;
+          }
           console.warn('priorReturns JSON parse error (details):', error);
         }
       }
@@ -402,6 +425,114 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         if (priorQty + totalRequestedQty > origQty + EPS) {
           throw new Error(`Cumulative return exceeds sold qty for product ${prodKey}`);
         }
+      }
+
+      // Validate original sale COGS and prior return COGS evidence across the whole invoice
+      const saleStatsByProduct = new Map();
+      let saleTotalCostCents = 0;
+      origItems.forEach(line => {
+        if (!line || line.cost === undefined) {
+          throw new Error('Original sale line missing cost');
+        }
+        const prodKey = String(line.id !== undefined ? line.id : line.productId);
+        const lQty = line.qty || 1;
+        const lCostCents = readJsonMoneyCents(line, 'costCents', 'cost');
+        if (!Number.isFinite(lCostCents) || lCostCents < 0) {
+          throw new Error('Original sale line missing cost');
+        }
+        const lineTotalCostCents = mulCents(lCostCents, lQty);
+        saleTotalCostCents += lineTotalCostCents;
+
+        const prev = saleStatsByProduct.get(prodKey) || { origQty: 0, totalCostCents: 0 };
+        prev.origQty += lQty;
+        prev.totalCostCents += lineTotalCostCents;
+        saleStatsByProduct.set(prodKey, prev);
+      });
+
+      const salePostedCogsCents = ceilToDinarCents(saleTotalCostCents);
+
+      const saleLedgerRows = db
+        .prepare(
+          'SELECT account, debit, credit, debitCents, creditCents FROM ledger WHERE documentRef = ?'
+        )
+        .all(originalDocId);
+      if (saleLedgerRows.length > 0) {
+        const saleCogsRows = saleLedgerRows.filter(r => r.account === 'COGS');
+        if (salePostedCogsCents > 0 && saleCogsRows.length === 0) {
+          const err = new Error('Ambiguous original sale COGS in ledger');
+          err.code = 'AMBIGUOUS_SALE_COGS';
+          throw err;
+        }
+        if (saleCogsRows.length > 0) {
+          let ledgerSaleCogsCents = 0;
+          for (const r of saleCogsRows) {
+            const dCents = readMoneyCents(r, 'debitCents', 'debit');
+            const cCents = readMoneyCents(r, 'creditCents', 'credit');
+            ledgerSaleCogsCents += dCents - cCents;
+          }
+          if (ledgerSaleCogsCents !== salePostedCogsCents) {
+            const err = new Error('Original sale ledger COGS does not match sale items cost');
+            err.code = 'AMBIGUOUS_SALE_COGS';
+            throw err;
+          }
+        }
+      }
+
+      if (hasAmbiguousPriorReturn) {
+        const err = new Error('Ambiguous prior return COGS history');
+        err.code = 'AMBIGUOUS_RETURN_COGS';
+        throw err;
+      }
+
+      let priorCumulativeCogsCents = 0;
+      for (const [prodKey, priorQty] of priorReturnedByProduct.entries()) {
+        const prodStats = saleStatsByProduct.get(prodKey);
+        if (!prodStats || priorQty > prodStats.origQty + EPS) {
+          const err = new Error('Ambiguous prior return product history');
+          err.code = 'AMBIGUOUS_RETURN_COGS';
+          throw err;
+        }
+        const prodPriorCogsCents =
+          priorQty >= prodStats.origQty - EPS
+            ? prodStats.totalCostCents
+            : Math.round((prodStats.totalCostCents * priorQty) / prodStats.origQty);
+        priorCumulativeCogsCents += prodPriorCogsCents;
+      }
+
+      if (recordedPriorLineCogsCents !== priorCumulativeCogsCents) {
+        const err = new Error('Prior return lineCogsCents does not match proportional sale cost');
+        err.code = 'AMBIGUOUS_RETURN_COGS';
+        throw err;
+      }
+
+      let priorLedgerCogsCents = 0;
+      if (priorReturnDocIds.length > 0) {
+        const getRetLedgerStmt = db.prepare(
+          "SELECT debit, credit, debitCents, creditCents FROM ledger WHERE documentRef = ? AND account = 'COGS'"
+        );
+        for (const rDocId of priorReturnDocIds) {
+          const cogsRows = getRetLedgerStmt.all(rDocId);
+          for (const row of cogsRows) {
+            const dCents = readMoneyCents(row, 'debitCents', 'debit');
+            const cCents = readMoneyCents(row, 'creditCents', 'credit');
+            priorLedgerCogsCents += cCents - dCents;
+          }
+        }
+      }
+
+      const expectedPriorLedgerCogsCents = Math.min(
+        salePostedCogsCents,
+        ceilToDinarCents(priorCumulativeCogsCents)
+      );
+      if (priorLedgerCogsCents > salePostedCogsCents) {
+        const err = new Error('Prior returns have already over-reversed COGS in the ledger');
+        err.code = 'COGS_ALREADY_OVER_REVERSED';
+        throw err;
+      }
+      if (priorLedgerCogsCents !== expectedPriorLedgerCogsCents) {
+        const err = new Error('Ambiguous prior return COGS ledger entries');
+        err.code = 'AMBIGUOUS_RETURN_COGS';
+        throw err;
       }
 
       const runningReturnedByProduct = new Map();
@@ -512,8 +643,18 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         stockUpdates.push({ productId, returnQty, cost: fromCents(avgCostCents) });
       });
 
+      const afterCumulativeCogsCents = priorCumulativeCogsCents + cogsAmountCents;
+      const targetCumulativeLedgerCogsCents = Math.min(
+        salePostedCogsCents,
+        ceilToDinarCents(afterCumulativeCogsCents)
+      );
+      const currentLedgerCogsCents = Math.max(
+        0,
+        targetCumulativeLedgerCogsCents - priorLedgerCogsCents
+      );
+
       const refundAmount = fromCents(refundAmountCents);
-      const cogsAmount = fromCents(ceilToDinarCents(cogsAmountCents));
+      const cogsAmount = fromCents(currentLedgerCogsCents);
 
       const docId = 'DOC-RET-' + crypto.randomUUID();
       const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -718,6 +859,9 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     if (
       error.code === 'RETURN_PERIOD_EXPIRED' ||
       error.code === 'INVOICE_CANCELLED' ||
+      error.code === 'COGS_ALREADY_OVER_REVERSED' ||
+      error.code === 'AMBIGUOUS_RETURN_COGS' ||
+      error.code === 'AMBIGUOUS_SALE_COGS' ||
       validationMsgs.includes(error.message) ||
       /^Product .* was not in original sale$/.test(error.message) ||
       /^Cannot return more than sold/.test(error.message) ||
