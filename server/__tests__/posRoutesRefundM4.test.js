@@ -33,6 +33,8 @@ describe('M4 Refund Parity', () => {
     token = jwt.sign({ uid: 1, username: 'admin', role: 'admin' }, process.env.JWT_SECRET);
 
     const uniqueBarcode = 'REF123-' + Date.now();
+    expect(db.name.startsWith(os.tmpdir())).toBe(true);
+    expect(db.name).not.toContain('SuperPOS_home');
     const info = db
       .prepare(
         'INSERT INTO products (name, buyPrice, sellPrice, barcode, shopStock, warehouseStock) VALUES (?, ?, ?, ?, ?, ?)'
@@ -750,5 +752,187 @@ describe('M4 Refund Parity', () => {
       .get(debtorId);
     expect(updatedCust.currentDebtCents).toBe(3000);
     expect(updatedCust.currentDebt).toBe(30);
+  });
+
+  it('16. Duplicate product lines in return request exceeding sold qty -> rejected with 400 and atomic rollback', async () => {
+    const custInfo = db
+      .prepare(
+        'INSERT INTO customers (name, phone, currentDebt, currentDebtCents, creditBalance, creditBalanceCents) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('DupReturn Customer', '0555111222', 100, 10000, 0, 0);
+    const debtorId = custInfo.lastInsertRowid;
+
+    const prodBefore = db.prepare('SELECT shopStock FROM products WHERE id = ?').get(productId);
+    const initialStock = prodBefore.shopStock;
+
+    // Sell 1 unit
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1, isScale: false, subtotal: 20 }],
+        amountPaid: 20,
+        customerId: debtorId,
+        idempotencyKey: 'chk-dup-ret-1-' + Date.now(),
+      }),
+    });
+    expect(checkoutRes.status).toBe(200);
+    const checkoutBody = await checkoutRes.json();
+    const saleId = checkoutBody.document.id;
+
+    const docsCountAfterSale = db.prepare('SELECT COUNT(*) as c FROM documents').get().c;
+    const ledgerCountAfterSale = db.prepare('SELECT COUNT(*) as c FROM ledger').get().c;
+    const stockLedgerCountAfterSale = db.prepare('SELECT COUNT(*) as c FROM stock_ledger').get().c;
+    const stockAfterSale = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(productId).shopStock;
+    const debtAfterSale = db
+      .prepare('SELECT currentDebtCents FROM customers WHERE id = ?')
+      .get(debtorId).currentDebtCents;
+
+    expect(stockAfterSale).toBe(initialStock - 1);
+
+    // Attempt return with two lines for the same productId (1 unit each -> total 2, sold was 1)
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [
+          { productId, returnQty: 1 },
+          { productId, returnQty: 1 },
+        ],
+        refundMethod: 'cash',
+        idempotencyKey: 'ret-dup-fail-' + Date.now(),
+      }),
+    });
+
+    const returnBody = await returnRes.json();
+    expect(returnRes.status).toBe(400);
+    expect(returnBody.success).toBe(false);
+
+    // Verify atomic rollback: no new documents, ledger, or stock_ledger entries
+    const docsCountAfterReturn = db.prepare('SELECT COUNT(*) as c FROM documents').get().c;
+    const ledgerCountAfterReturn = db.prepare('SELECT COUNT(*) as c FROM ledger').get().c;
+    const stockLedgerCountAfterReturn = db
+      .prepare('SELECT COUNT(*) as c FROM stock_ledger')
+      .get().c;
+    const stockAfterReturn = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(productId).shopStock;
+    const debtAfterReturn = db
+      .prepare('SELECT currentDebtCents FROM customers WHERE id = ?')
+      .get(debtorId).currentDebtCents;
+
+    expect(docsCountAfterReturn).toBe(docsCountAfterSale);
+    expect(ledgerCountAfterReturn).toBe(ledgerCountAfterSale);
+    expect(stockLedgerCountAfterReturn).toBe(stockLedgerCountAfterSale);
+    expect(stockAfterReturn).toBe(stockAfterSale);
+    expect(debtAfterReturn).toBe(debtAfterSale);
+  });
+
+  it('17. Control: single line return with 1 unit succeeds', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 1, isScale: false, subtotal: 20 }],
+        amountPaid: 20,
+        idempotencyKey: 'chk-ctrl-ret-1-' + Date.now(),
+      }),
+    });
+    expect(checkoutRes.status).toBe(200);
+    const saleId = (await checkoutRes.json()).document.id;
+
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 1 }],
+        idempotencyKey: 'ret-ctrl-ok-' + Date.now(),
+      }),
+    });
+
+    const returnBody = await returnRes.json();
+    expect(returnRes.status).toBe(200);
+    expect(returnBody.success).toBe(true);
+  });
+
+  it('18. Duplicate product lines in single return within sold qty (sell 2, two lines of 1 unit each) -> succeeds', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 2, isScale: false, subtotal: 40 }],
+        amountPaid: 40,
+        idempotencyKey: 'chk-dup-valid-' + Date.now(),
+      }),
+    });
+    expect(checkoutRes.status).toBe(200);
+    const saleId = (await checkoutRes.json()).document.id;
+
+    const returnRes = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [
+          { productId, returnQty: 1 },
+          { productId, returnQty: 1 },
+        ],
+        idempotencyKey: 'ret-dup-valid-ok-' + Date.now(),
+      }),
+    });
+
+    const returnBody = await returnRes.json();
+    expect(returnRes.status).toBe(200);
+    expect(returnBody.success).toBe(true);
+    expect(returnBody.document.details.items.length).toBe(2);
+    expect(returnBody.document.amount).toBe(40);
+  });
+
+  it('19. Earlier partial return, then duplicate lines exceeding remaining qty -> rejected with 400', async () => {
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: productId, qty: 2, isScale: false, subtotal: 40 }],
+        amountPaid: 40,
+        idempotencyKey: 'chk-prior-partial-' + Date.now(),
+      }),
+    });
+    expect(checkoutRes.status).toBe(200);
+    const saleId = (await checkoutRes.json()).document.id;
+
+    // Earlier partial return: 1 unit returned (remaining returnable = 1)
+    const return1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [{ productId, returnQty: 1 }],
+        idempotencyKey: 'ret-prior-part-1-' + Date.now(),
+      }),
+    });
+    expect(return1Res.status).toBe(200);
+
+    // Attempt second return with two lines of 1 unit each (total requested = 2, but only 1 remains)
+    const return2Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleId,
+        items: [
+          { productId, returnQty: 1 },
+          { productId, returnQty: 1 },
+        ],
+        idempotencyKey: 'ret-prior-part-2-fail-' + Date.now(),
+      }),
+    });
+
+    const return2Body = await return2Res.json();
+    expect(return2Res.status).toBe(400);
+    expect(return2Body.success).toBe(false);
   });
 });
