@@ -348,9 +348,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       const stockUpdates = [];
 
       // 3) Recompute on server
-      // Pre-aggregate requested quantities per productId (and per line id if provided)
+      // Pre-aggregate requested quantities per productId
       const requestedQtyByProduct = new Map();
-      const requestedQtyByLine = new Map();
       items.forEach(reqItem => {
         const { productId, returnQty } = reqItem;
         if (!productId || typeof returnQty !== 'number' || returnQty <= 0) {
@@ -358,12 +357,6 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         }
         const prodKey = String(productId);
         requestedQtyByProduct.set(prodKey, (requestedQtyByProduct.get(prodKey) || 0) + returnQty);
-
-        const lineId = reqItem.originalLineId || reqItem.lineId;
-        if (lineId) {
-          const lineKey = String(lineId);
-          requestedQtyByLine.set(lineKey, (requestedQtyByLine.get(lineKey) || 0) + returnQty);
-        }
       });
 
       // Query prior returns for this sale document
