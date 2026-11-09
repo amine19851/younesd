@@ -85,6 +85,8 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
       dir="rtl"
     >

@@ -2,20 +2,29 @@ import { notify } from '../../../shared/notify';
 import { useEffect, useState } from 'react';
 import { CartsAPI } from '../../../api/client';
 import { useStore } from '../../../store/useStore';
-import type { HeldCart } from '../../../shared/types';
+import type { HeldCart, CartItem } from '../../../shared/types';
 import { toCents, fromCents, addCents, mulCents } from '../../../core/financial/money';
+import { ChevronDown, ChevronUp, ShoppingBag, User, Clock, Play, Trash2 } from 'lucide-react';
+
 type HeldCartsPanelProps = {
   isOpen: boolean;
   onClose: () => void;
-  onResume: (cart: HeldCart) => void;
+  onResume: (cart: HeldCart, mode?: 'replace' | 'merge') => void;
+  activeCartItemsCount?: number;
 };
 
-export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsPanelProps) {
+export default function HeldCartsPanel({
+  isOpen,
+  onClose,
+  onResume,
+  activeCartItemsCount = 0,
+}: HeldCartsPanelProps) {
   const heldCarts = useStore(state => state.heldCarts);
   const setHeldCarts = useStore(state => state.setHeldCarts);
   const customers = useStore(state => state.customers);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expandedCartId, setExpandedCartId] = useState<HeldCart['id'] | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -44,45 +53,114 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, setHeldCarts]);
 
-  const handleResume = async (cart: HeldCart) => {
-    const res = await CartsAPI.resume(String(cart.id));
-    if (!res?.ok) {
-      notify.error(
-        res?.code === 'ALREADY_RESOLVED'
-          ? 'تم استئناف أو إلغاء هذه السلة مسبقاً من جهاز آخر'
-          : 'تعذر استئناف السلة'
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  const executeResume = async (cart: HeldCart, mode: 'replace' | 'merge' = 'replace') => {
+    if (activeCartItemsCount > 0 && mode === 'replace') {
+      const confirmed = await notify.confirm(
+        'السلة الحالية تحتوي على أصناف. هل تريد استبدالها بالسلة المعلقة؟'
       );
-      setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
-      return;
+      if (!confirmed) return;
     }
-    onResume(cart);
+
+    const isLocalCart = String(cart.id).startsWith('local_');
+    if (!isLocalCart) {
+      try {
+        const res = await CartsAPI.resume(String(cart.id));
+        if (!res?.ok) {
+          notify.error(
+            res?.code === 'ALREADY_RESOLVED'
+              ? 'تم استئناف أو إلغاء هذه السلة مسبقاً من جهاز آخر'
+              : 'تعذر استئناف السلة'
+          );
+          setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
+          return;
+        }
+      } catch {
+        // Offline fallback: allow resuming locally cached held cart
+      }
+    }
+
+    if (mode === 'merge') {
+      onResume(cart, 'merge');
+    } else {
+      onResume(cart);
+    }
     setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
     onClose();
   };
 
   const handleCancel = async (cartId: HeldCart['id']) => {
     if (!(await notify.confirm('هل تريد إلغاء هذه السلة المعلقة نهائياً؟'))) return;
-    const res = await CartsAPI.cancel(String(cartId));
-    if (res?.ok) setHeldCarts(prev => prev.filter(c => c.id !== cartId));
+    const isLocalCart = String(cartId).startsWith('local_');
+    if (isLocalCart) {
+      setHeldCarts(prev => prev.filter(c => c.id !== cartId));
+      return;
+    }
+    try {
+      const res = await CartsAPI.cancel(String(cartId));
+      if (res?.ok) setHeldCarts(prev => prev.filter(c => c.id !== cartId));
+    } catch {
+      setHeldCarts(prev => prev.filter(c => c.id !== cartId));
+    }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div dir="rtl" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-lg rounded-2xl bg-neutral-900 p-5 text-white shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-bold">السلات المعلقة</h2>
-          <button onClick={onClose} className="text-neutral-400 hover:text-white">
+    <div
+      role="dialog"
+      aria-modal="true"
+      dir="rtl"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4"
+    >
+      <div className="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-slate-800 dark:text-white shadow-2xl">
+        <div className="mb-5 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400">
+              <ShoppingBag className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-black text-slate-800 dark:text-white">السلات المعلقة</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                إجمالي السلات المحفوظة: {heldCarts.length}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="إغلاق"
+            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200 transition-colors"
+          >
             ✕
           </button>
         </div>
-        {loading ? <p className="text-neutral-400">جارٍ التحديث من السيرفر...</p> : null}
-        {error ? <p className="text-amber-400">{error}</p> : null}
-        {!loading && heldCarts.length === 0 ? (
-          <p className="text-neutral-400">لا توجد سلات معلقة حالياً.</p>
+
+        {loading ? (
+          <p className="text-xs font-bold text-slate-500 mb-3">جارٍ التحديث من السيرفر...</p>
         ) : null}
-        <div className="max-h-96 space-y-2 overflow-y-auto">
+        {error ? (
+          <div className="mb-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 px-3 py-2 text-xs font-bold text-amber-700 dark:text-amber-300">
+            {error}
+          </div>
+        ) : null}
+        {!loading && heldCarts.length === 0 ? (
+          <div className="py-10 text-center">
+            <p className="text-slate-400 font-bold">لا توجد سلات معلقة حالياً.</p>
+          </div>
+        ) : null}
+
+        <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
           {heldCarts.map(cart => {
             const totalCents = cart.cart.reduce(
               (sum, item) => addCents(sum, mulCents(item.qty, toCents(item.price))),
@@ -92,53 +170,106 @@ export default function HeldCartsPanel({ isOpen, onClose, onResume }: HeldCartsP
             const customerName =
               cart.customer?.name ||
               (cart.customer?.id ? customers.find(c => c.id === cart.customer?.id)?.name : null);
+            const isExpanded = expandedCartId === cart.id;
+
             return (
               <div
                 key={cart.id}
-                className="flex items-center justify-between rounded-lg bg-neutral-800 p-3"
+                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 p-3.5 transition-all hover:border-indigo-300 dark:hover:border-indigo-700"
               >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-white">
-                      {cart.cart.length} صنف — {total.toFixed(2)} دج
-                    </span>
-                    {customerName ? (
-                      <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-xs font-medium text-indigo-300">
-                        {customerName}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="font-black text-sm text-slate-800 dark:text-white">
+                        {cart.cart.length} صنف — {total.toFixed(2)} دج
                       </span>
-                    ) : (
-                      <span className="rounded bg-neutral-700 px-2 py-0.5 text-xs text-neutral-400">
-                        زبون عام
+                      {customerName ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800 px-2 py-0.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                          <User className="w-3 h-3" />
+                          {customerName}
+                        </span>
+                      ) : (
+                        <span className="rounded-lg bg-slate-200/70 dark:bg-slate-700 px-2 py-0.5 text-xs font-bold text-slate-600 dark:text-slate-300">
+                          زبون عام
+                        </span>
+                      )}
+                      {String(cart.id).startsWith('local_') && (
+                        <span className="rounded-lg bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                          محلي (Offline)
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {new Date(cart.timestamp).toLocaleTimeString('ar-DZ', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}{' '}
+                        —{' '}
+                        {new Date(cart.timestamp).toLocaleDateString('ar-DZ', {
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                        })}
                       </span>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCartId(isExpanded ? null : cart.id)}
+                        className="inline-flex items-center gap-0.5 text-indigo-600 dark:text-indigo-400 font-bold hover:underline"
+                      >
+                        <span>{isExpanded ? 'إخفاء الأصناف' : 'معاينة الأصناف'}</span>
+                        {isExpanded ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
                   </div>
-                  <p className="text-xs text-neutral-400">
-                    {new Date(cart.timestamp).toLocaleTimeString('ar-DZ', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}{' '}
-                    —{' '}
-                    {new Date(cart.timestamp).toLocaleDateString('ar-DZ', {
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                    })}
-                  </p>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activeCartItemsCount > 0 && (
+                      <button
+                        onClick={() => executeResume(cart, 'merge')}
+                        title="دمج أصناف هذه السلة مع السلة الحالية"
+                        className="rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
+                      >
+                        دمج
+                      </button>
+                    )}
+                    <button
+                      onClick={() => executeResume(cart, 'replace')}
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm transition-colors"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>استئناف</span>
+                    </button>
+                    <button
+                      onClick={() => handleCancel(cart.id)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>إلغاء</span>
+                    </button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => handleResume(cart)}
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-bold"
-                  >
-                    استئناف
-                  </button>
-                  <button
-                    onClick={() => handleCancel(cart.id)}
-                    className="rounded-lg bg-red-600/80 px-3 py-1.5 text-sm font-bold"
-                  >
-                    إلغاء
-                  </button>
-                </div>
+
+                {isExpanded && (
+                  <div className="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80 space-y-1">
+                    {cart.cart.map((item: CartItem, idx: number) => (
+                      <div
+                        key={item.cartItemId || `${item.id}-${idx}`}
+                        className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900/60 px-2.5 py-1.5 rounded-lg"
+                      >
+                        <span className="font-bold truncate max-w-[220px]">{item.name}</span>
+                        <span className="font-mono text-slate-500">
+                          {item.qty} × {Number(item.price).toFixed(2)} دج
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
