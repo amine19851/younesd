@@ -796,7 +796,8 @@ describe('Task Q-41: Invoice Cancellation Full Atomic Reversal', () => {
       .prepare('INSERT INTO products (name, buyPrice, sellPrice, shopStock) VALUES (?, 10, 20, 20)')
       .run('Prod T13');
     const productId = prodRes.lastInsertRowid;
-    const today = new Date().toISOString().substring(0, 10);
+    const { getTodayAlgiers } = require('../services/profitService');
+    const today = getTodayAlgiers();
 
     // Sale 1: valid posted sale
     await request(app)

@@ -659,9 +659,9 @@ export default function POSModule({
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1">
             <kbd className="bg-slate-800 text-emerald-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
-              Enter
+              F4 / Enter
             </kbd>
-            <span>دفع نقدي فوري</span>
+            <span>إتمام البيع</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">

@@ -209,5 +209,37 @@ describe('POS Modernization Wave 3 Suite (HeldCarts, Shifts, Denominations, Acce
       const zrDialog = screen.getByRole('dialog');
       expect(zrDialog.getAttribute('aria-modal')).toBe('true');
     });
+
+    it('closes CashFlowModal and ZReportModal when Escape key is pressed', () => {
+      const onCfClose = vi.fn();
+      const { unmount } = render(
+        <CashFlowModal isOpen={true} onClose={onCfClose} onConfirm={vi.fn()} />
+      );
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+      expect(onCfClose).toHaveBeenCalledTimes(1);
+      unmount();
+
+      const onZrClose = vi.fn();
+      render(
+        <ZReportModal
+          isOpen={true}
+          onClose={onZrClose}
+          zReport={{
+            shiftId: 's-1',
+            cashier: 'Admin',
+            openedAt: '2026-11-09T08:00:00Z',
+            closedAt: '2026-11-09T16:00:00Z',
+            openingCashCents: 100000,
+            closingCashCents: 200000,
+            expectedCashCents: 200000,
+            cashDiffCents: 0,
+            salesCount: 5,
+            totalSalesCents: 100000,
+          }}
+        />
+      );
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+      expect(onZrClose).toHaveBeenCalledTimes(1);
+    });
   });
 });
