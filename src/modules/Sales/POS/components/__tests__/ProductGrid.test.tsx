@@ -305,4 +305,94 @@ describe('ProductGrid', () => {
 
     expect(screen.getByText('نفد')).toBeInTheDocument();
   });
+
+  /* ─── 13. التنقل بالأسهم واختيار منتج بـ Enter ─── */
+  it('التنقل بـ ArrowDown واختيار المنتج بـ Enter يُضيف المنتج ويُبقي التحديد لإضافة المزيد', () => {
+    const { onProductSelect } = renderProductGrid();
+    const searchInput = screen.getByPlaceholderText('ابحث بالاسم أو امسح الباركود...');
+
+    // 1. الضغط على ArrowDown لتحديد أول منتج
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+
+    // كارت كوفي يجب أن يحصل على تنسيق التحديد (border-indigo-500/80)
+    const tiles = screen.getAllByTestId('product-tile');
+    expect(tiles[0]!.className).toContain('border-indigo-500/80');
+
+    // 2. الضغط على Enter لإضافة المنتج المكتشف للسلة
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    expect(onProductSelect).toHaveBeenCalledTimes(1);
+    expect(onProductSelect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'كوفي' }),
+      1,
+      false
+    );
+
+    // 3. التحديد يظل نشطاً، وضغط Enter ثانية يُضيف حبة أخرى (+1)
+    expect(tiles[0]!.className).toContain('border-indigo-500/80');
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    expect(onProductSelect).toHaveBeenCalledTimes(2);
+  });
+
+  /* ─── 14. ArrowUp في الصف الأول يُعيد التركيز لحقل البحث ─── */
+  it('ArrowUp في الصف الأول يُعيد التحديد لحقل البحث', () => {
+    renderProductGrid();
+    const searchInput = screen.getByPlaceholderText('ابحث بالاسم أو امسح الباركود...');
+
+    // النزول لأول عنصر
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    const tiles = screen.getAllByTestId('product-tile');
+    expect(tiles[0]!.className).toContain('border-indigo-500/80');
+
+    // الصعود للأعلى بـ ArrowUp يجب أن يلغي التحديد (-1)
+    fireEvent.keyDown(searchInput, { key: 'ArrowUp' });
+    expect(tiles[0]!.className).not.toContain('border-indigo-500/80');
+  });
+
+  /* ─── 15. السهمان يميناً ويساراً لا يعترضان الكتابة عند عدم وجود تحديد ─── */
+  it('ArrowLeft و ArrowRight لا يتم اعتراضهما عندما لا يكون هناك منتج محدد', () => {
+    renderProductGrid();
+    const searchInput = screen.getByPlaceholderText('ابحث بالاسم أو امسح الباركود...');
+
+    const leftEvent = new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true });
+    searchInput.dispatchEvent(leftEvent);
+    expect(leftEvent.defaultPrevented).toBe(false);
+
+    const rightEvent = new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true });
+    searchInput.dispatchEvent(rightEvent);
+    expect(rightEvent.defaultPrevented).toBe(false);
+  });
+
+  /* ─── 16. Enter مع وجود عدة نتائج بحث يُحدد أول منتج ─── */
+  it('الضغط على Enter مع نتائج بحث متعددة وبدون تحديد مسبق يُحدد أول نتيجة', async () => {
+    renderProductGrid();
+    const searchInput = screen.getByPlaceholderText('ابحث بالاسم أو امسح الباركود...');
+
+    // كتابة نص بحث يطابق أكثر من منتج ('ي' يطابق 'كوفي' و 'شاي')
+    await act(async () => {
+      fireEvent.change(searchInput, { target: { value: 'ي' } });
+      await new Promise(r => setTimeout(r, 350));
+    });
+
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    const tiles = screen.getAllByTestId('product-tile');
+    expect(tiles[0]!.className).toContain('border-indigo-500/80');
+  });
+
+  /* ─── 17. Enter لمنتج نافد المخزون مع allowNegativeStock=false لا يُضاف ─── */
+  it('Enter لمنتج نافد المخزون مع allowNegativeStock=false لا يستدعي onProductSelect', () => {
+    const outProduct = makeProduct({ id: 10, name: 'شاي نافد', shopStock: 0 });
+    const { onProductSelect } = renderProductGrid({
+      products: [outProduct],
+      allowNegativeStock: false,
+    });
+    const searchInput = screen.getByPlaceholderText('ابحث بالاسم أو امسح الباركود...');
+
+    // تحديد المنتج
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    // ضغط Enter
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    expect(onProductSelect).not.toHaveBeenCalled();
+  });
 });
