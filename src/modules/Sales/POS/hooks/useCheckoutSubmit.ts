@@ -73,6 +73,15 @@ export function useCheckoutSubmit({
       const totalPaid =
         cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
 
+      const isDebtSettlement =
+        cartLogic.total === 0 && (advancePayment > 0 || cardPaid > 0) && !!selectedCustomer;
+
+      if (cartLogic.cart.length === 0 && !isDebtSettlement) {
+        posSounds.playError();
+        notify.warning('السلة فارغة. يرجى إضافة منتجات قبل إتمام عملية البيع.');
+        return;
+      }
+
       if (
         (cartLogic.paymentMethod === 'credit' ||
           (cartLogic.paymentMethod === 'split' && cartLogic.total > totalPaid)) &&
@@ -103,7 +112,6 @@ export function useCheckoutSubmit({
       const newDocId = `DOC-${cartLogic.total < 0 ? 'RET' : 'SALE'}-${now}`;
 
       const isNetReturn = cartLogic.total < 0;
-      const isDebtSettlement = cartLogic.total === 0 && (advancePayment > 0 || cardPaid > 0);
 
       if (
         cartLogic.paymentMethod === 'cash' &&

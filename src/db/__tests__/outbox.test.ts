@@ -222,6 +222,26 @@ describe('outbox.ts - Offline Queue & Sync', () => {
     expect(first?.status).toBe('deadletter');
   });
 
+  it('400 مع رسالة خطأ تفصيلية من الخادم تُحفظ بدقة في lastError', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    await enqueue({ endpoint: '/api/checkout', method: 'POST', payload: { cart: [] } });
+    vi.stubGlobal('navigator', { onLine: true });
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: 'المخزون غير كافٍ للمنتج' }),
+    });
+
+    await flushOutbox();
+    const store = mockedDb._getStore();
+    const item = store[0];
+    expect(item).toBeDefined();
+    expect(item?.status).toBe('failed');
+    expect(item?.lastError).toContain('المخزون غير كافٍ للمنتج');
+    expect(item?.lastError).toContain('Client 400');
+  });
+
   it('409 Conflict -> already processed on server, safely drops', async () => {
     vi.stubGlobal('navigator', { onLine: false });
     await enqueue({ endpoint: '/api/checkout', method: 'POST', payload: { test: 1 } });
