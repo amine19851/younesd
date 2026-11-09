@@ -14,7 +14,7 @@ interface CustomerSelectModalProps {
   onClose: () => void;
   customers: Customer[];
   onSelectCustomer: (customer: Customer) => void;
-  onAddCustomer: (customer: Customer) => void;
+  onAddCustomer: (customer: Customer) => void | boolean | Promise<void | boolean>;
 }
 
 const getCategoryLabel = (cat?: string | null) => {
@@ -77,6 +77,9 @@ export const CustomerSelectModal = ({
         e.preventDefault();
         setHighlightedIndex(prev => Math.max(prev - 1, 0));
       } else if (e.key === 'Enter') {
+        if (e.target instanceof HTMLElement && e.target.closest('button')) {
+          return;
+        }
         const selected = filteredCustomers[highlightedIndex];
         if (selected) {
           e.preventDefault();
@@ -106,6 +109,8 @@ export const CustomerSelectModal = ({
     <AnimatePresence>
       {isOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm"
           dir="rtl"
         >
@@ -195,7 +200,7 @@ export const CustomerSelectModal = ({
                       إلغاء
                     </button>
                     <button
-                      onClick={() => {
+                      onClick={async () => {
                         if (!newCustomer.name.trim()) {
                           notify.warning('يرجى إدخال اسم الزبون');
                           return;
@@ -212,15 +217,25 @@ export const CustomerSelectModal = ({
                           loyaltyPoints: 0,
                           lifetimeValue: 0,
                         };
-                        onAddCustomer(customerData);
-                        posSounds.playSuccess();
-                        setIsAddingNew(false);
-                        setNewCustomer({
-                          name: '',
-                          phone: '',
-                          creditLimit: 50000,
-                          category: 'retail',
-                        });
+                        try {
+                          const res = onAddCustomer(customerData);
+                          if (res && typeof (res as Promise<unknown>).then === 'function') {
+                            const awaited = await res;
+                            if (awaited === false) return;
+                          } else if (res === false) {
+                            return;
+                          }
+                          posSounds.playSuccess();
+                          setIsAddingNew(false);
+                          setNewCustomer({
+                            name: '',
+                            phone: '',
+                            creditLimit: 50000,
+                            category: 'retail',
+                          });
+                        } catch {
+                          // errors handled in onAddCustomer
+                        }
                       }}
                       className="flex-1 p-3 rounded-xl font-bold text-white bg-blue-600 hover:bg-blue-700 transition-colors"
                     >

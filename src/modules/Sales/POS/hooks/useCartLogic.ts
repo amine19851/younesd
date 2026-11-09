@@ -1,5 +1,5 @@
 import { logger } from '../../../../shared/utils/logger';
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 export type PriceMode = 'retail' | 'wholesale';
 export type PaymentMethod = 'cash' | 'credit' | 'split';
 import type { Product, CartItem } from '../../../../shared/types';
@@ -39,10 +39,19 @@ export const useCartLogic = (customerCategory?: string | null) => {
     localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
   }, [cart]);
 
+  const prevCustomerCategoryRef = useRef<string | null | undefined>(customerCategory);
+
   // Auto-apply pricing tier based on customer category (wholesale / semi-wholesale / retail)
   useEffect(() => {
-    if (!customerCategory) return;
-    const cat = customerCategory.trim().toLowerCase();
+    const prevCategory = prevCustomerCategoryRef.current;
+    prevCustomerCategoryRef.current = customerCategory;
+
+    const cat = typeof customerCategory === 'string' ? customerCategory.trim().toLowerCase() : '';
+    // On initial mount with no customer selected, preserve any saved cart tier states
+    if (!cat && prevCategory === customerCategory) {
+      return;
+    }
+
     const isWholesale = cat === 'wholesale' || cat === 'تاجر جملة' || cat === 'جملة';
     const isSemiWholesale =
       cat === 'semi_wholesale' ||
@@ -50,41 +59,58 @@ export const useCartLogic = (customerCategory?: string | null) => {
       cat === 'شبه جملة' ||
       cat === 'نصف جملة';
 
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCart((prev: CartItem[]) =>
-      prev.map((item: CartItem) => {
-        if (item.isScale || item.isManualPrice) return item;
+    setCart((prev: CartItem[]) => {
+      let changed = false;
+      const next = prev.map((item: CartItem) => {
+        if (item.isScale || item.isManualPrice || item.barcode === '999999999') return item;
         if (isWholesale) {
-          return {
-            ...item,
-            isWholesale: true,
-            isSemiWholesale: false,
-            price: item.wholesalePrice || item.sellPrice,
-          };
+          const targetPrice = item.wholesalePrice || item.sellPrice;
+          if (!item.isWholesale || item.isSemiWholesale || item.price !== targetPrice) {
+            changed = true;
+            return {
+              ...item,
+              isWholesale: true,
+              isSemiWholesale: false,
+              price: targetPrice,
+            };
+          }
+          return item;
         }
         if (isSemiWholesale) {
+          const targetPrice = item.semiWholesalePrice || item.wholesalePrice || item.sellPrice;
+          if (item.isWholesale || !item.isSemiWholesale || item.price !== targetPrice) {
+            changed = true;
+            return {
+              ...item,
+              isWholesale: false,
+              isSemiWholesale: true,
+              price: targetPrice,
+            };
+          }
+          return item;
+        }
+        // Normal retail (or customer cleared) — only reset items that were in wholesale/semi-wholesale tier
+        if (item.isWholesale || item.isSemiWholesale) {
+          changed = true;
           return {
             ...item,
             isWholesale: false,
-            isSemiWholesale: true,
-            price: item.semiWholesalePrice || item.wholesalePrice || item.sellPrice,
+            isSemiWholesale: false,
+            price: item.sellPrice,
           };
         }
-        return {
-          ...item,
-          isWholesale: false,
-          isSemiWholesale: false,
-          price: item.sellPrice,
-        };
-      })
-    );
+        return item;
+      });
+      return changed ? next : prev;
+    });
   }, [customerCategory]);
 
   const addToCart = useCallback(
     (product: Product, qty: number = 1, isScale: boolean = false, customPrice?: number) => {
       setCart((prev: CartItem[]) => {
         const actualQty = isReturnMode ? -qty : qty;
-        const cat = (customerCategory || '').trim().toLowerCase();
+        const cat =
+          typeof customerCategory === 'string' ? customerCategory.trim().toLowerCase() : '';
         const isWholesaleCat = cat === 'wholesale' || cat === 'تاجر جملة' || cat === 'جملة';
         const isSemiWholesaleCat =
           cat === 'semi_wholesale' ||
@@ -109,6 +135,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
               qty: actualQty,
               price: customPrice ?? (isScale ? product.sellPrice : tierPrice),
               isScale,
+              isManualPrice: customPrice !== undefined,
               isWholesale: false,
               isSemiWholesale: false,
             } as CartItem),

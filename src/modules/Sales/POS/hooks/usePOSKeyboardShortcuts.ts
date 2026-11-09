@@ -56,6 +56,15 @@ export function usePOSKeyboardShortcuts({
       // Defensive guard against non-string keys
       if (typeof e.key !== 'string') return;
 
+      // CRITICAL: Block all global shortcuts if any modal is open
+      if (
+        isAnyModalOpenRef.current ||
+        (typeof document !== 'undefined' &&
+          Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]')))
+      ) {
+        return;
+      }
+
       const currentCart = cartLogicRef.current?.cart || [];
       const activeId = activeCartItemIdRef.current;
       const targetInput =

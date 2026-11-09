@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -116,14 +116,15 @@ export const CheckoutModal = ({
   const card = cardReceived || 0;
   const effectivePaid = isSplit ? cash + card : cash;
 
-  const subtotalBeforeDiscount =
-    cart && cart.length > 0
-      ? cart.reduce((acc, it) => {
-          const itemPrice = it.sellPrice ?? it.price ?? 0;
-          return acc + itemPrice * it.qty;
-        }, 0)
-      : total;
-  const appliedDiscount = subtotalBeforeDiscount > total ? subtotalBeforeDiscount - total : 0;
+  const subtotalBeforeDiscount = useMemo(() => {
+    if (!cart || cart.length === 0) return total;
+    return cart.reduce((acc, it) => {
+      // Baseline is always the active cart line price (retail, wholesale, or manually overridden)
+      const itemPrice = it.price ?? it.sellPrice ?? 0;
+      return acc + itemPrice * it.qty;
+    }, 0);
+  }, [cart, total]);
+  const appliedDiscount = Math.max(0, Math.round((subtotalBeforeDiscount - total) * 100) / 100);
 
   useEffect(() => {
     if (isOpen) {
@@ -269,6 +270,8 @@ export const CheckoutModal = ({
     <AnimatePresence>
       {isOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6"
           dir="rtl"
         >
