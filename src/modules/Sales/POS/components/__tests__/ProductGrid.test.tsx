@@ -395,4 +395,27 @@ describe('ProductGrid', () => {
 
     expect(onProductSelect).not.toHaveBeenCalled();
   });
+
+  /* ─── 18. التنقل بالأسهم يتوسع تلقائياً عند تجاوز displayLimit المبدئي ─── */
+  it('التنقل بـ ArrowDown يتوسع تلقائياً لتحميل المزيد من المنتجات عند الوصول لأسفل الدفعة المعروضة', () => {
+    // إنشاء 35 منتجاً (الحد الأولي المعروض هو 25)
+    const manyProducts = Array.from({ length: 35 }, (_, i) =>
+      makeProduct({ id: i + 1, name: `منتج تجريبي ${i + 1}` })
+    );
+    renderProductGrid({ products: manyProducts });
+    const searchInput = screen.getByPlaceholderText('ابحث بالاسم أو امسح الباركود...');
+
+    // في البداية تُعرض 25 بطاقة فقط
+    let tiles = screen.getAllByTestId('product-tile');
+    expect(tiles.length).toBe(25);
+
+    // النزول المتكرر بـ ArrowDown حتى تجاوز الحد 25
+    for (let i = 0; i < 28; i++) {
+      fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    }
+
+    // الآن توسع displayLimit وتحملت جميع الـ 35 منتجاً
+    tiles = screen.getAllByTestId('product-tile');
+    expect(tiles.length).toBe(35);
+  });
 });
