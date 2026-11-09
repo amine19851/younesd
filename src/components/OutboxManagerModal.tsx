@@ -299,9 +299,11 @@ export function OutboxManagerModal({ isOpen, onClose, lang = 'ar' }: OutboxManag
                       )}
                     </div>
                     {item.lastError && (
-                      <div className="text-[11px] text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 p-2 rounded-lg flex items-center gap-1.5 mt-1 border border-rose-100 dark:border-rose-900/30">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{item.lastError}</span>
+                      <div className="text-[11px] text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 p-2 rounded-lg flex items-start gap-1.5 mt-1 border border-rose-100 dark:border-rose-900/30">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span className="break-words leading-relaxed font-sans">
+                          {item.lastError}
+                        </span>
                       </div>
                     )}
                   </div>

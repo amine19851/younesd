@@ -169,6 +169,10 @@ export async function flushOutbox(): Promise<void> {
 
         // other 4xx (400/404/422...) → retry a few times, then quarantine.
         if (res.status >= 400 && res.status < 500) {
+          const body = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+          const serverReason = body?.error || body?.message || body?.code || '';
+          const detail = serverReason ? ` (${serverReason})` : '';
+
           const nextRetries = item.retries + 1;
           const permanent = nextRetries >= MAX_CLIENT_RETRIES;
           if (permanent && item.rollback?.type === 'cancel_invoice') {
@@ -179,7 +183,7 @@ export async function flushOutbox(): Promise<void> {
           await db.outbox.update(item.id!, {
             status: permanent ? 'deadletter' : 'failed',
             retries: nextRetries,
-            lastError: `Client ${res.status}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
+            lastError: `Client ${res.status}${detail}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
             updatedAt: Date.now(),
           });
           continue;

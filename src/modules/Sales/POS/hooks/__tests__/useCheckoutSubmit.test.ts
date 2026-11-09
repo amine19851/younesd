@@ -218,6 +218,18 @@ describe('useCheckoutSubmit', () => {
     expect(posSounds.playError).toHaveBeenCalledOnce();
   });
 
+  /* ─── 3ب. سلة فارغة بدون تسوية دين → تُرفض ─── */
+  it('سلة فارغة بدون تسوية دين: يُطلق تحذيراً ولا يستدعي enqueue', async () => {
+    const cartLogic = makeCartLogic({ cart: [], total: 0, cashReceived: 0 });
+    const props = makeProps({ selectedCustomer: null, cartLogic });
+
+    await runCheckout(props);
+
+    expect(notify.warning).toHaveBeenCalledOnce();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(posSounds.playError).toHaveBeenCalledOnce();
+  });
+
   /* ─── 4. بيع آجل مع زبون → ينشئ ديناً ─── */
   it('بيع آجل مع زبون: يستدعي enqueue مع paymentMethod=credit ويُحدّث الزبون', async () => {
     const customer = makeCustomer({ debt: 0, creditBalance: 0 });
