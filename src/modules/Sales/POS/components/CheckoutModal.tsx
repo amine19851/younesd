@@ -119,9 +119,8 @@ export const CheckoutModal = ({
   const subtotalBeforeDiscount = useMemo(() => {
     if (!cart || cart.length === 0) return total;
     return cart.reduce((acc, it) => {
-      // For wholesale / semi-wholesale items, baseline is wholesale tier price, NOT retail sellPrice
-      const itemPrice =
-        it.isWholesale || it.isSemiWholesale ? (it.price ?? 0) : (it.sellPrice ?? it.price ?? 0);
+      // Baseline is always the active cart line price (retail, wholesale, or manually overridden)
+      const itemPrice = it.price ?? it.sellPrice ?? 0;
       return acc + itemPrice * it.qty;
     }, 0);
   }, [cart, total]);

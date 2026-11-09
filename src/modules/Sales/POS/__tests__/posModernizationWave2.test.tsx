@@ -95,8 +95,8 @@ describe('POS Modernization Wave 2 Suite', () => {
     });
 
     it('displays discount breakdown in ledger when cart has discounts applied', () => {
-      // cart subtotal before discount: 650 * 2 = 1300, total = 1200 -> discount = 100
-      render(<CheckoutModal {...baseProps} />);
+      // cart subtotal before discount: 600 * 2 = 1200, total = 1100 -> discount = 100
+      render(<CheckoutModal {...baseProps} total={1100} />);
       expect(screen.getByText('الخصم المطبق على الفاتورة:')).toBeDefined();
     });
   });

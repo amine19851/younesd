@@ -235,13 +235,41 @@ describe('POS Review Fixes Wave 2b Suite (6 Audit Findings)', () => {
       expect(result.current.cart[0]?.price).toBe(100);
       expect(result.current.cart[0]?.isWholesale).toBe(false);
     });
+
+    it('preserves Divers (999999999) custom price and saved wholesale cart state on initial mount', () => {
+      const diversProduct: Product = {
+        id: 'p-divers',
+        name: 'مواد عامة',
+        barcode: '999999999',
+        sellPrice: 0,
+        wholesalePrice: 0,
+        buyPrice: 0,
+        shopStock: 9999,
+        warehouseStock: 0,
+        minStock: 0,
+        category: 'متنوع',
+      };
+
+      let customerCat: string | undefined = 'تاجر جملة';
+      const { result, rerender } = renderHook(() => useCartLogic(customerCat));
+
+      act(() => {
+        result.current.addToCart(diversProduct, 1, false, 250);
+      });
+      expect(result.current.cart[0]?.price).toBe(250);
+
+      // Clearing customer must NOT zero out Divers item price to sellPrice (0)
+      customerCat = undefined;
+      rerender();
+      expect(result.current.cart[0]?.price).toBe(250);
+    });
   });
 
   // ─────────────────────────────────────────────────────────────────────────────
   // 4. REVIEW-04: CheckoutModal does not show false discount for wholesale sales
   // ─────────────────────────────────────────────────────────────────────────────
   describe('REVIEW-04: Accurate appliedDiscount in CheckoutModal', () => {
-    it('does not display appliedDiscount when cart has wholesale pricing without global discount', () => {
+    it('does not display appliedDiscount when cart has wholesale pricing or manual price without global discount', () => {
       const wholesaleCartItem = {
         cartItemId: 'c-1',
         id: 'p-1',
@@ -252,15 +280,25 @@ describe('POS Review Fixes Wave 2b Suite (6 Audit Findings)', () => {
         stock: 50,
         isWholesale: true,
       };
+      const manualPriceItem = {
+        cartItemId: 'c-2',
+        id: 'p-2',
+        name: 'جبن',
+        sellPrice: 200,
+        price: 180,
+        qty: 1,
+        stock: 10,
+        isManualPrice: true,
+      };
 
-      // Total for 10 items at 130 DZD is 1300 DZD
+      // Total for 10 items at 130 DZD + 1 item at 180 DZD is 1480 DZD
       render(
         <CheckoutModal
           isOpen={true}
           onClose={vi.fn()}
-          cart={[wholesaleCartItem as any]}
-          total={1300}
-          cashReceived={1300}
+          cart={[wholesaleCartItem as any, manualPriceItem as any]}
+          total={1480}
+          cashReceived={1480}
           setCashReceived={vi.fn()}
           paymentMethod="cash"
           setPaymentMethod={vi.fn()}
@@ -277,7 +315,7 @@ describe('POS Review Fixes Wave 2b Suite (6 Audit Findings)', () => {
         />
       );
 
-      // Should NOT show "الخصم المطبق على الفاتورة" because it was a wholesale tier, not a discount!
+      // Should NOT show "الخصم المطبق على الفاتورة" because it was a wholesale/manual price, not a global discount!
       expect(screen.queryByText(/الخصم المطبق على الفاتورة/)).toBeNull();
     });
 
@@ -378,6 +416,34 @@ describe('POS Review Fixes Wave 2b Suite (6 Audit Findings)', () => {
         })
       );
       expect(screen.queryByText('إضافة زبون جديد')).toBeNull();
+    });
+
+    it('keeps new customer form open and preserves inputs when async onAddCustomer returns false', async () => {
+      const onAddCustomer = vi.fn().mockResolvedValue(false);
+
+      render(
+        <CustomerSelectModal
+          isOpen={true}
+          onClose={vi.fn()}
+          customers={[]}
+          onSelectCustomer={vi.fn()}
+          onAddCustomer={onAddCustomer}
+        />
+      );
+
+      fireEvent.click(screen.getByText('زبون جديد'));
+      const nameInput = screen.getByPlaceholderText('محمد كذا...') as HTMLInputElement;
+      fireEvent.change(nameInput, { target: { value: 'زبون فشل الحفظ' } });
+
+      fireEvent.click(screen.getByText('حفظ واختيار'));
+
+      await vi.waitFor(() => {
+        expect(onAddCustomer).toHaveBeenCalledTimes(1);
+      });
+
+      // Form should still be open and input value preserved
+      expect(screen.getByText('إضافة زبون جديد')).toBeDefined();
+      expect(nameInput.value).toBe('زبون فشل الحفظ');
     });
   });
 

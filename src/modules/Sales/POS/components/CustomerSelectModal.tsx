@@ -14,7 +14,7 @@ interface CustomerSelectModalProps {
   onClose: () => void;
   customers: Customer[];
   onSelectCustomer: (customer: Customer) => void;
-  onAddCustomer: (customer: Customer) => void;
+  onAddCustomer: (customer: Customer) => void | boolean | Promise<void | boolean>;
 }
 
 const getCategoryLabel = (cat?: string | null) => {
@@ -200,7 +200,7 @@ export const CustomerSelectModal = ({
                       إلغاء
                     </button>
                     <button
-                      onClick={() => {
+                      onClick={async () => {
                         if (!newCustomer.name.trim()) {
                           notify.warning('يرجى إدخال اسم الزبون');
                           return;
@@ -218,7 +218,13 @@ export const CustomerSelectModal = ({
                           lifetimeValue: 0,
                         };
                         try {
-                          onAddCustomer(customerData);
+                          const res = onAddCustomer(customerData);
+                          if (res && typeof (res as Promise<unknown>).then === 'function') {
+                            const awaited = await res;
+                            if (awaited === false) return;
+                          } else if (res === false) {
+                            return;
+                          }
                           posSounds.playSuccess();
                           setIsAddingNew(false);
                           setNewCustomer({

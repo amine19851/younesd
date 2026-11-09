@@ -390,7 +390,7 @@ export default function POSModule({
   );
 
   const handleAddCustomer = useCallback(
-    async (newCust: Omit<Customer, 'id'>) => {
+    async (newCust: Omit<Customer, 'id'>): Promise<boolean> => {
       try {
         const result = await CustomersAPI.create(newCust);
         if (result.success && isCustomer(result.customer)) {
@@ -402,6 +402,7 @@ export default function POSModule({
           await db.customers.put(createdCustomer);
           handleSelectCustomer(createdCustomer);
           posSounds.playSuccess();
+          return true;
         } else {
           throw new Error('فشل تسجيل الزبون في السيرفر');
         }
@@ -409,6 +410,7 @@ export default function POSModule({
         logger.error('❌ Error adding customer:', err);
         posSounds.playError();
         notify.error('حدث خطأ أثناء حفظ الزبون في قاعدة البيانات بالسيرفر!');
+        return false;
       }
     },
     [setCustomers, handleSelectCustomer]
