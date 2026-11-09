@@ -119,4 +119,11 @@ describe('QuickEditProductModal Smoke Test', () => {
     expect(savedProduct.semiWholesalePrice).toBeUndefined();
     expect(savedProduct.creditPrice).toBeUndefined();
   });
+
+  it('closes when Escape key is pressed', () => {
+    const onClose = vi.fn();
+    render(<QuickEditProductModal product={mockProduct} onClose={onClose} onSave={vi.fn()} />);
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

@@ -36,7 +36,11 @@ export const useCartLogic = (customerCategory?: string | null) => {
   const creditMarkupPct = Number(settings.creditMarkupPct ?? 0);
 
   useEffect(() => {
-    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    } catch (err) {
+      logger.warn('Failed to persist cart to localStorage', err);
+    }
   }, [cart]);
 
   const prevCustomerCategoryRef = useRef<string | null | undefined>(customerCategory);
