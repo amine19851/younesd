@@ -165,22 +165,19 @@ export function usePOSKeyboardShortcuts({
 
       // ─── 2. INSTANT ENTER CHECKOUT (سوبرماركت - دفع فوري) ───────────
       if (e.key === 'Enter') {
-        const searchVal = isSearchInput ? (e.target as HTMLInputElement).value.trim() : '';
-
-        // If search input has text, let the product search handler manage it
-        if (isSearchInput && searchVal.length > 0) {
+        // CRITICAL GUARD (BUG-POS-KEYBOARD): Never trigger instant checkout while an input/search element is focused!
+        // Instant Enter checkout is strictly for non-input elements (e.g. cart panel focus or global keypress).
+        if (targetInput) {
           return;
         }
 
-        // If not in input, or search input is completely empty:
-        if (!targetInput || (isSearchInput && searchVal.length === 0)) {
-          if (currentCart.length > 0 && !isSubmittingRef.current) {
-            e.preventDefault();
-            if (cartLogicRef.current?.paymentMethod === 'cash') {
-              handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
-            } else {
-              setIsCheckoutOpen(true);
-            }
+        // Only when outside any input element:
+        if (currentCart.length > 0 && !isSubmittingRef.current) {
+          e.preventDefault();
+          if (cartLogicRef.current?.paymentMethod === 'cash') {
+            handleConfirmSaleRef.current({ sendWhatsApp: false, addChangeToCredit: false });
+          } else {
+            setIsCheckoutOpen(true);
           }
         }
         return;
@@ -229,8 +226,16 @@ export function usePOSKeyboardShortcuts({
 
       // ─── 6. NUMPAD PLUS / MINUS QUANTITY ADJUSTMENT ─────────────────
       if (e.key === '+' || e.key === '-' || e.key === 'Add' || e.key === 'Subtract') {
-        if (targetInput && !isSearchInput) {
-          return;
+        if (targetInput) {
+          // If in search input, only allow +/- if search input is completely empty (supermarket numpad flow)
+          if (isSearchInput) {
+            const searchVal = (e.target as HTMLInputElement).value.trim();
+            if (searchVal.length > 0) {
+              return;
+            }
+          } else {
+            return;
+          }
         }
         e.preventDefault();
         const targetItem = getTargetItem();

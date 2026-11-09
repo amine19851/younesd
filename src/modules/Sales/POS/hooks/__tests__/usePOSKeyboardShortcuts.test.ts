@@ -330,4 +330,144 @@ describe('usePOSKeyboardShortcuts hook', () => {
       expect(handleUpdateQty).toHaveBeenCalledWith('item-1', 2);
     });
   });
+
+  describe('Enter key instant checkout guard (BUG-POS-KEYBOARD)', () => {
+    const mockCartItem = {
+      id: 1,
+      cartItemId: 'item-1',
+      name: 'منتج تجريبي',
+      price: 100,
+      qty: 1,
+    };
+
+    it('does NOT trigger instant checkout on Enter when focused on search input (targetInput=true)', () => {
+      const handleConfirmSale = vi.fn();
+      const setIsCheckoutOpen = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        paymentMethod: 'cash',
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: 'item-1' },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen,
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: handleConfirmSale },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      const searchInput = document.createElement('input');
+      searchInput.id = 'pos-product-search';
+      searchInput.value = '';
+      document.body.appendChild(searchInput);
+      searchInput.focus();
+
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true });
+      searchInput.dispatchEvent(event);
+
+      document.body.removeChild(searchInput);
+
+      expect(handleConfirmSale).not.toHaveBeenCalled();
+      expect(setIsCheckoutOpen).not.toHaveBeenCalled();
+    });
+
+    it('triggers instant cash sale on Enter when outside input (targetInput=false)', () => {
+      const handleConfirmSale = vi.fn();
+      const setIsCheckoutOpen = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        paymentMethod: 'cash',
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: 'item-1' },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen,
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: handleConfirmSale },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true });
+      window.dispatchEvent(event);
+
+      expect(handleConfirmSale).toHaveBeenCalledTimes(1);
+      expect(setIsCheckoutOpen).not.toHaveBeenCalled();
+    });
+
+    it('opens checkout modal on Enter when outside input and paymentMethod is credit', () => {
+      const handleConfirmSale = vi.fn();
+      const setIsCheckoutOpen = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        paymentMethod: 'credit',
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: 'item-1' },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen,
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: handleConfirmSale },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true });
+      window.dispatchEvent(event);
+
+      expect(setIsCheckoutOpen).toHaveBeenCalledWith(true);
+      expect(handleConfirmSale).not.toHaveBeenCalled();
+    });
+
+    it('+ and - keys do NOT modify cart quantity when search input has text', () => {
+      const handleUpdateQty = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem],
+        handleUpdateQty,
+      };
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: 'item-1' },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      const searchInput = document.createElement('input');
+      searchInput.id = 'pos-product-search';
+      searchInput.value = 'Coca-Cola';
+      document.body.appendChild(searchInput);
+      searchInput.focus();
+
+      const event = new KeyboardEvent('keydown', { key: '+', bubbles: true });
+      searchInput.dispatchEvent(event);
+
+      document.body.removeChild(searchInput);
+
+      expect(handleUpdateQty).not.toHaveBeenCalled();
+    });
+  });
 });

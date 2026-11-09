@@ -73,7 +73,7 @@ const MemoizedProductCard = React.memo(
     const cardRef = React.useRef<HTMLDivElement>(null);
 
     React.useEffect(() => {
-      if (isFocused && cardRef.current) {
+      if (isFocused && cardRef.current && typeof cardRef.current.scrollIntoView === 'function') {
         cardRef.current.scrollIntoView({
           behavior: 'smooth',
           block: 'nearest',
@@ -322,75 +322,132 @@ export const ProductGrid = ({
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
+      e.stopPropagation();
+      if (visibleProducts.length === 0) return;
       setFocusedIndex((prev: number) => {
         if (prev === -1) return 0;
         const next = prev + columns;
         return next < visibleProducts.length ? next : prev;
       });
     } else if (e.key === 'ArrowUp') {
+      if (focusedIndex === -1) return;
       e.preventDefault();
+      e.stopPropagation();
       setFocusedIndex((prev: number) => {
-        if (prev === -1) return 0;
-        const next = prev - columns;
-        return next >= 0 ? next : prev;
+        if (prev < columns) {
+          // Top row: return focus to search input caret
+          return -1;
+        }
+        return prev - columns;
       });
     } else if (e.key === 'ArrowLeft') {
-      // RTL: left moves to the next element
+      // If cashier is typing in the input, do not intercept; allow moving text cursor
+      if (focusedIndex === -1) {
+        return;
+      }
       e.preventDefault();
+      e.stopPropagation();
+      // RTL: left moves to next element
       setFocusedIndex((prev: number) => {
-        if (prev === -1) return 0;
         const next = prev + 1;
         return next < visibleProducts.length ? next : prev;
       });
     } else if (e.key === 'ArrowRight') {
-      // RTL: right moves to the previous element
+      // If cashier is typing in the input, do not intercept; allow moving text cursor
+      if (focusedIndex === -1) {
+        return;
+      }
       e.preventDefault();
+      e.stopPropagation();
+      // RTL: right moves to previous element
       setFocusedIndex((prev: number) => {
-        if (prev === -1) return 0;
         const next = prev - 1;
-        return next >= 0 ? next : prev;
+        return next >= 0 ? next : 0;
       });
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      if (searchInputRef.current) searchInputRef.current.value = '';
-      setDebouncedQuery('');
-      setFocusedIndex(-1);
+      e.stopPropagation();
+      if (focusedIndex >= 0) {
+        // Return focus from grid back to search input without clearing query
+        setFocusedIndex(-1);
+      } else {
+        // If already in search input, clear search query
+        if (searchInputRef.current) searchInputRef.current.value = '';
+        setDebouncedQuery('');
+        setFocusedIndex(-1);
+      }
       setTimeout(() => searchInputRef.current?.focus(), 10);
     } else if (e.key === 'Tab') {
       // Prevent barcode scanner Tab suffix from stealing focus
       e.preventDefault();
+      e.stopPropagation();
       setTimeout(() => searchInputRef.current?.focus(), 10);
     } else if (e.key === 'Enter') {
       e.preventDefault();
+      e.stopPropagation();
 
-      // If a user types something in the search box and manually hits Enter
-      // We check if it matches perfectly, or if there's only 1 visible product
       const currentQuery = e.currentTarget.value.trim();
 
-      // 1. Keyboard focused item
+      // 1. Keyboard focused item in the grid
       if (focusedIndex >= 0 && visibleProducts[focusedIndex]) {
         const selectedProduct = visibleProducts[focusedIndex];
+        const isOutOfStock = selectedProduct.shopStock <= 0;
+        if (isOutOfStock && !allowNegativeStock) {
+          posSounds.playError();
+          notify.warning(`المنتج "${selectedProduct.name}" نفد من المخزون ولا يمكن إضافته`);
+          return;
+        }
         onProductSelect(selectedProduct, 1, false);
+        // KEEP focusedIndex active on this product so cashier can press Enter again for +1 quantity!
+        return;
+      }
+
+      // If search box is empty and no product focused, do nothing (never trigger checkout from input!)
+      if (currentQuery === '') {
+        return;
+      }
+
+      // 2. Barcode or scale resolution
+      const result = parseBarcodeOrScale(currentQuery, products);
+      if (result) {
+        const isOutOfStock = result.product.shopStock <= 0;
+        if (isOutOfStock && !allowNegativeStock) {
+          posSounds.playError();
+          notify.warning(`المنتج "${result.product.name}" نفد من المخزون ولا يمكن إضافته`);
+          return;
+        }
+        onProductSelect(result.product, result.qty, result.isScale);
         if (searchInputRef.current) searchInputRef.current.value = '';
         setDebouncedQuery('');
         setFocusedIndex(-1);
         return;
       }
 
-      if (currentQuery === '') return;
-
-      const result = parseBarcodeOrScale(currentQuery, products);
-      if (result) {
-        onProductSelect(result.product, result.qty, result.isScale);
+      // 3. Exactly one matching product
+      if (visibleProducts.length === 1) {
+        const singleProduct = visibleProducts[0]!;
+        const isOutOfStock = singleProduct.shopStock <= 0;
+        if (isOutOfStock && !allowNegativeStock) {
+          posSounds.playError();
+          notify.warning(`المنتج "${singleProduct.name}" نفد من المخزون ولا يمكن إضافته`);
+          return;
+        }
+        onProductSelect(singleProduct, 1, false);
         if (searchInputRef.current) searchInputRef.current.value = '';
         setDebouncedQuery('');
         setFocusedIndex(-1);
-      } else if (visibleProducts.length === 1) {
-        onProductSelect(visibleProducts[0]!, 1, false);
-        if (searchInputRef.current) searchInputRef.current.value = '';
-        setDebouncedQuery('');
-        setFocusedIndex(-1);
+        return;
       }
+
+      // 4. Multiple matching products: focus first product for rapid keyboard review
+      if (visibleProducts.length > 1) {
+        setFocusedIndex(0);
+        return;
+      }
+
+      // 5. No products match
+      posSounds.playError();
+      notify.warning('لا يوجد منتج مطابق للبحث أو الباركود');
     }
   };
 
