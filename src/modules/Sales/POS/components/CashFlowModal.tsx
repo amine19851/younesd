@@ -49,6 +49,8 @@ export const CashFlowModal = ({ isOpen, onClose, onConfirm }: CashFlowModalProps
     <AnimatePresence>
       {isOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
           dir="rtl"
         >

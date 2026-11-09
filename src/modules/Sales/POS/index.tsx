@@ -1,7 +1,7 @@
 import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Monitor } from 'lucide-react';
+import { Monitor, ArrowDownUp } from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
@@ -58,6 +58,7 @@ export default function POSModule({
   const products = useStore((state: AppState) => state.products);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
 
+  const heldCarts = useStore((state: AppState) => state.heldCarts);
   const setHeldCarts = useStore((state: AppState) => state.setHeldCarts);
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
@@ -80,16 +81,33 @@ export default function POSModule({
       setIsHeldCartsOpen(true);
       return;
     }
-    const res = await CartsAPI.suspend(
-      cartLogic.cart,
-      selectedCustomer?.id as number | undefined,
-      undefined
-    );
-    if (res?.ok && res.suspendedCartId) {
+    try {
+      const res = await CartsAPI.suspend(
+        cartLogic.cart,
+        selectedCustomer?.id as number | undefined,
+        undefined
+      );
+      if (res?.ok && res.suspendedCartId) {
+        setHeldCarts((prev: HeldCart[]) => [
+          ...prev,
+          {
+            id: res.suspendedCartId!,
+            timestamp: Date.now(),
+            cart: cartLogic.cart,
+            customer: selectedCustomer ?? null,
+          },
+        ]);
+        cartLogic.clearCart();
+        setSelectedCustomerId(null);
+      } else {
+        notify.error('تعذر تعليق السلة');
+      }
+    } catch {
+      // Offline fallback: suspend cart locally in Zustand + Dexie
       setHeldCarts((prev: HeldCart[]) => [
         ...prev,
         {
-          id: res.suspendedCartId!,
+          id: `local_${uuid()}`,
           timestamp: Date.now(),
           cart: cartLogic.cart,
           customer: selectedCustomer ?? null,
@@ -97,8 +115,7 @@ export default function POSModule({
       ]);
       cartLogic.clearCart();
       setSelectedCustomerId(null);
-    } else {
-      notify.error('تعذر تعليق السلة');
+      notify.info('تم تعليق السلة محلياً (وضع عدم الاتصال)');
     }
   }, [cartLogic, selectedCustomer, setHeldCarts]);
 
@@ -493,9 +510,26 @@ export default function POSModule({
             onClick={() => setIsHeldCartsOpen(true)}
             title="قائمة السلات المعلقة (F9)"
             aria-label="قائمة السلات المعلقة (F9)"
-            className="rounded-lg bg-neutral-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
+            className="flex items-center gap-1.5 rounded-lg bg-neutral-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
           >
-            السلات المعلقة (F9)
+            <span>السلات المعلقة (F9)</span>
+            {heldCarts.length > 0 && (
+              <span
+                data-testid="held-carts-badge"
+                className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-black text-slate-950"
+              >
+                {heldCarts.length}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => setIsCashflowOpen(true)}
+            title="حركات الصندوق النقدية - إيداع أو سحب (F7)"
+            aria-label="حركة الصندوق (F7)"
+            className="flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold transition-colors"
+          >
+            <ArrowDownUp className="w-3.5 h-3.5 text-indigo-600" />
+            <span>حركة الصندوق (F7)</span>
           </button>
         </div>
 
@@ -537,13 +571,15 @@ export default function POSModule({
           <span className="text-slate-600 font-bold font-mono text-[13px] tracking-tight">
             {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
           </span>
-          <button
-            onClick={() => setIsShiftCloseModalOpen(true)}
-            aria-label="إغلاق الوردية"
-            className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200"
-          >
-            إغلاق الوردية
-          </button>
+          {currentShift && (
+            <button
+              onClick={() => setIsShiftCloseModalOpen(true)}
+              aria-label="إغلاق الوردية"
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200"
+            >
+              إغلاق الوردية
+            </button>
+          )}
         </div>
       </div>
 
@@ -657,6 +693,13 @@ export default function POSModule({
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-teal-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F7
+            </kbd>
+            <span>حركة الصندوق</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
             <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
               F8
             </kbd>
@@ -719,8 +762,31 @@ export default function POSModule({
       <HeldCartsPanel
         isOpen={isHeldCartsOpen}
         onClose={() => setIsHeldCartsOpen(false)}
-        onResume={resumedCart => {
-          cartLogic.restoreCart(resumedCart.cart);
+        activeCartItemsCount={cartLogic.cart.length}
+        onResume={(resumedCart, mode = 'replace') => {
+          if (mode === 'merge' && cartLogic.cart.length > 0) {
+            const merged = [...cartLogic.cart];
+            for (const item of resumedCart.cart) {
+              const existingIdx = merged.findIndex(
+                existing =>
+                  existing.id === item.id &&
+                  !existing.isScale &&
+                  !item.isScale &&
+                  existing.barcode !== '999999999'
+              );
+              if (existingIdx >= 0 && merged[existingIdx]) {
+                merged[existingIdx] = {
+                  ...merged[existingIdx]!,
+                  qty: merged[existingIdx]!.qty + item.qty,
+                };
+              } else {
+                merged.push(item);
+              }
+            }
+            cartLogic.restoreCart(merged);
+          } else {
+            cartLogic.restoreCart(resumedCart.cart);
+          }
           if (resumedCart.customer) setSelectedCustomerId(resumedCart.customer.id);
         }}
       />

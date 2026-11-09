@@ -524,8 +524,11 @@ export const ProductGrid = ({
           onScan={handleCameraScan}
         />
 
-        {/* Categories Single Row Shrinkable */}
-        <div className="flex gap-1.5 pb-2 pt-1 px-1 w-full">
+        {/* Categories Horizontal Scrollable Pills */}
+        <div
+          data-testid="category-pills-strip"
+          className="flex items-center gap-2 pb-2 pt-1 px-1 w-full overflow-x-auto custom-scrollbar"
+        >
           <motion.button
             whileTap={{ scale: 0.95 }}
             onClick={() => {
@@ -533,15 +536,15 @@ export const ProductGrid = ({
               setDisplayLimit(50);
             }}
             onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-            className={`flex-1 min-w-0 relative flex items-center justify-center gap-1 px-1 py-2 rounded-xl text-[10px] md:text-[11px] font-black transition-all duration-300 border ${
+            className={`shrink-0 relative flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black transition-all duration-300 border whitespace-nowrap ${
               selectedCategory === 'الكل'
                 ? 'bg-gradient-to-r from-slate-800 to-slate-900 text-white shadow-md shadow-slate-900/20 border-slate-800'
                 : 'bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300 border-slate-200'
             }`}
           >
-            <span className="truncate text-center">الكل</span>
+            <span className="text-center">الكل</span>
             <span
-              className={`text-[9px] px-1 py-0.5 rounded font-bold hidden lg:inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}
+              className={`text-[9px] px-1.5 py-0.5 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}
             >
               {products.length}
             </span>
@@ -570,7 +573,7 @@ export const ProductGrid = ({
                   setDisplayLimit(50);
                 }}
                 onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
-                className={`flex-1 min-w-0 relative flex items-center justify-center gap-1 px-1 py-2 rounded-xl text-[10px] md:text-[11px] font-black transition-all duration-300 border overflow-hidden ${
+                className={`shrink-0 relative flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black transition-all duration-300 border overflow-hidden whitespace-nowrap ${
                   isSelected
                     ? `bg-gradient-to-r ${bgGradient} text-white shadow-md border-transparent`
                     : 'bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300 border-slate-200 shadow-sm'
@@ -583,10 +586,10 @@ export const ProductGrid = ({
                   />
                 )}
 
-                <span className="truncate relative z-10 text-center">{category}</span>
+                <span className="relative z-10 text-center">{category}</span>
 
                 <span
-                  className={`relative z-10 text-[9px] px-1 py-0.5 rounded font-bold transition-colors hidden lg:inline-block ${
+                  className={`relative z-10 text-[9px] px-1.5 py-0.5 rounded font-bold transition-colors inline-block ${
                     isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
                   }`}
                 >
