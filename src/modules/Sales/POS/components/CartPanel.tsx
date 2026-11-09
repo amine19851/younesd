@@ -373,57 +373,59 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               </button>
             )}
           </div>
-        ) : !selectedCustomer ? (
+        ) : (
           <div className="flex-1 flex items-center gap-2">
-            <button
-              onClick={onOpenCustomerSelect}
-              aria-label="اختيار زبون عادي (F5)"
-              className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-slate-300 hover:border-indigo-400 hover:text-indigo-600 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 transition-colors"
-            >
-              <UserPlus size={13} />
-              <span>زبون عادي</span>
-              <kbd className="text-[10px] font-mono bg-slate-100 text-slate-400 px-1 rounded">
-                F5
-              </kbd>
-            </button>
+            {!selectedCustomer ? (
+              <button
+                onClick={onOpenCustomerSelect}
+                aria-label="اختيار زبون عادي (F5)"
+                className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-slate-300 hover:border-indigo-400 hover:text-indigo-600 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 transition-colors"
+              >
+                <UserPlus size={13} />
+                <span>زبون عادي</span>
+                <kbd className="text-[10px] font-mono bg-slate-100 text-slate-400 px-1 rounded">
+                  F5
+                </kbd>
+              </button>
+            ) : (
+              <div className="flex-1 flex items-center justify-between bg-gradient-to-l from-indigo-700 to-blue-600 text-white px-2.5 py-1 rounded-lg min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-extrabold text-xs truncate">{custName}</span>
+                  {custPhone && (
+                    <span className="text-[10px] text-indigo-200 font-mono">({custPhone})</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {custDebt > 0 && (
+                    <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.2 rounded font-mono">
+                      دين: {formatDZDPlain(custDebt)}
+                    </span>
+                  )}
+                  {custCredit > 0 && (
+                    <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.2 rounded font-mono">
+                      رصيد: {formatDZDPlain(custCredit)}
+                    </span>
+                  )}
+                  <button
+                    onClick={onClearCustomer}
+                    className="text-white/80 hover:text-white p-0.5"
+                    title="إلغاء تحديد الزبون"
+                    aria-label="إلغاء تحديد الزبون"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
             <button
               onClick={onToggleReturnMode || onOpenCheckout}
               aria-label="تفعيل وضع الإرجاع (F3)"
-              className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors border border-slate-200"
+              className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors border border-slate-200 shrink-0"
             >
               <RotateCcw size={13} />
               <span>إرجاع</span>
               <kbd className="text-[10px] font-mono bg-white text-slate-400 px-1 rounded">F3</kbd>
             </button>
-          </div>
-        ) : (
-          <div className="flex-1 flex items-center justify-between bg-gradient-to-l from-indigo-700 to-blue-600 text-white px-2.5 py-1 rounded-lg">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-extrabold text-xs truncate">{custName}</span>
-              {custPhone && (
-                <span className="text-[10px] text-indigo-200 font-mono">({custPhone})</span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {custDebt > 0 && (
-                <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.2 rounded font-mono">
-                  دين: {formatDZDPlain(custDebt)}
-                </span>
-              )}
-              {custCredit > 0 && (
-                <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.2 rounded font-mono">
-                  رصيد: {formatDZDPlain(custCredit)}
-                </span>
-              )}
-              <button
-                onClick={onClearCustomer}
-                className="text-white/80 hover:text-white p-0.5"
-                title="إلغاء تحديد الزبون"
-                aria-label="إلغاء تحديد الزبون"
-              >
-                <X size={14} />
-              </button>
-            </div>
           </div>
         )}
       </div>
@@ -583,6 +585,8 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         title="تعديل الخصم (دج)"
         isPrice={true}
         initialValue={globalDiscount}
+        presets={[50, 100, 200, 500, 1000]}
+        presetUnit="دج"
         onConfirm={(val: number) => setGlobalDiscount(Math.round(val * 100) / 100)}
       />
       {qtyEditItem && (

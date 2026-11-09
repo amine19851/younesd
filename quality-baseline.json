@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 247,
-  "tests": 1492,
+  "testFiles": 250,
+  "tests": 1531,
   "coverage": {
-    "lines": 71.28,
-    "statements": 70.31,
-    "functions": 64.79,
-    "branches": 59.64
+    "lines": 71.93,
+    "statements": 70.98,
+    "functions": 64.96,
+    "branches": 60.62
   },
   "coverageTolerance": 0.85,
-  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests) ; tightened after Q-31-1 (PIN policy tests) ; tightened after Q-30 (integrity check tests); tightened after Q-68 (CartPanel price units tests); tightened after Q-41 (invoice cancel reversal tests); tightened after Wave 5 T2 (checkout coverage, CustomerSelectModal, ProductGrid, ErrorBoundary, Assets, Loans, Expenses, CustomersList pagination); tightened after UX-01 (PR #251, owner approved)"
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests) ; tightened after Q-31-1 (PIN policy tests) ; tightened after Q-30 (integrity check tests); tightened after Q-68 (CartPanel price units tests); tightened after Q-41 (invoice cancel reversal tests); tightened after Wave 5 T2 (checkout coverage, CustomerSelectModal, ProductGrid, ErrorBoundary, Assets, Loans, Expenses, CustomersList pagination); tightened after UX-01 (PR #251, owner approved); tightened after POS review fixes wave 2b (owner approved)"
 }

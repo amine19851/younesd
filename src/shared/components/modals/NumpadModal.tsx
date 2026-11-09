@@ -11,6 +11,7 @@ interface NumpadModalProps {
   initialValue?: number;
   isPrice?: boolean; // If true, allows decimals easily
   presets?: number[]; // Optional quick preset chips
+  presetUnit?: string; // Optional unit for chips e.g. 'دج', '%', 'كغ'
 }
 
 export const NumpadModal = ({
@@ -21,6 +22,7 @@ export const NumpadModal = ({
   initialValue = 0,
   isPrice = false,
   presets,
+  presetUnit,
 }: NumpadModalProps) => {
   const [value, setValue] = useState(initialValue.toString());
 
@@ -63,6 +65,7 @@ export const NumpadModal = ({
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
+      e.stopPropagation();
       if (e.key >= '0' && e.key <= '9') {
         e.preventDefault();
         handleKeyPress(e.key);
@@ -92,22 +95,37 @@ export const NumpadModal = ({
 
   const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'C', '0', isPrice ? '.' : '00'];
 
-  const isDiscount = title.includes('خصم') || title.toLowerCase().includes('discount');
+  const isDiscountDinar =
+    (title.includes('خصم') || title.toLowerCase().includes('discount')) &&
+    (title.includes('دج') || title.toLowerCase().includes('dzd'));
+  const isDiscountPercent =
+    (title.includes('خصم') || title.toLowerCase().includes('discount')) && !isDiscountDinar;
   const isWeight = title.includes('وزن') || title.toLowerCase().includes('weight');
 
-  const activePresets =
-    presets && presets.length > 0
-      ? presets
-      : isDiscount
-        ? [5, 10, 15, 20, 25, 50]
-        : isWeight
-          ? [0.25, 0.5, 1, 1.5, 2]
-          : null;
+  const defaultPresets = isDiscountDinar
+    ? [50, 100, 200, 500, 1000]
+    : isDiscountPercent
+      ? [5, 10, 15, 20, 25, 50]
+      : isWeight
+        ? [0.25, 0.5, 1, 1.5, 2]
+        : null;
+
+  const activePresets = presets && presets.length > 0 ? presets : defaultPresets;
+
+  const getPresetLabel = (p: number) => {
+    if (presetUnit) return `${p} ${presetUnit}`;
+    if (isDiscountDinar) return `${p} دج`;
+    if (isDiscountPercent) return `${p}%`;
+    if (isWeight) return `${p} كغ`;
+    return p.toString();
+  };
 
   return (
     <AnimatePresence>
       {isOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm"
           dir="rtl"
         >
@@ -148,7 +166,7 @@ export const NumpadModal = ({
                     }}
                     className="flex-1 min-w-[50px] py-2 px-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black text-xs rounded-xl border border-indigo-200 transition-all active:scale-95 text-center shadow-xs"
                   >
-                    {isDiscount ? `${p}%` : isWeight ? `${p} كغ` : p}
+                    {getPresetLabel(p)}
                   </button>
                 ))}
               </div>

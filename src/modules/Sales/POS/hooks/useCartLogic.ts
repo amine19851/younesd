@@ -41,8 +41,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
 
   // Auto-apply pricing tier based on customer category (wholesale / semi-wholesale / retail)
   useEffect(() => {
-    if (!customerCategory) return;
-    const cat = customerCategory.trim().toLowerCase();
+    const cat = typeof customerCategory === 'string' ? customerCategory.trim().toLowerCase() : '';
     const isWholesale = cat === 'wholesale' || cat === 'تاجر جملة' || cat === 'جملة';
     const isSemiWholesale =
       cat === 'semi_wholesale' ||
@@ -51,40 +50,58 @@ export const useCartLogic = (customerCategory?: string | null) => {
       cat === 'نصف جملة';
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCart((prev: CartItem[]) =>
-      prev.map((item: CartItem) => {
+    setCart((prev: CartItem[]) => {
+      let changed = false;
+      const next = prev.map((item: CartItem) => {
         if (item.isScale || item.isManualPrice) return item;
         if (isWholesale) {
-          return {
-            ...item,
-            isWholesale: true,
-            isSemiWholesale: false,
-            price: item.wholesalePrice || item.sellPrice,
-          };
+          const targetPrice = item.wholesalePrice || item.sellPrice;
+          if (!item.isWholesale || item.isSemiWholesale || item.price !== targetPrice) {
+            changed = true;
+            return {
+              ...item,
+              isWholesale: true,
+              isSemiWholesale: false,
+              price: targetPrice,
+            };
+          }
+          return item;
         }
         if (isSemiWholesale) {
+          const targetPrice = item.semiWholesalePrice || item.wholesalePrice || item.sellPrice;
+          if (item.isWholesale || !item.isSemiWholesale || item.price !== targetPrice) {
+            changed = true;
+            return {
+              ...item,
+              isWholesale: false,
+              isSemiWholesale: true,
+              price: targetPrice,
+            };
+          }
+          return item;
+        }
+        // Normal retail
+        if (item.isWholesale || item.isSemiWholesale || item.price !== item.sellPrice) {
+          changed = true;
           return {
             ...item,
             isWholesale: false,
-            isSemiWholesale: true,
-            price: item.semiWholesalePrice || item.wholesalePrice || item.sellPrice,
+            isSemiWholesale: false,
+            price: item.sellPrice,
           };
         }
-        return {
-          ...item,
-          isWholesale: false,
-          isSemiWholesale: false,
-          price: item.sellPrice,
-        };
-      })
-    );
+        return item;
+      });
+      return changed ? next : prev;
+    });
   }, [customerCategory]);
 
   const addToCart = useCallback(
     (product: Product, qty: number = 1, isScale: boolean = false, customPrice?: number) => {
       setCart((prev: CartItem[]) => {
         const actualQty = isReturnMode ? -qty : qty;
-        const cat = (customerCategory || '').trim().toLowerCase();
+        const cat =
+          typeof customerCategory === 'string' ? customerCategory.trim().toLowerCase() : '';
         const isWholesaleCat = cat === 'wholesale' || cat === 'تاجر جملة' || cat === 'جملة';
         const isSemiWholesaleCat =
           cat === 'semi_wholesale' ||
