@@ -215,6 +215,7 @@ export const ProductGrid = ({
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
 
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const gridContainerRef = React.useRef<HTMLDivElement>(null);
 
   const handleCameraScan = (scannedCode: string) => {
     const result = parseBarcodeOrScale(scannedCode, products);
@@ -309,7 +310,19 @@ export const ProductGrid = ({
   }, [resetSignal]);
 
   const getColumnsCount = () => {
-    const width = window.innerWidth;
+    if (gridContainerRef.current && typeof window !== 'undefined') {
+      try {
+        const computed = window.getComputedStyle(gridContainerRef.current);
+        const templateCols = computed.gridTemplateColumns;
+        if (templateCols && templateCols.includes('px')) {
+          const count = templateCols.trim().split(/\s+/).length;
+          if (count > 0) return count;
+        }
+      } catch {
+        // fallback
+      }
+    }
+    const width = typeof window !== 'undefined' ? window.innerWidth : 1024;
     if (width >= 1280) return 6; // xl:grid-cols-6
     if (width >= 1024) return 5; // lg:grid-cols-5
     if (width >= 768) return 4; // md:grid-cols-4
@@ -323,11 +336,14 @@ export const ProductGrid = ({
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       e.stopPropagation();
-      if (visibleProducts.length === 0) return;
+      if (filteredProducts.length === 0) return;
       setFocusedIndex((prev: number) => {
         if (prev === -1) return 0;
         const next = prev + columns;
-        return next < visibleProducts.length ? next : prev;
+        if (next >= visibleProducts.length && displayLimit < filteredProducts.length) {
+          setDisplayLimit((l: number) => Math.min(l + 25, filteredProducts.length));
+        }
+        return next < filteredProducts.length ? next : prev;
       });
     } else if (e.key === 'ArrowUp') {
       if (focusedIndex === -1) return;
@@ -350,7 +366,10 @@ export const ProductGrid = ({
       // RTL: left moves to next element
       setFocusedIndex((prev: number) => {
         const next = prev + 1;
-        return next < visibleProducts.length ? next : prev;
+        if (next >= visibleProducts.length && displayLimit < filteredProducts.length) {
+          setDisplayLimit((l: number) => Math.min(l + 25, filteredProducts.length));
+        }
+        return next < filteredProducts.length ? next : prev;
       });
     } else if (e.key === 'ArrowRight') {
       // If cashier is typing in the input, do not intercept; allow moving text cursor
@@ -451,26 +470,33 @@ export const ProductGrid = ({
     }
   };
 
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const filteredProducts = useMemo(() => {
+    const q = debouncedQuery.trim().toLowerCase();
     return products.filter((p: Product) => {
       const matchesCategory = selectedCategory === 'الكل' || p.category === selectedCategory;
+      if (!matchesCategory) return false;
+      if (!q) return true;
+
+      // Fast check on product name
+      if (p.name && p.name.toLowerCase().includes(q)) return true;
+
+      // Fast check on primary barcode
+      if (p.barcode && p.barcode.includes(debouncedQuery)) return true;
+
+      // Short-circuit: only extract/parse additional barcodes if name/primary barcode didn't match
       const additionalBarcodes = getAdditionalBarcodes(p);
-      const q = debouncedQuery.toLowerCase();
-      const matchesSearch =
-        !q ||
-        (p.name && p.name.toLowerCase().includes(q)) ||
-        (p.barcode && p.barcode.includes(debouncedQuery)) ||
-        additionalBarcodes.some((b: string) => b.includes(debouncedQuery));
-      return matchesCategory && matchesSearch;
+      return additionalBarcodes.some((b: string) => b.includes(debouncedQuery));
     });
   }, [products, selectedCategory, debouncedQuery]);
 
   // Intentional: Manual memoization prevents expensive re-renders of the grid
-  // eslint-disable-next-line react-hooks/preserve-manual-memoization
+  /* eslint-disable react-hooks/preserve-manual-memoization */
   const visibleProducts = useMemo(
     () => filteredProducts.slice(0, displayLimit),
     [filteredProducts, displayLimit]
   );
+  /* eslint-enable react-hooks/preserve-manual-memoization */
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
@@ -660,7 +686,10 @@ export const ProductGrid = ({
 
       {/* شبكة المنتجات (Lazy Rendering) */}
       <div className="flex-1 overflow-y-auto p-4 custom-scrollbar" onScroll={handleScroll}>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+        <div
+          ref={gridContainerRef}
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3"
+        >
           {visibleProducts.map((product: Product, index: number) => {
             const cartItem = cart.find((item: CartItem) => item.id === product.id);
             const qtyInCart = cartItem ? cartItem.qty : 0;
