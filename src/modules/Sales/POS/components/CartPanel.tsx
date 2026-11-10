@@ -22,6 +22,7 @@ import {
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZDPlain } from '../../../../shared/utils/format';
 import { notify } from '../../../../shared/notify';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 import type { Customer, CartItem } from '../../../../shared/types';
 
 const toInt = (n: number | undefined | null): number => Math.round(n ?? 0);
@@ -151,6 +152,7 @@ const CartItemRow = React.memo(
           <button
             onClick={e => {
               e.stopPropagation();
+              posSounds.playRemove();
               if (item.isScale) {
                 const cur = Math.abs(item.qty);
                 const next = Math.round((cur - 0.1) * 1000) / 1000;
@@ -189,6 +191,7 @@ const CartItemRow = React.memo(
           <button
             onClick={e => {
               e.stopPropagation();
+              posSounds.playAdd();
               if (item.isScale) {
                 const cur = Math.abs(item.qty);
                 const next = Math.round((cur + 0.1) * 1000) / 1000;
@@ -221,6 +224,7 @@ const CartItemRow = React.memo(
           <button
             onClick={e => {
               e.stopPropagation();
+              posSounds.playRemove();
               removeFromCart(item.cartItemId);
             }}
             title="حذف هذا السطر (Delete)"
@@ -495,7 +499,10 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         </button>
 
         <button
-          onClick={clearCart}
+          onClick={() => {
+            posSounds.playRemove();
+            clearCart();
+          }}
           disabled={isEmpty}
           title="إفراغ السلة (Esc)"
           aria-label="إفراغ السلة (Esc)"

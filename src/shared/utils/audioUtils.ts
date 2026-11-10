@@ -5,6 +5,20 @@ export class SoundManager {
   public audioCtx: AudioContext | null = null;
   public volume: number = 0.5;
   public profile: string = 'modern';
+  public isMuted: boolean =
+    typeof localStorage !== 'undefined' && localStorage.getItem('pos_audio_muted') === 'true';
+
+  public toggleMute(): boolean {
+    this.isMuted = !this.isMuted;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('pos_audio_muted', String(this.isMuted));
+      }
+    } catch {
+      // Safe fallback if localStorage is disabled or full
+    }
+    return this.isMuted;
+  }
 
   public init() {
     if (!this.audioCtx) {
@@ -29,7 +43,7 @@ export class SoundManager {
   public playBeep(freq = 800, type: OscillatorType = 'sine', duration = 0.1, vol = 0.1) {
     try {
       this.init();
-      if (!this.audioCtx || this.volume <= 0) return;
+      if (!this.audioCtx || this.volume <= 0 || this.isMuted) return;
 
       const oscillator = this.audioCtx.createOscillator();
       const gainNode = this.audioCtx.createGain();

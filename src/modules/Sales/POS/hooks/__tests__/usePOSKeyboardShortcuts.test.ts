@@ -124,6 +124,8 @@ describe('usePOSKeyboardShortcuts hook', () => {
       const openSpy = vi.fn();
       vi.stubGlobal('open', openSpy);
 
+      const setIsShiftCloseModalOpen = vi.fn();
+
       renderHook(() =>
         usePOSKeyboardShortcuts({
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -135,6 +137,8 @@ describe('usePOSKeyboardShortcuts hook', () => {
           setIsCashflowOpen: vi.fn(),
           handleConfirmSaleRef: { current: vi.fn() },
           handleHoldSaleRef: { current: handleHoldSale },
+          setIsShiftCloseModalOpen,
+          currentShiftId: 'shift-1',
         })
       );
 
@@ -146,9 +150,8 @@ describe('usePOSKeyboardShortcuts hook', () => {
       // 1. Must prevent browser default F10 behavior
       expect(preventDefaultSpy).toHaveBeenCalled();
 
-      // 2. Must show clear Arabic disabled warning
-      const { notify } = await import('../../../../../shared/notify');
-      expect(notify.warning).toHaveBeenCalledWith(expect.stringContaining('غير متاح مؤقتاً'));
+      // 2. Must trigger shift close modal
+      expect(setIsShiftCloseModalOpen).toHaveBeenCalledWith(true);
 
       // 3. Must NOT open any popup window or trigger print
       expect(openSpy).not.toHaveBeenCalled();
@@ -157,7 +160,7 @@ describe('usePOSKeyboardShortcuts hook', () => {
       expect(handleHoldSale).not.toHaveBeenCalled();
     });
 
-    it('[RED->GREEN] F10 with non-empty cart: prevents default, does not confirm hold, and does not open popup', async () => {
+    it('[RED->GREEN] F10 with non-empty cart: prevents default, does not confirm hold, and warns cashier', async () => {
       const handleHoldSale = vi.fn();
       const openSpy = vi.fn();
       vi.stubGlobal('open', openSpy);
@@ -187,7 +190,9 @@ describe('usePOSKeyboardShortcuts hook', () => {
       expect(preventDefaultSpy).toHaveBeenCalled();
 
       const { notify } = await import('../../../../../shared/notify');
-      expect(notify.warning).toHaveBeenCalledWith(expect.stringContaining('غير متاح مؤقتاً'));
+      expect(notify.warning).toHaveBeenCalledWith(
+        expect.stringContaining('يرجى تعليق السلة الحالية')
+      );
 
       // Must NOT prompt for confirmation or hold cart
       expect(notify.confirm).not.toHaveBeenCalled();

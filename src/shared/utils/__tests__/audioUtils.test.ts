@@ -46,6 +46,28 @@ describe('SoundManager', () => {
     sm.init();
     expect(() => sm.playBeep()).not.toThrow();
   });
+
+  it('toggles mute status and updates localStorage correctly', () => {
+    expect(sm.isMuted).toBe(false);
+
+    const muted = sm.toggleMute();
+    expect(muted).toBe(true);
+    expect(sm.isMuted).toBe(true);
+    expect(localStorage.getItem('pos_audio_muted')).toBe('true');
+
+    const unmuted = sm.toggleMute();
+    expect(unmuted).toBe(false);
+    expect(sm.isMuted).toBe(false);
+    expect(localStorage.getItem('pos_audio_muted')).toBe('false');
+  });
+
+  it('does not play sound when muted', () => {
+    sm.isMuted = true;
+    sm.init();
+    const createOscSpy = vi.spyOn(sm.audioCtx!, 'createOscillator');
+    sm.playBeep();
+    expect(createOscSpy).not.toHaveBeenCalled();
+  });
 });
 
 import { posSounds } from '../audioUtils';

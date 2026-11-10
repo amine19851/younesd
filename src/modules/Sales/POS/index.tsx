@@ -1,7 +1,7 @@
 import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Monitor, ArrowDownUp } from 'lucide-react';
+import { Monitor, ArrowDownUp, Volume2, VolumeX } from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
@@ -194,6 +194,18 @@ export default function POSModule({
   const [isShiftCloseModalOpen, setIsShiftCloseModalOpen] = useState(false);
   const [shiftCloseError, setShiftCloseError] = useState<string | null>(null);
   const [zReport, setZReport] = useState<ZReportData | null>(null);
+  const [isAudioMuted, setIsAudioMuted] = useState(() => posSounds.isMuted);
+
+  const handleToggleAudio = useCallback(() => {
+    const nextMuted = posSounds.toggleMute();
+    setIsAudioMuted(nextMuted);
+    if (!nextMuted) {
+      posSounds.playAdd();
+      notify.info('تم تفعيل المؤثرات الصوتية');
+    } else {
+      notify.info('تم كتم المؤثرات الصوتية');
+    }
+  }, []);
 
   useEffect(() => {
     ShiftsAPI.getCurrent()
@@ -317,6 +329,8 @@ export default function POSModule({
     setActiveCartItemId,
     setIsCustomerModalOpen,
     setIsDiscountOpen,
+    setIsShiftCloseModalOpen,
+    setIsShiftOpenModalOpen,
     currentShiftId: currentShift?.id,
     isAnyModalOpen,
   });
@@ -568,6 +582,23 @@ export default function POSModule({
             <Monitor className="w-3.5 h-3.5" />
             <span>شاشة العميل</span>
           </button>
+          <button
+            onClick={handleToggleAudio}
+            title={isAudioMuted ? 'تفعيل المؤثرات الصوتية' : 'كتم المؤثرات الصوتية'}
+            aria-label={isAudioMuted ? 'تفعيل الصوت' : 'كتم الصوت'}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border ${
+              isAudioMuted
+                ? 'bg-slate-100 hover:bg-slate-200 text-slate-500 border-slate-300'
+                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200/80'
+            }`}
+          >
+            {isAudioMuted ? (
+              <VolumeX className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+            <span>{isAudioMuted ? 'صامت' : 'صوت'}</span>
+          </button>
           <span className="text-slate-600 font-bold font-mono text-[13px] tracking-tight">
             {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
           </span>
@@ -711,6 +742,13 @@ export default function POSModule({
               F9
             </kbd>
             <span>السلات المعلقة</span>
+          </span>
+          <span className="text-slate-700">|</span>
+          <span className="flex items-center gap-1">
+            <kbd className="bg-slate-800 text-yellow-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+              F10
+            </kbd>
+            <span>{currentShift ? 'إغلاق الوردية' : 'فتح وردية'}</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
