@@ -27,6 +27,8 @@ interface UsePOSKeyboardShortcutsProps {
   setActiveCartItemId?: (id: string | null) => void;
   setIsCustomerModalOpen?: (val: boolean) => void;
   setIsDiscountOpen?: (val: boolean) => void;
+  setIsShiftCloseModalOpen?: (val: boolean) => void;
+  setIsShiftOpenModalOpen?: (val: boolean) => void;
   currentShiftId?: string | null;
   isAnyModalOpen?: boolean;
 }
@@ -43,6 +45,8 @@ export function usePOSKeyboardShortcuts({
   setActiveCartItemId,
   setIsCustomerModalOpen,
   setIsDiscountOpen,
+  setIsShiftCloseModalOpen,
+  setIsShiftOpenModalOpen,
   currentShiftId,
   isAnyModalOpen = false,
 }: UsePOSKeyboardShortcutsProps) {
@@ -159,7 +163,26 @@ export function usePOSKeyboardShortcuts({
 
       if (e.key === 'F10') {
         e.preventDefault();
-        notify.warning('تقرير ختام الكاشير (F10) غير متاح مؤقتاً لدواعي السلامة');
+        // Supermarket Invariant: Never close or open shift while an active non-empty cart exists
+        if (currentCart.length > 0) {
+          posSounds.playError();
+          notify.warning('يرجى تعليق السلة الحالية (F8) أو إتمامها قبل إدارة الوردية');
+          return;
+        }
+
+        if (currentShiftId) {
+          if (setIsShiftCloseModalOpen) {
+            setIsShiftCloseModalOpen(true);
+          } else {
+            notify.warning('إغلاق الوردية غير متاح');
+          }
+        } else {
+          if (setIsShiftOpenModalOpen) {
+            setIsShiftOpenModalOpen(true);
+          } else {
+            notify.info('لا توجد وردية مفتوحة حالياً');
+          }
+        }
         return;
       }
 
@@ -264,6 +287,8 @@ export function usePOSKeyboardShortcuts({
     setActiveCartItemId,
     setIsCustomerModalOpen,
     setIsDiscountOpen,
+    setIsShiftCloseModalOpen,
+    setIsShiftOpenModalOpen,
     currentShiftId,
   ]);
 }

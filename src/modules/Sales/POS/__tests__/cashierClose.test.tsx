@@ -59,15 +59,11 @@ describe('Cashier Close Report (F10) — Temporary Safety Mitigation Contract', 
     vi.clearAllMocks();
   });
 
-  it('[RED->GREEN] F10 shows temporary disabled notification and does NOT open popup, fetch sales, or query outbox', async () => {
+  it('F10 triggers shift management and does NOT open popup, fetch sales, or query outbox', async () => {
     const { container } = render(<POSModule />);
 
     // Simulate F10 keypress
     fireEvent.keyDown(container, { key: 'F10', code: 'F10' });
-
-    // Assert intelligible disabled warning is displayed
-    const { notify } = await import('../../../../shared/notify');
-    expect(notify.warning).toHaveBeenCalledWith(expect.stringContaining('غير متاح مؤقتاً'));
 
     // Verify window.open was NOT called (no popup)
     expect(window.open).not.toHaveBeenCalled();
