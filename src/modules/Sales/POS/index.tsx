@@ -763,6 +763,14 @@ export default function POSModule({
               F9
             </kbd>
             <span>السلات المعلقة</span>
+            {heldCarts.length > 0 && (
+              <span
+                data-testid="bottom-held-carts-badge"
+                className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.2 text-[9px] font-black text-slate-950"
+              >
+                {heldCarts.length}
+              </span>
+            )}
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
@@ -823,6 +831,32 @@ export default function POSModule({
         onClose={() => setIsHeldCartsOpen(false)}
         activeCartItemsCount={cartLogic.cart.length}
         onResume={(resumedCart, mode = 'replace') => {
+          if (mode === 'hold_and_replace' && cartLogic.cart.length > 0) {
+            // Auto-suspend the current active cart to prevent item loss
+            const currentCartSnapshot = [...cartLogic.cart];
+            const currentCustomerSnapshot = selectedCustomer;
+            const currentMethod = cartLogic.paymentMethod;
+            const localId = `local_${uuid()}`;
+
+            setHeldCarts((prev: HeldCart[]) => [
+              ...prev,
+              {
+                id: localId,
+                timestamp: Date.now(),
+                cart: currentCartSnapshot,
+                customer: currentCustomerSnapshot,
+                paymentMethod: currentMethod,
+              },
+            ]);
+
+            // Background sync with server if available
+            CartsAPI.suspend(
+              currentCartSnapshot,
+              currentCustomerSnapshot?.id as number | undefined
+            ).catch(() => {});
+            notify.info('تم حفظ السلة الحالية في السلات المعلقة');
+          }
+
           if (mode === 'merge' && cartLogic.cart.length > 0) {
             const merged = [...cartLogic.cart];
             for (const item of resumedCart.cart) {
@@ -846,7 +880,15 @@ export default function POSModule({
           } else {
             cartLogic.restoreCart(resumedCart.cart);
           }
-          if (resumedCart.customer) setSelectedCustomerId(resumedCart.customer.id);
+
+          if (resumedCart.customer) {
+            setSelectedCustomerId(resumedCart.customer.id);
+          } else if (mode !== 'merge') {
+            setSelectedCustomerId(null);
+          }
+
+          posSounds.playSuccess();
+          notify.success('تم استئناف السلة بنجاح!');
         }}
       />
       <CashFlowModal

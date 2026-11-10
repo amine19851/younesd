@@ -9,7 +9,7 @@ import { ChevronDown, ChevronUp, ShoppingBag, User, Clock, Play, Trash2 } from '
 type HeldCartsPanelProps = {
   isOpen: boolean;
   onClose: () => void;
-  onResume: (cart: HeldCart, mode?: 'replace' | 'merge') => void;
+  onResume: (cart: HeldCart, mode?: 'replace' | 'merge' | 'hold_and_replace') => void;
   activeCartItemsCount?: number;
 };
 
@@ -65,7 +65,10 @@ export default function HeldCartsPanel({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  const executeResume = async (cart: HeldCart, mode: 'replace' | 'merge' = 'replace') => {
+  const executeResume = async (
+    cart: HeldCart,
+    mode: 'replace' | 'merge' | 'hold_and_replace' = 'replace'
+  ) => {
     if (activeCartItemsCount > 0 && mode === 'replace') {
       const confirmed = await notify.confirm(
         'السلة الحالية تحتوي على أصناف. هل تريد استبدالها بالسلة المعلقة؟'
@@ -93,6 +96,8 @@ export default function HeldCartsPanel({
 
     if (mode === 'merge') {
       onResume(cart, 'merge');
+    } else if (mode === 'hold_and_replace') {
+      onResume(cart, 'hold_and_replace');
     } else {
       onResume(cart);
     }
@@ -228,18 +233,33 @@ export default function HeldCartsPanel({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                     {activeCartItemsCount > 0 && (
-                      <button
-                        onClick={() => executeResume(cart, 'merge')}
-                        title="دمج أصناف هذه السلة مع السلة الحالية"
-                        className="rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
-                      >
-                        دمج
-                      </button>
+                      <>
+                        <button
+                          onClick={() => executeResume(cart, 'hold_and_replace')}
+                          title="تعليق السلة الحالية تلقائياً واستئناف هذه السلة (دون فقدان أي أصناف)"
+                          className="inline-flex items-center gap-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 px-2.5 py-1.5 text-xs font-black shadow-sm transition-colors"
+                        >
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>تعليق الحالية واستئناف</span>
+                        </button>
+                        <button
+                          onClick={() => executeResume(cart, 'merge')}
+                          title="دمج أصناف هذه السلة مع السلة الحالية"
+                          className="rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
+                        >
+                          دمج
+                        </button>
+                      </>
                     )}
                     <button
                       onClick={() => executeResume(cart, 'replace')}
+                      title={
+                        activeCartItemsCount > 0
+                          ? 'استبدال السلة الحالية بهذه السلة'
+                          : 'استئناف السلة'
+                      }
                       className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm transition-colors"
                     >
                       <Play className="w-3 h-3 fill-current" />
