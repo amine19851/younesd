@@ -331,23 +331,27 @@ export const useCartLogic = (customerCategory?: string | null) => {
   const updateQty = useCallback(
     (cartItemId: string, newQty: number) => {
       // Intentional: Calling external stable function is safe
-      if (newQty === 0) {
+      if (newQty <= 0) {
         removeFromCart(cartItemId);
         return;
       }
       setCart((prev: CartItem[]) =>
-        prev.map((item: CartItem) =>
-          item.cartItemId === cartItemId ? { ...item, qty: newQty } : item
-        )
+        prev.map((item: CartItem) => {
+          if (item.cartItemId !== cartItemId) return item;
+          // Scale items preserve 3 decimals precision (grams), non-scale items round to integer
+          const sanitizedQty = item.isScale ? Math.round(newQty * 1000) / 1000 : Math.round(newQty);
+          return { ...item, qty: sanitizedQty };
+        })
       );
     },
     [removeFromCart]
   );
 
   const updatePrice = useCallback((cartItemId: string, newPrice: number) => {
+    const safePrice = Math.max(0, newPrice);
     setCart((prev: CartItem[]) =>
       prev.map((item: CartItem) =>
-        item.cartItemId === cartItemId ? { ...item, price: newPrice, isManualPrice: true } : item
+        item.cartItemId === cartItemId ? { ...item, price: safePrice, isManualPrice: true } : item
       )
     );
   }, []);
