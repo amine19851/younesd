@@ -1,49 +1,59 @@
-import { logger } from '../shared/utils/logger';
 import React, { useEffect, useState } from 'react';
-import { ShoppingCart, ShoppingBag } from 'lucide-react';
+import { ShoppingCart, ShoppingBag, Wifi, Monitor } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatDZD } from '../shared/utils/format';
-
-type DisplayCartItem = {
-  cartItemId: string;
-  name: string;
-  price: number;
-  qty: number;
-  isScale?: boolean;
-};
+import {
+  subscribeToCustomerDisplay,
+  type CustomerDisplayPayload,
+  type DisplayCartItem,
+  type ConnectionStatus,
+} from '../shared/utils/customerDisplaySocket';
 
 export default function CustomerDisplay() {
-  const [cartState, setCartState] = useState<{
-    cart: DisplayCartItem[];
-    total: number;
-    isReturnMode: boolean;
-    discount: number;
-  }>({
+  const [cartState, setCartState] = useState<CustomerDisplayPayload>({
     cart: [],
     total: 0,
     isReturnMode: false,
     discount: 0,
   });
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
 
   useEffect(() => {
-    try {
-      const bc = new BroadcastChannel('pos_cart_channel');
-      bc.onmessage = event => {
-        setCartState(event.data);
-      };
-      return () => bc.close();
-    } catch (e) {
-      logger.warn('BroadcastChannel not supported', e);
-    }
+    const unsubscribe = subscribeToCustomerDisplay(
+      data => setCartState(data),
+      status => setConnectionStatus(status)
+    );
+    return () => unsubscribe();
   }, []);
 
   const { cart, total, isReturnMode, discount } = cartState;
 
   return (
     <div
-      className="h-screen w-screen bg-slate-50 flex overflow-hidden font-sans select-none"
+      className="h-screen w-screen bg-slate-50 flex overflow-hidden font-sans select-none relative"
       dir="rtl"
     >
+      {/* 🟢 شارة حالة الاتصال (Status Badge) */}
+      <div className="absolute top-4 left-4 z-30 flex items-center gap-2 bg-slate-900/70 backdrop-blur-md px-3.5 py-1.5 rounded-full text-xs font-bold text-white shadow-lg border border-white/10 transition-all">
+        {connectionStatus === 'connected_lan' ? (
+          <>
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+            <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="text-emerald-100">متصل بالشبكة (Wi-Fi)</span>
+          </>
+        ) : connectionStatus === 'connected_local' ? (
+          <>
+            <span className="w-2.5 h-2.5 rounded-full bg-blue-400" />
+            <Monitor className="w-3.5 h-3.5 text-blue-400" />
+            <span className="text-blue-100">شاشة محلية</span>
+          </>
+        ) : (
+          <>
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
+            <span className="text-amber-100">جارٍ الاتصال...</span>
+          </>
+        )}
+      </div>
       {/* 🌟 القسم الأيمن: الإعلانات أو العروض (70%) */}
       <div className="flex-[7] bg-indigo-900 relative flex flex-col items-center justify-center overflow-hidden">
         {/* خلفية جمالية */}

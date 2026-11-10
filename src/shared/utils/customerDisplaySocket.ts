@@ -1,0 +1,189 @@
+import { io, Socket } from 'socket.io-client';
+import { getApiBase, getApiToken } from '../../api/client';
+import { logger } from './logger';
+
+export type DisplayCartItem = {
+  cartItemId: string;
+  name: string;
+  price: number;
+  qty: number;
+  isScale?: boolean;
+};
+
+export type CustomerDisplayPayload = {
+  cart: DisplayCartItem[];
+  total: number;
+  isReturnMode: boolean;
+  discount: number;
+  updatedAt?: number;
+};
+
+export type ConnectionStatus = 'connected_lan' | 'connected_local' | 'connecting' | 'disconnected';
+
+let sharedPosSocket: Socket | null = null;
+
+export function getCustomerDisplayPosSocket(): Socket | null {
+  if (typeof window === 'undefined') return null;
+  if (!sharedPosSocket) {
+    try {
+      const apiBase = getApiBase();
+      const token = getApiToken();
+      sharedPosSocket = io(apiBase, {
+        reconnectionAttempts: 5,
+        reconnectionDelay: 2000,
+        auth: token ? { token } : { isCustomerDisplay: false },
+        autoConnect: true,
+      });
+      sharedPosSocket.on('connect_error', err => {
+        logger.debug('POS customer display socket warning:', err.message);
+      });
+    } catch (e) {
+      logger.warn('Failed to initialize POS customer display socket:', e);
+    }
+  }
+  return sharedPosSocket;
+}
+
+export function resetCustomerDisplaySocket(): void {
+  if (sharedPosSocket) {
+    try {
+      sharedPosSocket.disconnect();
+    } catch {
+      /* ignore */
+    }
+    sharedPosSocket = null;
+  }
+}
+
+/**
+ * Broadcasts cart state both locally via BroadcastChannel (instant <5ms)
+ * and over network via Socket.IO for external tablets/screens.
+ */
+export function broadcastCartToCustomerDisplay(payload: CustomerDisplayPayload): void {
+  const enrichedPayload: CustomerDisplayPayload = {
+    ...payload,
+    updatedAt: payload.updatedAt || Date.now(),
+  };
+
+  // 1. Local BroadcastChannel (Secondary screen on same computer)
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel('pos_cart_channel');
+      bc.postMessage(enrichedPayload);
+      bc.close();
+    }
+  } catch (err) {
+    logger.warn('BroadcastChannel broadcast error:', err);
+  }
+
+  // 2. Network Socket.IO (Tablet / Wi-Fi display)
+  try {
+    const socket = getCustomerDisplayPosSocket();
+    if (socket) {
+      socket.emit('customer_display:update', enrichedPayload);
+    }
+  } catch (err) {
+    logger.warn('Socket customer display broadcast error:', err);
+  }
+}
+
+/**
+ * Subscribes to customer display cart updates across both
+ * local BroadcastChannel and network Socket.IO.
+ */
+export function subscribeToCustomerDisplay(
+  onData: (data: CustomerDisplayPayload) => void,
+  onStatusChange?: (status: ConnectionStatus) => void
+): () => void {
+  let lastReceivedTimestamp = 0;
+  let socketInstance: Socket | null = null;
+  let bc: BroadcastChannel | null = null;
+  let hasLanConnection = false;
+  let hasLocalConnection = false;
+
+  const updateStatus = () => {
+    if (onStatusChange) {
+      if (hasLanConnection) {
+        onStatusChange('connected_lan');
+      } else if (hasLocalConnection) {
+        onStatusChange('connected_local');
+      } else {
+        onStatusChange('disconnected');
+      }
+    }
+  };
+
+  const applyUpdate = (incoming: CustomerDisplayPayload, source: 'local' | 'lan') => {
+    const ts = incoming.updatedAt || 0;
+    // Strictly monotonic: ignore older updates that arrived out of order
+    if (ts < lastReceivedTimestamp && lastReceivedTimestamp > 0) {
+      return;
+    }
+    lastReceivedTimestamp = ts || Date.now();
+    if (source === 'lan') hasLanConnection = true;
+    if (source === 'local') hasLocalConnection = true;
+    updateStatus();
+    onData(incoming);
+  };
+
+  // 1. Subscribe to local BroadcastChannel
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel('pos_cart_channel');
+      bc.onmessage = event => {
+        if (event && event.data) {
+          hasLocalConnection = true;
+          applyUpdate(event.data, 'local');
+        }
+      };
+    }
+  } catch (err) {
+    logger.warn('BroadcastChannel subscription error:', err);
+  }
+
+  // 2. Subscribe to network Socket.IO (as customer display client)
+  try {
+    if (onStatusChange) onStatusChange('connecting');
+    const apiBase = getApiBase();
+    socketInstance = io(apiBase, {
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1500,
+      auth: { isCustomerDisplay: true },
+      query: { role: 'customer_display' },
+    });
+
+    socketInstance.on('connect', () => {
+      hasLanConnection = true;
+      updateStatus();
+      socketInstance?.emit('customer_display:join');
+    });
+
+    socketInstance.on('disconnect', () => {
+      hasLanConnection = false;
+      updateStatus();
+    });
+
+    socketInstance.on('customer_display:update', (data: CustomerDisplayPayload) => {
+      applyUpdate(data, 'lan');
+    });
+  } catch (err) {
+    logger.warn('Socket.IO customer display subscription error:', err);
+  }
+
+  return () => {
+    if (bc) {
+      try {
+        bc.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (socketInstance) {
+      try {
+        socketInstance.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+}
