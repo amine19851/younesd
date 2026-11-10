@@ -15,33 +15,171 @@ function sanitizeCartItem(raw: CartItem): CartItem {
   return { ...raw, ...safe } as CartItem;
 }
 
-const CART_STORAGE_KEY = 'younespos_cart';
+export interface CartSnapshotV2 {
+  version: 2;
+  timestamp: number;
+  cart: CartItem[];
+  globalDiscount: number;
+  isReturnMode: boolean;
+  paymentMethod: PaymentMethod;
+  cashReceived: number;
+  cardReceived: number;
+}
+
+export const PRIMARY_STORAGE_KEY = 'younespos_cart_v2';
+export const LEGACY_STORAGE_KEY = 'younespos_cart';
+export const BACKUP_STORAGE_KEY = 'younespos_cart_backup';
+
+export function loadInitialCartSnapshot(): Partial<CartSnapshotV2> {
+  if (typeof window === 'undefined') return {};
+  try {
+    // 1. Try reading V2 primary snapshot
+    const v2Raw = localStorage.getItem(PRIMARY_STORAGE_KEY);
+    if (v2Raw) {
+      const parsed = JSON.parse(v2Raw) as CartSnapshotV2;
+      if (Array.isArray(parsed.cart)) {
+        return {
+          ...parsed,
+          cart: parsed.cart.map(sanitizeCartItem),
+        };
+      }
+    }
+  } catch (err) {
+    logger.warn('Failed to parse primary cart snapshot, attempting backup fallback', err);
+    try {
+      const backupRaw = localStorage.getItem(BACKUP_STORAGE_KEY);
+      if (backupRaw) {
+        const parsed = JSON.parse(backupRaw) as CartSnapshotV2;
+        if (Array.isArray(parsed.cart)) {
+          return { ...parsed, cart: parsed.cart.map(sanitizeCartItem) };
+        }
+      }
+    } catch {
+      // ignore backup error
+    }
+  }
+
+  // 2. Backward compatibility: read legacy V1 key
+  try {
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy) {
+      const parsed: CartItem[] = JSON.parse(legacy);
+      if (Array.isArray(parsed)) {
+        return { cart: parsed.map(sanitizeCartItem) };
+      }
+    }
+  } catch {
+    // safe fallback to empty
+  }
+
+  return {};
+}
 
 export const useCartLogic = (customerCategory?: string | null) => {
   const settings = useStore((state: AppState) => state.settings);
-  const [cart, setCart] = useState<CartItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(CART_STORAGE_KEY);
-      const parsed: CartItem[] = saved ? JSON.parse(saved) : [];
-      return parsed.map(sanitizeCartItem);
-    } catch {
-      return [];
-    }
-  });
-  const [globalDiscount, setGlobalDiscount] = useState(0);
-  const [isReturnMode, setIsReturnMode] = useState(false);
-  const [cashReceived, setCashReceived] = useState(0);
-  const [cardReceived, setCardReceived] = useState(0);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const initialSnapshot = useMemo(() => loadInitialCartSnapshot(), []);
+
+  const [cart, setCart] = useState<CartItem[]>(initialSnapshot.cart ?? []);
+  const [globalDiscount, setGlobalDiscount] = useState<number>(initialSnapshot.globalDiscount ?? 0);
+  const [isReturnMode, setIsReturnMode] = useState<boolean>(initialSnapshot.isReturnMode ?? false);
+  const [cashReceived, setCashReceived] = useState<number>(initialSnapshot.cashReceived ?? 0);
+  const [cardReceived, setCardReceived] = useState<number>(initialSnapshot.cardReceived ?? 0);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    initialSnapshot.paymentMethod ?? 'cash'
+  );
   const creditMarkupPct = Number(settings.creditMarkupPct ?? 0);
 
+  const cartStateRef = useRef<CartSnapshotV2>({
+    version: 2,
+    timestamp: initialSnapshot.timestamp ?? 0,
+    cart,
+    globalDiscount,
+    isReturnMode,
+    paymentMethod,
+    cashReceived,
+    cardReceived,
+  });
+
   useEffect(() => {
+    cartStateRef.current = {
+      version: 2,
+      timestamp: Date.now(),
+      cart,
+      globalDiscount,
+      isReturnMode,
+      paymentMethod,
+      cashReceived,
+      cardReceived,
+    };
+  }, [cart, globalDiscount, isReturnMode, paymentMethod, cashReceived, cardReceived]);
+
+  const flushToStorageSync = useCallback(() => {
     try {
-      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+      const snapshot = cartStateRef.current;
+      if (snapshot.cart.length === 0) {
+        localStorage.removeItem(PRIMARY_STORAGE_KEY);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        return;
+      }
+      const json = JSON.stringify(snapshot);
+
+      // Create backup of current before writing new
+      const current = localStorage.getItem(PRIMARY_STORAGE_KEY);
+      if (current) {
+        localStorage.setItem(BACKUP_STORAGE_KEY, current);
+      }
+
+      localStorage.setItem(PRIMARY_STORAGE_KEY, json);
+      // Synchronize legacy key for backward compatibility
+      localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(snapshot.cart));
     } catch (err) {
-      logger.warn('Failed to persist cart to localStorage', err);
+      logger.warn('Failed to persist cart to storage', err);
     }
-  }, [cart]);
+  }, []);
+
+  // Debounced persistence: batches rapid scans and clicks to prevent UI thread lock
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      flushToStorageSync();
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [
+    cart,
+    globalDiscount,
+    isReturnMode,
+    paymentMethod,
+    cashReceived,
+    cardReceived,
+    flushToStorageSync,
+  ]);
+
+  // Emergency sync flush and accidental close guard
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      flushToStorageSync();
+      if (cartStateRef.current.cart.length > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushToStorageSync();
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [flushToStorageSync]);
 
   const prevCustomerCategoryRef = useRef<string | null | undefined>(customerCategory);
 
@@ -299,6 +437,13 @@ export const useCartLogic = (customerCategory?: string | null) => {
     setCardReceived(0);
     setIsReturnMode(false);
     setPaymentMethod('cash');
+    try {
+      localStorage.removeItem(PRIMARY_STORAGE_KEY);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      localStorage.removeItem(BACKUP_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   }, []);
   const restoreCart = useCallback((restoredCart: CartItem[], method?: PaymentMethod) => {
     setCart(restoredCart);
@@ -368,5 +513,6 @@ export const useCartLogic = (customerCategory?: string | null) => {
     subtotal,
     total,
     changeDue,
+    flushToStorageSync,
   };
 };
