@@ -7,6 +7,7 @@ import { calculateCartTotals } from '../../../../core/financial/cartMath';
 import { CartLineSchema } from '../../../../schemas/zodSchemas';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { uuid } from '../../../../lib/uuid';
+import { broadcastCartToCustomerDisplay } from '../../../../shared/utils/customerDisplaySocket';
 
 /** Coerce all numeric fields on a cart item so toCents() never sees non-finite */
 function sanitizeCartItem(raw: CartItem): CartItem {
@@ -463,28 +464,20 @@ export const useCartLogic = (customerCategory?: string | null) => {
     );
   }, [cart, globalDiscount, isReturnMode, cashReceived, cardReceived, paymentMethod]);
 
-  // Broadcast to Customer Display
+  // Broadcast to Customer Display (Dual Broadcast: Local HDMI + Wireless Wi-Fi Socket)
   useEffect(() => {
-    try {
-      const bc = new BroadcastChannel('pos_cart_channel');
-      bc.postMessage({
-        cart: cart.map(item => ({
-          cartItemId: item.cartItemId,
-          name: item.name,
-          price: item.price,
-          qty: item.qty,
-          isScale: item.isScale,
-        })),
-        total,
-        isReturnMode,
-        discount: appliedDiscount,
-      });
-      return () => {
-        bc.close();
-      };
-    } catch (e) {
-      logger.warn('BroadcastChannel error', e);
-    }
+    broadcastCartToCustomerDisplay({
+      cart: cart.map(item => ({
+        cartItemId: item.cartItemId,
+        name: item.name,
+        price: item.price,
+        qty: item.qty,
+        isScale: item.isScale,
+      })),
+      total,
+      isReturnMode,
+      discount: appliedDiscount,
+    });
   }, [cart, total, isReturnMode, appliedDiscount]);
 
   return {

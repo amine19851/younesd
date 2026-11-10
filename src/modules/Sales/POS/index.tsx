@@ -1,7 +1,7 @@
 import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Monitor, ArrowDownUp, Volume2, VolumeX } from 'lucide-react';
+import { Monitor, ArrowDownUp, Volume2, VolumeX, QrCode } from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
@@ -19,6 +19,7 @@ import { CheckoutModal } from './components/CheckoutModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
 
 import { CashFlowModal } from './components/CashFlowModal';
+import { CustomerDisplayPairModal } from './components/CustomerDisplayPairModal';
 import { ShiftOpenModal } from './components/ShiftOpenModal';
 import { ShiftCloseModal } from './components/ShiftCloseModal';
 import { ZReportModal, ZReportData } from './components/ZReportModal';
@@ -120,6 +121,7 @@ export default function POSModule({
   }, [cartLogic, selectedCustomer, setHeldCarts]);
 
   const [isCashflowOpen, setIsCashflowOpen] = useState(false);
+  const [isDisplayPairModalOpen, setIsDisplayPairModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cartSessionId, setCartSessionId] = useState<string>(uuid());
   const [resetSignal, setResetSignal] = useState(0);
@@ -314,6 +316,7 @@ export default function POSModule({
     isCashflowOpen ||
     isShiftOpenModalOpen ||
     isShiftCloseModalOpen ||
+    isDisplayPairModalOpen ||
     !!zReport ||
     showOutboxModal;
 
@@ -581,6 +584,15 @@ export default function POSModule({
           >
             <Monitor className="w-3.5 h-3.5" />
             <span>شاشة العميل</span>
+          </button>
+          <button
+            onClick={() => setIsDisplayPairModalOpen(true)}
+            title="ربط شاشة ثانية أو تابلت لاسلكي للزبائن عبر الواي فاي"
+            aria-label="ربط شاشة ثانية أو تابلت لاسلكي"
+            className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span>ربط تابلت</span>
           </button>
           <button
             onClick={handleToggleAudio}
@@ -888,6 +900,10 @@ export default function POSModule({
         isOpen={showOutboxModal}
         onClose={() => setShowOutboxModal(false)}
         lang={_lang}
+      />
+      <CustomerDisplayPairModal
+        isOpen={isDisplayPairModalOpen}
+        onClose={() => setIsDisplayPairModalOpen(false)}
       />
     </div>
   );

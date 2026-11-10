@@ -8,13 +8,30 @@ let io = null;
 let wss = null;
 const activeClients = []; // SAME structure/reference used by index.js broadcasts
 
+let latestCustomerDisplayState = {
+  cart: [],
+  total: 0,
+  isReturnMode: false,
+  discount: 0,
+  updatedAt: 0,
+};
+
 function initRealtime(server) {
   io = new Server(server, { cors: corsOptions });
 
   io.use((socket, next) => {
     if (process.env.NODE_ENV === 'test') {
-      const role = socket.handshake.headers['x-test-role'] || 'admin';
+      const role =
+        socket.handshake.headers['x-test-role'] || socket.handshake.auth?.role || 'admin';
       socket.user = { uid: 999, username: 'test_user', role };
+      return next();
+    }
+    // Allow customer display clients connecting without cashier JWT
+    if (
+      socket.handshake.auth?.isCustomerDisplay === true ||
+      socket.handshake.query?.role === 'customer_display'
+    ) {
+      socket.user = { uid: 0, username: 'customer_display', role: 'customer_display' };
       return next();
     }
     const token = socket.handshake.auth?.token;
@@ -26,6 +43,32 @@ function initRealtime(server) {
       console.debug('Socket auth failed:', err.message);
       next(new Error('Invalid or expired token'));
     }
+  });
+
+  io.on('connection', socket => {
+    if (socket.user?.role === 'customer_display') {
+      socket.join('customer_display');
+      socket.emit('customer_display:update', latestCustomerDisplayState);
+    }
+
+    socket.on('customer_display:join', () => {
+      socket.join('customer_display');
+      socket.emit('customer_display:update', latestCustomerDisplayState);
+    });
+
+    socket.on('customer_display:request_state', () => {
+      socket.emit('customer_display:update', latestCustomerDisplayState);
+    });
+
+    socket.on('customer_display:update', data => {
+      if (data && typeof data === 'object') {
+        latestCustomerDisplayState = {
+          ...data,
+          updatedAt: data.updatedAt || Date.now(),
+        };
+        io.to('customer_display').emit('customer_display:update', latestCustomerDisplayState);
+      }
+    });
   });
   wss = new WebSocketServer({ noServer: true });
 
@@ -91,4 +134,27 @@ function broadcastWs(data) {
   });
 }
 
-module.exports = { initRealtime, getIo, emit, broadcastWs, activeClients };
+function updateCustomerDisplay(data) {
+  if (data && typeof data === 'object') {
+    latestCustomerDisplayState = {
+      ...data,
+      updatedAt: data.updatedAt || Date.now(),
+    };
+    if (io) io.to('customer_display').emit('customer_display:update', latestCustomerDisplayState);
+  }
+  return latestCustomerDisplayState;
+}
+
+function getLatestCustomerDisplayState() {
+  return latestCustomerDisplayState;
+}
+
+module.exports = {
+  initRealtime,
+  getIo,
+  emit,
+  broadcastWs,
+  activeClients,
+  updateCustomerDisplay,
+  getLatestCustomerDisplayState,
+};
