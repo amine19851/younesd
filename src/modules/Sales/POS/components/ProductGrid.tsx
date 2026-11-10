@@ -12,6 +12,7 @@ import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
 import { BarcodeScannerModal } from '../../../../shared/components/BarcodeScannerModal';
 
 import { QuickEditProductModal } from './QuickEditProductModal';
+import { QuickAddProductModal } from './QuickAddProductModal';
 
 type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
 
@@ -213,6 +214,9 @@ export const ProductGrid = ({
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [quickAddBarcode, setQuickAddBarcode] = useState('');
+  const [quickAddName, setQuickAddName] = useState('');
 
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const gridContainerRef = React.useRef<HTMLDivElement>(null);
@@ -232,7 +236,7 @@ export const ProductGrid = ({
     }
   };
 
-  // 🚀 New Global Barcode Scanner Hook with Smart Scale Support
+  // 🚀 New Global Barcode Scanner Hook with Smart Scale Support and Unknown Barcode Quick Add
   useBarcodeScanner(scannedCode => {
     const result = parseBarcodeOrScale(scannedCode, products);
     if (result) {
@@ -245,6 +249,9 @@ export const ProductGrid = ({
       if (searchInputRef.current) searchInputRef.current.value = '';
       setDebouncedQuery('');
       setFocusedIndex(-1);
+      setQuickAddBarcode(scannedCode);
+      setQuickAddName('');
+      setIsQuickAddOpen(true);
     }
   });
 
@@ -464,9 +471,16 @@ export const ProductGrid = ({
         return;
       }
 
-      // 5. No products match
+      // 5. No products match - trigger quick add for unknown barcode or product name
       posSounds.playError();
-      notify.warning('لا يوجد منتج مطابق للبحث أو الباركود');
+      if (/^\d{3,}$/.test(currentQuery)) {
+        setQuickAddBarcode(currentQuery);
+        setQuickAddName('');
+      } else {
+        setQuickAddBarcode('');
+        setQuickAddName(currentQuery);
+      }
+      setIsQuickAddOpen(true);
     }
   };
 
@@ -555,6 +569,31 @@ export const ProductGrid = ({
           product={editingProduct}
           onClose={() => setEditingProduct(null)}
           onSave={handleSaveEdit}
+        />
+      )}
+
+      {/* Quick Add Modal for unknown barcode / product */}
+      {isQuickAddOpen && (
+        <QuickAddProductModal
+          isOpen={isQuickAddOpen}
+          initialBarcode={quickAddBarcode}
+          initialName={quickAddName}
+          onClose={() => {
+            setIsQuickAddOpen(false);
+            setQuickAddBarcode('');
+            setQuickAddName('');
+            setTimeout(() => searchInputRef.current?.focus(), 100);
+          }}
+          onSuccess={createdProduct => {
+            onProductSelect(createdProduct, 1, false);
+            if (searchInputRef.current) searchInputRef.current.value = '';
+            setDebouncedQuery('');
+            setFocusedIndex(-1);
+            setIsQuickAddOpen(false);
+            setQuickAddBarcode('');
+            setQuickAddName('');
+            setTimeout(() => searchInputRef.current?.focus(), 100);
+          }}
         />
       )}
 

@@ -19,6 +19,49 @@ import {
 import { Customer, CartItem } from '../../../../shared/types';
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
 
+/**
+ * حساب مبالغ الفكة الذكية المقربة بناءً على إجمالي الفاتورة الفعلي
+ * لتسهيل نقر الكاشير على المبلغ المقابل للورقة النقدية المقدمة من الزبون مباشرة
+ */
+export function getSmartCashPresets(effectiveTotal: number): number[] {
+  if (effectiveTotal <= 0) {
+    return [500, 1000, 2000, 5000];
+  }
+
+  const presets = new Set<number>();
+  const addIfGreater = (val: number) => {
+    if (val > effectiveTotal) presets.add(val);
+  };
+
+  // 1. التقريب لأقرب 100 دج تالية فقط إذا لم يكن المبلغ مضاعفاً تاماً للـ 100
+  if (effectiveTotal % 100 !== 0) {
+    addIfGreater(Math.ceil(effectiveTotal / 100) * 100);
+  }
+
+  // 2. التقريب لأقرب 500 دج ومضاعفاتها التالية
+  addIfGreater(Math.ceil((effectiveTotal + 1) / 500) * 500);
+  addIfGreater(Math.ceil((effectiveTotal + 1) / 500) * 500 + 500);
+
+  // 3. التقريب لأقرب 1000 دج ومضاعفاتها التالية
+  addIfGreater(Math.ceil((effectiveTotal + 1) / 1000) * 1000);
+  addIfGreater(Math.ceil((effectiveTotal + 1) / 1000) * 1000 + 1000);
+
+  // 4. التقريب لأقرب 2000 دج
+  addIfGreater(Math.ceil((effectiveTotal + 1) / 2000) * 2000);
+
+  // 5. الفئات النقدية الجزائرية الشائعة
+  const banknotes = [500, 1000, 2000, 5000, 10000];
+  for (const note of banknotes) {
+    addIfGreater(note);
+  }
+
+  const sorted = Array.from(presets)
+    .filter(val => val > effectiveTotal)
+    .sort((a, b) => a - b);
+
+  return sorted.slice(0, 4);
+}
+
 const METHODS = [
   {
     id: 'cash',
@@ -145,6 +188,8 @@ export const CheckoutModal = ({
   });
 
   const effectiveTotal = isNetReturn ? -mathResult.effectiveTotal : mathResult.effectiveTotal;
+
+  const smartPresets = getSmartCashPresets(mathResult.effectiveTotal);
 
   let changeDue = mathResult.changeDue;
   let addedSurplus = mathResult.surplusToCredit;
@@ -595,21 +640,35 @@ export const CheckoutModal = ({
                       </button>
                     )}
 
-                    {/* أزرار الفئات النقدية الجزائرية 500, 1000, 2000, 5000 */}
-                    {[500, 1000, 2000, 5000].map(val => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => setCashReceived(val)}
-                        className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl font-mono font-black text-xs border transition-all active:scale-95 ${
-                          cash === val
-                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                            : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200 shadow-xs'
-                        }`}
-                      >
-                        {val.toLocaleString('fr-DZ')} دج
-                      </button>
-                    ))}
+                    {/* أزرار الفئات النقدية الذكية المقربة */}
+                    {smartPresets.map(val => {
+                      const change = val - mathResult.effectiveTotal;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setCashReceived(val)}
+                          className={`flex-1 min-w-[75px] py-1.5 px-2 rounded-xl font-mono border transition-all active:scale-95 flex flex-col items-center justify-center ${
+                            cash === val
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200 shadow-xs'
+                          }`}
+                        >
+                          <span className="font-black text-xs">
+                            {val.toLocaleString('fr-DZ')} دج
+                          </span>
+                          {change > 0 && (
+                            <span
+                              className={`text-[10px] font-bold ${
+                                cash === val ? 'text-indigo-200' : 'text-slate-400'
+                              }`}
+                            >
+                              (+{change.toLocaleString('fr-DZ')} فكة)
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {/* زر تسديد الفاتورة + كامل الديون السابقة للزبون إن وجدت */}
