@@ -361,35 +361,42 @@ export default function POSModule({
 
       const docId = `CF-tmp_${uuid().substring(0, 6)}`;
       const date = new Date().toISOString();
+      const amountCents = Math.round(amount * 100);
 
-      const entries = [
+      const entries: LedgerEntry[] = [
         {
           id: `LED-tmp_${uuid()}-1`,
           date,
           account: 'cash',
           debit: type === 'in' ? amount : 0,
           credit: type === 'out' ? amount : 0,
+          debitCents: type === 'in' ? amountCents : 0,
+          creditCents: type === 'out' ? amountCents : 0,
           description: reason,
           documentRef: docId,
         },
         {
           id: `LED-tmp_${uuid()}-2`,
           date,
-          account: type === 'in' ? 'equity' : 'scrap_expense',
+          account: type === 'in' ? 'equity' : 'expense',
           debit: type === 'out' ? amount : 0,
           credit: type === 'in' ? amount : 0,
+          debitCents: type === 'out' ? amountCents : 0,
+          creditCents: type === 'in' ? amountCents : 0,
           description: reason,
           documentRef: docId,
         },
       ];
 
-      const newDoc = {
+      const newDoc: ErpDocument = {
         id: docId,
         type: 'cashflow',
         date,
         amount,
+        amountCents,
         status: 'مكتمل',
         details: `${type === 'in' ? 'إيداع نقدي' : 'سحب مصروف'}: ${reason}`,
+        metadata: currentShift?.id ? { shiftId: currentShift.id } : {},
       };
 
       try {
@@ -401,10 +408,12 @@ export default function POSModule({
           payload: {
             cart: [],
             total: amount,
+            totalCents: amountCents,
             paymentMethod: 'cash',
             newDoc,
             entries,
             idempotencyKey,
+            metadata: currentShift?.id ? { shiftId: currentShift.id } : {},
           },
           idempotencyKey,
         });
@@ -420,7 +429,7 @@ export default function POSModule({
         notify.error('حدث خطأ أثناء الاتصال بالخادم. لم يتم تسجيل الحركة!');
       }
     },
-    [setLedger, setDocuments, isTrainingMode]
+    [setLedger, setDocuments, isTrainingMode, currentShift]
   );
 
   const handleAddCustomer = useCallback(
