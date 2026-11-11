@@ -42,7 +42,7 @@ export function UnsentSalesBadge({
       aria-live="polite"
       onClick={onClick}
       data-testid="unsent-sales-badge"
-      className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-black shadow-sm transition-all border ${
+      className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-black shadow-sm transition-all border whitespace-nowrap shrink-0 ${
         isServerUnreachable
           ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
           : 'bg-amber-100 text-amber-900 border-amber-300'

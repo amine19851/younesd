@@ -111,21 +111,6 @@ const MemoizedProductCard = React.memo(
                     : 'border-slate-200/70 dark:border-slate-800/80 bg-white dark:bg-slate-900/90 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.05)] dark:shadow-[0_4px_16px_-4px_rgba(0,0,0,0.3)] hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.5)] hover:-translate-y-0.5 hover:border-slate-300/80 dark:hover:border-slate-700'
         }`}
       >
-        {/* Edit Quick Button */}
-        {onEdit && (
-          <button
-            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.stopPropagation();
-              onEdit(product);
-            }}
-            onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.stopPropagation()}
-            className="absolute top-2 left-2 z-10 bg-white/80 dark:bg-slate-800/80 backdrop-blur-md border border-slate-200/60 dark:border-slate-700/60 shadow-sm p-1.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white dark:hover:bg-slate-800 transition-all duration-200 opacity-0 group-hover:opacity-100 hover:shadow-md hover:scale-105"
-            title="تعديل سريع"
-          >
-            <Edit3 className="w-3.5 h-3.5" />
-          </button>
-        )}
-
         <div className="w-full h-20 flex items-center justify-center relative rounded-t-2xl overflow-hidden bg-slate-50/70 dark:bg-slate-800/40">
           {product.imageUrl ? (
             <img
@@ -160,6 +145,23 @@ const MemoizedProductCard = React.memo(
             <span className="absolute top-2 left-2 bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-[11px] font-black px-2 py-0.5 rounded-lg border border-white/20 shadow-md shadow-indigo-500/30 animate-[bounce_0.5s_cubic-bezier(0.175,0.885,0.32,1.275)]">
               ×{inCartQty}
             </span>
+          )}
+
+          {/* Edit Quick Button (anchored bottom-left so it never overlaps cart badge at top-left) */}
+          {onEdit && (
+            <button
+              type="button"
+              onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                e.stopPropagation();
+                onEdit(product);
+              }}
+              onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.stopPropagation()}
+              className="absolute bottom-1.5 left-1.5 z-10 bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-slate-200/60 dark:border-slate-700/60 shadow-sm p-1.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white dark:hover:bg-slate-800 transition-all duration-200 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:shadow-md hover:scale-105"
+              title="تعديل سريع"
+              aria-label={`تعديل سريع: ${product.name}`}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
           )}
         </div>
 
@@ -329,12 +331,11 @@ export const ProductGrid = ({
         // fallback
       }
     }
-    const width = typeof window !== 'undefined' ? window.innerWidth : 1024;
-    if (width >= 1280) return 6; // xl:grid-cols-6
-    if (width >= 1024) return 5; // lg:grid-cols-5
-    if (width >= 768) return 4; // md:grid-cols-4
-    if (width >= 640) return 3; // sm:grid-cols-3
-    return 2; // grid-cols-2
+    const width =
+      (gridContainerRef.current?.clientWidth && gridContainerRef.current.clientWidth > 0
+        ? gridContainerRef.current.clientWidth
+        : 0) || (typeof window !== 'undefined' ? window.innerWidth : 1024);
+    return Math.max(2, Math.floor((width + 12) / 160));
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -724,10 +725,14 @@ export const ProductGrid = ({
       </div>
 
       {/* شبكة المنتجات (Lazy Rendering) */}
-      <div className="flex-1 overflow-y-auto p-4 custom-scrollbar" onScroll={handleScroll}>
+      <div
+        className="flex-1 overflow-y-auto overflow-x-hidden p-4 custom-scrollbar"
+        onScroll={handleScroll}
+      >
         <div
           ref={gridContainerRef}
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3"
+          data-testid="product-grid-cells"
+          className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3"
         >
           {visibleProducts.map((product: Product, index: number) => {
             const cartItem = cart.find((item: CartItem) => item.id === product.id);

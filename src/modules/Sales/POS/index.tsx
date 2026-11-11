@@ -500,14 +500,17 @@ export default function POSModule({
       className={`flex flex-col h-full w-full ${isDragging ? 'select-none cursor-col-resize' : ''}`}
       dir="rtl"
     >
-      {/* ── UNIFIED CASHIER MICRO-BAR (40px) ── */}
-      <div className="w-full h-[42px] shrink-0 bg-white border-b border-slate-200 flex items-center justify-between px-3 shadow-sm z-20">
+      {/* ── UNIFIED CASHIER MICRO-BAR (44px) ── */}
+      <div
+        data-testid="pos-top-bar"
+        className="w-full min-h-[44px] h-[44px] shrink-0 bg-white border-b border-slate-200 flex items-center justify-between gap-2 px-2.5 shadow-sm z-20 overflow-x-auto overflow-y-hidden whitespace-nowrap custom-scrollbar"
+      >
         {/* Right: Menu + Shift + Held Carts */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
           <button
             onClick={() => window.dispatchEvent(new Event('open-pos-drawer'))}
             aria-label="فتح القائمة الجانبية"
-            className="w-8 h-8 flex items-center justify-center rounded hover:bg-slate-100 text-slate-700 transition-colors"
+            className="w-8 h-8 shrink-0 flex items-center justify-center rounded hover:bg-slate-100 text-slate-700 transition-colors"
           >
             <span className="text-xl leading-none font-bold">☰</span>
           </button>
@@ -516,20 +519,24 @@ export default function POSModule({
               currentShift ? setIsShiftCloseModalOpen(true) : setIsShiftOpenModalOpen(true)
             }
             aria-label={currentShift ? `إدارة الوردية: ${currentShift.cashier}` : 'افتح الوردية'}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-100' : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-100'}`}
+            className={`shrink-0 whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold text-[11px] border transition-colors ${currentShift ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-100' : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-100'}`}
           >
             <span
-              className={`w-1.5 h-1.5 rounded-full ${currentShift ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${currentShift ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}
             />
             {currentShift ? `الوردية: ${currentShift.cashier}` : 'افتح الوردية'}
           </button>
-          <UnsentSalesBadge lang={_lang} onClick={() => setShowOutboxModal(true)} />
+          <UnsentSalesBadge
+            lang={_lang}
+            className="shrink-0 whitespace-nowrap"
+            onClick={() => setShowOutboxModal(true)}
+          />
           <button
             onClick={handleHoldSale}
             disabled={cartLogic.cart.length === 0}
             title="تعليق السلة الحالية (F8)"
             aria-label="تعليق السلة الحالية (F8)"
-            className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
+            className="shrink-0 whitespace-nowrap rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-40 transition-colors"
           >
             تعليق السلة (F8)
           </button>
@@ -537,7 +544,7 @@ export default function POSModule({
             onClick={() => setIsHeldCartsOpen(true)}
             title="قائمة السلات المعلقة (F9)"
             aria-label="قائمة السلات المعلقة (F9)"
-            className="flex items-center gap-1.5 rounded-lg bg-neutral-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
+            className="shrink-0 whitespace-nowrap flex items-center gap-1.5 rounded-lg bg-neutral-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-neutral-600 transition-colors"
           >
             <span>السلات المعلقة (F9)</span>
             {heldCarts.length > 0 && (
@@ -553,15 +560,15 @@ export default function POSModule({
             onClick={() => setIsCashflowOpen(true)}
             title="حركات الصندوق النقدية - إيداع أو سحب (F7)"
             aria-label="حركة الصندوق (F7)"
-            className="flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold transition-colors"
+            className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 px-2.5 py-1 text-[11px] font-bold transition-colors"
           >
-            <ArrowDownUp className="w-3.5 h-3.5 text-indigo-600" />
+            <ArrowDownUp className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             <span>حركة الصندوق (F7)</span>
           </button>
         </div>
 
         {/* Center: Sync Indicator */}
-        <div className="flex items-center justify-center flex-1">
+        <div className="flex items-center justify-center shrink-0 xl:flex-1 px-1">
           <span
             data-testid="sync-indicator"
             className={`text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${
@@ -579,7 +586,7 @@ export default function POSModule({
         </div>
 
         {/* Left: Clock + Close Shift */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
           <button
             onClick={() =>
               window.open(
@@ -590,45 +597,45 @@ export default function POSModule({
             }
             title="فتح شاشة العميل المستقلة"
             aria-label="فتح شاشة العميل المستقلة"
-            className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80"
+            className="shrink-0 whitespace-nowrap flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80"
           >
-            <Monitor className="w-3.5 h-3.5" />
+            <Monitor className="w-3.5 h-3.5 shrink-0" />
             <span>شاشة العميل</span>
           </button>
           <button
             onClick={() => setIsDisplayPairModalOpen(true)}
             title="ربط شاشة ثانية أو تابلت لاسلكي للزبائن عبر الواي فاي"
             aria-label="ربط شاشة ثانية أو تابلت لاسلكي"
-            className="flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80"
+            className="shrink-0 whitespace-nowrap flex items-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-indigo-200/80"
           >
-            <QrCode className="w-3.5 h-3.5" />
+            <QrCode className="w-3.5 h-3.5 shrink-0" />
             <span>ربط تابلت</span>
           </button>
           <button
             onClick={handleToggleAudio}
             title={isAudioMuted ? 'تفعيل المؤثرات الصوتية' : 'كتم المؤثرات الصوتية'}
             aria-label={isAudioMuted ? 'تفعيل الصوت' : 'كتم الصوت'}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border ${
+            className={`shrink-0 whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border ${
               isAudioMuted
                 ? 'bg-slate-100 hover:bg-slate-200 text-slate-500 border-slate-300'
                 : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200/80'
             }`}
           >
             {isAudioMuted ? (
-              <VolumeX className="w-3.5 h-3.5" />
+              <VolumeX className="w-3.5 h-3.5 shrink-0" />
             ) : (
-              <Volume2 className="w-3.5 h-3.5" />
+              <Volume2 className="w-3.5 h-3.5 shrink-0" />
             )}
             <span>{isAudioMuted ? 'صامت' : 'صوت'}</span>
           </button>
-          <span className="text-slate-600 font-bold font-mono text-[13px] tracking-tight">
+          <span className="shrink-0 whitespace-nowrap text-slate-600 font-bold font-mono text-[13px] tracking-tight px-1">
             {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
           </span>
           {currentShift && (
             <button
               onClick={() => setIsShiftCloseModalOpen(true)}
               aria-label="إغلاق الوردية"
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200"
+              className="shrink-0 whitespace-nowrap bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1 rounded font-bold text-[11px] transition-colors border border-slate-200"
             >
               إغلاق الوردية
             </button>
@@ -646,10 +653,11 @@ export default function POSModule({
       )}
 
       {/* ── الجسم الرئيسي (سلة + شبكة) ── */}
-      <div className="flex flex-1 overflow-hidden bg-slate-50">
+      <div className="flex flex-1 min-h-0 overflow-hidden bg-slate-50">
         {/* ── لوحة السلة (عرض قابل للتعديل) - الآن على اليمين ── */}
         <div
-          className="flex-shrink-0 bg-white border-l border-slate-200 shadow-[5px_0_30px_rgba(0,0,0,0.03)] flex flex-col z-10"
+          data-testid="pos-cart-pane"
+          className="flex-shrink-0 min-w-[300px] max-w-[62vw] bg-white border-l border-slate-200 shadow-[5px_0_30px_rgba(0,0,0,0.03)] flex flex-col z-10 overflow-hidden"
           style={{ width: `${cartWidth}px` }}
         >
           <CartPanel
@@ -694,7 +702,10 @@ export default function POSModule({
         />
 
         {/* ── شبكة المنتجات (تأخذ المساحة المتبقية) - الآن على اليسار ── */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-slate-50">
+        <div
+          data-testid="pos-grid-pane"
+          className="flex-1 min-w-0 flex flex-col overflow-hidden bg-slate-50"
+        >
           <ProductGrid
             products={products}
             categories={categories}
@@ -708,8 +719,8 @@ export default function POSModule({
       {/* end flex body */}
 
       {/* ── KEYBOARD SHORTCUTS HINT STRIP (سوبرماركت - شريط اختصارات الكاشير السفلي 28px) ── */}
-      <div className="w-full h-7 shrink-0 bg-slate-900 border-t border-slate-800 flex items-center justify-between px-3 text-[11px] text-slate-300 font-bold select-none overflow-x-auto whitespace-nowrap z-20">
-        <div className="flex items-center gap-3">
+      <div className="w-full h-7 shrink-0 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-4 px-3 text-[11px] text-slate-300 font-bold select-none overflow-x-auto whitespace-nowrap z-20">
+        <div className="flex items-center gap-3 shrink-0">
           <span className="flex items-center gap-1">
             <kbd className="bg-slate-800 text-emerald-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
               F4 / Enter
@@ -795,7 +806,7 @@ export default function POSModule({
             <span>إفراغ السلة</span>
           </span>
         </div>
-        <div className="flex items-center gap-2 text-slate-400 font-mono text-[10px]">
+        <div className="flex items-center gap-2 text-slate-400 font-mono text-[10px] shrink-0">
           <span>شاشة كمبيوتر | وضع الكاشير السريع</span>
         </div>
       </div>
