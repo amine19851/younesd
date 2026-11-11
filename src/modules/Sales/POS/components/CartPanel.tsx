@@ -378,41 +378,46 @@ export const CartPanel: React.FC<CartPanelProps> = ({
             )}
           </div>
         ) : (
-          <div className="flex-1 flex items-center gap-2">
+          <div className="flex-1 min-w-0 flex items-center gap-2">
             {!selectedCustomer ? (
               <button
                 onClick={onOpenCustomerSelect}
                 aria-label="اختيار زبون عادي (F5)"
-                className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-slate-300 hover:border-indigo-400 hover:text-indigo-600 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 transition-colors"
+                className="flex-1 min-w-0 whitespace-nowrap flex items-center justify-center gap-1.5 border border-dashed border-slate-300 hover:border-indigo-400 hover:text-indigo-600 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 transition-colors"
               >
-                <UserPlus size={13} />
+                <UserPlus size={13} className="shrink-0" />
                 <span>زبون عادي</span>
-                <kbd className="text-[10px] font-mono bg-slate-100 text-slate-400 px-1 rounded">
+                <kbd className="text-[10px] font-mono bg-slate-100 text-slate-400 px-1 rounded shrink-0">
                   F5
                 </kbd>
               </button>
             ) : (
-              <div className="flex-1 flex items-center justify-between bg-gradient-to-l from-indigo-700 to-blue-600 text-white px-2.5 py-1 rounded-lg min-w-0">
+              <div className="flex-1 flex items-center justify-between gap-2 bg-gradient-to-l from-indigo-700 to-blue-600 text-white px-2.5 py-1 rounded-lg min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="font-extrabold text-xs truncate">{custName}</span>
                   {custPhone && (
-                    <span className="text-[10px] text-indigo-200 font-mono">({custPhone})</span>
+                    <span
+                      className="text-[10px] text-indigo-200 font-mono truncate max-w-[96px] shrink-0 hidden sm:inline"
+                      dir="ltr"
+                    >
+                      ({custPhone})
+                    </span>
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {custDebt > 0 && (
-                    <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.2 rounded font-mono">
+                    <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.2 rounded font-mono whitespace-nowrap">
                       دين: {formatDZDPlain(custDebt)}
                     </span>
                   )}
                   {custCredit > 0 && (
-                    <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.2 rounded font-mono">
+                    <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.2 rounded font-mono whitespace-nowrap">
                       رصيد: {formatDZDPlain(custCredit)}
                     </span>
                   )}
                   <button
                     onClick={onClearCustomer}
-                    className="text-white/80 hover:text-white p-0.5"
+                    className="text-white/80 hover:text-white p-0.5 shrink-0"
                     title="إلغاء تحديد الزبون"
                     aria-label="إلغاء تحديد الزبون"
                   >
@@ -424,7 +429,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
             <button
               onClick={onToggleReturnMode || onOpenCheckout}
               aria-label="تفعيل وضع الإرجاع (F3)"
-              className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors border border-slate-200 shrink-0"
+              className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors border border-slate-200 shrink-0 whitespace-nowrap"
             >
               <RotateCcw size={13} />
               <span>إرجاع</span>
