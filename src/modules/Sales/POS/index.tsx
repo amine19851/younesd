@@ -194,6 +194,7 @@ export default function POSModule({
   } | null>(null);
   const [isShiftOpenModalOpen, setIsShiftOpenModalOpen] = useState(false);
   const [isShiftCloseModalOpen, setIsShiftCloseModalOpen] = useState(false);
+  const [isShiftClosing, setIsShiftClosing] = useState(false);
   const [shiftCloseError, setShiftCloseError] = useState<string | null>(null);
   const [zReport, setZReport] = useState<ZReportData | null>(null);
   const [isAudioMuted, setIsAudioMuted] = useState(() => posSounds.isMuted);
@@ -918,31 +919,40 @@ export default function POSModule({
       <ShiftCloseModal
         isOpen={isShiftCloseModalOpen}
         onClose={() => {
+          if (isShiftClosing) return;
           setIsShiftCloseModalOpen(false);
           setShiftCloseError(null);
         }}
         shiftData={currentShift}
         serverError={shiftCloseError}
+        isSubmitting={isShiftClosing}
         onCloseShift={cash => {
-          if (!currentShift?.id) return;
+          if (!currentShift?.id || isShiftClosing) return;
+          setIsShiftClosing(true);
           setShiftCloseError(null);
           ShiftsAPI.closeShift(currentShift.id, cash)
             .then(res => {
               if (res?.success && res.zReport) {
+                posSounds.playSuccess();
                 setZReport(res.zReport as ZReportData);
                 setCurrentShift(null);
                 setIsShiftCloseModalOpen(false);
                 setShiftCloseError(null);
               } else {
+                posSounds.playError();
                 const errMsg = String(res?.error || res?.code || 'Failed to close shift');
                 setShiftCloseError(errMsg);
                 notify.error('Failed to close shift: ' + errMsg);
               }
             })
             .catch(err => {
+              posSounds.playError();
               const errMsg = String(err?.payload?.code || err?.message || 'Failed to close shift');
               setShiftCloseError(errMsg);
               notify.error('Failed to close shift: ' + errMsg);
+            })
+            .finally(() => {
+              setIsShiftClosing(false);
             });
         }}
       />
