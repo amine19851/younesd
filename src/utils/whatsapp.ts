@@ -21,16 +21,16 @@ export function generateReceiptLink(
   cart.forEach(item => {
     const qty = item.isScale ? item.qty.toFixed(3) : item.qty.toString();
     const itemTotal = formatDZD(item.price * item.qty);
-    text += '• ' + item.name + ' × ' + qty + ' = ' + itemTotal + ' د.ج\n';
+    text += '• ' + item.name + ' × ' + qty + ' = ' + itemTotal + '\n';
   });
 
   text += '─────────────────\n';
 
   if (discount > 0) {
-    text += '🏷️ الخصم: ' + formatDZD(discount) + ' د.ج\n';
+    text += '🏷️ الخصم: ' + formatDZD(discount) + '\n';
   }
 
-  text += '💰 المجموع الكلي: ' + formatDZD(total) + ' د.ج\n';
+  text += '💰 المجموع الكلي: ' + formatDZD(total) + '\n';
 
   if (customer) {
     text += '─────────────────\n';
@@ -47,9 +47,9 @@ export function generateReceiptLink(
     }
 
     if (debt > 0) {
-      text += '💳 إجمالي الديون المستحقة: ' + formatDZD(debt) + ' د.ج\n';
+      text += '💳 إجمالي الديون المستحقة: ' + formatDZD(debt) + '\n';
     } else if (debt < 0) {
-      text += '💳 رصيد دائن لك: ' + formatDZD(Math.abs(debt)) + ' د.ج\n';
+      text += '💳 رصيد دائن لك: ' + formatDZD(Math.abs(debt)) + '\n';
     }
   }
 

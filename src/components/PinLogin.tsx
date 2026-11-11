@@ -10,6 +10,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useStore } from '../store/useStore';
+import { API_BASE } from '../api/client';
 import toast from 'react-hot-toast';
 import {
   extractDigitFromKeyEvent,
@@ -117,8 +118,8 @@ export default function PinLogin({ onLogin }: { onLogin: (pin?: string) => void 
     const fetchOwnerAndUsers = async () => {
       try {
         const [usersRes, ownerRes] = await Promise.all([
-          fetch('/api/auth/users').catch(() => null),
-          fetch('/api/auth/owner').catch(() => null),
+          fetch(`${API_BASE}/api/auth/users`).catch(() => null),
+          fetch(`${API_BASE}/api/auth/owner`).catch(() => null),
         ]);
 
         if (!mounted) return;
@@ -366,7 +367,7 @@ export default function PinLogin({ onLogin }: { onLogin: (pin?: string) => void 
       if (recoverOwner) {
         res = await recoverOwner(cleanCode, recoveryPin);
       } else {
-        const rawRes = await fetch('/api/auth/recovery/recover', {
+        const rawRes = await fetch(`${API_BASE}/api/auth/recovery/recover`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',

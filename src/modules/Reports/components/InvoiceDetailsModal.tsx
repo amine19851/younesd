@@ -48,6 +48,12 @@ export function InvoiceDetailsModal({
   isOffline = false,
 }: InvoiceDetailsModalProps) {
   const products = useStore((state: AppState) => state.products) as Product[];
+  const settings = useStore((state: AppState) => state.settings);
+  const storeName = settings?.storeName?.trim() || 'SuperPOS';
+  const storeAddress = settings?.storeAddress?.trim() || '';
+  const storePhone = settings?.storePhone?.trim() || '';
+  const taxId = settings?.taxId?.trim() || '';
+  const invoiceFooter = settings?.invoiceFooter?.trim() || '';
   const [copiedId, setCopiedId] = useState(false);
 
   if (!isOpen || !document) return null;
@@ -162,7 +168,7 @@ export function InvoiceDetailsModal({
       className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 print:p-0 print:static print:inset-auto print:z-auto print:flex-none print:items-start print:justify-start"
       dir="rtl"
     >
-      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-200 print:shadow-none print:w-[80mm] print:max-w-none print:rounded-none print:border-none">
+      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl overflow-hidden print:overflow-visible flex flex-col max-h-[92vh] print:max-h-none border border-slate-200 print:shadow-none print:w-[80mm] print:max-w-none print:rounded-none print:border-none">
         {/* Header - Screen Only */}
         <div
           className={`p-5 text-white flex items-center justify-between no-print ${
@@ -416,8 +422,11 @@ export function InvoiceDetailsModal({
         {/* Printable Thermal Receipt Area (80mm width) */}
         <div className="hidden print:block print:w-[80mm] print:mx-auto print:p-2 print:text-black print:bg-white print-area">
           <div className="text-center pb-3 border-b-2 border-dashed border-slate-400 mb-3">
-            <h1 className="text-xl font-black mb-1">SuperPOS</h1>
-            <p className="text-xs font-bold">
+            <h1 className="text-xl font-black mb-1">{storeName}</h1>
+            {storeAddress && <p className="text-[11px] text-slate-600">{storeAddress}</p>}
+            {storePhone && <p className="text-[11px] text-slate-600">{storePhone}</p>}
+            {taxId && <p className="text-[10px] text-slate-500">NIF: {taxId}</p>}
+            <p className="text-xs font-bold mt-1">
               {isReturn ? 'إيصال إرجاع بضاعة' : 'فاتورة مبيعات نقدية'}
             </p>
           </div>
@@ -486,7 +495,7 @@ export function InvoiceDetailsModal({
 
           <div className="text-center pt-4 mt-3 border-t border-dashed border-slate-300 text-[10px] text-slate-600">
             <p className="font-bold">شكراً لزيارتكم!</p>
-            <p>سعداء بخدمتكم دائماً في متجرنا</p>
+            <p>{invoiceFooter || 'سعداء بخدمتكم دائماً في متجرنا'}</p>
           </div>
         </div>
 

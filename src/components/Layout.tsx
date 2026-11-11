@@ -14,6 +14,11 @@ import {
   Zap,
   Smartphone,
   X,
+  Menu,
+  Landmark,
+  Receipt,
+  Building2,
+  HandCoins,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
@@ -34,6 +39,10 @@ const menuItems = [
   { id: 'inventory', icon: Package, color: '#f59e0b' },
   { id: 'suppliers', icon: Users, color: '#3b82f6' },
   { id: 'customers', icon: UsersRound, color: '#ec4899' },
+  { id: 'treasury', icon: Landmark, color: '#059669' },
+  { id: 'expenses', icon: Receipt, color: '#e11d48' },
+  { id: 'assets', icon: Building2, color: '#4f46e5' },
+  { id: 'loans', icon: HandCoins, color: '#d97706' },
   { id: 'reports', icon: FileBarChart, color: '#8b5cf6' },
   { id: 'settings', icon: Settings, color: '#64748b' },
 ];
@@ -107,7 +116,7 @@ export default function Layout({
       {/* ── UNIFIED TOP NAVIGATION BAR ──────────────────────────────────────── */}
       {!isPos && (
         <header
-          className="flex items-center justify-between px-4 shrink-0 shadow-sm z-50 border-b border-white/40"
+          className="no-print flex items-center justify-between px-4 shrink-0 shadow-sm z-50 border-b border-white/40"
           style={{
             height: 64,
             background: 'rgba(255, 255, 255, 0.75)',
@@ -115,9 +124,17 @@ export default function Layout({
           }}
         >
           {/* Left Side: Logo & Navigation */}
-          <div className="flex items-center gap-6 h-full">
+          <div className="flex items-center gap-3 lg:gap-5 h-full min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setIsDrawerOpen(true)}
+              aria-label="فتح القائمة"
+              className="md:hidden w-10 h-10 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center shrink-0 transition-all shadow-sm text-slate-700"
+            >
+              <Menu size={20} />
+            </button>
             {/* Logo */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 shrink-0">
               <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
                 <Zap size={20} className="text-white fill-white" />
               </div>
@@ -133,7 +150,7 @@ export default function Layout({
             <div className="w-px h-8 bg-slate-200/60 hidden md:block"></div>
 
             {/* Navigation Links */}
-            <nav className="hidden md:flex items-center gap-1 h-full">
+            <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 h-full overflow-x-auto">
               {allowedMenuItems.map(item => {
                 const isActive = activeTab === item.id;
                 const label = t.menu[item.id as keyof typeof t.menu];
@@ -142,7 +159,7 @@ export default function Layout({
                     key={item.id}
                     href={`#/${item.id}`}
                     onClick={() => setActiveTab(item.id)}
-                    className={`relative flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all duration-200 group ${
+                    className={`relative flex items-center gap-2 px-2 lg:px-2.5 py-2 rounded-xl whitespace-nowrap shrink-0 transition-all duration-200 group ${
                       isActive
                         ? 'text-slate-900 font-bold'
                         : 'text-slate-500 font-semibold hover:text-slate-800 hover:bg-slate-100/80'
@@ -197,7 +214,11 @@ export default function Layout({
             </button>
 
             {/* Notifications */}
-            <button className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center relative transition-all shadow-sm">
+            <button
+              type="button"
+              aria-label={t.notifications}
+              className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center relative transition-all shadow-sm"
+            >
               <Bell size={16} className="text-slate-500" />
               <span className="absolute top-2 right-2 w-2 h-2 bg-rose-500 rounded-full border border-white"></span>
             </button>
@@ -270,6 +291,8 @@ export default function Layout({
               className="bg-white p-8 rounded-[32px] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.1)] border border-slate-100 flex flex-col items-center relative max-w-sm w-[90%]"
             >
               <button
+                type="button"
+                aria-label={t.close}
                 onClick={() => setShowQRModal(false)}
                 className="absolute top-4 left-4 p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-full transition-all"
               >
@@ -293,7 +316,9 @@ export default function Layout({
         )}
       </AnimatePresence>
 
-      <SyncIndicator />
+      <div className="no-print">
+        <SyncIndicator />
+      </div>
 
       {/* ── DRAWER (POS MENU) ─────────────────────────────────────────────── */}
       <AnimatePresence>
@@ -304,14 +329,14 @@ export default function Layout({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsDrawerOpen(false)}
-              className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[9990]"
+              className="no-print fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[9990]"
             />
             <motion.div
               initial={{ x: t.dir === 'rtl' ? '100%' : '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: t.dir === 'rtl' ? '100%' : '-100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className={`fixed top-0 bottom-0 ${t.dir === 'rtl' ? 'right-0' : 'left-0'} w-72 bg-white shadow-2xl z-[9991] flex flex-col`}
+              className={`no-print fixed top-0 bottom-0 ${t.dir === 'rtl' ? 'right-0' : 'left-0'} w-72 bg-white shadow-2xl z-[9991] flex flex-col`}
             >
               <div className="p-6 border-b border-slate-100 flex items-center justify-between">
                 <div className="flex items-center gap-3">
@@ -328,6 +353,8 @@ export default function Layout({
                   </div>
                 </div>
                 <button
+                  type="button"
+                  aria-label={t.close}
                   onClick={() => setIsDrawerOpen(false)}
                   className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
                 >

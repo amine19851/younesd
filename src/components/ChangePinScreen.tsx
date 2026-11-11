@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { KeyRound, AlertCircle, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useStore } from '../store/useStore';
+import { API_BASE } from '../api/client';
 import {
   extractDigitFromKeyEvent,
   isSubmitKeyEvent,
@@ -57,7 +58,7 @@ export default function ChangePinScreen({
       setError('');
 
       try {
-        const res = await fetch('/api/auth/change-pin', {
+        const res = await fetch(`${API_BASE}/api/auth/change-pin`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',

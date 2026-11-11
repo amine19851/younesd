@@ -176,9 +176,8 @@ function DataDoctor() {
         }
 
         if (logPayload.length > 0) {
-          await fetch('http://localhost:3000/api/system/data-doctor/log', {
+          await apiFetch('/api/system/data-doctor/log', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(logPayload),
           });
         }
@@ -278,6 +277,11 @@ function App() {
   }, []);
 
   const [lang, setLang] = usePersistedState<'ar' | 'fr'>('younes_lang', 'ar');
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  }, [lang]);
   const [allowNegativeStock, _setAllowNegativeStock] = usePersistedState<boolean>(
     'younes_negstock',
     false

@@ -19,7 +19,6 @@ vi.mock('jspdf', () => {
       text = vi.fn();
       addPage = vi.fn();
       save = vi.fn();
-      autoTable = vi.fn();
       lastAutoTable = { finalY: 100 };
     },
   };
@@ -77,15 +76,29 @@ describe('exportReports with full financial breakdown', () => {
 
     const returnsRow = summarySheetRows.find(r => r[0]?.includes('المرتجعات'));
     expect(returnsRow).toBeDefined();
+
+    const wb = vi.mocked(XLSX.utils.book_new).mock.results[0]?.value as {
+      Workbook?: { Views?: Array<{ RTL?: boolean }> };
+    };
+    expect(wb?.Workbook?.Views?.[0]?.RTL).toBe(true);
+    const summarySheetObj = vi.mocked(XLSX.utils.aoa_to_sheet).mock.results[0]?.value as {
+      '!cols'?: Array<{ wch?: number }>;
+    };
+    expect(summarySheetObj?.['!cols']?.length).toBeGreaterThan(0);
   });
 
-  it('should export to pdf with financial fields and date range without errors', () => {
+  it('should export to pdf with financial fields and date range using autoTable(doc, ...)', async () => {
+    const autoTable = (await import('jspdf-autotable')).default;
+    vi.mocked(autoTable).mockClear();
+
     expect(() =>
       exportToPDF(
         fullData as unknown as Parameters<typeof exportToPDF>[0],
         '2026-10-01 to 2026-10-31'
       )
     ).not.toThrow();
+
+    expect(autoTable).toHaveBeenCalledTimes(2);
   });
 
   it('handles empty summary gracefully', () => {

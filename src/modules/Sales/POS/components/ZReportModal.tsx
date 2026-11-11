@@ -1,5 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import { Printer, X } from 'lucide-react';
+import { useStore } from '../../../../store/useStore';
+import { escapeHtml } from '../../../../shared/utils/escapeHtml';
 
 export interface ZReportData {
   shiftId: string;
@@ -42,6 +44,10 @@ const formatDate = (dateStr: string) => {
 
 export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) => {
   const printRef = useRef<HTMLDivElement>(null);
+  const settings = useStore(state => state.settings);
+  const storeName = settings?.storeName?.trim() || 'SuperPOS';
+  const storeAddress = settings?.storeAddress?.trim() || '';
+  const storePhone = settings?.storePhone?.trim() || '';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -67,12 +73,32 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
       if (printWin) {
         printWin.document.write(`
           <!DOCTYPE html>
-          <html dir="rtl">
+          <html lang="ar" dir="rtl">
           <head>
             <meta charset="utf-8" />
-            <title>تقرير إغلاق الوردية (Z-Report)</title>
+            <title>${escapeHtml(storeName)} - تقرير إغلاق الوردية (Z-Report)</title>
             <style>
-              body { font-family: monospace; padding: 20px; max-width: 320px; margin: 0 auto; color: black; background: white; direction: rtl; }
+              body {
+                font-family: 'Tajawal', 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+                font-variant-numeric: tabular-nums;
+                padding: 16px;
+                max-width: 80mm;
+                margin: 0 auto;
+                color: #000;
+                background: #fff;
+                direction: rtl;
+                font-size: 12px;
+                line-height: 1.5;
+              }
+              .space-y-6 > * + * { margin-top: 14px; }
+              .space-y-4 > * + * { margin-top: 10px; }
+              .space-y-1 > * + * { margin-top: 4px; }
+              .flex { display: flex; }
+              .justify-between { justify-content: space-between; }
+              .items-center { align-items: center; }
+              .text-center { text-align: center; }
+              .font-bold, .font-black { font-weight: 700; }
+              .border-b, .border-b-2 { border-bottom: 1px dashed #94a3b8; padding-bottom: 8px; }
               @media print { body { padding: 0; } }
             </style>
           </head>
@@ -83,14 +109,23 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
         `);
         printWin.document.close();
         printWin.focus();
-        printWin.print();
-        setTimeout(() => {
+        let closed = false;
+        const closePrintWin = () => {
+          if (closed) return;
+          closed = true;
           try {
             printWin.close();
           } catch {
             // ignore
           }
-        }, 500);
+        };
+        try {
+          printWin.onafterprint = closePrintWin;
+        } catch {
+          // ignore if mock window disallows property assignment
+        }
+        printWin.print();
+        setTimeout(closePrintWin, 2000);
       }
     }
   };
@@ -107,6 +142,8 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
         <div className="flex items-center justify-between p-6 border-b border-slate-100">
           <h2 className="text-2xl font-black text-slate-800">تقرير إغلاق الوردية (Z-Report)</h2>
           <button
+            type="button"
+            aria-label="إغلاق"
             onClick={onClose}
             className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:bg-slate-200 transition-colors"
           >
@@ -120,7 +157,9 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
           <div ref={printRef} className="space-y-6">
             {/* Header Info */}
             <div className="text-center space-y-1 mb-6 border-b-2 border-dashed border-slate-200 pb-6">
-              <h1 className="text-xl font-bold">SuperPOS</h1>
+              <h1 className="text-xl font-bold">{storeName}</h1>
+              {storeAddress && <p className="text-xs text-slate-500">{storeAddress}</p>}
+              {storePhone && <p className="text-xs text-slate-500">{storePhone}</p>}
               <p className="text-sm text-slate-500">تقرير المبيعات والوردية</p>
               <div className="mt-4 text-sm text-slate-600 space-y-1">
                 <p>
