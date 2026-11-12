@@ -126,4 +126,55 @@ describe('ProductForm Smoke Test', () => {
     fireEvent.click(clearButton);
     expect(imageInput.value).toBe('');
   });
+
+  it('auto-focuses name input, maps لحم to valid category, and preserves creditPrice on edit', async () => {
+    const { ProductsAPI } = await import('../../../../api/client');
+    mockProducts.length = 0;
+    mockProducts.push({
+      id: 'prod-edit-1',
+      barcode: '111222',
+      name: 'سلعة محفوظة',
+      category: 'مواد أساسية',
+      shopStock: 10,
+      warehouseStock: 5,
+      minStock: 2,
+      buyPrice: 80,
+      sellPrice: 100,
+      creditPrice: 115,
+      creditPriceCents: 11500,
+      wholesalePrice: 90,
+      wholesalePriceCents: 9000,
+    });
+
+    const { rerender } = render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    // Name input has focus instead of barcode
+    const nameInput = screen.getByPlaceholderText(/عصير برتقال/i) as HTMLInputElement;
+    expect(document.activeElement).toBe(nameInput);
+
+    // Switch category away from مواد أساسية first, then AI fill with 'لحم بقري طازج'
+    fireEvent.click(screen.getByRole('button', { name: /ألبان/i }));
+    fireEvent.change(nameInput, { target: { value: 'لحم بقري طازج' } });
+    fireEvent.click(screen.getByTitle('إكمال تلقائي ذكي للتصنيف'));
+    expect(screen.getByRole('button', { name: /مواد أساسية/i }).className).toContain(
+      'bg-indigo-50'
+    );
+
+    // Switch to edit mode & submit -> must preserve creditPrice/creditPriceCents and set wholesalePriceCents
+    rerender(<ProductForm isOpen={true} productId="prod-edit-1" onClose={() => {}} />);
+    const form = document.querySelector('form')!;
+    fireEvent.submit(form);
+
+    await vi.waitFor(() => {
+      expect(ProductsAPI.update).toHaveBeenCalledWith(
+        'prod-edit-1',
+        expect.objectContaining({
+          creditPrice: 115,
+          creditPriceCents: 11500,
+          wholesalePriceCents: 9000,
+        })
+      );
+    });
+    mockProducts.length = 0;
+  });
 });

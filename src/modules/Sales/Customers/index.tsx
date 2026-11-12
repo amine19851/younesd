@@ -117,17 +117,19 @@ export default function CustomersModule({
   );
 
   const handleDeleteCustomer = useCallback(
-    (id: string | number) => {
-      if (confirm('هل أنت متأكد من حذف هذا الزبون بالكامل من السجل؟')) {
-        CustomersAPI.remove(id)
-          .then(async () => {
-            setCustomers((prev: Customer[]) => prev.filter((c: Customer) => c.id !== id));
-            if (selectedCustomerId === id) {
-              setSelectedCustomerId(null);
-            }
-            await db.customers.delete(Number(id));
-          })
-          .catch(err => logger.error('Error deleting customer:', err));
+    async (id: string | number) => {
+      if (await notify.confirm('هل أنت متأكد من حذف هذا الزبون بالكامل من السجل؟')) {
+        try {
+          await CustomersAPI.remove(id);
+          setCustomers((prev: Customer[]) => prev.filter((c: Customer) => c.id !== id));
+          if (selectedCustomerId === id) {
+            setSelectedCustomerId(null);
+          }
+          await db.customers.where('id').equals(id).delete();
+        } catch (err) {
+          logger.error('Error deleting customer:', err);
+          notify.error('تعذر حذف الزبون');
+        }
       }
     },
     [setCustomers, selectedCustomerId]
@@ -263,8 +265,11 @@ export default function CustomersModule({
               onEditCustomer={handleEditCustomer}
               onToggleBlacklist={handleToggleBlacklist}
               onDeleteCustomer={handleDeleteCustomer}
-              onViewDetails={() => {}}
-              onPayment={() => {}}
+              onViewDetails={id => setSelectedCustomerId(id)}
+              onPayment={id => {
+                setSelectedCustomerId(id);
+                setIsPaymentOpen(true);
+              }}
             />
           </div>
         </motion.div>

@@ -288,4 +288,37 @@ describe('ReportsPage Smoke Test', () => {
     // Cleanup state after all components are unmounted
     useStore.setState({ currentUser: null });
   });
+
+  it('surfaces docsReport errors cleanly and scales top products progress bar by selected sort metric', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    const items = [
+      { id: 'p1', name: 'قهوة', qty: 100, revenue: 1000, profit: 200 },
+      { id: 'p2', name: 'حليب', qty: 25, revenue: 500, profit: 100 },
+    ];
+    vi.spyOn(useReportHook, 'useReport').mockImplementation((fetcher: { name: string }) => {
+      if (fetcher.name === 'fetchTopProducts') {
+        return { data: { items }, isLoading: false, error: null, refetch: vi.fn() };
+      }
+      if (fetcher.name === 'fetchErpDocuments') {
+        return { data: null, isLoading: false, error: 'فشل تحميل الوثائق', refetch: vi.fn() };
+      }
+      return { data: null, isLoading: false, error: null, refetch: vi.fn() };
+    });
+
+    const { container } = render(<ReportsPage />);
+    expect(screen.getByText('فشل تحميل الوثائق')).toBeDefined();
+
+    // Switch topSortBy to qty -> second item (25 / 100 = 25%) and first (100%)
+    fireEvent.click(screen.getByRole('button', { name: 'الكمية' }));
+    const bars = container.querySelectorAll('.bg-indigo-500.h-full');
+    expect((bars[0] as HTMLElement)?.style.width).toBe('100%');
+    expect((bars[1] as HTMLElement)?.style.width).toBe('25%');
+
+    // Selecting incomplete custom range keeps existing committed range & shows validation hint
+    const select = screen.getByRole('combobox');
+    fireEvent.change(select, { target: { value: 'custom' } });
+    expect(
+      screen.getByText(/يرجى تحديد تاريخ البداية وتاريخ النهاية لعرض نتائج الفترة المخصصة/)
+    ).toBeDefined();
+  });
 });

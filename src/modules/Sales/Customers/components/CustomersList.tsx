@@ -14,6 +14,7 @@ import {
   LayoutList,
   MessageCircle,
   Wallet,
+  Eye,
 } from 'lucide-react';
 import type { Customer } from '../../../../shared/types';
 import { formatDZD } from '../../../../shared/utils/format';
@@ -37,8 +38,8 @@ export const CustomersList = ({
   onEditCustomer,
   onToggleBlacklist,
   onDeleteCustomer,
-  onViewDetails: _onViewDetails,
-  onPayment: _onPayment,
+  onViewDetails,
+  onPayment,
   defaultItemsPerPage = 50,
 }: CustomersListProps) => {
   const [search, setSearch] = useState('');
@@ -226,6 +227,29 @@ export const CustomersList = ({
                         {/* Quick Action Hover Menu */}
                         <div className="opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1 absolute top-3 left-3 bg-white/95 backdrop-blur-sm p-1 rounded-xl shadow-sm border border-slate-100 z-10">
                           <button
+                            type="button"
+                            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                              e.stopPropagation();
+                              onViewDetails(cust.id);
+                            }}
+                            className="p-2 hover:bg-indigo-50 rounded-lg text-slate-500 hover:text-indigo-600"
+                            title="عرض التفاصيل"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                              e.stopPropagation();
+                              onPayment(cust.id);
+                            }}
+                            className="p-2 hover:bg-emerald-50 rounded-lg text-slate-500 hover:text-emerald-600"
+                            title="تسديد دفعة"
+                          >
+                            <Wallet className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                               e.stopPropagation();
                               onEditCustomer(cust);
@@ -419,6 +443,29 @@ export const CustomersList = ({
                             <td className="p-4 text-center">
                               <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                 <button
+                                  type="button"
+                                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                    e.stopPropagation();
+                                    onViewDetails(cust.id);
+                                  }}
+                                  className="p-2 hover:bg-indigo-50 rounded-xl text-slate-500 hover:text-indigo-600"
+                                  title="عرض التفاصيل"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                                    e.stopPropagation();
+                                    onPayment(cust.id);
+                                  }}
+                                  className="p-2 hover:bg-emerald-50 rounded-xl text-slate-500 hover:text-emerald-600"
+                                  title="تسديد دفعة"
+                                >
+                                  <Wallet className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                                     e.stopPropagation();
                                     onEditCustomer(cust);
@@ -447,11 +494,13 @@ export const CustomersList = ({
                                   <MessageCircle className="w-4 h-4" />
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                                     e.stopPropagation();
-                                    if (confirm('متأكد من الحذف؟')) onDeleteCustomer(cust.id);
+                                    onDeleteCustomer(cust.id);
                                   }}
                                   className="p-2 hover:bg-rose-50 rounded-xl text-slate-400 hover:text-rose-600"
+                                  title="حذف"
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>

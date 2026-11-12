@@ -41,8 +41,25 @@ export default function Assets() {
   const netBookValue = totalAssetsValue - totalDepreciation;
 
   const handleRecordAsset = () => {
-    if (!assetForm.name || !assetForm.purchaseValue) return;
+    if (!assetForm.name.trim() || !assetForm.purchaseValue) return;
     const valueNum = Number(assetForm.purchaseValue);
+    const salvageNum = Number(assetForm.salvageValue || 0);
+    const lifeNum = Number(assetForm.usefulLifeMonths);
+
+    if (!Number.isFinite(valueNum) || valueNum <= 0) {
+      notify.warning('قيمة الشراء يجب أن تكون أكبر من الصفر.');
+      return;
+    }
+
+    if (!Number.isFinite(lifeNum) || lifeNum <= 0) {
+      notify.warning('العمر الافتراضي يجب أن يكون أكبر من الصفر.');
+      return;
+    }
+
+    if (!Number.isFinite(salvageNum) || salvageNum < 0 || salvageNum >= valueNum) {
+      notify.warning('القيمة التخريدية يجب أن تكون موجبة وأقل من قيمة الشراء.');
+      return;
+    }
 
     if (isDateLocked(assetForm.purchaseDate)) {
       notify.warning('تاريخ الشراء يقع في فترة مقفلة محاسبياً.');
@@ -90,8 +107,8 @@ export default function Assets() {
       category: assetForm.category,
       purchaseDate: assetForm.purchaseDate,
       purchaseValue: valueNum,
-      salvageValue: Number(assetForm.salvageValue) || 0,
-      usefulLifeMonths: Number(assetForm.usefulLifeMonths) || 60,
+      salvageValue: salvageNum,
+      usefulLifeMonths: lifeNum,
       accumulatedDepreciation: 0,
       lastDepreciationDate: assetForm.purchaseDate,
       status: 'active',
@@ -105,7 +122,7 @@ export default function Assets() {
       payload: {
         ...newAsset,
         purchaseValue: valueNum,
-        salvageValue: Number(assetForm.salvageValue) || 0,
+        salvageValue: salvageNum,
         accumulatedDepreciation: 0,
         idempotencyKey: docId,
         newDoc,
@@ -143,7 +160,11 @@ export default function Assets() {
         (currentDate.getFullYear() - lastDate.getFullYear()) * 12 +
         (currentDate.getMonth() - lastDate.getMonth());
 
-      if (monthsPassed > 0) {
+      if (
+        monthsPassed > 0 &&
+        asset.usefulLifeMonths > 0 &&
+        asset.purchaseValue > asset.salvageValue
+      ) {
         const depreciableAmount = asset.purchaseValue - asset.salvageValue;
         // Since we are working with cents, all values are in cents.
         const monthlyDepreciation = depreciableAmount / asset.usefulLifeMonths;
@@ -214,25 +235,24 @@ export default function Assets() {
 
       setLedger([...ledger, ...newLedgerEntries]);
       setFixedAssets(updatedAssets);
-      // For each updated asset, we could enqueue an update to the server.
-      // But batch update is more optimal. If we do it one by one:
+      // Attach the shared depreciation document and ledger entries only once across the batch.
+      let journalAttached = false;
       updatedAssets.forEach((a: FixedAsset) => {
         if (a.lastDepreciationDate === today) {
+          const payload = {
+            ...a,
+            purchaseValue: a.purchaseValue,
+            salvageValue: a.salvageValue,
+            accumulatedDepreciation: a.accumulatedDepreciation,
+            idempotencyKey: `DEP-${a.id}-${today}`,
+            ...(journalAttached ? {} : { newDoc, entries: newLedgerEntries }),
+          };
+          journalAttached = true;
           enqueue({
             endpoint: '/api/assets',
             method: 'POST',
-            payload: {
-              ...a,
-              purchaseValue: a.purchaseValue,
-              salvageValue: a.salvageValue,
-              accumulatedDepreciation: a.accumulatedDepreciation,
-              idempotencyKey: `DEP-${a.id}-${today}`,
-              newDoc,
-              entries: newLedgerEntries,
-            },
+            payload,
           });
-          // Notice: newDoc and entries will be duplicated if we send them in every enqueue payload
-          // Actually, it's safer to not send newDoc/entries for each asset, just send them once.
         }
       });
       notify.success('تم اعتماد الإهلاك بنجاح وتحديث قيمة الأصول.');

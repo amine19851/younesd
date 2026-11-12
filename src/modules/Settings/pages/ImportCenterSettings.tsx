@@ -12,14 +12,20 @@ import toast from 'react-hot-toast';
 import { parseCSV } from '../../../shared/utils/csvParser';
 import { apiFetch } from '../../../api/client';
 
+const MAX_CSV_SIZE_BYTES = 5 * 1024 * 1024;
+
 interface PreviewRow {
   row: number;
   name: string;
   barcode: string;
   price: number;
+  category?: string;
+  cost?: number;
+  stock?: number;
+  phone?: string;
+  address?: string;
   status: string;
   error?: string;
-  raw: Record<string, string>;
 }
 
 export default function ImportCenterSettings() {
@@ -27,6 +33,7 @@ export default function ImportCenterSettings() {
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
+  const [importErrors, setImportErrors] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const processFile = (selected: File) => {
@@ -34,6 +41,11 @@ export default function ImportCenterSettings() {
       toast.error('الرجاء اختيار ملف CSV صالح');
       return;
     }
+    if (selected.size > MAX_CSV_SIZE_BYTES) {
+      toast.error('حجم الملف يتجاوز الحد الأقصى المسموح به (5MB)');
+      return;
+    }
+    setImportErrors([]);
     setFile(selected);
     setIsProcessing(true);
 
@@ -44,35 +56,61 @@ export default function ImportCenterSettings() {
         const parsed = parseCSV(text);
 
         // Map to our internal preview format
-        const mapped = parsed.map((row, idx) => {
+        const mapped: PreviewRow[] = parsed.map((row, idx) => {
           if (activeTab === 'products') {
-            const name = row['name'] || row['اسم'] || row['الاسم'] || '';
-            const barcode = row['barcode'] || row['باركود'] || row['الباركود'] || '';
+            const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
+            const barcode = (row['barcode'] || row['باركود'] || row['الباركود'] || '').trim();
             const price = parseFloat(row['price'] || row['سعر'] || row['السعر'] || '0');
+            const category = (
+              row['category'] ||
+              row['التصنيف'] ||
+              row['تصنيف'] ||
+              row['الفئة'] ||
+              ''
+            ).trim();
+            const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'];
+            const cost =
+              rawCost !== undefined && rawCost.trim() !== '' ? parseFloat(rawCost) : undefined;
+            const rawStock = row['stock'] ?? row['الكمية'] ?? row['المخزون'];
+            const stock =
+              rawStock !== undefined && rawStock.trim() !== '' ? parseFloat(rawStock) : undefined;
 
-            const isValid = name.length > 0 && barcode.length > 0 && price > 0;
+            const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
+            const hasValidStock = stock === undefined || (Number.isFinite(stock) && stock >= 0);
+            const isValid =
+              name.length > 0 &&
+              barcode.length > 0 &&
+              Number.isFinite(price) &&
+              price > 0 &&
+              hasValidCost &&
+              hasValidStock;
+
             return {
               row: idx + 2,
               name,
               barcode,
-              price,
+              price: Number.isFinite(price) ? price : 0,
+              ...(category ? { category } : {}),
+              ...(cost !== undefined && Number.isFinite(cost) ? { cost } : {}),
+              ...(stock !== undefined && Number.isFinite(stock) ? { stock } : {}),
               status: isValid ? 'valid' : 'error',
-              error: !isValid ? 'بيانات ناقصة (الاسم، الباركود أو السعر)' : undefined,
-              raw: row,
+              error: !isValid ? 'بيانات ناقصة أو غير صالحة (الاسم، الباركود أو السعر)' : undefined,
             };
           } else {
-            const name = row['name'] || row['اسم'] || row['الاسم'] || '';
-            const phone = row['phone'] || row['هاتف'] || row['رقم الهاتف'] || '';
+            const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
+            const phone = (row['phone'] || row['هاتف'] || row['رقم الهاتف'] || '').trim();
+            const address = (row['address'] || row['عنوان'] || row['العنوان'] || '').trim();
 
             const isValid = name.length > 0;
             return {
               row: idx + 2,
               name,
-              barcode: phone, // using barcode field in UI for phone temporarily
+              barcode: phone,
               price: 0,
+              phone,
+              address,
               status: isValid ? 'valid' : 'error',
               error: !isValid ? 'الاسم مفقود' : undefined,
-              raw: row,
             };
           }
         });
@@ -118,6 +156,7 @@ export default function ImportCenterSettings() {
 
   const handleConfirmImport = async () => {
     setIsProcessing(true);
+    setImportErrors([]);
     try {
       const validRows = previewData.filter(d => d.status === 'valid');
       if (validRows.length === 0) {
@@ -128,6 +167,23 @@ export default function ImportCenterSettings() {
 
       const endpoint = activeTab === 'products' ? '/api/import/products' : '/api/import/customers';
       const payloadKey = activeTab === 'products' ? 'products' : 'customers';
+      const payloadRows =
+        activeTab === 'products'
+          ? validRows.map(r => ({
+              row: r.row,
+              name: r.name,
+              barcode: r.barcode,
+              price: r.price,
+              ...(r.category ? { category: r.category } : {}),
+              ...(r.cost !== undefined ? { cost: r.cost } : {}),
+              ...(r.stock !== undefined ? { stock: r.stock } : {}),
+            }))
+          : validRows.map(r => ({
+              row: r.row,
+              name: r.name,
+              phone: r.phone || '',
+              ...(r.address ? { address: r.address } : {}),
+            }));
 
       const data = await apiFetch<{
         imported?: number;
@@ -135,16 +191,17 @@ export default function ImportCenterSettings() {
         errors?: unknown[];
       }>(endpoint, {
         method: 'POST',
-        body: JSON.stringify({ [payloadKey]: validRows }),
+        body: JSON.stringify({ [payloadKey]: payloadRows }),
       });
 
       toast.success(`تم استيراد ${data.imported ?? 0} بنجاح! تم تخطي ${data.skipped ?? 0}`);
-      if (data.errors && data.errors.length > 0) {
-        console.warn('Import errors:', data.errors);
-        toast.error(`يوجد ${data.errors.length} خطأ، يرجى مراجعة وحدة التحكم (Console)`);
-      }
+      const serverErrors = Array.isArray(data.errors) ? data.errors.map(e => String(e)) : [];
 
       handleCancel();
+      if (serverErrors.length > 0) {
+        setImportErrors(serverErrors);
+        toast.error(`يوجد ${serverErrors.length} صفوف تعذر استيرادها، راجع تفاصيل الأخطاء أدناه`);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'فشل الاستيراد، يرجى المحاولة لاحقاً';
       toast.error(msg);
@@ -167,6 +224,7 @@ export default function ImportCenterSettings() {
           type="button"
           onClick={() => {
             setActiveTab('products');
+            setImportErrors([]);
             handleCancel();
           }}
           className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors ${
@@ -184,6 +242,7 @@ export default function ImportCenterSettings() {
           type="button"
           onClick={() => {
             setActiveTab('customers');
+            setImportErrors([]);
             handleCancel();
           }}
           className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors ${
@@ -264,8 +323,12 @@ export default function ImportCenterSettings() {
                     <tr>
                       <th className="px-4 py-3">#</th>
                       <th className="px-4 py-3">الاسم</th>
-                      <th className="px-4 py-3">الباركود</th>
-                      <th className="px-4 py-3">السعر</th>
+                      <th className="px-4 py-3">
+                        {activeTab === 'products' ? 'الباركود' : 'رقم الهاتف'}
+                      </th>
+                      <th className="px-4 py-3">
+                        {activeTab === 'products' ? 'السعر' : 'العنوان'}
+                      </th>
                       <th className="px-4 py-3">الحالة</th>
                     </tr>
                   </thead>
@@ -274,8 +337,12 @@ export default function ImportCenterSettings() {
                       <tr key={idx} className={row.status === 'error' ? 'bg-red-50' : 'bg-white'}>
                         <td className="px-4 py-3 text-slate-500">{row.row}</td>
                         <td className="px-4 py-3 font-medium text-slate-800">{row.name || '-'}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.barcode}</td>
-                        <td className="px-4 py-3 text-slate-600">{row.price} د.ج</td>
+                        <td className="px-4 py-3 text-slate-600" dir="ltr">
+                          {activeTab === 'products' ? row.barcode || '-' : row.phone || '-'}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {activeTab === 'products' ? `${row.price} د.ج` : row.address || '-'}
+                        </td>
                         <td className="px-4 py-3">
                           {row.status === 'error' ? (
                             <div className="flex items-center gap-1.5 text-red-600 text-xs font-bold">
@@ -314,6 +381,29 @@ export default function ImportCenterSettings() {
               تأكيد الاستيراد
             </button>
           </div>
+        </div>
+      )}
+
+      {importErrors.length > 0 && (
+        <div className="mt-6 border border-rose-200 bg-rose-50 rounded-2xl p-4">
+          <div className="flex items-center justify-between mb-2">
+            <h4 className="font-bold text-rose-800 text-sm flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600" />
+              تفاصيل الصفوف التي تعذر استيرادها ({importErrors.length})
+            </h4>
+            <button
+              type="button"
+              onClick={() => setImportErrors([])}
+              className="text-xs font-bold text-rose-600 hover:text-rose-800"
+            >
+              إخفاء
+            </button>
+          </div>
+          <ul className="list-disc list-inside text-xs text-rose-700 space-y-1 max-h-40 overflow-y-auto">
+            {importErrors.map((errMsg, index) => (
+              <li key={index}>{errMsg}</li>
+            ))}
+          </ul>
         </div>
       )}
     </div>

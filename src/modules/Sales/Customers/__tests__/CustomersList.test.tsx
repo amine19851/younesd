@@ -138,4 +138,37 @@ describe('CustomersList display (Q-64)', () => {
     fireEvent.change(select, { target: { value: '25' } });
     expect(screen.queryByRole('button', { name: 'التالي' })).not.toBeInTheDocument();
   }, 15000);
+
+  it('wires onViewDetails, onPayment, and onDeleteCustomer without duplicate confirm dialog', () => {
+    const onViewDetails = vi.fn();
+    const onPayment = vi.fn();
+    const onDeleteCustomer = vi.fn();
+    const confirmSpy = vi.spyOn(window, 'confirm');
+
+    render(
+      <CustomersList
+        customers={[baseCustomer]}
+        onSelectCustomer={vi.fn()}
+        onEditCustomer={vi.fn()}
+        onToggleBlacklist={vi.fn()}
+        onDeleteCustomer={onDeleteCustomer}
+        onViewDetails={onViewDetails}
+        onPayment={onPayment}
+      />
+    );
+
+    fireEvent.click(screen.getByTitle('عرض التفاصيل'));
+    expect(onViewDetails).toHaveBeenCalledWith('c1');
+
+    fireEvent.click(screen.getByTitle('تسديد دفعة'));
+    expect(onPayment).toHaveBeenCalledWith('c1');
+
+    // Switch to list mode to test delete button without local confirm()
+    fireEvent.click(screen.getByRole('button', { name: 'عرض قائمة' }));
+    fireEvent.click(screen.getByTitle('حذف'));
+
+    expect(onDeleteCustomer).toHaveBeenCalledWith('c1');
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
 });

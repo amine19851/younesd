@@ -135,4 +135,49 @@ describe('InvoicesTab Component', () => {
     expect(screen.queryByText('INV-001')).toBeNull();
     expect(screen.getByText('INV-002')).toBeDefined();
   });
+
+  it('resets pagination to page 1 when filters change and prints when row print button is clicked', async () => {
+    const manyDocs: ErpDocument[] = Array.from({ length: 18 }, (_, idx) => ({
+      id: `INV-${String(idx + 1).padStart(3, '0')}`,
+      type: 'sale',
+      amount: 1000,
+      date: '2026-10-25T10:00:00Z',
+      customerName: idx === 17 ? 'سمير الخاص' : `عميل ${idx + 1}`,
+      cashier: 'Admin',
+      status: 'posted',
+      details: '[]',
+      metadata: JSON.stringify({ paymentMethod: 'cash' }),
+    }));
+
+    vi.mocked(apiFetch).mockResolvedValueOnce(manyDocs);
+    vi.mocked(db.documents.toArray).mockResolvedValueOnce([]);
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+
+    render(<InvoicesTab />);
+
+    await waitFor(() => {
+      expect(screen.getByText('INV-001')).toBeDefined();
+    });
+
+    // Navigate to page 2
+    fireEvent.click(screen.getByRole('button', { name: 'التالي' }));
+    expect(screen.getByText(/الصفحة 2 من 2/)).toBeDefined();
+    expect(screen.getByText('INV-016')).toBeDefined();
+
+    // Filter by search -> should reset back to page 1 cleanly so matching row is visible
+    const searchInput = screen.getByPlaceholderText(
+      /البحث برقم الفاتورة، اسم العميل، الكاشير، أو المنتج/i
+    );
+    fireEvent.change(searchInput, { target: { value: 'سمير الخاص' } });
+    expect(screen.getByText('INV-018')).toBeDefined();
+
+    // Trigger row print button
+    const printBtn = screen.getByTitle('طباعة الفاتورة');
+    fireEvent.click(printBtn);
+
+    await waitFor(() => {
+      expect(printSpy).toHaveBeenCalled();
+    });
+    printSpy.mockRestore();
+  });
 });

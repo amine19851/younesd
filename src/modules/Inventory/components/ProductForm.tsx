@@ -402,7 +402,7 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
       name.includes('سكالوب') ||
       name.includes('كفتة')
     ) {
-      category = 'لحوم';
+      category = 'مواد أساسية';
     }
 
     setFormData(prev => ({ ...prev, category }));
@@ -443,10 +443,11 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
       sellPrice: sPrice,
       sellPriceCents: toCents(sPrice),
       wholesalePrice: wholesalePrice || undefined,
+      wholesalePriceCents: wholesalePrice ? toCents(wholesalePrice) : undefined,
       semiWholesalePrice: semiWholesalePrice || undefined,
+      semiWholesalePriceCents: semiWholesalePrice ? toCents(semiWholesalePrice) : undefined,
       buyPrice: bPrice,
       buyPriceCents: toCents(bPrice),
-      creditPrice: undefined,
     };
 
     const totalStock = Number(formData.shopStock) + Number(formData.warehouseStock);
@@ -462,6 +463,8 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
       const updated = {
         ...existing,
         ...normalizedFormData,
+        creditPrice: existing.creditPrice,
+        creditPriceCents: existing.creditPriceCents,
         metadata: {
           ...toProductMetadata(existing.metadata),
           additionalBarcodes: normalizedFormData.additionalBarcodes,
@@ -530,9 +533,10 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
         buyPriceCents: toCents(bPrice),
         sellPrice: sPrice,
         sellPriceCents: toCents(sPrice),
-        creditPrice: undefined,
         wholesalePrice: wholesalePrice || undefined,
+        wholesalePriceCents: wholesalePrice ? toCents(wholesalePrice) : undefined,
         semiWholesalePrice: semiWholesalePrice || undefined,
+        semiWholesalePriceCents: semiWholesalePrice ? toCents(semiWholesalePrice) : undefined,
         shopStock: Number(normalizedFormData.shopStock),
         warehouseStock: Number(normalizedFormData.warehouseStock),
         minStock: Number(normalizedFormData.minStock),
@@ -678,6 +682,7 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
                       <input
                         type="text"
                         required
+                        autoFocus
                         value={formData.name}
                         onChange={e => setFormData({ ...formData, name: e.target.value })}
                         placeholder="مثال: عصير برتقال 1 لتر"
@@ -762,7 +767,6 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
                       <input
                         type="text"
                         value={formData.barcode}
-                        autoFocus
                         onChange={e => setFormData({ ...formData, barcode: e.target.value })}
                         placeholder="مسح الباركود..."
                         className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"

@@ -46,10 +46,15 @@ export default function Expenses() {
   }, [expensesList]);
 
   const handleRecordExpense = () => {
-    if (!selectedTemplate || !expenseForm.amount) return;
+    const trimmedNotes = expenseForm.notes.trim();
+    if (!expenseForm.amount || (!selectedTemplate && !trimmedNotes)) return;
     const amountNum = Number(expenseForm.amount);
     if (!Number.isInteger(amountNum)) {
       notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
+      return;
+    }
+    if (amountNum <= 0) {
+      notify.warning('المبلغ يجب أن يكون أكبر من الصفر');
       return;
     }
 
@@ -58,6 +63,11 @@ export default function Expenses() {
       return;
     }
 
+    const expenseCategory = selectedTemplate?.category || 'مصروف عام';
+    const expenseReference = selectedTemplate
+      ? `${selectedTemplate.name} - ${expenseForm.notes}`
+      : trimmedNotes;
+
     const docId = `EXP-tmp_${uuid()}`;
     const newDoc: ErpDocument = {
       id: docId,
@@ -65,9 +75,9 @@ export default function Expenses() {
       date: expenseForm.date,
       amount: amountNum,
       status: 'posted',
-      reference: `${selectedTemplate.name} - ${expenseForm.notes}`,
+      reference: expenseReference,
       details: {
-        category: selectedTemplate.category,
+        category: expenseCategory,
       },
     };
 
@@ -80,7 +90,7 @@ export default function Expenses() {
         account: 'expense',
         debit: amountNum,
         credit: 0,
-        description: `مصروف: ${selectedTemplate.name} - ${expenseForm.notes}`,
+        description: `مصروف: ${expenseReference}`,
         documentRef: docId,
       },
       {
@@ -89,7 +99,7 @@ export default function Expenses() {
         account: 'cash',
         debit: 0,
         credit: amountNum,
-        description: `سداد مصروف: ${selectedTemplate.name} - ${expenseForm.notes}`,
+        description: `سداد مصروف: ${expenseReference}`,
         documentRef: docId,
       },
     ];
@@ -100,8 +110,8 @@ export default function Expenses() {
       id: docId,
       date: expenseForm.date,
       amount: amountNum,
-      category: selectedTemplate.category,
-      reference: `${selectedTemplate.name} - ${expenseForm.notes}`,
+      category: expenseCategory,
+      reference: expenseReference,
       notes: expenseForm.notes,
     };
 
@@ -179,7 +189,11 @@ export default function Expenses() {
         </div>
         <div className="flex gap-2">
           <button
-            onClick={() => setIsRecordModalOpen(true)}
+            onClick={() => {
+              setSelectedTemplate(null);
+              setExpenseForm(prev => ({ ...prev, amount: '', notes: '' }));
+              setIsRecordModalOpen(true);
+            }}
             className="bg-rose-500 hover:bg-rose-600 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm"
           >
             <Plus className="w-4 h-4" /> تسجيل مصروف جديد
@@ -313,7 +327,7 @@ export default function Expenses() {
                     setSelectedTemplate(tpl);
                     setExpenseForm((prev: { amount: string; notes: string; date: string }) => ({
                       ...prev,
-                      amount: tpl.amount > 0 ? String(tpl.amount / 100) : '',
+                      amount: tpl.amount > 0 ? String(tpl.amount) : '',
                     }));
                     setIsRecordModalOpen(true);
                   }}
@@ -429,13 +443,21 @@ export default function Expenses() {
               <div className="flex gap-3 mt-6">
                 <button
                   onClick={handleRecordExpense}
-                  disabled={!expenseForm.amount || (!selectedTemplate && !expenseForm.notes)}
+                  disabled={
+                    !expenseForm.amount ||
+                    Number(expenseForm.amount) <= 0 ||
+                    (!selectedTemplate && !expenseForm.notes.trim())
+                  }
                   className="flex-1 bg-rose-500 hover:bg-rose-600 disabled:opacity-50 text-white font-bold py-3 rounded-xl transition-colors"
                 >
                   تأكيد الخصم من الصندوق
                 </button>
                 <button
-                  onClick={() => setIsRecordModalOpen(false)}
+                  onClick={() => {
+                    setIsRecordModalOpen(false);
+                    setSelectedTemplate(null);
+                    setExpenseForm(prev => ({ ...prev, amount: '', notes: '' }));
+                  }}
                   className="px-6 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors"
                 >
                   إلغاء
