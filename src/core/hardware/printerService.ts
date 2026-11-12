@@ -7,8 +7,15 @@
  * - Browser print dialog fallback (window.print)
  */
 
-import { EscposBuilder, buildReceiptEscpos, ReceiptData, ReceiptStoreInfo } from './escpos';
+import {
+  EscposBuilder,
+  buildReceiptEscpos,
+  formatReceiptMoney,
+  ReceiptData,
+  ReceiptStoreInfo,
+} from './escpos';
 import { apiFetch } from '../../api/client';
+import { escapeHtml } from '../../shared/utils/escapeHtml';
 import { logger } from '../../shared/utils/logger';
 
 export type PrintMode = 'browser' | 'escpos_network' | 'escpos_usb';
@@ -43,7 +50,7 @@ export class PrinterService {
     }
 
     // Default: Browser print dialog fallback
-    return this.printBrowser();
+    return this.printBrowser(receipt, config);
   }
 
   /**
@@ -58,7 +65,7 @@ export class PrinterService {
 
     if (!ip) {
       logger.warn('Printer IP is not configured, falling back to browser print.');
-      return this.printBrowser();
+      return this.printBrowser(receipt, config);
     }
 
     try {
@@ -101,7 +108,7 @@ export class PrinterService {
   private async printEscposUsb(receipt: ReceiptData, config: PrinterConfig): Promise<PrintResult> {
     if (typeof navigator === 'undefined' || !('usb' in navigator)) {
       logger.warn('WebUSB not supported in this browser, falling back to browser print.');
-      return this.printBrowser();
+      return this.printBrowser(receipt, config);
     }
 
     try {
@@ -110,7 +117,7 @@ export class PrinterService {
       const devices = navUsb ? await navUsb.getDevices() : [];
       if (devices.length === 0) {
         logger.warn('No paired USB printer found, falling back to browser print.');
-        return this.printBrowser();
+        return this.printBrowser(receipt, config);
       }
 
       // For paired WebUSB devices, build the payload
@@ -129,13 +136,159 @@ export class PrinterService {
   }
 
   /**
-   * Browser window.print() fallback.
+   * Browser window.print() fallback with printable receipt layout injection.
    */
-  printBrowser(): PrintResult {
+  printBrowser(receipt?: ReceiptData, config: PrinterConfig = {}): PrintResult {
     try {
+      let printRoot: HTMLElement | null = null;
+      let cleanedUp = false;
+      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        if (fallbackTimer !== undefined) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = undefined;
+        }
+        if (printRoot && printRoot.parentNode) {
+          printRoot.parentNode.removeChild(printRoot);
+        }
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('afterprint', cleanup);
+        }
+      };
+
+      if (receipt && typeof document !== 'undefined' && document.body) {
+        const existing = document.getElementById('superpos-browser-print-root');
+        if (existing && existing.parentNode) {
+          existing.parentNode.removeChild(existing);
+        }
+
+        const currency = config.currency || 'د.ج';
+        const paperWidth =
+          config.paperSize === '58mm' ? '58mm' : config.paperSize === 'A4' ? '190mm' : '80mm';
+        const dateText = receipt.date
+          ? new Date(receipt.date).toLocaleString('ar-DZ', {
+              dateStyle: 'short',
+              timeStyle: 'short',
+            })
+          : new Date().toLocaleString('ar-DZ', { dateStyle: 'short', timeStyle: 'short' });
+
+        const rowsHtml = receipt.items
+          .map(
+            item => `
+              <tr>
+                <td style="padding:3px 0;font-weight:700;">${escapeHtml(item.name)}</td>
+                <td style="padding:3px 4px;text-align:center;">${escapeHtml(String(item.quantity))}</td>
+                <td style="padding:3px 0;text-align:left;font-weight:700;">${escapeHtml(formatReceiptMoney(item.totalCents, currency))}</td>
+              </tr>`
+          )
+          .join('');
+
+        printRoot = document.createElement('div');
+        printRoot.id = 'superpos-browser-print-root';
+        printRoot.className = 'print-area';
+        printRoot.setAttribute('dir', 'rtl');
+        printRoot.innerHTML = `
+          <style>
+            @media screen {
+              #superpos-browser-print-root { display: none !important; }
+            }
+            @media print {
+              #superpos-browser-print-root {
+                display: block !important;
+                width: ${paperWidth};
+                max-width: 100%;
+                margin: 0 auto;
+                padding: 4mm;
+                background: #ffffff;
+                color: #000000;
+                font-family: 'Tajawal', 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+                font-size: 12px;
+                line-height: 1.45;
+              }
+              #superpos-browser-print-root table { width: 100%; border-collapse: collapse; }
+              #superpos-browser-print-root .sep { border-top: 1px dashed #334155; margin: 6px 0; }
+            }
+          </style>
+          <div style="text-align:center;margin-bottom:6px;">
+            ${
+              receipt.isTrainingMode
+                ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">نسخة تدريبية / TRAINING</div>'
+                : ''
+            }
+            <div style="font-size:16px;font-weight:900;">${escapeHtml(config.storeName || 'SuperPOS')}</div>
+            ${config.storeAddress ? `<div style="font-size:11px;">${escapeHtml(config.storeAddress)}</div>` : ''}
+            ${config.storePhone ? `<div style="font-size:11px;">${escapeHtml(config.storePhone)}</div>` : ''}
+            ${config.taxId ? `<div style="font-size:10px;">NIF: ${escapeHtml(config.taxId)}</div>` : ''}
+          </div>
+          <div class="sep"></div>
+          <div style="font-size:11px;">
+            <div><strong>الفاتورة:</strong> <span dir="ltr">${escapeHtml(receipt.invoiceNumber)}</span></div>
+            <div><strong>التاريخ:</strong> <span dir="ltr">${escapeHtml(dateText)}</span></div>
+            ${receipt.cashierName ? `<div><strong>الكاشير:</strong> ${escapeHtml(receipt.cashierName)}</div>` : ''}
+            ${receipt.customerName ? `<div><strong>الزبون:</strong> ${escapeHtml(receipt.customerName)}</div>` : ''}
+          </div>
+          <div class="sep"></div>
+          <table>
+            <thead>
+              <tr style="border-bottom:1px solid #000;">
+                <th style="text-align:right;padding:3px 0;">الصنف</th>
+                <th style="text-align:center;padding:3px 4px;">الكمية</th>
+                <th style="text-align:left;padding:3px 0;">الإجمالي</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <div class="sep"></div>
+          <div style="font-size:12px;">
+            ${
+              (receipt.discountCents ?? 0) > 0
+                ? `<div style="display:flex;justify-content:space-between;"><span>الخصم:</span><span>-${escapeHtml(formatReceiptMoney(receipt.discountCents ?? 0, currency))}</span></div>`
+                : ''
+            }
+            <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;margin-top:2px;">
+              <span>الإجمالي:</span>
+              <span>${escapeHtml(formatReceiptMoney(receipt.totalCents, currency))}</span>
+            </div>
+            ${
+              (receipt.payments?.cashCents ?? 0) > 0
+                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>المدفوع نقداً:</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.cashCents ?? 0, currency))}</span></div>`
+                : ''
+            }
+            ${
+              (receipt.payments?.changeCents ?? 0) > 0
+                ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>الباقي:</span><span>${escapeHtml(formatReceiptMoney(receipt.payments?.changeCents ?? 0, currency))}</span></div>`
+                : ''
+            }
+          </div>
+          ${
+            config.invoiceFooter
+              ? `<div class="sep"></div><div style="text-align:center;font-size:11px;">${escapeHtml(config.invoiceFooter)}</div>`
+              : `<div class="sep"></div><div style="text-align:center;font-size:11px;">شكراً لتعاملكم معنا</div>`
+          }
+        `;
+        document.body.appendChild(printRoot);
+      }
+
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.addEventListener === 'function' &&
+        printRoot
+      ) {
+        window.addEventListener('afterprint', cleanup);
+        fallbackTimer = setTimeout(cleanup, 60000);
+      }
+
       if (typeof window !== 'undefined' && typeof window.print === 'function') {
         window.print();
       }
+
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+        cleanup();
+      }
+
       return { success: true, mode: 'browser' };
     } catch (err: unknown) {
       return {

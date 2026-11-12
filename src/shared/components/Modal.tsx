@@ -45,7 +45,7 @@ export const Modal = ({ isOpen, onClose, title, children, maxWidth = 'max-w-2xl'
             }}
             exit={{ opacity: 0, scale: 0.95, y: 16 }}
             onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
-            className={`relative w-full ${maxWidth} bg-white/80 dark:bg-slate-900/80 backdrop-blur-3xl rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] dark:shadow-[0_24px_80px_-12px_rgba(0,0,0,0.6)] border border-white/50 dark:border-slate-800/50 flex flex-col overflow-hidden max-h-[90vh]`}
+            className={`relative w-full ${maxWidth} bg-white/80 dark:bg-slate-900/80 text-slate-900 dark:text-slate-100 backdrop-blur-3xl rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] dark:shadow-[0_24px_80px_-12px_rgba(0,0,0,0.6)] border border-white/50 dark:border-slate-800/50 flex flex-col overflow-hidden max-h-[90vh]`}
           >
             {/* Header */}
             <div className="flex justify-between items-center px-6 py-5 border-b border-gray-200/50 dark:border-slate-800/50 bg-white/40 dark:bg-slate-900/40">

@@ -1,5 +1,4 @@
 @import 'tailwindcss';
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Tajawal:wght@400;500;700;800;900&family=Share+Tech+Mono&display=swap');
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -10,7 +9,7 @@
 }
 
 .font-digital {
-  font-family: 'Share Tech Mono', monospace;
+  font-family: 'Share Tech Mono', ui-monospace, 'Cascadia Mono', 'Consolas', monospace;
   letter-spacing: -0.05em;
 }
 
@@ -37,7 +36,7 @@ html {
 body {
   background-color: var(--bg-base);
   color: var(--text-primary);
-  font-family: 'Tajawal', 'Inter', system-ui, sans-serif;
+  font-family: 'Tajawal', 'Cairo', 'Inter', 'Segoe UI', Tahoma, Arial, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-image:
@@ -281,24 +280,41 @@ aside {
 }
 
 @media print {
+  html,
+  body,
+  #root,
+  .h-screen,
+  .report-container,
+  .report-container main {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
   body * {
     visibility: hidden;
   }
-  .printable-area,
-  .printable-area *,
-  .print-area,
-  .print-area *,
-  .report-container,
-  .report-container * {
+  body:has(.print-area) .print-area,
+  body:has(.print-area) .print-area * {
+    visibility: visible;
+  }
+  body:not(:has(.print-area)) .printable-area,
+  body:not(:has(.print-area)) .printable-area *,
+  body:not(:has(.print-area)) .report-container,
+  body:not(:has(.print-area)) .report-container * {
     visibility: visible;
   }
   .printable-area,
-  .print-area,
   .report-container {
     position: absolute;
     left: 0;
     top: 0;
     width: 100%;
+  }
+  .print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    max-width: 100%;
   }
   button,
   .no-print {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Lock, ShieldAlert, X, Loader2 } from 'lucide-react';
+import { API_BASE } from '../api/client';
 
 export interface LogoutWarningModalProps {
   isOpen: boolean;
@@ -33,7 +34,7 @@ export function LogoutWarningModal({
 
     try {
       // Reuse existing server PIN authentication mechanism (POST /api/auth/login-owner)
-      const res = await fetch('/api/auth/login-owner', {
+      const res = await fetch(`${API_BASE}/api/auth/login-owner`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

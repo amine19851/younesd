@@ -89,11 +89,13 @@ export const ConfirmDialogProvider = ({ children }: { children: ReactNode }) => 
       {options && (
         <Modal isOpen={isOpen} onClose={handleCancel} title={options.title} maxWidth="max-w-md">
           <div className="p-6">
-            <div className="text-slate-600 mb-8 leading-relaxed text-[15px]">{options.message}</div>
+            <div className="text-slate-600 dark:text-slate-300 mb-8 leading-relaxed text-[15px]">
+              {options.message}
+            </div>
             <div className="flex justify-end gap-3 mt-4" dir="rtl">
               <button
                 onClick={handleCancel}
-                className="px-5 py-2.5 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors font-bold active:scale-95 text-sm"
+                className="px-5 py-2.5 text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors font-bold active:scale-95 text-sm"
               >
                 {options.cancelLabel || 'إلغاء'}
               </button>

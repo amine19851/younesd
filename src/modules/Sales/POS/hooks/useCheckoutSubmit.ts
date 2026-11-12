@@ -312,7 +312,16 @@ export function useCheckoutSubmit({
         }
 
         if (shouldPrint) {
-          void printerService.printReceipt(receiptData, storeSettings as unknown as PrinterConfig);
+          void printerService
+            .printReceipt(receiptData, storeSettings as unknown as PrinterConfig)
+            .then(res => {
+              if (res && !res.success) {
+                notify.error(res.error || 'تعذرت طباعة الفاتورة — تحقق من الطابعة');
+              }
+            })
+            .catch(() => {
+              notify.error('تعذرت طباعة الفاتورة');
+            });
         } else if (storeSettings.autoOpenDrawer !== false && (advancePayment || 0) > 0) {
           void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
         }

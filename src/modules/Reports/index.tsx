@@ -240,10 +240,13 @@ export default function ReportsPage({
   }
 
   return (
-    <div className="flex flex-col h-full bg-slate-50" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+    <div
+      className="flex flex-col h-full bg-slate-50 report-container"
+      dir={lang === 'ar' ? 'rtl' : 'ltr'}
+    >
       {/* Offline Pending Ops Banner */}
       {pendingOps > 0 && (
-        <div className="bg-amber-50 border-b border-amber-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-amber-800 flex-shrink-0">
+        <div className="no-print bg-amber-50 border-b border-amber-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-amber-800 flex-shrink-0">
           <div className="flex items-center gap-3">
             <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600" />
             <p className="text-sm font-medium">

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { printerService } from '../printerService';
 import * as apiClient from '../../../api/client';
 import { logger } from '../../../shared/utils/logger';
@@ -24,6 +24,11 @@ describe('PrinterService', () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => {});
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.getElementById('superpos-browser-print-root')?.remove();
+  });
+
   it('prints via browser fallback when mode is browser', async () => {
     const printSpy = vi.fn();
     vi.stubGlobal('window', { print: printSpy });
@@ -35,6 +40,29 @@ describe('PrinterService', () => {
     expect(result.success).toBe(true);
     expect(result.mode).toBe('browser');
     expect(printSpy).toHaveBeenCalled();
+  });
+
+  it('injects .print-area receipt HTML during browser print and cleans up on afterprint', async () => {
+    let htmlDuringPrint = '';
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {
+      const root = document.getElementById('superpos-browser-print-root');
+      htmlDuringPrint = root?.innerHTML || '';
+      expect(root?.classList.contains('print-area')).toBe(true);
+    });
+
+    const result = await printerService.printReceipt(dummyReceipt, {
+      printMode: 'browser',
+      storeName: 'متجر الخير',
+      paperSize: '80mm',
+    });
+
+    expect(result.success).toBe(true);
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(htmlDuringPrint).toContain('متجر الخير');
+    expect(htmlDuringPrint).toContain('DOC-SALE-TEST');
+
+    window.dispatchEvent(new Event('afterprint'));
+    expect(document.getElementById('superpos-browser-print-root')).toBeNull();
   });
 
   it('falls back to browser when printer IP is missing for escpos_network', async () => {
