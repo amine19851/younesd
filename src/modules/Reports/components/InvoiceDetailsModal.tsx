@@ -1,5 +1,5 @@
 import { notify } from '../../../shared/notify';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { formatDZD } from '../../../shared/utils/format';
 import {
   X,
@@ -38,6 +38,7 @@ export interface InvoiceDetailsModalProps {
   document: ErpDocument | null;
   onRefund?: (doc: ErpDocument) => void;
   isOffline?: boolean;
+  autoPrint?: boolean;
 }
 
 export function InvoiceDetailsModal({
@@ -46,6 +47,7 @@ export function InvoiceDetailsModal({
   document,
   onRefund,
   isOffline = false,
+  autoPrint = false,
 }: InvoiceDetailsModalProps) {
   const products = useStore((state: AppState) => state.products) as Product[];
   const settings = useStore((state: AppState) => state.settings);
@@ -55,6 +57,15 @@ export function InvoiceDetailsModal({
   const taxId = settings?.taxId?.trim() || '';
   const invoiceFooter = settings?.invoiceFooter?.trim() || '';
   const [copiedId, setCopiedId] = useState(false);
+
+  const documentId = document?.id;
+  useEffect(() => {
+    if (!isOpen || !autoPrint || !documentId) return;
+    const timer = window.setTimeout(() => {
+      window.print();
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, autoPrint, documentId]);
 
   if (!isOpen || !document) return null;
 
@@ -80,7 +91,8 @@ export function InvoiceDetailsModal({
   }
 
   const isReturn = document.type === 'return';
-  const isCancelled = document.status === 'ملغاة' || document.status === 'cancelled';
+  const isCancelled =
+    document.status === 'ملغاة' || document.status === 'cancelled' || document.isVoided === true;
 
   const metaRecord = isRecord(meta) ? meta : {};
   const paymentMethod =

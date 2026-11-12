@@ -51,6 +51,13 @@ type SalesDocument = {
   items?: Array<{ name: string; qty: number; price: number }>;
 };
 
+function formatLocalYMD(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export default function Dashboard({
   lang = 'ar',
   setActiveTab,
@@ -63,7 +70,7 @@ export default function Dashboard({
   const customers = useStore((state: AppState) => state.customers);
   const documents = useStore((state: AppState) => state.documents as SalesDocument[]);
 
-  const todayStr = new Date().toISOString().split('T')[0] ?? '';
+  const todayStr = formatLocalYMD(new Date());
 
   const cancelledDocIds = useMemo(
     () =>
@@ -129,13 +136,7 @@ export default function Dashboard({
     } else if (periodPreset === 'month') {
       from.setDate(1);
     }
-    const fmt = (d: Date) => {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
-    };
-    return { from: fmt(from), to: fmt(to) };
+    return { from: formatLocalYMD(from), to: formatLocalYMD(to) };
   }, [periodPreset]);
 
   const summaryReport = useReport(fetchSummary, reportFilters);
@@ -215,7 +216,7 @@ export default function Dashboard({
         });
       });
 
-    return alerts.sort((a, _b) => (a.isExpiry ? -1 : 1)).slice(0, 6);
+    return alerts.sort((a, b) => Number(b.isExpiry) - Number(a.isExpiry)).slice(0, 6);
   }, [products]);
 
   // 🚀 تحسين الأداء 4: حساب ديون الزبائن
@@ -248,7 +249,7 @@ export default function Dashboard({
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+      const dateStr = formatLocalYMD(d);
       const dayEntries = ledger.filter(
         (e: LedgerEntry) =>
           e.date && e.date.split(' ')[0] === dateStr && !cancelledDocIds.has(e.documentRef || '')
@@ -487,7 +488,11 @@ export default function Dashboard({
                       </p>
                     </div>
                     <button
-                      onClick={() => setActiveTab && setActiveTab('suppliers')}
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation();
+                        if (setActiveTab) setActiveTab('suppliers');
+                      }}
                       className="px-3 py-1.5 bg-white border border-slate-200 text-slate-600 hover:text-indigo-600 text-[10px] font-black rounded-lg shadow-sm transition-all"
                     >
                       {lang === 'ar' ? 'طلب' : 'Commander'}

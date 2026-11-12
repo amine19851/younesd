@@ -92,8 +92,10 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       notify.warning('يجب اختيار المورد قبل إنشاء أمر الشراء');
       return;
     }
-    const supplierExists = suppliers.some((s: Supplier) => s.id === newPoSupplier);
-    if (!supplierExists) {
+    const selectedSupplier = suppliers.find(
+      (s: Supplier) => String(s.id) === String(newPoSupplier)
+    );
+    if (!selectedSupplier) {
       notify.warning('المورد المختار غير موجود في قاعدة البيانات');
       return;
     }
@@ -108,7 +110,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
 
     const newPO: PurchaseOrder = {
       id: newPoId,
-      supplierId: newPoSupplier,
+      supplierId: selectedSupplier.id,
       date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
       status: (syncWithInventory ? 'مستلم' : 'قيد الموافقة') as 'مستلم' | 'قيد الموافقة',
       totalAmount,
@@ -161,30 +163,20 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     notify.success('تم إنشاء أمر الشراء بنجاح' + (syncWithInventory ? ' وتم تحديث المخزون' : ''));
   };
 
-  // Example data if DB is empty
-  const pos =
-    purchaseOrders.length > 0
-      ? purchaseOrders
-      : ([
-          {
-            id: 'PO-2026-001',
-            supplierId: 1,
-            date: '2026-06-18',
-            status: 'قيد الموافقة',
-            totalAmount: 150000,
-            items: [
-              {
-                id: 'PO-2026-001-1',
-                productName: 'سكر سيفيتال',
-                qty: 100,
-                unit: 'حبة',
-                unitPrice: 85,
-                total: 8500,
-                receivedQty: 0,
-              },
-            ],
-          },
-        ] as PurchaseOrder[]);
+  const normalizedSearch = search.trim().toLowerCase();
+  const pos = purchaseOrders.filter((po: PurchaseOrder) => {
+    if (!normalizedSearch) return true;
+    const supplierName =
+      suppliers.find((s: Supplier) => String(s.id) === String(po.supplierId))?.name || '';
+    const matchesItem = po.items.some(item =>
+      item.productName.toLowerCase().includes(normalizedSearch)
+    );
+    return (
+      String(po.id).toLowerCase().includes(normalizedSearch) ||
+      supplierName.toLowerCase().includes(normalizedSearch) ||
+      matchesItem
+    );
+  });
 
   return (
     <div className="space-y-6 animate-fadeIn" dir="rtl">
@@ -206,7 +198,13 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
               />
             </div>
             <button
-              onClick={() => setIsNewModalOpen(true)}
+              type="button"
+              onClick={() => {
+                if (!newPoSupplier && suppliers[0]?.id !== undefined) {
+                  setNewPoSupplier(suppliers[0].id);
+                }
+                setIsNewModalOpen(true);
+              }}
               className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-indigo-200 transition-colors flex items-center gap-2 shrink-0"
             >
               <Plus className="w-4 h-4" />
@@ -228,42 +226,50 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
-              {pos.map((po: PurchaseOrder, i: number) => {
-                const supplierName =
-                  suppliers.find((s: Supplier) => s.id === po.supplierId)?.name || 'مورد افتراضي';
-                return (
-                  <tr key={i} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="p-4 font-mono font-bold text-xs">{po.id}</td>
-                    <td className="p-4 text-xs" dir="ltr">
-                      {po.date}
-                    </td>
-                    <td className="p-4 font-bold">{supplierName}</td>
-                    <td className="p-4 text-center font-mono font-black text-slate-800">
-                      {formatDZD(po.totalAmount)}
-                    </td>
-                    <td className="p-4 text-center">
-                      <span
-                        className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center justify-center gap-1 w-fit mx-auto ${
-                          po.status === 'مستلم'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : po.status === 'قيد الموافقة'
-                              ? 'bg-amber-50 text-amber-700 border-amber-200'
-                              : 'bg-slate-50 text-slate-700 border-slate-200'
-                        }`}
-                      >
-                        {po.status === 'مستلم' ? (
-                          <CheckCircle2 className="w-3 h-3" />
-                        ) : (
-                          <Clock className="w-3 h-3" />
-                        )}
-                        {po.status}
-                      </span>
-                    </td>
-                    <td className="p-4 text-center flex justify-center gap-2">
-                      <button
-                        onClick={() => {
-                          const printWindow = window.open('', '_blank');
-                          printWindow?.document.write(`
+              {pos.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-400 font-bold">
+                    لا توجد أوامر شراء مطابقة
+                  </td>
+                </tr>
+              ) : (
+                pos.map((po: PurchaseOrder) => {
+                  const supplierName =
+                    suppliers.find((s: Supplier) => String(s.id) === String(po.supplierId))?.name ||
+                    'مورد افتراضي';
+                  return (
+                    <tr key={po.id} className="hover:bg-slate-50/50 transition-colors">
+                      <td className="p-4 font-mono font-bold text-xs">{po.id}</td>
+                      <td className="p-4 text-xs" dir="ltr">
+                        {po.date}
+                      </td>
+                      <td className="p-4 font-bold">{supplierName}</td>
+                      <td className="p-4 text-center font-mono font-black text-slate-800">
+                        {formatDZD(po.totalAmount)}
+                      </td>
+                      <td className="p-4 text-center">
+                        <span
+                          className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center justify-center gap-1 w-fit mx-auto ${
+                            po.status === 'مستلم'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : po.status === 'قيد الموافقة'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {po.status === 'مستلم' ? (
+                            <CheckCircle2 className="w-3 h-3" />
+                          ) : (
+                            <Clock className="w-3 h-3" />
+                          )}
+                          {po.status}
+                        </span>
+                      </td>
+                      <td className="p-4 text-center flex justify-center gap-2">
+                        <button
+                          onClick={() => {
+                            const printWindow = window.open('', '_blank');
+                            printWindow?.document.write(`
                             <html dir="rtl">
                               <head><title>أمر شراء ${escapeHtml(po.id)}</title></head>
                               <body style="font-family: sans-serif; padding: 40px; text-align: center;">
@@ -280,26 +286,27 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                               </body>
                             </html>
                           `);
-                          printWindow?.document.close();
-                          printWindow?.focus();
-                          printWindow?.print();
-                          setTimeout(() => printWindow?.close(), 500);
-                        }}
-                        className="text-slate-600 hover:text-slate-800 bg-slate-100 p-1.5 rounded-lg border border-slate-200 transition-colors"
-                        title="طباعة أمر الشراء"
-                      >
-                        <Printer className="w-4 h-4" />
-                      </button>
-                      <button
-                        className="text-indigo-600 hover:text-indigo-800 bg-indigo-50 p-1.5 rounded-lg border border-indigo-100 transition-colors"
-                        title="التفاصيل"
-                      >
-                        <FileText className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
+                            printWindow?.document.close();
+                            printWindow?.focus();
+                            printWindow?.print();
+                            setTimeout(() => printWindow?.close(), 500);
+                          }}
+                          className="text-slate-600 hover:text-slate-800 bg-slate-100 p-1.5 rounded-lg border border-slate-200 transition-colors"
+                          title="طباعة أمر الشراء"
+                        >
+                          <Printer className="w-4 h-4" />
+                        </button>
+                        <button
+                          className="text-indigo-600 hover:text-indigo-800 bg-indigo-50 p-1.5 rounded-lg border border-indigo-100 transition-colors"
+                          title="التفاصيل"
+                        >
+                          <FileText className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -334,14 +341,15 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-2">اختر المورد</label>
                   <select
-                    value={newPoSupplier}
+                    value={String(newPoSupplier)}
                     onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                      setNewPoSupplier(Number(e.target.value))
+                      setNewPoSupplier(e.target.value)
                     }
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800"
                   >
+                    {suppliers.length === 0 && <option value="">لا يوجد موردون مسجلون</option>}
                     {suppliers.map((s: Supplier) => (
-                      <option key={s.id} value={s.id}>
+                      <option key={s.id} value={String(s.id)}>
                         {s.name} - {s.company}
                       </option>
                     ))}

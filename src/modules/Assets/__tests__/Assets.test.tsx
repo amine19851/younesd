@@ -142,4 +142,33 @@ describe('Assets Module', () => {
 
     expect(notify.warning).toHaveBeenCalledWith(expect.stringContaining('فترة مقفلة محاسبياً'));
   });
+
+  it('يرفض تسجيل الأصل إذا كان العمر الافتراضي <= 0 أو القيمة التخريدية >= قيمة الشراء', () => {
+    render(<Assets />);
+
+    fireEvent.click(screen.getByRole('button', { name: /تسجيل أصل جديد/i }));
+
+    fireEvent.change(screen.getByPlaceholderText('مثال: سيارة توصيل بيك أب'), {
+      target: { value: 'جهاز خادم' },
+    });
+    const [purchaseValInput, usefulLifeInput, salvageValInput] = screen.getAllByRole('spinbutton');
+
+    // Invalid usefulLifeMonths = 0
+    fireEvent.change(purchaseValInput!, { target: { value: '50000' } });
+    fireEvent.change(usefulLifeInput!, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'تسجيل وخصم القيمة من الصندوق' }));
+
+    expect(notify.warning).toHaveBeenCalledWith('العمر الافتراضي يجب أن يكون أكبر من الصفر.');
+    expect(enqueue).not.toHaveBeenCalled();
+
+    // Valid life, invalid salvage >= purchaseValue
+    fireEvent.change(usefulLifeInput!, { target: { value: '36' } });
+    fireEvent.change(salvageValInput!, { target: { value: '50000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'تسجيل وخصم القيمة من الصندوق' }));
+
+    expect(notify.warning).toHaveBeenCalledWith(
+      'القيمة التخريدية يجب أن تكون موجبة وأقل من قيمة الشراء.'
+    );
+    expect(enqueue).not.toHaveBeenCalled();
+  });
 });

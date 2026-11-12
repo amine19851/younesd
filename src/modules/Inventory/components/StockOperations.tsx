@@ -87,7 +87,6 @@ export function StockOperations() {
     actualShopStock: 0,
     actualWarehouseStock: 0,
     reason: 'عجز جرد',
-    lossAmount: 0,
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -131,6 +130,14 @@ export function StockOperations() {
     )
     .slice(0, 10);
 
+  const selectedProductRecord = products.find((prod: Product) => prod.id === selectedProduct);
+  const estimatedAdjustmentValue = selectedProductRecord
+    ? (auditForm.actualShopStock -
+        selectedProductRecord.shopStock +
+        (auditForm.actualWarehouseStock - selectedProductRecord.warehouseStock)) *
+      selectedProductRecord.buyPrice
+    : 0;
+
   const handleSelect = (id: string | number) => {
     const p = products.find((prod: Product) => prod.id === id);
     if (p) {
@@ -139,7 +146,6 @@ export function StockOperations() {
         actualShopStock: p.shopStock,
         actualWarehouseStock: p.warehouseStock,
         reason: 'عجز جرد',
-        lossAmount: 0,
       });
       setSearch(p.name);
     }
@@ -435,17 +441,20 @@ export function StockOperations() {
                   </div>
                   <div>
                     <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                      القيمة المالية للتسوية (دج)
+                      القيمة المالية المحسوبة للتسوية (دج)
                     </label>
-                    <input
-                      type="number"
-                      required
-                      value={auditForm.lossAmount}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setAuditForm({ ...auditForm, lossAmount: Number(e.target.value) })
-                      }
-                      className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
+                    <div
+                      dir="ltr"
+                      className={`w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono font-bold text-right ${
+                        estimatedAdjustmentValue < 0
+                          ? 'text-rose-600'
+                          : estimatedAdjustmentValue > 0
+                            ? 'text-emerald-600'
+                            : 'text-slate-600'
+                      }`}
+                    >
+                      {formatDZD(estimatedAdjustmentValue)}
+                    </div>
                   </div>
                 </div>
 

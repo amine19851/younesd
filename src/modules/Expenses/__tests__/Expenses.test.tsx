@@ -210,4 +210,39 @@ describe('Expenses Module', () => {
       })
     );
   });
+
+  it('يسجل مصروفاً عاماً بالبيان والمبلغ دون اشتراط اختيار قالب ويعبئ القالب بقيمة صحيحة', () => {
+    render(<Expenses />);
+
+    // Switching to templates tab and using template should fill 12000 (not 120)
+    fireEvent.click(screen.getByRole('button', { name: 'قوالب المصاريف' }));
+    fireEvent.click(screen.getByRole('button', { name: 'استخدام القالب' }));
+    const amountInput = screen.getByPlaceholderText('0.00') as HTMLInputElement;
+    expect(amountInput.value).toBe('12000');
+
+    // Close modal and open a template-less expense using notes + amount
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }));
+    fireEvent.click(screen.getByRole('button', { name: 'سجل المصاريف' }));
+    fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
+
+    fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '1500' } });
+    fireEvent.change(screen.getByPlaceholderText('بيان المصروف...'), {
+      target: { value: 'صيانة سريعة' },
+    });
+
+    const submitBtn = screen.getByRole('button', { name: 'تأكيد الخصم من الصندوق' });
+    expect(submitBtn).not.toBeDisabled();
+    fireEvent.click(submitBtn);
+
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: '/api/expenses',
+        payload: expect.objectContaining({
+          amount: 1500,
+          category: 'مصروف عام',
+          reference: 'صيانة سريعة',
+        }),
+      })
+    );
+  });
 });

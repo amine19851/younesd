@@ -42,8 +42,18 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
 
   const [selectedDoc, setSelectedDoc] = useState<ErpDocument | null>(null);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
+  const [autoPrintModal, setAutoPrintModal] = useState(false);
 
   const effectiveSearch = (externalSearch || internalSearch).trim().toLowerCase();
+  const filterResetKey = `${filters?.from ?? ''}|${filters?.to ?? ''}|${effectiveSearch}|${typeFilter}|${statusFilter}`;
+  const [prevFilterResetKey, setPrevFilterResetKey] = useState(filterResetKey);
+
+  if (filterResetKey !== prevFilterResetKey) {
+    setPrevFilterResetKey(filterResetKey);
+    if (currentPage !== 1) {
+      setCurrentPage(1);
+    }
+  }
 
   const fetchDocuments = useCallback(async () => {
     setLoading(true);
@@ -183,8 +193,9 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     return filteredDocuments.slice(start, start + itemsPerPage);
   }, [filteredDocuments, currentPage]);
 
-  const handleOpenDetails = (doc: ErpDocument) => {
+  const handleOpenDetails = (doc: ErpDocument, autoPrint = false) => {
     setSelectedDoc(doc);
+    setAutoPrintModal(autoPrint);
     setShowDetailsModal(true);
   };
 
@@ -521,7 +532,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                               type="button"
                               onClick={e => {
                                 e.stopPropagation();
-                                handleOpenDetails(doc);
+                                handleOpenDetails(doc, true);
                               }}
                               className="p-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 rounded-lg transition-colors"
                               title="طباعة الفاتورة"
@@ -570,11 +581,13 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
         isOpen={showDetailsModal}
         onClose={() => {
           setShowDetailsModal(false);
+          setAutoPrintModal(false);
           setSelectedDoc(null);
         }}
         document={selectedDoc}
         onRefund={handleCancelInvoice}
         isOffline={selectedDoc ? offlineDocIds.has(selectedDoc.id) : false}
+        autoPrint={autoPrintModal}
       />
     </div>
   );

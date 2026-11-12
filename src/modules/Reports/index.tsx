@@ -130,10 +130,23 @@ export default function ReportsPage({
     }
   }
 
-  // Convert preset to absolute YYYY-MM-DD in Africa/Algiers timezone
-  const filters = useMemo(() => {
-    return computeAlgiersQuickRange(datePreset, new Date(), customStart, customEnd);
-  }, [datePreset, customStart, customEnd]);
+  // Convert preset to absolute YYYY-MM-DD in Africa/Algiers timezone, avoiding premature
+  // unbounded queries while the user is still filling a custom range.
+  const isCustomRangeIncomplete =
+    datePreset === 'custom' && (!customStart || !customEnd || customStart > customEnd);
+  const [committedFilters, setCommittedFilters] = useState(() =>
+    computeAlgiersQuickRange('today', new Date(), '', '')
+  );
+  const nextRangeKey = `${datePreset}|${customStart}|${customEnd}`;
+  const [prevRangeKey, setPrevRangeKey] = useState(`today||`);
+
+  if (nextRangeKey !== prevRangeKey) {
+    setPrevRangeKey(nextRangeKey);
+    if (!isCustomRangeIncomplete) {
+      setCommittedFilters(computeAlgiersQuickRange(datePreset, new Date(), customStart, customEnd));
+    }
+  }
+  const filters = committedFilters;
 
   // Data fetching hooks
   const sum = useReport(fetchSummary, filters);
@@ -407,7 +420,22 @@ export default function ReportsPage({
               </div>
             )}
 
+            {/* Custom range validation hint when incomplete */}
+            {isCustomRangeIncomplete && (
+              <div className="no-print bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-xs font-bold text-amber-800 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  {customStart && customEnd && customStart > customEnd
+                    ? 'تاريخ البداية يجب أن يكون قبل أو مساوياً لتاريخ النهاية.'
+                    : 'يرجى تحديد تاريخ البداية وتاريخ النهاية لعرض نتائج الفترة المخصصة.'}
+                </span>
+              </div>
+            )}
+
             {/* 2) Charts & Detailed Analytics Grid */}
+            {!loadingDocs && docsReport.error && (
+              <ErrorState message={docsReport.error} onRetry={docsReport.refetch} />
+            )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Daily Sales Trend Chart */}
               <DailySalesTrendChart documents={filteredDocs} isLoading={loadingDocs} />
@@ -596,51 +624,64 @@ export default function ReportsPage({
                   />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {(top.data.items || []).map((p: TopProducts['items'][number], i: number) => {
-                      const maxRevenue = top.data?.items[0]?.revenue || 1;
-                      const revenuePct = Math.min(100, Math.round((p.revenue / maxRevenue) * 100));
+                    {(() => {
+                      const items = top.data.items || [];
+                      const getMetric = (item: TopProducts['items'][number]) =>
+                        topSortBy === 'profit'
+                          ? Number(item.profit || 0)
+                          : topSortBy === 'qty'
+                            ? Number(item.qty || 0)
+                            : Number(item.revenue || 0);
+                      const maxMetric = Math.max(1, ...items.map(getMetric));
 
-                      return (
-                        <div
-                          key={p.id || i}
-                          className="flex flex-col justify-between p-4 bg-white border border-slate-200/90 rounded-2xl hover:shadow-md transition-shadow relative overflow-hidden"
-                        >
-                          <div className="flex items-center justify-between mb-3">
-                            <div className="flex items-center gap-3">
-                              <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-black text-xs">
-                                #{i + 1}
+                      return items.map((p: TopProducts['items'][number], i: number) => {
+                        const metricPct = Math.max(
+                          0,
+                          Math.min(100, Math.round((getMetric(p) / maxMetric) * 100))
+                        );
+
+                        return (
+                          <div
+                            key={p.id || i}
+                            className="flex flex-col justify-between p-4 bg-white border border-slate-200/90 rounded-2xl hover:shadow-md transition-shadow relative overflow-hidden"
+                          >
+                            <div className="flex items-center justify-between mb-3">
+                              <div className="flex items-center gap-3">
+                                <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-black text-xs">
+                                  #{i + 1}
+                                </div>
+                                <div className="min-w-0">
+                                  <p
+                                    className="font-bold text-sm text-slate-800 line-clamp-1"
+                                    title={p.name}
+                                  >
+                                    {p.name}
+                                  </p>
+                                  <p className="text-xs text-slate-500 font-medium">
+                                    {num(p.qty)} مباعة
+                                  </p>
+                                </div>
                               </div>
-                              <div className="min-w-0">
-                                <p
-                                  className="font-bold text-sm text-slate-800 line-clamp-1"
-                                  title={p.name}
-                                >
-                                  {p.name}
+                              <div className="text-left">
+                                <p className="font-black text-sm text-indigo-700">
+                                  {formatDZD(p.revenue)}
                                 </p>
-                                <p className="text-xs text-slate-500 font-medium">
-                                  {num(p.qty)} مباعة
+                                <p className="text-xs text-emerald-600 font-bold">
+                                  +{formatDZD(p.profit)} ربح
                                 </p>
                               </div>
                             </div>
-                            <div className="text-left">
-                              <p className="font-black text-sm text-indigo-700">
-                                {formatDZD(p.revenue)}
-                              </p>
-                              <p className="text-xs text-emerald-600 font-bold">
-                                +{formatDZD(p.profit)} ربح
-                              </p>
+                            {/* Mini Progress Bar */}
+                            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                              <div
+                                className="bg-indigo-500 h-full rounded-full transition-all"
+                                style={{ width: `${metricPct}%` }}
+                              />
                             </div>
                           </div>
-                          {/* Mini Progress Bar */}
-                          <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                            <div
-                              className="bg-indigo-500 h-full rounded-full transition-all"
-                              style={{ width: `${revenuePct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      });
+                    })()}
                   </div>
                 )}
               </Card>

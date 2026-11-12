@@ -94,4 +94,17 @@ describe('InvoiceDetailsModal Component', () => {
       expect(onRefundMock).toHaveBeenCalledWith(mockDoc);
     });
   });
+
+  it('recognizes isVoided=true as a cancelled invoice even when status is posted', () => {
+    const voidedDoc: ErpDocument = {
+      ...mockDoc,
+      status: 'posted',
+      isVoided: true,
+    };
+
+    render(<InvoiceDetailsModal isOpen={true} onClose={vi.fn()} document={voidedDoc} />);
+
+    expect(screen.getByText('فاتورة مبيعات ملغاة')).toBeDefined();
+    expect(screen.getByText('ملغاة')).toBeDefined();
+  });
 });
