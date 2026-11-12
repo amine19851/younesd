@@ -277,6 +277,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   selectedCustomer,
   onClearCustomer,
   onOpenCustomerSelect,
+  paymentMethod = 'cash',
   setPaymentMethod,
   onConfirmSale,
   onOpenCheckout,
@@ -305,7 +306,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   const custPhone = selectedCustomer?.phone ?? '';
   const totalPieces = cart.reduce((s, it) => s + (it.isScale ? 1 : Math.abs(toInt(it.qty))), 0);
 
-  // Single dominant action label based on mode
+  // Single dominant action label aligned identically with Enter shortcut behavior
   const primaryAction = (() => {
     if (isReturnMode) {
       return {
@@ -319,17 +320,24 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         },
       };
     }
-    if (selectedCustomer && custDebt > 0) {
+    if (paymentMethod === 'credit') {
       return {
-        label: 'دفع مع مراجعة الحساب',
+        label: 'تسجيل بيع آجل',
+        shortcutHint: '↵ Enter',
+        icon: Wallet,
+        color:
+          'from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 shadow-amber-500/20',
+        onClick: onOpenCheckout,
+      };
+    }
+    if (paymentMethod === 'split') {
+      return {
+        label: 'دفع مفصّل / مختلط',
         shortcutHint: '↵ Enter',
         icon: Wallet,
         color:
           'from-violet-700 to-indigo-600 hover:from-violet-800 hover:to-indigo-700 shadow-violet-500/20',
-        onClick: () => {
-          setPaymentMethod('split');
-          onOpenCheckout();
-        },
+        onClick: onOpenCheckout,
       };
     }
     return {
@@ -338,10 +346,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       icon: Banknote,
       color:
         'from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-emerald-500/20',
-      onClick: () => {
-        setPaymentMethod('cash');
-        onConfirmSale();
-      },
+      onClick: onConfirmSale,
     };
   })();
 
@@ -571,8 +576,61 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         </div>
       </div>
 
-      {/* ── ZONE 6: SINGLE DOMINANT CHECKOUT BUTTON [ENTER] ────────── */}
-      <div className="bg-white p-2.5 shrink-0 border-t border-slate-200">
+      {/* ── ZONE 6: QUICK PAYMENT TOGGLE + DOMINANT CHECKOUT BUTTON ── */}
+      <div className="bg-white p-2.5 shrink-0 border-t border-slate-200 space-y-2">
+        {!isReturnMode && (
+          <div
+            role="group"
+            aria-label="اختيار طريقة الدفع السريع"
+            className="grid grid-cols-3 gap-1.5"
+          >
+            <button
+              type="button"
+              data-testid="payment-method-cash"
+              aria-pressed={paymentMethod === 'cash'}
+              onClick={() => setPaymentMethod('cash')}
+              className={`h-8 rounded-lg text-xs font-extrabold border transition-colors flex items-center justify-center gap-1 ${
+                paymentMethod === 'cash'
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:text-emerald-700'
+              }`}
+            >
+              <Banknote size={13} />
+              <span>نقدي</span>
+            </button>
+            <button
+              type="button"
+              data-testid="payment-method-credit"
+              aria-pressed={paymentMethod === 'credit'}
+              onClick={() => setPaymentMethod('credit')}
+              className={`h-8 rounded-lg text-xs font-extrabold border transition-colors flex items-center justify-center gap-1 ${
+                paymentMethod === 'credit'
+                  ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50 hover:text-amber-700'
+              }`}
+            >
+              <Wallet size={13} />
+              <span>آجل</span>
+            </button>
+            <button
+              type="button"
+              data-testid="payment-method-detailed"
+              disabled={isEmpty}
+              onClick={onOpenCheckout}
+              aria-label="دفع مفصّل (F4)"
+              className={`h-8 rounded-lg text-xs font-extrabold border transition-colors flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed ${
+                paymentMethod === 'split'
+                  ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-violet-50 hover:text-violet-700'
+              }`}
+            >
+              <span>دفع مفصّل</span>
+              <kbd className="text-[9px] font-mono bg-white/80 text-slate-600 px-1 rounded border border-slate-200">
+                F4
+              </kbd>
+            </button>
+          </div>
+        )}
         <button
           data-testid="checkout-btn"
           disabled={isEmpty}
