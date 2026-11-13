@@ -534,7 +534,7 @@ export default function ReportsPage({
                     subtitle="لم يتم تسجيل حركات مخزون بهذه الفترة"
                   />
                 ) : (
-                  <div className="flex-1 h-64 w-full dir-ltr">
+                  <div className="flex-1 h-64 w-full" dir="ltr">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={movementChartData}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />

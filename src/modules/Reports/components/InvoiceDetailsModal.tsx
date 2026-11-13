@@ -307,7 +307,7 @@ export function InvoiceDetailsModal({
               </div>
               <div>
                 <p className="text-[11px] font-bold text-slate-400 mb-0.5">تاريخ ووقت المعاملة</p>
-                <p className="font-bold text-xs text-slate-700 dir-ltr text-right">
+                <p className="font-bold text-xs text-slate-700 text-right" dir="ltr">
                   {new Date(document.date).toLocaleString('ar-DZ', {
                     dateStyle: 'medium',
                     timeStyle: 'short',

@@ -469,7 +469,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-4 text-slate-600 font-medium dir-ltr text-right">
+                        <td className="px-5 py-4 text-slate-600 font-medium text-right" dir="ltr">
                           {new Date(doc.date).toLocaleString('ar-DZ', {
                             dateStyle: 'short',
                             timeStyle: 'short',

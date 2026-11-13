@@ -221,8 +221,8 @@ export default function POSModule({
 
   useEffect(() => {
     if (!isDragging) return;
-    const handleMouseMove = (e: MouseEvent) => {
-      // في وضع RTL السلة الآن على اليمين. تحريك الماوس لليسار (movementX سالب) يزيد من عرض السلة.
+    const handleMove = (e: MouseEvent | PointerEvent) => {
+      // في وضع RTL السلة الآن على اليمين. تحريك المؤشر لليسار (movementX سالب) يزيد من عرض السلة.
       setCartWidth((prev: number) => {
         const newWidth = prev - e.movementX;
         if (newWidth < 350) return 350; // الحد الأدنى
@@ -230,13 +230,19 @@ export default function POSModule({
         return newWidth;
       });
     };
-    const handleMouseUp = () => setIsDragging(false);
+    const handleEnd = () => setIsDragging(false);
 
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
+    document.addEventListener('pointermove', handleMove);
+    document.addEventListener('pointerup', handleEnd);
+    document.addEventListener('pointercancel', handleEnd);
+    document.addEventListener('mousemove', handleMove);
+    document.addEventListener('mouseup', handleEnd);
     return () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
+      document.removeEventListener('pointermove', handleMove);
+      document.removeEventListener('pointerup', handleEnd);
+      document.removeEventListener('pointercancel', handleEnd);
+      document.removeEventListener('mousemove', handleMove);
+      document.removeEventListener('mouseup', handleEnd);
     };
   }, [isDragging]);
 
@@ -691,11 +697,17 @@ export default function POSModule({
 
         {/* ── مقبض السحب والتمدد (Resizer Handle) ── */}
         <div
+          data-testid="pos-resizer"
+          onPointerDown={(e: React.PointerEvent<HTMLDivElement>) => {
+            e.preventDefault();
+            (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            setIsDragging(true);
+          }}
           onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
             e.preventDefault();
             setIsDragging(true);
           }}
-          className={`w-1.5 flex-shrink-0 cursor-col-resize z-20 transition-colors hover:bg-blue-400/50 active:bg-blue-500/60 ${isDragging ? 'bg-blue-500/60' : 'bg-transparent'}`}
+          className={`w-2 flex-shrink-0 cursor-col-resize z-20 touch-none transition-colors hover:bg-blue-400/50 active:bg-blue-500/60 ${isDragging ? 'bg-blue-500/60' : 'bg-transparent'}`}
         />
 
         {/* ── شبكة المنتجات (تأخذ المساحة المتبقية) - الآن على اليسار ── */}
