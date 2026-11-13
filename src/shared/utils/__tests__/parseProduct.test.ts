@@ -73,6 +73,15 @@ describe('parseProduct utils', () => {
       qty: 1.2,
       isScale: true,
     });
+    // Price-embedded barcode (prefix 22, item 00123, price 500 DZD)
+    // Cheese sellPrice is 0 or default; with sellPrice 1000:
+    cheese.sellPrice = 1000;
+    expect(parseBarcodeOrScale('2200123005008', prods)).toEqual({
+      product: cheese,
+      qty: 0.5,
+      isScale: true,
+      totalPrice: 500,
+    });
     expect(parseBarcodeOrScale('9999999999999', prods)).toBeNull();
   });
 

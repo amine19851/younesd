@@ -7,6 +7,7 @@ import type { LedgerEntry, ErpDocument } from '../../shared/types';
 import { toCents, fromCents, addCents, subCents, isWholeDinars } from '../../core/financial/money';
 import { uuid } from '../../lib/uuid';
 import { notify } from '../../shared/notify';
+import { enqueue } from '../../db/outbox';
 
 export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const ledger = useStore((state: AppState) => state.ledger);
@@ -112,6 +113,17 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
     await setDocuments([newDoc, ...documents]);
     await setLedger([...newEntries, ...ledger]);
+
+    void enqueue({
+      endpoint: '/api/documents/deposit',
+      method: 'POST',
+      payload: {
+        newDoc,
+        entries: newEntries,
+        idempotencyKey: docId,
+      },
+      idempotencyKey: docId,
+    });
 
     setShowDepositModal(false);
     setDepositAmount('');

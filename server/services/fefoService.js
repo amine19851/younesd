@@ -24,6 +24,20 @@ function deductBatchFEFO(dbInstance, productId, qtyToDeduct) {
       dbInstance.prepare(`UPDATE product_batches SET quantityCents = 0 WHERE id = ?`).run(batch.id);
     }
   }
+
+  try {
+    const remainingBatches = dbInstance
+      .prepare(
+        'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
+      )
+      .all(productId)
+      .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
+    dbInstance
+      .prepare('UPDATE products SET expiryBatches = ? WHERE id = ?')
+      .run(JSON.stringify(remainingBatches), productId);
+  } catch {
+    /* ignore if schema not ready */
+  }
 }
 
 module.exports = { deductBatchFEFO };

@@ -20,6 +20,7 @@ import type { Product } from '../../../shared/types';
 import type { PurchaseOrder, PurchaseOrderItem, Supplier } from '../../../data/procurementTypes';
 
 import { uuid } from '../../../lib/uuid';
+import { enqueue } from '../../../db/outbox';
 
 type NewPoItem = {
   barcode?: string;
@@ -127,6 +128,14 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
 
     if (syncWithInventory) {
       const productsToUpdate: Product[] = [];
+      const purchaseProductsPayload: Array<{
+        productId: string | number;
+        buyPrice: number;
+        qtyAdded: number;
+        batchNumber?: string;
+        expiryDate?: string;
+      }> = [];
+
       newPoItems.forEach((item: NewPoItem) => {
         const existingProduct = products.find(
           (p: Product) => p.name === item.productName || p.barcode === item.barcode
@@ -134,10 +143,12 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         if (existingProduct) {
           // Add expiry batch if provided
           const newBatches = [...(existingProduct.expiryBatches || [])];
+          let batchNo: string | undefined = undefined;
           if (item.expiryDate) {
             const batchPrefix = uuid().split('-')[0] ?? 'TMP';
+            batchNo = `B-tmp_${batchPrefix.toUpperCase()}`;
             newBatches.push({
-              batchNo: `B-tmp_${batchPrefix.toUpperCase()}`,
+              batchNo,
               qty: item.qty,
               expiryDate: item.expiryDate,
             });
@@ -149,10 +160,31 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             buyPrice: item.unitPrice,
             expiryBatches: newBatches,
           });
+
+          purchaseProductsPayload.push({
+            productId: existingProduct.id,
+            buyPrice: item.unitPrice,
+            qtyAdded: item.qty,
+            batchNumber: batchNo,
+            expiryDate: item.expiryDate || undefined,
+          });
         }
       });
       if (productsToUpdate.length > 0) {
         updateProductsDelta(productsToUpdate);
+      }
+
+      if (purchaseProductsPayload.length > 0) {
+        void enqueue({
+          endpoint: '/api/purchase',
+          method: 'POST',
+          payload: {
+            supplierId: selectedSupplier.id,
+            products: purchaseProductsPayload,
+            idempotencyKey: newPoId,
+          },
+          idempotencyKey: newPoId,
+        });
       }
     }
 

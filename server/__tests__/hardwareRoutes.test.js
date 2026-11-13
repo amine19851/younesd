@@ -172,7 +172,19 @@ describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
   });
 
   describe('POST /api/hardware/open-drawer', () => {
-    it('sends cash drawer pulse command over TCP', async () => {
+    it('rejects unauthorized roles with 403', async () => {
+      const res = await fetch(`${baseUrl}/api/hardware/open-drawer`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-role': 'unauthorized_role',
+        },
+        body: JSON.stringify({ ip: '127.0.0.1', port: mockPrinterPort }),
+      });
+      expect(res.status).toBe(403);
+    });
+
+    it('sends cash drawer pulse command over TCP and logs audit event', async () => {
       const res = await fetch(`${baseUrl}/api/hardware/open-drawer`, {
         method: 'POST',
         headers: {
@@ -183,6 +195,7 @@ describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
           ip: '127.0.0.1',
           port: mockPrinterPort,
           pin: 2,
+          reason: 'Sale Completion',
         }),
       });
 
@@ -193,6 +206,14 @@ describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
       const fullReceived = Buffer.concat(receivedChunks);
       // ESC p 0 25 250 -> [0x1b, 0x70, 0x00, 0x19, 0xfa]
       expect(Array.from(fullReceived)).toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+
+      const log = db
+        .prepare(
+          "SELECT * FROM audit_logs WHERE action = 'CASH_DRAWER_OPEN' ORDER BY id DESC LIMIT 1"
+        )
+        .get();
+      expect(log).toBeDefined();
+      expect(log.entity_type).toBe('hardware');
     });
   });
 

@@ -4,6 +4,7 @@ export interface ParsedScaleBarcodeResult {
   product: Product;
   qty: number;
   isScale: boolean;
+  totalPrice?: number;
 }
 
 type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
@@ -56,13 +57,14 @@ export function parseBarcodeOrScale(
     return { product: directMatch, qty: 1, isScale: false };
   }
 
-  // 2. Scale Barcode: EAN-13 with prefix 20 to 29
+  // 2. Scale Barcode: EAN-13 with prefix 20 to 29 (variable weight or variable price)
   if (cleanCode.length === 13 && /^(20|21|22|23|24|25|26|27|28|29)/.test(cleanCode)) {
+    const prefix = cleanCode.substring(0, 2);
     const itemCode = cleanCode.substring(2, 7);
-    const weightStr = cleanCode.substring(7, 12);
-    const weightGrams = parseInt(weightStr, 10);
+    const valueStr = cleanCode.substring(7, 12);
+    const numValue = parseInt(valueStr, 10);
 
-    if (!isNaN(weightGrams) && weightGrams > 0) {
+    if (!isNaN(numValue) && numValue > 0) {
       const scaleProduct = products.find(p => {
         const b = (p.barcode || '').trim();
         return (
@@ -74,8 +76,21 @@ export function parseBarcodeOrScale(
       });
 
       if (scaleProduct) {
-        // Convert weight from grams to KG (e.g., 500g -> 0.500 kg)
-        const qty = weightGrams / 1000;
+        const isPrice =
+          prefix === '22' ||
+          prefix === '23' ||
+          toProductMetadata(scaleProduct.metadata).scaleBarcodeType === 'price';
+
+        if (isPrice) {
+          const unitPrice =
+            scaleProduct.sellPrice ||
+            (scaleProduct.sellPriceCents ? scaleProduct.sellPriceCents / 100 : 0);
+          const qty = unitPrice > 0 ? Number((numValue / unitPrice).toFixed(3)) : 1;
+          return { product: scaleProduct, qty, isScale: true, totalPrice: numValue };
+        }
+
+        // Weight embedded: convert grams to KG (e.g. 500g -> 0.500 kg)
+        const qty = numValue / 1000;
         return { product: scaleProduct, qty, isScale: true };
       }
     }

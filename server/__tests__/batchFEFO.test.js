@@ -59,4 +59,117 @@ describe('Product Batches & FEFO', () => {
     expect(res.body.batches.length).toBeGreaterThan(0);
     expect(res.body.batches[0].batchNumber).toBe('LOT-X');
   });
+
+  it('synchronizes product_batches when updating product with expiryBatches via PUT /api/products/:id', async () => {
+    const res = await request(app)
+      .put('/api/products/1')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        name: 'Test Product',
+        buyPrice: 10,
+        sellPrice: 15,
+        expiryBatches: [
+          { batchNo: 'LOT-PUT-1', expiryDate: '2027-05-01', qty: 15 },
+          { batchNo: 'LOT-PUT-2', expiryDate: '2027-08-01', qty: 25 },
+        ],
+      });
+    expect(res.status).toBe(200);
+
+    const batches = db
+      .prepare('SELECT * FROM product_batches WHERE productId = 1 ORDER BY expiryDate ASC')
+      .all();
+    expect(batches.length).toBe(2);
+    expect(batches[0].batchNumber).toBe('LOT-PUT-1');
+    expect(batches[0].quantityCents).toBe(1500);
+    expect(batches[1].batchNumber).toBe('LOT-PUT-2');
+    expect(batches[1].quantityCents).toBe(2500);
+
+    // GET /api/products verifies batches are loaded properly
+    const getRes = await request(app).get('/api/products').set('Authorization', `Bearer ${token}`);
+    expect(getRes.status).toBe(200);
+    const prod = getRes.body.find(p => p.id === 1);
+    expect(prod).toBeDefined();
+    const parsedBatches = JSON.parse(prod.expiryBatches);
+    expect(parsedBatches.length).toBe(2);
+    expect(parsedBatches[0].batchNo).toBe('LOT-PUT-1');
+  });
+
+  it('removes batch from product_batches when omitted from expiryBatches in PUT /api/products/:id', async () => {
+    // Setup initial batch
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+       VALUES ('B-INIT', 1, 'LOT-OLD', '2027-01-01', 1000, 1000, datetime('now'))`
+    ).run();
+
+    const res = await request(app)
+      .put('/api/products/1')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        name: 'Test Product',
+        buyPrice: 10,
+        sellPrice: 15,
+        expiryBatches: [{ batchNo: 'LOT-NEW', expiryDate: '2027-09-01', qty: 8 }],
+      });
+    expect(res.status).toBe(200);
+
+    const batches = db.prepare('SELECT * FROM product_batches WHERE productId = 1').all();
+    expect(batches.length).toBe(1);
+    expect(batches[0].batchNumber).toBe('LOT-NEW');
+    expect(batches[0].quantityCents).toBe(800);
+  });
+
+  it('supports direct batch addition and deletion endpoints', async () => {
+    const postRes = await request(app)
+      .post('/api/products/1/batches')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        batchNo: 'LOT-API-1',
+        expiryDate: '2028-01-01',
+        qty: 12,
+        cost: 10,
+      });
+    expect(postRes.status).toBe(200);
+    expect(postRes.body.success).toBe(true);
+    expect(postRes.body.batches.length).toBe(1);
+    expect(postRes.body.batches[0].batchNo).toBe('LOT-API-1');
+    expect(postRes.body.batches[0].qty).toBe(12);
+
+    // Verify DB
+    const dbBatch = db
+      .prepare('SELECT * FROM product_batches WHERE productId = 1 AND batchNumber = ?')
+      .get('LOT-API-1');
+    expect(dbBatch).toBeDefined();
+    expect(dbBatch.quantityCents).toBe(1200);
+
+    // Delete batch
+    const delRes = await request(app)
+      .delete('/api/products/1/batches/LOT-API-1')
+      .set('Authorization', `Bearer ${token}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.batches.length).toBe(0);
+
+    const checkBatch = db
+      .prepare('SELECT * FROM product_batches WHERE productId = 1 AND batchNumber = ?')
+      .get('LOT-API-1');
+    expect(checkBatch).toBeUndefined();
+  });
+
+  it('updates products.expiryBatches when fefoService.deductBatchFEFO runs', () => {
+    const { deductBatchFEFO } = require('../services/fefoService');
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+       VALUES ('B-FEFO-1', 1, 'LOT-FEFO-1', '2027-02-01', 1000, 1000, datetime('now'))`
+    ).run();
+
+    deductBatchFEFO(db, 1, 4); // Deduct 4 items = 400 cents
+
+    const batch = db.prepare('SELECT * FROM product_batches WHERE id = ?').get('B-FEFO-1');
+    expect(batch.quantityCents).toBe(600); // 1000 - 400 = 600
+
+    const prod = db.prepare('SELECT expiryBatches FROM products WHERE id = 1').get();
+    const parsed = JSON.parse(prod.expiryBatches);
+    expect(parsed.length).toBe(1);
+    expect(parsed[0].batchNo).toBe('LOT-FEFO-1');
+    expect(parsed[0].qty).toBe(6);
+  });
 });

@@ -91,4 +91,55 @@ describe('Customer Ledger & Payments', () => {
 
     expect(reconcileReq.body.reconciled).toBe(true);
   });
+
+  test('DELETE /api/customers/:id rejects deletion when customer has debt or credit balance', async () => {
+    // testCustomer has debt 5000 cents
+    const delRes = await request(app)
+      .delete(`/api/customers/${testCustomer.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(delRes.statusCode).toBe(400);
+    expect(delRes.body.code).toBe('CUSTOMER_HAS_BALANCE');
+
+    // Customer still exists
+    const checkCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(testCustomer.id);
+    expect(checkCust).toBeDefined();
+  });
+
+  test('DELETE /api/customers/:id archives customer with transaction history when debt is zero', async () => {
+    // Clear debt
+    db.prepare('UPDATE customers SET currentDebtCents = 0, currentDebt = 0 WHERE id = ?').run(
+      testCustomer.id
+    );
+
+    const delRes = await request(app)
+      .delete(`/api/customers/${testCustomer.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(delRes.statusCode).toBe(200);
+    expect(delRes.body.archived).toBe(true);
+
+    // Customer record is preserved with status='archived'
+    const archivedCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(testCustomer.id);
+    expect(archivedCust).toBeDefined();
+    expect(archivedCust.status).toBe('archived');
+  });
+
+  test('DELETE /api/customers/:id physically deletes fresh customer without history or balance', async () => {
+    const freshCust = db
+      .prepare(
+        "INSERT INTO customers (name, phone, currentDebtCents) VALUES ('Fresh User', '999', 0) RETURNING *"
+      )
+      .get();
+
+    const delRes = await request(app)
+      .delete(`/api/customers/${freshCust.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(delRes.statusCode).toBe(200);
+    expect(delRes.body.archived).toBe(false);
+
+    const check = db.prepare('SELECT * FROM customers WHERE id = ?').get(freshCust.id);
+    expect(check).toBeUndefined();
+  });
 });

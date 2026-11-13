@@ -131,26 +131,28 @@ export async function reconcileTable<T, Key>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const dexieInstance = (table as any).db || db;
   try {
-    if (dexieInstance && typeof dexieInstance.transaction === 'function') {
-      await dexieInstance.transaction('rw', table, async () => {
-        await table.clear();
-        if (itemsToInsert.length > 0) {
-          if (options?.insertMode === 'bulkPut') {
-            await table.bulkPut(itemsToInsert);
-          } else {
-            await table.bulkAdd(itemsToInsert);
-          }
-        }
-      });
-    } else {
+    const executePurge = async () => {
+      // Preserve pending offline entities (temporary IDs like tmp_...)
+      const localItems = await table.toArray();
+      const pendingOfflineItems = localItems.filter(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (it: any) => typeof it?.id === 'string' && it.id.startsWith('tmp_')
+      );
       await table.clear();
-      if (itemsToInsert.length > 0) {
+      const combined = [...itemsToInsert, ...pendingOfflineItems];
+      if (combined.length > 0) {
         if (options?.insertMode === 'bulkPut') {
-          await table.bulkPut(itemsToInsert);
+          await table.bulkPut(combined);
         } else {
-          await table.bulkAdd(itemsToInsert);
+          await table.bulkAdd(combined);
         }
       }
+    };
+
+    if (dexieInstance && typeof dexieInstance.transaction === 'function') {
+      await dexieInstance.transaction('rw', table, executePurge);
+    } else {
+      await executePurge();
     }
 
     return { success: true, count: itemsToInsert.length };
