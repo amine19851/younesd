@@ -172,4 +172,30 @@ describe('Product Batches & FEFO', () => {
     expect(parsed[0].batchNo).toBe('LOT-FEFO-1');
     expect(parsed[0].qty).toBe(6);
   });
+
+  it('deductBatchFEFO prioritizes unexpired batches over past-expired batches', () => {
+    const { deductBatchFEFO } = require('../services/fefoService');
+    // B-EXP is expired (year 2020), B-VALID is valid (year 2028)
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+       VALUES ('B-EXP', 1, 'LOT-EXPIRED', '2020-01-01', 500, 1000, datetime('now'))`
+    ).run();
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+       VALUES ('B-VALID', 1, 'LOT-VALID', '2028-06-01', 500, 1000, datetime('now'))`
+    ).run();
+
+    // Deduct 3 units (300 cents) - MUST deduct from B-VALID first!
+    deductBatchFEFO(db, 1, 3);
+
+    const validBatch = db
+      .prepare('SELECT quantityCents FROM product_batches WHERE id = ?')
+      .get('B-VALID');
+    const expiredBatch = db
+      .prepare('SELECT quantityCents FROM product_batches WHERE id = ?')
+      .get('B-EXP');
+
+    expect(validBatch.quantityCents).toBe(200); // 500 - 300 = 200 deducted from valid batch
+    expect(expiredBatch.quantityCents).toBe(500); // Expired batch was NOT deducted!
+  });
 });

@@ -1,5 +1,6 @@
 import { logger } from '../../../../shared/utils/logger';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { notify } from '../../../../shared/notify';
 export type PriceMode = 'retail' | 'wholesale';
 export type PaymentMethod = 'cash' | 'credit' | 'split';
 import type { Product, CartItem } from '../../../../shared/types';
@@ -250,6 +251,20 @@ export const useCartLogic = (customerCategory?: string | null) => {
 
   const addToCart = useCallback(
     (product: Product, qty: number = 1, isScale: boolean = false, customPrice?: number) => {
+      // Expiry Safety Check: Warn cashier if all active batches of this product are expired
+      if (Array.isArray(product.expiryBatches) && product.expiryBatches.length > 0) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const activeBatches = product.expiryBatches.filter(b => (b.qty ?? 0) > 0);
+        if (
+          activeBatches.length > 0 &&
+          activeBatches.every(b => b.expiryDate && b.expiryDate < todayStr)
+        ) {
+          notify.warning(
+            `تنبيه: جميع دفعات منتج "${product.name}" منتهية الصلاحية! يرجى مراجعة المخزن.`
+          );
+        }
+      }
+
       setCart((prev: CartItem[]) => {
         const actualQty = isReturnMode ? -qty : qty;
         const cat =

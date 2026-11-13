@@ -484,7 +484,8 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
 });
 
 router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
-  const { targetProductId, sourceProductIds } = req.body;
+  const targetProductId = req.body.targetProductId ?? req.body.masterId;
+  const sourceProductIds = req.body.sourceProductIds ?? req.body.duplicateIds;
   try {
     const { merged } = mergeProducts(db, { targetProductId, sourceProductIds });
     const updatedProducts = db.prepare('SELECT * FROM products').all();

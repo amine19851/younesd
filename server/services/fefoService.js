@@ -5,9 +5,11 @@ function deductBatchFEFO(dbInstance, productId, qtyToDeduct) {
   const batches = dbInstance
     .prepare(
       `
-    SELECT id, quantityCents FROM product_batches
+    SELECT id, quantityCents, expiryDate FROM product_batches
     WHERE productId = ? AND quantityCents > 0
-    ORDER BY expiryDate ASC
+    ORDER BY 
+      CASE WHEN expiryDate >= date('now', 'localtime') THEN 0 ELSE 1 END ASC,
+      expiryDate ASC
   `
     )
     .all(productId);

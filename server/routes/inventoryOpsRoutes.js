@@ -8,7 +8,7 @@ const { logAudit } = require('../services/auditService');
 const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
-const { requireCents, fromCents, mulCents } = require('../money');
+const { requireCents, readMoneyCents, fromCents, mulCents } = require('../money');
 
 // ==========================================
 // POST /api/inventory/pack-unpack
@@ -133,7 +133,7 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
     const diffShop = newShop - baseShop;
     const baseWarehouse = reqBaseWarehouse !== undefined ? Number(reqBaseWarehouse) : oldWarehouse;
     const diffWarehouse = newWarehouse - baseWarehouse;
-    const unitCost = requireCents(product, 'buyPriceCents', 'سعر الشراء');
+    const unitCost = readMoneyCents(product, 'buyPriceCents', 'buyPrice');
 
     const qtyDiff = diffShop + diffWarehouse;
     const rawValueDiffCents = mulCents(unitCost, qtyDiff);
@@ -415,7 +415,7 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
 
     products.forEach(p => {
       const qty = (p.shopStock || 0) + (p.warehouseStock || 0);
-      const valueCents = mulCents(requireCents(p, 'buyPriceCents', 'سعر الشراء'), qty);
+      const valueCents = mulCents(readMoneyCents(p, 'buyPriceCents', 'buyPrice'), qty);
       totalValueCents += valueCents;
       totalQty += qty;
 

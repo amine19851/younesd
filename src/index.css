@@ -227,3 +227,27 @@ aside {
     background-position: 0% 50%;
   }
 }
+
+/* ── Compact Modals Mode (For Low-Resolution & Small Screens) ──────────────── */
+body.pos-modal-compact .fixed > div {
+  max-height: 94vh !important;
+}
+body.pos-modal-compact .fixed .p-6 {
+  padding: 1rem !important;
+}
+body.pos-modal-compact .fixed .p-8 {
+  padding: 1.25rem !important;
+}
+body.pos-modal-compact .fixed .gap-6 {
+  gap: 0.75rem !important;
+}
+body.pos-modal-compact .fixed .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+  --tw-space-y-reverse: 0;
+  margin-top: calc(0.75rem * calc(1 - var(--tw-space-y-reverse))) !important;
+  margin-bottom: calc(0.75rem * var(--tw-space-y-reverse)) !important;
+}
+body.pos-modal-compact .fixed .space-y-5 > :not([hidden]) ~ :not([hidden]) {
+  --tw-space-y-reverse: 0;
+  margin-top: calc(0.625rem * calc(1 - var(--tw-space-y-reverse))) !important;
+  margin-bottom: calc(0.625rem * var(--tw-space-y-reverse)) !important;
+}
