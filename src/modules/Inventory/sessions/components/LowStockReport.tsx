@@ -1,7 +1,8 @@
 import React from 'react';
 import type { LowStockProduct } from '../types';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Download, Printer } from 'lucide-react';
 import { Badge } from '../../../../shared/components/ui/Badge';
+import { exportLowStockToCSV } from '../../utils/exportProductsCsv';
 import * as reactWindow from 'react-window';
 
 type FixedSizeListProps = {
@@ -79,9 +80,11 @@ export const LowStockReport = ({ products }: Props) => {
     );
   };
 
+  const totalDeficit = products.reduce((acc, p) => acc + (p.deficit || 0), 0);
+
   return (
     <div className="bg-white rounded-2xl border border-rose-200 shadow-sm overflow-hidden flex flex-col h-full min-h-[500px]">
-      <div className="p-5 border-b border-rose-100 bg-rose-50/30 flex items-center justify-between gap-3 shrink-0">
+      <div className="p-4 sm:p-5 border-b border-rose-100 bg-rose-50/30 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-rose-100 text-rose-600 rounded-lg">
             <AlertTriangle size={20} />
@@ -92,6 +95,30 @@ export const LowStockReport = ({ products }: Props) => {
               يوجد {products.length} منتج وصل إلى الحد الأدنى أو أقل.
             </p>
           </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="hidden sm:inline-flex px-3 py-1.5 bg-rose-100/70 border border-rose-200 text-rose-800 rounded-xl text-xs font-black">
+            إجمالي العجز: {totalDeficit} قطعة
+          </span>
+          <button
+            type="button"
+            onClick={() => exportLowStockToCSV(products)}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold shadow-sm transition-all active:scale-95"
+            title="تصدير لملف Excel / CSV"
+          >
+            <Download className="w-3.5 h-3.5 text-slate-500" />
+            <span>تصدير Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all active:scale-95 no-print"
+            title="طباعة التقرير"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>طباعة</span>
+          </button>
         </div>
       </div>
 

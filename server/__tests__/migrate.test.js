@@ -20,15 +20,21 @@ describe('SQLite Migration Runner', () => {
     }
   });
 
-  it('T1: fresh temp DB file + runMigrations -> user_version === 2, idempotent', () => {
+  it('T1: fresh temp DB file + runMigrations -> user_version === latest, idempotent', () => {
     const dbPath = path.join(tempDir, 't1.sqlite');
     const db = new Database(dbPath);
     const migrationsDir = path.join(__dirname, '..', 'migrations');
+    const expectedVersion = Math.max(
+      ...fs
+        .readdirSync(migrationsDir)
+        .filter(f => f.endsWith('.sql'))
+        .map(f => parseInt(f.match(/^(\d+)_/)?.[1] || '0', 10))
+    );
     runMigrations(db, { migrationsDir });
 
     const getVersion = db.prepare('PRAGMA user_version');
     const finalVersion = getVersion.get().user_version;
-    expect(finalVersion).toBe(30);
+    expect(finalVersion).toBe(expectedVersion);
     db.close();
   });
 
@@ -36,22 +42,27 @@ describe('SQLite Migration Runner', () => {
     const dbPath = path.join(tempDir, 't1-order.sqlite');
     const db = new Database(dbPath);
     const migrationsDir = path.join(__dirname, '..', 'migrations');
+    const expectedFiles = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.sql'));
+    const expectedCount = expectedFiles.length;
+    const expectedVersion = Math.max(
+      ...expectedFiles.map(f => parseInt(f.match(/^(\d+)_/)?.[1] || '0', 10))
+    );
     runMigrations(db, { migrationsDir });
     let versionRes = db.pragma('user_version', { simple: true });
     const version = versionRes?.user_version ?? versionRes;
-    expect(version).toBe(30);
+    expect(version).toBe(expectedVersion);
 
     const row = db.prepare('SELECT * FROM _migrations WHERE name = ?').get('0001_baseline.sql');
     expect(row).toBeDefined();
 
     const countRes = db.prepare('SELECT COUNT(*) as c FROM _migrations').get();
     const count = countRes?.c ?? countRes;
-    expect(count).toBe(30);
+    expect(count).toBe(expectedCount);
 
     // Second run should be idempotent
     runMigrations(db, { migrationsDir });
     const count2 = db.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count2).toBe(30);
+    expect(count2).toBe(expectedCount);
     db.close();
   });
 
@@ -91,13 +102,19 @@ describe('SQLite Migration Runner', () => {
     // The test harness isolates DB using DATABASE_DIR
     const dbModule = require('../db.js');
     const appDb = dbModule.db;
+    const migrationsDir = path.join(__dirname, '..', 'migrations');
+    const expectedFiles = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.sql'));
+    const expectedCount = expectedFiles.length;
+    const expectedVersion = Math.max(
+      ...expectedFiles.map(f => parseInt(f.match(/^(\d+)_/)?.[1] || '0', 10))
+    );
 
     let versionRes2 = appDb.pragma('user_version', { simple: true });
     const version = versionRes2?.user_version ?? versionRes2;
-    expect(version).toBe(30);
+    expect(version).toBe(expectedVersion);
 
     const count = appDb.prepare('SELECT COUNT(*) as c FROM _migrations').get().c;
-    expect(count).toBe(30);
+    expect(count).toBe(expectedCount);
   });
 
   it('T4: integrity_check ok on fresh migrated DB', () => {

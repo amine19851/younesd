@@ -2,6 +2,9 @@ const express = require('express');
 const { requireRole } = require('../middleware/auth');
 const router = express.Router();
 const { db } = require('../db');
+const { io } = require('./ioShim');
+const { idem } = require('../services/idempotencyService');
+const { toCents, addCents } = require('../money');
 
 // ==========================================
 // GET /api/ledger
@@ -53,6 +56,96 @@ router.get('/transactions', requireRole('admin', 'manager'), (req, res) => {
     } else {
       res.json([]);
     }
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// POST /api/documents/deposit
+// ==========================================
+router.post('/documents/deposit', requireRole('admin', 'manager'), (req, res) => {
+  const { newDoc, entries, idempotencyKey } = req.body;
+  if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+  if (!newDoc || !entries || !Array.isArray(entries) || entries.length === 0) {
+    return res.status(400).json({ error: 'newDoc and entries array required' });
+  }
+
+  const seen = idem.findOp(idempotencyKey);
+  if (seen) return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
+
+  let totalDebitCents = 0;
+  let totalCreditCents = 0;
+  for (const e of entries) {
+    const dCents = typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
+    const cCents =
+      typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+    totalDebitCents = addCents(totalDebitCents, dCents);
+    totalCreditCents = addCents(totalCreditCents, cCents);
+  }
+
+  if (totalDebitCents !== totalCreditCents) {
+    return res.status(400).json({ error: 'Unbalanced ledger entries' });
+  }
+
+  try {
+    db.transaction(() => {
+      const docAmountCents =
+        typeof newDoc.amountCents === 'number'
+          ? newDoc.amountCents
+          : toCents(Number(newDoc.amount) || 0);
+
+      db.prepare(
+        `
+        INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `
+      ).run(
+        newDoc.id,
+        newDoc.type,
+        newDoc.date,
+        newDoc.amount,
+        docAmountCents,
+        newDoc.status || 'مكتملة',
+        typeof newDoc.details === 'string' ? newDoc.details : JSON.stringify(newDoc.details || ''),
+        newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}',
+        idempotencyKey
+      );
+
+      const insertLedger = db.prepare(`
+        INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      for (const e of entries) {
+        const dCents =
+          typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
+        const cCents =
+          typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+        insertLedger.run(
+          e.id,
+          e.date,
+          e.account,
+          e.debit || 0,
+          e.credit || 0,
+          dCents,
+          cCents,
+          e.description || '',
+          newDoc.id
+        );
+      }
+
+      idem.record(idempotencyKey, newDoc.id);
+      idem.recordOp(idempotencyKey, JSON.stringify({ success: true, documentId: newDoc.id }));
+    })();
+
+    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
+
+    res.json({ success: true, documentId: newDoc.id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

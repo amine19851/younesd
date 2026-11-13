@@ -8,7 +8,7 @@ const { logAudit } = require('../services/auditService');
 const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
-const { requireCents, fromCents, mulCents } = require('../money');
+const { requireCents, toCents, fromCents, mulCents } = require('../money');
 
 // ==========================================
 // POST /api/inventory/pack-unpack
@@ -133,6 +133,9 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
     const diffShop = newShop - baseShop;
     const baseWarehouse = reqBaseWarehouse !== undefined ? Number(reqBaseWarehouse) : oldWarehouse;
     const diffWarehouse = newWarehouse - baseWarehouse;
+    if (product.buyPriceCents == null) {
+      product.buyPriceCents = product.buyPrice != null ? toCents(product.buyPrice) : 0;
+    }
     const unitCost = requireCents(product, 'buyPriceCents', 'سعر الشراء');
 
     const qtyDiff = diffShop + diffWarehouse;
@@ -405,30 +408,50 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
   try {
     const products = db
       .prepare(
-        'SELECT id, name, category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products'
+        'SELECT id, name, category, shopStock, warehouseStock, buyPrice, buyPriceCents, sellPrice, sellPriceCents FROM products'
       )
       .all();
 
     let totalValueCents = 0;
+    let totalRetailValueCents = 0;
     let totalQty = 0;
     const categoryBreakdown = {};
 
     products.forEach(p => {
       const qty = (p.shopStock || 0) + (p.warehouseStock || 0);
+      if (p.buyPriceCents == null) {
+        p.buyPriceCents = p.buyPrice != null ? toCents(p.buyPrice) : 0;
+      }
+      if (p.sellPriceCents == null) {
+        p.sellPriceCents = p.sellPrice != null ? toCents(p.sellPrice) : 0;
+      }
       const valueCents = mulCents(requireCents(p, 'buyPriceCents', 'سعر الشراء'), qty);
+      const retailCents = mulCents(requireCents(p, 'sellPriceCents', 'سعر البيع'), qty);
       totalValueCents += valueCents;
+      totalRetailValueCents += retailCents;
       totalQty += qty;
 
       const cat = p.category || 'غير مصنف';
       if (!categoryBreakdown[cat]) {
-        categoryBreakdown[cat] = { qty: 0, value: 0 };
+        categoryBreakdown[cat] = { qty: 0, value: 0, retailValue: 0, profit: 0 };
       }
       categoryBreakdown[cat].qty += qty;
       categoryBreakdown[cat].value += fromCents(valueCents);
+      categoryBreakdown[cat].retailValue += fromCents(retailCents);
+      categoryBreakdown[cat].profit += fromCents(retailCents - valueCents);
     });
+
+    const totalValue = fromCents(totalValueCents);
+    const totalRetailValue = fromCents(totalRetailValueCents);
+    const expectedProfit = Math.round((totalRetailValue - totalValue) * 100) / 100;
+    const marginPercent =
+      totalRetailValue > 0 ? Math.round((expectedProfit / totalRetailValue) * 100 * 100) / 100 : 0;
 
     res.json({
       totalValue: fromCents(totalValueCents),
+      totalRetailValue,
+      expectedProfit,
+      marginPercent,
       totalQty,
       categoryBreakdown,
     });

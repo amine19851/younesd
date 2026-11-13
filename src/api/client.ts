@@ -411,3 +411,31 @@ export const SettingsAPI = {
       body: JSON.stringify(settings),
     }),
 };
+
+export type PendingMobileCount = {
+  id: number;
+  event_id: string;
+  device_id: string;
+  device_name?: string;
+  barcode: string;
+  product_id?: number | string;
+  product_name?: string;
+  current_stock?: number;
+  counted_quantity: number;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: number;
+};
+
+export const MobileAPI = {
+  getPendingCounts: () =>
+    apiFetch<{ success: boolean; counts: PendingMobileCount[] }>('/api/mobile/counts/pending'),
+  approveCount: (id: number | string) =>
+    apiFetch<{ success: boolean; approved: boolean; newStock: number }>(
+      `/api/mobile/counts/${id}/approve`,
+      { method: 'POST' }
+    ),
+  rejectCount: (id: number | string) =>
+    apiFetch<{ success: boolean; rejected: boolean }>(`/api/mobile/counts/${id}/reject`, {
+      method: 'POST',
+    }),
+};

@@ -1,6 +1,6 @@
 import { logger } from '../../../shared/utils/logger';
 import React, { useState, useEffect } from 'react';
-import { X, Sparkles, Plus, Trash2, Loader2, Upload } from 'lucide-react';
+import { X, Sparkles, Plus, Trash2, Loader2, Upload, AlertTriangle } from 'lucide-react';
 import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore, type AppState } from '../../../store/useStore';
@@ -1091,6 +1091,16 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
                       className="text-emerald-700 bg-emerald-50 border-emerald-200 focus:border-emerald-400 focus:ring-emerald-100 font-bold"
                     />
                   </div>
+
+                  {buyNum > 0 && sellNum > 0 && sellNum < buyNum && (
+                    <div className="flex items-center gap-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                      <span>
+                        تنبيه: سعر البيع أقل من سعر التكلفة (خسارة {(buyNum - sellNum).toFixed(0)}{' '}
+                        د.ج لكل قطعة)! سيُطلب تأكيد الحفظ.
+                      </span>
+                    </div>
+                  )}
 
                   <p className="text-[11px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2">
                     💡 بمجرد مغادرة حقل سعر البيع، سيتم حساب أسعار الجملة تلقائياً

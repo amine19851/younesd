@@ -601,7 +601,7 @@ export function ProductList({
                       <td className="p-4 text-center">{renderPriceCell(p, 'wholesalePrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'sellPrice')}</td>
                       <td className="p-4 text-center">
-                        <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center justify-center gap-1 opacity-80 hover:opacity-100 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => onEditProduct(p.id)}
                             className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg flex items-center gap-1"

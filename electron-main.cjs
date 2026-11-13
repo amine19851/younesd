@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
@@ -96,6 +96,30 @@ async function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+}
+
+// Window Display & Sizing IPC Handlers
+if (ipcMain && typeof ipcMain.on === 'function') {
+  ipcMain.on('window:set-fullscreen', (event, isFullscreen) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setFullScreen(Boolean(isFullscreen));
+    }
+  });
+
+  ipcMain.on('window:set-mode', (event, mode) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mode === 'fullscreen') {
+      mainWindow.setFullScreen(true);
+    } else if (mode === 'maximized') {
+      mainWindow.setFullScreen(false);
+      mainWindow.maximize();
+    } else if (mode === 'windowed') {
+      mainWindow.setFullScreen(false);
+      mainWindow.unmaximize();
+      mainWindow.setSize(1200, 800);
+      mainWindow.center();
+    }
   });
 }
 

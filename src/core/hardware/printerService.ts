@@ -26,6 +26,7 @@ export interface PrinterConfig extends ReceiptStoreInfo {
   printerPort?: number;
   autoOpenDrawer?: boolean;
   autoPrintInvoice?: boolean;
+  arabicRasterMode?: boolean;
 }
 
 export interface PrintResult {

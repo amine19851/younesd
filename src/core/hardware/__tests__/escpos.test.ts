@@ -110,6 +110,34 @@ describe('EscposBuilder', () => {
     expect(typeof hex).toBe('string');
     expect(hex.startsWith('1b40')).toBe(true); // 1b 40 is ESC @
   });
+
+  it('generates GS v 0 raster bit image commands for graphics and Arabic canvas', () => {
+    const builder = new EscposBuilder();
+    // 8x2 pixels image, 1 byte per row -> 2 bytes total
+    const sampleMono = new Uint8Array([0b10101010, 0b01010101]);
+    builder.imageRaster(8, 2, sampleMono);
+
+    const bytes = Array.from(builder.build());
+    // GS v 0 0 xL xH yL yH -> [0x1d, 0x76, 0x30, 0x00, 0x01, 0x00, 0x02, 0x00]
+    expect(bytes.slice(0, 8)).toEqual([0x1d, 0x76, 0x30, 0x00, 0x01, 0x00, 0x02, 0x00]);
+    expect(bytes.slice(8)).toEqual([0b10101010, 0b01010101]);
+  });
+
+  it('converts RGBA buffer to monochrome raster image', () => {
+    const builder = new EscposBuilder();
+    // 8x1 image: 4 black pixels (0,0,0,255) followed by 4 white pixels (255,255,255,255)
+    const rgba = new Uint8ClampedArray([
+      0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255,
+      255, 255, 255, 255, 255, 255, 255, 255, 255,
+    ]);
+
+    builder.fromRgba(rgba, 8, 1);
+    const bytes = Array.from(builder.build());
+    // GS v 0 0 xL xH yL yH -> [0x1d, 0x76, 0x30, 0x00, 0x01, 0x00, 0x01, 0x00]
+    expect(bytes.slice(0, 8)).toEqual([0x1d, 0x76, 0x30, 0x00, 0x01, 0x00, 0x01, 0x00]);
+    // 4 black bits (1111) + 4 white bits (0000) = 0xf0 = 240
+    expect(bytes[8]).toBe(0b11110000);
+  });
 });
 
 describe('buildReceiptEscpos', () => {

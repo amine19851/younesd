@@ -101,6 +101,34 @@ describe('Zombie Purge Reconcile (ARCH-1 PR2)', () => {
       expect(await db.customers.get(20)).toBeUndefined(); // Zombie customer was purged!
     });
 
+    it('preserves pending offline entities with tmp_ id during reconcile', async () => {
+      // Seed an active customer, an offline created customer (tmp_), and a zombie customer
+      await db.customers.bulkAdd([
+        { id: 10, name: 'Active Customer', phone: '0555123456' } as Customer,
+        {
+          id: 'tmp_customer_999',
+          name: 'Offline Created Customer',
+          phone: '0777123456',
+        } as Customer,
+        { id: 20, name: 'Zombie Customer', phone: '0555987654' } as Customer,
+      ]);
+
+      expect(await db.customers.count()).toBe(3);
+
+      // Server returns only Active Customer (10)
+      const serverResponse = [{ id: 10, name: 'Active Customer', phone: '0555123456' }];
+
+      const result = await reconcileCustomers(serverResponse);
+      expect(result.success).toBe(true);
+
+      // Count should be 2: Active Customer (10) + Offline Customer (tmp_customer_999)
+      expect(await db.customers.count()).toBe(2);
+      expect(await db.customers.get(10)).toBeDefined();
+      const localCustomers = await db.customers.toArray();
+      expect(localCustomers.some(c => c.id === 'tmp_customer_999')).toBe(true);
+      expect(await db.customers.get(20)).toBeUndefined(); // Zombie 20 purged!
+    });
+
     it('failed fetch (reject / non-2xx) does NOT clear local tables', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 

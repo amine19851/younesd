@@ -1,4 +1,124 @@
 import type { Product, CartItem } from '../../shared/types';
+import { toCents, fromCents, mulCents, addCents } from './money';
+
+export interface CategoryValuationSummary {
+  category: string;
+  totalQty: number;
+  totalCost: number;
+  totalRetailValue: number;
+  expectedProfit: number;
+  marginPercent: number;
+}
+
+export interface InventoryValuationResult {
+  totalItems: number;
+  totalStockQty: number;
+  totalCost: number;
+  totalRetailValue: number;
+  expectedGrossProfit: number;
+  expectedMarginPercent: number;
+  categoryBreakdown: Record<string, CategoryValuationSummary>;
+}
+
+/**
+ * Calculates comprehensive inventory valuation in whole Algerian Dinars (DZD).
+ * Computes:
+ * - Total Cost (Frozen Capital / رأس المال المجمد)
+ * - Total Retail Potential (القيمة البيعية المتوقعة)
+ * - Expected Gross Profit (إجمالي الأرباح المتوقعة)
+ * - Profit Margin Percentage (نسبة هامش الربح)
+ * - Per-category distribution and margin breakdown
+ */
+export function calculateInventoryValuation(
+  products: Array<Partial<Product>>
+): InventoryValuationResult {
+  let totalCostCents = 0;
+  let totalRetailCents = 0;
+  let totalStockQty = 0;
+  const categoryMap: Record<
+    string,
+    {
+      category: string;
+      totalQty: number;
+      costCents: number;
+      retailCents: number;
+    }
+  > = {};
+
+  for (const p of products) {
+    const shopStock = typeof p.shopStock === 'number' ? p.shopStock : 0;
+    const warehouseStock = typeof p.warehouseStock === 'number' ? p.warehouseStock : 0;
+    const qty = Math.max(0, shopStock + warehouseStock);
+    if (qty === 0) continue;
+
+    totalStockQty += qty;
+
+    const buyPrice = typeof p.buyPrice === 'number' ? Math.max(0, p.buyPrice) : 0;
+    const buyPriceCents =
+      typeof p.buyPriceCents === 'number' && Number.isFinite(p.buyPriceCents)
+        ? Math.max(0, p.buyPriceCents)
+        : toCents(buyPrice);
+
+    const sellPrice = typeof p.sellPrice === 'number' ? Math.max(0, p.sellPrice) : 0;
+    const sellPriceCents =
+      typeof p.sellPriceCents === 'number' && Number.isFinite(p.sellPriceCents)
+        ? Math.max(0, p.sellPriceCents)
+        : toCents(sellPrice);
+
+    const itemCostCents = mulCents(buyPriceCents, qty);
+    const itemRetailCents = mulCents(sellPriceCents, qty);
+
+    totalCostCents = addCents(totalCostCents, itemCostCents);
+    totalRetailCents = addCents(totalRetailCents, itemRetailCents);
+
+    const cat = p.category?.trim() || 'غير مصنف';
+    const catGroup = categoryMap[cat] ?? {
+      category: cat,
+      totalQty: 0,
+      costCents: 0,
+      retailCents: 0,
+    };
+    catGroup.totalQty += qty;
+    catGroup.costCents = addCents(catGroup.costCents, itemCostCents);
+    catGroup.retailCents = addCents(catGroup.retailCents, itemRetailCents);
+    categoryMap[cat] = catGroup;
+  }
+
+  const totalCost = fromCents(totalCostCents);
+  const totalRetailValue = fromCents(totalRetailCents);
+  const expectedGrossProfit = Math.round((totalRetailValue - totalCost) * 100) / 100;
+  const expectedMarginPercent =
+    totalRetailValue > 0
+      ? Math.round((expectedGrossProfit / totalRetailValue) * 100 * 100) / 100
+      : 0;
+
+  const categoryBreakdown: Record<string, CategoryValuationSummary> = {};
+  for (const [catName, data] of Object.entries(categoryMap)) {
+    const catCost = fromCents(data.costCents);
+    const catRetail = fromCents(data.retailCents);
+    const catProfit = Math.round((catRetail - catCost) * 100) / 100;
+    const catMargin = catRetail > 0 ? Math.round((catProfit / catRetail) * 100 * 100) / 100 : 0;
+
+    categoryBreakdown[catName] = {
+      category: catName,
+      totalQty: data.totalQty,
+      totalCost: catCost,
+      totalRetailValue: catRetail,
+      expectedProfit: catProfit,
+      marginPercent: catMargin,
+    };
+  }
+
+  return {
+    totalItems: products.length,
+    totalStockQty,
+    totalCost,
+    totalRetailValue,
+    expectedGrossProfit,
+    expectedMarginPercent,
+    categoryBreakdown,
+  };
+}
 
 /**
  * Updates inventory based on a transaction.

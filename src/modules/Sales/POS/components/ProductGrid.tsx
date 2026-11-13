@@ -10,6 +10,7 @@ import { useStore, type AppState } from '../../../../store/useStore';
 import { getAssetUrl, ProductsAPI } from '../../../../api/client';
 import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
 import { BarcodeScannerModal } from '../../../../shared/components/BarcodeScannerModal';
+import { useDisplaySettings, type GridDensity } from '../../../../shared/utils/displaySettings';
 
 import { QuickEditProductModal } from './QuickEditProductModal';
 import { QuickAddProductModal } from './QuickAddProductModal';
@@ -62,6 +63,8 @@ const MemoizedProductCard = React.memo(
     onEdit,
     isFocused,
     allowNegativeStock,
+    showImage = true,
+    density = 'auto',
   }: {
     product: Product;
     price: number;
@@ -70,6 +73,8 @@ const MemoizedProductCard = React.memo(
     onEdit?: (p: Product) => void;
     isFocused?: boolean;
     allowNegativeStock?: boolean;
+    showImage?: boolean;
+    density?: GridDensity;
   }) => {
     const cardRef = React.useRef<HTMLDivElement>(null);
 
@@ -87,6 +92,18 @@ const MemoizedProductCard = React.memo(
     const minSt = product.minStock || 5;
     const isLow = !isOut && product.shopStock <= minSt;
 
+    const cardHeight = !showImage
+      ? density === 'compact'
+        ? 'h-[88px]'
+        : density === 'comfortable'
+          ? 'h-[110px]'
+          : 'h-[96px]'
+      : density === 'compact'
+        ? 'h-[148px]'
+        : density === 'comfortable'
+          ? 'h-[180px]'
+          : 'h-[162px]';
+
     return (
       <div
         ref={cardRef}
@@ -96,7 +113,7 @@ const MemoizedProductCard = React.memo(
           else posSounds.playError();
         }}
         onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => e.preventDefault()}
-        className={`rounded-2xl border flex flex-col h-[162px] cursor-pointer select-none relative group transition-all duration-200 active:scale-[0.97]
+        className={`rounded-2xl border flex flex-col ${cardHeight} cursor-pointer select-none relative group transition-all duration-200 active:scale-[0.97]
         ${
           isFocused
             ? 'border-indigo-500/80 ring-4 ring-indigo-500/20 shadow-lg shadow-indigo-500/10 bg-indigo-50/90 dark:bg-indigo-900/30 backdrop-blur-xl -translate-y-0.5'
@@ -111,61 +128,114 @@ const MemoizedProductCard = React.memo(
                     : 'border-slate-200/70 dark:border-slate-800/80 bg-white dark:bg-slate-900/90 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.05)] dark:shadow-[0_4px_16px_-4px_rgba(0,0,0,0.3)] hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.08)] dark:hover:shadow-[0_10px_24px_-4px_rgba(0,0,0,0.5)] hover:-translate-y-0.5 hover:border-slate-300/80 dark:hover:border-slate-700'
         }`}
       >
-        <div className="w-full h-20 flex items-center justify-center relative rounded-t-2xl overflow-hidden bg-slate-50/70 dark:bg-slate-800/40">
-          {product.imageUrl ? (
-            <img
-              src={getAssetUrl(product.imageUrl)}
-              alt={product.name}
-              className="w-full h-full object-contain p-2 transition-transform duration-300 group-hover:scale-105"
-            />
-          ) : (
-            <div
-              className={`w-12 h-12 rounded-xl flex items-center justify-center text-white text-xl font-black shadow-inner ${getAvatarColor(product.name)} opacity-90 transition-transform duration-300 group-hover:scale-105`}
-            >
-              {product.name.charAt(0).toUpperCase()}
-            </div>
-          )}
-
-          {/* Stock badge */}
-          <span
-            className={`absolute top-2 right-2 text-[10px] font-black px-2 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
-          ${
-            isOut
-              ? 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
-              : isLow
-                ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
-                : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
-          }`}
+        {showImage ? (
+          <div
+            className={`w-full flex items-center justify-center relative rounded-t-2xl overflow-hidden bg-slate-50/70 dark:bg-slate-800/40 ${
+              density === 'compact' ? 'h-16' : density === 'comfortable' ? 'h-24' : 'h-20'
+            }`}
           >
-            {isOut ? 'نفد' : product.shopStock}
-          </span>
+            {product.imageUrl ? (
+              <img
+                src={getAssetUrl(product.imageUrl)}
+                alt={product.name}
+                className="w-full h-full object-contain p-2 transition-transform duration-300 group-hover:scale-105"
+              />
+            ) : (
+              <div
+                className={`rounded-xl flex items-center justify-center text-white font-black shadow-inner ${getAvatarColor(
+                  product.name
+                )} opacity-90 transition-transform duration-300 group-hover:scale-105 ${
+                  density === 'compact' ? 'w-10 h-10 text-lg' : 'w-12 h-12 text-xl'
+                }`}
+              >
+                {product.name.charAt(0).toUpperCase()}
+              </div>
+            )}
 
-          {/* Cart qty badge */}
-          {inCartQty > 0 && (
-            <span className="absolute top-2 left-2 bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-[11px] font-black px-2 py-0.5 rounded-lg border border-white/20 shadow-md shadow-indigo-500/30 animate-[bounce_0.5s_cubic-bezier(0.175,0.885,0.32,1.275)]">
-              ×{inCartQty}
-            </span>
-          )}
-
-          {/* Edit Quick Button (anchored bottom-left so it never overlaps cart badge at top-left) */}
-          {onEdit && (
-            <button
-              type="button"
-              onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                e.stopPropagation();
-                onEdit(product);
-              }}
-              onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.stopPropagation()}
-              className="absolute bottom-1.5 left-1.5 z-10 bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-slate-200/60 dark:border-slate-700/60 shadow-sm p-1.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white dark:hover:bg-slate-800 transition-all duration-200 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:shadow-md hover:scale-105"
-              title="تعديل سريع"
-              aria-label={`تعديل سريع: ${product.name}`}
+            {/* Stock badge */}
+            <span
+              className={`absolute top-2 right-2 text-[10px] font-black px-2 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
+            ${
+              isOut
+                ? 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
+                : isLow
+                  ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
+                  : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
+            }`}
             >
-              <Edit3 className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
+              {isOut ? 'نفد' : product.shopStock}
+            </span>
 
-        <div className="px-3 py-2 flex flex-col flex-1 text-right bg-white dark:bg-slate-900/90 rounded-b-2xl border-t border-slate-100 dark:border-slate-800/50">
+            {/* Cart qty badge */}
+            {inCartQty > 0 && (
+              <span className="absolute top-2 left-2 bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-[11px] font-black px-2 py-0.5 rounded-lg border border-white/20 shadow-md shadow-indigo-500/30 animate-[bounce_0.5s_cubic-bezier(0.175,0.885,0.32,1.275)]">
+                ×{inCartQty}
+              </span>
+            )}
+
+            {/* Edit Quick Button */}
+            {onEdit && (
+              <button
+                type="button"
+                onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                  e.stopPropagation();
+                  onEdit(product);
+                }}
+                onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.stopPropagation()}
+                className="absolute bottom-1.5 left-1.5 z-10 bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border border-slate-200/60 dark:border-slate-700/60 shadow-sm p-1.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white dark:hover:bg-slate-800 transition-all duration-200 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:shadow-md hover:scale-105"
+                title="تعديل سريع"
+                aria-label={`تعديل سريع: ${product.name}`}
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="px-3 pt-2 pb-1 flex items-center justify-between">
+            <span
+              className={`text-[10px] font-black px-2 py-0.5 rounded-lg border shadow-sm backdrop-blur-md
+            ${
+              isOut
+                ? 'bg-rose-500/10 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-300/40 dark:border-rose-800/50'
+                : isLow
+                  ? 'bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-300/40 dark:border-amber-700/50'
+                  : 'bg-white/85 dark:bg-slate-800/85 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-700/60'
+            }`}
+            >
+              {isOut ? 'نفد' : product.shopStock}
+            </span>
+            <div className="flex items-center gap-1">
+              {inCartQty > 0 && (
+                <span className="bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-[11px] font-black px-2 py-0.5 rounded-lg border border-white/20 shadow-md shadow-indigo-500/30">
+                  ×{inCartQty}
+                </span>
+              )}
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                    e.stopPropagation();
+                    onEdit(product);
+                  }}
+                  onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.stopPropagation()}
+                  className="bg-white/90 dark:bg-slate-800/90 border border-slate-200/60 dark:border-slate-700/60 shadow-sm p-1 rounded-lg text-slate-500 dark:text-slate-400 hover:text-indigo-600 hover:scale-105"
+                  title="تعديل سريع"
+                  aria-label={`تعديل سريع: ${product.name}`}
+                >
+                  <Edit3 className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div
+          className={`px-3 py-2 flex flex-col flex-1 text-right bg-white dark:bg-slate-900/90 ${
+            showImage
+              ? 'rounded-b-2xl border-t border-slate-100 dark:border-slate-800/50'
+              : 'rounded-b-2xl'
+          }`}
+        >
           <h3 className="font-bold text-slate-800 dark:text-slate-100 text-xs line-clamp-2 leading-snug group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
             {product.name}
           </h3>
@@ -208,6 +278,7 @@ export const ProductGrid = ({
   const allowNegativeStock =
     propAllowNegativeStock !== undefined ? propAllowNegativeStock : storeAllowNegativeStock;
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+  const { config: displayConfig } = useDisplaySettings();
 
   // searchQuery state removed for performance. using input ref instead.
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -335,7 +406,13 @@ export const ProductGrid = ({
       (gridContainerRef.current?.clientWidth && gridContainerRef.current.clientWidth > 0
         ? gridContainerRef.current.clientWidth
         : 0) || (typeof window !== 'undefined' ? window.innerWidth : 1024);
-    return Math.max(2, Math.floor((width + 12) / 160));
+    const targetMin =
+      displayConfig.gridDensity === 'compact'
+        ? 122
+        : displayConfig.gridDensity === 'comfortable'
+          ? 180
+          : 148;
+    return Math.max(2, Math.floor((width + 12) / targetMin));
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -732,7 +809,13 @@ export const ProductGrid = ({
         <div
           ref={gridContainerRef}
           data-testid="product-grid-cells"
-          className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3"
+          className={
+            displayConfig.gridDensity === 'compact'
+              ? 'grid grid-cols-[repeat(auto-fill,minmax(122px,1fr))] gap-2'
+              : displayConfig.gridDensity === 'comfortable'
+                ? 'grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4'
+                : 'grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3'
+          }
         >
           {visibleProducts.map((product: Product, index: number) => {
             const cartItem = cart.find((item: CartItem) => item.id === product.id);
@@ -747,6 +830,8 @@ export const ProductGrid = ({
                 onEdit={setEditingProduct}
                 isFocused={index === focusedIndex}
                 allowNegativeStock={allowNegativeStock}
+                showImage={displayConfig.showProductImages}
+                density={displayConfig.gridDensity}
               />
             );
           })}

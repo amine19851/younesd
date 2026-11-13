@@ -121,4 +121,21 @@ describe('HardwareSettings', () => {
 
     expect(toast.success).not.toHaveBeenCalled();
   });
+
+  it('renders arabicRasterMode checkbox and toggles setting', () => {
+    useStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        arabicRasterMode: false,
+      },
+    });
+
+    render(<HardwareSettings />);
+
+    const rasterCheckbox = screen.getByLabelText(/طباعة النصوص العربية بنمط الرسوم النقطية/i);
+    expect(rasterCheckbox).not.toBeChecked();
+
+    fireEvent.click(rasterCheckbox);
+    expect(rasterCheckbox).toBeChecked();
+  });
 });

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { generateProductsCsv } from '../exportProductsCsv';
+import { generateProductsCsv, generateLowStockCsv } from '../exportProductsCsv';
 import type { Product } from '../../../../shared/types';
+import type { LowStockProduct } from '../../sessions/types';
 
 describe('exportProductsCsv utility', () => {
   const mockProducts: Product[] = [
@@ -54,5 +55,26 @@ describe('exportProductsCsv utility', () => {
     expect(lines[1]).toContain(',100');
     // Row 2: total stock is 15 + 0 = 15
     expect(lines[2]).toContain(',15');
+  });
+
+  it('generates low stock CSV with deficit amounts and proper headers', () => {
+    const mockLowStock: LowStockProduct[] = [
+      {
+        id: 1,
+        name: 'زيت سيم 5ل',
+        barcode: '6131112223334',
+        shopStock: 2,
+        warehouseStock: 1,
+        totalStock: 3,
+        minStock: 10,
+        deficit: 7,
+      },
+    ];
+
+    const csv = generateLowStockCsv(mockLowStock);
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('كمية النقص (العجز)');
+    expect(csv).toContain('زيت سيم 5ل');
+    expect(csv).toContain(',7'); // deficit is 7
   });
 });

@@ -247,4 +247,50 @@ describe('POST /api/system/doctor/merge (F-10)', () => {
     expect(exists(a)).toBe(true);
     expect(stock(target)).toEqual({ shop: 10, warehouse: 5 });
   });
+
+  it('accepts masterId and duplicateIds aliases from frontend payload', async () => {
+    const target = addProduct('keep_alias', 10, 5);
+    const a = addProduct('dup_alias', 4, 6);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ masterId: target, duplicateIds: [a] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.merged).toBe(1);
+    expect(stock(target)).toEqual({ shop: 14, warehouse: 11 });
+    expect(exists(a)).toBe(false);
+  });
+
+  it('preserves source barcodes into target metadata.additionalBarcodes and reassigns product_batches', async () => {
+    const target = addProduct('keep_barcodes', 5, 5);
+    const a = addProduct('dup_barcodes', 2, 2);
+
+    // Add a batch for product 'a'
+    db.prepare(
+      `INSERT INTO product_batches (productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+       VALUES (?, 'BATCH-DUP-1', '2028-12-31', 200, 10000, datetime('now'))`
+    ).run(a);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [a] });
+
+    expect(res.status).toBe(200);
+
+    // Verify metadata has additionalBarcodes including source's barcode
+    const targetUpdated = productRow(target);
+    const meta = JSON.parse(targetUpdated.metadata || '{}');
+    expect(meta.additionalBarcodes).toContain('bc-dup_barcodes');
+
+    // Verify batch was reassigned to target
+    const reassignedBatches = db
+      .prepare('SELECT * FROM product_batches WHERE productId = ?')
+      .all(target);
+    expect(reassignedBatches.length).toBe(1);
+    expect(reassignedBatches[0].batchNumber).toBe('BATCH-DUP-1');
+  });
 });

@@ -162,6 +162,60 @@ export class EscposBuilder {
     return this.line(rowStr);
   }
 
+  /**
+   * Print 1-bit monochrome raster image using standard ESC/POS GS v 0 command.
+   * width: width in pixels
+   * height: height in pixels
+   * data: packed 1-bit monochrome pixel bytes (1 = black dot, 0 = white, 8 pixels per byte)
+   */
+  imageRaster(width: number, height: number, data: Uint8Array | number[]): this {
+    const bytesPerLine = Math.ceil(width / 8);
+    const xL = bytesPerLine % 256;
+    const xH = Math.floor(bytesPerLine / 256);
+    const yL = height % 256;
+    const yH = Math.floor(height / 256);
+
+    // GS v 0 m xL xH yL yH
+    this.raw([GS, 0x76, 0x30, 0x00, xL, xH, yL, yH]);
+    this.raw(data);
+    return this;
+  }
+
+  /**
+   * Convert an RGBA image buffer (from Canvas / ImageData) to monochrome raster bitmap
+   * and append as an ESC/POS raster image (crystal clear Arabic rendering on any printer).
+   */
+  fromRgba(
+    rgba: Uint8ClampedArray | Uint8Array,
+    width: number,
+    height: number,
+    threshold: number = 128
+  ): this {
+    const bytesPerLine = Math.ceil(width / 8);
+    const mono = new Uint8Array(bytesPerLine * height);
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const offset = (y * width + x) * 4;
+        const r = rgba[offset] ?? 255;
+        const g = rgba[offset + 1] ?? 255;
+        const b = rgba[offset + 2] ?? 255;
+        const a = rgba[offset + 3] ?? 255;
+
+        // Luminance calculation
+        const luminance = a < 128 ? 255 : 0.299 * r + 0.587 * g + 0.114 * b;
+        if (luminance < threshold) {
+          // Black pixel
+          const byteIdx = y * bytesPerLine + Math.floor(x / 8);
+          const bitIdx = 7 - (x % 8);
+          mono[byteIdx] = (mono[byteIdx] ?? 0) | (1 << bitIdx);
+        }
+      }
+    }
+
+    return this.imageRaster(width, height, mono);
+  }
+
   /** Kick cash drawer open */
   drawerKick(pin: 2 | 5 = 2): this {
     return this.raw(pin === 5 ? ESC_COMMANDS.DRAWER_KICK_PIN5 : ESC_COMMANDS.DRAWER_KICK_PIN2);

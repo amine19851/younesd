@@ -1,7 +1,7 @@
 import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Monitor, ArrowDownUp, Volume2, VolumeX, QrCode } from 'lucide-react';
+import { Monitor, ArrowDownUp, Volume2, VolumeX, QrCode, RotateCcw } from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
@@ -17,6 +17,7 @@ import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { CheckoutModal } from './components/CheckoutModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
+import { ReturnsScreen } from '../../Returns/components/ReturnsScreen';
 
 import { CashFlowModal } from './components/CashFlowModal';
 import { CustomerDisplayPairModal } from './components/CustomerDisplayPairModal';
@@ -66,6 +67,7 @@ export default function POSModule({
   const currentUser = useStore(state => state.currentUser);
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
+  const [isReturnsModalOpen, setIsReturnsModalOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isDiscountOpen, setIsDiscountOpen] = useState(false);
 
@@ -318,6 +320,7 @@ export default function POSModule({
   const isAnyModalOpen =
     isCheckoutOpen ||
     isCustomerModalOpen ||
+    isReturnsModalOpen ||
     isDiscountOpen ||
     isHeldCartsOpen ||
     isCashflowOpen ||
@@ -567,6 +570,15 @@ export default function POSModule({
           >
             <ArrowDownUp className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             <span>حركة الصندوق (F7)</span>
+          </button>
+          <button
+            onClick={() => setIsReturnsModalOpen(true)}
+            title="إرجاع مبيعات (Return Sale)"
+            aria-label="إرجاع مبيعات"
+            className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1 text-[11px] font-bold transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <span>إرجاع مبيعات</span>
           </button>
         </div>
 
@@ -993,6 +1005,7 @@ export default function POSModule({
         isOpen={isDisplayPairModalOpen}
         onClose={() => setIsDisplayPairModalOpen(false)}
       />
+      <ReturnsScreen isOpen={isReturnsModalOpen} onClose={() => setIsReturnsModalOpen(false)} />
     </div>
   );
 }

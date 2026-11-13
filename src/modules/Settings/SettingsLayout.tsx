@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Store, Percent, Printer, Clock, HardDrive, Menu, X, FileUp } from 'lucide-react';
+import { Store, Percent, Printer, Clock, HardDrive, Menu, X, FileUp, Monitor } from 'lucide-react';
 import StoreProfileSettings from './pages/StoreProfileSettings';
+import DisplaySettings from './pages/DisplaySettings';
 import TaxesSettings from './pages/TaxesSettings';
 import HardwareSettings from './pages/HardwareSettings';
 import ShiftsSettings from './pages/ShiftsSettings';
@@ -9,6 +10,7 @@ import ImportCenterSettings from './pages/ImportCenterSettings';
 
 const NAV_ITEMS = [
   { id: 'profile', label: 'إعدادات المتجر', icon: Store },
+  { id: 'display', label: 'الشاشة والعرض', icon: Monitor },
   { id: 'taxes', label: 'الضرائب والرسوم', icon: Percent },
   { id: 'hardware', label: 'الأجهزة والطابعات', icon: Printer },
   { id: 'shifts', label: 'الورديات والصلاحيات', icon: Clock },
@@ -32,6 +34,8 @@ export function SettingsLayout() {
     switch (activeTab) {
       case 'profile':
         return <StoreProfileSettings />;
+      case 'display':
+        return <DisplaySettings />;
       case 'taxes':
         return <TaxesSettings />;
       case 'hardware':

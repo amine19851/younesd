@@ -7,6 +7,8 @@
 
 const express = require('express');
 const net = require('net');
+const { requireRole } = require('../middleware/auth');
+const { logAudit } = require('../services/auditService');
 const router = express.Router();
 
 let _io = null;
@@ -153,9 +155,9 @@ router.post('/print', async (req, res) => {
  * POST /api/hardware/open-drawer
  * Sends ESC/POS pulse to trigger cash drawer open.
  */
-router.post('/open-drawer', async (req, res) => {
+router.post('/open-drawer', requireRole('admin', 'manager', 'cashier'), async (req, res) => {
   try {
-    const { ip, port: rawPort, pin = 2 } = req.body;
+    const { ip, port: rawPort, pin = 2, reason = 'Manual Open' } = req.body;
 
     if (!ip || !isValidHost(ip)) {
       return res.status(400).json({
@@ -170,6 +172,15 @@ router.post('/open-drawer', async (req, res) => {
     const drawerPulse = Buffer.from([0x1b, 0x70, pinVal, 0x19, 0xfa]);
 
     await sendTcpData(ip.trim(), port, drawerPulse, 3000);
+
+    logAudit(
+      req.user?.username || req.user?.id || 'system',
+      'CASH_DRAWER_OPEN',
+      'hardware',
+      ip.trim(),
+      { port, pin, reason },
+      req.ip
+    );
 
     return res.json({
       success: true,

@@ -36,6 +36,8 @@ export const SmartMergeModal = ({ products, onClose, onMergeComplete }: SmartMer
 
     try {
       const res = (await InventoryAPI.merge({
+        targetProductId: selectedPrimary,
+        sourceProductIds: sourceIds,
         masterId: selectedPrimary,
         duplicateIds: sourceIds,
       })) as MergeResponse;

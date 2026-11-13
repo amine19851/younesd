@@ -8,7 +8,7 @@ export const pushUnsyncedItems = async () => {
     return;
   }
 
-  const API_URL = settings.serverUrl + '/api/mobile/sync/push';
+  const API_URL = settings.serverUrl.replace(/\/+$/, '') + '/api/mobile/push';
 
   const state = useInventoryStore.getState();
   const unsyncedItems = state.scannedItems.filter(item => !item.isSynced);
@@ -23,12 +23,14 @@ export const pushUnsyncedItems = async () => {
         Authorization: `Bearer ${settings.apiToken}`,
       },
       body: JSON.stringify({
-        deviceId: settings.deviceId || 'device-expo-unknown',
+        device_id: settings.deviceId || 'device-expo-mobile',
         events: unsyncedItems.map(item => ({
+          event_id: item.id || `ev_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
           entity_type: 'inventory_count',
           entity_id: item.barcode,
           action: 'INSERT',
           payload: { counted: item.quantity },
+          created_at: Math.floor(Date.now() / 1000),
         })),
       }),
     });

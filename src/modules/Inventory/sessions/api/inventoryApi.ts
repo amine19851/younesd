@@ -6,7 +6,6 @@ import type {
   LowStockProduct,
   Adjustment,
   NewSessionDraft,
-  CountRow,
   SubmitSessionError,
 } from '../types';
 import { enqueue } from '../../../../db/outbox';
@@ -78,11 +77,11 @@ export const inventoryApi = {
     draft: NewSessionDraft,
     onProgress?: (completed: number, total: number) => void
   ): Promise<{ success: boolean; errors: SubmitSessionError[] }> => {
-    const validRows = draft.rows.filter((r: CountRow) => r.diffShop !== 0 || r.diffWarehouse !== 0);
+    const rowsToSubmit = draft.rows;
     let completed = 0;
     const errors: SubmitSessionError[] = [];
 
-    for (const row of validRows) {
+    for (const row of rowsToSubmit) {
       try {
         await inventoryApi.submitAdjustment({
           productId: row.productId,
@@ -94,7 +93,7 @@ export const inventoryApi = {
           idempotencyKey: `${draft.sessionId}:${row.productId}`,
         });
         completed++;
-        if (onProgress) onProgress(completed, validRows.length);
+        if (onProgress) onProgress(completed, rowsToSubmit.length);
       } catch (err) {
         errors.push({ row, error: err });
       }

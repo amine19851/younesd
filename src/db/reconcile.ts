@@ -131,26 +131,32 @@ export async function reconcileTable<T, Key>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const dexieInstance = (table as any).db || db;
   try {
-    if (dexieInstance && typeof dexieInstance.transaction === 'function') {
-      await dexieInstance.transaction('rw', table, async () => {
+    const executePurge = async () => {
+      // Preserve pending offline entities (temporary IDs like tmp_...)
+      const localItems = typeof table.toArray === 'function' ? await table.toArray() : [];
+      const pendingOfflineItems = localItems.filter(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (it: any) => typeof it?.id === 'string' && it.id.startsWith('tmp_')
+      );
+      if (typeof table.clear === 'function') {
         await table.clear();
-        if (itemsToInsert.length > 0) {
-          if (options?.insertMode === 'bulkPut') {
-            await table.bulkPut(itemsToInsert);
-          } else {
-            await table.bulkAdd(itemsToInsert);
-          }
-        }
-      });
-    } else {
-      await table.clear();
-      if (itemsToInsert.length > 0) {
-        if (options?.insertMode === 'bulkPut') {
-          await table.bulkPut(itemsToInsert);
-        } else {
-          await table.bulkAdd(itemsToInsert);
+      }
+      const combined = [...itemsToInsert, ...pendingOfflineItems];
+      if (combined.length > 0) {
+        if (options?.insertMode === 'bulkPut' && typeof table.bulkPut === 'function') {
+          await table.bulkPut(combined);
+        } else if (typeof table.bulkAdd === 'function') {
+          await table.bulkAdd(combined);
+        } else if (typeof table.bulkPut === 'function') {
+          await table.bulkPut(combined);
         }
       }
+    };
+
+    if (dexieInstance && typeof dexieInstance.transaction === 'function') {
+      await dexieInstance.transaction('rw', table, executePurge);
+    } else {
+      await executePurge();
     }
 
     return { success: true, count: itemsToInsert.length };

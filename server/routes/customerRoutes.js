@@ -19,7 +19,9 @@ router.get('/customers', requireRole('admin', 'manager'), (req, res) => {
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='customers'")
       .get();
     if (tableExists) {
-      const rows = db.prepare('SELECT * FROM customers').all();
+      const rows = db
+        .prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'")
+        .all();
       res.json(
         rows.map(c => {
           const out = { ...c, debt: c.currentDebt, blacklist: !!c.blacklist };
@@ -180,10 +182,42 @@ router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
 router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
-    db.prepare('DELETE FROM customers WHERE id = ?').run(id);
-    const allCustomers = db.prepare('SELECT * FROM customers').all();
+    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+    if (!customer) {
+      return res.status(404).json({ error: 'الزبون غير موجود' });
+    }
+
+    const hasDebt =
+      (customer.currentDebtCents && customer.currentDebtCents > 0) ||
+      (customer.debt && customer.debt > 0);
+    const hasCredit = customer.creditBalanceCents && customer.creditBalanceCents > 0;
+    if (hasDebt || hasCredit) {
+      return res.status(400).json({
+        error:
+          'لا يمكن حذف الزبون لوجود رصيد مالي قائم (ديون أو رصيد دائن). يرجى تسوية الحساب أولاً.',
+        code: 'CUSTOMER_HAS_BALANCE',
+      });
+    }
+
+    const hasHistory = db
+      .prepare(
+        `SELECT 1 FROM documents 
+         WHERE json_extract(metadata, '$.customerId') = ? 
+            OR json_extract(metadata, '$.customerId') = CAST(? AS TEXT) 
+         LIMIT 1`
+      )
+      .get(id, id);
+    if (hasHistory) {
+      db.prepare("UPDATE customers SET status = 'archived' WHERE id = ?").run(id);
+    } else {
+      db.prepare('DELETE FROM customers WHERE id = ?').run(id);
+    }
+
+    const allCustomers = db
+      .prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'")
+      .all();
     io.emit('customers_updated', allCustomers);
-    res.json({ success: true });
+    res.json({ success: true, archived: !!hasHistory });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

@@ -1,4 +1,6 @@
 ﻿import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface ScannedItem {
   id: string; // UUID
@@ -15,27 +17,35 @@ interface InventoryState {
   clearSyncedItems: () => void;
 }
 
-export const useInventoryStore = create<InventoryState>(set => ({
-  scannedItems: [],
-  addItem: (barcode, quantity) =>
-    set(state => {
-      const newItem: ScannedItem = {
-        id: Math.random().toString(36).substring(7), // Pseudo-UUID
-        barcode,
-        quantity,
-        timestamp: new Date().toISOString(),
-        isSynced: false,
-      };
-      return { scannedItems: [...state.scannedItems, newItem] };
+export const useInventoryStore = create<InventoryState>()(
+  persist(
+    set => ({
+      scannedItems: [],
+      addItem: (barcode, quantity) =>
+        set(state => {
+          const newItem: ScannedItem = {
+            id: 'scan_' + Date.now() + '_' + Math.random().toString(36).substring(7),
+            barcode,
+            quantity,
+            timestamp: new Date().toISOString(),
+            isSynced: false,
+          };
+          return { scannedItems: [...state.scannedItems, newItem] };
+        }),
+      markAsSynced: ids =>
+        set(state => ({
+          scannedItems: state.scannedItems.map(item =>
+            ids.includes(item.id) ? { ...item, isSynced: true } : item
+          ),
+        })),
+      clearSyncedItems: () =>
+        set(state => ({
+          scannedItems: state.scannedItems.filter(item => !item.isSynced),
+        })),
     }),
-  markAsSynced: ids =>
-    set(state => ({
-      scannedItems: state.scannedItems.map(item =>
-        ids.includes(item.id) ? { ...item, isSynced: true } : item
-      ),
-    })),
-  clearSyncedItems: () =>
-    set(state => ({
-      scannedItems: state.scannedItems.filter(item => !item.isSynced),
-    })),
-}));
+    {
+      name: 'pos-inventory-storage',
+      storage: createJSONStorage(() => AsyncStorage),
+    }
+  )
+);

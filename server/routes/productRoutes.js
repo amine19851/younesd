@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { validateProduct } = require('../middleware/validate');
@@ -9,6 +10,79 @@ const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { idem } = require('../services/idempotencyService');
 const { io } = require('./ioShim');
 const { normalizeSalePriceDinars, validatePricing } = require('../money');
+
+function syncProductBatches(dbInstance, productId, expiryBatches, defaultCost = 0) {
+  if (expiryBatches === undefined || expiryBatches === null) return;
+  let list = [];
+  if (typeof expiryBatches === 'string') {
+    try {
+      list = JSON.parse(expiryBatches);
+    } catch {
+      list = [];
+    }
+  } else if (Array.isArray(expiryBatches)) {
+    list = expiryBatches;
+  }
+
+  try {
+    const existingBatches = dbInstance
+      .prepare(
+        'SELECT id, batchNumber, quantityCents, expiryDate FROM product_batches WHERE productId = ?'
+      )
+      .all(productId);
+
+    const existingMap = new Map();
+    for (const eb of existingBatches) {
+      existingMap.set(eb.batchNumber, eb);
+    }
+
+    const seenBatchNumbers = new Set();
+    const insertStmt = dbInstance.prepare(`
+      INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    const updateStmt = dbInstance.prepare(`
+      UPDATE product_batches 
+      SET quantityCents = ?, expiryDate = ?
+      WHERE id = ?
+    `);
+    const deleteStmt = dbInstance.prepare(`
+      DELETE FROM product_batches WHERE id = ?
+    `);
+
+    for (const b of list) {
+      if (!b || !b.batchNo || !b.expiryDate) continue;
+      seenBatchNumbers.add(b.batchNo);
+      const qty = typeof b.qty === 'number' ? b.qty : parseFloat(b.qty) || 0;
+      const qtyCents = Math.round(qty * 100);
+      const costCents = Math.round((typeof b.cost === 'number' ? b.cost : defaultCost) * 100);
+
+      const existing = existingMap.get(b.batchNo);
+      if (existing) {
+        updateStmt.run(qtyCents, b.expiryDate, existing.id);
+      } else {
+        const batchId = 'BATCH-' + crypto.randomUUID();
+        insertStmt.run(
+          batchId,
+          productId,
+          b.batchNo,
+          b.expiryDate,
+          qtyCents,
+          costCents,
+          new Date().toISOString()
+        );
+      }
+    }
+
+    for (const eb of existingBatches) {
+      if (!seenBatchNumbers.has(eb.batchNumber)) {
+        deleteStmt.run(eb.id);
+      }
+    }
+  } catch {
+    /* ignore if product_batches table not migrated */
+  }
+}
 
 // ==========================================
 // GET /api/products
@@ -170,6 +244,7 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           p.idempotencyKey || null
         );
         newProductId = info.lastInsertRowid;
+        syncProductBatches(db, newProductId, p.expiryBatches, p.buyPrice || 0);
       }
       if (p.shopStock && p.shopStock > 0) {
         dbModule.recordStockLedgerEntry(db, {
@@ -299,6 +374,10 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
         id
       );
 
+      if (p.expiryBatches !== undefined) {
+        syncProductBatches(db, id, p.expiryBatches, p.buyPrice || 0);
+      }
+
       if (oldProduct) {
         const shopDiff = (p.shopStock || 0) - (oldProduct.shopStock || 0);
         const warehouseDiff = (p.warehouseStock || 0) - (oldProduct.warehouseStock || 0);
@@ -385,6 +464,81 @@ router.get(
       )
       .all(id);
     res.json({ batches });
+  })
+);
+
+// POST /api/products/:id/batches
+router.post(
+  '/products/:id/batches',
+  requireRole('admin', 'manager'),
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { batchNo, expiryDate, qty, cost } = req.body;
+    if (!batchNo || !expiryDate) {
+      return res.status(400).json({ error: 'batchNo and expiryDate are required' });
+    }
+    const qtyVal = parseFloat(qty) || 0;
+    const qtyCents = Math.round(qtyVal * 100);
+    const costCents = Math.round((parseFloat(cost) || 0) * 100);
+
+    const existing = db
+      .prepare('SELECT id FROM product_batches WHERE productId = ? AND batchNumber = ?')
+      .get(id, batchNo);
+
+    if (existing) {
+      db.prepare('UPDATE product_batches SET quantityCents = ?, expiryDate = ? WHERE id = ?').run(
+        qtyCents,
+        expiryDate,
+        existing.id
+      );
+    } else {
+      const batchId = 'BATCH-' + crypto.randomUUID();
+      db.prepare(
+        `
+        INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `
+      ).run(batchId, id, batchNo, expiryDate, qtyCents, costCents, new Date().toISOString());
+    }
+
+    const batches = db
+      .prepare(
+        'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
+      )
+      .all(id)
+      .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
+    db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
+      JSON.stringify(batches),
+      id
+    );
+
+    res.json({ success: true, batches });
+  })
+);
+
+// DELETE /api/products/:id/batches/:batchNo
+router.delete(
+  '/products/:id/batches/:batchNo',
+  requireRole('admin', 'manager'),
+  asyncHandler(async (req, res) => {
+    const { id, batchNo } = req.params;
+    db.prepare('DELETE FROM product_batches WHERE productId = ? AND batchNumber = ?').run(
+      id,
+      batchNo
+    );
+
+    const batches = db
+      .prepare(
+        'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
+      )
+      .all(id)
+      .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
+    db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
+      JSON.stringify(batches),
+      id
+    );
+
+    res.json({ success: true, batches });
   })
 );
 
