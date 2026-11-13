@@ -22,17 +22,17 @@ export default function ScannerScreen() {
   const handleBarCodeScanned = ({ type, data }: { type: string; data: string }) => {
     setScanned(true);
     addItem(data, 1);
-    alert(`Scanned: ${data}`);
+    alert(`تم المسح: ${data}`);
   };
 
-  if (hasPermission === null) return <Text>Requesting for camera permission...</Text>;
-  if (hasPermission === false) return <Text>No access to camera</Text>;
+  if (hasPermission === null) return <Text>جاري طلب إذن استخدام الكاميرا...</Text>;
+  if (hasPermission === false) return <Text>تعذر الوصول إلى الكاميرا</Text>;
 
   const pendingCount = scannedItems.filter(i => !i.isSynced).length;
 
   return (
     <View style={styles.container}>
-      <Text style={styles.header}>Blind Count Scanner</Text>
+      <Text style={styles.header}>ماسح الجرد الأعمى</Text>
       <View style={styles.cameraContainer}>
         <CameraView
           onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
@@ -43,13 +43,13 @@ export default function ScannerScreen() {
         />
         {scanned && (
           <View style={styles.buttonContainer}>
-            <Button title={'Tap to Scan Again'} onPress={() => setScanned(false)} />
+            <Button title={'اضغط للمسح مجدداً'} onPress={() => setScanned(false)} />
           </View>
         )}
       </View>
       <View style={styles.footer}>
-        <Text style={styles.status}>Pending Sync: {pendingCount}</Text>
-        <Button title={'Sync Now'} onPress={pushUnsyncedItems} disabled={pendingCount === 0} />
+        <Text style={styles.status}>بانتظار المزامنة: {pendingCount}</Text>
+        <Button title={'مزامنة الآن'} onPress={pushUnsyncedItems} disabled={pendingCount === 0} />
       </View>
     </View>
   );

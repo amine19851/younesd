@@ -101,10 +101,16 @@ export const ReportFilterBar = ({
                   : 'text-amber-800 hover:bg-amber-100/60'
               }`}
             >
-              <AlertOctagon className="w-3.5 h-3.5 text-amber-500" />
+              <AlertOctagon
+                className={`w-3.5 h-3.5 ${activeTab === 'lowStock' ? 'text-white' : 'text-amber-600'}`}
+              />
               <span>نواقص المخزون</span>
               {lowStockCount > 0 && (
-                <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded-full text-[10px] font-black">
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                    activeTab === 'lowStock' ? 'bg-white text-amber-700' : 'bg-amber-500 text-white'
+                  }`}
+                >
                   {lowStockCount}
                 </span>
               )}
@@ -134,7 +140,9 @@ export const ReportFilterBar = ({
                     : 'text-purple-700 hover:bg-purple-100/60'
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                <Sparkles
+                  className={`w-3.5 h-3.5 ${activeTab === 'ai' ? 'text-white' : 'text-purple-400'}`}
+                />
                 <span>التحليلات الذكية (AI)</span>
               </button>
             )}

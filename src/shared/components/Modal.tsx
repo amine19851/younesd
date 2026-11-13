@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 
@@ -8,9 +8,19 @@ interface ModalProps {
   title: React.ReactNode;
   children: React.ReactNode;
   maxWidth?: string;
+  ariaLabel?: string;
 }
 
-export const Modal = ({ isOpen, onClose, title, children, maxWidth = 'max-w-2xl' }: ModalProps) => {
+export const Modal = ({
+  isOpen,
+  onClose,
+  title,
+  children,
+  maxWidth = 'max-w-2xl',
+  ariaLabel,
+}: ModalProps) => {
+  const titleId = useId();
+
   // Handle Escape key
   useEffect(() => {
     if (!isOpen) return;
@@ -36,6 +46,10 @@ export const Modal = ({ isOpen, onClose, title, children, maxWidth = 'max-w-2xl'
 
           {/* Modal Container */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={ariaLabel ? undefined : titleId}
+            aria-label={ariaLabel}
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{
               opacity: 1,
@@ -45,16 +59,18 @@ export const Modal = ({ isOpen, onClose, title, children, maxWidth = 'max-w-2xl'
             }}
             exit={{ opacity: 0, scale: 0.95, y: 16 }}
             onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
-            className={`relative w-full ${maxWidth} bg-white/80 dark:bg-slate-900/80 text-slate-900 dark:text-slate-100 backdrop-blur-3xl rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] dark:shadow-[0_24px_80px_-12px_rgba(0,0,0,0.6)] border border-white/50 dark:border-slate-800/50 flex flex-col overflow-hidden max-h-[90vh]`}
+            className={`relative w-full ${maxWidth} bg-white text-slate-900 rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] border border-slate-200/80 flex flex-col overflow-hidden max-h-[90vh]`}
           >
             {/* Header */}
-            <div className="flex justify-between items-center px-6 py-5 border-b border-gray-200/50 dark:border-slate-800/50 bg-white/40 dark:bg-slate-900/40">
-              <h3 className="text-xl font-bold text-gray-800 dark:text-gray-100 flex items-center gap-2">
+            <div className="flex justify-between items-center px-6 py-5 border-b border-slate-200/80 bg-slate-50/80">
+              <h3 id={titleId} className="text-xl font-bold text-slate-900 flex items-center gap-2">
                 {title}
               </h3>
               <button
+                type="button"
                 onClick={onClose}
-                className="p-2 text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 bg-white/50 dark:bg-slate-800/50 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-full transition-colors shrink-0 ml-[-8px]"
+                aria-label="إغلاق"
+                className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors shrink-0 ml-[-8px]"
               >
                 <X size={20} />
               </button>
