@@ -133,18 +133,22 @@ export async function reconcileTable<T, Key>(
   try {
     const executePurge = async () => {
       // Preserve pending offline entities (temporary IDs like tmp_...)
-      const localItems = await table.toArray();
+      const localItems = typeof table.toArray === 'function' ? await table.toArray() : [];
       const pendingOfflineItems = localItems.filter(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (it: any) => typeof it?.id === 'string' && it.id.startsWith('tmp_')
       );
-      await table.clear();
+      if (typeof table.clear === 'function') {
+        await table.clear();
+      }
       const combined = [...itemsToInsert, ...pendingOfflineItems];
       if (combined.length > 0) {
-        if (options?.insertMode === 'bulkPut') {
+        if (options?.insertMode === 'bulkPut' && typeof table.bulkPut === 'function') {
           await table.bulkPut(combined);
-        } else {
+        } else if (typeof table.bulkAdd === 'function') {
           await table.bulkAdd(combined);
+        } else if (typeof table.bulkPut === 'function') {
+          await table.bulkPut(combined);
         }
       }
     };
