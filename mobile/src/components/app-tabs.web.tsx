@@ -22,13 +22,13 @@ export default function AppTabs() {
       <TabList asChild>
         <CustomTabList>
           <TabTrigger name="home" href="/" asChild>
-            <TabButton>Home</TabButton>
+            <TabButton>الرئيسية</TabButton>
           </TabTrigger>
           <TabTrigger name="review" href="/review" asChild>
-            <TabButton>Review</TabButton>
+            <TabButton>المراجعة</TabButton>
           </TabTrigger>
           <TabTrigger name="settings" href="/settings" asChild>
-            <TabButton>Settings</TabButton>
+            <TabButton>الإعدادات</TabButton>
           </TabTrigger>
         </CustomTabList>
       </TabList>
