@@ -9,6 +9,7 @@ const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
 const { fromCents, toCents, addCents, mulCents } = require('../money');
+const AppError = require('../errors/AppError');
 const crypto = require('crypto');
 
 // ==========================================
@@ -33,10 +34,24 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       let totalAmountCents = 0;
 
       let supplierName = '';
+      let supplierObj = null;
       if (supplierId) {
-        const supplier = db.prepare('SELECT id, name FROM suppliers WHERE id = ?').get(supplierId);
-        if (!supplier) throw new Error(`Supplier ${supplierId} not found`);
+        const supplier = db
+          .prepare(
+            'SELECT id, name, isArchived, status, balanceCents, creditLimitCents FROM suppliers WHERE id = ?'
+          )
+          .get(supplierId);
+        if (!supplier)
+          throw new AppError(`Supplier ${supplierId} not found`, 404, 'SUPPLIER_NOT_FOUND');
+        if (supplier.isArchived === 1 || supplier.status === 'archived') {
+          throw new AppError(
+            `المورد "${supplier.name}" مؤرشف ولا يمكن إنشاء فواتير شراء له`,
+            400,
+            'SUPPLIER_ARCHIVED'
+          );
+        }
         supplierName = supplier.name;
+        supplierObj = supplier;
       }
 
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
@@ -113,6 +128,21 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       const roundedTotalCents = ceilToDinarCents(totalAmountCents);
       const totalAmount = fromCents(roundedTotalCents);
 
+      if (supplierObj) {
+        const currentBalanceCents = supplierObj.balanceCents ?? 0;
+        const creditLimitCents = supplierObj.creditLimitCents ?? 0;
+        const newBalanceCents = currentBalanceCents + roundedTotalCents;
+        const allowOverCreditLimit = Boolean(req.body.allowOverCreditLimit);
+
+        if (creditLimitCents > 0 && newBalanceCents > creditLimitCents && !allowOverCreditLimit) {
+          throw new AppError(
+            `تجاوز الحد الائتماني للمورد "${supplierObj.name}". الرصيد الحالي: ${fromCents(currentBalanceCents)} دج، الفاتورة: ${fromCents(roundedTotalCents)} دج، المجموع: ${fromCents(newBalanceCents)} دج، الحد المسموح: ${fromCents(creditLimitCents)} دج`,
+            400,
+            'SUPPLIER_CREDIT_LIMIT_EXCEEDED'
+          );
+        }
+      }
+
       const details = { source: 'Server-Authoritative Purchase', itemsCount: productsList.length };
       const metadata = supplierId ? { supplierId } : {};
 
@@ -181,6 +211,13 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
     }
     res.json({ success: true, document: resultDoc, idMap });
   } catch (error) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({
+        success: false,
+        error: error.message,
+        code: error.code,
+      });
+    }
     if (isStockLedgerError(error)) {
       return res.status(500).json({
         error: 'فشل تسجيل حركة المخزون لفاتورة الشراء؛ تم إلغاء العملية.',

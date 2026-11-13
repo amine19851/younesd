@@ -1011,19 +1011,56 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         if (!prod) {
           throw new Error(`Product ${update.productId} not found`);
         }
-        updateStockStmt.run(update.returnQty, prod.id);
-        upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
 
-        dbModule.recordStockLedgerEntry(db, {
-          productId: prod.id,
-          location: 'shop',
-          qtyChange: update.returnQty,
-          valuationRate: update.cost,
-          voucherType: 'Sales Return',
-          voucherRef: docId,
-          createdBy: req.user?.username || 'system',
-        });
-        updatedProducts.push(prod);
+        let meta = {};
+        try {
+          meta = prod.metadata ? JSON.parse(prod.metadata) : {};
+        } catch (e) {
+          void e;
+        }
+        const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+
+        if (isComposite) {
+          upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
+          meta.components.forEach(comp => {
+            const subProd = getProductStmt.get(comp.productId);
+            if (!subProd) {
+              throw new Error(
+                `Composite component ${comp.productId} not found for product ${prod.id}`
+              );
+            }
+            const compReturnQty = comp.quantity * update.returnQty;
+            updateStockStmt.run(compReturnQty, subProd.id);
+
+            const subBuyCents = subProd.buyPriceCents ?? Math.round((subProd.buyPrice || 0) * 100);
+
+            dbModule.recordStockLedgerEntry(db, {
+              productId: subProd.id,
+              location: 'shop',
+              qtyChange: compReturnQty,
+              valuationRateCents: subBuyCents,
+              voucherType: 'Sales Return - Composite Component',
+              voucherRef: docId,
+              createdBy: req.user?.username || 'system',
+            });
+            updatedProducts.push(subProd);
+          });
+          updatedProducts.push(prod);
+        } else {
+          updateStockStmt.run(update.returnQty, prod.id);
+          upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
+
+          dbModule.recordStockLedgerEntry(db, {
+            productId: prod.id,
+            location: 'shop',
+            qtyChange: update.returnQty,
+            valuationRate: update.cost,
+            voucherType: 'Sales Return',
+            voucherRef: docId,
+            createdBy: req.user?.username || 'system',
+          });
+          updatedProducts.push(prod);
+        }
       });
 
       // 5) Create Reversing Ledger Entries (All POSITIVE)

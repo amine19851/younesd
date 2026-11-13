@@ -89,6 +89,7 @@ const VALID_VOUCHER_TYPES = new Set([
   'Sales Invoice - Composite Component',
   'Purchase Receipt',
   'Sales Return',
+  'Sales Return - Composite Component',
   'Manual Adjustment',
   'Stock Reconciliation',
   'Sales Invoice Cancel',
