@@ -67,7 +67,11 @@ shiftRouter.post('/:id/cash-event', requirePermission('shift:cash_event'), (req,
 
   try {
     const result = recordCashEvent(db, req.user, req.params.id, type, parsed.value, reason);
-    if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 409).json(result);
+    if (!result.ok) {
+      const status =
+        result.code === 'FORBIDDEN' ? 403 : result.code === 'INSUFFICIENT_CASH_FLOAT' ? 400 : 409;
+      return res.status(status).json(result);
+    }
     res.status(201).json(result);
   } catch (err) {
     if (err instanceof InvalidInputError) {

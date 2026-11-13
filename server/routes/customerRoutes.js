@@ -132,35 +132,45 @@ router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
     const c = req.body;
     const rejected = rejectNonWholeDinars(res, {
       creditLimit: c.creditLimit,
-      debt: c.debt,
-      lifetimeValue: c.lifetimeValue,
     });
     if (rejected) return;
+
+    const existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Customer not found' });
+    }
+
+    const creditLimitVal =
+      c.creditLimit !== undefined ? Number(c.creditLimit) : existing.creditLimit || 10000;
+    const creditLimitCents =
+      c.creditLimitCents !== undefined
+        ? Number(c.creditLimitCents)
+        : Math.round(creditLimitVal * 100);
+
     db.prepare(
       `
       UPDATE customers SET
-        name = ?, phone = ?, category = ?, creditLimit = ?, currentDebt = ?, loyaltyPoints = ?,
-        lifetimeValue = ?, blacklist = ?, address = ?, note = ?
+        name = ?, phone = ?, category = ?, creditLimit = ?, creditLimitCents = ?, loyaltyPoints = ?,
+        blacklist = ?, address = ?, note = ?
       WHERE id = ?
     `
     ).run(
-      c.name,
-      c.phone,
-      c.category,
-      c.creditLimit,
-      c.debt,
-      c.loyaltyPoints,
-      c.lifetimeValue,
-      c.blacklist ? 1 : 0,
-      c.address,
-      c.note,
+      c.name !== undefined ? c.name : existing.name,
+      c.phone !== undefined ? c.phone : existing.phone,
+      c.category !== undefined ? c.category : existing.category,
+      creditLimitVal,
+      creditLimitCents,
+      c.loyaltyPoints !== undefined ? Number(c.loyaltyPoints) : existing.loyaltyPoints,
+      c.blacklist !== undefined ? (c.blacklist ? 1 : 0) : existing.blacklist,
+      c.address !== undefined ? c.address : existing.address,
+      c.note !== undefined ? c.note : existing.note,
       id
     );
     const allCustomers = db
       .prepare('SELECT * FROM customers')
       .all()
-      .map(c => {
-        const out = { ...c, debt: c.currentDebt, blacklist: !!c.blacklist };
+      .map(cust => {
+        const out = { ...cust, debt: cust.currentDebt, blacklist: !!cust.blacklist };
         delete out.currentDebt;
         return out;
       });

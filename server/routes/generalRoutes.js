@@ -5,6 +5,7 @@ const { db } = require('../db');
 const { io } = require('./ioShim');
 const { idem } = require('../services/idempotencyService');
 const { toCents, addCents } = require('../money');
+const { rejectNonWholeDinars } = require('./treasuryRoutes');
 
 // ==========================================
 // GET /api/ledger
@@ -73,6 +74,25 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), (req, res) =>
 
   const seen = idem.findOp(idempotencyKey);
   if (seen) return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
+
+  const fieldsToReject = {
+    'newDoc.amount': newDoc?.amount,
+  };
+  if (newDoc?.amountCents !== undefined) {
+    fieldsToReject['newDoc.amountCents'] = newDoc.amountCents / 100;
+  }
+  if (Array.isArray(entries)) {
+    entries.forEach((e, idx) => {
+      fieldsToReject[`entries[${idx}].debit`] = e.debit;
+      fieldsToReject[`entries[${idx}].credit`] = e.credit;
+      if (e.debitCents !== undefined)
+        fieldsToReject[`entries[${idx}].debitCents`] = e.debitCents / 100;
+      if (e.creditCents !== undefined)
+        fieldsToReject[`entries[${idx}].creditCents`] = e.creditCents / 100;
+    });
+  }
+  const rejected = rejectNonWholeDinars(res, fieldsToReject);
+  if (rejected) return;
 
   let totalDebitCents = 0;
   let totalCreditCents = 0;
