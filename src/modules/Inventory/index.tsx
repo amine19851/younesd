@@ -14,6 +14,7 @@ import {
   Plus,
   Wrench,
   FileBarChart,
+  Smartphone,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -24,11 +25,12 @@ import { StockOperations } from './components/StockOperations';
 import { BatchManager } from './components/BatchManager';
 import { InventoryToolsModal } from './components/InventoryToolsModal';
 import { InventoryReportsPage } from './sessions/pages/InventoryReportsPage';
+import { MobileAuditReview } from './components/MobileAuditReview';
 
 export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const { stats, handleAddBatch } = useInventory(lang);
 
-  type TabId = 'list' | 'operations' | 'batches' | 'reports';
+  type TabId = 'list' | 'operations' | 'batches' | 'reports' | 'mobile_audit';
   const [activeTab, setActiveTab] = useState<TabId>('list');
   const [statusFilter, setStatusFilter] = useState<'all' | 'low'>('all');
 
@@ -204,6 +206,11 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
               icon: FileBarChart,
               label: 'تقارير الجرد',
             },
+            {
+              id: 'mobile_audit',
+              icon: Smartphone,
+              label: 'جرد الهاتف (Mobile Audit)',
+            },
           ] as { id: TabId; icon: React.ElementType; label: string }[]
         ).map(tab => (
           <button
@@ -250,6 +257,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         {activeTab === 'operations' && <StockOperations />}
         {activeTab === 'batches' && <BatchManager />}
         {activeTab === 'reports' && <InventoryReportsPage />}
+        {activeTab === 'mobile_audit' && <MobileAuditReview lang={lang} />}
       </div>
 
       {/* Product Modal */}
