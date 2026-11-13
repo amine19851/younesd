@@ -103,6 +103,34 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
       )
       .all();
 
+    // Enrich any counts unlinked by primary/wholesale barcode with additionalBarcodes metadata
+    counts.forEach(c => {
+      if (!c.product_id && c.barcode) {
+        const candidateProducts = db
+          .prepare(
+            'SELECT id, name, shopStock, metadata FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10'
+          )
+          .all(`%"${c.barcode}"%`);
+        for (const cand of candidateProducts) {
+          try {
+            const meta =
+              typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
+            if (
+              Array.isArray(meta?.additionalBarcodes) &&
+              meta.additionalBarcodes.includes(c.barcode)
+            ) {
+              c.product_id = cand.id;
+              c.product_name = cand.name;
+              c.current_stock = cand.shopStock;
+              break;
+            }
+          } catch {
+            // ignore JSON error
+          }
+        }
+      }
+    });
+
     res.json({ success: true, counts });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -121,9 +149,32 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       return res.status(400).json({ error: `Count is already ${countRow.status}` });
     }
 
-    const product = db
+    let product = db
       .prepare('SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1')
       .get(countRow.barcode, countRow.barcode);
+
+    if (!product) {
+      // Check additionalBarcodes in metadata
+      const candidateProducts = db
+        .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10')
+        .all(`%"${countRow.barcode}"%`);
+      for (const cand of candidateProducts) {
+        try {
+          const meta =
+            typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
+          if (
+            Array.isArray(meta?.additionalBarcodes) &&
+            meta.additionalBarcodes.includes(countRow.barcode)
+          ) {
+            product = cand;
+            break;
+          }
+        } catch {
+          // ignore JSON error
+        }
+      }
+    }
+
     if (!product) {
       return res.status(404).json({ error: `Product with barcode ${countRow.barcode} not found` });
     }
@@ -147,11 +198,15 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       if (diff !== 0) {
         const dbModule = require('../db');
         if (typeof dbModule.recordStockLedgerEntry === 'function') {
+          const { toCents } = require('../money');
+          const valuationRateCents =
+            product.buyPriceCents != null ? product.buyPriceCents : toCents(product.buyPrice || 0);
+
           dbModule.recordStockLedgerEntry(db, {
             productId: product.id,
             location: 'shop',
             qtyChange: diff,
-            valuationRate: product.buyPrice || 0,
+            valuationRateCents,
             voucherType: 'Stock Reconciliation',
             voucherRef: `MOB-COUNT-${id}`,
             createdBy: req.user?.username || 'admin',
