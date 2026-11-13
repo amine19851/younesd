@@ -179,7 +179,7 @@ export default function Expenses() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto" dir="rtl">
+    <div className="space-y-6 max-w-7xl mx-auto" dir="rtl">
       <div className="flex justify-between items-center mb-6">
         <div>
           <h2 className="text-2xl font-black flex items-center gap-2 text-slate-800">
@@ -232,39 +232,41 @@ export default function Expenses() {
 
       {activeTab === 'list' && (
         <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
-          <table className="w-full text-sm text-right">
-            <thead className="bg-slate-50 text-slate-500">
-              <tr>
-                <th className="p-4 font-bold">التاريخ</th>
-                <th className="p-4 font-bold">التصنيف</th>
-                <th className="p-4 font-bold">البيان</th>
-                <th className="p-4 font-bold">المبلغ (د.ج)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {expensesList.map((exp: Expense) => (
-                <tr key={exp.id} className="hover:bg-slate-50">
-                  <td className="p-4 text-slate-600 font-mono" dir="ltr">
-                    {exp.date}
-                  </td>
-                  <td className="p-4">
-                    <span className="px-3 py-1 bg-rose-50 text-rose-600 rounded-md font-bold text-xs">
-                      {exp.category || 'عام'}
-                    </span>
-                  </td>
-                  <td className="p-4 font-medium text-slate-800">{exp.reference}</td>
-                  <td className="p-4 font-black text-rose-600">{formatDZD(exp.amount)}</td>
-                </tr>
-              ))}
-              {expensesList.length === 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-right">
+              <thead className="bg-slate-50 text-slate-500">
                 <tr>
-                  <td colSpan={4} className="p-8 text-center text-slate-400 font-bold">
-                    لا توجد مصاريف مسجلة
-                  </td>
+                  <th className="p-4 font-bold">التاريخ</th>
+                  <th className="p-4 font-bold">التصنيف</th>
+                  <th className="p-4 font-bold">البيان</th>
+                  <th className="p-4 font-bold">المبلغ (د.ج)</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {expensesList.map((exp: Expense) => (
+                  <tr key={exp.id} className="hover:bg-slate-50">
+                    <td className="p-4 text-slate-600 font-mono" dir="ltr">
+                      {exp.date}
+                    </td>
+                    <td className="p-4">
+                      <span className="px-3 py-1 bg-rose-50 text-rose-600 rounded-md font-bold text-xs">
+                        {exp.category || 'عام'}
+                      </span>
+                    </td>
+                    <td className="p-4 font-medium text-slate-800">{exp.reference}</td>
+                    <td className="p-4 font-black text-rose-600">{formatDZD(exp.amount)}</td>
+                  </tr>
+                ))}
+                {expensesList.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="p-8 text-center text-slate-400 font-bold">
+                      لا توجد مصاريف مسجلة
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -349,7 +351,7 @@ export default function Expenses() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full"
+              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto"
               dir="rtl"
             >
               <h3 className="text-lg font-black mb-4">تسجيل مصروف</h3>
@@ -476,7 +478,7 @@ export default function Expenses() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full"
+              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto"
               dir="rtl"
             >
               <h3 className="text-lg font-black mb-4">قالب مصروف جديد</h3>

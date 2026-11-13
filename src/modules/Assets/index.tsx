@@ -260,7 +260,7 @@ export default function Assets() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto" dir="rtl">
+    <div className="space-y-6 max-w-7xl mx-auto" dir="rtl">
       <div className="flex justify-between items-center mb-6">
         <div>
           <h2 className="text-2xl font-black flex items-center gap-2 text-slate-800">
@@ -317,58 +317,60 @@ export default function Assets() {
       </div>
 
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
-        <table className="w-full text-sm text-right">
-          <thead className="bg-slate-50 text-slate-500">
-            <tr>
-              <th className="p-4 font-bold">اسم الأصل</th>
-              <th className="p-4 font-bold">التصنيف</th>
-              <th className="p-4 font-bold">تاريخ الشراء</th>
-              <th className="p-4 font-bold">قيمة الشراء</th>
-              <th className="p-4 font-bold">مجمع الإهلاك</th>
-              <th className="p-4 font-bold">القيمة الدفترية</th>
-              <th className="p-4 font-bold">الحالة</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {assets.map((asset: FixedAsset) => {
-              const bookVal = asset.purchaseValue - asset.accumulatedDepreciation;
-              return (
-                <tr key={asset.id} className="hover:bg-slate-50">
-                  <td className="p-4 font-bold text-slate-800">{asset.name}</td>
-                  <td className="p-4 text-slate-500">{asset.category}</td>
-                  <td className="p-4 text-slate-600 font-mono" dir="ltr">
-                    {asset.purchaseDate}
-                  </td>
-                  <td className="p-4 font-black text-slate-700">
-                    {formatDZD(asset.purchaseValue)}
-                  </td>
-                  <td className="p-4 font-medium text-rose-500">
-                    {formatDZD(asset.accumulatedDepreciation)}
-                  </td>
-                  <td className="p-4 font-black text-emerald-600">{formatDZD(bookVal)}</td>
-                  <td className="p-4">
-                    {asset.status === 'active' ? (
-                      <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded text-xs font-bold">
-                        نشط
-                      </span>
-                    ) : (
-                      <span className="px-2 py-1 bg-slate-100 text-slate-500 rounded text-xs font-bold">
-                        مستهلك بالكامل
-                      </span>
-                    )}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-right">
+            <thead className="bg-slate-50 text-slate-500">
+              <tr>
+                <th className="p-4 font-bold">اسم الأصل</th>
+                <th className="p-4 font-bold">التصنيف</th>
+                <th className="p-4 font-bold">تاريخ الشراء</th>
+                <th className="p-4 font-bold">قيمة الشراء</th>
+                <th className="p-4 font-bold">مجمع الإهلاك</th>
+                <th className="p-4 font-bold">القيمة الدفترية</th>
+                <th className="p-4 font-bold">الحالة</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {assets.map((asset: FixedAsset) => {
+                const bookVal = asset.purchaseValue - asset.accumulatedDepreciation;
+                return (
+                  <tr key={asset.id} className="hover:bg-slate-50">
+                    <td className="p-4 font-bold text-slate-800">{asset.name}</td>
+                    <td className="p-4 text-slate-500">{asset.category}</td>
+                    <td className="p-4 text-slate-600 font-mono" dir="ltr">
+                      {asset.purchaseDate}
+                    </td>
+                    <td className="p-4 font-black text-slate-700">
+                      {formatDZD(asset.purchaseValue)}
+                    </td>
+                    <td className="p-4 font-medium text-rose-500">
+                      {formatDZD(asset.accumulatedDepreciation)}
+                    </td>
+                    <td className="p-4 font-black text-emerald-600">{formatDZD(bookVal)}</td>
+                    <td className="p-4">
+                      {asset.status === 'active' ? (
+                        <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded text-xs font-bold">
+                          نشط
+                        </span>
+                      ) : (
+                        <span className="px-2 py-1 bg-slate-100 text-slate-500 rounded text-xs font-bold">
+                          مستهلك بالكامل
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {assets.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="p-8 text-center text-slate-400 font-bold">
+                    لا توجد أصول مسجلة
                   </td>
                 </tr>
-              );
-            })}
-            {assets.length === 0 && (
-              <tr>
-                <td colSpan={7} className="p-8 text-center text-slate-400 font-bold">
-                  لا توجد أصول مسجلة
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* RECORD ASSET MODAL */}
@@ -379,7 +381,7 @@ export default function Assets() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 shadow-2xl max-w-lg w-full"
+              className="bg-white rounded-3xl p-6 shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto"
               dir="rtl"
             >
               <h3 className="text-lg font-black mb-4">تسجيل أصل ثابت جديد</h3>

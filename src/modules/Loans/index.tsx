@@ -220,7 +220,7 @@ export default function Loans() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto" dir="rtl">
+    <div className="space-y-6 max-w-7xl mx-auto" dir="rtl">
       <div className="flex justify-between items-center mb-6">
         <div>
           <h2 className="text-2xl font-black flex items-center gap-2 text-slate-800">
@@ -271,70 +271,72 @@ export default function Loans() {
       </div>
 
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
-        <table className="w-full text-sm text-right">
-          <thead className="bg-slate-50 text-slate-500">
-            <tr>
-              <th className="p-4 font-bold">الموظف / المستفيد</th>
-              <th className="p-4 font-bold">تاريخ الصرف</th>
-              <th className="p-4 font-bold">المبلغ الكلي</th>
-              <th className="p-4 font-bold">المسدد</th>
-              <th className="p-4 font-bold">المتبقي</th>
-              <th className="p-4 font-bold">الحالة</th>
-              <th className="p-4 font-bold">إجراءات</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {loans.map((loan: Loan) => {
-              const remaining = loan.totalAmount - loan.paidAmount;
-              return (
-                <tr key={loan.id} className="hover:bg-slate-50">
-                  <td className="p-4 font-bold text-slate-800">{loan.employeeName}</td>
-                  <td className="p-4 text-slate-600 font-mono" dir="ltr">
-                    {loan.issueDate}
-                  </td>
-                  <td className="p-4 font-black text-slate-700">{formatDZD(loan.totalAmount)}</td>
-                  <td className="p-4 font-bold text-emerald-500">{formatDZD(loan.paidAmount)}</td>
-                  <td className="p-4 font-black text-rose-500">{formatDZD(remaining)}</td>
-                  <td className="p-4">
-                    {loan.status === 'active' ? (
-                      <span className="px-2 py-1 bg-rose-50 text-rose-600 rounded text-xs font-bold">
-                        غير مسددة
-                      </span>
-                    ) : (
-                      <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded text-xs font-bold">
-                        مكتمل السداد
-                      </span>
-                    )}
-                  </td>
-                  <td className="p-4">
-                    {loan.status === 'active' && (
-                      <button
-                        onClick={() => {
-                          setSelectedLoan(loan);
-                          setPayForm((prev: { date: string; amount: string; notes: string }) => ({
-                            ...prev,
-                            amount: String(remaining),
-                          }));
-                          setIsPayModalOpen(true);
-                        }}
-                        className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
-                      >
-                        تسجيل سداد
-                      </button>
-                    )}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-right">
+            <thead className="bg-slate-50 text-slate-500">
+              <tr>
+                <th className="p-4 font-bold">الموظف / المستفيد</th>
+                <th className="p-4 font-bold">تاريخ الصرف</th>
+                <th className="p-4 font-bold">المبلغ الكلي</th>
+                <th className="p-4 font-bold">المسدد</th>
+                <th className="p-4 font-bold">المتبقي</th>
+                <th className="p-4 font-bold">الحالة</th>
+                <th className="p-4 font-bold">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loans.map((loan: Loan) => {
+                const remaining = loan.totalAmount - loan.paidAmount;
+                return (
+                  <tr key={loan.id} className="hover:bg-slate-50">
+                    <td className="p-4 font-bold text-slate-800">{loan.employeeName}</td>
+                    <td className="p-4 text-slate-600 font-mono" dir="ltr">
+                      {loan.issueDate}
+                    </td>
+                    <td className="p-4 font-black text-slate-700">{formatDZD(loan.totalAmount)}</td>
+                    <td className="p-4 font-bold text-emerald-500">{formatDZD(loan.paidAmount)}</td>
+                    <td className="p-4 font-black text-rose-500">{formatDZD(remaining)}</td>
+                    <td className="p-4">
+                      {loan.status === 'active' ? (
+                        <span className="px-2 py-1 bg-rose-50 text-rose-600 rounded text-xs font-bold">
+                          غير مسددة
+                        </span>
+                      ) : (
+                        <span className="px-2 py-1 bg-emerald-50 text-emerald-600 rounded text-xs font-bold">
+                          مكتمل السداد
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-4">
+                      {loan.status === 'active' && (
+                        <button
+                          onClick={() => {
+                            setSelectedLoan(loan);
+                            setPayForm((prev: { date: string; amount: string; notes: string }) => ({
+                              ...prev,
+                              amount: String(remaining),
+                            }));
+                            setIsPayModalOpen(true);
+                          }}
+                          className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
+                        >
+                          تسجيل سداد
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {loans.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="p-8 text-center text-slate-400 font-bold">
+                    لا توجد سلفيات مسجلة
                   </td>
                 </tr>
-              );
-            })}
-            {loans.length === 0 && (
-              <tr>
-                <td colSpan={7} className="p-8 text-center text-slate-400 font-bold">
-                  لا توجد سلفيات مسجلة
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* ISSUE LOAN MODAL */}
@@ -345,7 +347,7 @@ export default function Loans() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full"
+              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto"
               dir="rtl"
             >
               <h3 className="text-lg font-black mb-4">صرف سلفة للموظفين</h3>
@@ -424,7 +426,7 @@ export default function Loans() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full"
+              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto"
               dir="rtl"
             >
               <h3 className="text-lg font-black mb-4">استرداد سلفة</h3>

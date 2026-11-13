@@ -168,7 +168,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       : undefined;
 
   return (
-    <div dir="rtl" className="space-y-5 p-5 bg-slate-50 min-h-screen">
+    <div dir="rtl" className="space-y-6 max-w-7xl mx-auto">
       {/* شريط تبويبات */}
       <div className="flex gap-4 border-b border-slate-200 pb-4 mb-4">
         <button

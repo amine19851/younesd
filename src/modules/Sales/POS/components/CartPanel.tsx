@@ -83,12 +83,12 @@ const CartItemRow = React.memo(
           <div className="flex items-center gap-1.5">
             <span className="font-extrabold text-slate-900 text-sm truncate">{item.name}</span>
             {item.isScale && (
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-100/80 px-1 py-0.2 rounded shrink-0">
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-100/80 px-1 py-0.5 rounded shrink-0">
                 <Scale size={10} /> ميزان
               </span>
             )}
             {isNegative && (
-              <span className="text-[10px] font-bold text-red-600 bg-red-100 px-1 py-0.2 rounded shrink-0">
+              <span className="text-[10px] font-bold text-red-600 bg-red-100 px-1 py-0.5 rounded shrink-0">
                 إرجاع
               </span>
             )}
@@ -125,7 +125,7 @@ const CartItemRow = React.memo(
                       : 'التحويل لسعر شبه الجملة أو الجملة'
                 }
                 aria-label={`تبديل وضع السعر لـ ${item.name}`}
-                className={`px-1.5 py-0.2 rounded text-[9px] font-bold transition-colors ${
+                className={`px-1.5 py-0.5 rounded text-[9px] font-bold transition-colors ${
                   item.isWholesale
                     ? 'bg-amber-100 text-amber-800 border border-amber-200'
                     : item.isSemiWholesale
@@ -411,12 +411,12 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {custDebt > 0 && (
-                    <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.2 rounded font-mono whitespace-nowrap">
+                    <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
                       دين: {formatDZDPlain(custDebt)}
                     </span>
                   )}
                   {custCredit > 0 && (
-                    <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.2 rounded font-mono whitespace-nowrap">
+                    <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
                       رصيد: {formatDZDPlain(custCredit)}
                     </span>
                   )}

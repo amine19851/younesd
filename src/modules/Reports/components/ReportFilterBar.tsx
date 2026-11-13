@@ -104,7 +104,7 @@ export const ReportFilterBar = ({
               <AlertOctagon className="w-3.5 h-3.5 text-amber-500" />
               <span>نواقص المخزون</span>
               {lowStockCount > 0 && (
-                <span className="px-1.5 py-0.2 bg-amber-500 text-white rounded-full text-[10px] font-black">
+                <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded-full text-[10px] font-black">
                   {lowStockCount}
                 </span>
               )}

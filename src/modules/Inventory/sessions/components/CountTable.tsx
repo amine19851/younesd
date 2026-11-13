@@ -161,33 +161,35 @@ export const CountTable: React.FC = () => {
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[600px]">
-      {/* Table Header Wrapper */}
-      <div
-        className="flex bg-slate-50 text-slate-600 font-bold border-b border-slate-200 shadow-sm text-sm text-right shrink-0"
-        style={{ direction: 'rtl' }}
-      >
-        <div className="w-[25%] p-4">المنتج والباركود</div>
-        <div className="w-[15%] p-4">الكمية السابقة</div>
-        <div className="w-[15%] p-4 text-center text-indigo-700">جرد المحل</div>
-        <div className="w-[15%] p-4 text-center text-indigo-700">جرد المخزن</div>
-        <div className="w-[10%] p-4 text-center">الفرق (قطعة)</div>
-        <div className="w-[15%] p-4 text-center">فرق القيمة (بتكلفة الشراء)</div>
-        <div className="w-[5%] p-4"></div>
-      </div>
-
-      {/* Virtualized Table Body */}
-      <div className="flex-1 w-full bg-white relative">
-        <List
-          height={550} // Approximate remaining height
-          itemCount={draft.rows.length}
-          itemSize={72} // Fixed row height
-          width="100%"
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto flex flex-col h-[600px]">
+      <div className="min-w-[750px] flex flex-col flex-1">
+        {/* Table Header Wrapper */}
+        <div
+          className="flex bg-slate-50 text-slate-600 font-bold border-b border-slate-200 shadow-sm text-sm text-right shrink-0"
           style={{ direction: 'rtl' }}
-          className="scrollbar-thin scrollbar-thumb-slate-200"
         >
-          {Row}
-        </List>
+          <div className="w-[25%] p-4">المنتج والباركود</div>
+          <div className="w-[15%] p-4">الكمية السابقة</div>
+          <div className="w-[15%] p-4 text-center text-indigo-700">جرد المحل</div>
+          <div className="w-[15%] p-4 text-center text-indigo-700">جرد المخزن</div>
+          <div className="w-[10%] p-4 text-center">الفرق (قطعة)</div>
+          <div className="w-[15%] p-4 text-center">فرق القيمة (بتكلفة الشراء)</div>
+          <div className="w-[5%] p-4"></div>
+        </div>
+
+        {/* Virtualized Table Body */}
+        <div className="flex-1 w-full bg-white relative">
+          <List
+            height={550} // Approximate remaining height
+            itemCount={draft.rows.length}
+            itemSize={72} // Fixed row height
+            width="100%"
+            style={{ direction: 'rtl' }}
+            className="scrollbar-thin scrollbar-thumb-slate-200"
+          >
+            {Row}
+          </List>
+        </div>
       </div>
     </div>
   );

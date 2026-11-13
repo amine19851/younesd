@@ -215,8 +215,8 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       {/* Modal */}
       {showDepositModal && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
+            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50 shrink-0">
               <h3 className="font-bold text-slate-800">إيداع جديد</h3>
               <button
                 onClick={() => setShowDepositModal(false)}
@@ -225,7 +225,7 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 ×
               </button>
             </div>
-            <div className="p-6 space-y-5">
+            <div className="p-6 space-y-5 overflow-y-auto">
               <div>
                 <label className="block text-sm font-bold text-slate-700 mb-2">نوع الإيداع</label>
                 <div className="flex gap-3">

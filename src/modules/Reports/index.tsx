@@ -294,8 +294,8 @@ export default function ReportsPage({
         onExport={activeTab === 'reports' ? handleExport : undefined}
       />
 
-      {/* Fluid Scrollable Content Area */}
-      <main className="flex-1 overflow-y-auto">
+      {/* Fluid Content Area */}
+      <div className="flex-1">
         {activeTab === 'invoices' ? (
           <div className="p-4 md:p-6">
             <InvoicesTab filters={filters} />
@@ -688,7 +688,7 @@ export default function ReportsPage({
             </div>
           </div>
         )}
-      </main>
+      </div>
 
       {/* Outbox Manager Modal */}
       <OutboxManagerModal

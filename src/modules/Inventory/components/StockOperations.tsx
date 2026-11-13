@@ -566,7 +566,7 @@ export function StockOperations() {
           </div>
 
           {bulkItems.length > 0 ? (
-            <div className="border border-slate-200 rounded-xl overflow-hidden">
+            <div className="border border-slate-200 rounded-xl overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
                   <tr className="bg-slate-50 text-slate-700 text-sm border-b border-slate-200">
@@ -808,7 +808,7 @@ export function StockOperations() {
           {isLedgerLoading ? (
             <div className="py-20 text-center text-slate-400">جاري تحميل سجل الحركة...</div>
           ) : ledgerEntries.length > 0 ? (
-            <div className="border border-slate-200 rounded-xl overflow-hidden">
+            <div className="border border-slate-200 rounded-xl overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
                   <tr className="bg-slate-50 text-slate-700 text-xs border-b border-slate-200 font-bold uppercase tracking-wider">
