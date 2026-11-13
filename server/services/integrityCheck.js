@@ -188,6 +188,7 @@ module.exports = {
         WHERE documentRef IS NOT NULL AND documentRef != '' 
           AND documentRef NOT LIKE 'SHIFT-%'
           AND NOT EXISTS (SELECT 1 FROM documents WHERE documents.id = ledger.documentRef)
+          AND NOT EXISTS (SELECT 1 FROM inventory_adjustments WHERE ('ADJ-' || inventory_adjustments.idempotencyKey) = ledger.documentRef)
       `
           )
           .all();
@@ -343,8 +344,21 @@ module.exports = {
         SELECT id
         FROM documents
         WHERE type = 'sale' AND status = 'cancelled'
-          AND (EXISTS (SELECT 1 FROM ledger WHERE documentRef = documents.id)
-               OR EXISTS (SELECT 1 FROM stock_ledger WHERE voucher_ref = documents.id))
+          AND (
+            EXISTS (
+              SELECT 1 FROM stock_ledger
+              WHERE voucher_ref = documents.id
+              GROUP BY product_id, location
+              HAVING SUM(qty_change) != 0
+            )
+            OR EXISTS (
+              SELECT 1 FROM ledger
+              WHERE documentRef = documents.id
+              GROUP BY account
+              HAVING SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER))) !=
+                     SUM(COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER)))
+            )
+          )
       `
           )
           .all();

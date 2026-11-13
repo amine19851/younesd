@@ -124,6 +124,18 @@ describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
       expect(res.status).toBe(400);
     });
 
+    it('rejects unauthorized roles with 403', async () => {
+      const res = await fetch(`${baseUrl}/api/hardware/print`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-role': 'unauthorized_role',
+        },
+        body: JSON.stringify({ ip: '127.0.0.1', data: 'dGVzdA==' }),
+      });
+      expect(res.status).toBe(403);
+    });
+
     it('successfully transmits ESC/POS buffer to mock network printer', async () => {
       const samplePayload = Buffer.from('TEST RECEIPT DATA').toString('base64');
 
@@ -253,6 +265,18 @@ describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
       expect(res.status).toBe(502);
       const data = await res.json();
       expect(data.success).toBe(false);
+    });
+
+    it('rejects unauthorized roles with 403', async () => {
+      const res = await fetch(`${baseUrl}/api/hardware/test-connection`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-test-role': 'unauthorized_role',
+        },
+        body: JSON.stringify({ ip: '127.0.0.1' }),
+      });
+      expect(res.status).toBe(403);
     });
   });
 });

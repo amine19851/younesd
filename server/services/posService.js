@@ -417,8 +417,10 @@ function createSale(payload, ctx) {
 
       let customerDebtCents = 0;
       let customerCreditBalanceCents = 0;
+      let customerRow = null;
       if (customerId) {
         const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+        customerRow = c;
         if (c) {
           customerDebtCents = requireCents(c, 'currentDebtCents', `زبون ${c.name}`);
           customerCreditBalanceCents = requireCents(c, 'creditBalanceCents', `زبون ${c.name}`);
@@ -489,6 +491,36 @@ function createSale(payload, ctx) {
         ? Math.abs(effectiveTotal)
         : fromCents(calcCents.surplusToCredit);
       const totalCOGS = fromCents(ceilToDinarCents(totalCOGSCents));
+
+      if (customerId && customerRow && calcCents.newDebtFromSale > 0) {
+        if (customerRow.blacklist) {
+          throw new AppError(
+            'لا يمكن البيع بالدين لزبون مدرج في القائمة السوداء',
+            400,
+            'CUSTOMER_BLACKLISTED'
+          );
+        }
+        const creditLimitCents =
+          customerRow.creditLimitCents != null
+            ? customerRow.creditLimitCents
+            : customerRow.creditLimit != null
+              ? Math.round(customerRow.creditLimit * 100)
+              : 0;
+        if (creditLimitCents > 0 && calcCents.finalDebt > creditLimitCents) {
+          const isManagerOrAdmin =
+            req && req.user && ['admin', 'manager'].includes(req.user.role?.name || req.user.role);
+          if (!payload.allowOverCreditLimit || !isManagerOrAdmin) {
+            const err = new AppError(
+              `تجاوز الحد الائتماني المسموح به للزبون (${fromCents(creditLimitCents)} دج). الدين النهائي المتوقع: ${fromCents(calcCents.finalDebt)} دج`,
+              400,
+              'CREDIT_LIMIT_EXCEEDED'
+            );
+            err.creditLimit = fromCents(creditLimitCents);
+            err.projectedDebt = fromCents(calcCents.finalDebt);
+            throw err;
+          }
+        }
+      }
 
       if (customerId && (newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0)) {
         db.prepare(

@@ -1255,6 +1255,12 @@ router.post(
           payload.buyCostCents = err.buyCostCents;
         } else if (err.code === 'UNDERPAID_ANONYMOUS') {
           payload.shortfall = err.shortfall;
+        } else if (err.code === 'CREDIT_LIMIT_EXCEEDED') {
+          payload.success = false;
+          payload.creditLimit = err.creditLimit;
+          payload.projectedDebt = err.projectedDebt;
+        } else if (err.code === 'CUSTOMER_BLACKLISTED') {
+          payload.success = false;
         }
         res.status(err.statusCode || 400).json(payload);
       } else {
