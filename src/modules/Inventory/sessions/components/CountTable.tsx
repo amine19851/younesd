@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useNewSessionStore, type NewSessionState } from '../store/useNewSessionStore';
 import * as reactWindow from 'react-window';
 import { Trash2 } from 'lucide-react';
@@ -34,11 +34,6 @@ export const CountTable: React.FC = () => {
   const draft = useNewSessionStore((state: NewSessionState) => state.draft);
   const updateCount = useNewSessionStore((state: NewSessionState) => state.updateCount);
   const removeRow = useNewSessionStore((state: NewSessionState) => state.removeRow);
-
-  const [activeInput, setActiveInput] = useState<{
-    id: number;
-    field: 'countedShop' | 'countedWarehouse';
-  } | null>(null);
 
   if (!draft || draft.rows.length === 0) {
     return (
@@ -85,19 +80,17 @@ export const CountTable: React.FC = () => {
           <input
             type="number"
             min="0"
-            value={
-              activeInput?.id === row.productId && activeInput?.field === 'countedShop'
-                ? undefined
-                : row.countedShop
-            }
+            step="any"
+            value={row.countedShop}
             onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
               setActiveInput({ id: row.productId, field: 'countedShop' });
               e.target.select();
             }}
             onBlur={() => setActiveInput(null)}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              updateCount(row.productId, 'countedShop', parseInt(e.target.value) || 0)
-            }
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+              const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
+              updateCount(row.productId, 'countedShop', isNaN(val) ? 0 : val);
+            }}
             className="w-full px-3 py-2 bg-indigo-50/50 border border-indigo-100 rounded-lg text-center font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
           />
         </div>
@@ -107,19 +100,17 @@ export const CountTable: React.FC = () => {
           <input
             type="number"
             min="0"
-            value={
-              activeInput?.id === row.productId && activeInput?.field === 'countedWarehouse'
-                ? undefined
-                : row.countedWarehouse
-            }
+            step="any"
+            value={row.countedWarehouse}
             onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
               setActiveInput({ id: row.productId, field: 'countedWarehouse' });
               e.target.select();
             }}
             onBlur={() => setActiveInput(null)}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              updateCount(row.productId, 'countedWarehouse', parseInt(e.target.value) || 0)
-            }
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+              const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
+              updateCount(row.productId, 'countedWarehouse', isNaN(val) ? 0 : val);
+            }}
             className="w-full px-3 py-2 bg-indigo-50/50 border border-indigo-100 rounded-lg text-center font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
           />
         </div>

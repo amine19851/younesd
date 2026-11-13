@@ -67,14 +67,43 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
     const draft = get().draft;
     if (!draft) return;
 
-    if (draft.rows.some((r: CountRow) => r.productId === Number(product.id))) return; // Already added
+    const prodId = Number(product.id);
+    const existingIndex = draft.rows.findIndex((r: CountRow) => r.productId === prodId);
+    const existingRow = existingIndex !== -1 ? draft.rows[existingIndex] : undefined;
+
+    // If product is already in the count list, increment countedShop by 1 (e.g. repeated barcode scan)
+    if (existingRow) {
+      const newCountedShop = (existingRow.countedShop || 0) + 1;
+      const { diffShop, diffWarehouse, valueDiff } = computeAdjustment({
+        oldShop: existingRow.oldShop,
+        oldWarehouse: existingRow.oldWarehouse,
+        countedShop: newCountedShop,
+        countedWarehouse: existingRow.countedWarehouse,
+        unitCost: existingRow.unitCost,
+      });
+
+      const updatedRow: CountRow = {
+        ...existingRow,
+        countedShop: newCountedShop,
+        diffShop,
+        diffWarehouse,
+        valueDiff,
+      };
+
+      const newRows = [...draft.rows];
+      newRows[existingIndex] = updatedRow;
+      const newDraft = { ...draft, rows: newRows };
+      set({ draft: newDraft, searchTerm: '' });
+      await db.inventorySessionDrafts.put(newDraft);
+      return;
+    }
 
     const unitCost = product.buyPrice || 0;
     const oldShop = product.shopStock || 0;
     const oldWarehouse = product.warehouseStock || 0;
 
     const newRow: CountRow = {
-      productId: Number(product.id),
+      productId: prodId,
       productName: product.name,
       barcode: product.barcode || '',
       oldShop,
@@ -147,7 +176,7 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
       draft: { ...draft, status: 'submitting' },
       submitProgress: {
         completed: 0,
-        total: draft.rows.filter((r: CountRow) => r.diffShop !== 0 || r.diffWarehouse !== 0).length,
+        total: draft.rows.length,
       },
     });
 
