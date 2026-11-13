@@ -51,8 +51,14 @@ type LedgerRow = {
 
 type ValuationData = {
   totalValue: number;
+  totalRetailValue?: number;
+  expectedProfit?: number;
+  marginPercent?: number;
   totalQty: number;
-  categoryBreakdown: Record<string, { qty: number; value: number }>;
+  categoryBreakdown: Record<
+    string,
+    { qty: number; value: number; retailValue?: number; profit?: number }
+  >;
 };
 
 type ParsedScrapDetails = {
@@ -910,24 +916,49 @@ export function StockOperations() {
           ) : valuationData ? (
             <div className="space-y-6">
               {/* Summary Cards */}
-              <div className="grid grid-cols-2 gap-6">
-                <div className="bg-slate-50 border border-slate-200/60 p-6 rounded-2xl">
-                  <span className="text-sm font-semibold text-slate-500 block">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl">
+                  <span className="text-xs font-semibold text-slate-500 block">
                     إجمالي كمية المخزون
                   </span>
-                  <span className="text-3xl font-extrabold text-slate-800 mt-2 block font-mono">
+                  <span className="text-2xl font-extrabold text-slate-800 mt-2 block font-mono">
                     {Number(valuationData.totalQty ?? 0).toLocaleString()}{' '}
-                    <span className="text-lg font-bold text-slate-500">حبة</span>
+                    <span className="text-sm font-bold text-slate-500">حبة</span>
                   </span>
                 </div>
-                <div className="bg-indigo-50/50 border border-indigo-100 p-6 rounded-2xl">
-                  <span className="text-sm font-semibold text-indigo-500 block">
-                    إجمالي قيمة الأصول المخزنية
+                <div className="bg-indigo-50/50 border border-indigo-100 p-5 rounded-2xl">
+                  <span className="text-xs font-semibold text-indigo-500 block">
+                    رأس المال المجمد (التكلفة)
                   </span>
-                  <span className="text-3xl font-extrabold text-indigo-700 mt-2 block font-mono">
+                  <span className="text-2xl font-extrabold text-indigo-700 mt-2 block font-mono">
                     {Number(valuationData.totalValue ?? 0).toLocaleString()}{' '}
-                    <span className="text-lg font-bold text-indigo-500">دج</span>
+                    <span className="text-sm font-bold text-indigo-500">دج</span>
                   </span>
+                </div>
+                <div className="bg-emerald-50/50 border border-emerald-100 p-5 rounded-2xl">
+                  <span className="text-xs font-semibold text-emerald-600 block">
+                    القيمة البيعية المتوقعة
+                  </span>
+                  <span className="text-2xl font-extrabold text-emerald-700 mt-2 block font-mono">
+                    {Number(
+                      valuationData.totalRetailValue ?? valuationData.totalValue ?? 0
+                    ).toLocaleString()}{' '}
+                    <span className="text-sm font-bold text-emerald-600">دج</span>
+                  </span>
+                </div>
+                <div className="bg-amber-50/50 border border-amber-100 p-5 rounded-2xl">
+                  <span className="text-xs font-semibold text-amber-600 block">
+                    الربح الإجمالي المتوقع
+                  </span>
+                  <span className="text-2xl font-extrabold text-amber-700 mt-2 block font-mono">
+                    {Number(valuationData.expectedProfit ?? 0).toLocaleString()}{' '}
+                    <span className="text-sm font-bold text-amber-600">دج</span>
+                  </span>
+                  {valuationData.marginPercent !== undefined && (
+                    <span className="text-xs font-bold text-amber-600 mt-1 block">
+                      الهامش: {valuationData.marginPercent}%
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -937,7 +968,10 @@ export function StockOperations() {
                 <div className="space-y-4">
                   {(
                     Object.entries(valuationData.categoryBreakdown || {}) as Array<
-                      [string, { qty: number; value: number }]
+                      [
+                        string,
+                        { qty: number; value: number; retailValue?: number; profit?: number },
+                      ]
                     >
                   ).map(([category, stats]) => {
                     const totalVal = Number(valuationData.totalValue ?? 0);
@@ -949,7 +983,10 @@ export function StockOperations() {
                         <div className="flex justify-between text-sm">
                           <span className="font-bold text-slate-700">{category}</span>
                           <span className="text-slate-500 font-mono">
-                            {statsQty} حبة | {statsValue.toLocaleString()} دج ({pct.toFixed(1)}%)
+                            {statsQty} حبة | تكلفة: {statsValue.toLocaleString()} دج
+                            {stats.retailValue !== undefined &&
+                              ` | بيع: ${stats.retailValue.toLocaleString()} دج`}{' '}
+                            ({pct.toFixed(1)}%)
                           </span>
                         </div>
                         <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">

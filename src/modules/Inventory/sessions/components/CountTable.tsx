@@ -83,10 +83,8 @@ export const CountTable: React.FC = () => {
             step="any"
             value={row.countedShop}
             onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
-              setActiveInput({ id: row.productId, field: 'countedShop' });
               e.target.select();
             }}
-            onBlur={() => setActiveInput(null)}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
               const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
               updateCount(row.productId, 'countedShop', isNaN(val) ? 0 : val);
@@ -103,10 +101,8 @@ export const CountTable: React.FC = () => {
             step="any"
             value={row.countedWarehouse}
             onFocus={(e: React.FocusEvent<HTMLInputElement>) => {
-              setActiveInput({ id: row.productId, field: 'countedWarehouse' });
               e.target.select();
             }}
-            onBlur={() => setActiveInput(null)}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
               const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
               updateCount(row.productId, 'countedWarehouse', isNaN(val) ? 0 : val);

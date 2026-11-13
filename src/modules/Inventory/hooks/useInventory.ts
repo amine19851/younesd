@@ -8,6 +8,7 @@ import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialo
 
 import { uuid } from '../../../lib/uuid';
 import { toCents } from '../../../core/financial/money';
+import { calculateInventoryValuation } from '../../../core/financial/inventoryMath';
 import { isLowStock, getProductThreshold } from '../sessions/logic/lowStock';
 
 type InventoryMutationResponse = {
@@ -289,11 +290,8 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
   // Derived Stats
   const stats = useMemo(() => {
     const totalItems = products.length;
-    const totalValuation = products.reduce(
-      (acc: number, item: Product) =>
-        acc + (item.buyPrice || 0) * ((item.shopStock || 0) + (item.warehouseStock || 0)),
-      0
-    );
+    const valuation = calculateInventoryValuation(products);
+    const totalValuation = valuation.totalCost;
     const lowStockCount = products.filter(isLowStock).length;
 
     const today = new Date();
