@@ -102,7 +102,7 @@ const CartItemRow = React.memo(
               }}
               title="تعديل السعر الفردي"
               aria-label={`تعديل السعر لـ ${item.name}`}
-              className="hover:text-indigo-600 hover:underline font-mono inline-flex items-center gap-1"
+              className="hover:text-indigo-600 hover:underline font-mono tabular-nums inline-flex items-center gap-1"
             >
               {item.sellPrice && itemPrice !== toInt(item.sellPrice) && (
                 <span className="line-through text-slate-400 text-[10px]">
@@ -125,7 +125,7 @@ const CartItemRow = React.memo(
                       : 'التحويل لسعر شبه الجملة أو الجملة'
                 }
                 aria-label={`تبديل وضع السعر لـ ${item.name}`}
-                className={`px-1.5 py-0.5 rounded text-[9px] font-bold transition-colors ${
+                className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
                   item.isWholesale
                     ? 'bg-amber-100 text-amber-800 border border-amber-200'
                     : item.isSemiWholesale
@@ -148,7 +148,7 @@ const CartItemRow = React.memo(
         </div>
 
         {/* Col 3: Quantity Controls */}
-        <div className="w-24 shrink-0 flex items-center justify-center gap-1">
+        <div className="w-28 shrink-0 flex items-center justify-center gap-1.5">
           <button
             onClick={e => {
               e.stopPropagation();
@@ -165,12 +165,12 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'تقليل الوزن (0.1 كغ)' : 'تقليل الكمية'}
             aria-label={`تقليل كمية ${item.name}`}
-            className="w-5 h-5 flex items-center justify-center rounded bg-slate-200/70 hover:bg-rose-100 text-slate-600 hover:text-rose-600 transition-colors"
+            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-600 active:scale-95 transition-all"
           >
             {(item.isScale ? Math.abs(item.qty) <= 0.1 : Math.abs(itemQty) <= 1) ? (
-              <Trash2 size={11} />
+              <Trash2 size={13} />
             ) : (
-              <Minus size={11} />
+              <Minus size={13} />
             )}
           </button>
           <button
@@ -180,7 +180,7 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'تعديل الوزن يدوياً' : 'تعديل الكمية يدوياً'}
             aria-label={`تعديل كمية ${item.name} يدوياً`}
-            className="font-mono font-black text-slate-800 hover:text-indigo-600 hover:underline min-w-[28px] text-center text-xs"
+            className="font-mono tabular-nums font-black text-slate-800 hover:text-indigo-600 hover:underline min-w-[28px] text-center text-xs px-1 py-1"
           >
             {item.isScale
               ? Math.abs(item.qty) < 1
@@ -202,16 +202,16 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'زيادة الوزن (0.1 كغ)' : 'زيادة الكمية'}
             aria-label={`زيادة كمية ${item.name}`}
-            className="w-5 h-5 flex items-center justify-center rounded bg-slate-200/70 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 transition-colors"
+            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 active:scale-95 transition-all"
           >
-            <Plus size={11} />
+            <Plus size={13} />
           </button>
         </div>
 
         {/* Col 4: Line Total */}
         <div className="w-20 shrink-0 text-left pl-1">
           <span
-            className={`font-mono font-black text-sm ${
+            className={`font-mono tabular-nums font-black text-sm ${
               isNegative ? 'text-red-600' : 'text-slate-900'
             }`}
           >
@@ -220,7 +220,7 @@ const CartItemRow = React.memo(
         </div>
 
         {/* Col 5: Direct Row Delete */}
-        <div className="w-6 shrink-0 text-center">
+        <div className="w-7 shrink-0 flex items-center justify-center">
           <button
             onClick={e => {
               e.stopPropagation();
@@ -229,9 +229,9 @@ const CartItemRow = React.memo(
             }}
             title="حذف هذا السطر (Delete)"
             aria-label={`حذف ${item.name} من السلة`}
-            className="text-slate-300 hover:text-rose-600 transition-colors p-1"
+            className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 transition-all"
           >
-            <Trash2 size={13} />
+            <Trash2 size={14} />
           </button>
         </div>
       </div>
@@ -448,9 +448,9 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       <div className="bg-slate-100/90 border-b border-slate-200 px-2 py-1 flex items-center text-[11px] font-black text-slate-500 shrink-0 select-none">
         <div className="w-6 shrink-0 text-center">#</div>
         <div className="flex-1 min-w-0 pr-2">السلعة</div>
-        <div className="w-24 shrink-0 text-center">الكمية</div>
+        <div className="w-28 shrink-0 text-center">الكمية</div>
         <div className="w-20 shrink-0 text-left">السعر</div>
-        <div className="w-6 shrink-0 text-center"></div>
+        <div className="w-7 shrink-0 text-center"></div>
       </div>
 
       {/* ── ZONE 3: High-Density Items Ledger (15+ Visible Rows) ───── */}
@@ -563,7 +563,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         </div>
         <div className="flex items-baseline justify-between">
           <span className="text-xs font-extrabold text-slate-300">المجموع الكلي:</span>
-          <div className="text-left font-mono">
+          <div className="text-left font-mono tabular-nums">
             <span
               className={`text-4xl font-black tracking-tight ${
                 isReturnMode ? 'text-rose-400' : 'text-emerald-400'

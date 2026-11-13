@@ -124,7 +124,7 @@ export function PaymentMethodsChart({ documents, isLoading }: PaymentMethodsChar
       ) : (
         <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
           {/* Donut Chart */}
-          <div className="h-56 w-full dir-ltr">
+          <div className="h-56 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie

@@ -58,7 +58,7 @@ describe('PaymentMethodsChart', () => {
       } as unknown as ErpDocument,
     ];
 
-    render(<PaymentMethodsChart documents={docs} isLoading={false} />);
+    const { container } = render(<PaymentMethodsChart documents={docs} isLoading={false} />);
 
     expect(screen.getByText('توزيع طرق التحصيل والسداد')).toBeDefined();
     expect(screen.getByText('دفع نقدي')).toBeDefined();
@@ -67,5 +67,7 @@ describe('PaymentMethodsChart', () => {
     expect(screen.getByText('50%')).toBeDefined();
     expect(screen.getByText('30%')).toBeDefined();
     expect(screen.getByText('20%')).toBeDefined();
+    const ltrContainer = container.querySelector('[dir="ltr"]');
+    expect(ltrContainer).not.toBeNull();
   });
 });

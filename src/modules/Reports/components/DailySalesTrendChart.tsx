@@ -83,7 +83,7 @@ export function DailySalesTrendChart({ documents, isLoading }: DailySalesTrendCh
           <p className="text-xs text-slate-500">اختر نطاقاً زمنياً أوسع لعرض المخطط</p>
         </div>
       ) : (
-        <div className="flex-1 h-64 w-full dir-ltr">
+        <div className="flex-1 h-64 w-full" dir="ltr">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
               <defs>

@@ -47,10 +47,12 @@ describe('DailySalesTrendChart', () => {
       } as unknown as ErpDocument,
     ];
 
-    render(<DailySalesTrendChart documents={docs} isLoading={false} />);
+    const { container } = render(<DailySalesTrendChart documents={docs} isLoading={false} />);
     expect(screen.getByText('مسار المبيعات اليومية')).toBeDefined();
     expect(
       screen.getByText('تطور صافي الإيرادات اليومية وحجم النشاط خلال الفترة المحددة')
     ).toBeDefined();
+    const ltrContainer = container.querySelector('[dir="ltr"]');
+    expect(ltrContainer).not.toBeNull();
   });
 });
