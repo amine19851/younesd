@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 // Expose safe APIs to the renderer process
 contextBridge.exposeInMainWorld('electron', {
@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('electron', {
   // For example, to send messages to main process:
   send: (channel, data) => {
     // whitelist channels
-    let validChannels = ['toMain'];
+    let validChannels = ['toMain', 'window:set-fullscreen', 'window:set-mode'];
     if (validChannels.includes(channel)) {
       ipcRenderer.send(channel, data);
     }
@@ -17,6 +17,28 @@ contextBridge.exposeInMainWorld('electron', {
       // Deliberately strip event as it includes `sender`
       ipcRenderer.on(channel, (event, ...args) => func(...args));
     }
+  },
+  setZoomFactor: factor => {
+    try {
+      if (typeof factor === 'number' && factor >= 0.5 && factor <= 2.0) {
+        webFrame.setZoomFactor(factor);
+      }
+    } catch {
+      /* ignore */
+    }
+  },
+  getZoomFactor: () => {
+    try {
+      return webFrame.getZoomFactor();
+    } catch {
+      return 1.0;
+    }
+  },
+  setFullscreen: isFullscreen => {
+    ipcRenderer.send('window:set-fullscreen', Boolean(isFullscreen));
+  },
+  setWindowMode: mode => {
+    ipcRenderer.send('window:set-mode', String(mode));
   },
   // Basic environment info
   versions: {

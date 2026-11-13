@@ -34,6 +34,7 @@ const CustomerDisplay = lazy(() => import('./components/CustomerDisplay'));
 import { usePersistedState } from './hooks/usePersistedState';
 import { useStore, type AppState } from './store/useStore';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
+import { useDisplaySettings } from './shared/utils/displaySettings';
 import { migrateFromLocalStorage } from './db/migration';
 import { migrateTreasuryFromLocalStorage } from './core/sync/treasuryMigration';
 
@@ -191,6 +192,7 @@ function DataDoctor() {
 }
 
 function App() {
+  useDisplaySettings();
   const user = useStore(state => state.currentUser);
   const logout = useStore(state => state.logout);
   const fetchSession = useStore(state => state.fetchSession);

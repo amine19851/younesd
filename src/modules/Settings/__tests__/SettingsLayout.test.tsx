@@ -9,6 +9,7 @@ describe('SettingsLayout', () => {
     expect(screen.getAllByText('الضرائب والرسوم')[0]).toBeTruthy();
     expect(screen.getByText('الأجهزة والطابعات')).toBeTruthy();
     expect(screen.getByText('الورديات والصلاحيات')).toBeTruthy();
+    expect(screen.getByText('الشاشة والعرض')).toBeTruthy();
   });
 
   it('navigates between tabs', () => {
@@ -22,5 +23,9 @@ describe('SettingsLayout', () => {
 
     // Taxes page should be shown
     expect(screen.getByText('الضرائب والرسوم', { selector: 'h2' })).toBeTruthy();
+
+    // Click on Display settings tab
+    fireEvent.click(screen.getByText('الشاشة والعرض', { selector: 'span' }));
+    expect(screen.getByText('إعدادات الشاشة ومقاسات العرض', { selector: 'h2' })).toBeTruthy();
   });
 });
