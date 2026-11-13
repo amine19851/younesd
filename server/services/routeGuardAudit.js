@@ -25,26 +25,30 @@ const getUnguardedRoutes = router => {
   const unguardedRoutes = [];
 
   const extractRoutes = (routerObj, prefix = '') => {
+    if (!routerObj || !Array.isArray(routerObj.stack)) return;
     routerObj.stack.forEach(layer => {
+      if (!layer) return;
       if (layer.route) {
-        const path = prefix + layer.route.path;
-        const methods = Object.keys(layer.route.methods);
-        const middlewares = layer.route.stack.map(s => {
-          if (s.name && s.name !== '<anonymous>') return s.name;
-          if (s.handle && typeof s.handle === 'function') {
-            const code = s.handle.toString();
-            if (code.includes('req.user.role') || code.includes('requireRole'))
-              return 'requireRole';
-          }
-          return s.name || '';
-        });
+        const path = prefix + (layer.route.path || '');
+        const methods = Object.keys(layer.route.methods || {});
+        const middlewares = Array.isArray(layer.route.stack)
+          ? layer.route.stack.map(s => {
+              if (s.name && s.name !== '<anonymous>') return s.name;
+              if (s.handle && typeof s.handle === 'function') {
+                const code = s.handle.toString();
+                if (code.includes('req.user.role') || code.includes('requireRole'))
+                  return 'requireRole';
+              }
+              return s.name || '';
+            })
+          : [];
 
         methods.forEach(method => {
           if (isUnguardedMutatingRoute(path, method, middlewares)) {
             unguardedRoutes.push(`${method.toUpperCase()} ${path}`);
           }
         });
-      } else if (layer.name === 'router' && layer.handle.stack) {
+      } else if (layer.name === 'router' && layer.handle && Array.isArray(layer.handle.stack)) {
         let nextPrefix = prefix;
         if (layer.regexp) {
           const str = layer.regexp.toString();

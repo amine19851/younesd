@@ -99,7 +99,7 @@ function sendTcpData(host, port, buffer, timeoutMs = 4000) {
  * POST /api/hardware/print
  * Sends raw ESC/POS bytes to network printer.
  */
-router.post('/print', async (req, res) => {
+router.post('/print', requireRole('admin', 'manager', 'cashier'), async (req, res) => {
   try {
     const { ip, port: rawPort, data, encoding = 'base64' } = req.body;
 
@@ -198,7 +198,7 @@ router.post('/open-drawer', requireRole('admin', 'manager', 'cashier'), async (r
  * POST /api/hardware/test-connection
  * Quick TCP ping to check if printer port is accepting connections.
  */
-router.post('/test-connection', (req, res) => {
+router.post('/test-connection', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   const { ip, port: rawPort } = req.body;
 
   if (!ip || !isValidHost(ip)) {

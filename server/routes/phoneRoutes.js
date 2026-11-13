@@ -114,7 +114,7 @@ router.post('/phone/remote-lock', requireRole('admin'), (req, res) => {
 });
 
 // 🚀 جلب حالة قفل الكاشير الحالية
-router.get('/phone/remote-status', (req, res) => {
+router.get('/phone/remote-status', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   res.json({ locked: isPOSLocked });
 });
 

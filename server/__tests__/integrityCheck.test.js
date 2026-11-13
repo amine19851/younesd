@@ -133,6 +133,65 @@ describe('Integrity Check Module', () => {
     expect(check.samples[0]).toBe('DOC-ORPHAN');
   });
 
+  it('8b ledger_orphan_ref accepts inventory_adjustments idempotencyKey', () => {
+    db.prepare(
+      "INSERT INTO inventory_adjustments (id, productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, reason, idempotencyKey) VALUES (99, 1, 0, 0, 1, 0, 1, 0, 10, 'Test', 'KEY-123')"
+    ).run();
+    db.prepare(
+      "INSERT INTO ledger (id, documentRef, debitCents, creditCents) VALUES ('L2', 'DOC-ORPHAN-XYZ', 1000, 1000)"
+    ).run();
+    db.prepare(
+      "INSERT INTO ledger (id, documentRef, debitCents, creditCents) VALUES ('L3', 'ADJ-KEY-123', 1000, 1000)"
+    ).run();
+    const res = runIntegrityChecks(db, {
+      backupStatus: { lastBackupAt: new Date().toISOString() },
+    });
+    const check = res.checks.find(c => c.id === 'ledger_orphan_ref');
+    expect(check.status).toBe('fail');
+    expect(check.samples).toContain('DOC-ORPHAN-XYZ');
+    expect(check.samples).not.toContain('ADJ-KEY-123');
+  });
+
+  it('cancelled_sale_live_effects does not flag balanced reversals', () => {
+    db.prepare(
+      "INSERT INTO products (id, name, shopStock, warehouseStock) VALUES (1, 'P1', 10, 5)"
+    ).run();
+    db.prepare(
+      "INSERT INTO documents (id, type, status, details) VALUES ('DOC-CANCELLED-BAL', 'sale', 'cancelled', '{}')"
+    ).run();
+    db.prepare(
+      "INSERT INTO ledger (id, documentRef, account, debitCents, creditCents) VALUES ('L-C1', 'DOC-CANCELLED-BAL', 'Cash', 1000, 0)"
+    ).run();
+    db.prepare(
+      "INSERT INTO ledger (id, documentRef, account, debitCents, creditCents) VALUES ('L-C2', 'DOC-CANCELLED-BAL', 'Cash', 0, 1000)"
+    ).run();
+    db.prepare(
+      "INSERT INTO stock_ledger (id, product_id, location, qty_change, valuation_rate, voucher_type, voucher_ref) VALUES (101, 1, 'shop', -2, 0, 'sale', 'DOC-CANCELLED-BAL')"
+    ).run();
+    db.prepare(
+      "INSERT INTO stock_ledger (id, product_id, location, qty_change, valuation_rate, voucher_type, voucher_ref) VALUES (102, 1, 'shop', 2, 0, 'reversal', 'DOC-CANCELLED-BAL')"
+    ).run();
+    const res = runIntegrityChecks(db, {
+      backupStatus: { lastBackupAt: new Date().toISOString() },
+    });
+    const check = res.checks.find(c => c.id === 'cancelled_sale_live_effects');
+    expect(check.samples).not.toContain('DOC-CANCELLED-BAL');
+  });
+
+  it('cancelled_sale_live_effects flags unbalanced cancelled sale', () => {
+    db.prepare(
+      "INSERT INTO documents (id, type, status, details) VALUES ('DOC-CANCELLED-UNBAL', 'sale', 'cancelled', '{}')"
+    ).run();
+    db.prepare(
+      "INSERT INTO ledger (id, documentRef, account, debitCents, creditCents) VALUES ('L-U1', 'DOC-CANCELLED-UNBAL', 'Cash', 1000, 0)"
+    ).run();
+    const res = runIntegrityChecks(db, {
+      backupStatus: { lastBackupAt: new Date().toISOString() },
+    });
+    const check = res.checks.find(c => c.id === 'cancelled_sale_live_effects');
+    expect(check.samples).toContain('DOC-CANCELLED-UNBAL');
+  });
+
   it('9 sale_without_stock_ledger', () => {
     db.prepare(
       "INSERT INTO documents (id, type, status, details) VALUES ('DOC-4', 'sale', 'posted', '{\"cart\":[1]}')"
