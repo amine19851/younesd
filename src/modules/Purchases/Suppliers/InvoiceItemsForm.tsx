@@ -89,7 +89,7 @@ export default function InvoiceItemsForm({
 
   return (
     <div dir="rtl" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-2xl">
+      <div className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
         <h2 className="mb-4 text-lg font-black">إدخال بنود الفاتورة</h2>
 
         <div className="mb-3 max-h-80 space-y-2 overflow-y-auto">

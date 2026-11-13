@@ -547,7 +547,7 @@ export default function POSModule({
             {heldCarts.length > 0 && (
               <span
                 data-testid="held-carts-badge"
-                className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-black text-slate-950"
+                className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-slate-950"
               >
                 {heldCarts.length}
               </span>
@@ -719,70 +719,70 @@ export default function POSModule({
       <div className="w-full h-7 shrink-0 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-4 px-3 text-[11px] text-slate-300 font-bold select-none overflow-x-auto whitespace-nowrap z-20">
         <div className="flex items-center gap-3 shrink-0">
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-emerald-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-emerald-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               Enter
             </kbd>
             <span>إتمام البيع</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-violet-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-violet-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F4
             </kbd>
             <span>دفع مفصّل</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-sky-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-sky-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F1/F2
             </kbd>
             <span>الكمية (+/-)</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-rose-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-rose-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F3
             </kbd>
             <span>وضع الإرجاع</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-indigo-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-indigo-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F5
             </kbd>
             <span>تحديد زبون</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-purple-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-purple-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F6
             </kbd>
             <span>خصم السلة</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-teal-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-teal-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F7
             </kbd>
             <span>حركة الصندوق</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F8
             </kbd>
             <span>تعليق السلة</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-neutral-300 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-neutral-300 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F9
             </kbd>
             <span>السلات المعلقة</span>
             {heldCarts.length > 0 && (
               <span
                 data-testid="bottom-held-carts-badge"
-                className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.2 text-[9px] font-black text-slate-950"
+                className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] font-black text-slate-950"
               >
                 {heldCarts.length}
               </span>
@@ -790,21 +790,21 @@ export default function POSModule({
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-yellow-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-yellow-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               F10
             </kbd>
             <span>{currentShift ? 'إغلاق الوردية' : 'فتح وردية'}</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-red-400 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-red-400 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               Del
             </kbd>
             <span>حذف سلعة</span>
           </span>
           <span className="text-slate-700">|</span>
           <span className="flex items-center gap-1">
-            <kbd className="bg-slate-800 text-slate-300 px-1.5 py-0.2 rounded border border-slate-700 font-mono text-[10px]">
+            <kbd className="bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded border border-slate-700 font-mono text-[10px]">
               Esc
             </kbd>
             <span>إفراغ السلة</span>

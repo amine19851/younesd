@@ -184,7 +184,7 @@ export function OutboxManagerModal({ isOpen, onClose, lang = 'ar' }: OutboxManag
     >
       <div className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[90vh] overflow-hidden">
         {/* Header */}
-        <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-850">
+        <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800">
           <div className="flex items-center gap-3">
             <div className="p-3 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-2xl">
               <Database className="w-6 h-6" />
@@ -332,7 +332,7 @@ export function OutboxManagerModal({ isOpen, onClose, lang = 'ar' }: OutboxManag
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850 flex justify-end">
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800 flex justify-end">
           <button
             onClick={onClose}
             className="px-5 py-2 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-sm font-bold transition-colors"
