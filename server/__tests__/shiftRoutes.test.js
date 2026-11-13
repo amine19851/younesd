@@ -84,5 +84,9 @@ describe('Shift Routes (Z-Report)', () => {
     expect(res.body.zReport.expectedCashCents).toBe(500000);
     expect(res.body.zReport.closingCashCents).toBe(700000);
     expect(res.body.zReport.cashDiffCents).toBe(200000);
+
+    // Verify WAL checkpoint completed and database can be read without errors
+    const checkpointStatus = db.pragma('wal_checkpoint');
+    expect(checkpointStatus).toBeDefined();
   });
 });

@@ -96,6 +96,14 @@ shiftRouter.post('/:id/close', requirePermission('shift:close'), (req, res) => {
   try {
     const result = closeShift(db, req.user, req.params.id, 0, parsed.value);
     if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 404).json(result);
+
+    // Synchronize WAL journal pages to main database on shift close to truncate WAL file
+    try {
+      db.pragma('wal_checkpoint(TRUNCATE)');
+    } catch {
+      // Non-fatal WAL checkpoint failure, do not block response
+    }
+
     res.status(200).json({ success: true, zReport: result.zReport });
   } catch (err) {
     if (err instanceof InvalidAmountError) {

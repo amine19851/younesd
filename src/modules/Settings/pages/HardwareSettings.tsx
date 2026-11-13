@@ -3,6 +3,7 @@ import { useStore } from '../../../store/useStore';
 import { Printer, Zap, Wifi, Save, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiFetch } from '../../../api/client';
+import { EscposBuilder } from '../../../core/hardware/escpos';
 
 export default function HardwareSettings() {
   const settings = useStore(state => state.settings);
@@ -20,6 +21,7 @@ export default function HardwareSettings() {
     printerPort: Number(settings.printerPort ?? 9100),
     autoPrintInvoice: Boolean(settings.autoPrintInvoice),
     autoOpenDrawer: Boolean(settings.autoOpenDrawer),
+    arabicRasterMode: Boolean(settings.arabicRasterMode),
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -36,6 +38,7 @@ export default function HardwareSettings() {
         printerPort: Number(settings.printerPort ?? 9100),
         autoPrintInvoice: Boolean(settings.autoPrintInvoice),
         autoOpenDrawer: Boolean(settings.autoOpenDrawer),
+        arabicRasterMode: Boolean(settings.arabicRasterMode),
       });
     }
     setIsSaving(false);
@@ -45,8 +48,30 @@ export default function HardwareSettings() {
     setTestingPrint(true);
     try {
       if (form.printMode === 'escpos_network') {
-        const cutCommand = String.fromCharCode(0x1d, 0x56, 0x00);
-        const dummyReceipt = btoa('TEST PRINT - SUPERPOS\n\n\n' + cutCommand);
+        const builder = new EscposBuilder();
+        if (form.arabicRasterMode && typeof document !== 'undefined') {
+          const canvas = document.createElement('canvas');
+          canvas.width = form.paperSize === '58mm' ? 384 : 576;
+          canvas.height = 120;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#000000';
+            ctx.font = 'bold 22px Arial, Tahoma, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.direction = 'rtl';
+            ctx.fillText('تجربة طباعة - سوبر بوس', canvas.width / 2, 45);
+            ctx.font = '16px Arial, Tahoma, sans-serif';
+            ctx.fillText('طباعة نقطية عربية فائقة الوضوح (Bitmap Raster)', canvas.width / 2, 80);
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            builder.fromRgba(imgData.data, canvas.width, canvas.height);
+          }
+        } else {
+          builder.align('center').bold(true).text('TEST PRINT - SUPERPOS\n\n');
+        }
+        builder.feed(2).cut();
+        const dummyReceipt = builder.toBase64();
         const res = await apiFetch<{ success: boolean; message?: string; error?: string }>(
           '/api/hardware/print',
           {
@@ -265,6 +290,23 @@ export default function HardwareSettings() {
             <span className="text-sm font-medium text-slate-700">
               فتح درج النقود تلقائياً عند الدفع
             </span>
+          </label>
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.arabicRasterMode}
+              onChange={e => setForm(prev => ({ ...prev, arabicRasterMode: e.target.checked }))}
+              className="mt-1 w-5 h-5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="text-sm font-medium text-slate-700">
+                طباعة النصوص العربية بنمط الرسوم النقطية (Bitmap Raster)
+              </span>
+              <p className="text-xs text-slate-500 mt-0.5">
+                تفعيل المعالجة الرسومية للنصوص العربية لحل مشكلة الحروف المتقطعة أو المعكوسة وضمان
+                توافق 100% مع كافة الطابعات الحرارية.
+              </p>
+            </div>
           </label>
         </div>
 
