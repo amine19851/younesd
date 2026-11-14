@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 261,
-  "tests": 1635,
+  "testFiles": 280,
+  "tests": 1755,
   "coverage": {
-    "lines": 73.06,
-    "statements": 72.12,
-    "functions": 66.96,
-    "branches": 62.43
+    "lines": 74.09,
+    "statements": 73.16,
+    "functions": 67.81,
+    "branches": 63.41
   },
   "coverageTolerance": 0.85,
-  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests) ; tightened after Q-31-1 (PIN policy tests) ; tightened after Q-30 (integrity check tests); tightened after Q-68 (CartPanel price units tests); tightened after Q-41 (invoice cancel reversal tests); tightened after Wave 5 T2 (checkout coverage, CustomerSelectModal, ProductGrid, ErrorBoundary, Assets, Loans, Expenses, CustomersList pagination); tightened after UX-01 (PR #251, owner approved); tightened after POS review fixes wave 2b (owner approved); tightened after Wave 10 optional Algerian denomination counter (owner approved); tightened after Wave 13A admin/finance/reports UI fixes"
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests) ; tightened after Q-31-1 (PIN policy tests) ; tightened after Q-30 (integrity check tests); tightened after Q-68 (CartPanel price units tests); tightened after Q-41 (invoice cancel reversal tests); tightened after Wave 5 T2 (checkout coverage, CustomerSelectModal, ProductGrid, ErrorBoundary, Assets, Loans, Expenses, CustomersList pagination); tightened after UX-01 (PR #251, owner approved); tightened after POS review fixes wave 2b (owner approved); tightened after Wave 10 optional Algerian denomination counter (owner approved); tightened after Wave 13A admin/finance/reports UI fixes; tightened after Wave 23 reports, hardware, and admin guards (owner approved)"
 }

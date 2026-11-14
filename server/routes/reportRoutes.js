@@ -2,7 +2,15 @@ const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
-const { readMoneyCents, fromCents, readJsonMoneyCents, mulCents } = require('../money');
+const {
+  readMoneyCents,
+  fromCents,
+  toCents,
+  subCents,
+  readJsonMoneyCents,
+  mulCents,
+} = require('../money');
+const { allocateDiscountCents } = require('../discountAllocation');
 const { calculateProfit, getTodayAlgiers, getAlgiersDate } = require('../services/profitService');
 
 function getRange(req) {
@@ -29,7 +37,8 @@ router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => 
       SELECT id, name, barcode, category, shopStock, warehouseStock, minStock, buyPrice, sellPrice,
              (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) AS totalStock
       FROM products
-      WHERE (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
+      WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+        AND (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
         WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
         ELSE 10
       END
@@ -46,14 +55,19 @@ router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => 
 router.get('/reports/valuation', requireRole('admin', 'manager'), (req, res) => {
   try {
     const products = db
-      .prepare('SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products')
+      .prepare(
+        "SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
+      )
       .all();
     let totalValueCents = 0,
       totalQty = 0;
     const byCategoryCents = {};
     for (const p of products) {
-      const qty = (p.shopStock || 0) + (p.warehouseStock || 0);
-      const valCents = qty * readMoneyCents(p, 'buyPriceCents', 'buyPrice');
+      const rawQty = (p.shopStock || 0) + (p.warehouseStock || 0);
+      // IAS 2: inventory asset valuation reflects physical stock on hand
+      const qty = Math.max(0, rawQty);
+      const unitBuyPriceCents = readMoneyCents(p, 'buyPriceCents', 'buyPrice');
+      const valCents = mulCents(unitBuyPriceCents, qty);
       totalValueCents += valCents;
       totalQty += qty;
       const c = p.category || 'غير مصنف';
@@ -158,7 +172,12 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
     const sortBy = String(req.query.sortBy || req.query.sort || 'profit');
     const sales = db
       .prepare(
-        "SELECT id, date, details FROM documents WHERE type='sale' AND (status IS NULL OR status != 'cancelled') AND date >= ? AND date < ?"
+        `SELECT id, date, details, metadata 
+         FROM documents 
+         WHERE type = 'sale' 
+           AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
+           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND date >= ? AND date < ?`
       )
       .all(candidateFrom, candidateTo);
     const map = {};
@@ -177,9 +196,65 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
           err.message
         );
         corruptedDataCount++;
+        continue;
       }
       const cart = Array.isArray(d) ? d : d.cart || [];
-      for (const it of cart) {
+      if (cart.length === 0) continue;
+
+      const hasEffectiveTotals = cart.every(
+        item =>
+          item.effectiveLineTotalCents != null && Number.isInteger(item.effectiveLineTotalCents)
+      );
+
+      let lineRevenuesCents = [];
+      if (hasEffectiveTotals) {
+        lineRevenuesCents = cart.map(item => item.effectiveLineTotalCents);
+      } else {
+        const subtotals = cart.map(item => {
+          const qty = Number(item.qty) || 0;
+          const priceCents = readJsonMoneyCents(item, 'priceCents', 'price');
+          return mulCents(priceCents, qty);
+        });
+
+        const docDiscountCents =
+          d.discountCents != null
+            ? d.discountCents
+            : d.globalDiscountCents != null
+              ? d.globalDiscountCents
+              : d.globalDiscount != null
+                ? toCents(d.globalDiscount)
+                : 0;
+
+        let allocatedDiscounts = [];
+        if (docDiscountCents > 0) {
+          try {
+            allocatedDiscounts = allocateDiscountCents(subtotals, docDiscountCents);
+          } catch {
+            allocatedDiscounts = new Array(cart.length).fill(0);
+          }
+        } else {
+          allocatedDiscounts = new Array(cart.length).fill(0);
+        }
+
+        lineRevenuesCents = cart.map((item, idx) => {
+          const lineGross = subtotals[idx];
+          if (item.discountAllocCents != null && Number.isInteger(item.discountAllocCents)) {
+            return subCents(lineGross, item.discountAllocCents);
+          }
+          if (item.discountCents != null && Number.isInteger(item.discountCents)) {
+            return subCents(lineGross, item.discountCents);
+          }
+          if (item.discount != null && Number.isFinite(Number(item.discount))) {
+            return subCents(lineGross, toCents(Number(item.discount)));
+          }
+          return subCents(lineGross, allocatedDiscounts[idx] || 0);
+        });
+      }
+
+      for (let i = 0; i < cart.length; i++) {
+        const it = cart[i];
+        const qty = Number(it.qty) || 0;
+        if (qty <= 0) continue;
         const key = String(it.id != null ? it.id : it.name);
         map[key] = map[key] || {
           id: it.id,
@@ -188,21 +263,72 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
           revenueCents: 0,
           profitCents: 0,
         };
-        const qty = Number(it.qty) || 0;
         map[key].qty += qty;
-        const linePriceCents = readJsonMoneyCents(it, 'priceCents', 'price');
+        const revenueCents = lineRevenuesCents[i] || 0;
         const lineCostCents = readJsonMoneyCents(it, 'costCents', 'cost');
-        const revenueCents = mulCents(linePriceCents, qty);
         const cogsCents = mulCents(lineCostCents, qty);
         map[key].revenueCents += revenueCents;
         map[key].profitCents += revenueCents - cogsCents;
       }
     }
-    const items = Object.values(map).map(item => ({
-      ...item,
-      revenue: fromCents(item.revenueCents),
-      profit: fromCents(item.profitCents),
-    }));
+
+    // Deduct returns within the selected date window
+    const returns = db
+      .prepare(
+        `SELECT id, date, details, metadata 
+         FROM documents 
+         WHERE type = 'return' 
+           AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
+           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND date >= ? AND date < ?`
+      )
+      .all(candidateFrom, candidateTo);
+
+    for (const row of returns) {
+      const algiersDate = getAlgiersDate(row.date);
+      if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
+        continue;
+      }
+      let d = {};
+      try {
+        d = JSON.parse(row.details || '{}');
+      } catch (err) {
+        console.error(
+          `[REPORT] JSON parse error in return document ${row.id || 'unknown'}:`,
+          err.message
+        );
+        corruptedDataCount++;
+        continue;
+      }
+      const items = Array.isArray(d) ? d : d.items || [];
+      for (const it of items) {
+        const key = String(it.productId != null ? it.productId : it.id != null ? it.id : it.name);
+        if (!map[key]) {
+          map[key] = {
+            id: it.productId != null ? it.productId : it.id,
+            name: it.name || it.productName || '—',
+            qty: 0,
+            revenueCents: 0,
+            profitCents: 0,
+          };
+        }
+        const qty = Number(it.qty) || 0;
+        const lineRefundCents = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
+        const lineCogsCents = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
+
+        map[key].qty -= qty;
+        map[key].revenueCents -= lineRefundCents;
+        map[key].profitCents -= lineRefundCents - lineCogsCents;
+      }
+    }
+
+    const items = Object.values(map)
+      .filter(item => item.qty > 0)
+      .map(item => ({
+        ...item,
+        revenue: fromCents(item.revenueCents),
+        profit: fromCents(item.profitCents),
+      }));
 
     // Sort toggle (quantity / revenue / profit) applied BEFORE truncating to top N (default = profit)
     if (sortBy === 'revenue') {

@@ -11,6 +11,26 @@ const { requireRole } = require('../middleware/auth');
 const { logAudit } = require('../services/auditService');
 const router = express.Router();
 
+const DISALLOWED_PORTS = [
+  21, // FTP
+  22, // SSH
+  23, // Telnet
+  25, // SMTP
+  53, // DNS
+  80, // HTTP
+  110, // POP3
+  143, // IMAP
+  443, // HTTPS
+  445, // SMB
+  1433, // MSSQL
+  1521, // Oracle
+  3306, // MySQL
+  5432, // PostgreSQL
+  6379, // Redis
+  8080, // Web Proxy / HTTP Alt
+  27017, // MongoDB
+];
+
 let _io = null;
 const setIo = instance => {
   _io = instance;
@@ -118,6 +138,12 @@ router.post('/print', requireRole('admin', 'manager', 'cashier'), async (req, re
     }
 
     const port = parsePort(rawPort, 9100);
+    if (DISALLOWED_PORTS.includes(port)) {
+      return res.status(400).json({
+        success: false,
+        error: `المنفذ المحدد (${port}) غير مسموح به لأجهزة الطباعة (Port not allowed)`,
+      });
+    }
 
     let buffer;
     if (encoding === 'base64') {
@@ -167,26 +193,46 @@ router.post('/open-drawer', requireRole('admin', 'manager', 'cashier'), async (r
     }
 
     const port = parsePort(rawPort, 9100);
+    if (DISALLOWED_PORTS.includes(port)) {
+      return res.status(400).json({
+        success: false,
+        error: `المنفذ المحدد (${port}) غير مسموح به لأجهزة الطباعة (Port not allowed)`,
+      });
+    }
+
     const pinVal = pin === 5 ? 0x01 : 0x00;
     // ESC p m t1 t2 (Pin, 50ms ON, 500ms OFF)
     const drawerPulse = Buffer.from([0x1b, 0x70, pinVal, 0x19, 0xfa]);
 
-    await sendTcpData(ip.trim(), port, drawerPulse, 3000);
-
+    // Audit drawer opening command prior to network I/O
     logAudit(
       req.user?.username || req.user?.id || 'system',
       'CASH_DRAWER_OPEN',
       'hardware',
       ip.trim(),
-      { port, pin, reason },
+      { port, pin, reason, status: 'initiated' },
       req.ip
     );
+
+    await sendTcpData(ip.trim(), port, drawerPulse, 3000);
 
     return res.json({
       success: true,
       message: 'تم إرسال نبضة فتح درج النقد (Cash drawer kick sent)',
     });
   } catch (err) {
+    try {
+      logAudit(
+        req.user?.username || req.user?.id || 'system',
+        'CASH_DRAWER_OPEN_FAILED',
+        'hardware',
+        (req.body?.ip || '').trim() || 'unknown',
+        { error: err.message, reason: req.body?.reason },
+        req.ip
+      );
+    } catch {
+      // ignore secondary audit failures
+    }
     return res.status(502).json({
       success: false,
       error: `فشل فتح درج النقد: ${err.message}`,
@@ -209,6 +255,12 @@ router.post('/test-connection', requireRole('admin', 'manager', 'cashier'), (req
   }
 
   const port = parsePort(rawPort, 9100);
+  if (DISALLOWED_PORTS.includes(port)) {
+    return res.status(400).json({
+      success: false,
+      error: `المنفذ المحدد (${port}) غير مسموح به لأجهزة الطباعة (Port not allowed)`,
+    });
+  }
   const startTime = Date.now();
   const socket = new net.Socket();
   let finished = false;

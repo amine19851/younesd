@@ -220,6 +220,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
        FROM documents 
        WHERE type = 'return' 
          AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
+         AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
          AND date >= ? AND date < ?`
     )
     .all(candidateFrom, candidateTo);
@@ -267,7 +268,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
   try {
     const expenseRows = targetDb
       .prepare(
-        `SELECT id, amountCents, date 
+        `SELECT id, amount, amountCents, date 
          FROM expenses 
          WHERE date >= ? AND date < ?`
       )
@@ -278,15 +279,17 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
         continue;
       }
-      totalExpensesCents += row.amountCents || 0;
+      totalExpensesCents +=
+        row.amountCents != null && row.amountCents > 0 ? row.amountCents : toCents(row.amount || 0);
     }
   } catch {
     // ignore if table not present in test db
   }
 
-  // 4. Supplier Purchases in the period (for cash flow reference)
+  // 4. Purchases in the period (for cash flow reference)
   let totalPurchasesCents = 0;
   try {
+    // 4a. Supplier invoices
     const purchaseRows = targetDb
       .prepare(
         `SELECT totalAmountCents, date, status 
@@ -302,6 +305,32 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
         continue;
       }
       totalPurchasesCents += row.totalAmountCents || 0;
+    }
+  } catch {
+    // ignore if table not present in test db
+  }
+
+  try {
+    // 4b. Direct POS purchases recorded in documents
+    const docPurchaseRows = targetDb
+      .prepare(
+        `SELECT id, type, date, amount, amountCents, status, metadata 
+         FROM documents 
+         WHERE type = 'purchase' 
+           AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
+           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND (json_extract(metadata, '$.supplierInvoiceId') IS NULL)
+           AND date >= ? AND date < ?`
+      )
+      .all(candidateFrom, candidateTo);
+
+    for (const row of docPurchaseRows) {
+      const algiersDate = getAlgiersDate(row.date);
+      if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
+        continue;
+      }
+      totalPurchasesCents +=
+        row.amountCents != null && row.amountCents > 0 ? row.amountCents : toCents(row.amount || 0);
     }
   } catch {
     // ignore if table not present in test db
