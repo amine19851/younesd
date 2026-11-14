@@ -67,8 +67,30 @@ router.put('/users/:id', (req, res) => {
     const user = db.prepare('SELECT * FROM app_users WHERE id = ?').get(id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    if (user.username === 'admin' && (role !== 'admin' || status !== 'active')) {
+    if (
+      user.username === 'admin' &&
+      ((role && role !== 'admin') || (status && status !== 'active'))
+    ) {
       return res.status(400).json({ error: 'Cannot downgrade or disable the main admin account' });
+    }
+
+    // Dynamic guard: prevent downgrading or disabling the last remaining active admin
+    const willBeInactiveOrNonAdmin = (role && role !== 'admin') || (status && status !== 'active');
+
+    if (user.role === 'admin' && willBeInactiveOrNonAdmin) {
+      const remainingAdminsCount =
+        db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM app_users WHERE role = 'admin' AND status = 'active' AND id != ?"
+          )
+          .get(id)?.count || 0;
+      if (remainingAdminsCount < 1) {
+        return res.status(400).json({
+          error:
+            'لا يمكن تعطيل أو خفض رتبة المسؤول النشط الوحيد في النظام (Cannot downgrade or disable the last remaining active admin)',
+          code: 'LAST_ADMIN_PROTECTION',
+        });
+      }
     }
 
     let updates = [];
@@ -116,11 +138,30 @@ router.put('/users/:id', (req, res) => {
 router.delete('/users/:id', (req, res) => {
   try {
     const id = req.params.id;
-    const user = db.prepare('SELECT username FROM app_users WHERE id = ?').get(id);
+    const user = db
+      .prepare('SELECT id, username, role, status FROM app_users WHERE id = ?')
+      .get(id);
 
     if (!user) return res.status(404).json({ error: 'User not found' });
     if (user.username === 'admin') {
       return res.status(400).json({ error: 'Cannot delete the main admin account' });
+    }
+
+    // Dynamic guard: prevent deleting the last remaining active admin
+    if (user.role === 'admin') {
+      const remainingAdminsCount =
+        db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM app_users WHERE role = 'admin' AND status = 'active' AND id != ?"
+          )
+          .get(id)?.count || 0;
+      if (remainingAdminsCount < 1) {
+        return res.status(400).json({
+          error:
+            'لا يمكن حذف المسؤول النشط الوحيد المتبقي في النظام (Cannot delete the last remaining active admin)',
+          code: 'LAST_ADMIN_PROTECTION',
+        });
+      }
     }
 
     // Cannot delete yourself
