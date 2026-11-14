@@ -95,9 +95,17 @@ export function applyDisplayConfig(config: DisplayConfig): void {
     Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, config.zoomFactor || 1.0)).toFixed(2)
   );
 
-  // 1. Apply style zoom to document root (CSS zoom supported in Chromium / Electron / WebKit)
+  // 1. Apply style zoom to document root for web environments (avoiding double-zoom in Electron)
   try {
-    (document.documentElement.style as unknown as { zoom?: string }).zoom = String(factor);
+    const isElectronWithZoom =
+      typeof window !== 'undefined' &&
+      Boolean(window.electron && typeof window.electron.setZoomFactor === 'function');
+
+    if (isElectronWithZoom) {
+      (document.documentElement.style as unknown as { zoom?: string }).zoom = '1';
+    } else {
+      (document.documentElement.style as unknown as { zoom?: string }).zoom = String(factor);
+    }
     document.documentElement.style.setProperty('--pos-ui-zoom', String(factor));
   } catch {
     /* ignore styling errors */

@@ -118,10 +118,10 @@ export const CustomerSelectModal = ({
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            className="bg-white/90 backdrop-blur-3xl w-full max-w-2xl rounded-3xl shadow-2xl border border-white flex flex-col h-[80vh] max-h-[600px] overflow-hidden"
+            className="bg-white/95 backdrop-blur-3xl w-full max-w-2xl rounded-3xl shadow-2xl border border-white flex flex-col max-h-[85vh] h-auto overflow-hidden pos-modal-container"
           >
             {/* Header */}
-            <div className="flex justify-between items-center p-5 border-b border-gray-100 bg-white/50">
+            <div className="flex justify-between items-center p-5 border-b border-gray-100 bg-white/50 shrink-0">
               <h3 className="text-xl font-bold text-gray-800">
                 {isAddingNew ? 'إضافة زبون جديد' : 'اختيار زبون للكريدي'}
               </h3>
@@ -134,7 +134,7 @@ export const CustomerSelectModal = ({
             </div>
 
             {isAddingNew ? (
-              <div className="p-6 flex-1 overflow-y-auto">
+              <div className="p-6 flex-1 overflow-y-auto custom-scrollbar">
                 <div className="space-y-4">
                   <div>
                     <label className="block text-sm font-bold text-gray-700 mb-1">
@@ -247,7 +247,7 @@ export const CustomerSelectModal = ({
             ) : (
               <>
                 {/* Search Bar */}
-                <div className="p-4 bg-slate-50/50">
+                <div className="p-4 bg-slate-50/50 shrink-0">
                   <div className="flex gap-2">
                     <div className="relative flex-1">
                       <Search

@@ -45,10 +45,10 @@ export const ReceiptVoucherModal = ({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative bg-white w-full max-w-md rounded-3xl overflow-hidden print:overflow-visible shadow-2xl print:shadow-none print:w-[80mm] print:max-w-none print:rounded-none"
+              className="relative bg-white w-full max-w-md rounded-3xl overflow-hidden print:overflow-visible shadow-2xl print:shadow-none print:w-[80mm] print:max-w-none print:rounded-none max-h-[92vh] flex flex-col pos-modal-container"
             >
               {/* Header - Hidden on print */}
-              <div className="bg-slate-50 border-b border-slate-100 p-4 flex items-center justify-between print:hidden">
+              <div className="bg-slate-50 border-b border-slate-100 p-4 flex items-center justify-between print:hidden shrink-0">
                 <h2 className="font-black text-lg text-slate-800">سند قبض (Receipt)</h2>
                 <div className="flex gap-2">
                   <button
@@ -71,7 +71,7 @@ export const ReceiptVoucherModal = ({
               </div>
 
               {/* Receipt Content */}
-              <div className="p-6 print:p-2 print:w-[80mm] print:mx-auto bg-white text-slate-900 flex flex-col gap-4 text-center font-sans print-area">
+              <div className="p-6 print:p-2 print:w-[80mm] print:mx-auto bg-white text-slate-900 flex flex-col gap-4 text-center font-sans print-area flex-1 overflow-y-auto custom-scrollbar print:overflow-visible">
                 <div className="mb-2 border-b-2 border-dashed border-slate-200 pb-4">
                   <h1 className="text-2xl font-black mb-1 tracking-tight">{storeName}</h1>
                   {storeAddress && <p className="text-xs text-slate-500">{storeAddress}</p>}

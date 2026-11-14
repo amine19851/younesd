@@ -338,14 +338,14 @@ export const CheckoutModal = ({
               transition: { type: 'spring', damping: 25, stiffness: 350 },
             }}
             exit={{ opacity: 0, scale: 0.9, y: 20 }}
-            className="relative w-full max-w-6xl bg-white rounded-[2rem] shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[95vh] border border-slate-100"
+            className="relative w-full max-w-5xl bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[92vh] border border-slate-100 pos-modal-container"
           >
             {/* RIGHT COLUMN (INPUT & SETTINGS) */}
-            <div className="md:w-[50%] p-8 flex flex-col overflow-y-auto bg-slate-50/50">
+            <div className="md:w-[50%] p-5 sm:p-7 flex flex-col overflow-y-auto custom-scrollbar bg-slate-50/50">
               {/* Header */}
-              <div className="flex justify-between items-start mb-8">
+              <div className="flex justify-between items-start mb-5 sm:mb-6">
                 <div>
-                  <h2 className="text-3xl font-black bg-gradient-to-l from-slate-900 to-slate-700 bg-clip-text text-transparent">
+                  <h2 className="text-2xl sm:text-3xl font-black bg-gradient-to-l from-slate-900 to-slate-700 bg-clip-text text-transparent">
                     {total === 0 ? 'تسديد ديون الزبون' : 'إتمام الدفع'}
                   </h2>
                   <p className="text-slate-500 font-semibold text-sm mt-2 flex items-center gap-2">
@@ -357,14 +357,14 @@ export const CheckoutModal = ({
                 </div>
                 <button
                   onClick={onClose}
-                  className="p-3 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-2xl shadow-sm border border-slate-100 transition-all hover:scale-105 active:scale-95"
+                  className="p-2.5 sm:p-3 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-2xl shadow-sm border border-slate-100 transition-all hover:scale-105 active:scale-95"
                 >
                   <X size={20} strokeWidth={3} />
                 </button>
               </div>
 
               {/* Customer Selection */}
-              <div className="mb-8">
+              <div className="mb-5 sm:mb-6">
                 {selectedCustomer ? (
                   <motion.div
                     initial={{ opacity: 0, y: -10 }}
@@ -451,7 +451,7 @@ export const CheckoutModal = ({
 
               {/* Payment Methods */}
               {total > 0 && (
-                <div className="flex flex-col gap-2 mb-8">
+                <div className="flex flex-col gap-2 mb-5 sm:mb-6">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {METHODS.map(m => {
                       const isSelected = paymentMethod === m.id;
@@ -619,7 +619,7 @@ export const CheckoutModal = ({
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCashReceived(Number(e.target.value))
                       }
-                      className="w-full text-center py-4 text-6xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 rounded-2xl outline-none transition-all placeholder:text-slate-200 shadow-inner"
+                      className="w-full text-center py-3 text-4xl sm:text-5xl lg:text-6xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 rounded-2xl outline-none transition-all placeholder:text-slate-200 shadow-inner"
                       placeholder="0"
                     />
                   </div>
@@ -695,13 +695,14 @@ export const CheckoutModal = ({
             </div>
 
             {/* LEFT COLUMN (THE LEDGER & ACTIONS) */}
-            <div className="md:w-[50%] p-8 bg-slate-900 text-white flex flex-col relative overflow-hidden">
+            <div className="md:w-[50%] bg-slate-900 text-white flex flex-col relative overflow-hidden">
               {/* Modern Gradients */}
               <div className="absolute top-0 right-0 w-[40rem] h-[40rem] bg-indigo-500/20 rounded-full blur-[120px] pointer-events-none -translate-y-1/2 translate-x-1/4" />
               <div className="absolute bottom-0 left-0 w-[40rem] h-[40rem] bg-rose-500/10 rounded-full blur-[120px] pointer-events-none translate-y-1/3 -translate-x-1/4" />
 
-              <div className="relative z-10 flex-1 flex flex-col">
-                <div className="flex items-center gap-3 mb-8 text-indigo-300">
+              {/* Scrollable Ledger Body */}
+              <div className="relative z-10 flex-1 overflow-y-auto custom-scrollbar p-5 sm:p-7 flex flex-col gap-5 sm:gap-6">
+                <div className="flex items-center gap-3 text-indigo-300">
                   <div className="p-2 bg-indigo-500/20 rounded-xl">
                     <Calculator size={24} strokeWidth={2.5} className="text-indigo-400" />
                   </div>
@@ -711,7 +712,7 @@ export const CheckoutModal = ({
                 </div>
 
                 {/* Interactive Ledger */}
-                <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/10 rounded-[2rem] p-6 mb-8 flex flex-col gap-6 shadow-2xl">
+                <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/10 rounded-2xl p-4 sm:p-6 flex flex-col gap-4 sm:gap-6 shadow-2xl">
                   {/* Row 1: Previous Debt */}
                   {hasCustomer && (
                     <div className="flex justify-between items-center pb-6 border-b border-white/5">
@@ -833,7 +834,7 @@ export const CheckoutModal = ({
                 </div>
 
                 {/* Warnings and Dynamic Banners */}
-                <div className="flex flex-col gap-3 mb-8 min-h-[80px]">
+                <div className="flex flex-col gap-3 min-h-[60px]">
                   <AnimatePresence mode="popLayout">
                     {isCashShort && (
                       <motion.div
@@ -860,59 +861,59 @@ export const CheckoutModal = ({
                     )}
                   </AnimatePresence>
                 </div>
+              </div>
 
-                {/* Action Buttons */}
-                <div className="mt-auto flex flex-col gap-3">
-                  {hasCustomer && (
-                    <button
-                      disabled={isConfirmDisabled || isSubmitting || confirming}
-                      onClick={handleConfirmWhatsApp}
-                      className={`w-full py-4 rounded-[1.5rem] font-bold text-xl flex items-center justify-center gap-3 transition-all duration-300 shadow-xl
-                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-[#25D366] hover:bg-[#128C7E] text-white shadow-[#25D366]/30 border border-[#25D366]/50 active:scale-[0.98]'}`}
-                    >
-                      <svg
-                        viewBox="0 0 24 24"
-                        width="24"
-                        height="24"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        fill="none"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
-                      </svg>
-                      إتمام وإرسال الفاتورة عبر WhatsApp
-                    </button>
-                  )}
-
-                  {/* Giant Confirm Button */}
+              {/* Action Buttons (Pinned Sticky Footer) */}
+              <div className="relative z-10 p-4 sm:p-6 bg-slate-900/95 backdrop-blur-md border-t border-white/10 flex flex-col gap-3 shrink-0 mt-auto shadow-2xl">
+                {hasCustomer && (
                   <button
                     disabled={isConfirmDisabled || isSubmitting || confirming}
-                    onClick={handleConfirm}
-                    className={`w-full py-6 rounded-[1.5rem] font-black text-2xl flex items-center justify-center gap-4 transition-all duration-300 shadow-2xl relative overflow-hidden group
-                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_40px_rgba(99,102,241,0.4)] active:scale-[0.98] border border-indigo-400/30'}`}
+                    onClick={handleConfirmWhatsApp}
+                    className={`w-full py-3.5 sm:py-4 rounded-xl font-bold text-lg sm:text-xl flex items-center justify-center gap-3 transition-all duration-300 shadow-xl
+                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-[#25D366] hover:bg-[#128C7E] text-white shadow-[#25D366]/30 border border-[#25D366]/50 active:scale-[0.98]'}`}
                   >
-                    {confirming || isSubmitting ? (
-                      <span className="animate-pulse">جاري التسجيل...</span>
-                    ) : (
-                      <>
-                        <CornerDownLeft
-                          size={28}
-                          strokeWidth={3}
-                          className={
-                            isConfirmDisabled
-                              ? 'opacity-30'
-                              : 'group-hover:-translate-y-1 group-hover:translate-x-1 transition-transform'
-                          }
-                        />
-                        <span>
-                          {total === 0 ? 'تأكيد عملية التسديد' : 'إتمام العملية وطباعة الفاتورة'}
-                        </span>
-                      </>
-                    )}
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="24"
+                      height="24"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      fill="none"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+                    </svg>
+                    إتمام وإرسال الفاتورة عبر WhatsApp
                   </button>
-                </div>
+                )}
+
+                {/* Giant Confirm Button */}
+                <button
+                  disabled={isConfirmDisabled || isSubmitting || confirming}
+                  onClick={handleConfirm}
+                  className={`w-full py-4 sm:py-5 rounded-2xl font-black text-xl sm:text-2xl flex items-center justify-center gap-4 transition-all duration-300 shadow-2xl relative overflow-hidden group
+                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_40px_rgba(99,102,241,0.4)] active:scale-[0.98] border border-indigo-400/30'}`}
+                >
+                  {confirming || isSubmitting ? (
+                    <span className="animate-pulse">جاري التسجيل...</span>
+                  ) : (
+                    <>
+                      <CornerDownLeft
+                        size={28}
+                        strokeWidth={3}
+                        className={
+                          isConfirmDisabled
+                            ? 'opacity-30'
+                            : 'group-hover:-translate-y-1 group-hover:translate-x-1 transition-transform'
+                        }
+                      />
+                      <span>
+                        {total === 0 ? 'تأكيد عملية التسديد' : 'إتمام العملية وطباعة الفاتورة'}
+                      </span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           </motion.div>

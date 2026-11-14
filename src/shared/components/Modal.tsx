@@ -59,11 +59,14 @@ export const Modal = ({
             }}
             exit={{ opacity: 0, scale: 0.95, y: 16 }}
             onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
-            className={`relative w-full ${maxWidth} bg-white text-slate-900 rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] border border-slate-200/80 flex flex-col overflow-hidden max-h-[90vh]`}
+            className={`relative w-full ${maxWidth} bg-white text-slate-900 rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] border border-slate-200/80 flex flex-col overflow-hidden max-h-[90vh] pos-modal-container`}
           >
             {/* Header */}
-            <div className="flex justify-between items-center px-6 py-5 border-b border-slate-200/80 bg-slate-50/80">
-              <h3 id={titleId} className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-200/80 bg-slate-50/80 shrink-0">
+              <h3
+                id={titleId}
+                className="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2"
+              >
                 {title}
               </h3>
               <button
@@ -77,7 +80,9 @@ export const Modal = ({
             </div>
 
             {/* Content Body */}
-            {children}
+            <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col min-h-0">
+              {children}
+            </div>
           </motion.div>
         </div>
       )}

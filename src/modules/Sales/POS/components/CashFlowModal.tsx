@@ -106,10 +106,10 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
             initial={{ scale: 0.94, opacity: 0, y: 15 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.94, opacity: 0, y: 15 }}
-            className="bg-white rounded-3xl p-6 w-full max-w-md text-right border border-slate-100 shadow-2xl relative overflow-hidden"
+            className="bg-white rounded-3xl w-full max-w-md text-right border border-slate-100 shadow-2xl relative overflow-hidden max-h-[90vh] flex flex-col pos-modal-container"
           >
             {/* Header */}
-            <div className="flex justify-between items-center mb-5 pb-3 border-b border-slate-100">
+            <div className="flex justify-between items-center p-5 pb-3 border-b border-slate-100 shrink-0">
               <h2 className="text-lg font-black text-slate-800 flex items-center gap-2">
                 <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
                   <ArrowDownUp className="w-5 h-5" />
@@ -125,13 +125,15 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
               </button>
             </div>
 
-            {error && (
-              <div className="mb-4 p-3 bg-rose-50 border border-rose-100 rounded-xl text-rose-600 text-xs font-bold">
-                {error}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form
+              onSubmit={handleSubmit}
+              className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-4"
+            >
+              {error && (
+                <div className="p-3 bg-rose-50 border border-rose-100 rounded-xl text-rose-600 text-xs font-bold">
+                  {error}
+                </div>
+              )}
               {/* Type Switcher */}
               <div>
                 <label className="text-xs font-black text-slate-500 mb-1.5 block">
