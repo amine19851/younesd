@@ -353,7 +353,7 @@ router.post(
     }
 
     const rejected = rejectNonWholeDinars(res, {
-      'payment.amount': payment.amount,
+      'payment.amount': payment?.amount,
       ...ledgerAmountFields(newDoc, entries),
     });
     if (rejected) return;
