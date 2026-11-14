@@ -278,11 +278,42 @@ router.post('/:id/payment', (req, res) => {
     }
 
     const supplier = db
-      .prepare('SELECT id, name, balanceCents FROM suppliers WHERE id = ?')
+      .prepare('SELECT id, name, balanceCents, isArchived, status FROM suppliers WHERE id = ?')
       .get(id);
     if (!supplier) {
       return res.status(404).json({ success: false, error: 'Supplier not found' });
     }
+    if (supplier.isArchived === 1 || supplier.status === 'archived') {
+      return res.status(400).json({
+        success: false,
+        code: 'SUPPLIER_ARCHIVED',
+        error: `المورد "${supplier.name}" مؤرشف ولا يمكن تسجيل مدفوعات له`,
+      });
+    }
+
+    const currentBalanceCents = supplier.balanceCents ?? 0;
+    const allowAdvancePayment = Boolean(req.body.allowAdvancePayment || req.body.allowOverpayment);
+    if (
+      currentBalanceCents > 0 &&
+      paymentAmountCents > currentBalanceCents &&
+      !allowAdvancePayment
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: 'PAYMENT_EXCEEDS_BALANCE',
+        error: `المبلغ المطلوب سداده (${fromCents(paymentAmountCents)} دج) يتجاوز رصيد المورد المستحق (${fromCents(currentBalanceCents)} دج)`,
+      });
+    }
+
+    const paymentMetadata = { supplierId: id };
+    const userId = req.user?.id || req.user?.uid;
+    const shift =
+      req && userId
+        ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+            db
+          ).findOpenShiftForCashier(userId)
+        : undefined;
+    if (shift) paymentMetadata.shiftId = shift.id;
 
     const docId = idempotencyKey || 'DOC-SPAY-' + uuidv4();
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -317,17 +348,18 @@ router.post('/:id/payment', (req, res) => {
       // 2. Insert document
       db.prepare(
         `
-        INSERT INTO documents (id, type, date, amount, status, details, metadata)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         docId,
         'payment',
         nowStr,
         totalAmount,
+        paymentAmountCents,
         'posted',
         JSON.stringify(details),
-        JSON.stringify({ supplierId: id })
+        JSON.stringify(paymentMetadata)
       );
 
       // 3. Insert ledger entries (Debit AccountsPayable, Credit Cash)
@@ -428,11 +460,28 @@ router.post('/:id/return', (req, res) => {
     }
 
     const supplier = db
-      .prepare('SELECT id, name, balanceCents FROM suppliers WHERE id = ?')
+      .prepare('SELECT id, name, balanceCents, isArchived, status FROM suppliers WHERE id = ?')
       .get(id);
     if (!supplier) {
       return res.status(404).json({ success: false, error: 'Supplier not found' });
     }
+    if (supplier.isArchived === 1 || supplier.status === 'archived') {
+      return res.status(400).json({
+        success: false,
+        code: 'SUPPLIER_ARCHIVED',
+        error: `المورد "${supplier.name}" مؤرشف ولا يمكن تسجيل مرتجع له`,
+      });
+    }
+
+    const returnMetadata = { supplierId: id };
+    const returnUserId = req.user?.id || req.user?.uid;
+    const shift =
+      req && returnUserId
+        ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+            db
+          ).findOpenShiftForCashier(returnUserId)
+        : undefined;
+    if (shift) returnMetadata.shiftId = shift.id;
 
     const docId = idempotencyKey || 'DOC-SRET-' + uuidv4();
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -464,23 +513,52 @@ router.post('/:id/return', (req, res) => {
       `
       ).run(returnAmountCents, id);
 
-      // 2. Insert document
+      // 2. If items were passed, deduct from shopStock and record stock ledger entry
+      if (Array.isArray(req.body.items) && req.body.items.length > 0) {
+        const dbModule = require('../db');
+        const getProd = db.prepare('SELECT id, shopStock FROM products WHERE id = ?');
+        const updateStock = db.prepare(
+          'UPDATE products SET shopStock = shopStock - ? WHERE id = ?'
+        );
+        for (const item of req.body.items) {
+          const qty = Number(item.qty || item.quantity);
+          const pId = item.productId || item.id;
+          if (pId && Number.isFinite(qty) && qty > 0) {
+            const prod = getProd.get(pId);
+            if (prod) {
+              updateStock.run(qty, pId);
+              dbModule.recordStockLedgerEntry(db, {
+                productId: pId,
+                location: 'shop',
+                qtyChange: -qty,
+                valuationRate: Number(item.buyPrice || item.price || 0),
+                voucherType: 'Purchase Return',
+                voucherRef: docId,
+                createdBy: req.user?.username || 'system',
+              });
+            }
+          }
+        }
+      }
+
+      // 3. Insert document
       db.prepare(
         `
-        INSERT INTO documents (id, type, date, amount, status, details, metadata)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         docId,
         'return',
         nowStr,
         totalAmount,
+        returnAmountCents,
         'posted',
         JSON.stringify(details),
-        JSON.stringify({ supplierId: id })
+        JSON.stringify(returnMetadata)
       );
 
-      // 3. Insert ledger entries (Debit AccountsPayable, Credit Inventory)
+      // 4. Insert ledger entries (Debit AccountsPayable, Credit Inventory)
       const insertLedger = db.prepare(`
         INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

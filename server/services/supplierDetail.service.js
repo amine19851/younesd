@@ -30,6 +30,46 @@ function buildPriceHistory(rows) {
 
 function recordInvoiceItems(db, invoiceId, items) {
   if (!Array.isArray(items) || items.length === 0) return { ok: false, code: 'EMPTY_ITEMS' };
+
+  const invoice = db
+    .prepare('SELECT id, paidAmountCents, status FROM supplier_invoices WHERE id = ?')
+    .get(invoiceId);
+  if (!invoice) return { ok: false, code: 'INVOICE_NOT_FOUND', error: 'Invoice not found' };
+  if (invoice.status === 'cancelled') {
+    return { ok: false, code: 'INVOICE_CANCELLED', error: 'Cannot add items to cancelled invoice' };
+  }
+
+  for (const item of items) {
+    if (
+      typeof item.quantity !== 'number' ||
+      !Number.isFinite(item.quantity) ||
+      item.quantity <= 0
+    ) {
+      return {
+        ok: false,
+        code: 'INVALID_QUANTITY',
+        error: 'Item quantity must be a positive number',
+      };
+    }
+    if (
+      typeof item.unitPriceCents !== 'number' ||
+      !Number.isInteger(item.unitPriceCents) ||
+      item.unitPriceCents < 0
+    ) {
+      return {
+        ok: false,
+        code: 'INVALID_PRICE',
+        error: 'Unit price must be a non-negative integer in cents',
+      };
+    }
+    if (
+      item.discountCents !== undefined &&
+      (typeof item.discountCents !== 'number' || item.discountCents < 0)
+    ) {
+      return { ok: false, code: 'INVALID_DISCOUNT', error: 'Discount must be non-negative' };
+    }
+  }
+
   const repo = new SuppliersDetailRepository(db);
 
   const run = db.transaction(() => {
@@ -39,10 +79,7 @@ function recordInvoiceItems(db, invoiceId, items) {
         `SELECT COALESCE(SUM(lineTotalCents), 0) as total FROM supplier_invoice_items WHERE invoiceId = ?`
       )
       .get(invoiceId);
-    const invoice = db
-      .prepare(`SELECT paidAmountCents FROM supplier_invoices WHERE id = ?`)
-      .get(invoiceId);
-    const dueAmountCents = sumRow.total - (invoice?.paidAmountCents ?? 0);
+    const dueAmountCents = sumRow.total - (invoice.paidAmountCents ?? 0);
     db.prepare(
       `UPDATE supplier_invoices SET totalAmountCents = ?, dueAmountCents = ? WHERE id = ?`
     ).run(sumRow.total, dueAmountCents, invoiceId);

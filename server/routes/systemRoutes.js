@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const os = require('os');
+const crypto = require('crypto');
 const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
@@ -419,7 +420,7 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
       if (type === 'negativeStock') {
         const negativeProducts = db
           .prepare(
-            'SELECT id, warehouseStock, shopStock FROM products WHERE warehouseStock < 0 OR shopStock < 0'
+            'SELECT id, warehouseStock, shopStock, buyPrice, buyPriceCents FROM products WHERE warehouseStock < 0 OR shopStock < 0'
           )
           .all();
 
@@ -427,12 +428,17 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
         const updateShop = db.prepare('UPDATE products SET shopStock = 0 WHERE id = ?');
 
         for (const prod of negativeProducts) {
+          const buyCents =
+            typeof prod.buyPriceCents === 'number'
+              ? prod.buyPriceCents
+              : Math.round((Number(prod.buyPrice) || 0) * 100);
+
           if (prod.warehouseStock < 0) {
             dbModule.recordStockLedgerEntry(db, {
               productId: prod.id,
               location: 'warehouse',
               qtyChange: Math.abs(prod.warehouseStock),
-              valuationRateCents: 0,
+              valuationRateCents: buyCents,
               voucherType: 'تصحيح',
               voucherRef: 'Auto-fix: negative stock',
               createdBy: String(req.user?.id || req.user?.username || 'system'),
@@ -444,7 +450,7 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
               productId: prod.id,
               location: 'shop',
               qtyChange: Math.abs(prod.shopStock),
-              valuationRateCents: 0,
+              valuationRateCents: buyCents,
               voucherType: 'تصحيح',
               voucherRef: 'Auto-fix: negative stock',
               createdBy: String(req.user?.id || req.user?.username || 'system'),
@@ -457,7 +463,7 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
           .prepare("SELECT id FROM products WHERE barcode IS NULL OR barcode = ''")
           .all();
         for (const prod of missing) {
-          const genBarcode = `GEN-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+          const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
           updateBarcodeStmt.run(genBarcode, prod.id);
         }
       } else if (type === 'zeroPrice') {
