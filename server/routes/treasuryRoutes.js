@@ -54,14 +54,46 @@ function ledgerAmountFields(newDoc, entries) {
   const fields = {};
   if (newDoc) {
     fields['newDoc.amount'] = newDoc.amount;
+    if (newDoc.amountCents !== undefined) {
+      fields['newDoc.amountCents'] = newDoc.amountCents / 100;
+    }
   }
   if (Array.isArray(entries)) {
     entries.forEach((entry, index) => {
       fields[`entries[${index}].debit`] = entry.debit;
       fields[`entries[${index}].credit`] = entry.credit;
+      if (entry.debitCents !== undefined) {
+        fields[`entries[${index}].debitCents`] = entry.debitCents / 100;
+      }
+      if (entry.creditCents !== undefined) {
+        fields[`entries[${index}].creditCents`] = entry.creditCents / 100;
+      }
     });
   }
   return fields;
+}
+
+function insertTreasuryLedgerEntries(entries) {
+  if (!entries || !Array.isArray(entries) || entries.length === 0) return;
+  const insertLedger = db.prepare(
+    'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  entries.forEach(e => {
+    const dCents = typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
+    const cCents =
+      typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
+    insertLedger.run(
+      e.id,
+      e.date,
+      e.account,
+      e.debit !== undefined ? e.debit : dCents / 100,
+      e.credit !== undefined ? e.credit : cCents / 100,
+      dCents,
+      cCents,
+      e.description,
+      e.documentRef
+    );
+  });
 }
 
 // MONEY-FLOAT-EQ-01: every comparison below is done on integer cents.
@@ -178,14 +210,7 @@ router.post(
       }
 
       // 3. Insert Ledger if provided
-      if (entries && entries.length > 0) {
-        const insertLedger = db.prepare(
-          'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        );
-        entries.forEach(e =>
-          insertLedger.run(e.id, e.date, e.account, e.debit, e.credit, e.description, e.documentRef)
-        );
-      }
+      insertTreasuryLedgerEntries(entries);
 
       idem.record(idempotencyKey, asset.id);
     })();
@@ -273,14 +298,7 @@ router.post(
         );
       }
 
-      if (entries && entries.length > 0) {
-        const insertLedger = db.prepare(
-          'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        );
-        entries.forEach(e =>
-          insertLedger.run(e.id, e.date, e.account, e.debit, e.credit, e.description, e.documentRef)
-        );
-      }
+      insertTreasuryLedgerEntries(entries);
 
       idem.record(idempotencyKey, loan.id);
     })();
@@ -385,14 +403,7 @@ router.post(
         );
       }
 
-      if (entries && entries.length > 0) {
-        const insertLedger = db.prepare(
-          'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        );
-        entries.forEach(e =>
-          insertLedger.run(e.id, e.date, e.account, e.debit, e.credit, e.description, e.documentRef)
-        );
-      }
+      insertTreasuryLedgerEntries(entries);
 
       idem.record(idempotencyKey, payment.id);
     })();
@@ -475,14 +486,7 @@ router.post(
         );
       }
 
-      if (entries && entries.length > 0) {
-        const insertLedger = db.prepare(
-          'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        );
-        entries.forEach(e =>
-          insertLedger.run(e.id, e.date, e.account, e.debit, e.credit, e.description, e.documentRef)
-        );
-      }
+      insertTreasuryLedgerEntries(entries);
 
       idem.record(idempotencyKey, expense.id);
     })();
@@ -528,6 +532,10 @@ router.post(
       amount: template.amount,
     });
     if (rejected) return;
+
+    if (template.amount !== undefined && Number(template.amount) <= 0) {
+      return res.status(400).json({ error: 'amount must be positive' });
+    }
 
     db.transaction(() => {
       db.prepare(

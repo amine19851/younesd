@@ -81,6 +81,21 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
   const shift = repo.findById(shiftId);
   if (!shift || shift.status !== 'open') return { ok: false, code: 'SHIFT_NOT_OPEN' };
 
+  if (type === 'cash_out') {
+    const openingFloat = shift.opening_float_cents || 0;
+    const cashMovements = repo.sumCashMovementsForShift(shiftId);
+    const sumSales = repo.sumSalesForShift(shiftId);
+    const availableCashCents = openingFloat + cashMovements + sumSales;
+    if (parsed.value > availableCashCents) {
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_CASH_FLOAT',
+        availableCashCents,
+        requestedCents: parsed.value,
+      };
+    }
+  }
+
   const clock = opts.clock ?? (() => new Date());
   const idGenerator = opts.idGenerator ?? randomUUID;
   repo.recordCashEvent(idGenerator(), shiftId, type, parsed.value, reason, clock().toISOString());

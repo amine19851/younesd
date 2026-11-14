@@ -92,6 +92,8 @@ const VALID_VOUCHER_TYPES = new Set([
   'Sales Return - Composite Component',
   'Manual Adjustment',
   'Stock Reconciliation',
+  'Stock Transfer',
+  'Damaged Stock',
   'Sales Invoice Cancel',
   'تصحيح',
 ]);
