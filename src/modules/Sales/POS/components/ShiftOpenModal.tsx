@@ -39,7 +39,7 @@ export const ShiftOpenModal = ({ isOpen, onClose, onOpenShift }: ShiftOpenModalP
       className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
       dir="rtl"
     >
-      <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
+      <div className="bg-white rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto custom-scrollbar pos-modal-container">
         <h2 className="text-2xl font-black text-slate-800 mb-2">فتح وردية جديدة</h2>
         <p className="text-slate-500 mb-6">أدخل المبلغ الموجود في درج النقود لبدء الوردية.</p>
 

@@ -49,8 +49,8 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
-    minWidth: 1024,
-    minHeight: 768,
+    minWidth: 960,
+    minHeight: 550,
     show: false, // Hide until ready-to-show
     webPreferences: {
       nodeIntegration: false,

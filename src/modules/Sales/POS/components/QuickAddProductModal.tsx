@@ -152,10 +152,10 @@ export const QuickAddProductModal = ({
           initial={{ scale: 0.94, opacity: 0, y: 15 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.94, opacity: 0, y: 15 }}
-          className="bg-white rounded-3xl p-6 w-full max-w-md text-right border border-slate-100 shadow-2xl relative overflow-hidden"
+          className="bg-white rounded-3xl w-full max-w-md text-right border border-slate-100 shadow-2xl relative overflow-hidden max-h-[90vh] flex flex-col pos-modal-container"
         >
           {/* Header */}
-          <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
+          <div className="flex items-center justify-between p-5 pb-3 border-b border-slate-100 shrink-0">
             <div className="flex items-center gap-2.5">
               <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-xs">
                 <PlusCircle className="w-5 h-5" />
@@ -176,13 +176,16 @@ export const QuickAddProductModal = ({
             </button>
           </div>
 
-          {error && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <form
+            onSubmit={handleSubmit}
+            noValidate
+            className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-4"
+          >
+            {error && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                {error}
+              </div>
+            )}
             {/* Barcode field */}
             <div>
               <label className="block text-xs font-bold text-slate-600 mb-1">الباركود:</label>
