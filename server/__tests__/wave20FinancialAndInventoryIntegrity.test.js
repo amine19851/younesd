@@ -364,5 +364,26 @@ describe('Wave 20: Financial & Inventory Integrity Security Suite', () => {
       const body = await res.json();
       expect(body.code).toBe('INVALID_QTY');
     });
+
+    it('accepts fractional quantity in adjust for scale / weighted products', async () => {
+      const res = await fetch(`${baseUrl}/api/inventory/adjust`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          idempotencyKey: 'adj-scale-valid-1',
+          productId: scaleProdId,
+          countedShop: 16.75,
+          countedWarehouse: 30,
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.ok).toBe(true);
+      expect(body.adjustment).toBeDefined();
+    });
   });
 });
