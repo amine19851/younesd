@@ -142,6 +142,42 @@ function mergeProducts(db, params = {}) {
       }
     };
 
+    try {
+      const aliasTable = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = 'item_aliases'")
+        .get();
+      if (aliasTable) {
+        db.prepare(
+          `UPDATE OR IGNORE item_aliases SET internal_product_id = ? WHERE internal_product_id IN (${placeholders})`
+        ).run(target, ...sources);
+        db.prepare(`DELETE FROM item_aliases WHERE internal_product_id IN (${placeholders})`).run(
+          ...sources
+        );
+      }
+    } catch {
+      /* ignore */
+    }
+
+    try {
+      const salesTable = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = 'product_daily_sales'")
+        .get();
+      if (salesTable) {
+        for (const srcId of sources) {
+          db.prepare(
+            `
+            INSERT INTO product_daily_sales (productId, date, qty)
+            SELECT ?, date, qty FROM product_daily_sales WHERE productId = ?
+            ON CONFLICT(productId, date) DO UPDATE SET qty = qty + excluded.qty
+          `
+          ).run(target, srcId);
+          db.prepare('DELETE FROM product_daily_sales WHERE productId = ?').run(srcId);
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+
     safeReassign('product_batches', 'productId');
     safeReassign('document_items', 'product_id');
     safeReassign('inventory_adjustments', 'productId');
