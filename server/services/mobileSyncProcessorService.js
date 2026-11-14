@@ -20,12 +20,27 @@ function fetchAndLockPendingEvents(batchSize = 10) {
   return stmt.all(batchSize);
 }
 
+function recoverStaleProcessingEvents(timeoutSeconds = 300) {
+  const cutoff = Math.floor(Date.now() / 1000) - timeoutSeconds;
+  const stmt = db.prepare(`
+    UPDATE sync_events 
+    SET sync_status = 'pending', error_message = 'Recovered from stale lock'
+    WHERE sync_status = 'processing' AND processed_at < ?
+  `);
+  return stmt.run(cutoff).changes;
+}
+
 function processSyncEvent(event) {
   try {
     const payload = JSON.parse(event.payload);
 
     const processTransaction = db.transaction(() => {
       if (event.entity_type === 'inventory_count') {
+        const counted = Number(payload && payload.counted);
+        if (!Number.isFinite(counted) || counted < 0) {
+          throw new Error(`Invalid counted quantity: ${payload ? payload.counted : 'empty'}`);
+        }
+
         // Insert into pending_mobile_counts
         const insertCount = db.prepare(`
           INSERT INTO pending_mobile_counts 
@@ -36,7 +51,7 @@ function processSyncEvent(event) {
           event.event_id,
           event.device_id,
           event.entity_id, // This is the barcode
-          payload.counted
+          counted
         );
       } else if (event.entity_type === 'receiving') {
         // Feature 2: Back-door receiving (for later)
@@ -72,6 +87,7 @@ function startSyncProcessor(intervalMs = 5000) {
 
     isWorking = true;
     try {
+      recoverStaleProcessingEvents(300);
       const events = fetchAndLockPendingEvents(10);
 
       for (const event of events) {
@@ -99,4 +115,5 @@ module.exports = {
   stopSyncProcessor,
   fetchAndLockPendingEvents,
   processSyncEvent,
+  recoverStaleProcessingEvents,
 };
