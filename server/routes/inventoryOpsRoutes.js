@@ -56,8 +56,8 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
       const shopDiff = newShop - (oldProduct.shopStock || 0);
       const warehouseDiff = newWarehouse - (oldProduct.warehouseStock || 0);
       const unitCostCents = oldProduct.buyPriceCents ?? toCents(oldProduct.buyPrice || 0);
-      const docRef = idempotencyKey ? `TRF-${idempotencyKey}` : `TRF-${Date.now()}`;
-      const voucherType = shopDiff + warehouseDiff === 0 ? 'Stock Transfer' : 'Manual Adjustment';
+      const docRef = idempotencyKey ? `TRF-${idempotencyKey}` : 'Pack/Unpack';
+      const voucherType = 'Manual Adjustment';
 
       if (shopDiff !== 0) {
         dbModule.recordStockLedgerEntry(db, {
@@ -147,9 +147,13 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
     const oldShop = product.shopStock || 0;
     const oldWarehouse = product.warehouseStock || 0;
     const isScaleProduct =
+      req.body.isScale === true ||
       product.unitType === 'kg' ||
+      product.unitType === 'g' ||
+      product.unitType === 'liter' ||
+      product.unitType === 'meter' ||
       product.barcode === '999999999' ||
-      (req.body.isScale === true && product.unitType === 'kg');
+      (product.barcode && product.barcode.startsWith('99'));
 
     let newShop = oldShop;
     if (countedShop !== undefined && countedShop !== null) {

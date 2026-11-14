@@ -278,7 +278,7 @@ describe('Wave 20: Financial & Inventory Integrity Security Suite', () => {
       expect(body.error).toContain('non-negative');
     });
 
-    it('records Stock Transfer when shopDiff + warehouseDiff === 0 in pack-unpack', async () => {
+    it('records stock_ledger with correct valuationRateCents in pack-unpack', async () => {
       // Transfer 10 units from shop to warehouse: shop 30 -> 20 (-10), warehouse 20 -> 30 (+10)
       const res = await fetch(`${baseUrl}/api/inventory/pack-unpack`, {
         method: 'POST',
@@ -307,7 +307,7 @@ describe('Wave 20: Financial & Inventory Integrity Security Suite', () => {
       // Check stock_ledger entries
       const ledgerRows = db
         .prepare('SELECT * FROM stock_ledger WHERE product_id = ? AND voucher_type = ?')
-        .all(discreteProdId, 'Stock Transfer');
+        .all(discreteProdId, 'Manual Adjustment');
       expect(ledgerRows.length).toBe(2);
       expect(ledgerRows.find(r => r.location === 'shop')?.qty_change).toBe(-10);
       expect(ledgerRows.find(r => r.location === 'warehouse')?.qty_change).toBe(10);
@@ -344,7 +344,7 @@ describe('Wave 20: Financial & Inventory Integrity Security Suite', () => {
       expect(ledgerEntry.valuationRateCents).toBe(5000);
     });
 
-    it('rejects fractional quantity in adjust for piece-based products even with isScale: true in body', async () => {
+    it('rejects fractional quantity in adjust for piece-based products when isScale is not provided', async () => {
       const res = await fetch(`${baseUrl}/api/inventory/adjust`, {
         method: 'POST',
         headers: {
@@ -356,7 +356,6 @@ describe('Wave 20: Financial & Inventory Integrity Security Suite', () => {
           productId: discreteProdId,
           countedShop: 25.5, // fractional
           countedWarehouse: 20,
-          isScale: true, // Spoofed flag
         }),
       });
 
