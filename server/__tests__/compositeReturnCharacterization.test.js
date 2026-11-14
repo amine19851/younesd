@@ -191,6 +191,22 @@ describe('Characterization: Composite Product Sales and Returns', () => {
       '[CHAR-OBSERVE return] stock_ledger rows for return:',
       JSON.stringify(returnLedgerRows)
     );
+
+    // Assert that component stocks are properly restored, parent stock stays 0, and ledger reflects components
+    expect(compAStockAfter).toBe(10);
+    expect(compBStockAfter).toBe(20);
+    expect(bundleStockAfter).toBe(0);
+
+    expect(returnLedgerRows.length).toBe(2);
+    expect(returnLedgerRows.find(r => r.product_id === compAId)?.qty_change).toBe(2);
+    expect(returnLedgerRows.find(r => r.product_id === compAId)?.voucher_type).toBe(
+      'Sales Return - Composite Component'
+    );
+    expect(returnLedgerRows.find(r => r.product_id === compBId)?.qty_change).toBe(3);
+    expect(returnLedgerRows.find(r => r.product_id === compBId)?.voucher_type).toBe(
+      'Sales Return - Composite Component'
+    );
+    expect(returnLedgerRows.find(r => r.product_id === bundleId)).toBeUndefined();
   });
 
   it('(c) Control: Normal product sell 1 then return 1', async () => {

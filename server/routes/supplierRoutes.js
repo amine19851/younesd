@@ -6,6 +6,7 @@ const { randomUUID: uuidv4 } = require('crypto');
 const { idem } = require('../services/idempotencyService');
 const { fromCents } = require('../money');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
+const { logAudit } = require('../services/auditService');
 
 // Real-time socket emitter shim
 let _io = null;
@@ -193,9 +194,44 @@ router.put('/:id', (req, res) => {
 router.patch('/:id/archive', (req, res) => {
   try {
     const { id } = req.params;
+    const force = Boolean(req.body?.force);
+
+    const supplier = db
+      .prepare('SELECT id, name, balanceCents, isArchived FROM suppliers WHERE id = ?')
+      .get(id);
+
+    if (!supplier) {
+      return res
+        .status(404)
+        .json({ success: false, error: 'المورد غير موجود', code: 'SUPPLIER_NOT_FOUND' });
+    }
+
+    const balanceCents = supplier.balanceCents ?? 0;
+
+    if (balanceCents !== 0 && !force) {
+      return res.status(400).json({
+        success: false,
+        error: 'لا يمكن أرشفة مورد لديه رصيد متبقي أو مستحق إلا بتأكيد صريح',
+        code: 'ACTIVE_BALANCE_NOT_ALLOWED',
+        balanceCents,
+      });
+    }
+
     db.prepare(
       "UPDATE suppliers SET isArchived = 1, updated_at = datetime('now') WHERE id = ?"
     ).run(id);
+
+    if (balanceCents !== 0 && force) {
+      logAudit(
+        req.user?.username || 'system',
+        'SUPPLIER_ARCHIVE_ACTIVE_BALANCE',
+        'supplier',
+        String(id),
+        { balanceCents, name: supplier.name, force: true },
+        req.ip
+      );
+    }
+
     io.emit(
       'suppliers_updated',
       db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
