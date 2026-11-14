@@ -77,10 +77,15 @@ export async function flushOutbox(): Promise<void> {
   flushing = true;
   try {
     const items = await db.outbox.where('status').anyOf('pending', 'failed').sortBy('createdAt'); // strict FIFO
+    // Deterministic tie-breaking on createdAt + id
+    items.sort((a, b) => (a.createdAt !== b.createdAt ? a.createdAt - b.createdAt : a.id! - b.id!));
 
     for (const item of items) {
       const backoff = Math.min(30000, 1000 * 2 ** item.retries);
-      if (item.status === 'failed' && Date.now() - item.updatedAt < backoff) continue;
+      if (item.status === 'failed' && Date.now() - item.updatedAt < backoff) {
+        // Strict FIFO: do not process later items while the head item is in backoff
+        break;
+      }
 
       await db.outbox.update(item.id!, { status: 'inflight', updatedAt: Date.now() });
       try {
@@ -95,6 +100,10 @@ export async function flushOutbox(): Promise<void> {
           },
           credentials: 'include',
           body: JSON.stringify(item.payload),
+          signal:
+            typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+              ? AbortSignal.timeout(15000)
+              : undefined,
         });
 
         // 401 — expired token affects EVERY request → pause whole queue, stop pass.
@@ -120,13 +129,16 @@ export async function flushOutbox(): Promise<void> {
           continue;
         }
 
-        // 409 — already processed (idempotent dedupe). Safe to drop, unless it's a conflict for cancel or checkout business rejection.
+        // 409 — already processed (idempotent dedupe) or business conflict.
         if (res.status === 409) {
           const body = await res.json().catch(() => null);
           const isCheckout = item.method === 'POST' && finalEndpoint === '/api/checkout';
           const isCheckoutBusinessRejection =
             isCheckout &&
-            (body?.code === 'INSUFFICIENT_STOCK' || body?.code === 'UNDERPAID_ANONYMOUS');
+            (body?.code === 'INSUFFICIENT_STOCK' ||
+              body?.code === 'UNDERPAID_ANONYMOUS' ||
+              body?.code === 'CREDIT_LIMIT_EXCEEDED' ||
+              body?.code === 'CUSTOMER_BLACKLISTED');
 
           if (
             body?.code === 'INVOICE_ALREADY_CANCELLED' &&
@@ -151,6 +163,7 @@ export async function flushOutbox(): Promise<void> {
               updatedAt: Date.now(),
             });
           } else {
+            // Generic 409 on non-checkout or deduplicated replay: safely drop as already processed per control contract
             await db.outbox.delete(item.id!);
           }
           continue;
@@ -219,6 +232,8 @@ export async function flushOutbox(): Promise<void> {
           lastError: message + (permanent ? ' — deadlettered after retries' : ''),
           updatedAt: Date.now(),
         });
+        // Strict FIFO: on network or server error, halt this pass so subsequent items are not processed out of order
+        break;
       }
     }
   } finally {
@@ -226,9 +241,29 @@ export async function flushOutbox(): Promise<void> {
   }
 }
 
+// Recover stale inflight items abandoned by crash or abrupt reload
+export async function recoverStaleInflightItems(timeoutMs = 45000): Promise<number> {
+  if (!db?.outbox?.where) return 0;
+  try {
+    const cutoff = Date.now() - timeoutMs;
+    const stuckItems = await db.outbox.where('status').equals('inflight').toArray();
+    let recovered = 0;
+    for (const item of stuckItems) {
+      if (item.updatedAt < cutoff && item.id !== undefined) {
+        await db.outbox.update(item.id, { status: 'pending', updatedAt: Date.now() });
+        recovered++;
+      }
+    }
+    return recovered;
+  } catch {
+    return 0;
+  }
+}
+
 // Call after a successful (re)login: unpause and re-queue blocked items.
 export async function resumeBlockedItems(): Promise<void> {
   queuePaused = false;
+  await recoverStaleInflightItems();
   const blocked = await db.outbox.where('status').equals('blocked').toArray();
   for (const item of blocked) {
     await db.outbox.update(item.id!, { status: 'pending', updatedAt: Date.now() });
@@ -326,6 +361,7 @@ export function useUnsentCount(): number {
 }
 
 if (typeof window !== 'undefined') {
+  void recoverStaleInflightItems();
   window.addEventListener('online', () => void flushOutbox());
   setInterval(() => void flushOutbox(), 15000);
 }

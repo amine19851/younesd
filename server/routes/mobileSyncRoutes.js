@@ -11,6 +11,26 @@ router.get('/health', (req, res) => {
   res.json({ success: true, message: 'SuperPOS Mobile API is running', version: 1 });
 });
 
+function verifyDeviceToken(device, req) {
+  if (!device.auth_token_hash) {
+    // Legacy / test device registered without token hash
+    return true;
+  }
+  const crypto = require('crypto');
+  const rawToken =
+    req.headers['x-device-token'] ||
+    (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')
+      ? req.headers.authorization.slice(7)
+      : null) ||
+    req.body?.token;
+
+  if (!rawToken) {
+    return false;
+  }
+  const hash = crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(device.auth_token_hash));
+}
+
 router.post('/register', requireRole('admin'), (req, res) => {
   try {
     const { device_id, device_name } = req.body;
@@ -18,15 +38,24 @@ router.post('/register', requireRole('admin'), (req, res) => {
       return res.status(400).json({ error: 'device_id and device_name are required' });
     }
 
+    const crypto = require('crypto');
+    const rawToken = crypto.randomBytes(24).toString('hex');
+    const authTokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
     const stmt = db.prepare(`
-      INSERT INTO mobile_devices (device_id, device_name, is_active, created_at)
-      VALUES (?, ?, 1, ?)
-      ON CONFLICT(device_id) DO UPDATE SET device_name = excluded.device_name, is_active = 1
+      INSERT INTO mobile_devices (device_id, device_name, auth_token_hash, is_active, created_at)
+      VALUES (?, ?, ?, 1, ?)
+      ON CONFLICT(device_id) DO UPDATE SET device_name = excluded.device_name, auth_token_hash = excluded.auth_token_hash, is_active = 1
     `);
 
-    stmt.run(device_id, device_name, Math.floor(Date.now() / 1000));
+    stmt.run(device_id, device_name, authTokenHash, Math.floor(Date.now() / 1000));
 
-    res.json({ success: true, message: 'Device registered successfully' });
+    res.json({
+      success: true,
+      message: 'Device registered successfully',
+      device_id,
+      token: rawToken,
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -41,10 +70,14 @@ router.post(['/push', '/sync/push'], (req, res) => {
     }
 
     const device = db
-      .prepare('SELECT is_active FROM mobile_devices WHERE device_id = ?')
+      .prepare('SELECT is_active, auth_token_hash FROM mobile_devices WHERE device_id = ?')
       .get(device_id);
     if (!device || device.is_active === 0) {
       return res.status(403).json({ error: 'Device is not registered or is blocked' });
+    }
+
+    if (!verifyDeviceToken(device, req)) {
+      return res.status(401).json({ error: 'Invalid or missing device credentials' });
     }
 
     let insertedCount = 0;
@@ -146,7 +179,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       return res.status(404).json({ error: 'Count record not found' });
     }
     if (countRow.status !== 'pending') {
-      return res.status(400).json({ error: `Count is already ${countRow.status}` });
+      return res.status(409).json({ error: `Count is already ${countRow.status}` });
     }
 
     let product = db
@@ -180,28 +213,35 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
     }
 
     db.transaction(() => {
+      const updateResult = db
+        .prepare(
+          `UPDATE pending_mobile_counts 
+           SET status = 'approved', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
+           WHERE id = ? AND status = 'pending'`
+        )
+        .run(id);
+
+      if (updateResult.changes === 0) {
+        const err = new Error('Count record is already processed or not pending');
+        err.statusCode = 409;
+        throw err;
+      }
+
       const diff = countRow.counted_quantity - (product.shopStock || 0);
       db.prepare('UPDATE products SET shopStock = ? WHERE id = ?').run(
         countRow.counted_quantity,
         product.id
       );
 
-      db.prepare(
-        `
-        UPDATE pending_mobile_counts 
-        SET status = 'approved', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
-        WHERE id = ?
-      `
-      ).run(id);
-
-      // Record inventory adjustment in stock_ledger if there is a difference
+      // Record inventory adjustment in stock_ledger and ledger if there is a difference
       if (diff !== 0) {
         const dbModule = require('../db');
-        if (typeof dbModule.recordStockLedgerEntry === 'function') {
-          const { toCents } = require('../money');
-          const valuationRateCents =
-            product.buyPriceCents != null ? product.buyPriceCents : toCents(product.buyPrice || 0);
+        const { toCents, fromCents, mulCents } = require('../money');
+        const { ceilToDinarCents } = require('../settlementRounding');
+        const valuationRateCents =
+          product.buyPriceCents != null ? product.buyPriceCents : toCents(product.buyPrice || 0);
 
+        if (typeof dbModule.recordStockLedgerEntry === 'function') {
           dbModule.recordStockLedgerEntry(db, {
             productId: product.id,
             location: 'shop',
@@ -212,6 +252,73 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             createdBy: req.user?.username || 'admin',
           });
         }
+
+        const rawValueDiffCents = mulCents(valuationRateCents, diff);
+        const wholeDinarValueDiffCents =
+          rawValueDiffCents === 0
+            ? 0
+            : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
+        const valueDiff = fromCents(wholeDinarValueDiffCents);
+
+        if (valueDiff !== 0) {
+          const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+          const txTime = Date.now();
+          const docRef = `MOB-COUNT-${id}`;
+          const absValue = Math.abs(valueDiff);
+          const absValueCents = Math.abs(wholeDinarValueDiffCents);
+
+          const insertLedger = db.prepare(
+            'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+
+          if (valueDiff < 0) {
+            insertLedger.run(
+              `LED-${txTime}-SHR`,
+              nowStr,
+              'Inventory Shrinkage',
+              absValue,
+              0,
+              absValueCents,
+              0,
+              'تسوية نقص جرد موبايل',
+              docRef
+            );
+            insertLedger.run(
+              `LED-${txTime}-INV`,
+              nowStr,
+              'Inventory',
+              0,
+              absValue,
+              0,
+              absValueCents,
+              'تسوية نقص جرد موبايل',
+              docRef
+            );
+          } else {
+            insertLedger.run(
+              `LED-${txTime}-INV`,
+              nowStr,
+              'Inventory',
+              absValue,
+              0,
+              absValueCents,
+              0,
+              'تسوية زيادة جرد موبايل',
+              docRef
+            );
+            insertLedger.run(
+              `LED-${txTime}-GAIN`,
+              nowStr,
+              'Inventory Gain',
+              0,
+              absValue,
+              0,
+              absValueCents,
+              'تسوية زيادة جرد موبايل',
+              docRef
+            );
+          }
+        }
       }
     })();
 
@@ -220,9 +327,16 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       'products_delta',
       db.prepare('SELECT * FROM products WHERE id = ?').all(product.id)
     );
+    ioModule.io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
 
     res.json({ success: true, approved: true, newStock: countRow.counted_quantity });
   } catch (error) {
+    if (error.statusCode === 409) {
+      return res.status(409).json({ error: error.message });
+    }
     res.status(500).json({ error: error.message });
   }
 });
@@ -231,21 +345,21 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
 router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
-    const countRow = db.prepare('SELECT * FROM pending_mobile_counts WHERE id = ?').get(id);
-    if (!countRow) {
-      return res.status(404).json({ error: 'Count record not found' });
-    }
-    if (countRow.status !== 'pending') {
-      return res.status(400).json({ error: `Count is already ${countRow.status}` });
-    }
+    const updateResult = db
+      .prepare(
+        `UPDATE pending_mobile_counts 
+         SET status = 'rejected', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
+         WHERE id = ? AND status = 'pending'`
+      )
+      .run(id);
 
-    db.prepare(
-      `
-      UPDATE pending_mobile_counts 
-      SET status = 'rejected', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
-      WHERE id = ?
-    `
-    ).run(id);
+    if (updateResult.changes === 0) {
+      const existing = db.prepare('SELECT status FROM pending_mobile_counts WHERE id = ?').get(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Count record not found' });
+      }
+      return res.status(409).json({ error: `Count is already ${existing.status}` });
+    }
 
     res.json({ success: true, rejected: true });
   } catch (error) {
@@ -255,6 +369,19 @@ router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) =>
 
 router.get('/pull', (req, res) => {
   try {
+    const device_id = (req.query.device_id || req.headers['x-device-id'] || '').toString();
+    if (device_id) {
+      const device = db
+        .prepare('SELECT is_active, auth_token_hash FROM mobile_devices WHERE device_id = ?')
+        .get(device_id);
+      if (device && device.is_active === 0) {
+        return res.status(403).json({ error: 'Device is blocked' });
+      }
+      if (device && !verifyDeviceToken(device, req)) {
+        return res.status(401).json({ error: 'Invalid or missing device credentials' });
+      }
+    }
+
     const products = db
       .prepare(
         `
