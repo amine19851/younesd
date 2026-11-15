@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Search, User } from 'lucide-react';
+import { Search, User, UserPlus } from 'lucide-react';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useMigrateSupplierRefs } from './hooks/useMigrateSupplierRefs';
 import PurchaseOrdersTab from './PurchaseOrdersTab';
 import SupplierProfile from './components/SupplierProfile';
+import { SupplierFormModal } from './components/SupplierFormModal';
+import { SupplierPaymentModal } from './components/SupplierPaymentModal';
 import type { Supplier, SupplierInvoice } from '../../../data/procurementTypes';
 import SupplierStatementView from './components/SupplierStatement';
 import {
@@ -16,10 +18,10 @@ import {
 } from './utils/supplierLedger';
 import { formatDZD } from '../../../shared/utils/format';
 import type { ErpDocument } from '../../../shared/types';
+import { enqueue } from '../../../db/outbox';
+import { toast } from 'react-hot-toast';
 
 import { uuid } from '../../../lib/uuid';
-
-const noop = () => {};
 
 type View =
   | { mode: 'list' }
@@ -35,14 +37,163 @@ type SupplierRow = {
 export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   useMigrateSupplierRefs();
   const suppliers = useStore((s: AppState) => s.suppliers) as Supplier[];
+  const setSuppliers = useStore((s: AppState) => s.setSuppliers);
   const rawDocuments = useStore((s: AppState) => s.documents) as ErpDocument[];
+  const setDocuments = useStore((s: AppState) => s.setDocuments);
   const globalSupplierInvoices = useStore((s: AppState) => s.supplierInvoices) as SupplierInvoice[];
   const supplierReturns = useStore((s: AppState) => s.supplierReturns) as ErpDocument[];
 
   const [view, setView] = useState<View>({ mode: 'list' });
-
   const [tab, setTab] = useState<'suppliers' | 'purchaseOrders'>('suppliers');
   const [search, setSearch] = useState('');
+
+  // حالة النوافذ المنبثقة للموردين والسداد
+  const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [paymentSupplier, setPaymentSupplier] = useState<Supplier | null>(null);
+
+  // حفظ أو تعديل مورد
+  const handleSaveSupplier = async (data: Partial<Supplier>) => {
+    try {
+      if (editingSupplier) {
+        // تحديث مورد حالي
+        const updatedSupplier: Supplier = {
+          ...editingSupplier,
+          ...data,
+        };
+        setSuppliers(
+          suppliers.map(s => (String(s.id) === String(editingSupplier.id) ? updatedSupplier : s))
+        );
+        await enqueue({
+          endpoint: `/api/suppliers/${editingSupplier.id}`,
+          method: 'PUT',
+          payload: {
+            ...data,
+            creditLimitCents: (data.creditLimit ?? 500000) * 100,
+          },
+          idempotencyKey: `SUP-UPD-${editingSupplier.id}-${Date.now()}`,
+        });
+        toast.success('تم تحديث بيانات المورد بنجاح');
+      } else {
+        // إنشاء مورد جديد
+        const newId = uuid();
+        const newSupplier: Supplier = {
+          id: newId,
+          name: data.name || '',
+          company: data.company || '',
+          category: data.category || 'مواد غذائية عامة',
+          phone: data.phone || '',
+          phoneSecondary: data.phoneSecondary || '',
+          address: data.address || '',
+          marketRegion: data.marketRegion || '',
+          nif: data.nif || '',
+          rc: data.rc || '',
+          nis: data.nis || '',
+          articleNo: data.articleNo || '',
+          ccp: data.ccp || '',
+          rib: data.rib || '',
+          debt: 0,
+          outstandingBalance: 0,
+          creditLimit: data.creditLimit ?? 500000,
+          status: 'نشط',
+          lastSupply: '—',
+          regDate: new Date().toISOString().split('T')[0] ?? '',
+          paymentTerms: data.paymentTerms || 'دفع نقدي',
+          driverName: data.driverName || '',
+          driverPlate: data.driverPlate || '',
+          internalNotes: data.internalNotes || '',
+          communicationMethod: data.communicationMethod || 'الهاتف',
+          email: data.email || '',
+          isArchived: false,
+          ...data,
+        };
+        setSuppliers([newSupplier, ...suppliers]);
+        await enqueue({
+          endpoint: '/api/suppliers',
+          method: 'POST',
+          payload: {
+            ...newSupplier,
+            creditLimitCents: (newSupplier.creditLimit ?? 500000) * 100,
+          },
+          idempotencyKey: `SUP-CRE-${newId}`,
+        });
+        toast.success('تمت إضافة المورد الجديد بنجاح');
+      }
+      setIsFormModalOpen(false);
+      setEditingSupplier(null);
+    } catch (err) {
+      console.error('Error saving supplier:', err);
+      toast.error('حدث خطأ أثناء حفظ بيانات المورد');
+    }
+  };
+
+  // تسجيل دفعة لمورد وتحديث الأرصدة وسجل المستندات فوراً
+  const handleConfirmPayment = async (params: {
+    amount: number;
+    paymentMethod: 'cash' | 'safe' | 'bank';
+    reference?: string;
+    notes?: string;
+    allowAdvancePayment?: boolean;
+  }) => {
+    if (!paymentSupplier) return;
+    try {
+      const docId = 'DOC-SPAY-' + uuid();
+      const paymentRef = params.reference || `PAY-${paymentSupplier.id}-${Date.now()}`;
+
+      const newDoc: ErpDocument = {
+        id: docId,
+        type: 'payment',
+        date: new Date().toISOString(),
+        amount: params.amount,
+        amountCents: Math.round(params.amount * 100),
+        total: params.amount,
+        status: 'posted',
+        supplierId: paymentSupplier.id,
+        supplierName: paymentSupplier.name,
+        reference: paymentRef,
+        details: {
+          paymentMethod: params.paymentMethod,
+          notes: params.notes,
+        },
+      };
+
+      setDocuments([...rawDocuments, newDoc]);
+
+      setSuppliers(
+        suppliers.map(s =>
+          String(s.id) === String(paymentSupplier.id)
+            ? {
+                ...s,
+                debt: Math.max(0, (s.debt || 0) - params.amount),
+                outstandingBalance: Math.max(0, (s.outstandingBalance || 0) - params.amount),
+              }
+            : s
+        )
+      );
+
+      await enqueue({
+        endpoint: `/api/suppliers/${paymentSupplier.id}/payment`,
+        method: 'POST',
+        payload: {
+          amount: params.amount,
+          amountCents: Math.round(params.amount * 100),
+          reference: paymentRef,
+          allowAdvancePayment: params.allowAdvancePayment,
+          paymentMethod: params.paymentMethod,
+          notes: params.notes,
+        },
+        idempotencyKey: docId,
+      });
+
+      toast.success(`تم تسجيل دفعة بقيمة ${formatDZD(params.amount)} بنجاح`);
+      setIsPaymentModalOpen(false);
+      setPaymentSupplier(null);
+    } catch (err) {
+      console.error('Error recording supplier payment:', err);
+      toast.error('حدث خطأ أثناء تسجيل الدفعة');
+    }
+  };
 
   // توحيد المستندات (فواتير، دفعات، مرتجعات) في بنية واحدة
   const unifiedDocs = useMemo(() => {
@@ -205,10 +356,20 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   <input
                     value={search}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearch(e.target.value)}
-                    placeholder="بحث عن مورد..."
+                    placeholder="بحث عن مورد بالاسم أو الهاتف..."
                     className="w-full rounded-xl border-slate-200 shadow-sm py-2 pr-10 pl-3 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
                   />
                 </div>
+                <button
+                  onClick={() => {
+                    setEditingSupplier(null);
+                    setIsFormModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-100 transition-all active:scale-95 shrink-0"
+                >
+                  <UserPlus size={17} />
+                  <span>مورد جديد</span>
+                </button>
               </div>
 
               <div className="overflow-hidden rounded-2xl bg-white shadow-sm border border-slate-100">
@@ -227,7 +388,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                       {filtered.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="p-8 text-center text-gray-400">
-                            لا يوجد موردون.
+                            لا يوجد موردون مطابقون للبحث.
                           </td>
                         </tr>
                       ) : (
@@ -241,7 +402,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                                 <div>
                                   <div className="font-bold text-gray-900">{supplier.name}</div>
                                   <div className="text-xs text-gray-500">
-                                    {supplier.category || 'مورد'}
+                                    {supplier.company || supplier.category || 'مورد'}
                                   </div>
                                 </div>
                               </div>
@@ -295,9 +456,16 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               recentDocs={[...docsOf(selected.id)].sort(
                 (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
               )}
-              onEdit={noop}
+              onEdit={() => {
+                setEditingSupplier(selected);
+                setIsFormModalOpen(true);
+              }}
               onViewStatement={() => setView({ mode: 'statement', id: String(selected.id) })}
-              onMakePayment={noop}
+              onMakePayment={() => {
+                setPaymentSupplier(selected);
+                setIsPaymentModalOpen(true);
+              }}
+              onBack={() => setView({ mode: 'list' })}
             />
           )}
 
@@ -309,9 +477,30 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             />
           )}
 
-          {/* نافذة الدفع/المرتجع — معطلة في شاشة القراءة فقط */}
+          {/* نافذة إضافة وتعديل المورد */}
+          <SupplierFormModal
+            isOpen={isFormModalOpen}
+            onClose={() => {
+              setIsFormModalOpen(false);
+              setEditingSupplier(null);
+            }}
+            onSave={handleSaveSupplier}
+            editingSupplier={editingSupplier}
+          />
 
-          {/* نافذة الإضافة والتعديل — معطلة في شاشة القراءة فقط */}
+          {/* نافذة تسجيل سداد المورد */}
+          <SupplierPaymentModal
+            isOpen={isPaymentModalOpen}
+            onClose={() => {
+              setIsPaymentModalOpen(false);
+              setPaymentSupplier(null);
+            }}
+            supplier={paymentSupplier}
+            currentBalance={
+              paymentSupplier ? computeBalanceFromDocs(docsOf(paymentSupplier.id)) : 0
+            }
+            onConfirmPayment={handleConfirmPayment}
+          />
         </>
       )}
     </div>

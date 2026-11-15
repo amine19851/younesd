@@ -44,6 +44,8 @@ export interface PurchaseOrderItem {
   unitPrice: number;
   total: number;
   receivedQty: number;
+  expiryDate?: string;
+  batchNo?: string;
 }
 
 export interface PurchaseOrder {

@@ -1,0 +1,307 @@
+import 'fake-indexeddb/auto';
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { SupplierPaymentModal } from '../components/SupplierPaymentModal';
+import { PurchaseOrderDetailModal } from '../components/PurchaseOrderDetailModal';
+import SuppliersPage from '../index';
+import { useStore } from '../../../../store/useStore';
+import type { Supplier, PurchaseOrder } from '../../../../data/procurementTypes';
+
+vi.mock('../../../../db/outbox', () => ({
+  enqueue: vi.fn().mockResolvedValue('outbox-job-id'),
+}));
+
+vi.mock('react-hot-toast', () => ({
+  default: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+vi.mock('../../../../shared/notify', () => ({
+  notify: {
+    warning: vi.fn(),
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+  },
+}));
+
+vi.mock('framer-motion', () => ({
+  motion: {
+    div: ({ children, className, ...props }: React.ComponentPropsWithRef<'div'>) => (
+      <div className={className} {...props}>
+        {children}
+      </div>
+    ),
+  },
+  AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+const mockSupplier: Supplier = {
+  id: 'sup-101',
+  name: 'شركة النور للمشروبات',
+  company: 'النور للتوزيع',
+  category: 'مشروبات وعصائر',
+  phone: '0555123456',
+  phoneSecondary: '',
+  address: 'المنطقة الصناعية - الرويبة',
+  marketRegion: 'الجزائر العاصمة',
+  nif: '000123456789',
+  rc: '16/00-123456',
+  nis: '1234567890',
+  articleNo: '1600123',
+  ccp: '',
+  rib: '',
+  debt: 15000,
+  outstandingBalance: 15000,
+  creditLimit: 200000,
+  status: 'نشط',
+  lastSupply: '2026-11-10',
+  regDate: '2026-01-01',
+  paymentTerms: 'دفع مؤجل',
+  driverName: 'أحمد',
+  driverPlate: '00123-116-16',
+  internalNotes: 'مورد موثوق',
+  communicationMethod: 'الهاتف',
+};
+
+const mockOrder: PurchaseOrder = {
+  id: 'PO-2026-99',
+  supplierId: 'sup-101',
+  date: '2026-11-15',
+  status: 'قيد الموافقة',
+  totalAmount: 45000,
+  items: [
+    {
+      id: 'item-1',
+      barcode: '613000123456',
+      productName: 'عصير برتقال 1 لتر',
+      qty: 300,
+      unit: 'حبة',
+      unitPrice: 150,
+      total: 45000,
+      receivedQty: 0,
+      expiryDate: '2027-05-01',
+    },
+  ],
+};
+
+describe('Suppliers and Purchases Modals & Flows', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useStore.setState({
+      suppliers: [mockSupplier],
+      purchaseOrders: [mockOrder],
+      documents: [],
+      supplierInvoices: [],
+      supplierReturns: [],
+      products: [
+        {
+          id: 'prod-1',
+          name: 'عصير برتقال 1 لتر',
+          barcode: '613000123456',
+          price: 180,
+          sellPrice: 180,
+          buyPrice: 150,
+          shopStock: 50,
+          warehouseStock: 50,
+          minStock: 5,
+          category: 'مشروبات',
+        },
+      ],
+    });
+  });
+
+  describe('SupplierPaymentModal', () => {
+    it('يعرض رصيد الدين المستحق ويدعم زر سداد كامل الدين', () => {
+      const onConfirm = vi.fn();
+      render(
+        <SupplierPaymentModal
+          isOpen={true}
+          onClose={vi.fn()}
+          supplier={mockSupplier}
+          currentBalance={15000}
+          onConfirmPayment={onConfirm}
+        />
+      );
+
+      expect(screen.getByText('تسجيل دفعة للمورد')).toBeInTheDocument();
+      expect(screen.getByText(/15[\s\u202f]*000/)).toBeInTheDocument();
+
+      const payFullBtn = screen.getByText('سداد كامل الدين');
+      fireEvent.click(payFullBtn);
+
+      const input = screen.getByPlaceholderText('0') as HTMLInputElement;
+      expect(input.value).toBe('15000');
+    });
+
+    it('يمنع التسجيل في حال تجاوز المبلغ رصيد الدين إلا بعد تفعيل خيار الدفعة المسبقة', async () => {
+      const onConfirm = vi.fn();
+      render(
+        <SupplierPaymentModal
+          isOpen={true}
+          onClose={vi.fn()}
+          supplier={mockSupplier}
+          currentBalance={10000}
+          onConfirmPayment={onConfirm}
+        />
+      );
+
+      const input = screen.getByPlaceholderText('0');
+      fireEvent.change(input, { target: { value: '25000' } });
+
+      // تظهر بطاقة التنبيه بالدفعة المسبقة
+      expect(screen.getByText(/يتجاوز رصيد الدين الحالي/)).toBeInTheDocument();
+
+      const submitBtn = screen.getByRole('button', { name: /تأكيد تسجيل الدفعة/i });
+      expect(submitBtn).toBeDisabled();
+
+      // تفعيل خيار الدفعة المسبقة
+      const checkbox = screen.getByRole('checkbox');
+      fireEvent.click(checkbox);
+      expect(submitBtn).not.toBeDisabled();
+
+      fireEvent.click(submitBtn);
+      await waitFor(() => {
+        expect(onConfirm).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amount: 25000,
+            allowAdvancePayment: true,
+          })
+        );
+      });
+    });
+
+    it('يرسل وسيلة الدفع والملاحظات والمرجع بشكل صحيح عند السداد العادي', async () => {
+      const onConfirm = vi.fn();
+      render(
+        <SupplierPaymentModal
+          isOpen={true}
+          onClose={vi.fn()}
+          supplier={mockSupplier}
+          currentBalance={20000}
+          onConfirmPayment={onConfirm}
+        />
+      );
+
+      fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '5000' } });
+      fireEvent.click(screen.getByText('الخزينة المركزية'));
+      fireEvent.change(screen.getByPlaceholderText('مثال: REC-9842'), {
+        target: { value: 'REC-TEST-01' },
+      });
+      fireEvent.change(screen.getByPlaceholderText('دفعة توريد بضاعة...'), {
+        target: { value: 'دفعة نقدية تحت الحساب' },
+      });
+
+      const submitBtn = screen.getByRole('button', { name: /تأكيد تسجيل الدفعة/i });
+      fireEvent.click(submitBtn);
+
+      await waitFor(() => {
+        expect(onConfirm).toHaveBeenCalledWith({
+          amount: 5000,
+          paymentMethod: 'safe',
+          reference: 'REC-TEST-01',
+          notes: 'دفعة نقدية تحت الحساب',
+          allowAdvancePayment: false,
+        });
+      });
+    });
+  });
+
+  describe('PurchaseOrderDetailModal', () => {
+    it('يعرض تفاصيل أمر الشراء وجدول الأصناف', () => {
+      render(
+        <PurchaseOrderDetailModal
+          isOpen={true}
+          onClose={vi.fn()}
+          order={mockOrder}
+          supplierName="شركة النور للمشروبات"
+          onConfirmReceipt={vi.fn()}
+          onPrint={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText('تفاصيل أمر الشراء #PO-2026-99')).toBeInTheDocument();
+      expect(screen.getByText('شركة النور للمشروبات')).toBeInTheDocument();
+      expect(screen.getByText('عصير برتقال 1 لتر')).toBeInTheDocument();
+      expect(screen.getByText('300 حبة')).toBeInTheDocument();
+      expect(screen.getByText('قيد الموافقة')).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: /تأكيد الاستلام وتغذية المخزون/i })
+      ).toBeInTheDocument();
+    });
+
+    it('يستدعي onConfirmReceipt عند تأكيد الاستلام', () => {
+      const onConfirmReceipt = vi.fn();
+      render(
+        <PurchaseOrderDetailModal
+          isOpen={true}
+          onClose={vi.fn()}
+          order={mockOrder}
+          supplierName="شركة النور للمشروبات"
+          onConfirmReceipt={onConfirmReceipt}
+          onPrint={vi.fn()}
+        />
+      );
+
+      const confirmBtn = screen.getByRole('button', { name: /تأكيد الاستلام وتغذية المخزون/i });
+      fireEvent.click(confirmBtn);
+
+      expect(onConfirmReceipt).toHaveBeenCalledWith(mockOrder);
+    });
+
+    it('يستدعي onPrint عند النقر على زر الطباعة', () => {
+      const onPrint = vi.fn();
+      render(
+        <PurchaseOrderDetailModal
+          isOpen={true}
+          onClose={vi.fn()}
+          order={mockOrder}
+          supplierName="شركة النور للمشروبات"
+          onConfirmReceipt={vi.fn()}
+          onPrint={onPrint}
+        />
+      );
+
+      const printBtn = screen.getByRole('button', { name: /طباعة أمر الشراء/i });
+      fireEvent.click(printBtn);
+
+      expect(onPrint).toHaveBeenCalledWith(mockOrder);
+    });
+  });
+
+  describe('SuppliersPage Integration', () => {
+    it('يعرض زر إضافة مورد جديد ويفتح نافذة الإضافة', () => {
+      render(<SuppliersPage />);
+
+      const addBtn = screen.getByRole('button', { name: /مورد جديد/i });
+      expect(addBtn).toBeInTheDocument();
+
+      fireEvent.click(addBtn);
+      expect(screen.getByText('إضافة مورد جديد')).toBeInTheDocument();
+    });
+
+    it('يدخل لملف المورد ويوفر زر الرجوع لقائمة الموردين', () => {
+      render(<SuppliersPage />);
+
+      const viewProfileBtn = screen.getByRole('button', { name: /عرض الملف/i });
+      fireEvent.click(viewProfileBtn);
+
+      expect(screen.getByText('شركة النور للمشروبات')).toBeInTheDocument();
+      expect(screen.getByText('تسجيل دفعة')).toBeInTheDocument();
+
+      const backBtn = screen.getByTitle('الرجوع لقائمة الموردين');
+      expect(backBtn).toBeInTheDocument();
+
+      fireEvent.click(backBtn);
+      expect(screen.getByRole('button', { name: /مورد جديد/i })).toBeInTheDocument();
+    });
+  });
+});
