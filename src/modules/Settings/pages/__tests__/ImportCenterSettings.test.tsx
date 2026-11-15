@@ -4,10 +4,6 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import toast from 'react-hot-toast';
 import ImportCenterSettings from '../ImportCenterSettings';
 
-vi.mock('react-router-dom', () => ({
-  useNavigate: () => vi.fn(),
-}));
-
 vi.mock('react-hot-toast', () => {
   const toastFn = vi.fn();
   (

@@ -1,13 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": [
-    "src/main.tsx",
-    "src/App.tsx",
-    "server/index.js",
-    "server/index_head.js",
-    "vite.config.ts",
-    "eslint.config.js"
-  ],
+  "entry": ["src/main.tsx", "src/App.tsx", "server/index.js", "vite.config.ts", "eslint.config.js"],
   "project": ["src/**/*.{ts,tsx}", "server/**/*.js"],
   "ignore": ["dist/**", "node_modules/**"],
   "ignoreBinaries": ["tsc", "eslint", "vite", "vitest"]

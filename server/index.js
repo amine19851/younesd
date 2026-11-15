@@ -268,8 +268,27 @@ if (require('fs').existsSync(distPath)) {
   });
 }
 
-// central error handler — logs, never crashes silently, returns clean 500
+// Cleanse secrets/passwords before logging
+function sanitizeErrorPayload(body) {
+  if (!body || typeof body !== 'object') return body;
+  const sanitized = Array.isArray(body) ? [...body] : { ...body };
+  const hiddenFields = ['password', 'token', 'secret', 'pin', 'authorization', 'recoverykey'];
+  for (const key of Object.keys(sanitized)) {
+    if (hiddenFields.some(h => key.toLowerCase().includes(h))) {
+      sanitized[key] = '***';
+    } else if (typeof sanitized[key] === 'object' && sanitized[key] !== null) {
+      sanitized[key] = sanitizeErrorPayload(sanitized[key]);
+    }
+  }
+  return sanitized;
+}
+
+// central error handler — logs sanitized payload, never crashes silently, returns clean 500
 app.use((err, req, res, _next) => {
+  const safeBody = sanitizeErrorPayload(req.body);
+  if (safeBody && Object.keys(safeBody).length > 0) {
+    console.error('[UNHANDLED_PAYLOAD]', req.method, req.originalUrl, safeBody);
+  }
   console.error('[UNHANDLED]', req.method, req.originalUrl, err?.message, err?.stack);
   if (!res.headersSent) res.status(500).json({ error: 'Internal Server Error' });
 });
