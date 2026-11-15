@@ -1,11 +1,23 @@
 import React, { useState, useMemo } from 'react';
 import { useStore, type AppState } from '../../store/useStore';
-import { Receipt, Plus, Settings2, Trash2, Tag, Wallet } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Receipt,
+  Plus,
+  Settings2,
+  Trash2,
+  Tag,
+  Wallet,
+  Landmark,
+  Building,
+  Printer,
+  Search,
+  CheckCircle,
+} from 'lucide-react';
 import { formatDZD } from '../../shared/utils/format';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { Expense, ExpenseTemplate } from '../../shared/types/treasury';
-
+import { Modal } from '../../shared/components/Modal';
+import { ExpenseVoucherModal } from './components/ExpenseVoucherModal';
 import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
 import { notify } from '../../shared/notify';
@@ -25,11 +37,14 @@ export default function Expenses() {
   const [activeTab, setActiveTab] = useState<'list' | 'templates'>('list');
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
+  const [selectedExpenseForVoucher, setSelectedExpenseForVoucher] = useState<Expense | null>(null);
 
   const [selectedTemplate, setSelectedTemplate] = useState<ExpenseTemplate | null>(null);
   const [expenseForm, setExpenseForm] = useState({
     amount: '',
     notes: '',
+    recipient: '',
+    paymentSource: 'cash' as 'cash' | 'safe' | 'bank',
     date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
   });
 
@@ -41,9 +56,78 @@ export default function Expenses() {
     isFixed: false,
   });
 
-  const totalExpenses = useMemo(() => {
-    return expensesList.reduce((sum: number, d: Expense) => sum + d.amount, 0);
+  // فلاتر البحث والتصفية
+  const [filterPeriod, setFilterPeriod] = useState<'all' | 'today' | 'week' | 'month'>('all');
+  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // الحسابات الإحصائية
+  const { totalExpenses, todayExpenses, monthExpenses } = useMemo(() => {
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0] ?? '';
+    let total = 0;
+    let today = 0;
+    let month = 0;
+
+    expensesList.forEach((exp: Expense) => {
+      total += exp.amount;
+      if (exp.date.startsWith(todayStr)) {
+        today += exp.amount;
+      }
+      const expDate = new Date(exp.date);
+      if (expDate.getMonth() === now.getMonth() && expDate.getFullYear() === now.getFullYear()) {
+        month += exp.amount;
+      }
+    });
+
+    return { totalExpenses: total, todayExpenses: today, monthExpenses: month };
   }, [expensesList]);
+
+  // قائمة المصاريف المفلترة
+  const filteredExpenses = useMemo(() => {
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0] ?? '';
+
+    return expensesList.filter((exp: Expense) => {
+      // فلتر الفترة
+      if (filterPeriod === 'today') {
+        if (!exp.date.startsWith(todayStr)) return false;
+      } else if (filterPeriod === 'week') {
+        const expDate = new Date(exp.date);
+        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        if (expDate < weekAgo) return false;
+      } else if (filterPeriod === 'month') {
+        const expDate = new Date(exp.date);
+        if (expDate.getMonth() !== now.getMonth() || expDate.getFullYear() !== now.getFullYear()) {
+          return false;
+        }
+      }
+
+      // فلتر التصنيف
+      if (filterCategory !== 'all') {
+        if (exp.category !== filterCategory) return false;
+      }
+
+      // فلتر البحث
+      if (searchQuery.trim()) {
+        const query = searchQuery.trim().toLowerCase();
+        const refStr = (exp.reference || '').toLowerCase();
+        const notesStr = (exp.notes || '').toLowerCase();
+        const catStr = (exp.category || '').toLowerCase();
+        const recStr = (exp.recipient || '').toLowerCase();
+        if (
+          !refStr.includes(query) &&
+          !notesStr.includes(query) &&
+          !catStr.includes(query) &&
+          !recStr.includes(query)
+        ) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [expensesList, filterPeriod, filterCategory, searchQuery]);
 
   const handleRecordExpense = () => {
     const trimmedNotes = expenseForm.notes.trim();
@@ -65,7 +149,7 @@ export default function Expenses() {
 
     const expenseCategory = selectedTemplate?.category || 'مصروف عام';
     const expenseReference = selectedTemplate
-      ? `${selectedTemplate.name} - ${expenseForm.notes}`
+      ? `${selectedTemplate.name}${trimmedNotes ? ` - ${trimmedNotes}` : ''}`
       : trimmedNotes;
 
     const docId = `EXP-tmp_${uuid()}`;
@@ -78,10 +162,21 @@ export default function Expenses() {
       reference: expenseReference,
       details: {
         category: expenseCategory,
+        paymentSource: expenseForm.paymentSource,
+        recipient: expenseForm.recipient.trim() || undefined,
       },
     };
 
     setDocuments([...documents, newDoc]);
+
+    // تحديد الحساب الدائن بحسب مصدر السداد المختار (cash / safe / bank)
+    const creditAccount = expenseForm.paymentSource;
+    const sourceDesc =
+      creditAccount === 'safe'
+        ? 'الخزينة المركزية'
+        : creditAccount === 'bank'
+          ? 'الحساب البنكي'
+          : 'صندوق الوردية';
 
     const newLedgerEntries: LedgerEntry[] = [
       {
@@ -90,13 +185,13 @@ export default function Expenses() {
         account: 'expense',
         debit: amountNum,
         credit: 0,
-        description: `مصروف: ${expenseReference}`,
+        description: `مصروف: ${expenseReference} (خصم من ${sourceDesc})`,
         documentRef: docId,
       },
       {
         id: `tmp_${uuid()}`,
         date: expenseForm.date,
-        account: 'cash',
+        account: creditAccount,
         debit: 0,
         credit: amountNum,
         description: `سداد مصروف: ${expenseReference}`,
@@ -113,6 +208,8 @@ export default function Expenses() {
       category: expenseCategory,
       reference: expenseReference,
       notes: expenseForm.notes,
+      paymentSource: expenseForm.paymentSource,
+      recipient: expenseForm.recipient.trim() || undefined,
     };
 
     setExpenses([newExpense, ...expensesList]);
@@ -134,9 +231,11 @@ export default function Expenses() {
     setExpenseForm({
       amount: '',
       notes: '',
+      recipient: '',
+      paymentSource: 'cash',
       date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
     });
-    notify.success('تم تسجيل المصروف بنجاح وخصم المبلغ من الصندوق.');
+    notify.success(`تم تسجيل المصروف بنجاح وخصم المبلغ من ${sourceDesc}.`);
   };
 
   const handleSaveTemplate = () => {
@@ -178,51 +277,117 @@ export default function Expenses() {
     }
   };
 
+  const getSourceBadge = (source?: string) => {
+    if (source === 'safe') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+          <Landmark size={12} /> الخزينة
+        </span>
+      );
+    }
+    if (source === 'bank') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+          <Building size={12} /> البنك
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+        <Wallet size={12} /> الصندوق
+      </span>
+    );
+  };
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto" dir="rtl">
-      <div className="flex justify-between items-center mb-6">
+      {/* الترويسة الرئيسية */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h2 className="text-2xl font-black flex items-center gap-2 text-slate-800">
-            <Receipt className="text-rose-500 w-8 h-8" /> إدارة المصاريف والقوالب
+            <Receipt className="text-rose-500 w-8 h-8" />
+            <span>إدارة المصاريف والقوالب</span>
           </h2>
-          <p className="text-slate-500 text-sm mt-1">تتبع مصاريفك التشغيلية وأتمتة المتكرر منها</p>
+          <p className="text-slate-500 text-sm mt-0.5">
+            تتبع مصاريفك التشغيلية اليومية وسندات الصرف والخصم المباشر من الصندوق أو الخزينة
+          </p>
         </div>
         <div className="flex gap-2">
           <button
             onClick={() => {
               setSelectedTemplate(null);
-              setExpenseForm(prev => ({ ...prev, amount: '', notes: '' }));
+              setExpenseForm(prev => ({ ...prev, amount: '', notes: '', recipient: '' }));
               setIsRecordModalOpen(true);
             }}
-            className="bg-rose-500 hover:bg-rose-600 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm"
+            className="bg-rose-500 hover:bg-rose-600 text-white px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 shadow-sm transition-colors"
           >
-            <Plus className="w-4 h-4" /> تسجيل مصروف جديد
+            <Plus className="w-4 h-4" />
+            <span>تسجيل مصروف جديد</span>
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-        <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4">
-          <div className="w-14 h-14 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center shrink-0">
-            <Wallet size={28} />
+      {/* بطاقات الإحصاءات الثلاثية */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        {/* إجمالي المصاريف الكلية */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3">
+          <div className="w-12 h-12 bg-rose-50 text-rose-500 rounded-xl flex items-center justify-center shrink-0">
+            <Wallet size={24} />
           </div>
-          <div>
-            <p className="text-sm font-bold text-slate-500">إجمالي المصاريف</p>
-            <h3 className="text-2xl font-black text-slate-800">{formatDZD(totalExpenses)}</h3>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-400">إجمالي المصاريف</p>
+            <h3 className="text-lg font-black text-slate-800 font-mono truncate">
+              {formatDZD(totalExpenses)}
+            </h3>
           </div>
         </div>
 
-        <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm flex items-center gap-4 md:col-span-2">
-          <div className="flex gap-2 p-1 bg-slate-100 rounded-xl">
+        {/* مصاريف الشهر الحالي */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3">
+          <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
+            <Tag size={24} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-400">مصاريف هذا الشهر</p>
+            <h3 className="text-lg font-black text-amber-700 font-mono truncate">
+              {formatDZD(monthExpenses)}
+            </h3>
+          </div>
+        </div>
+
+        {/* مصاريف اليوم */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3">
+          <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
+            <Receipt size={24} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-400">مصاريف اليوم</p>
+            <h3 className="text-lg font-black text-indigo-900 font-mono truncate">
+              {formatDZD(todayExpenses)}
+            </h3>
+          </div>
+        </div>
+
+        {/* التبديل بين التبويبات */}
+        <div className="bg-white rounded-2xl p-2 border border-slate-100 shadow-sm flex items-center justify-center">
+          <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-full">
             <button
               onClick={() => setActiveTab('list')}
-              className={`px-6 py-3 rounded-lg font-bold text-sm transition-all ${activeTab === 'list' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              className={`flex-1 py-2 rounded-lg font-bold text-xs transition-all ${
+                activeTab === 'list'
+                  ? 'bg-white text-slate-800 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
             >
               سجل المصاريف
             </button>
             <button
               onClick={() => setActiveTab('templates')}
-              className={`px-6 py-3 rounded-lg font-bold text-sm transition-all ${activeTab === 'templates' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              className={`flex-1 py-2 rounded-lg font-bold text-xs transition-all ${
+                activeTab === 'templates'
+                  ? 'bg-white text-slate-800 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
             >
               قوالب المصاريف
             </button>
@@ -231,36 +396,138 @@ export default function Expenses() {
       </div>
 
       {activeTab === 'list' && (
-        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+          {/* شريط الفلاتر والبحث */}
+          <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3 bg-slate-50/50">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* فلتر الفترة */}
+              <div className="flex bg-slate-200/50 p-1 rounded-xl text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setFilterPeriod('all')}
+                  className={`px-3 py-1 rounded-lg transition-all ${
+                    filterPeriod === 'all'
+                      ? 'bg-white text-slate-800 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  الكل
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterPeriod('today')}
+                  className={`px-3 py-1 rounded-lg transition-all ${
+                    filterPeriod === 'today'
+                      ? 'bg-white text-slate-800 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  اليوم
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterPeriod('week')}
+                  className={`px-3 py-1 rounded-lg transition-all ${
+                    filterPeriod === 'week'
+                      ? 'bg-white text-slate-800 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  هذا الأسبوع
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterPeriod('month')}
+                  className={`px-3 py-1 rounded-lg transition-all ${
+                    filterPeriod === 'month'
+                      ? 'bg-white text-slate-800 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  هذا الشهر
+                </button>
+              </div>
+
+              {/* فلتر التصنيف */}
+              <select
+                value={filterCategory}
+                onChange={e => setFilterCategory(e.target.value)}
+                className="bg-white border border-slate-200 rounded-xl px-3 py-1 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-rose-500"
+              >
+                <option value="all">كافة التصنيفات</option>
+                <option value="إيجار">إيجار العقارات</option>
+                <option value="رواتب">رواتب وأجور</option>
+                <option value="خدمات">خدمات (كهرباء، ماء، إنترنت)</option>
+                <option value="صيانة">صيانة وإصلاح</option>
+                <option value="تسويق">تسويق وإعلان</option>
+                <option value="نثريات">نثريات متنوعة</option>
+              </select>
+            </div>
+
+            {/* حقل البحث */}
+            <div className="relative">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="بحث في البيان أو الملاحظات..."
+                className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 w-56"
+              />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+            </div>
+          </div>
+
           <div className="overflow-x-auto">
-            <table className="w-full text-sm text-right">
-              <thead className="bg-slate-50 text-slate-500">
+            <table className="w-full text-xs text-right">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-100">
                 <tr>
-                  <th className="p-4 font-bold">التاريخ</th>
-                  <th className="p-4 font-bold">التصنيف</th>
-                  <th className="p-4 font-bold">البيان</th>
-                  <th className="p-4 font-bold">المبلغ (د.ج)</th>
+                  <th className="p-3.5 font-bold">التاريخ</th>
+                  <th className="p-3.5 font-bold">التصنيف</th>
+                  <th className="p-3.5 font-bold">مصدر السداد</th>
+                  <th className="p-3.5 font-bold">البيان / المستلم</th>
+                  <th className="p-3.5 font-bold">المبلغ (د.ج)</th>
+                  <th className="p-3.5 font-bold text-center">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {expensesList.map((exp: Expense) => (
-                  <tr key={exp.id} className="hover:bg-slate-50">
-                    <td className="p-4 text-slate-600 font-mono" dir="ltr">
+                {filteredExpenses.map((exp: Expense) => (
+                  <tr key={exp.id} className="hover:bg-slate-50 transition-colors">
+                    <td className="p-3.5 text-slate-600 font-mono" dir="ltr">
                       {exp.date}
                     </td>
-                    <td className="p-4">
-                      <span className="px-3 py-1 bg-rose-50 text-rose-600 rounded-md font-bold text-xs">
+                    <td className="p-3.5">
+                      <span className="px-2.5 py-1 bg-rose-50 text-rose-600 rounded-md font-bold text-xs">
                         {exp.category || 'عام'}
                       </span>
                     </td>
-                    <td className="p-4 font-medium text-slate-800">{exp.reference}</td>
-                    <td className="p-4 font-black text-rose-600">{formatDZD(exp.amount)}</td>
+                    <td className="p-3.5">{getSourceBadge(exp.paymentSource)}</td>
+                    <td className="p-3.5 font-medium text-slate-800">
+                      <div>{exp.reference}</div>
+                      {exp.recipient && (
+                        <div className="text-[10px] text-slate-400">المستلم: {exp.recipient}</div>
+                      )}
+                    </td>
+                    <td className="p-3.5 font-black text-rose-600 font-mono text-sm">
+                      {formatDZD(exp.amount)}
+                    </td>
+                    <td className="p-3.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedExpenseForVoucher(exp)}
+                        title="معاينة وطباعة سند الصرف"
+                        aria-label="معاينة وطباعة سند الصرف"
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors inline-flex items-center gap-1"
+                      >
+                        <Printer size={14} />
+                        <span className="text-[11px] font-bold">طباعة السند</span>
+                      </button>
+                    </td>
                   </tr>
                 ))}
-                {expensesList.length === 0 && (
+                {filteredExpenses.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="p-8 text-center text-slate-400 font-bold">
-                      لا توجد مصاريف مسجلة
+                    <td colSpan={6} className="p-8 text-center text-slate-400 font-bold">
+                      لا توجد مصاريف مسجلة تطابق معايير البحث
                     </td>
                   </tr>
                 )}
@@ -271,11 +538,11 @@ export default function Expenses() {
       )}
 
       {activeTab === 'templates' && (
-        <div className="space-y-6">
+        <div className="space-y-4">
           <div className="flex justify-end">
             <button
               onClick={() => setIsTemplateModalOpen(true)}
-              className="bg-indigo-50 text-indigo-600 hover:bg-indigo-100 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2"
+              className="bg-indigo-50 text-indigo-600 hover:bg-indigo-100 px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors"
             >
               <Settings2 className="w-4 h-4" /> إضافة قالب جديد
             </button>
@@ -284,56 +551,59 @@ export default function Expenses() {
             {templates.map((tpl: ExpenseTemplate) => (
               <div
                 key={tpl.id}
-                className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-indigo-300 transition-colors group"
+                className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-indigo-300 transition-colors group flex flex-col justify-between"
               >
-                <div className="flex justify-between items-start mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-indigo-500">
-                      <Tag size={20} />
+                <div>
+                  <div className="flex justify-between items-start mb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-indigo-500">
+                        <Tag size={20} />
+                      </div>
+                      <div>
+                        <h4 className="font-bold text-slate-800 text-sm">{tpl.name}</h4>
+                        <span className="text-xs text-slate-500 font-medium">{tpl.category}</span>
+                      </div>
                     </div>
-                    <div>
-                      <h4 className="font-bold text-slate-800">{tpl.name}</h4>
-                      <span className="text-xs text-slate-500 font-medium">{tpl.category}</span>
+                    <button
+                      onClick={() => handleDeleteTemplate(tpl.id)}
+                      title="حذف القالب"
+                      aria-label="حذف القالب"
+                      className="text-slate-300 hover:text-rose-500 transition-colors opacity-0 group-hover:opacity-100"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                  <div className="flex justify-between items-end mt-4">
+                    <div className="text-xs font-bold px-2 py-1 bg-slate-100 text-slate-600 rounded">
+                      {tpl.frequency === 'monthly'
+                        ? 'شهري'
+                        : tpl.frequency === 'weekly'
+                          ? 'أسبوعي'
+                          : tpl.frequency === 'yearly'
+                            ? 'سنوي'
+                            : 'حسب الحاجة'}
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[10px] text-slate-400 font-medium mb-0.5">
+                        {tpl.isFixed ? 'مبلغ ثابت' : 'مبلغ متغير'}
+                      </p>
+                      <p className="font-black text-slate-800 text-base font-mono">
+                        {tpl.amount > 0 ? formatDZD(tpl.amount) : '--'}
+                      </p>
                     </div>
                   </div>
-                  <button
-                    onClick={() => handleDeleteTemplate(tpl.id)}
-                    title="حذف القالب"
-                    aria-label="حذف القالب"
-                    className="text-slate-300 hover:text-rose-500 transition-colors opacity-0 group-hover:opacity-100"
-                  >
-                    <Trash2 size={18} />
-                  </button>
                 </div>
-                <div className="flex justify-between items-end mt-4">
-                  <div className="text-xs font-bold px-2 py-1 bg-slate-100 text-slate-600 rounded">
-                    {tpl.frequency === 'monthly'
-                      ? 'شهري'
-                      : tpl.frequency === 'weekly'
-                        ? 'أسبوعي'
-                        : tpl.frequency === 'yearly'
-                          ? 'سنوي'
-                          : 'حسب الحاجة'}
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs text-slate-400 font-medium mb-1">
-                      {tpl.isFixed ? 'مبلغ ثابت' : 'مبلغ متغير'}
-                    </p>
-                    <p className="font-black text-slate-800 text-lg">
-                      {tpl.amount > 0 ? formatDZD(tpl.amount) : '--'}
-                    </p>
-                  </div>
-                </div>
+
                 <button
                   onClick={() => {
                     setSelectedTemplate(tpl);
-                    setExpenseForm((prev: { amount: string; notes: string; date: string }) => ({
+                    setExpenseForm(prev => ({
                       ...prev,
                       amount: tpl.amount > 0 ? String(tpl.amount) : '',
                     }));
                     setIsRecordModalOpen(true);
                   }}
-                  className="w-full mt-4 bg-slate-50 hover:bg-slate-100 text-slate-700 py-2 rounded-xl text-sm font-bold transition-colors"
+                  className="w-full mt-4 bg-slate-50 hover:bg-slate-100 text-slate-700 py-2 rounded-xl text-xs font-bold transition-colors"
                 >
                   استخدام القالب
                 </button>
@@ -344,242 +614,326 @@ export default function Expenses() {
       )}
 
       {/* RECORD EXPENSE MODAL */}
-      <AnimatePresence>
-        {isRecordModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto"
-              dir="rtl"
-            >
-              <h3 className="text-lg font-black mb-4">تسجيل مصروف</h3>
-              <div className="space-y-4">
-                {!selectedTemplate && (
-                  <div>
-                    <label className="block text-sm font-bold mb-1">اختر قالب سريع (اختياري)</label>
-                    <select
-                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
-                        const tpl = templates.find((t: ExpenseTemplate) => t.id === e.target.value);
-                        if (tpl) {
-                          setSelectedTemplate(tpl);
-                          setExpenseForm(
-                            (prev: { amount: string; notes: string; date: string }) => ({
-                              ...prev,
-                              amount: tpl.amount > 0 ? String(tpl.amount) : '',
-                            })
-                          );
-                        }
-                      }}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
-                    >
-                      <option value="">بدون قالب</option>
-                      {templates.map((t: ExpenseTemplate) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {selectedTemplate && (
-                  <div className="bg-indigo-50 p-3 rounded-xl flex justify-between items-center">
-                    <span className="font-bold text-indigo-800">
-                      {selectedTemplate.name} ({selectedTemplate.category})
-                    </span>
-                    <button
-                      onClick={() => {
-                        setSelectedTemplate(null);
-                        setExpenseForm({ ...expenseForm, amount: '' });
-                      }}
-                      className="text-xs bg-white px-2 py-1 rounded text-indigo-600 font-bold"
-                    >
-                      تغيير
-                    </button>
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-sm font-bold mb-1">المبلغ (د.ج) *</label>
-                  <input
-                    type="number"
-                    value={expenseForm.amount}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setExpenseForm({ ...expenseForm, amount: e.target.value })
-                    }
-                    min="0"
-                    placeholder="0.00"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-lg font-bold"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-bold mb-1">تاريخ الصرف</label>
-                  <input
-                    type="date"
-                    value={expenseForm.date}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setExpenseForm({ ...expenseForm, date: e.target.value })
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-bold mb-1">البيان / ملاحظات</label>
-                  <input
-                    type="text"
-                    value={expenseForm.notes}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setExpenseForm({ ...expenseForm, notes: e.target.value })
-                    }
-                    placeholder={
-                      selectedTemplate ? `مصاريف ${selectedTemplate.name}` : 'بيان المصروف...'
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
-                  />
-                </div>
-              </div>
-              <div className="flex gap-3 mt-6">
-                <button
-                  onClick={handleRecordExpense}
-                  disabled={
-                    !expenseForm.amount ||
-                    Number(expenseForm.amount) <= 0 ||
-                    (!selectedTemplate && !expenseForm.notes.trim())
-                  }
-                  className="flex-1 bg-rose-500 hover:bg-rose-600 disabled:opacity-50 text-white font-bold py-3 rounded-xl transition-colors"
-                >
-                  تأكيد الخصم من الصندوق
-                </button>
-                <button
-                  onClick={() => {
-                    setIsRecordModalOpen(false);
-                    setSelectedTemplate(null);
-                    setExpenseForm(prev => ({ ...prev, amount: '', notes: '' }));
-                  }}
-                  className="px-6 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </motion.div>
+      <Modal
+        isOpen={isRecordModalOpen}
+        onClose={() => {
+          setIsRecordModalOpen(false);
+          setSelectedTemplate(null);
+          setExpenseForm(prev => ({ ...prev, amount: '', notes: '', recipient: '' }));
+        }}
+        title={
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-xl bg-rose-50 text-rose-600">
+              <Receipt className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-black text-slate-800">تسجيل مصروف جديد</h3>
+              <p className="text-xs text-slate-500 font-normal">تسجيل قيد المصروف وخصمه محاسبياً</p>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+        }
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 pt-1">
+          {!selectedTemplate && (
+            <div>
+              <label className="block text-xs font-bold mb-1 text-slate-700">
+                اختر قالب سريع (اختياري)
+              </label>
+              <select
+                onChange={e => {
+                  const tpl = templates.find((t: ExpenseTemplate) => t.id === e.target.value);
+                  if (tpl) {
+                    setSelectedTemplate(tpl);
+                    setExpenseForm(prev => ({
+                      ...prev,
+                      amount: tpl.amount > 0 ? String(tpl.amount) : '',
+                    }));
+                  }
+                }}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold"
+              >
+                <option value="">بدون قالب (مصروف يدوي)</option>
+                {templates.map((t: ExpenseTemplate) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.category})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {selectedTemplate && (
+            <div className="bg-indigo-50 p-3 rounded-xl flex justify-between items-center border border-indigo-100">
+              <span className="font-bold text-xs text-indigo-900">
+                قالب: {selectedTemplate.name} ({selectedTemplate.category})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTemplate(null);
+                  setExpenseForm(prev => ({ ...prev, amount: '' }));
+                }}
+                className="text-xs bg-white px-2 py-1 rounded-md text-indigo-600 font-bold border border-indigo-200 shadow-sm"
+              >
+                تغيير
+              </button>
+            </div>
+          )}
+
+          {/* مصدر سداد المصروف */}
+          <div>
+            <label className="block text-xs font-bold mb-1.5 text-slate-700">
+              مصدر سداد المصروف *
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'cash' }))}
+                className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                  expenseForm.paymentSource === 'cash'
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-900 font-black ring-2 ring-emerald-500/20'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-bold'
+                }`}
+              >
+                <Wallet className="w-4 h-4 text-emerald-600" />
+                <span className="text-[11px]">صندوق الوردية</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'safe' }))}
+                className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                  expenseForm.paymentSource === 'safe'
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-900 font-black ring-2 ring-indigo-500/20'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-bold'
+                }`}
+              >
+                <Landmark className="w-4 h-4 text-indigo-600" />
+                <span className="text-[11px]">الخزينة المركزية</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'bank' }))}
+                className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                  expenseForm.paymentSource === 'bank'
+                    ? 'border-blue-600 bg-blue-50 text-blue-900 font-black ring-2 ring-blue-500/20'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-bold'
+                }`}
+              >
+                <Building className="w-4 h-4 text-blue-600" />
+                <span className="text-[11px]">الحساب البنكي</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold mb-1 text-slate-700">المبلغ (د.ج) *</label>
+            <input
+              type="number"
+              value={expenseForm.amount}
+              onChange={e => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+              min="1"
+              step="1"
+              placeholder="0"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-base font-black font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold mb-1 text-slate-700">تاريخ الصرف</label>
+            <input
+              type="date"
+              value={expenseForm.date}
+              onChange={e => setExpenseForm({ ...expenseForm, date: e.target.value })}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold mb-1 text-slate-700">
+              البيان / تفاصيل المصروف *
+            </label>
+            <input
+              type="text"
+              value={expenseForm.notes}
+              onChange={e => setExpenseForm({ ...expenseForm, notes: e.target.value })}
+              placeholder={
+                selectedTemplate
+                  ? `مصاريف ${selectedTemplate.name}`
+                  : 'مثال: شراء مستلزمات نظافة للمحل'
+              }
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold mb-1 text-slate-700">
+              المستلم / المستفيد (اختياري)
+            </label>
+            <input
+              type="text"
+              value={expenseForm.recipient}
+              onChange={e => setExpenseForm({ ...expenseForm, recipient: e.target.value })}
+              placeholder="مثال: السيد فلان / مؤسسة الكهرباء"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div className="flex gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => {
+                setIsRecordModalOpen(false);
+                setSelectedTemplate(null);
+                setExpenseForm(prev => ({ ...prev, amount: '', notes: '', recipient: '' }));
+              }}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 transition-colors"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              onClick={handleRecordExpense}
+              disabled={
+                !expenseForm.amount ||
+                Number(expenseForm.amount) <= 0 ||
+                (!selectedTemplate && !expenseForm.notes.trim())
+              }
+              className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-black shadow-sm transition-colors flex items-center justify-center gap-1.5"
+            >
+              <CheckCircle className="w-4 h-4" />
+              <span>تأكيد خصم المصروف</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       {/* CREATE TEMPLATE MODAL */}
-      <AnimatePresence>
-        {isTemplateModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto"
-              dir="rtl"
-            >
-              <h3 className="text-lg font-black mb-4">قالب مصروف جديد</h3>
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-bold mb-1">
-                    اسم القالب (مثال: إيجار المحل) *
-                  </label>
-                  <input
-                    type="text"
-                    value={templateForm.name}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setTemplateForm({ ...templateForm, name: e.target.value })
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold mb-1">التصنيف المحاسبي *</label>
-                  <select
-                    value={templateForm.category}
-                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                      setTemplateForm({ ...templateForm, category: e.target.value })
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
-                  >
-                    <option value="">اختر...</option>
-                    <option value="إيجار">إيجار العقارات</option>
-                    <option value="رواتب">رواتب وأجور</option>
-                    <option value="خدمات">خدمات (كهرباء، ماء، إنترنت)</option>
-                    <option value="صيانة">صيانة وإصلاح</option>
-                    <option value="تسويق">تسويق وإعلان</option>
-                    <option value="نثريات">نثريات متنوعة</option>
-                  </select>
-                </div>
-                <div className="flex gap-4">
-                  <div className="flex-1">
-                    <label className="block text-sm font-bold mb-1">المبلغ الافتراضي</label>
-                    <input
-                      type="number"
-                      value={templateForm.amount}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setTemplateForm({ ...templateForm, amount: Number(e.target.value) })
-                      }
-                      step="any"
-                      placeholder="0.00"
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <label className="block text-sm font-bold mb-1">التكرار</label>
-                    <select
-                      value={templateForm.frequency}
-                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                        setTemplateForm({
-                          ...templateForm,
-                          frequency: e.target.value as ExpenseTemplate['frequency'],
-                        })
-                      }
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
-                    >
-                      <option value="adhoc">حسب الحاجة</option>
-                      <option value="monthly">شهري</option>
-                      <option value="weekly">أسبوعي</option>
-                      <option value="yearly">سنوي</option>
-                    </select>
-                  </div>
-                </div>
-                <label className="flex items-center gap-2 cursor-pointer mt-2">
-                  <input
-                    type="checkbox"
-                    checked={templateForm.isFixed}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setTemplateForm({ ...templateForm, isFixed: e.target.checked })
-                    }
-                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <span className="text-sm font-bold text-slate-700">
-                    المبلغ ثابت لا يتغير غالباً
-                  </span>
-                </label>
-              </div>
-              <div className="flex gap-3 mt-6">
-                <button
-                  onClick={handleSaveTemplate}
-                  disabled={!templateForm.name || !templateForm.category}
-                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold py-3 rounded-xl transition-colors"
-                >
-                  حفظ القالب
-                </button>
-                <button
-                  onClick={() => setIsTemplateModalOpen(false)}
-                  className="px-6 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </motion.div>
+      <Modal
+        isOpen={isTemplateModalOpen}
+        onClose={() => setIsTemplateModalOpen(false)}
+        title={
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+              <Settings2 className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-black text-slate-800">قالب مصروف دوري جديد</h3>
+              <p className="text-xs text-slate-500 font-normal">
+                تجهيز قالب سريع للمصاريف المتكررة
+              </p>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+        }
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 pt-1">
+          <div>
+            <label htmlFor="template-name" className="block text-xs font-bold mb-1 text-slate-700">
+              اسم القالب (مثال: إيجار المحل) *
+            </label>
+            <input
+              id="template-name"
+              type="text"
+              value={templateForm.name}
+              onChange={e => setTemplateForm({ ...templateForm, name: e.target.value })}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="template-category"
+              className="block text-xs font-bold mb-1 text-slate-700"
+            >
+              التصنيف المحاسبي *
+            </label>
+            <select
+              id="template-category"
+              value={templateForm.category}
+              onChange={e => setTemplateForm({ ...templateForm, category: e.target.value })}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold"
+            >
+              <option value="">اختر...</option>
+              <option value="إيجار">إيجار العقارات</option>
+              <option value="رواتب">رواتب وأجور</option>
+              <option value="خدمات">خدمات (كهرباء، ماء، إنترنت)</option>
+              <option value="صيانة">صيانة وإصلاح</option>
+              <option value="تسويق">تسويق وإعلان</option>
+              <option value="نثريات">نثريات متنوعة</option>
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold mb-1 text-slate-700">
+                المبلغ الافتراضي
+              </label>
+              <input
+                type="number"
+                value={templateForm.amount}
+                onChange={e => setTemplateForm({ ...templateForm, amount: Number(e.target.value) })}
+                step="1"
+                placeholder="0"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1 text-slate-700">التكرار</label>
+              <select
+                value={templateForm.frequency}
+                onChange={e =>
+                  setTemplateForm({
+                    ...templateForm,
+                    frequency: e.target.value as ExpenseTemplate['frequency'],
+                  })
+                }
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold"
+              >
+                <option value="adhoc">حسب الحاجة</option>
+                <option value="monthly">شهري</option>
+                <option value="weekly">أسبوعي</option>
+                <option value="yearly">سنوي</option>
+              </select>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer mt-2">
+            <input
+              type="checkbox"
+              checked={templateForm.isFixed}
+              onChange={e => setTemplateForm({ ...templateForm, isFixed: e.target.checked })}
+              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+            />
+            <span className="text-xs font-bold text-slate-700">المبلغ ثابت لا يتغير غالباً</span>
+          </label>
+
+          <div className="flex gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setIsTemplateModalOpen(false)}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 transition-colors"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveTemplate}
+              disabled={!templateForm.name || !templateForm.category}
+              className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-black shadow-sm transition-colors flex items-center justify-center gap-1.5"
+            >
+              <CheckCircle className="w-4 h-4" />
+              <span>حفظ القالب</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* سند صرف المصروف والطباعة */}
+      <ExpenseVoucherModal
+        isOpen={Boolean(selectedExpenseForVoucher)}
+        onClose={() => setSelectedExpenseForVoucher(null)}
+        expense={selectedExpenseForVoucher}
+      />
     </div>
   );
 }

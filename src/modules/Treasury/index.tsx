@@ -1,13 +1,22 @@
 import React, { useState, useMemo } from 'react';
 import { useStore, type AppState } from '../../store/useStore';
-import { Building2, Wallet, ArrowRightLeft, History, Building } from 'lucide-react';
+import {
+  Building2,
+  Wallet,
+  ArrowRightLeft,
+  History,
+  Landmark,
+  Coins,
+  Search,
+  Printer,
+} from 'lucide-react';
 import { formatDZD } from '../../shared/utils/format';
 import type { LedgerEntry, ErpDocument } from '../../shared/types';
-
-import { toCents, fromCents, addCents, subCents, isWholeDinars } from '../../core/financial/money';
+import { toCents, fromCents, addCents, subCents } from '../../core/financial/money';
 import { uuid } from '../../lib/uuid';
 import { notify } from '../../shared/notify';
 import { enqueue } from '../../db/outbox';
+import { TreasuryTransferModal } from './components/TreasuryTransferModal';
 
 export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const ledger = useStore((state: AppState) => state.ledger);
@@ -15,15 +24,17 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
 
-  const [showDepositModal, setShowDepositModal] = useState(false);
-  const [depositAmount, setDepositAmount] = useState('');
-  const [depositType, setDepositType] = useState<'cash_deposit' | 'check_deposit'>('cash_deposit');
-  const [depositNotes, setDepositNotes] = useState('');
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [filterPeriod, setFilterPeriod] = useState<'all' | 'today' | 'week' | 'month'>('all');
+  const [filterType, setFilterType] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Calculate balances using strict integer cents
-  const { cashBalance, bankBalance } = useMemo(() => {
+  // 1. Calculate balances using strict integer cents for Cash, Safe, and Bank
+  const { cashBalance, safeBalance, bankBalance, totalLiquidity } = useMemo(() => {
     let cashCents = 0;
+    let safeCents = 0;
     let bankCents = 0;
+
     ledger.forEach((entry: LedgerEntry) => {
       const acc = (entry.account || '').toLowerCase();
       const debitCents =
@@ -33,80 +44,142 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           ? entry.creditCents
           : toCents(Number(entry.credit) || 0);
 
+      const netMovement = subCents(debitCents, creditCents);
+
       if (acc === 'cash') {
-        cashCents = addCents(cashCents, subCents(debitCents, creditCents));
+        cashCents = addCents(cashCents, netMovement);
+      } else if (acc === 'safe') {
+        safeCents = addCents(safeCents, netMovement);
       } else if (acc === 'bank') {
-        bankCents = addCents(bankCents, subCents(debitCents, creditCents));
+        bankCents = addCents(bankCents, netMovement);
       }
     });
+
+    const cash = fromCents(cashCents);
+    const safe = fromCents(safeCents);
+    const bank = fromCents(bankCents);
+
     return {
-      cashBalance: fromCents(cashCents),
-      bankBalance: fromCents(bankCents),
+      cashBalance: cash,
+      safeBalance: safe,
+      bankBalance: bank,
+      totalLiquidity: cash + safe + bank,
     };
   }, [ledger]);
 
-  // Filter deposit documents
-  const depositDocs = useMemo(() => {
+  // 2. Filter treasury documents
+  const allTreasuryDocs = useMemo(() => {
     return documents
-      .filter((d: ErpDocument) => d.type === 'cash_deposit' || d.type === 'check_deposit')
+      .filter(
+        (d: ErpDocument) =>
+          d.type === 'cash_deposit' ||
+          d.type === 'check_deposit' ||
+          d.type === 'safe_deposit' ||
+          d.type === 'safe_withdrawal' ||
+          d.type === 'bank_withdrawal'
+      )
       .sort(
         (a: ErpDocument, b: ErpDocument) => new Date(b.date).getTime() - new Date(a.date).getTime()
       );
   }, [documents]);
 
-  const handleDeposit = async () => {
-    const amountNum = Number(depositAmount);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
-      notify.warning('يرجى إدخال مبلغ صحيح');
-      return;
-    }
-    const amountCents = toCents(amountNum);
-    if (!isWholeDinars(amountCents)) {
-      notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
-      return;
-    }
-    const wholeAmount = fromCents(amountCents);
-    if (depositType === 'cash_deposit' && wholeAmount > cashBalance) {
-      if (!(await notify.confirm('المبلغ أكبر من الرصيد المتوفر في الصندوق. هل تريد المتابعة؟')))
-        return;
-    }
+  const filteredDocs = useMemo(() => {
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0] ?? '';
 
-    const docId = `DEP-tmp_${uuid()}`;
+    return allTreasuryDocs.filter((doc: ErpDocument) => {
+      // فلتر الفترة
+      if (filterPeriod === 'today') {
+        if (!doc.date.startsWith(todayStr)) return false;
+      } else if (filterPeriod === 'week') {
+        const docDate = new Date(doc.date);
+        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        if (docDate < weekAgo) return false;
+      } else if (filterPeriod === 'month') {
+        const docDate = new Date(doc.date);
+        if (docDate.getMonth() !== now.getMonth() || docDate.getFullYear() !== now.getFullYear()) {
+          return false;
+        }
+      }
+
+      // فلتر نوع الحركة
+      if (filterType !== 'all') {
+        if (doc.type !== filterType) return false;
+      }
+
+      // فلتر البحث
+      if (searchQuery.trim()) {
+        const query = searchQuery.trim().toLowerCase();
+        const detailsStr = String(doc.details || '').toLowerCase();
+        const idStr = String(doc.id || '').toLowerCase();
+        if (!detailsStr.includes(query) && !idStr.includes(query)) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [allTreasuryDocs, filterPeriod, filterType, searchQuery]);
+
+  // 3. Confirm Transfer Handler
+  const handleConfirmTransfer = async (params: {
+    type: 'safe_deposit' | 'safe_withdrawal' | 'cash_deposit' | 'check_deposit' | 'bank_withdrawal';
+    sourceAccount: 'cash' | 'safe' | 'bank';
+    destinationAccount: 'cash' | 'safe' | 'bank';
+    amount: number;
+    notes?: string;
+    method?: 'cash' | 'check';
+  }) => {
+    const { type, sourceAccount, destinationAccount, amount, notes } = params;
+    const amountCents = toCents(amount);
+    const docId = `TRF-tmp_${uuid()}`;
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+
+    let defaultDesc = 'تحويل مالي بين الحسابات';
+    if (type === 'safe_deposit') defaultDesc = 'توريد نقدية إلى الخزينة المركزية';
+    else if (type === 'safe_withdrawal') defaultDesc = 'تغذية صندوق الكاشير من الخزينة المركزية';
+    else if (type === 'cash_deposit') defaultDesc = 'إيداع نقدي في الحساب البنكي';
+    else if (type === 'check_deposit') defaultDesc = 'إيداع شيك في الحساب البنكي';
+    else if (type === 'bank_withdrawal') defaultDesc = 'سحب نقدية من الحساب البنكي';
+
+    const finalDescription = notes || defaultDesc;
 
     const newDoc: ErpDocument = {
       id: docId,
-      type: depositType,
+      type,
       date: nowStr,
-      amount: wholeAmount,
+      amount,
       amountCents,
       totalCents: amountCents,
       status: 'مكتملة',
-      details:
-        depositNotes || (depositType === 'cash_deposit' ? 'إيداع نقدي للبنك' : 'إيداع شيك للبنك'),
+      details: finalDescription,
+      reference: finalDescription,
     };
 
+    // القيد المحاسبي المزدوج المتوازن:
+    // مدين الحساب الوجهة (زيادة الرصيد)
+    // دائن الحساب المصدر (نقص الرصيد)
     const newEntries: LedgerEntry[] = [
       {
         id: `TX-${docId}-1`,
         date: nowStr,
-        account: 'bank',
-        debit: wholeAmount,
+        account: destinationAccount,
+        debit: amount,
         debitCents: amountCents,
         credit: 0,
         creditCents: 0,
-        description: newDoc.details as string,
+        description: finalDescription,
         documentRef: docId,
       },
       {
         id: `TX-${docId}-2`,
         date: nowStr,
-        account: 'cash',
+        account: sourceAccount,
         debit: 0,
         debitCents: 0,
-        credit: wholeAmount,
+        credit: amount,
         creditCents: amountCents,
-        description: newDoc.details as string,
+        description: finalDescription,
         documentRef: docId,
       },
     ];
@@ -125,97 +198,267 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       idempotencyKey: docId,
     });
 
-    setShowDepositModal(false);
-    setDepositAmount('');
-    setDepositNotes('');
+    notify.success('تم تسجيل التحويل المالي وتحديث دفاتر الأستاذ بنجاح.');
+  };
+
+  const getDocTypeBadge = (type: string) => {
+    switch (type) {
+      case 'safe_deposit':
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 inline-flex items-center gap-1">
+            <Landmark className="w-3 h-3" /> توريد للخزينة المركزية
+          </span>
+        );
+      case 'safe_withdrawal':
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
+            <Wallet className="w-3 h-3" /> تغذية الصندوق
+          </span>
+        );
+      case 'cash_deposit':
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 inline-flex items-center gap-1">
+            <Building2 className="w-3 h-3" /> إيداع بنكي نقدي
+          </span>
+        );
+      case 'check_deposit':
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200 inline-flex items-center gap-1">
+            <Building2 className="w-3 h-3" /> إيداع شيك بنكي
+          </span>
+        );
+      case 'bank_withdrawal':
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center gap-1">
+            <Coins className="w-3 h-3" /> سحب بنكي
+          </span>
+        );
+      default:
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">
+            {type}
+          </span>
+        );
+    }
   };
 
   return (
-    <div className="space-y-6" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-      <div className="flex justify-between items-center">
+    <div className="space-y-6 max-w-7xl mx-auto" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+      {/* الترويسة الرئيسية */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h2 className="text-2xl font-black text-slate-800">الخزينة والبنك</h2>
-          <p className="text-sm text-slate-500">إدارة السيولة النقدية والإيداعات البنكية</p>
+          <h2 className="text-2xl font-black text-slate-800 flex items-center gap-2">
+            <Landmark className="text-indigo-600 w-7 h-7" />
+            <span>الخزينة والسيولة النقدية</span>
+          </h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            متابعة أرصدة صناديق الورديات، الخزينة المركزية، والحسابات البنكية والتحويلات الداخلية
+          </p>
         </div>
-        <button
-          onClick={() => setShowDepositModal(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl font-bold shadow-sm hover:bg-indigo-700 transition-colors"
-        >
-          <ArrowRightLeft size={20} />
-          <span>تحويل / إيداع</span>
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={() => window.print()}
+            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors shadow-sm"
+          >
+            <Printer size={16} />
+            <span>طباعة الكشف</span>
+          </button>
+          <button
+            onClick={() => setShowTransferModal(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-black shadow-sm hover:bg-indigo-700 transition-colors"
+          >
+            <ArrowRightLeft size={16} />
+            <span>تحويل مالي جديد</span>
+          </button>
+        </div>
       </div>
 
-      {/* Balances */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-6">
-          <div className="w-16 h-16 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
-            <Wallet size={32} />
+      {/* بطاقات الأرصدة الثلاثية + إجمالي السيولة */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 1. رصيد الصندوق */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <Wallet size={24} />
           </div>
-          <div>
-            <p className="text-sm font-bold text-slate-500">رصيد الصندوق (Cash)</p>
-            <h3 className="text-3xl font-black text-slate-800 tracking-tight font-mono">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-400">صندوق الوردية (Cash)</p>
+            <h3 className="text-xl font-black text-slate-800 tracking-tight font-mono mt-0.5 truncate">
               {formatDZD(cashBalance)}
             </h3>
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-6">
-          <div className="w-16 h-16 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center shrink-0">
-            <Building2 size={32} />
+        {/* 2. رصيد الخزينة المركزية */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+          <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <Landmark size={24} />
           </div>
-          <div>
-            <p className="text-sm font-bold text-slate-500">الرصيد البنكي (Bank)</p>
-            <h3 className="text-3xl font-black text-slate-800 tracking-tight font-mono">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-400">الخزينة المركزية (Safe)</p>
+            <h3 className="text-xl font-black text-indigo-900 tracking-tight font-mono mt-0.5 truncate">
+              {formatDZD(safeBalance)}
+            </h3>
+          </div>
+        </div>
+
+        {/* 3. الرصيد البنكي */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            <Building2 size={24} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-400">الحساب البنكي (Bank)</p>
+            <h3 className="text-xl font-black text-slate-800 tracking-tight font-mono mt-0.5 truncate">
               {formatDZD(bankBalance)}
+            </h3>
+          </div>
+        </div>
+
+        {/* 4. إجمالي السيولة النقدية */}
+        <div className="bg-gradient-to-br from-slate-900 to-indigo-950 p-5 rounded-2xl text-white shadow-sm flex items-center gap-4">
+          <div className="w-12 h-12 rounded-xl bg-white/10 text-emerald-400 flex items-center justify-center shrink-0">
+            <Coins size={24} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-300">إجمالي السيولة المتاحة</p>
+            <h3 className="text-xl font-black text-emerald-400 tracking-tight font-mono mt-0.5 truncate">
+              {formatDZD(totalLiquidity)}
             </h3>
           </div>
         </div>
       </div>
 
-      {/* History */}
-      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
-        <div className="px-6 py-5 border-b border-slate-100 flex items-center gap-3">
-          <History className="text-slate-400" size={20} />
-          <h3 className="font-bold text-slate-800">سجل الإيداعات</h3>
+      {/* سجل الحركات والتحويلات */}
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+        {/* شريط الفلاتر والبحث */}
+        <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3 bg-slate-50/50">
+          <div className="flex items-center gap-2">
+            <History className="text-slate-400 w-5 h-5 shrink-0" />
+            <h3 className="font-bold text-slate-800 text-sm">سجل التحويلات والإيداعات</h3>
+            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-200/60 text-slate-600">
+              {filteredDocs.length} حركة
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* فلتر الفترة */}
+            <div className="flex bg-slate-200/50 p-1 rounded-xl text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setFilterPeriod('all')}
+                className={`px-3 py-1 rounded-lg transition-all ${
+                  filterPeriod === 'all'
+                    ? 'bg-white text-slate-800 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                الكل
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterPeriod('today')}
+                className={`px-3 py-1 rounded-lg transition-all ${
+                  filterPeriod === 'today'
+                    ? 'bg-white text-slate-800 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                اليوم
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterPeriod('week')}
+                className={`px-3 py-1 rounded-lg transition-all ${
+                  filterPeriod === 'week'
+                    ? 'bg-white text-slate-800 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                هذا الأسبوع
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterPeriod('month')}
+                className={`px-3 py-1 rounded-lg transition-all ${
+                  filterPeriod === 'month'
+                    ? 'bg-white text-slate-800 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                هذا الشهر
+              </button>
+            </div>
+
+            {/* فلتر النوع */}
+            <select
+              value={filterType}
+              onChange={e => setFilterType(e.target.value)}
+              className="bg-white border border-slate-200 rounded-xl px-3 py-1 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">كافة أنواع المعاملات</option>
+              <option value="safe_deposit">توريد للخزينة المركزية</option>
+              <option value="safe_withdrawal">تغذية الصندوق</option>
+              <option value="cash_deposit">إيداع بنكي نقدي</option>
+              <option value="check_deposit">إيداع شيك بنكي</option>
+              <option value="bank_withdrawal">سحب بنكي</option>
+            </select>
+
+            {/* حقل البحث */}
+            <div className="relative">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="بحث في البيان أو الرقم..."
+                className="pl-8 pr-3 py-1 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 w-44"
+              />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
+            </div>
+          </div>
         </div>
+
+        {/* جدول الحركات */}
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-right">
-            <thead className="bg-slate-50/50 text-slate-500 font-bold">
+          <table className="w-full text-xs text-right">
+            <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-100">
               <tr>
-                <th className="px-6 py-4">التاريخ</th>
-                <th className="px-6 py-4">النوع</th>
-                <th className="px-6 py-4">المبلغ</th>
-                <th className="px-6 py-4">ملاحظات</th>
-                <th className="px-6 py-4">الحالة</th>
+                <th className="px-5 py-3">رقم الوثيقة والتاريخ</th>
+                <th className="px-5 py-3">نوع المعاملة</th>
+                <th className="px-5 py-3">المبلغ المحول</th>
+                <th className="px-5 py-3">البيان والملاحظات</th>
+                <th className="px-5 py-3">الحالة</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {depositDocs.map((doc: ErpDocument) => (
-                <tr key={doc.id} className="hover:bg-slate-50/50 transition-colors">
-                  <td className="px-6 py-4 text-slate-600" dir="ltr">
-                    {doc.date}
-                  </td>
-                  <td className="px-6 py-4">
+              {filteredDocs.map((doc: ErpDocument) => (
+                <tr key={doc.id} className="hover:bg-slate-50/70 transition-colors">
+                  <td className="px-5 py-3.5">
                     <span
-                      className={`px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 w-max ${doc.type === 'cash_deposit' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}
+                      className="font-mono font-bold text-slate-800 block text-[11px]"
+                      dir="ltr"
                     >
-                      {doc.type === 'cash_deposit' ? 'إيداع نقدي' : 'إيداع شيك'}
+                      {doc.date}
                     </span>
+                    <span className="text-[10px] text-slate-400 font-mono">{doc.id}</span>
                   </td>
-                  <td className="px-6 py-4 font-black text-slate-800 font-mono">
+                  <td className="px-5 py-3.5">{getDocTypeBadge(doc.type)}</td>
+                  <td className="px-5 py-3.5 font-black text-slate-800 font-mono text-sm">
                     {formatDZD(doc.amount)}
                   </td>
-                  <td className="px-6 py-4 text-slate-500">{doc.details as React.ReactNode}</td>
-                  <td className="px-6 py-4">
-                    <span className="text-emerald-600 font-bold text-xs">{doc.status}</span>
+                  <td className="px-5 py-3.5 text-slate-600 max-w-xs truncate">
+                    {String(doc.details || doc.reference || 'تحويل مالي')}
+                  </td>
+                  <td className="px-5 py-3.5">
+                    <span className="text-emerald-600 font-bold text-[11px] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100">
+                      {doc.status || 'مكتملة'}
+                    </span>
                   </td>
                 </tr>
               ))}
-              {depositDocs.length === 0 && (
+              {filteredDocs.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center text-slate-400 font-medium">
-                    لا توجد إيداعات مسجلة
+                  <td colSpan={5} className="px-6 py-12 text-center text-slate-400 font-bold">
+                    لا توجد تحويلات مالية مسجلة تطابق الفلاتر المحددة
                   </td>
                 </tr>
               )}
@@ -224,76 +467,15 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         </div>
       </div>
 
-      {/* Modal */}
-      {showDepositModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
-            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50 shrink-0">
-              <h3 className="font-bold text-slate-800">إيداع جديد</h3>
-              <button
-                onClick={() => setShowDepositModal(false)}
-                className="text-slate-400 hover:text-slate-600"
-              >
-                ×
-              </button>
-            </div>
-            <div className="p-6 space-y-5 overflow-y-auto">
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-2">نوع الإيداع</label>
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setDepositType('cash_deposit')}
-                    className={`flex-1 py-3 px-4 rounded-xl border-2 font-bold transition-all flex items-center justify-center gap-2 ${depositType === 'cash_deposit' ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-slate-100 text-slate-500 hover:bg-slate-50'}`}
-                  >
-                    <Wallet size={18} /> نقدي
-                  </button>
-                  <button
-                    onClick={() => setDepositType('check_deposit')}
-                    className={`flex-1 py-3 px-4 rounded-xl border-2 font-bold transition-all flex items-center justify-center gap-2 ${depositType === 'check_deposit' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-100 text-slate-500 hover:bg-slate-50'}`}
-                  >
-                    <Building size={18} /> شيك
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-2">المبلغ (د.ج)</label>
-                <input
-                  type="number"
-                  value={depositAmount}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                    setDepositAmount(e.target.value)
-                  }
-                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all font-mono text-lg"
-                  placeholder="0"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-2">
-                  ملاحظات (اختياري)
-                </label>
-                <input
-                  type="text"
-                  value={depositNotes}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                    setDepositNotes(e.target.value)
-                  }
-                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all"
-                  placeholder="مثال: إيداع مدخول الأسبوع"
-                />
-              </div>
-
-              <button
-                onClick={handleDeposit}
-                className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold shadow-sm hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2 mt-4"
-              >
-                تأكيد العملية
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* النافذة المنبثقة الموحدة للتحويلات */}
+      <TreasuryTransferModal
+        isOpen={showTransferModal}
+        onClose={() => setShowTransferModal(false)}
+        cashBalance={cashBalance}
+        safeBalance={safeBalance}
+        bankBalance={bankBalance}
+        onConfirmTransfer={handleConfirmTransfer}
+      />
     </div>
   );
 }

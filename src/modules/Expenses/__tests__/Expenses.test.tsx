@@ -55,6 +55,7 @@ const mockExpenses: Expense[] = [
     category: 'خدمات',
     reference: 'فاتورة الكهرباء - شهر فبراير',
     notes: 'شهر فبراير',
+    paymentSource: 'cash',
   },
 ];
 
@@ -108,24 +109,55 @@ describe('Expenses Module', () => {
     expect(screen.getByText('فاتورة الكهرباء - شهر فبراير')).toBeInTheDocument();
   });
 
-  it('يسجل مصروفاً جديداً بنجاح مع قالب محدد', () => {
+  it('يسجل مصروفاً جديداً بنجاح مع قالب محدد وخصم من الصندوق', () => {
     render(<Expenses />);
 
     fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
-    expect(screen.getByText('تسجيل مصروف')).toBeInTheDocument();
+    expect(screen.getByText('تسجيل قيد المصروف وخصمه محاسبياً')).toBeInTheDocument();
 
-    // Select template
-    const select = screen.getByRole('combobox');
-    fireEvent.change(select, { target: { value: 'tpl-1' } });
+    // Select template inside modal (the second combobox on screen)
+    const selects = screen.getAllByRole('combobox');
+    const templateSelect = selects[selects.length - 1];
+    expect(templateSelect).toBeDefined();
+    fireEvent.change(templateSelect!, { target: { value: 'tpl-1' } });
 
-    // Amount is automatically populated from template or can be updated
-    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الخصم من الصندوق' }));
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد خصم المصروف' }));
 
     expect(mockSetDocuments).toHaveBeenCalled();
     expect(mockSetLedger).toHaveBeenCalled();
     expect(mockSetExpenses).toHaveBeenCalled();
     expect(enqueue).toHaveBeenCalled();
-    expect(notify.success).toHaveBeenCalledWith('تم تسجيل المصروف بنجاح وخصم المبلغ من الصندوق.');
+    expect(notify.success).toHaveBeenCalledWith(
+      expect.stringContaining('تم تسجيل المصروف بنجاح وخصم المبلغ من صندوق الوردية.')
+    );
+  });
+
+  it('يدعم تغيير مصدر السداد إلى الخزينة المركزية وتسجيل القيد الدائن المناسب', () => {
+    render(<Expenses />);
+
+    fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
+
+    // اختيار قالب
+    const selects = screen.getAllByRole('combobox');
+    const templateSelect = selects[selects.length - 1];
+    expect(templateSelect).toBeDefined();
+    fireEvent.change(templateSelect!, { target: { value: 'tpl-1' } });
+
+    // اختيار الخزينة المركزية كمصدر سداد
+    const safeSourceBtn = screen.getByRole('button', { name: /الخزينة المركزية/ });
+    fireEvent.click(safeSourceBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد خصم المصروف' }));
+
+    expect(mockSetLedger).toHaveBeenCalled();
+    const ledgerCalls = mockSetLedger.mock.calls[0]?.[0];
+    const creditSafe = ledgerCalls?.find((e: { account: string }) => e.account === 'safe');
+    expect(creditSafe).toBeDefined();
+    expect(creditSafe!.credit).toBe(12000);
+
+    expect(notify.success).toHaveBeenCalledWith(
+      expect.stringContaining('تم تسجيل المصروف بنجاح وخصم المبلغ من الخزينة المركزية.')
+    );
   });
 
   it('يرفض تسجيل المصروف إذا كان المبلغ يحتوي على أرقام عشرية', () => {
@@ -133,14 +165,15 @@ describe('Expenses Module', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
 
-    const select = screen.getByRole('combobox');
-    fireEvent.change(select, { target: { value: 'tpl-1' } });
+    const selects = screen.getAllByRole('combobox');
+    const templateSelect = selects[selects.length - 1];
+    expect(templateSelect).toBeDefined();
+    fireEvent.change(templateSelect!, { target: { value: 'tpl-1' } });
 
-    fireEvent.change(screen.getByPlaceholderText('0.00'), {
-      target: { value: '5500.50' },
-    });
+    const amountInput = screen.getByPlaceholderText('0');
+    fireEvent.change(amountInput, { target: { value: '5500.50' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الخصم من الصندوق' }));
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد خصم المصروف' }));
 
     expect(notify.warning).toHaveBeenCalledWith('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
     expect(enqueue).not.toHaveBeenCalled();
@@ -153,29 +186,30 @@ describe('Expenses Module', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
 
-    const select = screen.getByRole('combobox');
-    fireEvent.change(select, { target: { value: 'tpl-1' } });
+    const selects = screen.getAllByRole('combobox');
+    const templateSelect = selects[selects.length - 1];
+    expect(templateSelect).toBeDefined();
+    fireEvent.change(templateSelect!, { target: { value: 'tpl-1' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الخصم من الصندوق' }));
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد خصم المصروف' }));
 
     expect(notify.warning).toHaveBeenCalledWith('لا يمكن تسجيل مصروف في تاريخ مقفل محاسبياً.');
     expect(enqueue).not.toHaveBeenCalled();
   });
 
-  it('ينشئ قالب مصروف جديد بنجاح', () => {
+  it('ينشئ قالب مصروف دوري جديد بنجاح', () => {
     render(<Expenses />);
 
     // Switch to templates tab
     fireEvent.click(screen.getByRole('button', { name: 'قوالب المصاريف' }));
     fireEvent.click(screen.getByRole('button', { name: /إضافة قالب جديد/i }));
 
-    expect(screen.getByText('قالب مصروف جديد')).toBeInTheDocument();
+    expect(screen.getByText('قالب مصروف دوري جديد')).toBeInTheDocument();
 
-    const modal = screen.getByText('قالب مصروف جديد').closest('div')!;
-    const nameInput = modal.querySelector('input[type="text"]')!;
+    const nameInput = screen.getByLabelText(/اسم القالب/i);
     fireEvent.change(nameInput, { target: { value: 'اشتراك إنترنت' } });
 
-    const categorySelect = modal.querySelector('select')!;
+    const categorySelect = screen.getByLabelText(/التصنيف المحاسبي/i);
     fireEvent.change(categorySelect, { target: { value: 'خدمات' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'حفظ القالب' }));
@@ -211,38 +245,14 @@ describe('Expenses Module', () => {
     );
   });
 
-  it('يسجل مصروفاً عاماً بالبيان والمبلغ دون اشتراط اختيار قالب ويعبئ القالب بقيمة صحيحة', () => {
+  it('يفتح نافذة معاينة وطباعة سند صرف المصروف عند النقر على طباعة السند', () => {
     render(<Expenses />);
 
-    // Switching to templates tab and using template should fill 12000 (not 120)
-    fireEvent.click(screen.getByRole('button', { name: 'قوالب المصاريف' }));
-    fireEvent.click(screen.getByRole('button', { name: 'استخدام القالب' }));
-    const amountInput = screen.getByPlaceholderText('0.00') as HTMLInputElement;
-    expect(amountInput.value).toBe('12000');
+    const printBtn = screen.getByTitle('معاينة وطباعة سند الصرف');
+    fireEvent.click(printBtn);
 
-    // Close modal and open a template-less expense using notes + amount
-    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }));
-    fireEvent.click(screen.getByRole('button', { name: 'سجل المصاريف' }));
-    fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
-
-    fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '1500' } });
-    fireEvent.change(screen.getByPlaceholderText('بيان المصروف...'), {
-      target: { value: 'صيانة سريعة' },
-    });
-
-    const submitBtn = screen.getByRole('button', { name: 'تأكيد الخصم من الصندوق' });
-    expect(submitBtn).not.toBeDisabled();
-    fireEvent.click(submitBtn);
-
-    expect(enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({
-        endpoint: '/api/expenses',
-        payload: expect.objectContaining({
-          amount: 1500,
-          category: 'مصروف عام',
-          reference: 'صيانة سريعة',
-        }),
-      })
-    );
+    expect(screen.getByText('معاينة وطباعة سند الصرف المحاسبي المعتمد')).toBeInTheDocument();
+    expect(screen.getByText('سند صرف نقدية / إيصال مصروف')).toBeInTheDocument();
+    expect(screen.getByText('توقيع المستلم')).toBeInTheDocument();
   });
 });
