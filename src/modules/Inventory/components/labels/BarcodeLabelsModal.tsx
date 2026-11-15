@@ -35,6 +35,7 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
   const storeName = settings?.storeName || 'SuperPOS';
 
   // Selection Map: productId -> copy count
+  const [prevInitial, setPrevInitial] = useState(initialSelectedProducts);
   const [selectedMap, setSelectedMap] = useState<Record<string | number, number>>(() => {
     const init: Record<string | number, number> = {};
     if (initialSelectedProducts && initialSelectedProducts.length > 0) {
@@ -44,6 +45,17 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
     }
     return init;
   });
+
+  if (prevInitial !== initialSelectedProducts) {
+    setPrevInitial(initialSelectedProducts);
+    const init: Record<string | number, number> = {};
+    if (initialSelectedProducts && initialSelectedProducts.length > 0) {
+      initialSelectedProducts.forEach(p => {
+        init[p.id] = 1;
+      });
+    }
+    setSelectedMap(init);
+  }
 
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');

@@ -11,10 +11,14 @@ import {
   Trash2,
   Printer,
   Camera,
+  TrendingUp,
 } from 'lucide-react';
 import { Modal } from '../../../shared/components/Modal';
 import { PurchaseOrderDetailModal } from './components/PurchaseOrderDetailModal';
 import { InvoiceOCRModal } from './components/InvoiceOCRModal';
+import { PriceChangeAdjustmentModal } from './components/PriceChangeAdjustmentModal';
+import { detectBuyPriceChanges, type PriceChangeItem } from './utils/priceChangeDetection';
+import { BarcodeLabelsModal } from '../../Inventory/components/labels/BarcodeLabelsModal';
 import { formatDZD } from '../../../shared/utils/format';
 import { sumMoney, lineTotal } from '../../../core/financial/money';
 import { escapeHtml } from '../../../shared/utils/escapeHtml';
@@ -61,6 +65,108 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     expiryDate: '',
   });
   const [syncWithInventory, setSyncWithInventory] = useState(true);
+
+  // حالات مراقبة تغير الأسعار وحماية الهامش الربحي (P6)
+  const [isPriceModalOpen, setIsPriceModalOpen] = useState(false);
+  const [pendingPriceChanges, setPendingPriceChanges] = useState<PriceChangeItem[]>([]);
+  const [isBarcodeLabelsModalOpen, setIsBarcodeLabelsModalOpen] = useState(false);
+  const [labelsProductsToPrint, setLabelsProductsToPrint] = useState<Product[]>([]);
+
+  // تطبيق تعديلات أسعار البيع الجديدة في المخزون
+  const handleApplyPriceChanges = async (
+    updatedItems: Array<{
+      productId: string | number;
+      newSellPrice: number;
+      newBuyPrice: number;
+      productName: string;
+      barcode: string;
+    }>,
+    printShelfLabels?: boolean
+  ) => {
+    if (updatedItems.length === 0) {
+      setIsPriceModalOpen(false);
+      return;
+    }
+
+    const deltaProducts: Product[] = [];
+    const labelsQueue: Product[] = [];
+
+    for (const it of updatedItems) {
+      const prod = products.find(p => String(p.id) === String(it.productId));
+      if (prod) {
+        const updated: Product = {
+          ...prod,
+          sellPrice: it.newSellPrice,
+          sellPriceCents: Math.round(it.newSellPrice * 100),
+          price: it.newSellPrice,
+          buyPrice: it.newBuyPrice,
+          buyPriceCents: Math.round(it.newBuyPrice * 100),
+        };
+        deltaProducts.push(updated);
+        labelsQueue.push(updated);
+      }
+    }
+
+    if (deltaProducts.length > 0) {
+      await updateProductsDelta(deltaProducts);
+      notify.success(
+        `تم تحديث أسعار البيع لـ ${deltaProducts.length} أصناف بنجاح وحماية هامش الربح!`
+      );
+    }
+
+    setIsPriceModalOpen(false);
+
+    if (printShelfLabels && labelsQueue.length > 0) {
+      setLabelsProductsToPrint(labelsQueue);
+      setIsBarcodeLabelsModalOpen(true);
+    }
+  };
+
+  // فحص الأصناف المعرضة لتآكل الهامش الربحي في المتجر
+  const handleOpenPriceWatch = () => {
+    const itemsToCheck: PriceChangeItem[] = [];
+
+    products.forEach((prod: Product) => {
+      if (prod.buyPrice > 0 && prod.sellPrice > 0) {
+        const margin = prod.sellPrice - prod.buyPrice;
+        const marginPct =
+          prod.sellPrice > 0 ? Math.round((margin / prod.sellPrice) * 1000) / 10 : 0;
+        if (marginPct < 12 || prod.buyPrice >= prod.sellPrice) {
+          const suggested = Math.ceil((prod.buyPrice * 1.25) / 5) * 5;
+          itemsToCheck.push({
+            productId: prod.id,
+            productName: prod.name,
+            barcode: prod.barcode || '',
+            oldBuyPrice: prod.buyPrice,
+            newBuyPrice: prod.buyPrice,
+            buyPriceDelta: 0,
+            buyPriceDeltaPercent: 0,
+            currentSellPrice: prod.sellPrice,
+            oldMarginAmount: margin,
+            oldMarginPercent: marginPct,
+            currentNewMarginAmount: margin,
+            currentNewMarginPercent: marginPct,
+            suggestedSellPrice: suggested,
+            selectedNewSellPrice: suggested,
+            alertLevel: marginPct <= 0 ? 'danger' : 'warning',
+            alertMessage:
+              marginPct <= 0
+                ? 'البيع بالخسارة! سعر الشراء يساوي أو يتجاوز سعر البيع.'
+                : `هامش ربح متآكل (${marginPct}%) أقل من المعدل التجاري الآمن.`,
+            applyUpdate: true,
+          });
+        }
+      }
+    });
+
+    if (itemsToCheck.length === 0) {
+      notify.success('جميع أسعار البيع في المتجر تحقق هوامش ربح جيدة وآمنة!');
+      return;
+    }
+
+    setPendingPriceChanges(itemsToCheck);
+    setIsPriceModalOpen(true);
+  };
 
   // طباعة أمر الشراء
   const handlePrintPo = (po: PurchaseOrder) => {
@@ -216,6 +322,13 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     );
     setSelectedPoForDetail(updatedOrder);
     notify.success('تم تأكيد استلام أمر الشراء وتحديث المخزون بنجاح');
+
+    // كشف تغيرات أسعار الشراء وحماية هامش الربح (P6)
+    const priceChanges = detectBuyPriceChanges(order.items, products);
+    if (priceChanges.length > 0) {
+      setPendingPriceChanges(priceChanges);
+      setIsPriceModalOpen(true);
+    }
   };
 
   const handleBarcodeChange = (val: string) => {
@@ -355,6 +468,15 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     setNewPoItems([]);
     setSyncWithInventory(true);
     notify.success('تم إنشاء أمر الشراء بنجاح' + (syncWithInventory ? ' وتم تحديث المخزون' : ''));
+
+    // كشف تغيرات أسعار الشراء عند التزامن المباشر مع المخزون (P6)
+    if (syncWithInventory) {
+      const priceChanges = detectBuyPriceChanges(newPO.items, products);
+      if (priceChanges.length > 0) {
+        setPendingPriceChanges(priceChanges);
+        setIsPriceModalOpen(true);
+      }
+    }
   };
 
   const normalizedSearch = search.trim().toLowerCase();
@@ -391,6 +513,15 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                 className="w-full pl-4 pr-10 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
               />
             </div>
+            <button
+              type="button"
+              onClick={handleOpenPriceWatch}
+              className="bg-amber-500 hover:bg-amber-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-amber-200 transition-all flex items-center gap-2 shrink-0 active:scale-98"
+              title="فحص تغير أسعار الشراء وهوامش الربح للأصناف في المخزن"
+            >
+              <TrendingUp className="w-4 h-4" />
+              مراقبة وهوامش الأسعار
+            </button>
             <button
               type="button"
               onClick={() => setIsOcrModalOpen(true)}
@@ -723,6 +854,24 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         onOrderCreated={createdPo => {
           setSelectedPoForDetail(createdPo);
         }}
+      />
+
+      {/* نافذة مواكبة تغير الأسعار وحماية هامش الربح (P6) */}
+      <PriceChangeAdjustmentModal
+        isOpen={isPriceModalOpen}
+        onClose={() => setIsPriceModalOpen(false)}
+        items={pendingPriceChanges}
+        onApply={handleApplyPriceChanges}
+      />
+
+      {/* نافذة طباعة ملصقات الباركود والرفوف للأسعار المعدلة */}
+      <BarcodeLabelsModal
+        isOpen={isBarcodeLabelsModalOpen}
+        onClose={() => {
+          setIsBarcodeLabelsModalOpen(false);
+          setLabelsProductsToPrint([]);
+        }}
+        initialSelectedProducts={labelsProductsToPrint}
       />
     </div>
   );
