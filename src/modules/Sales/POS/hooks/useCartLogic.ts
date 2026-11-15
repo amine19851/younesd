@@ -82,6 +82,9 @@ export const useCartLogic = (customerCategory?: string | null) => {
   const initialSnapshot = useMemo(() => loadInitialCartSnapshot(), []);
 
   const [cart, setCart] = useState<CartItem[]>(initialSnapshot.cart ?? []);
+  const [activePriceTier, setActivePriceTier] = useState<'retail' | 'semi_wholesale' | 'wholesale'>(
+    'retail'
+  );
   const [globalDiscount, setGlobalDiscount] = useState<number>(initialSnapshot.globalDiscount ?? 0);
   const [isReturnMode, setIsReturnMode] = useState<boolean>(initialSnapshot.isReturnMode ?? false);
   const [cashReceived, setCashReceived] = useState<number>(initialSnapshot.cashReceived ?? 0);
@@ -276,8 +279,17 @@ export const useCartLogic = (customerCategory?: string | null) => {
           cat === 'شبه جملة' ||
           cat === 'نصف جملة';
 
-        const initialIsWholesale = !isScale && isWholesaleCat;
-        const initialIsSemiWholesale = !isScale && isSemiWholesaleCat;
+        const effectiveTier =
+          activePriceTier !== 'retail'
+            ? activePriceTier
+            : isWholesaleCat
+              ? 'wholesale'
+              : isSemiWholesaleCat
+                ? 'semi_wholesale'
+                : 'retail';
+
+        const initialIsWholesale = !isScale && effectiveTier === 'wholesale';
+        const initialIsSemiWholesale = !isScale && effectiveTier === 'semi_wholesale';
         const tierPrice = initialIsWholesale
           ? product.wholesalePrice || product.sellPrice
           : initialIsSemiWholesale
@@ -335,7 +347,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
       // The reset of isReturnMode will be handled during checkout, or they meant they want to disable it right after adding?
       // "اتمام العملية" means completing the whole checkout operation. So clearCart will handle it.
     },
-    [customerCategory, isReturnMode]
+    [activePriceTier, customerCategory, isReturnMode]
   );
 
   // Intentional: Manual memoization prevents unneeded renders in grid components
@@ -450,8 +462,41 @@ export const useCartLogic = (customerCategory?: string | null) => {
       })
     );
   }, []);
+
+  const applyCartPriceTier = useCallback((tier: 'retail' | 'semi_wholesale' | 'wholesale') => {
+    setActivePriceTier(tier);
+    setCart(prev =>
+      prev.map(item => {
+        if (item.isScale || item.barcode === '999999999' || item.isManualPrice) return item;
+        if (tier === 'wholesale') {
+          return {
+            ...item,
+            isWholesale: true,
+            isSemiWholesale: false,
+            price: item.wholesalePrice || item.sellPrice,
+          };
+        } else if (tier === 'semi_wholesale') {
+          return {
+            ...item,
+            isWholesale: false,
+            isSemiWholesale: true,
+            price: item.semiWholesalePrice || item.wholesalePrice || item.sellPrice,
+          };
+        } else {
+          return {
+            ...item,
+            isWholesale: false,
+            isSemiWholesale: false,
+            price: item.sellPrice,
+          };
+        }
+      })
+    );
+  }, []);
+
   const clearCart = useCallback(() => {
     setCart([]);
+    setActivePriceTier('retail');
     setGlobalDiscount(0);
     setCashReceived(0);
     setCardReceived(0);
@@ -501,6 +546,9 @@ export const useCartLogic = (customerCategory?: string | null) => {
 
   return {
     cart,
+    activePriceTier,
+    setActivePriceTier,
+    applyCartPriceTier,
     globalDiscount: appliedDiscount,
     itemCount,
     toggleItemPriceMode,

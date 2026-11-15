@@ -149,6 +149,25 @@ const CartItemRow = React.memo(
                       : 'تجزئة'}
               </button>
             )}
+            {Boolean(item.unitsPerPack && item.unitsPerPack > 1 && !item.isScale) && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  posSounds.playAdd();
+                  const pack = item.unitsPerPack!;
+                  const cur = Math.abs(itemQty);
+                  const next = cur < pack ? pack : cur + pack;
+                  updateQty(item.cartItemId, isNegative ? -next : next);
+                  notify.info(`تم تطبيق كرتونة (${next} حبة)`);
+                }}
+                title={`تحويل إلى كرتونة (${item.unitsPerPack} حبة)`}
+                aria-label={`إضافة كرتونة من ${item.name}`}
+                className="px-1.5 py-0.5 rounded text-[10px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+              >
+                📦 ×{item.unitsPerPack}
+              </button>
+            )}
           </div>
         </div>
 
@@ -271,6 +290,9 @@ interface CartPanelProps {
   toggleItemPriceMode?: (id: string) => void;
   isDiscountOpen?: boolean;
   setIsDiscountOpen?: (val: boolean) => void;
+  activePriceTier?: 'retail' | 'semi_wholesale' | 'wholesale';
+  onApplyPriceTier?: (tier: 'retail' | 'semi_wholesale' | 'wholesale') => void;
+  onOpenDebtPayment?: () => void;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = ({
@@ -297,6 +319,9 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   toggleItemPriceMode,
   isDiscountOpen,
   setIsDiscountOpen,
+  activePriceTier,
+  onApplyPriceTier,
+  onOpenDebtPayment,
 }) => {
   const [localDiscountOpen, setLocalDiscountOpen] = useState(false);
   const discountNumpadOpen = isDiscountOpen !== undefined ? isDiscountOpen : localDiscountOpen;
@@ -416,9 +441,25 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {custDebt > 0 && (
-                    <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
-                      دين: {formatDZDPlain(custDebt)}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
+                        دين: {formatDZDPlain(custDebt)}
+                      </span>
+                      {onOpenDebtPayment && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            onOpenDebtPayment();
+                          }}
+                          title="سداد دفعة من الدين الآن"
+                          aria-label="سداد دفعة من الدين"
+                          className="text-[10px] font-black bg-emerald-500 hover:bg-emerald-400 text-white px-1.5 py-0.5 rounded shadow-xs transition-colors"
+                        >
+                          سداد
+                        </button>
+                      )}
+                    </div>
                   )}
                   {custCredit > 0 && (
                     <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
@@ -448,6 +489,48 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* ── ZONE 1.5: Price Tier Quick Switcher ─────────────────────── */}
+      {onApplyPriceTier && (
+        <div className="bg-slate-100/90 border-b border-slate-200 px-3 py-1 flex items-center justify-between text-xs select-none">
+          <span className="text-[11px] font-bold text-slate-500">مستوى التسعير:</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onApplyPriceTier('retail')}
+              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
+                activePriceTier === 'retail' || !activePriceTier
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              تجزئة
+            </button>
+            <button
+              type="button"
+              onClick={() => onApplyPriceTier('semi_wholesale')}
+              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
+                activePriceTier === 'semi_wholesale'
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              نصف جملة
+            </button>
+            <button
+              type="button"
+              onClick={() => onApplyPriceTier('wholesale')}
+              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
+                activePriceTier === 'wholesale'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              جملة
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── ZONE 2: High-Density Table Header (Sticky) ─────────────── */}
       <div className="bg-slate-100/95 border-b border-slate-200 px-3 py-1.5 flex items-center text-xs font-black text-slate-500 shrink-0 select-none">

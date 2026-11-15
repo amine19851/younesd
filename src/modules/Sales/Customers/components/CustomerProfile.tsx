@@ -17,6 +17,7 @@ import {
   ExternalLink,
   TrendingUp,
   Scale,
+  MessageCircle,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -34,6 +35,8 @@ import type { LedgerEntry } from './CustomerLedger';
 import { CustomersAPI } from '../../../../api/client';
 import { notify } from '../../../../shared/notify';
 import { ReceiptVoucherModal } from './ReceiptVoucherModal';
+import { generateDebtReminderLink } from '../../../../utils/whatsapp';
+import { useStore } from '../../../../store/useStore';
 
 interface CustomerProfileProps {
   customer: Customer;
@@ -52,6 +55,7 @@ export const CustomerProfile = ({
   onCollectPayment,
   onViewInvoice,
 }: CustomerProfileProps) => {
+  const settings = useStore(state => state.settings);
   const [receiptDoc, setReceiptDoc] = useState<{ id: string; date: string; amount: number } | null>(
     null
   );
@@ -193,6 +197,17 @@ export const CustomerProfile = ({
           >
             <Wallet size={20} /> تسديد دفعة للزبون
           </button>
+          {(customer.debt || 0) > 0 && customer.phone && (
+            <a
+              href={generateDebtReminderLink(customer, settings?.storeName || 'SuperPOS')}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-2 px-5 py-3.5 bg-[#25D366] hover:bg-[#128C7E] text-white rounded-2xl font-bold shadow-md shadow-emerald-500/10 transition-all active:scale-95 flex-1 sm:flex-none text-base"
+              title="إرسال تذكير بالدين للزبون عبر WhatsApp"
+            >
+              <MessageCircle size={18} /> تذكير WhatsApp
+            </a>
+          )}
         </div>
       </div>
 

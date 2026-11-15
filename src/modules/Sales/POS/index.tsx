@@ -1,7 +1,16 @@
 import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Monitor, ArrowDownUp, Volume2, VolumeX, QrCode, RotateCcw } from 'lucide-react';
+import {
+  Monitor,
+  ArrowDownUp,
+  Volume2,
+  VolumeX,
+  QrCode,
+  RotateCcw,
+  Printer,
+  Wallet,
+} from 'lucide-react';
 import { useCartLogic } from './hooks/useCartLogic';
 import { usePOSKeyboardShortcuts } from './hooks/usePOSKeyboardShortcuts';
 import { useCheckoutSubmit } from './hooks/useCheckoutSubmit';
@@ -17,7 +26,9 @@ import { CartPanel } from './components/CartPanel';
 import { ProductGrid } from './components/ProductGrid';
 import { CheckoutModal } from './components/CheckoutModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
+import { QuickPaymentModal } from '../Customers/components/QuickPaymentModal';
 import { ReturnsScreen } from '../../Returns/components/ReturnsScreen';
+import { printerService, type PrinterConfig } from '../../../core/hardware/printerService';
 
 import { CashFlowModal } from './components/CashFlowModal';
 import { CustomerDisplayPairModal } from './components/CustomerDisplayPairModal';
@@ -70,6 +81,7 @@ export default function POSModule({
   const [isReturnsModalOpen, setIsReturnsModalOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isDiscountOpen, setIsDiscountOpen] = useState(false);
+  const [isDebtPaymentModalOpen, setIsDebtPaymentModalOpen] = useState(false);
 
   const [isHeldCartsOpen, setIsHeldCartsOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -310,12 +322,119 @@ export default function POSModule({
   useEffect(() => {
     activeCartItemIdRef.current = activeCartItemId;
   }, [activeCartItemId]);
+  const handleReprintLastReceipt = useCallback(async () => {
+    const raw = localStorage.getItem('superpos_last_receipt');
+    if (!raw) {
+      posSounds.playError();
+      notify.warning('لا توجد فاتورة سابقة لإعادة طباعتها');
+      return;
+    }
+    try {
+      const lastReceipt = JSON.parse(raw);
+      lastReceipt.date = new Date(lastReceipt.date);
+      notify.info('جاري إعادة طباعة آخر وصل...');
+      const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
+      const res = await printerService.printReceipt(
+        lastReceipt,
+        storeSettings as unknown as PrinterConfig
+      );
+      if (res && !res.success) {
+        notify.error(res.error || 'تعذرت طباعة الفاتورة — تحقق من الطابعة');
+      } else {
+        posSounds.playSuccess();
+        notify.success('تمت إعادة طباعة الوصل بنجاح');
+      }
+    } catch {
+      notify.error('تعذرت قراءة بيانات الفاتورة السابقة');
+    }
+  }, []);
+
+  const handleOpenCashDrawer = useCallback(async () => {
+    try {
+      const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
+      await printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
+      posSounds.playSuccess();
+      notify.success('تم فتح درج النقود');
+    } catch (err) {
+      logger.error('Failed to open cash drawer:', err);
+      posSounds.playError();
+      notify.error('تعذر فتح درج النقود — تحقق من توصيل الطابعة/الدرج');
+    }
+  }, []);
+
+  const handleConfirmDebtPayment = useCallback(
+    async (customerId: string | number, amount: number, customIdempotencyKey?: string) => {
+      const customer = customers.find(c => c.id === customerId);
+      if (!customer) throw new Error('الزبون غير موجود');
+      const idempotencyKey = customIdempotencyKey || uuid();
+      const amountCents = Math.round(amount * 100);
+
+      try {
+        await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
+
+        const currentDebtCents =
+          customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
+        let creditBalanceCents =
+          customer.creditBalanceCents ??
+          (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+
+        let newDebtCents = currentDebtCents;
+        if (amountCents > currentDebtCents) {
+          creditBalanceCents += amountCents - currentDebtCents;
+          newDebtCents = 0;
+        } else {
+          newDebtCents -= amountCents;
+        }
+
+        const updatedCustomer: Customer = {
+          ...customer,
+          debt: newDebtCents / 100,
+          currentDebt: newDebtCents / 100,
+          currentDebtCents: newDebtCents,
+          creditBalance: creditBalanceCents / 100,
+          creditBalanceCents: creditBalanceCents,
+        };
+
+        await setCustomers((prev: Customer[]) =>
+          prev.map((c: Customer) => (c.id === customerId ? updatedCustomer : c))
+        );
+        await db.customers.put(updatedCustomer);
+
+        posSounds.playSuccess();
+        notify.success(
+          `تم بنجاح سداد مبلغ ${amount.toLocaleString('en-US')} دج من دين الزبون ${customer.name}`
+        );
+        setIsDebtPaymentModalOpen(false);
+
+        const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
+        if (storeSettings.autoOpenDrawer !== false) {
+          void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
+        }
+      } catch (err) {
+        logger.error('Error confirming debt payment from POS:', err);
+        posSounds.playError();
+        notify.error('فشل تسجيل الدفعة في الخادم. حاول مرة أخرى.');
+        throw err;
+      }
+    },
+    [customers, setCustomers]
+  );
+
+  const handleReprintLastReceiptRef = useRef(handleReprintLastReceipt);
+  const handleOpenCashDrawerRef = useRef(handleOpenCashDrawer);
+
   useEffect(() => {
     handleConfirmSaleRef.current = handleConfirmSale;
   }, [handleConfirmSale]);
   useEffect(() => {
     handleHoldSaleRef.current = handleHoldSale;
   }, [handleHoldSale]);
+  useEffect(() => {
+    handleReprintLastReceiptRef.current = handleReprintLastReceipt;
+  }, [handleReprintLastReceipt]);
+  useEffect(() => {
+    handleOpenCashDrawerRef.current = handleOpenCashDrawer;
+  }, [handleOpenCashDrawer]);
 
   const isAnyModalOpen =
     isCheckoutOpen ||
@@ -327,6 +446,7 @@ export default function POSModule({
     isShiftOpenModalOpen ||
     isShiftCloseModalOpen ||
     isDisplayPairModalOpen ||
+    isDebtPaymentModalOpen ||
     !!zReport ||
     showOutboxModal;
 
@@ -346,6 +466,8 @@ export default function POSModule({
     setIsShiftOpenModalOpen,
     currentShiftId: currentShift?.id,
     isAnyModalOpen,
+    onReprintLastReceiptRef: handleReprintLastReceiptRef,
+    onOpenCashDrawerRef: handleOpenCashDrawerRef,
   });
 
   const handleOpenCustomerSelect = () => {
@@ -516,6 +638,9 @@ export default function POSModule({
         >
           <CartPanel
             cart={cartLogic.cart}
+            activePriceTier={cartLogic.activePriceTier}
+            onApplyPriceTier={cartLogic.applyCartPriceTier}
+            onOpenDebtPayment={() => setIsDebtPaymentModalOpen(true)}
             total={cartLogic.total}
             itemCount={cartLogic.itemCount}
             updateQty={handleUpdateQty}
@@ -638,6 +763,24 @@ export default function POSModule({
               >
                 <RotateCcw className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                 <span>إرجاع مبيعات</span>
+              </button>
+              <button
+                onClick={handleReprintLastReceipt}
+                title="إعادة طباعة آخر وصل للزبون فوراً (F12)"
+                aria-label="إعادة طباعة آخر وصل (F12)"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2.5 py-1 text-[11px] font-bold transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span>آخر وصل (F12)</span>
+              </button>
+              <button
+                onClick={handleOpenCashDrawer}
+                title="فتح درج النقود اليدوي (F11)"
+                aria-label="فتح درج النقود (F11)"
+                className="shrink-0 whitespace-nowrap flex items-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-1 text-[11px] font-bold transition-colors"
+              >
+                <Wallet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>فتح الدرج (F11)</span>
               </button>
             </div>
 
@@ -869,6 +1012,13 @@ export default function POSModule({
         customers={customers}
         onSelectCustomer={handleSelectCustomer}
         onAddCustomer={handleAddCustomer}
+      />
+
+      <QuickPaymentModal
+        isOpen={isDebtPaymentModalOpen}
+        onClose={() => setIsDebtPaymentModalOpen(false)}
+        customer={selectedCustomer}
+        onConfirmPayment={handleConfirmDebtPayment}
       />
 
       <HeldCartsPanel

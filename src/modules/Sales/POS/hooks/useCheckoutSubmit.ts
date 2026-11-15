@@ -294,6 +294,12 @@ export function useCheckoutSubmit({
           isTrainingMode: false,
         };
 
+        try {
+          localStorage.setItem('superpos_last_receipt', JSON.stringify(receiptData));
+        } catch {
+          // ignore storage error
+        }
+
         const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
         const shouldPrint = storeSettings.autoPrintInvoice !== false;
 
