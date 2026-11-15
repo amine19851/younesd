@@ -1,85 +1,113 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { CheckCircle2, FileText, Package } from 'lucide-react';
+import { CheckCircle2, FileText, Package, Printer, RotateCcw } from 'lucide-react';
 import type { ReturnResult } from '../types';
 import { formatDZD } from '../../../shared/utils/format';
+import { ReturnReceiptModal, type ReturnReceiptData } from './ReturnReceiptModal';
 
 export function ReturnResultView({
   result,
   onClose,
+  onNewReturn,
+  onViewHistory,
 }: {
   result: ReturnResult;
   onClose: () => void;
+  onNewReturn?: () => void;
+  onViewHistory?: () => void;
 }) {
+  const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const doc = result.document;
   const items = doc.details?.items || [];
 
-  return (
-    <motion.div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-    >
-      <motion.div
-        className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
-        initial={{ scale: 0.9, opacity: 0, y: 20 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
-      >
-        <div className="bg-emerald-500 p-8 text-center text-white">
-          <motion.div
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ type: 'spring', bounce: 0.5, delay: 0.2 }}
-            className="w-20 h-20 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-4"
-          >
-            <CheckCircle2 className="w-12 h-12 text-white" />
-          </motion.div>
-          <h2 className="text-2xl font-bold mb-2">تمت عملية الإرجاع بنجاح</h2>
-          <p className="text-emerald-100 opacity-90 text-sm">
-            تم تحديث المخزون والقيود المحاسبية تلقائياً
-          </p>
-        </div>
+  const receiptData: ReturnReceiptData = {
+    id: doc.id,
+    originalDocId: doc.details?.originalDocId,
+    date: doc.date || new Date().toLocaleString('ar-DZ'),
+    amount: doc.amount,
+    customerName: doc.metadata?.customerName,
+    refundMethod: doc.metadata?.refundMethod || 'cash',
+    reason: doc.details?.reason,
+    items: items.map(it => ({
+      name: it.name,
+      returnQty: it.returnQty,
+      refundPrice: it.refundPrice,
+      lineRefund: it.lineRefund,
+    })),
+  };
 
-        <div className="p-6">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
-              <div className="flex items-center gap-3">
-                <FileText className="text-blue-500 w-5 h-5" />
-                <span className="text-gray-600 dark:text-gray-300 font-medium">
+  return (
+    <>
+      <motion.div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+      >
+        <motion.div
+          className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-gray-100 dark:border-gray-800"
+          initial={{ scale: 0.9, opacity: 0, y: 20 }}
+          animate={{ scale: 1, opacity: 1, y: 0 }}
+        >
+          <div className="bg-emerald-600 p-6 text-center text-white">
+            <motion.div
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              transition={{ type: 'spring', bounce: 0.5, delay: 0.2 }}
+              className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-3"
+            >
+              <CheckCircle2 className="w-10 h-10 text-white" />
+            </motion.div>
+            <h2 className="text-xl font-bold mb-1">تمت عملية الإرجاع بنجاح</h2>
+            <p className="text-emerald-100 text-xs">
+              تم تحديث المخزون والقيود المحاسبية تلقائياً في النظام
+            </p>
+          </div>
+
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
+              <div className="flex items-center gap-2.5">
+                <FileText className="text-blue-500 w-4 h-4" />
+                <span className="text-gray-600 dark:text-gray-300 text-xs font-medium">
                   رقم مستند الإرجاع
                 </span>
               </div>
-              <span className="font-mono font-bold text-gray-900 dark:text-white">{doc.id}</span>
+              <span className="font-mono font-bold text-gray-900 dark:text-white text-xs">
+                {doc.id}
+              </span>
             </div>
 
-            <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
-              <div className="flex items-center gap-3">
-                <CheckCircle2 className="text-emerald-500 w-5 h-5" />
-                <span className="text-gray-600 dark:text-gray-300 font-medium">المبلغ المرجع</span>
+            <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="text-emerald-500 w-4 h-4" />
+                <span className="text-gray-600 dark:text-gray-300 text-xs font-medium">
+                  المبلغ المرجع
+                </span>
               </div>
-              <span className="text-xl font-bold text-emerald-600">{formatDZD(doc.amount)}</span>
+              <span className="text-lg font-bold text-emerald-600 font-mono">
+                {formatDZD(doc.amount)}
+              </span>
             </div>
 
             {items.length > 0 && (
-              <div className="mt-6">
-                <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+              <div className="mt-4">
+                <h3 className="text-xs font-bold text-gray-900 dark:text-white mb-2 flex items-center gap-1.5">
                   <Package className="w-4 h-4 text-gray-400" />
-                  تفاصيل المرتجعات
+                  تفاصيل الأصناف المرجعة:
                 </h3>
-                <div className="border border-gray-100 dark:border-gray-700 rounded-xl divide-y divide-gray-100 dark:divide-gray-800">
+                <div className="max-h-40 overflow-y-auto border border-gray-100 dark:border-gray-700 rounded-xl divide-y divide-gray-100 dark:divide-gray-800">
                   {items.map((it, idx) => (
-                    <div key={idx} className="flex justify-between items-center p-3 text-sm">
+                    <div key={idx} className="flex justify-between items-center p-2.5 text-xs">
                       <span className="text-gray-700 dark:text-gray-300 font-medium">
                         {it.name}
                       </span>
-                      <div className="flex gap-4 text-gray-500">
+                      <div className="flex gap-3 text-gray-500">
                         <span>
                           الكمية: <b className="text-gray-900 dark:text-white">{it.returnQty}</b>
                         </span>
                         <span>
-                          إجمالي:{' '}
-                          <b className="text-gray-900 dark:text-white">
+                          المبلغ:{' '}
+                          <b className="text-gray-900 dark:text-white font-mono">
                             {formatDZD(it.lineRefund)}
                           </b>
                         </span>
@@ -90,17 +118,56 @@ export function ReturnResultView({
               </div>
             )}
           </div>
-        </div>
 
-        <div className="p-6 border-t border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/50">
-          <button
-            onClick={onClose}
-            className="w-full py-3 bg-gray-900 hover:bg-black dark:bg-white dark:hover:bg-gray-100 dark:text-gray-900 text-white font-bold rounded-xl transition-colors shadow-lg"
-          >
-            إغلاق
-          </button>
-        </div>
+          <div className="p-4 border-t border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/50 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => setIsReceiptModalOpen(true)}
+              className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2 text-xs"
+            >
+              <Printer className="w-4 h-4" />
+              <span>معاينة وطباعة وصل الإرجاع</span>
+            </button>
+
+            <div className="flex gap-2">
+              {onNewReturn && (
+                <button
+                  type="button"
+                  onClick={onNewReturn}
+                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors text-xs flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>إرجاع آخر</span>
+                </button>
+              )}
+              {onViewHistory && (
+                <button
+                  type="button"
+                  onClick={onViewHistory}
+                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors text-xs flex items-center justify-center gap-1.5"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>سجل المرتجعات</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 py-2 bg-gray-900 hover:bg-black text-white font-bold rounded-xl transition-colors text-xs"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </motion.div>
       </motion.div>
-    </motion.div>
+
+      {/* مودال معاينة الوصل */}
+      <ReturnReceiptModal
+        isOpen={isReceiptModalOpen}
+        onClose={() => setIsReceiptModalOpen(false)}
+        receiptData={receiptData}
+      />
+    </>
   );
 }

@@ -1,186 +1,489 @@
-import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { X, Search, RotateCcw, AlertCircle } from 'lucide-react';
+import React, { useState } from 'react';
+import { RotateCcw, Search, AlertCircle, Clock, User, Package, FileText, List } from 'lucide-react';
 import { useReturn } from '../hooks/useReturn';
+import { useReturnsHistory } from '../hooks/useReturnsHistory';
 import { ReturnResultView } from './ReturnResultView';
-import type { ReturnLineDraft } from '../types';
+import { ReturnsHistoryTab } from './ReturnsHistoryTab';
+import { Modal } from '../../../shared/components/Modal';
+import { formatDZD } from '../../../shared/utils/format';
+import { RETURN_REASONS, type ReturnReason, type ReturnLineDraft } from '../types';
 
 export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const [activeTab, setActiveTab] = useState<'new_return' | 'history'>('new_return');
+  const [showEligibleDropdown, setShowEligibleDropdown] = useState(false);
+
   const r = useReturn();
+  const historyHook = useReturnsHistory();
 
   if (!isOpen) return null;
 
+  // View return success result
   if (r.status === 'done' && r.result) {
     return (
       <ReturnResultView
         result={r.result}
         onClose={() => {
           onClose();
-          r.setDocId('');
-          r.loadSale(); /* reset */
+          r.reset();
+        }}
+        onNewReturn={() => {
+          r.reset();
+          setActiveTab('new_return');
+        }}
+        onViewHistory={() => {
+          r.reset();
+          setActiveTab('history');
+          historyHook.refresh();
         }}
       />
     );
   }
 
+  const handleSelectEligibleSale = (saleId: string) => {
+    r.setDocId(saleId);
+    setShowEligibleDropdown(false);
+    r.loadSale(saleId);
+  };
+
   return (
-    <AnimatePresence>
-      <motion.div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-      >
-        <motion.div
-          className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col overflow-hidden max-h-[90vh]"
-          initial={{ scale: 0.95, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          exit={{ scale: 0.95, opacity: 0 }}
-        >
-          <header className="px-6 py-4 border-b border-gray-100 dark:border-gray-800 flex justify-between items-center bg-gray-50/50 dark:bg-gray-800/50">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center">
-                <RotateCcw className="w-5 h-5" />
-              </div>
-              <h2 className="text-xl font-bold text-gray-900 dark:text-white">إرجاع المبيعات</h2>
-            </div>
-            <button
-              onClick={onClose}
-              className="p-2 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full transition-colors text-gray-500"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </header>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
+            <RotateCcw className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-black text-slate-800 dark:text-white">
+              إدارة ومرتجعات المبيعات
+            </h2>
+            <p className="text-xs text-slate-500 font-normal">
+              إرجاع مبيعات سابقة وتحديث المخزون والقيود المحاسبية وسجل المرتجعات
+            </p>
+          </div>
+        </div>
+      }
+      maxWidth="max-w-4xl"
+    >
+      <div className="space-y-4">
+        {/* شريط التبويبات العلوي */}
+        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700 pb-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('new_return')}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              activeTab === 'new_return'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>إرجاع مبيعات جديد</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('history');
+              historyHook.refresh();
+            }}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              activeTab === 'history'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>سجل ومتابعة المرتجعات</span>
+          </button>
+        </div>
 
-          <div className="p-6 flex-1 overflow-y-auto">
-            <div className="flex gap-4 mb-6">
-              <div className="flex-1 relative">
-                <input
-                  type="text"
-                  value={r.docId}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => r.setDocId(e.target.value)}
-                  placeholder="أدخل رقم الفاتورة (مثال: DOC-SAL-...)"
-                  className="w-full pl-4 pr-12 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-right"
-                  dir="ltr"
-                />
-                <Search className="absolute right-4 top-3.5 text-gray-400 w-5 h-5" />
+        {/* محتوى التبويب الثاني: السجل التاريخي */}
+        {activeTab === 'history' && <ReturnsHistoryTab hook={historyHook} />}
+
+        {/* محتوى التبويب الأول: إرجاع جديد */}
+        {activeTab === 'new_return' && (
+          <div className="space-y-4">
+            {/* شريط البحث عن الفاتورة */}
+            <div className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                تحديد فاتورة البيع الأصلية:
+              </span>
+              <div className="flex flex-col sm:flex-row gap-2 relative">
+                <div className="flex-1 relative">
+                  <input
+                    type="text"
+                    value={r.docId}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      r.setDocId(e.target.value)
+                    }
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        r.loadSale();
+                      }
+                    }}
+                    placeholder="أدخل أو امسح رقم الفاتورة (مثال: DOC-SAL-...)"
+                    className="w-full pl-4 pr-10 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:ring-2 focus:ring-blue-500 outline-none font-mono"
+                    dir="ltr"
+                  />
+                  <Search className="absolute right-3.5 top-3 text-slate-400 w-4 h-4" />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => r.loadSale()}
+                    disabled={!r.docId.trim() || r.status === 'loading'}
+                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl disabled:opacity-50 transition-colors shrink-0"
+                  >
+                    {r.status === 'loading' ? 'جاري التحميل...' : 'بحث عن الفاتورة'}
+                  </button>
+
+                  {/* زر اختيار من فواتير اليوم المؤهلة */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowEligibleDropdown(prev => !prev)}
+                      title="استعراض فواتير اليوم المؤهلة للإرجاع"
+                      className="px-3.5 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 shrink-0"
+                    >
+                      <List className="w-4 h-4 text-blue-600" />
+                      <span>فواتير اليوم ({historyHook.eligibleSales.length})</span>
+                    </button>
+
+                    {/* القائمة المنسدلة لفواتير اليوم */}
+                    {showEligibleDropdown && (
+                      <div className="absolute left-0 top-full mt-1.5 w-72 bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 z-50 p-2 max-h-64 overflow-y-auto">
+                        <div className="text-[11px] font-bold text-slate-500 px-2 py-1 border-b border-slate-100 dark:border-slate-700 mb-1">
+                          أحدث فواتير البيع (آخر 24 ساعة):
+                        </div>
+                        {historyHook.eligibleSales.length === 0 ? (
+                          <div className="py-4 text-center text-xs text-slate-400">
+                            لا توجد فواتير بيع خلال آخر 24 ساعة
+                          </div>
+                        ) : (
+                          historyHook.eligibleSales.map(s => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => handleSelectEligibleSale(s.id)}
+                              className="w-full text-right p-2 rounded-xl hover:bg-blue-50 dark:hover:bg-slate-700/60 transition-colors flex flex-col gap-0.5 border-b border-slate-50 dark:border-slate-700/50 last:border-b-0"
+                            >
+                              <div className="flex justify-between items-center text-xs font-mono font-bold text-slate-800 dark:text-slate-100">
+                                <span>{s.id}</span>
+                                <span className="text-emerald-600 font-bold">
+                                  {formatDZD(s.totalAmount)}
+                                </span>
+                              </div>
+                              <div className="flex justify-between items-center text-[10px] text-slate-400">
+                                <span>{s.customerName || 'زبون عام (كاش)'}</span>
+                                <span>{s.hoursRemaining} س متبقية</span>
+                              </div>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
-              <button
-                onClick={r.loadSale}
-                disabled={!r.docId.trim() || r.status === 'loading'}
-                className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl disabled:opacity-50 transition-colors"
-              >
-                {r.status === 'loading' ? 'جاري البحث...' : 'بحث'}
-              </button>
             </div>
 
+            {/* رسائل التنبيه والخطأ */}
             {r.error && (
-              <div className="mb-6 p-4 bg-red-50 text-red-700 rounded-xl flex items-center gap-3 border border-red-100">
-                <AlertCircle className="w-5 h-5 flex-shrink-0" />
+              <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs flex items-center gap-2 border border-red-200">
+                <AlertCircle className="w-4 h-4 shrink-0" />
                 <p>{r.error}</p>
               </div>
             )}
 
-            {r.lines.length > 0 && (
-              <div className="border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden mb-6">
-                <table className="w-full text-right">
-                  <thead className="bg-gray-50 dark:bg-gray-800 text-gray-500 text-sm">
-                    <tr>
-                      <th className="py-3 px-4 font-medium">المنتج</th>
-                      <th className="py-3 px-4 font-medium text-center">الكمية المباعة</th>
-                      <th className="py-3 px-4 font-medium text-center">تم إرجاعه مسبقاً</th>
-                      <th className="py-3 px-4 font-medium text-center">المتبقي للإرجاع</th>
-                      <th className="py-3 px-4 font-medium text-center">كمية الإرجاع الآن</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-                    {r.lines.map((l: ReturnLineDraft) => (
-                      <tr key={l.id} className="hover:bg-gray-50/50 dark:hover:bg-gray-800/50">
-                        <td className="py-3 px-4 text-gray-900 dark:text-white font-medium">
-                          {l.name}
-                        </td>
-                        <td className="py-3 px-4 text-center text-gray-600 dark:text-gray-400">
-                          {l.soldQty}
-                        </td>
-                        <td className="py-3 px-4 text-center text-orange-600 font-medium">
-                          {l.returnedQty}
-                        </td>
-                        <td className="py-3 px-4 text-center text-blue-600 font-medium">
-                          {l.remaining}
-                        </td>
-                        <td className="py-3 px-4 flex justify-center">
-                          <input
-                            type="number"
-                            min={0}
-                            max={l.remaining}
-                            value={l.qtyToReturn === 0 ? '' : l.qtyToReturn}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                              r.setQty(l.id, Number(e.target.value))
-                            }
-                            className="w-20 text-center py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white dark:bg-gray-700"
-                            placeholder="0"
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            {/* بطاقة ملخص الفاتورة الأصلية ومؤشر الـ 24 ساعة */}
+            {r.saleSummary && (
+              <div className="bg-slate-50 dark:bg-slate-800/80 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[10px] font-bold">
+                    تاريخ وساعة البيع:
+                  </span>
+                  <span
+                    className="font-mono font-bold text-slate-700 dark:text-slate-200"
+                    dir="ltr"
+                  >
+                    {new Date(r.saleSummary.date).toLocaleString('ar-DZ')}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] font-bold">اسم الزبون:</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1">
+                    <User className="w-3 h-3 text-slate-400" />
+                    {r.saleSummary.customerName || 'زبون عام (كاش)'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] font-bold">
+                    إجمالي الفاتورة:
+                  </span>
+                  <span className="font-mono font-black text-blue-600 text-sm">
+                    {formatDZD(r.saleSummary.totalAmount)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] font-bold">
+                    صلاحية الإرجاع (24 ساعة):
+                  </span>
+                  {r.saleSummary.isExpired ? (
+                    <span className="inline-flex items-center gap-1 text-red-600 font-bold text-[11px] bg-red-50 dark:bg-red-900/30 px-2 py-0.5 rounded-md">
+                      <AlertCircle className="w-3 h-3" />
+                      انتهت فترة الـ 24 ساعة
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-emerald-700 font-bold text-[11px] bg-emerald-50 dark:bg-emerald-900/30 px-2 py-0.5 rounded-md">
+                      <Clock className="w-3 h-3" />
+                      متبقي {r.saleSummary.hoursRemaining} ساعة
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
-            {r.lines.length > 0 && r.isCreditSale && (
-              <div className="flex gap-4 bg-amber-50 dark:bg-amber-900/30 p-4 rounded-xl border border-amber-200 dark:border-amber-700">
-                <AlertCircle className="w-5 h-5 text-amber-600" />
-                <span className="text-amber-800 dark:text-amber-200 font-medium">
-                  هذا الزبون لديه ديون، سيتم الخصم تلقائياً من حسابه
-                </span>
+            {/* جدول بنود الإرجاع */}
+            {r.lines.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex justify-between items-center text-xs">
+                  <div className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                    <Package className="w-4 h-4 text-slate-400" />
+                    <span>حدد الكميات المطلوب إرجاعها:</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={r.setQtyAllMax}
+                      className="text-[11px] font-bold text-blue-600 hover:text-blue-700 hover:underline"
+                    >
+                      إرجاع كامل الفاتورة
+                    </button>
+                    <span className="text-slate-300">|</span>
+                    <button
+                      type="button"
+                      onClick={r.clearAllQty}
+                      className="text-[11px] font-bold text-slate-500 hover:text-slate-700 hover:underline"
+                    >
+                      تصفير الكميات
+                    </button>
+                  </div>
+                </div>
+
+                <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden shadow-sm">
+                  <div className="max-h-56 overflow-y-auto">
+                    <table className="w-full text-xs text-right">
+                      <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold sticky top-0 border-b border-slate-200 dark:border-slate-700">
+                        <tr>
+                          <th className="py-2.5 px-3">المنتج</th>
+                          <th className="py-2.5 px-3 text-center">المباع</th>
+                          <th className="py-2.5 px-3 text-center">المرجع سابقاً</th>
+                          <th className="py-2.5 px-3 text-center">المتبقي</th>
+                          <th className="py-2.5 px-3 text-center">سعر الوحدة</th>
+                          <th className="py-2.5 px-3 text-center">كمية الإرجاع</th>
+                          <th className="py-2.5 px-3 text-left">المبلغ المسترد</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {r.lines.map((l: ReturnLineDraft) => (
+                          <tr
+                            key={l.id}
+                            className={`transition-colors ${
+                              l.qtyToReturn > 0
+                                ? 'bg-blue-50/40 dark:bg-blue-900/20'
+                                : 'hover:bg-slate-50/60 dark:hover:bg-slate-800/40'
+                            }`}
+                          >
+                            <td className="py-2.5 px-3 font-medium text-slate-800 dark:text-white">
+                              {l.name}
+                            </td>
+                            <td className="py-2.5 px-3 text-center text-slate-600 font-mono">
+                              {l.soldQty}
+                            </td>
+                            <td className="py-2.5 px-3 text-center text-orange-600 font-bold font-mono">
+                              {l.returnedQty}
+                            </td>
+                            <td className="py-2.5 px-3 text-center text-blue-600 font-bold font-mono">
+                              {l.remaining}
+                            </td>
+                            <td className="py-2.5 px-3 text-center text-slate-600 font-mono">
+                              {formatDZD(l.price)}
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => r.setQty(l.id, Math.max(0, l.qtyToReturn - 1))}
+                                  disabled={l.qtyToReturn <= 0}
+                                  className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs disabled:opacity-40"
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={l.remaining}
+                                  value={l.qtyToReturn === 0 ? '' : l.qtyToReturn}
+                                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                    r.setQty(l.id, Number(e.target.value))
+                                  }
+                                  className="w-14 text-center py-1 text-xs border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white dark:bg-slate-800 font-mono font-bold"
+                                  placeholder="0"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    r.setQty(l.id, Math.min(l.remaining, l.qtyToReturn + 1))
+                                  }
+                                  disabled={l.qtyToReturn >= l.remaining}
+                                  className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs disabled:opacity-40"
+                                >
+                                  +
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => r.setQty(l.id, l.remaining)}
+                                  disabled={l.remaining <= 0 || l.qtyToReturn === l.remaining}
+                                  className="px-1.5 py-1 text-[10px] rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 font-bold disabled:opacity-40 mr-1"
+                                >
+                                  الكل
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-left font-mono font-bold text-blue-700 dark:text-blue-400">
+                              {formatDZD(l.qtyToReturn * l.price)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             )}
-            {r.lines.length > 0 && !r.isCreditSale && (
-              <div className="flex gap-4 bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="refund"
-                    checked={r.refundMethod === 'cash'}
-                    onChange={() => r.setRefundMethod('cash')}
-                    className="w-4 h-4 text-blue-600"
-                  />
-                  <span className="text-gray-700 dark:text-gray-300">إرجاع نقدي (Cash)</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer ml-6">
-                  <input
-                    type="radio"
-                    name="refund"
-                    checked={r.refundMethod === 'credit'}
-                    onChange={() => r.setRefundMethod('credit')}
-                    className="w-4 h-4 text-amber-600"
-                  />
-                  <span className="text-gray-700 dark:text-gray-300">
-                    إرجاع لحساب الزبون (Credit)
+
+            {/* أسباب وطرق الإرجاع */}
+            {r.lines.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                {/* سبب الإرجاع */}
+                <div className="bg-slate-50 dark:bg-slate-800/60 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                    سبب الإرجاع:
                   </span>
-                </label>
+                  <select
+                    value={r.reason}
+                    onChange={e => r.setReason(e.target.value as ReturnReason)}
+                    className="w-full py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {(Object.keys(RETURN_REASONS) as ReturnReason[]).map(key => (
+                      <option key={key} value={key}>
+                        {RETURN_REASONS[key]}
+                      </option>
+                    ))}
+                  </select>
+                  {r.reason === 'other' && (
+                    <input
+                      type="text"
+                      value={r.customReason}
+                      onChange={e => r.setCustomReason(e.target.value)}
+                      placeholder="أدخل تفاصيل سبب الإرجاع..."
+                      className="w-full py-1.5 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  )}
+                </div>
+
+                {/* طريقة الاسترداد المالي */}
+                <div className="bg-slate-50 dark:bg-slate-800/60 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                    طريقة الاسترداد المالي:
+                  </span>
+                  {r.isCreditSale ? (
+                    <div className="p-2.5 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 rounded-xl flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200 font-bold">
+                      <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                      <span>الزبون لديه مديونية، سيتم خصم المبلغ المرجع تلقائياً من حسابه</span>
+                    </div>
+                  ) : (
+                    <div className="flex gap-4 pt-1">
+                      <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
+                        <input
+                          type="radio"
+                          name="refundMethod"
+                          checked={r.refundMethod === 'cash'}
+                          onChange={() => r.setRefundMethod('cash')}
+                          className="w-4 h-4 text-blue-600"
+                        />
+                        <span>استرداد نقدي من الصندوق (Cash)</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
+                        <input
+                          type="radio"
+                          name="refundMethod"
+                          checked={r.refundMethod === 'credit'}
+                          onChange={() => r.setRefundMethod('credit')}
+                          className="w-4 h-4 text-amber-600"
+                        />
+                        <span>إضافة لرصيد الزبون (Credit)</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* شريط الإجمالي والتنفيذ السفلي */}
+            {r.lines.length > 0 && (
+              <div className="bg-blue-50/80 dark:bg-blue-900/30 p-3.5 rounded-2xl border border-blue-200 dark:border-blue-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div className="flex items-center gap-6">
+                  <div>
+                    <span className="text-[10px] text-blue-800 dark:text-blue-300 font-bold block">
+                      إجمالي القطع المحددة:
+                    </span>
+                    <span className="text-base font-black text-blue-900 dark:text-white font-mono">
+                      {r.totalReturnQty} قطعة
+                    </span>
+                  </div>
+                  <div className="h-8 w-px bg-blue-200 dark:bg-blue-700" />
+                  <div>
+                    <span className="text-[10px] text-blue-800 dark:text-blue-300 font-bold block">
+                      المبلغ المالي المسترد:
+                    </span>
+                    <span className="text-lg font-black text-blue-700 dark:text-blue-300 font-mono">
+                      {formatDZD(r.totalRefundAmount)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 transition-colors"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!r.canSubmit}
+                    onClick={r.submit}
+                    className="flex-1 sm:flex-none px-6 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-black rounded-xl disabled:opacity-50 transition-colors flex items-center justify-center gap-2 shadow-sm"
+                  >
+                    {r.status === 'submitting' ? (
+                      <>جاري الاعتماد...</>
+                    ) : (
+                      <>
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>تأكيد عملية الإرجاع</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             )}
           </div>
-
-          <footer className="px-6 py-4 border-t border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/50 flex justify-end gap-3">
-            <button
-              onClick={onClose}
-              className="px-6 py-2.5 text-gray-600 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-xl font-medium transition-colors"
-            >
-              إلغاء
-            </button>
-            <button
-              disabled={!r.canSubmit}
-              onClick={r.submit}
-              className="px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white font-medium rounded-xl disabled:opacity-50 transition-colors flex items-center gap-2"
-            >
-              {r.status === 'submitting' ? <>جاري التنفيذ...</> : <>تأكيد الإرجاع</>}
-            </button>
-          </footer>
-        </motion.div>
-      </motion.div>
-    </AnimatePresence>
+        )}
+      </div>
+    </Modal>
   );
 }

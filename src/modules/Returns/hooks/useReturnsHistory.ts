@@ -1,0 +1,267 @@
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { DocumentsAPI } from '../../../api/client';
+import type { ErpDocument } from '../../../shared/types';
+import type {
+  ReturnHistoryItem,
+  ReturnsHistoryFilter,
+  ReturnsSummaryStats,
+  EligibleSaleSummary,
+  RefundMethod,
+} from '../types';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
+const THIRTY_DAYS_MS = 30 * ONE_DAY_MS;
+
+export function useReturnsHistory() {
+  const [history, setHistory] = useState<ReturnHistoryItem[]>([]);
+  const [eligibleSales, setEligibleSales] = useState<EligibleSaleSummary[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [lastFetchedAt, setLastFetchedAt] = useState<number>(0);
+  const [todayIsoDate, setTodayIsoDate] = useState<string>('');
+  const [filter, setFilter] = useState<ReturnsHistoryFilter>({
+    dateRange: 'today',
+    search: '',
+  });
+  const [refreshToken, setRefreshToken] = useState<number>(0);
+
+  const refresh = useCallback(() => {
+    setRefreshToken(r => r + 1);
+  }, []);
+
+  useEffect(() => {
+    let isCancelled = false;
+
+    // Run fetch in a microtask to avoid calling setState synchronously in the effect body
+    void Promise.resolve().then(async () => {
+      if (isCancelled) return;
+      setLoading(true);
+      setError(null);
+
+      try {
+        const allDocs = (await DocumentsAPI.getAll()) as ErpDocument[];
+        if (isCancelled) return;
+
+        const now = Date.now();
+        setLastFetchedAt(now);
+        setTodayIsoDate(new Date(now).toISOString().slice(0, 10));
+
+        // 1) Parse returns
+        const parsedReturns: ReturnHistoryItem[] = [];
+        const returnDocs = allDocs.filter(d => d.type === 'return');
+
+        for (const d of returnDocs) {
+          let detailsObj: Record<string, unknown> = {};
+          if (typeof d.details === 'string') {
+            try {
+              const parsed = JSON.parse(d.details) as unknown;
+              detailsObj = isRecord(parsed) ? parsed : {};
+            } catch {
+              /* ignore */
+            }
+          } else if (isRecord(d.details)) {
+            detailsObj = d.details;
+          }
+
+          let metaObj: Record<string, unknown> = {};
+          if (typeof d.metadata === 'string') {
+            try {
+              const parsed = JSON.parse(d.metadata) as unknown;
+              metaObj = isRecord(parsed) ? parsed : {};
+            } catch {
+              /* ignore */
+            }
+          } else if (isRecord(d.metadata)) {
+            metaObj = d.metadata;
+          }
+
+          const itemsRaw = Array.isArray(detailsObj.items) ? detailsObj.items : [];
+          const items = itemsRaw.map((it: unknown) => {
+            const rec = isRecord(it) ? it : {};
+            return {
+              productId:
+                typeof rec.productId === 'string' || typeof rec.productId === 'number'
+                  ? rec.productId
+                  : undefined,
+              name: String(rec.name || 'منتج غير معروف'),
+              returnQty: Number(rec.returnQty || 0),
+              refundPrice: Number(rec.refundPrice || 0),
+              lineRefund: Number(rec.lineRefund || 0),
+            };
+          });
+
+          const totalItemsCount = items.reduce((acc, it) => acc + (it.returnQty || 0), 0);
+
+          parsedReturns.push({
+            id: d.id,
+            originalDocId: String(detailsObj.originalDocId || ''),
+            date: d.date,
+            amount: Number(d.amount || 0),
+            customerName:
+              typeof metaObj.customerName === 'string' ? metaObj.customerName : undefined,
+            customerId: typeof metaObj.customerId === 'string' ? metaObj.customerId : undefined,
+            refundMethod: (metaObj.refundMethod as RefundMethod) || 'cash',
+            reason: typeof detailsObj.reason === 'string' ? detailsObj.reason : undefined,
+            itemsCount: totalItemsCount,
+            items,
+          });
+        }
+
+        parsedReturns.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setHistory(parsedReturns);
+
+        // 2) Parse eligible sales (within last 24h, not cancelled)
+        const salesDocs = allDocs.filter(d => d.type === 'sale' && d.status !== 'cancelled');
+        const eligible: EligibleSaleSummary[] = [];
+
+        for (const s of salesDocs) {
+          const saleTime = new Date(s.date).getTime();
+          const diff = now - saleTime;
+          const isExpired = isNaN(saleTime) || saleTime <= 0 || diff > ONE_DAY_MS;
+          const hoursRemaining = Math.max(0, Math.round((ONE_DAY_MS - diff) / (60 * 60 * 1000)));
+
+          let detailsObj: Record<string, unknown> = {};
+          if (typeof s.details === 'string') {
+            try {
+              const parsed = JSON.parse(s.details) as unknown;
+              detailsObj = isRecord(parsed) ? parsed : {};
+            } catch {
+              /* ignore */
+            }
+          } else if (isRecord(s.details)) {
+            detailsObj = s.details;
+          }
+
+          let metaObj: Record<string, unknown> = {};
+          if (typeof s.metadata === 'string') {
+            try {
+              const parsed = JSON.parse(s.metadata) as unknown;
+              metaObj = isRecord(parsed) ? parsed : {};
+            } catch {
+              /* ignore */
+            }
+          } else if (isRecord(s.metadata)) {
+            metaObj = s.metadata;
+          }
+
+          const cart = Array.isArray(detailsObj.cart) ? detailsObj.cart : [];
+
+          // Only include if sale has items and was within last 48 hours for visibility
+          if (cart.length > 0 && diff <= 48 * 60 * 60 * 1000) {
+            eligible.push({
+              id: s.id,
+              date: s.date,
+              customerName:
+                typeof metaObj.customerName === 'string'
+                  ? metaObj.customerName
+                  : typeof detailsObj.customerName === 'string'
+                    ? detailsObj.customerName
+                    : undefined,
+              customerId: typeof metaObj.customerId === 'string' ? metaObj.customerId : undefined,
+              totalAmount: Number(s.amount || 0),
+              itemsCount: cart.length,
+              isExpired,
+              hoursRemaining,
+            });
+          }
+        }
+
+        eligible.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setEligibleSales(eligible);
+      } catch (e) {
+        if (!isCancelled) {
+          setError(e instanceof Error ? e.message : 'فشل في تحميل سجل المرتجعات');
+        }
+      } finally {
+        if (!isCancelled) {
+          setLoading(false);
+        }
+      }
+    });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [refreshToken]);
+
+  // Statistics
+  const summaryStats: ReturnsSummaryStats = useMemo(() => {
+    let totalAmount = 0;
+    let totalCount = 0;
+    let todayCount = 0;
+    let todayAmount = 0;
+    let totalItemsCount = 0;
+
+    for (const item of history) {
+      totalAmount += item.amount;
+      totalCount += 1;
+      totalItemsCount += item.itemsCount;
+
+      const itemDateStr = item.date ? item.date.slice(0, 10) : '';
+      if (todayIsoDate && itemDateStr === todayIsoDate) {
+        todayCount += 1;
+        todayAmount += item.amount;
+      }
+    }
+
+    return {
+      totalAmount,
+      totalCount,
+      todayCount,
+      todayAmount,
+      totalItemsCount,
+    };
+  }, [history, todayIsoDate]);
+
+  // Filtered list
+  const filteredHistory = useMemo(() => {
+    const referenceTimestamp = lastFetchedAt || 0;
+    const query = filter.search.trim().toLowerCase();
+
+    return history.filter(item => {
+      // Date filter
+      if (filter.dateRange !== 'all') {
+        const itemTime = item.date ? new Date(item.date).getTime() : 0;
+        const diff = referenceTimestamp > 0 ? referenceTimestamp - itemTime : 0;
+
+        if (filter.dateRange === 'today') {
+          const itemDay = item.date ? item.date.slice(0, 10) : '';
+          if (todayIsoDate && itemDay !== todayIsoDate) return false;
+        } else if (filter.dateRange === 'week' && diff > SEVEN_DAYS_MS) {
+          return false;
+        } else if (filter.dateRange === 'month' && diff > THIRTY_DAYS_MS) {
+          return false;
+        }
+      }
+
+      // Search filter
+      if (query) {
+        const matchesId = item.id.toLowerCase().includes(query);
+        const matchesOrig = item.originalDocId.toLowerCase().includes(query);
+        const matchesCustomer = item.customerName?.toLowerCase().includes(query) ?? false;
+        const matchesReason = item.reason?.toLowerCase().includes(query) ?? false;
+        if (!matchesId && !matchesOrig && !matchesCustomer && !matchesReason) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [history, filter, lastFetchedAt, todayIsoDate]);
+
+  return {
+    history,
+    filteredHistory,
+    eligibleSales,
+    loading,
+    error,
+    filter,
+    setFilter,
+    summaryStats,
+    refresh,
+  };
+}
