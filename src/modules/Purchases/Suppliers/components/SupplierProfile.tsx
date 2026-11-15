@@ -1,5 +1,5 @@
 import React from 'react';
-import { Edit, FileText, DollarSign, Phone, Mail, MapPin } from 'lucide-react';
+import { Edit, FileText, DollarSign, Phone, Mail, MapPin, ArrowRight } from 'lucide-react';
 import { formatDZD } from '../../../../shared/utils/format';
 import type { AgingBuckets, LedgerDocument } from '../utils/supplierLedger';
 import type { Supplier } from '../../../../data/procurementTypes';
@@ -12,6 +12,7 @@ interface Props {
   onEdit: () => void;
   onViewStatement: () => void;
   onMakePayment: () => void;
+  onBack?: () => void;
 }
 
 const Field = ({ label, value }: { label: string; value?: string }) => (
@@ -29,6 +30,7 @@ export default function SupplierProfile({
   onEdit,
   onViewStatement,
   onMakePayment,
+  onBack,
 }: Props) {
   const limit = supplier.creditLimit ?? 0;
   const usage = limit > 0 ? Math.min(100, Math.round((balance / limit) * 100)) : 0;
@@ -39,6 +41,16 @@ export default function SupplierProfile({
       {/* الرأس */}
       <div className="flex items-center justify-between rounded-2xl bg-white p-5 shadow-sm border border-slate-100">
         <div className="flex items-center gap-4">
+          {onBack && (
+            <button
+              onClick={onBack}
+              className="p-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors flex items-center gap-1.5 text-xs font-bold active:scale-95"
+              title="الرجوع لقائمة الموردين"
+            >
+              <ArrowRight size={16} />
+              <span className="hidden sm:inline">قائمة الموردين</span>
+            </button>
+          )}
           <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-indigo-100 text-xl font-bold text-indigo-600">
             {supplier.name.charAt(0)}
           </div>

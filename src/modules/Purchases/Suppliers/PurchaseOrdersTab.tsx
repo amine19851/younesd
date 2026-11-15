@@ -8,11 +8,11 @@ import {
   Search,
   CheckCircle2,
   Clock,
-  X,
   Trash2,
   Printer,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { Modal } from '../../../shared/components/Modal';
+import { PurchaseOrderDetailModal } from './components/PurchaseOrderDetailModal';
 import { formatDZD } from '../../../shared/utils/format';
 import { sumMoney, lineTotal } from '../../../core/financial/money';
 import { escapeHtml } from '../../../shared/utils/escapeHtml';
@@ -47,6 +47,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const [search, setSearch] = useState('');
 
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [selectedPoForDetail, setSelectedPoForDetail] = useState<PurchaseOrder | null>(null);
   const [newPoSupplier, setNewPoSupplier] = useState<string | number>(suppliers[0]?.id ?? '');
   const [newPoItems, setNewPoItems] = useState<NewPoItem[]>([]);
   const [newItemForm, setNewItemForm] = useState<NewItemForm>({
@@ -57,6 +58,162 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     expiryDate: '',
   });
   const [syncWithInventory, setSyncWithInventory] = useState(true);
+
+  // طباعة أمر الشراء
+  const handlePrintPo = (po: PurchaseOrder) => {
+    const supplierName =
+      suppliers.find((s: Supplier) => String(s.id) === String(po.supplierId))?.name ||
+      'مورد افتراضي';
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      notify.error('تعذر فتح نافذة الطباعة. الرجاء السماح بالنوافذ المنبثقة.');
+      return;
+    }
+    printWindow.document.write(`
+      <html dir="rtl">
+        <head>
+          <title>أمر شراء ${escapeHtml(po.id)}</title>
+          <style>
+            body { font-family: system-ui, -apple-system, sans-serif; padding: 30px; text-align: right; }
+            h1 { color: #1e293b; font-size: 20px; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 15px; }
+            .meta { margin-bottom: 20px; font-size: 13px; color: #475569; }
+            .meta div { margin-bottom: 4px; }
+            table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 13px; }
+            th, td { border: 1px solid #cbd5e1; padding: 8px 12px; }
+            th { background-color: #f8fafc; font-weight: bold; }
+            .text-center { text-align: center; }
+            .text-left { text-align: left; }
+            .total { margin-top: 20px; font-size: 16px; font-weight: bold; text-align: left; }
+          </style>
+        </head>
+        <body>
+          <h1>أمر شراء رقم: ${escapeHtml(po.id)}</h1>
+          <div class="meta">
+            <div><strong>المورد:</strong> ${escapeHtml(supplierName)}</div>
+            <div><strong>التاريخ:</strong> ${escapeHtml(po.date)}</div>
+            <div><strong>الحالة:</strong> ${escapeHtml(po.status)}</div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 40px;">#</th>
+                <th>اسم المنتج / الصنف</th>
+                <th class="text-center" style="width: 80px;">الكمية</th>
+                <th class="text-left" style="width: 120px;">سعر الوحدة</th>
+                <th class="text-left" style="width: 120px;">الإجمالي</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${po.items
+                .map(
+                  (item: PurchaseOrderItem, idx: number) => `
+                <tr>
+                  <td class="text-center">${idx + 1}</td>
+                  <td>${escapeHtml(item.productName)} ${item.barcode ? `<small style="color:#64748b">(${escapeHtml(item.barcode)})</small>` : ''}</td>
+                  <td class="text-center">${escapeHtml(String(item.qty))}</td>
+                  <td class="text-left font-mono">${escapeHtml(formatDZD(item.unitPrice))}</td>
+                  <td class="text-left font-mono font-bold">${escapeHtml(formatDZD(item.total))}</td>
+                </tr>
+              `
+                )
+                .join('')}
+            </tbody>
+          </table>
+          <div class="total">
+            المبلغ الإجمالي: ${escapeHtml(formatDZD(po.totalAmount))}
+          </div>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.focus();
+    printWindow.print();
+    setTimeout(() => printWindow.close(), 600);
+  };
+
+  // تأكيد استلام أمر الشراء وتغذية المخزون
+  const handleConfirmReceipt = (order: PurchaseOrder) => {
+    if (order.status === 'مستلم') return;
+
+    const productsToUpdate: Product[] = [];
+    const purchaseProductsPayload: Array<{
+      productId: string | number;
+      buyPrice: number;
+      qtyAdded: number;
+      batchNumber?: string;
+      expiryDate?: string;
+    }> = [];
+
+    order.items.forEach((item: PurchaseOrderItem) => {
+      const existingProduct = products.find(
+        (p: Product) =>
+          (item.barcode && (p.barcode === item.barcode || p.wholesaleBarcode === item.barcode)) ||
+          p.name === item.productName
+      );
+      if (existingProduct) {
+        const newBatches = [...(existingProduct.expiryBatches || [])];
+        let batchNo: string | undefined = item.batchNo;
+        if (item.expiryDate) {
+          if (!batchNo) {
+            const batchPrefix = uuid().split('-')[0] ?? 'TMP';
+            batchNo = `B-tmp_${batchPrefix.toUpperCase()}`;
+          }
+          newBatches.push({
+            batchNo,
+            qty: item.qty,
+            expiryDate: item.expiryDate,
+          });
+        }
+
+        productsToUpdate.push({
+          ...existingProduct,
+          warehouseStock: (existingProduct.warehouseStock || 0) + item.qty,
+          buyPrice: item.unitPrice,
+          expiryBatches: newBatches,
+        });
+
+        purchaseProductsPayload.push({
+          productId: existingProduct.id,
+          buyPrice: item.unitPrice,
+          qtyAdded: item.qty,
+          batchNumber: batchNo,
+          expiryDate: item.expiryDate,
+        });
+      }
+    });
+
+    if (productsToUpdate.length > 0) {
+      updateProductsDelta(productsToUpdate);
+    }
+
+    if (purchaseProductsPayload.length > 0) {
+      void enqueue({
+        endpoint: '/api/purchase',
+        method: 'POST',
+        payload: {
+          supplierId: order.supplierId,
+          products: purchaseProductsPayload,
+          idempotencyKey: `RECV-${order.id}-${Date.now()}`,
+        },
+        idempotencyKey: `RECV-${order.id}-${Date.now()}`,
+      });
+    }
+
+    const updatedOrder: PurchaseOrder = {
+      ...order,
+      status: 'مستلم',
+      items: order.items.map(item => ({
+        ...item,
+        receivedQty: item.qty,
+      })),
+    };
+
+    setPurchaseOrders(
+      purchaseOrders.map(po => (String(po.id) === String(order.id) ? updatedOrder : po))
+    );
+    setSelectedPoForDetail(updatedOrder);
+    notify.success('تم تأكيد استلام أمر الشراء وتحديث المخزون بنجاح');
+  };
 
   const handleBarcodeChange = (val: string) => {
     const found = products.find((p: Product) => p.barcode === val || p.wholesaleBarcode === val);
@@ -117,12 +274,14 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       totalAmount,
       items: newPoItems.map((item: NewPoItem): PurchaseOrderItem => ({
         id: `tmp_${uuid()}`,
+        barcode: item.barcode,
         productName: item.productName,
         qty: item.qty,
         unit: 'حبة',
         unitPrice: item.unitPrice,
         total: lineTotal(item.unitPrice, item.qty),
         receivedQty: syncWithInventory ? item.qty : 0,
+        expiryDate: item.expiryDate,
       })),
     };
 
@@ -299,36 +458,14 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                       </td>
                       <td className="p-4 text-center flex justify-center gap-2">
                         <button
-                          onClick={() => {
-                            const printWindow = window.open('', '_blank');
-                            printWindow?.document.write(`
-                            <html dir="rtl">
-                              <head><title>أمر شراء ${escapeHtml(po.id)}</title></head>
-                              <body style="font-family: sans-serif; padding: 40px; text-align: center;">
-                                <h1>أمر شراء رقم: ${escapeHtml(po.id)}</h1>
-                                <h2>المورد: ${escapeHtml(supplierName)}</h2>
-                                <h3>المبلغ الإجمالي: ${escapeHtml(formatDZD(po.totalAmount))}</h3>
-                                <hr />
-                                <table style="width: 100%; text-align: right; border-collapse: collapse;">
-                                  <tr><th>المنتج</th><th>الكمية</th><th>السعر</th><th>المجموع</th></tr>
-                                  ${po.items.map((item: PurchaseOrderItem) => `<tr><td>${escapeHtml(item.productName)}</td><td>${escapeHtml(String(item.qty))}</td><td>${escapeHtml(String(item.unitPrice))}</td><td>${escapeHtml(String(item.total))}</td></tr>`).join('')}
-                                </table>
-                                <br/><br/>
-                                <p>تاريخ: ${escapeHtml(po.date)}</p>
-                              </body>
-                            </html>
-                          `);
-                            printWindow?.document.close();
-                            printWindow?.focus();
-                            printWindow?.print();
-                            setTimeout(() => printWindow?.close(), 500);
-                          }}
+                          onClick={() => handlePrintPo(po)}
                           className="text-slate-600 hover:text-slate-800 bg-slate-100 p-1.5 rounded-lg border border-slate-200 transition-colors"
                           title="طباعة أمر الشراء"
                         >
                           <Printer className="w-4 h-4" />
                         </button>
                         <button
+                          onClick={() => setSelectedPoForDetail(po)}
                           className="text-indigo-600 hover:text-indigo-800 bg-indigo-50 p-1.5 rounded-lg border border-indigo-100 transition-colors"
                           title="التفاصيل"
                         >
@@ -344,226 +481,227 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         </div>
       </div>
 
-      {/* NEW PO MODAL */}
-      <AnimatePresence>
-        {isNewModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]"
-            >
-              <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-                <div className="flex items-center gap-3">
-                  <div className="bg-indigo-100 p-2 rounded-xl">
-                    <Package className="w-5 h-5 text-indigo-600" />
-                  </div>
-                  <h3 className="text-lg font-black text-slate-800">إنشاء أمر شراء جديد</h3>
-                </div>
-                <button
-                  onClick={() => setIsNewModalOpen(false)}
-                  className="p-2 hover:bg-slate-200 rounded-full transition-colors"
-                >
-                  <X className="w-5 h-5 text-slate-500" />
-                </button>
-              </div>
-
-              <div className="p-6 flex-1 overflow-y-auto space-y-6">
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-2">اختر المورد</label>
-                  <select
-                    value={String(newPoSupplier)}
-                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                      setNewPoSupplier(e.target.value)
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800"
-                  >
-                    {suppliers.length === 0 && <option value="">لا يوجد موردون مسجلون</option>}
-                    {suppliers.map((s: Supplier) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {s.name} - {s.company}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50 space-y-4">
-                  <h4 className="text-sm font-black text-slate-800">
-                    إضافة منتجات (دعم الباركود وتاريخ الصلاحية)
-                  </h4>
-                  <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-                    <input
-                      type="text"
-                      placeholder="الباركود (اختياري)"
-                      value={newItemForm.barcode}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        handleBarcodeChange(e.target.value)
-                      }
-                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 font-mono"
-                      autoFocus
-                    />
-                    <div className="relative col-span-2">
-                      <input
-                        type="text"
-                        placeholder="اسم المنتج (ابحث أو اكتب)"
-                        list="productsList"
-                        value={newItemForm.productName}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                          const val = e.target.value;
-                          const found = products.find((p: Product) => p.name === val);
-                          setNewItemForm({
-                            ...newItemForm,
-                            productName: val,
-                            barcode: found ? found.barcode : newItemForm.barcode,
-                            unitPrice: found ? found.buyPrice.toString() : newItemForm.unitPrice,
-                          });
-                        }}
-                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
-                      />
-                      <datalist id="productsList">
-                        {products.map((p: Product) => (
-                          <option key={p.id} value={p.name} />
-                        ))}
-                      </datalist>
-                    </div>
-                    <input
-                      type="number"
-                      placeholder="الكمية"
-                      value={newItemForm.qty}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setNewItemForm({ ...newItemForm, qty: e.target.value })
-                      }
-                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 font-bold text-slate-800"
-                    />
-                    <input
-                      type="number"
-                      placeholder="سعر الوحدة"
-                      value={newItemForm.unitPrice}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setNewItemForm({ ...newItemForm, unitPrice: e.target.value })
-                      }
-                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
-                    <div className="flex items-center gap-2">
-                      <label className="text-xs font-bold text-slate-500">
-                        تاريخ الصلاحية (اختياري):
-                      </label>
-                      <input
-                        type="date"
-                        value={newItemForm.expiryDate}
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          setNewItemForm({ ...newItemForm, expiryDate: e.target.value })
-                        }
-                        className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    onClick={handleAddItem}
-                    className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl text-sm transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Plus className="w-4 h-4" />
-                    إضافة للقائمة
-                  </button>
-                </div>
-
-                {newPoItems.length > 0 && (
-                  <div className="border border-slate-200 rounded-2xl overflow-hidden">
-                    <table className="w-full text-right text-sm">
-                      <thead className="bg-slate-100 text-slate-600 text-xs">
-                        <tr>
-                          <th className="p-3 font-bold">المنتج</th>
-                          <th className="p-3 font-bold">الكمية</th>
-                          <th className="p-3 font-bold">السعر</th>
-                          <th className="p-3 font-bold">المجموع</th>
-                          <th className="p-3 font-bold"></th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {newPoItems.map((item: NewPoItem, idx: number) => (
-                          <tr key={idx} className="bg-white">
-                            <td className="p-3 font-bold text-slate-800">
-                              {item.productName}
-                              {item.barcode && (
-                                <span className="block text-[10px] text-slate-400 font-mono font-normal">
-                                  [{item.barcode}]
-                                </span>
-                              )}
-                              {item.expiryDate && (
-                                <span className="block text-[10px] text-rose-500 font-bold">
-                                  صلاحية: {item.expiryDate}
-                                </span>
-                              )}
-                            </td>
-                            <td className="p-3">{item.qty}</td>
-                            <td className="p-3">{formatDZD(item.unitPrice)}</td>
-                            <td className="p-3 font-bold text-indigo-600">
-                              {formatDZD(lineTotal(item.unitPrice, item.qty))}
-                            </td>
-                            <td className="p-3 text-left">
-                              <button
-                                onClick={() =>
-                                  setNewPoItems(
-                                    newPoItems.filter((_: NewPoItem, i: number) => i !== idx)
-                                  )
-                                }
-                                className="text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <div className="bg-indigo-50 p-4 border-t border-indigo-100 flex justify-between items-center">
-                      <span className="font-bold text-indigo-900">المجموع الكلي:</span>
-                      <span className="font-black text-xl text-indigo-700">
-                        {formatDZD(
-                          sumMoney(
-                            newPoItems.map((item: NewPoItem) => lineTotal(item.unitPrice, item.qty))
-                          )
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-6 border-t border-slate-100 bg-white space-y-4">
-                <label className="flex items-center gap-3 cursor-pointer p-3 bg-emerald-50 text-emerald-800 rounded-xl border border-emerald-200 w-full">
-                  <input
-                    type="checkbox"
-                    checked={syncWithInventory}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setSyncWithInventory(e.target.checked)
-                    }
-                    className="w-5 h-5 rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
-                  />
-                  <div className="flex flex-col">
-                    <span className="font-bold text-sm">
-                      استلام البضاعة فوراً وتحديث المخزون (Sync Inventory)
-                    </span>
-                    <span className="text-xs text-emerald-600/80">
-                      سيتم إضافة الكميات مباشرة إلى رصيد المستودع (Warehouse)
-                    </span>
-                  </div>
-                </label>
-
-                <button
-                  onClick={handleSubmitPO}
-                  className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md transition-colors"
-                >
-                  حفظ واعتماد الأمر
-                </button>
-              </div>
-            </motion.div>
+      {/* نافذة أمر شراء جديد */}
+      <Modal
+        isOpen={isNewModalOpen}
+        onClose={() => setIsNewModalOpen(false)}
+        maxWidth="max-w-2xl"
+        title={
+          <div className="flex items-center gap-3 text-slate-800">
+            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+              <Package size={22} />
+            </div>
+            <span className="font-bold text-base sm:text-lg">إنشاء أمر شراء جديد</span>
           </div>
-        )}
-      </AnimatePresence>
+        }
+      >
+        <div className="flex flex-col flex-1 min-h-0">
+          <div className="p-6 flex-1 overflow-y-auto space-y-6 custom-scrollbar max-h-[60vh]">
+            <div>
+              <label className="block text-sm font-bold text-slate-700 mb-2">اختر المورد</label>
+              <select
+                value={String(newPoSupplier)}
+                onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                  setNewPoSupplier(e.target.value)
+                }
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800"
+              >
+                {suppliers.length === 0 && <option value="">لا يوجد موردون مسجلون</option>}
+                {suppliers.map((s: Supplier) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name} - {s.company}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50 space-y-4">
+              <h4 className="text-sm font-black text-slate-800">
+                إضافة منتجات (دعم الباركود وتاريخ الصلاحية)
+              </h4>
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                <input
+                  type="text"
+                  placeholder="الباركود (اختياري)"
+                  value={newItemForm.barcode}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    handleBarcodeChange(e.target.value)
+                  }
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 font-mono"
+                  autoFocus
+                />
+                <div className="relative col-span-2">
+                  <input
+                    type="text"
+                    placeholder="اسم المنتج (ابحث أو اكتب)"
+                    list="productsList"
+                    value={newItemForm.productName}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                      const val = e.target.value;
+                      const found = products.find((p: Product) => p.name === val);
+                      setNewItemForm({
+                        ...newItemForm,
+                        productName: val,
+                        barcode: found ? found.barcode : newItemForm.barcode,
+                        unitPrice: found ? found.buyPrice.toString() : newItemForm.unitPrice,
+                      });
+                    }}
+                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                  />
+                  <datalist id="productsList">
+                    {products.map((p: Product) => (
+                      <option key={p.id} value={p.name} />
+                    ))}
+                  </datalist>
+                </div>
+                <input
+                  type="number"
+                  placeholder="الكمية"
+                  value={newItemForm.qty}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    setNewItemForm({ ...newItemForm, qty: e.target.value })
+                  }
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 font-bold text-slate-800"
+                />
+                <input
+                  type="number"
+                  placeholder="سعر الوحدة"
+                  value={newItemForm.unitPrice}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    setNewItemForm({ ...newItemForm, unitPrice: e.target.value })
+                  }
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-bold text-slate-500">
+                    تاريخ الصلاحية (اختياري):
+                  </label>
+                  <input
+                    type="date"
+                    value={newItemForm.expiryDate}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setNewItemForm({ ...newItemForm, expiryDate: e.target.value })
+                    }
+                    className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+              <button
+                onClick={handleAddItem}
+                className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl text-sm transition-colors flex items-center justify-center gap-2"
+              >
+                <Plus className="w-4 h-4" />
+                إضافة للقائمة
+              </button>
+            </div>
+
+            {newPoItems.length > 0 && (
+              <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                <table className="w-full text-right text-sm">
+                  <thead className="bg-slate-100 text-slate-600 text-xs">
+                    <tr>
+                      <th className="p-3 font-bold">المنتج</th>
+                      <th className="p-3 font-bold">الكمية</th>
+                      <th className="p-3 font-bold">السعر</th>
+                      <th className="p-3 font-bold">المجموع</th>
+                      <th className="p-3 font-bold"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {newPoItems.map((item: NewPoItem, idx: number) => (
+                      <tr key={idx} className="bg-white">
+                        <td className="p-3 font-bold text-slate-800">
+                          {item.productName}
+                          {item.barcode && (
+                            <span className="block text-[10px] text-slate-400 font-mono font-normal">
+                              [{item.barcode}]
+                            </span>
+                          )}
+                          {item.expiryDate && (
+                            <span className="block text-[10px] text-rose-500 font-bold">
+                              صلاحية: {item.expiryDate}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3">{item.qty}</td>
+                        <td className="p-3">{formatDZD(item.unitPrice)}</td>
+                        <td className="p-3 font-bold text-indigo-600">
+                          {formatDZD(lineTotal(item.unitPrice, item.qty))}
+                        </td>
+                        <td className="p-3 text-left">
+                          <button
+                            onClick={() =>
+                              setNewPoItems(
+                                newPoItems.filter((_: NewPoItem, i: number) => i !== idx)
+                              )
+                            }
+                            className="text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="bg-indigo-50 p-4 border-t border-indigo-100 flex justify-between items-center">
+                  <span className="font-bold text-indigo-900">المجموع الكلي:</span>
+                  <span className="font-black text-xl text-indigo-700">
+                    {formatDZD(
+                      sumMoney(
+                        newPoItems.map((item: NewPoItem) => lineTotal(item.unitPrice, item.qty))
+                      )
+                    )}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="p-6 border-t border-slate-100 bg-white space-y-4">
+            <label className="flex items-center gap-3 cursor-pointer p-3 bg-emerald-50 text-emerald-800 rounded-xl border border-emerald-200 w-full">
+              <input
+                type="checkbox"
+                checked={syncWithInventory}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setSyncWithInventory(e.target.checked)
+                }
+                className="w-5 h-5 rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <div className="flex flex-col">
+                <span className="font-bold text-sm">
+                  استلام البضاعة فوراً وتحديث المخزون (Sync Inventory)
+                </span>
+                <span className="text-xs text-emerald-600/80">
+                  سيتم إضافة الكميات مباشرة إلى رصيد المستودع (Warehouse)
+                </span>
+              </div>
+            </label>
+
+            <button
+              onClick={handleSubmitPO}
+              className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md transition-colors"
+            >
+              حفظ واعتماد الأمر
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* نافذة تفاصيل أمر الشراء */}
+      <PurchaseOrderDetailModal
+        isOpen={!!selectedPoForDetail}
+        onClose={() => setSelectedPoForDetail(null)}
+        order={selectedPoForDetail}
+        supplierName={
+          suppliers.find((s: Supplier) => String(s.id) === String(selectedPoForDetail?.supplierId))
+            ?.name || 'مورد افتراضي'
+        }
+        onConfirmReceipt={handleConfirmReceipt}
+        onPrint={handlePrintPo}
+      />
     </div>
   );
 }
