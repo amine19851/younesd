@@ -146,4 +146,66 @@ describe('PurchaseOrdersTab', () => {
     expect(updatedOrders[0]?.supplierId).toBe('sup-uuid-1');
     expect(updatedOrders[0]?.totalAmount).toBe(600);
   });
+
+  it('automatically creates a linked SupplierInvoice in store upon confirming PO receipt (Phase 1)', async () => {
+    useStore.setState({
+      supplierInvoices: [],
+      purchaseOrders: [
+        {
+          id: 'PO-303',
+          supplierId: 'sup-uuid-1',
+          date: '2026-11-16',
+          status: 'معتمد',
+          totalAmount: 15000,
+          items: [
+            {
+              id: 'it-1',
+              productName: 'حليب معقم 1 لتر',
+              qty: 150,
+              unit: 'حبة',
+              unitPrice: 100,
+              total: 15000,
+              receivedQty: 0,
+            },
+          ],
+        },
+      ],
+      products: [
+        {
+          id: 'prod-1',
+          name: 'حليب معقم 1 لتر',
+          sellPrice: 120,
+          sellPriceCents: 12000,
+          buyPrice: 100,
+          buyPriceCents: 10000,
+          warehouseStock: 20,
+          category: 'عام',
+        } as unknown as import('../../../../shared/types').Product,
+      ],
+    });
+
+    render(<PurchaseOrdersTab />);
+
+    // Open detail modal for PO-303
+    fireEvent.click(screen.getByTitle('التفاصيل'));
+
+    expect(screen.getByText('تفاصيل أمر الشراء #PO-303')).toBeInTheDocument();
+    expect(screen.getByText('تأكيد الاستلام وتغذية المخزون')).toBeInTheDocument();
+
+    // Confirm receipt
+    fireEvent.click(screen.getByText('تأكيد الاستلام وتغذية المخزون'));
+
+    // Check store state: PO is now received
+    const state = useStore.getState();
+    expect(state.purchaseOrders[0]?.status).toBe('مستلم');
+
+    // Check store state: linked SupplierInvoice was created automatically
+    expect(state.supplierInvoices.length).toBe(1);
+    const createdInvoice = state.supplierInvoices[0];
+    expect(createdInvoice?.poId).toBe('PO-303');
+    expect(createdInvoice?.invoiceNumber).toBe('FAC-PO-303');
+    expect(createdInvoice?.totalAmount).toBe(15000);
+    expect(createdInvoice?.status).toBe('غير مدفوعة');
+    expect(createdInvoice?.supplierId).toBe('sup-uuid-1');
+  });
 });

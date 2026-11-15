@@ -1,14 +1,19 @@
 import React from 'react';
-import { Package, Printer, CheckCircle2, Clock } from 'lucide-react';
+import { Package, Printer, CheckCircle2, Clock, FileText } from 'lucide-react';
 import { Modal } from '../../../../shared/components/Modal';
 import { formatDZD } from '../../../../shared/utils/format';
-import type { PurchaseOrder, PurchaseOrderItem } from '../../../../data/procurementTypes';
+import type {
+  PurchaseOrder,
+  PurchaseOrderItem,
+  SupplierInvoice,
+} from '../../../../data/procurementTypes';
 
 interface PurchaseOrderDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   order: PurchaseOrder | null;
   supplierName: string;
+  invoice?: SupplierInvoice | null;
   onConfirmReceipt?: (order: PurchaseOrder) => void;
   onPrint?: (order: PurchaseOrder) => void;
 }
@@ -18,6 +23,7 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
   onClose,
   order,
   supplierName,
+  invoice,
   onConfirmReceipt,
   onPrint,
 }) => {
@@ -81,6 +87,36 @@ export const PurchaseOrderDetailModal: React.FC<PurchaseOrderDetailModalProps> =
               </span>
             </div>
           </div>
+
+          {/* شريط الفاتورة المحاسبية المرتبطة بدفتر الأستاذ */}
+          {isReceived && (
+            <div className="bg-indigo-50/80 border border-indigo-200/80 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs">
+                  <FileText size={18} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-indigo-950">
+                      فاتورة المورد المرتبطة في دفتر الأستاذ:
+                    </span>
+                    <span className="text-xs font-mono font-black text-indigo-700 bg-white px-2 py-0.5 rounded-md border border-indigo-200">
+                      {invoice?.invoiceNumber || `FAC-${order.id}`}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-indigo-700 block mt-0.5 font-medium">
+                    المبلغ الإجمالي: {formatDZD(order.totalAmount)} | حالة الفاتورة:{' '}
+                    <span className="font-bold">
+                      {invoice?.status || 'غير مدفوعة (مستحقة على المتجر)'}
+                    </span>
+                  </span>
+                </div>
+              </div>
+              <span className="text-[11px] px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-800 font-bold border border-indigo-200/60">
+                مدرجة في ديون المورد
+              </span>
+            </div>
+          )}
 
           {/* جدول بنود أمر الشراء */}
           <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-sm">

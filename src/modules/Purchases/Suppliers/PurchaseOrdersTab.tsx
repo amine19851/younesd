@@ -23,7 +23,12 @@ import { formatDZD } from '../../../shared/utils/format';
 import { sumMoney, lineTotal } from '../../../core/financial/money';
 import { escapeHtml } from '../../../shared/utils/escapeHtml';
 import type { Product } from '../../../shared/types';
-import type { PurchaseOrder, PurchaseOrderItem, Supplier } from '../../../data/procurementTypes';
+import type {
+  PurchaseOrder,
+  PurchaseOrderItem,
+  Supplier,
+  SupplierInvoice,
+} from '../../../data/procurementTypes';
 
 import { uuid } from '../../../lib/uuid';
 import { enqueue } from '../../../db/outbox';
@@ -47,6 +52,10 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const purchaseOrders = useStore((state: AppState) => state.purchaseOrders) as PurchaseOrder[];
   const suppliers = useStore((state: AppState) => state.suppliers) as Supplier[];
   const setPurchaseOrders = useStore((state: AppState) => state.setPurchaseOrders);
+  const supplierInvoices = useStore(
+    (state: AppState) => state.supplierInvoices
+  ) as SupplierInvoice[];
+  const setSupplierInvoices = useStore((state: AppState) => state.setSupplierInvoices);
   const products = useStore((state: AppState) => state.products) as Product[];
   const updateProductsDelta = useStore((state: AppState) => state.updateProductsDelta);
 
@@ -308,6 +317,39 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       });
     }
 
+    // الربط المحاسبي الكامل: توليد فاتورة مورد رسمية وإدراجها في دفتر الأستاذ وديون الموردين (المرحلة 1)
+    const invoiceId = `INV-PO-${order.id}`;
+    const alreadyHasInvoice = supplierInvoices.some(
+      inv => String(inv.poId) === String(order.id) || String(inv.id) === invoiceId
+    );
+
+    if (!alreadyHasInvoice) {
+      const invoiceNumber = `FAC-${order.id}`;
+      const newInvoice: SupplierInvoice = {
+        id: invoiceId,
+        invoiceNumber,
+        supplierId: order.supplierId,
+        poId: String(order.id),
+        date: order.date || new Date().toISOString(),
+        dueDate:
+          order.expectedDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        totalAmount: order.totalAmount,
+        paidAmount: 0,
+        status: 'غير مدفوعة',
+        items: order.items,
+        isOCR: false,
+      };
+
+      void setSupplierInvoices([newInvoice, ...supplierInvoices]);
+
+      void enqueue({
+        endpoint: '/api/supplier-invoices',
+        method: 'POST',
+        payload: newInvoice,
+        idempotencyKey: `SUP-INV-PO-${order.id}-${Date.now()}`,
+      });
+    }
+
     const updatedOrder: PurchaseOrder = {
       ...order,
       status: 'مستلم',
@@ -321,7 +363,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       purchaseOrders.map(po => (String(po.id) === String(order.id) ? updatedOrder : po))
     );
     setSelectedPoForDetail(updatedOrder);
-    notify.success('تم تأكيد استلام أمر الشراء وتحديث المخزون بنجاح');
+    notify.success('تم تأكيد استلام أمر الشراء وتغذية المخزون وقيد الفاتورة في حساب المورد بنجاح');
 
     // كشف تغيرات أسعار الشراء وحماية هامش الربح (P6)
     const priceChanges = detectBuyPriceChanges(order.items, products);
@@ -597,6 +639,11 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                           )}
                           {po.status}
                         </span>
+                        {po.status === 'مستلم' && (
+                          <span className="block mt-1 text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-1.5 py-0.5 rounded w-fit mx-auto">
+                            فاتورة: FAC-{po.id}
+                          </span>
+                        )}
                       </td>
                       <td className="p-4 text-center flex justify-center gap-2">
                         <button
@@ -840,6 +887,15 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         supplierName={
           suppliers.find((s: Supplier) => String(s.id) === String(selectedPoForDetail?.supplierId))
             ?.name || 'مورد افتراضي'
+        }
+        invoice={
+          selectedPoForDetail
+            ? supplierInvoices.find(
+                inv =>
+                  String(inv.poId) === String(selectedPoForDetail.id) ||
+                  String(inv.id) === `INV-PO-${selectedPoForDetail.id}`
+              ) || null
+            : null
         }
         onConfirmReceipt={handleConfirmReceipt}
         onPrint={handlePrintPo}
