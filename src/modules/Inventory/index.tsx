@@ -14,6 +14,7 @@ import {
   Scale,
   Plus,
   Wrench,
+  Tag,
   FileBarChart,
   Smartphone,
 } from 'lucide-react';
@@ -25,8 +26,10 @@ import { ProductForm } from './components/ProductForm';
 import { StockOperations } from './components/StockOperations';
 import { BatchManager } from './components/BatchManager';
 import { InventoryToolsModal } from './components/InventoryToolsModal';
+import { BarcodeLabelsModal } from './components/labels/BarcodeLabelsModal';
 import { InventoryReportsPage } from './sessions/pages/InventoryReportsPage';
 import { MobileAuditReview } from './components/MobileAuditReview';
+import type { Product } from '../../shared/types';
 
 export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const { stats, handleAddBatch } = useInventory(lang);
@@ -50,6 +53,13 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
     qty: '',
   });
   const [showDoctorModal, setShowDoctorModal] = useState(false);
+  const [isBarcodeLabelsModalOpen, setIsBarcodeLabelsModalOpen] = useState(false);
+  const [labelModalProducts, setLabelModalProducts] = useState<Product[] | undefined>(undefined);
+
+  const openBarcodeLabels = (initialProducts?: Product[]) => {
+    setLabelModalProducts(initialProducts);
+    setIsBarcodeLabelsModalOpen(true);
+  };
 
   const openAddProduct = () => {
     setEditingProductId(null);
@@ -90,7 +100,14 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           <h1 className="text-2xl font-black text-slate-800">إدارة المخزون المتقدمة</h1>
           <p className="text-slate-500 mt-1">نظام متكامل لإدارة ومراقبة المخزون</p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            onClick={() => openBarcodeLabels()}
+            className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 shadow-sm"
+          >
+            <Tag className="w-5 h-5 text-emerald-600" />
+            طباعة ملصقات الرفوف
+          </button>
           <button
             onClick={() => setShowDoctorModal(true)}
             className="bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 shadow-sm"
@@ -274,6 +291,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
               }
             }}
             onAddBatch={openAddBatch}
+            onPrintLabel={p => openBarcodeLabels([p])}
           />
         )}
         {activeTab === 'operations' && <StockOperations />}
@@ -362,6 +380,14 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
       </Modal>
 
       {showDoctorModal && <InventoryToolsModal onClose={() => setShowDoctorModal(false)} />}
+      <BarcodeLabelsModal
+        isOpen={isBarcodeLabelsModalOpen}
+        onClose={() => {
+          setIsBarcodeLabelsModalOpen(false);
+          setLabelModalProducts(undefined);
+        }}
+        initialSelectedProducts={labelModalProducts}
+      />
     </div>
   );
 }
