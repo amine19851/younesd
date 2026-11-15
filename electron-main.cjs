@@ -61,6 +61,38 @@ async function createWindow() {
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
   });
 
+  // Clear any stale Service Workers and HTTP/CacheStorage caches to prevent chunk mismatch in desktop Electron
+  if (
+    mainWindow.webContents &&
+    mainWindow.webContents.session &&
+    typeof mainWindow.webContents.session.clearStorageData === 'function'
+  ) {
+    try {
+      await mainWindow.webContents.session.clearStorageData({
+        storages: ['serviceworkers', 'cachestorage'],
+      });
+    } catch (err) {
+      console.warn('[ELECTRON] Failed to clear stale storage on boot:', err && err.message);
+    }
+  }
+
+  // Support F5 and Ctrl+R for instant hard refresh in Electron
+  if (mainWindow.webContents && typeof mainWindow.webContents.on === 'function') {
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      if (
+        input.type === 'keyDown' &&
+        ((input.control && input.key.toLowerCase() === 'r') || input.key === 'F5')
+      ) {
+        event.preventDefault();
+        if (typeof mainWindow.webContents.reloadIgnoringCache === 'function') {
+          mainWindow.webContents.reloadIgnoringCache();
+        } else if (typeof mainWindow.reload === 'function') {
+          mainWindow.reload();
+        }
+      }
+    });
+  }
+
   const isDev = !app.isPackaged;
 
   if (isDev) {

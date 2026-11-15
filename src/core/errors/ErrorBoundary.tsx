@@ -29,8 +29,34 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    // You can also log the error to an error reporting service
+    // Log error to logger
     logger.error('Uncaught error:', error, errorInfo);
+
+    const errorMsg = error?.message || '';
+    const isChunkError =
+      errorMsg.includes('Failed to fetch dynamically imported module') ||
+      errorMsg.includes('Importing a module script failed') ||
+      errorMsg.includes('error loading dynamically imported module');
+
+    if (isChunkError && typeof window !== 'undefined') {
+      const key = 'superpos_chunk_err_boundary_reload';
+      const last = sessionStorage.getItem(key);
+      const now = Date.now();
+      if (!last || now - parseInt(last, 10) > 10000) {
+        sessionStorage.setItem(key, String(now));
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(regs => {
+            for (const r of regs) r.unregister();
+          });
+        }
+        if (typeof caches !== 'undefined') {
+          caches.keys().then(keys => {
+            for (const k of keys) caches.delete(k);
+          });
+        }
+        window.location.reload();
+      }
+    }
   }
 
   private handleRetry = () => {
@@ -41,6 +67,16 @@ export class ErrorBoundary extends Component<Props, State> {
       errorMsg.includes('error loading dynamically imported module');
 
     if (isChunkError && typeof window !== 'undefined') {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(regs => {
+          for (const r of regs) r.unregister();
+        });
+      }
+      if (typeof caches !== 'undefined') {
+        caches.keys().then(keys => {
+          for (const k of keys) caches.delete(k);
+        });
+      }
       window.location.reload();
       return;
     }

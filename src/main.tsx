@@ -16,9 +16,36 @@ if (typeof window !== 'undefined') {
     const now = Date.now();
     if (!lastReload || now - parseInt(lastReload, 10) > 8000) {
       sessionStorage.setItem(reloadKey, String(now));
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(regs => {
+          for (const reg of regs) reg.unregister();
+        });
+      }
+      if (typeof caches !== 'undefined') {
+        caches.keys().then(keys => {
+          for (const key of keys) caches.delete(key);
+        });
+      }
       window.location.reload();
     }
   });
+
+  // Ensure Electron desktop sessions unregister any legacy service workers and clear stale cache storage
+  if ('serviceWorker' in navigator) {
+    const isElectron =
+      Boolean((window as unknown as { electron?: unknown }).electron) ||
+      navigator.userAgent.toLowerCase().includes('electron');
+    if (isElectron) {
+      navigator.serviceWorker.getRegistrations().then(regs => {
+        for (const reg of regs) reg.unregister();
+      });
+      if (typeof caches !== 'undefined') {
+        caches.keys().then(keys => {
+          for (const key of keys) caches.delete(key);
+        });
+      }
+    }
+  }
 }
 
 createRoot(document.getElementById('root')!).render(
