@@ -5,9 +5,12 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { SupplierPaymentModal } from '../components/SupplierPaymentModal';
 import { PurchaseOrderDetailModal } from '../components/PurchaseOrderDetailModal';
+import { SupplierFormModal } from '../components/SupplierFormModal';
+import SupplierStatementView from '../components/SupplierStatement';
 import SuppliersPage from '../index';
 import { useStore } from '../../../../store/useStore';
 import type { Supplier, PurchaseOrder } from '../../../../data/procurementTypes';
+import type { SupplierStatement } from '../utils/supplierLedger';
 
 vi.mock('../../../../db/outbox', () => ({
   enqueue: vi.fn().mockResolvedValue('outbox-job-id'),
@@ -50,15 +53,15 @@ const mockSupplier: Supplier = {
   company: 'النور للتوزيع',
   category: 'مشروبات وعصائر',
   phone: '0555123456',
-  phoneSecondary: '',
+  phoneSecondary: '0666123456',
   address: 'المنطقة الصناعية - الرويبة',
   marketRegion: 'الجزائر العاصمة',
   nif: '000123456789',
   rc: '16/00-123456',
   nis: '1234567890',
   articleNo: '1600123',
-  ccp: '',
-  rib: '',
+  ccp: '0012345678 Clé 22',
+  rib: '002 00123 1234567890 44',
   debt: 15000,
   outstandingBalance: 15000,
   creditLimit: 200000,
@@ -66,7 +69,7 @@ const mockSupplier: Supplier = {
   lastSupply: '2026-11-10',
   regDate: '2026-01-01',
   paymentTerms: 'دفع مؤجل',
-  driverName: 'أحمد',
+  driverName: 'أحمد السائق',
   driverPlate: '00123-116-16',
   internalNotes: 'مورد موثوق',
   communicationMethod: 'الهاتف',
@@ -277,7 +280,92 @@ describe('Suppliers and Purchases Modals & Flows', () => {
     });
   });
 
-  describe('SuppliersPage Integration', () => {
+  describe('SupplierFormModal & Fiscal Data', () => {
+    it('يسمح بفتح القسم الجبائي وإدخال السجل التجاري NIF و RC ورقم الشاحنة', () => {
+      const onSave = vi.fn();
+      render(
+        <SupplierFormModal
+          isOpen={true}
+          onClose={vi.fn()}
+          onSave={onSave}
+          editingSupplier={mockSupplier}
+        />
+      );
+
+      expect(screen.getByText('تعديل بيانات المورد')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('00123-116-16')).toBeInTheDocument(); // Matricule truck
+      expect(screen.getByDisplayValue('000123456789')).toBeInTheDocument(); // NIF
+
+      const saveBtn = screen.getByRole('button', { name: /حفظ التعديلات/i });
+      fireEvent.click(saveBtn);
+
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nif: '000123456789',
+          driverPlate: '00123-116-16',
+        })
+      );
+    });
+  });
+
+  describe('SupplierStatementView & Printing', () => {
+    it('يعرض كشف الحساب ويدعم زر طباعة كشف الحساب الرسمي', () => {
+      const mockStatement: SupplierStatement = {
+        totalDebt: 15000,
+        aging: {
+          d0_30: 10000,
+          d31_60: 5000,
+          d61_90: 0,
+          d90_plus: 0,
+        },
+        rows: [
+          {
+            id: 'doc-1',
+            date: '2026-11-01',
+            label: 'فاتورة توريد مشروبات',
+            kind: 'invoice',
+            amount: 15000,
+            runningBalance: 15000,
+          },
+        ],
+      };
+
+      const originalOpen = window.open;
+      const mockPrint = vi.fn();
+      const mockClose = vi.fn();
+      const mockDocumentWrite = vi.fn();
+      window.open = vi.fn().mockReturnValue({
+        document: {
+          write: mockDocumentWrite,
+          close: vi.fn(),
+        },
+        focus: vi.fn(),
+        print: mockPrint,
+        close: mockClose,
+      });
+
+      render(
+        <SupplierStatementView
+          statement={mockStatement}
+          supplierName="شركة النور للمشروبات"
+          onBack={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText('كشف حساب دفتري — شركة النور للمشروبات')).toBeInTheDocument();
+      expect(screen.getByText('طباعة كشف الحساب')).toBeInTheDocument();
+
+      const printBtn = screen.getByText('طباعة كشف الحساب');
+      fireEvent.click(printBtn);
+
+      expect(window.open).toHaveBeenCalledWith('', '_blank');
+      expect(mockPrint).toHaveBeenCalled();
+
+      window.open = originalOpen;
+    });
+  });
+
+  describe('SuppliersPage Integration & Enhancements', () => {
     it('يعرض زر إضافة مورد جديد ويفتح نافذة الإضافة', () => {
       render(<SuppliersPage />);
 
@@ -302,6 +390,32 @@ describe('Suppliers and Purchases Modals & Flows', () => {
 
       fireEvent.click(backBtn);
       expect(screen.getByRole('button', { name: /مورد جديد/i })).toBeInTheDocument();
+    });
+
+    it('يتيح زر السداد السريع المباشر من جدول الموردين لفتح نافذة السداد بنقرة واحدة', () => {
+      render(<SuppliersPage />);
+
+      // زر سداد السريع المباشر في الجدول
+      const quickPayBtn = screen.getByRole('button', { name: /سداد/i });
+      expect(quickPayBtn).toBeInTheDocument();
+
+      fireEvent.click(quickPayBtn);
+      // التحقق من فتح نافذة السداد مباشرة
+      expect(screen.getByText('تسجيل دفعة للمورد')).toBeInTheDocument();
+    });
+
+    it('يدعم فلاتر الـ KPIs التفاعلية لتصفية الموردين', () => {
+      render(<SuppliersPage />);
+
+      // النقر على كرت موردون مدينون
+      const debtorsKpiBtn = screen.getByRole('button', { name: /موردون مدينون/i });
+      fireEvent.click(debtorsKpiBtn);
+
+      expect(screen.getByText('إلغاء الفلترة ✕')).toBeInTheDocument();
+
+      // إلغاء الفلترة
+      fireEvent.click(screen.getByText('إلغاء الفلترة ✕'));
+      expect(screen.queryByText('إلغاء الفلترة ✕')).toBeNull();
     });
   });
 });

@@ -3,7 +3,7 @@ import { DollarSign, CreditCard, Building, Banknote, AlertTriangle } from 'lucid
 import { Modal } from '../../../../shared/components/Modal';
 import { formatDZD } from '../../../../shared/utils/format';
 import type { Supplier } from '../../../../data/procurementTypes';
-import { toast } from 'react-hot-toast';
+import { notify } from '../../../../shared/notify';
 
 interface SupplierPaymentModalProps {
   isOpen: boolean;
@@ -61,12 +61,14 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (numAmount <= 0) {
-      toast.error('يرجى إدخال مبلغ دفع صالح وأكبر من الصفر');
+      notify.error('يرجى إدخال مبلغ دفع صالح وأكبر من الصفر');
       return;
     }
 
     if (isOverpaying && !allowAdvancePayment) {
-      toast.error('المبلغ المدخل يتجاوز رصيد دين المورد. يرجى تفعيل خيار الدفعة المسبقة للمتابعة.');
+      notify.error(
+        'المبلغ المدخل يتجاوز رصيد دين المورد. يرجى تفعيل خيار الدفعة المسبقة للمتابعة.'
+      );
       return;
     }
 
@@ -83,7 +85,7 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
       onClose();
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'تعذر تسجيل الدفعة';
-      toast.error(errMsg);
+      notify.error(errMsg);
     } finally {
       setIsSubmitting(false);
     }

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Search, User, UserPlus } from 'lucide-react';
+import { Search, User, UserPlus, DollarSign, Phone, MessageCircle } from 'lucide-react';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useMigrateSupplierRefs } from './hooks/useMigrateSupplierRefs';
 import PurchaseOrdersTab from './PurchaseOrdersTab';
@@ -19,8 +19,8 @@ import {
 import { formatDZD } from '../../../shared/utils/format';
 import type { ErpDocument } from '../../../shared/types';
 import { enqueue } from '../../../db/outbox';
-import { toast } from 'react-hot-toast';
-
+import { notify } from '../../../shared/notify';
+import { generateSupplierWhatsAppLink } from '../../../utils/whatsapp';
 import { uuid } from '../../../lib/uuid';
 
 type View =
@@ -46,6 +46,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [view, setView] = useState<View>({ mode: 'list' });
   const [tab, setTab] = useState<'suppliers' | 'purchaseOrders'>('suppliers');
   const [search, setSearch] = useState('');
+  const [kpiFilter, setKpiFilter] = useState<'all' | 'withDebt' | 'overdue'>('all');
 
   // حالة النوافذ المنبثقة للموردين والسداد
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -74,7 +75,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           },
           idempotencyKey: `SUP-UPD-${editingSupplier.id}-${Date.now()}`,
         });
-        toast.success('تم تحديث بيانات المورد بنجاح');
+        notify.success('تم تحديث بيانات المورد بنجاح');
       } else {
         // إنشاء مورد جديد
         const newId = uuid();
@@ -118,13 +119,13 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           },
           idempotencyKey: `SUP-CRE-${newId}`,
         });
-        toast.success('تمت إضافة المورد الجديد بنجاح');
+        notify.success('تمت إضافة المورد الجديد بنجاح');
       }
       setIsFormModalOpen(false);
       setEditingSupplier(null);
     } catch (err) {
       console.error('Error saving supplier:', err);
-      toast.error('حدث خطأ أثناء حفظ بيانات المورد');
+      notify.error('حدث خطأ أثناء حفظ بيانات المورد');
     }
   };
 
@@ -186,12 +187,12 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         idempotencyKey: docId,
       });
 
-      toast.success(`تم تسجيل دفعة بقيمة ${formatDZD(params.amount)} بنجاح`);
+      notify.success(`تم تسجيل دفعة بقيمة ${formatDZD(params.amount)} بنجاح`);
       setIsPaymentModalOpen(false);
       setPaymentSupplier(null);
     } catch (err) {
       console.error('Error recording supplier payment:', err);
-      toast.error('حدث خطأ أثناء تسجيل الدفعة');
+      notify.error('حدث خطأ أثناء تسجيل الدفعة');
     }
   };
 
@@ -213,7 +214,6 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     const orphans = new Set<string>();
     const ambiguous = new Set<string>();
 
-    // يفضّل supplierId؛ يرجع للاسم المطبّع؛ لا يربط الأسماء المكرّرة عشوائيًا؛ يسجّل بدل الإسقاط الصامت
     const resolve = (
       supplierId: string | number | undefined | null,
       supplierName?: string
@@ -228,6 +228,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       else orphans.add(supplierName ?? '(بلا اسم)');
       return undefined;
     };
+
     // 1) الفواتير
     globalSupplierInvoices.forEach((inv: SupplierInvoice) => {
       const s = resolve(inv.supplierId);
@@ -243,6 +244,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         label: 'فاتورة',
       });
     });
+
     // 2) المرتجعات من متجر supplierReturns
     supplierReturns.forEach((ret: ErpDocument) => {
       const s = resolve(ret.supplierId, ret.supplierName);
@@ -257,7 +259,8 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         label: 'مرتجع',
       });
     });
-    // 3) الدفعات/المرتجعات/الرصيد الافتتاحي من documents (BUG-3: أضفنا "return")
+
+    // 3) الدفعات/المرتجعات/الرصيد الافتتاحي من documents
     rawDocuments.forEach((doc: ErpDocument) => {
       if (!['payment', 'return', 'opening'].includes(doc.type)) return;
       const s = resolve(doc.supplierId, doc.supplierName);
@@ -266,7 +269,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         id: doc.id,
         type: asDocType(doc.type),
         supplierId: String(s.id),
-        amount: Math.abs(doc.amount), // موجب دائمًا في LedgerDocument
+        amount: Math.abs(doc.amount),
         date: doc.date,
         ref: doc.reference,
         label: doc.type === 'opening' ? 'رصيد افتتاحي' : doc.type === 'return' ? 'مرتجع' : 'دفعة',
@@ -283,7 +286,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     return out;
   }, [globalSupplierInvoices, supplierReturns, rawDocuments, suppliers]);
 
-  // فهرسة المستندات مرّة واحدة: O(D)
+  // فهرسة المستندات مرة واحدة: O(D)
   const docIndex = useMemo(() => buildSupplierDocIndex(unifiedDocs), [unifiedDocs]);
   const docsOf = (id: string | number): LedgerDocument[] => docIndex.get(String(id)) ?? [];
 
@@ -297,11 +300,25 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     });
   }, [suppliers, docIndex]);
 
-  const filtered = rows.filter(
-    (r: SupplierRow) =>
-      r.supplier.name.toLowerCase().includes(search.toLowerCase()) ||
-      (r.supplier.phone && r.supplier.phone.includes(search))
-  );
+  // التصفية والبحث مع دعم فلاتر الـ KPIs
+  const filtered = useMemo(() => {
+    return rows.filter((r: SupplierRow) => {
+      const query = search.trim().toLowerCase();
+      const matchesSearch =
+        !query ||
+        r.supplier.name.toLowerCase().includes(query) ||
+        (r.supplier.company && r.supplier.company.toLowerCase().includes(query)) ||
+        (r.supplier.phone && r.supplier.phone.includes(query)) ||
+        (r.supplier.phoneSecondary && r.supplier.phoneSecondary.includes(query)) ||
+        (r.supplier.driverName && r.supplier.driverName.toLowerCase().includes(query));
+
+      if (!matchesSearch) return false;
+
+      if (kpiFilter === 'withDebt') return r.balance > 0;
+      if (kpiFilter === 'overdue') return r.overdue;
+      return true;
+    });
+  }, [rows, search, kpiFilter]);
 
   const kpis = useMemo(
     () => ({
@@ -320,19 +337,27 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
   return (
     <div dir="rtl" className="space-y-6 max-w-7xl mx-auto">
-      {/* شريط تبويبات */}
+      {/* شريط تبويبات موديول المشتريات */}
       <div className="flex gap-4 border-b border-slate-200 pb-4 mb-4">
         <button
           onClick={() => setTab('suppliers')}
-          className={`pb-2 text-sm font-bold border-b-2 ${tab === 'suppliers' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+          className={`pb-2 text-sm font-bold border-b-2 transition-colors ${
+            tab === 'suppliers'
+              ? 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-gray-500 hover:text-gray-700'
+          }`}
         >
-          الموردون
+          الموردون (Fournisseurs)
         </button>
         <button
           onClick={() => setTab('purchaseOrders')}
-          className={`pb-2 text-sm font-bold border-b-2 ${tab === 'purchaseOrders' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+          className={`pb-2 text-sm font-bold border-b-2 transition-colors ${
+            tab === 'purchaseOrders'
+              ? 'border-indigo-600 text-indigo-600'
+              : 'border-transparent text-gray-500 hover:text-gray-700'
+          }`}
         >
-          أوامر الشراء
+          أوامر الشراء (Bons de Commande)
         </button>
       </div>
 
@@ -340,27 +365,67 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
       {tab === 'suppliers' && (
         <>
-          {/* KPIs */}
+          {/* بطاقات الـ KPIs التفاعلية للفلترة الفورية */}
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-            <Kpi label="عدد الموردين" value={String(kpis.count)} />
-            <Kpi label="إجمالي الديون" value={formatDZD(kpis.totalDebt)} accent="text-red-600" />
-            <Kpi label="موردون مدينون" value={String(kpis.withDebt)} />
-            <Kpi label="متأخرون (90+)" value={String(kpis.overdue)} accent="text-red-600" />
+            <Kpi
+              label="عدد الموردين"
+              value={String(kpis.count)}
+              isActive={kpiFilter === 'all'}
+              onClick={() => setKpiFilter('all')}
+            />
+            <Kpi
+              label="إجمالي الديون"
+              value={formatDZD(kpis.totalDebt)}
+              accent="text-rose-600"
+              isActive={kpiFilter === 'withDebt'}
+              onClick={() => setKpiFilter(kpiFilter === 'withDebt' ? 'all' : 'withDebt')}
+            />
+            <Kpi
+              label="موردون مدينون"
+              value={String(kpis.withDebt)}
+              accent="text-amber-600"
+              isActive={kpiFilter === 'withDebt'}
+              onClick={() => setKpiFilter(kpiFilter === 'withDebt' ? 'all' : 'withDebt')}
+            />
+            <Kpi
+              label="متأخرون (90+ يوم)"
+              value={String(kpis.overdue)}
+              accent="text-rose-600"
+              isActive={kpiFilter === 'overdue'}
+              onClick={() => setKpiFilter(kpiFilter === 'overdue' ? 'all' : 'overdue')}
+            />
           </div>
 
           {view.mode === 'list' && (
             <>
+              {/* شريط البحث وزر إضافة المورد */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="relative w-full sm:w-80">
-                  <Search className="absolute right-3 top-2.5 text-gray-400" size={18} />
-                  <input
-                    value={search}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearch(e.target.value)}
-                    placeholder="بحث عن مورد بالاسم أو الهاتف..."
-                    className="w-full rounded-xl border-slate-200 shadow-sm py-2 pr-10 pl-3 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-                  />
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <div className="relative w-full sm:w-80">
+                    <Search className="absolute right-3 top-2.5 text-gray-400" size={18} />
+                    <input
+                      value={search}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                        setSearch(e.target.value)
+                      }
+                      placeholder="بحث بالاسم، الشركة، الهاتف، السائق..."
+                      className="w-full rounded-xl border-slate-200 shadow-sm py-2 pr-10 pl-3 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none font-medium"
+                    />
+                  </div>
+
+                  {kpiFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setKpiFilter('all')}
+                      className="text-xs px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold transition-colors whitespace-nowrap"
+                    >
+                      إلغاء الفلترة ✕
+                    </button>
+                  )}
                 </div>
+
                 <button
+                  type="button"
                   onClick={() => {
                     setEditingSupplier(null);
                     setIsFormModalOpen(true);
@@ -372,74 +437,141 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 </button>
               </div>
 
+              {/* جدول الموردين */}
               <div className="overflow-hidden rounded-2xl bg-white shadow-sm border border-slate-100">
                 <div className="overflow-x-auto">
                   <table className="w-full text-right text-sm">
-                    <thead className="bg-slate-50 text-gray-500 border-b border-slate-100">
+                    <thead className="bg-slate-50 text-gray-500 border-b border-slate-100 text-xs">
                       <tr>
-                        <th className="p-4 font-bold">المورد</th>
-                        <th className="p-4 font-bold">الهاتف</th>
+                        <th className="p-4 font-bold">المورد / الشركة</th>
+                        <th className="p-4 font-bold">الهاتف والتواصل</th>
                         <th className="p-4 font-bold">الرصيد المستحق</th>
                         <th className="p-4 font-bold">الحالة</th>
-                        <th className="p-4 font-bold text-center">إجراءات</th>
+                        <th className="p-4 font-bold text-center min-w-[200px]">إجراءات سريعة</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-50">
                       {filtered.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="p-8 text-center text-gray-400">
-                            لا يوجد موردون مطابقون للبحث.
+                            لا يوجد موردون مطابقون للبحث أو الفلتر المحدد.
                           </td>
                         </tr>
                       ) : (
-                        filtered.map(({ supplier, balance, overdue }: SupplierRow) => (
-                          <tr key={supplier.id} className="hover:bg-slate-50/50 transition-colors">
-                            <td className="p-4">
-                              <div className="flex items-center gap-3">
-                                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 font-bold">
-                                  {supplier.name.charAt(0)}
-                                </div>
-                                <div>
-                                  <div className="font-bold text-gray-900">{supplier.name}</div>
-                                  <div className="text-xs text-gray-500">
-                                    {supplier.company || supplier.category || 'مورد'}
+                        filtered.map(({ supplier, balance, overdue }: SupplierRow) => {
+                          const contactPhone = supplier.phone || supplier.phoneSecondary;
+                          const waUrl = generateSupplierWhatsAppLink(supplier);
+
+                          return (
+                            <tr
+                              key={supplier.id}
+                              className="hover:bg-slate-50/50 transition-colors"
+                            >
+                              <td className="p-4">
+                                <div className="flex items-center gap-3">
+                                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 font-bold text-sm">
+                                    {supplier.name.charAt(0)}
+                                  </div>
+                                  <div>
+                                    <div className="font-bold text-gray-900">{supplier.name}</div>
+                                    <div className="text-xs text-gray-500">
+                                      {supplier.company || supplier.category || 'مورد'}
+                                      {supplier.driverName && (
+                                        <span className="text-[11px] text-slate-400 mr-1">
+                                          (السائق: {supplier.driverName})
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                            </td>
-                            <td className="p-4 text-gray-600 font-mono">{supplier.phone || '—'}</td>
-                            <td
-                              className={`p-4 font-mono font-bold ${balance > 0 ? 'text-red-600' : 'text-emerald-600'}`}
-                            >
-                              {formatDZD(balance)}
-                            </td>
-                            <td className="p-4">
-                              {balance <= 0 ? (
-                                <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-                                  مسدّد
-                                </span>
-                              ) : overdue ? (
-                                <span className="inline-flex items-center rounded-full bg-red-50 px-2 py-1 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/10">
-                                  متأخر (90+ يوم)
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20">
-                                  مدين
-                                </span>
-                              )}
-                            </td>
-                            <td className="p-4 text-center">
-                              <button
-                                onClick={() =>
-                                  setView({ mode: 'profile', id: String(supplier.id) })
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 transition-colors"
+                              </td>
+
+                              <td className="p-4 text-gray-600 text-xs">
+                                <div className="font-mono font-medium" dir="ltr">
+                                  {contactPhone || '—'}
+                                </div>
+                              </td>
+
+                              <td
+                                className={`p-4 font-mono font-bold ${
+                                  balance > 0 ? 'text-rose-600' : 'text-emerald-600'
+                                }`}
                               >
-                                <User size={14} /> عرض الملف
-                              </button>
-                            </td>
-                          </tr>
-                        ))
+                                {formatDZD(balance)}
+                              </td>
+
+                              <td className="p-4">
+                                {balance <= 0 ? (
+                                  <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+                                    مسدّد
+                                  </span>
+                                ) : overdue ? (
+                                  <span className="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 ring-1 ring-inset ring-rose-600/10">
+                                    متأخر (90+ يوم)
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-600/20">
+                                    مدين
+                                  </span>
+                                )}
+                              </td>
+
+                              {/* عمود الإجراءات السريعة والمباشرة */}
+                              <td className="p-4 text-center">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  {/* أزرار الاتصال والمراسلة الفورية */}
+                                  {contactPhone && (
+                                    <a
+                                      href={`tel:${contactPhone}`}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                                      title={`اتصال بـ ${contactPhone}`}
+                                    >
+                                      <Phone size={14} />
+                                    </a>
+                                  )}
+
+                                  {contactPhone && (
+                                    <a
+                                      href={waUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                                      title="مراسلة عبر واتساب"
+                                    >
+                                      <MessageCircle size={14} />
+                                    </a>
+                                  )}
+
+                                  {/* زر السداد السريع المباشر لموزع الجملة */}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPaymentSupplier(supplier);
+                                      setIsPaymentModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition-colors"
+                                    title="تسجيل دفعة سداد لهذا المورد فوراً"
+                                  >
+                                    <DollarSign size={13} />
+                                    <span>سداد</span>
+                                  </button>
+
+                                  {/* زر عرض الملف الشخصي الكامل */}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setView({ mode: 'profile', id: String(supplier.id) })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 transition-colors"
+                                  >
+                                    <User size={13} />
+                                    <span>عرض الملف</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -477,7 +609,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             />
           )}
 
-          {/* نافذة إضافة وتعديل المورد */}
+          {/* نافذة إضافة وتعديل المورد الشاملة */}
           <SupplierFormModal
             isOpen={isFormModalOpen}
             onClose={() => {
@@ -488,7 +620,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             editingSupplier={editingSupplier}
           />
 
-          {/* نافذة تسجيل سداد المورد */}
+          {/* نافذة تسجيل سداد المورد السريعة */}
           <SupplierPaymentModal
             isOpen={isPaymentModalOpen}
             onClose={() => {
@@ -507,15 +639,42 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   );
 }
 
-function Kpi({ label, value, accent }: { label: string; value: string; accent?: string }) {
+function Kpi({
+  label,
+  value,
+  accent,
+  isActive,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  accent?: string;
+  isActive?: boolean;
+  onClick?: () => void;
+}) {
   return (
-    <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100 flex flex-col justify-center">
-      <p className="text-xs font-medium text-gray-500">{label}</p>
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-2xl p-5 shadow-sm border text-right transition-all flex flex-col justify-center active:scale-98 cursor-pointer ${
+        isActive
+          ? 'bg-indigo-50/60 border-indigo-400 ring-2 ring-indigo-500/20 shadow-md'
+          : 'bg-white border-slate-100 hover:border-slate-300 hover:bg-slate-50/50'
+      }`}
+    >
+      <div className="flex items-center justify-between w-full">
+        <p className="text-xs font-bold text-gray-500">{label}</p>
+        {isActive && (
+          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-600 text-white">
+            نشط
+          </span>
+        )}
+      </div>
       <p
         className={`mt-2 text-2xl font-black font-mono tracking-tight ${accent ?? 'text-gray-900'}`}
       >
         {value}
       </p>
-    </div>
+    </button>
   );
 }

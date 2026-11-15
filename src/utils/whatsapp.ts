@@ -109,3 +109,25 @@ export function generateDebtReminderLink(
 
   return 'https://wa.me/?text=' + encodedText;
 }
+
+/**
+ * Generate a WhatsApp URL to communicate with a supplier or logistics driver.
+ */
+export function generateSupplierWhatsAppLink(
+  supplier: { name: string; phone?: string; company?: string },
+  customText?: string
+): string {
+  const defaultText = `السلام عليكم ورحمة الله، الأخ ${supplier.name} (${supplier.company || ''})، نتواصل معكم بخصوص حساب التوريد والطلبيات لمحلنا.`;
+  const text = customText || defaultText;
+  const encodedText = encodeURIComponent(text);
+
+  if (supplier.phone) {
+    let phone = supplier.phone.replace(/[\s-]/g, '');
+    if (phone.startsWith('0') && phone.length === 10) {
+      phone = '213' + phone.substring(1);
+    }
+    return 'https://wa.me/' + phone + '?text=' + encodedText;
+  }
+
+  return 'https://wa.me/?text=' + encodedText;
+}
