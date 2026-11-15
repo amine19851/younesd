@@ -175,11 +175,11 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
           initial={{ opacity: 0, scale: 0.95, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 10 }}
-          className="relative bg-white rounded-2xl shadow-2xl w-full max-w-[440px] flex flex-col overflow-hidden border border-slate-100"
+          className="relative bg-white rounded-2xl shadow-2xl w-full max-w-[440px] flex flex-col overflow-hidden border border-slate-100 pos-modal-container"
           style={{ maxHeight: '90vh' }}
         >
           {/* Header */}
-          <div className="bg-indigo-600 px-5 py-4 flex items-center justify-between text-white shadow-sm">
+          <div className="bg-indigo-600 px-5 py-3.5 flex items-center justify-between text-white shadow-sm shrink-0">
             <div>
               <h2 className="text-lg font-black leading-tight">تعديل سريع</h2>
               <p className="text-xs text-indigo-200 mt-0.5 truncate max-w-[250px]">

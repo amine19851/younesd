@@ -77,7 +77,7 @@ export const QuickPaymentModal = ({
       />
 
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 24 }}
+        initial={{ opacity: 0, scale: 0.94, y: 20 }}
         animate={{
           opacity: 1,
           scale: 1,
@@ -85,10 +85,10 @@ export const QuickPaymentModal = ({
           transition: { type: 'spring', damping: 28, stiffness: 340 },
         }}
         exit={{ opacity: 0, scale: 0.96, y: 16 }}
-        className="relative w-full max-w-5xl bg-slate-50 rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] overflow-hidden flex flex-col max-h-[95vh]"
+        className="relative w-full max-w-4xl bg-slate-50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-200/90 pos-modal-container"
       >
         {/* ── Header ── */}
-        <div className="flex items-center justify-between px-7 py-5 border-b border-slate-200 bg-white">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white shrink-0">
           <div>
             <h2 className="text-xl font-black text-slate-800 tracking-tight">تسوية الديون</h2>
             <p className="text-slate-400 text-xs font-bold mt-0.5">

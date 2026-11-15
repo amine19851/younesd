@@ -107,4 +107,18 @@ describe('ErrorBoundary', () => {
     expect(screen.getByText('محتوى سليم')).toBeInTheDocument();
     expect(screen.queryByText('حدث خطأ غير متوقع')).not.toBeInTheDocument();
   });
+
+  it('يلتقط خطأ فشل تحميل الموديول الكسول ويعرض رسالة تحديث النظام مع زر إعادة التحميل', () => {
+    render(
+      <ErrorBoundary>
+        <ThrowingComponent
+          shouldThrow={true}
+          message="Failed to fetch dynamically imported module: http://127.0.0.1:3000/assets/Dashboard-BfZ-XSra.js"
+        />
+      </ErrorBoundary>
+    );
+
+    expect(screen.getByText('تم تحديث ملفات النظام')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /تحديث وإعادة تحميل التطبيق/i })).toBeInTheDocument();
+  });
 });

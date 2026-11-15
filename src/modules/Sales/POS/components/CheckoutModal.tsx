@@ -330,25 +330,25 @@ export const CheckoutModal = ({
           />
 
           <motion.div
-            initial={{ opacity: 0, scale: 0.9, y: 20 }}
+            initial={{ opacity: 0, scale: 0.95, y: 15 }}
             animate={{
               opacity: 1,
               scale: 1,
               y: 0,
-              transition: { type: 'spring', damping: 25, stiffness: 350 },
+              transition: { type: 'spring', damping: 28, stiffness: 350 },
             }}
-            exit={{ opacity: 0, scale: 0.9, y: 20 }}
-            className="relative w-full max-w-5xl bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[92vh] border border-slate-100 pos-modal-container"
+            exit={{ opacity: 0, scale: 0.95, y: 15 }}
+            className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[90vh] border border-slate-200/90 pos-modal-container"
           >
             {/* RIGHT COLUMN (INPUT & SETTINGS) */}
-            <div className="md:w-[50%] p-5 sm:p-7 flex flex-col overflow-y-auto custom-scrollbar bg-slate-50/50">
+            <div className="md:w-[54%] p-5 sm:p-6 flex flex-col overflow-y-auto custom-scrollbar bg-white border-b md:border-b-0 md:border-l border-slate-100">
               {/* Header */}
-              <div className="flex justify-between items-start mb-5 sm:mb-6">
+              <div className="flex justify-between items-start mb-4">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-black bg-gradient-to-l from-slate-900 to-slate-700 bg-clip-text text-transparent">
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
                     {total === 0 ? 'تسديد ديون الزبون' : 'إتمام الدفع'}
                   </h2>
-                  <p className="text-slate-500 font-semibold text-sm mt-2 flex items-center gap-2">
+                  <p className="text-slate-500 font-semibold text-xs mt-1 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
                     {total === 0
                       ? 'أدخل المبلغ المستلم لتحديث الرصيد فوراً'
@@ -357,44 +357,45 @@ export const CheckoutModal = ({
                 </div>
                 <button
                   onClick={onClose}
-                  className="p-2.5 sm:p-3 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-2xl shadow-sm border border-slate-100 transition-all hover:scale-105 active:scale-95"
+                  className="p-2 hover:bg-slate-100 text-slate-400 hover:text-slate-700 rounded-xl transition-all"
+                  aria-label="إغلاق"
                 >
-                  <X size={20} strokeWidth={3} />
+                  <X size={18} strokeWidth={2.5} />
                 </button>
               </div>
 
               {/* Customer Selection */}
-              <div className="mb-5 sm:mb-6">
+              <div className="mb-4">
                 {selectedCustomer ? (
                   <motion.div
-                    initial={{ opacity: 0, y: -10 }}
+                    initial={{ opacity: 0, y: -8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="bg-white p-4 rounded-[1.5rem] border border-indigo-100 shadow-sm flex items-center justify-between"
+                    className="bg-indigo-50/50 p-3 rounded-xl border border-indigo-100 shadow-xs flex items-center justify-between"
                   >
-                    <div className="flex items-center gap-4">
-                      <div className="w-14 h-14 bg-gradient-to-br from-indigo-500 to-purple-600 text-white rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-500/20">
-                        <User size={26} strokeWidth={2.5} />
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 text-white rounded-xl flex items-center justify-center shadow-sm">
+                        <User size={20} strokeWidth={2.5} />
                       </div>
                       <div>
-                        <p className="font-black text-xl text-slate-800">{selectedCustomer.name}</p>
-                        <p className="text-xs font-bold text-slate-400 mt-0.5">
+                        <p className="font-bold text-sm text-slate-800">{selectedCustomer.name}</p>
+                        <p className="text-[11px] font-bold text-slate-400">
                           {selectedCustomer.phone || 'لا يوجد هاتف مسجل'}
                         </p>
                       </div>
                     </div>
                     <button
                       onClick={() => setSelectedCustomerId?.(null)}
-                      className="text-xs font-bold text-rose-500 hover:bg-rose-50 px-4 py-2.5 rounded-xl transition-colors border border-transparent hover:border-rose-100"
+                      className="text-xs font-bold text-rose-500 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors border border-transparent hover:border-rose-200"
                     >
                       إلغاء الزبون
                     </button>
                   </motion.div>
                 ) : (
                   <div className="relative group">
-                    <div className="absolute inset-y-0 right-4 flex items-center pointer-events-none">
+                    <div className="absolute inset-y-0 right-3.5 flex items-center pointer-events-none">
                       <Search
                         className="text-slate-400 group-focus-within:text-indigo-500 transition-colors"
-                        size={20}
+                        size={18}
                         strokeWidth={2.5}
                       />
                     </div>
@@ -405,7 +406,7 @@ export const CheckoutModal = ({
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCustomerSearchQuery(e.target.value)
                       }
-                      className="w-full pr-12 pl-4 py-4 bg-white border-2 border-slate-100 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 rounded-[1.5rem] text-sm font-bold transition-all outline-none shadow-sm placeholder:text-slate-400"
+                      className="w-full pr-10 pl-3.5 py-2.5 bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 rounded-xl text-xs sm:text-sm font-bold transition-all outline-none placeholder:text-slate-400"
                     />
                     <AnimatePresence>
                       {customerSearchQuery && (
@@ -413,7 +414,7 @@ export const CheckoutModal = ({
                           initial={{ opacity: 0, y: 5 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: 5 }}
-                          className="absolute top-full mt-3 w-full bg-white border border-slate-100 rounded-2xl shadow-xl z-50 max-h-56 overflow-y-auto p-2"
+                          className="absolute top-full mt-2 w-full bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-56 overflow-y-auto p-1.5"
                         >
                           {customers
                             ?.filter((c: Customer) => c.name.includes(customerSearchQuery))
@@ -424,9 +425,9 @@ export const CheckoutModal = ({
                                   setSelectedCustomerId?.(c.id);
                                   setCustomerSearchQuery('');
                                 }}
-                                className="w-full text-right px-4 py-3 hover:bg-indigo-50 rounded-xl transition-colors flex justify-between items-center group/item"
+                                className="w-full text-right px-3 py-2.5 hover:bg-indigo-50 rounded-lg transition-colors flex justify-between items-center group/item"
                               >
-                                <span className="font-bold text-slate-700 group-hover/item:text-indigo-700 transition-colors">
+                                <span className="font-bold text-xs sm:text-sm text-slate-700 group-hover/item:text-indigo-700 transition-colors">
                                   {c.name}
                                 </span>
                                 <span className="text-rose-500 font-black text-xs bg-rose-50 px-2 py-1 rounded-md">
@@ -451,31 +452,31 @@ export const CheckoutModal = ({
 
               {/* Payment Methods */}
               {total > 0 && (
-                <div className="flex flex-col gap-2 mb-5 sm:mb-6">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="flex flex-col gap-2 mb-4">
+                  <div className="grid grid-cols-3 gap-2.5">
                     {METHODS.map(m => {
                       const isSelected = paymentMethod === m.id;
                       return (
                         <button
                           key={m.id}
                           onClick={() => setPaymentMethod(m.id as 'cash' | 'credit' | 'split')}
-                          className={`relative flex flex-col items-center justify-center p-4 rounded-[1.25rem] border-2 transition-all duration-300 ${
+                          className={`relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all duration-200 ${
                             isSelected
-                              ? `${m.colors.border} ${m.colors.bg} shadow-lg ${m.colors.shadow} scale-[1.02]`
-                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 hover:scale-[1.01]'
+                              ? `${m.colors.border} ${m.colors.bg} shadow-md ${m.colors.shadow} scale-[1.01]`
+                              : 'border-slate-200/90 bg-white hover:border-slate-300 hover:bg-slate-50/70'
                           }`}
                         >
                           <div
-                            className={`p-3 rounded-xl mb-2 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-400'}`}
+                            className={`p-2 rounded-lg mb-1.5 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-500'}`}
                           >
-                            <m.icon size={26} strokeWidth={2.5} />
+                            <m.icon size={20} strokeWidth={2.5} />
                           </div>
                           <span
-                            className={`font-black text-base ${isSelected ? m.colors.text : 'text-slate-600'}`}
+                            className={`font-black text-xs sm:text-sm ${isSelected ? m.colors.text : 'text-slate-700'}`}
                           >
                             {m.label}
                           </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 mt-1 rounded bg-slate-200/60 text-slate-500 font-mono">
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 mt-1 rounded bg-slate-200/70 text-slate-600 font-mono">
                             {m.hotkey}
                           </span>
 
@@ -483,9 +484,9 @@ export const CheckoutModal = ({
                             <motion.div
                               initial={{ scale: 0 }}
                               animate={{ scale: 1 }}
-                              className={`absolute top-2 left-2 w-5 h-5 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-md`}
+                              className={`absolute top-1.5 left-1.5 w-4 h-4 bg-gradient-to-br ${m.colors.from} ${m.colors.to} rounded-full flex items-center justify-center shadow-xs`}
                             >
-                              <Check size={12} color="white" strokeWidth={4} />
+                              <Check size={10} color="white" strokeWidth={4} />
                             </motion.div>
                           )}
                         </button>
@@ -493,8 +494,8 @@ export const CheckoutModal = ({
                     })}
                   </div>
                   {isOverLimitPurchase && (
-                    <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-500 text-sm font-bold flex items-center gap-2">
-                      <ShieldAlert size={18} />
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-600 text-xs font-bold flex items-center gap-2">
+                      <ShieldAlert size={16} />
                       <span>تجاوز الزبون سقف الكريدي المسموح به! الدفع الآجل غير ممكن.</span>
                     </div>
                   )}
@@ -503,8 +504,8 @@ export const CheckoutModal = ({
 
               {/* Input Section */}
               {isSplit ? (
-                <div className="mt-auto pt-4 border-t border-slate-200 flex flex-col gap-3">
-                  <div className="grid grid-cols-2 gap-3">
+                <div className="mt-auto pt-3 border-t border-slate-100 flex flex-col gap-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="text-xs font-black text-emerald-700 uppercase mb-1 flex items-center gap-1">
                         <Banknote size={14} />
@@ -517,10 +518,10 @@ export const CheckoutModal = ({
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             setCashReceived(Number(e.target.value))
                           }
-                          className="w-full text-center py-3 text-2xl font-black font-digital bg-white border-2 border-emerald-300 text-emerald-800 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/20 rounded-xl outline-none"
+                          className="w-full text-center py-2 text-xl font-black font-digital bg-white border-2 border-emerald-300 text-emerald-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl outline-none"
                           placeholder="0"
                         />
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-500">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-500">
                           دج
                         </span>
                       </div>
@@ -538,17 +539,17 @@ export const CheckoutModal = ({
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             setCardReceived?.(Number(e.target.value))
                           }
-                          className="w-full text-center py-3 text-2xl font-black font-digital bg-white border-2 border-blue-300 text-blue-800 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/20 rounded-xl outline-none"
+                          className="w-full text-center py-2 text-xl font-black font-digital bg-white border-2 border-blue-300 text-blue-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl outline-none"
                           placeholder="0"
                         />
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-blue-500">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-blue-500">
                           دج
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-sm font-bold text-slate-700">
+                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200/80 flex justify-between items-center text-xs sm:text-sm font-bold text-slate-700">
                     <span>إجمالي المدفوع: {formatDZD(effectivePaid)}</span>
                     {effectivePaid < mathResult.effectiveTotal ? (
                       <span className="text-amber-600 font-black">
@@ -562,7 +563,7 @@ export const CheckoutModal = ({
                   </div>
 
                   {isCardOverpaid && (
-                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 text-center flex items-center justify-center gap-2">
+                    <div className="p-2 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 text-center flex items-center justify-center gap-1.5">
                       <AlertCircle size={14} className="shrink-0 text-rose-500" />
                       <span>
                         مبلغ البطاقة لا يمكن أن يتجاوز قيمة الفاتورة (
@@ -577,7 +578,7 @@ export const CheckoutModal = ({
                         setCashReceived(mathResult.effectiveTotal);
                         setCardReceived?.(0);
                       }}
-                      className="py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold border border-emerald-200 active:scale-95"
+                      className="py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold border border-emerald-200 transition-colors active:scale-95"
                     >
                       كاش كامل
                     </button>
@@ -586,7 +587,7 @@ export const CheckoutModal = ({
                         setCashReceived(0);
                         setCardReceived?.(mathResult.effectiveTotal);
                       }}
-                      className="py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold border border-blue-200 active:scale-95"
+                      className="py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold border border-blue-200 transition-colors active:scale-95"
                     >
                       بطاقة كاملة
                     </button>
@@ -596,20 +597,20 @@ export const CheckoutModal = ({
                         setCashReceived(half);
                         setCardReceived?.(mathResult.effectiveTotal - half);
                       }}
-                      className="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200 active:scale-95"
+                      className="py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200 transition-colors active:scale-95"
                     >
                       مناصفة (50/50)
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="mt-auto pt-4 border-t border-slate-200">
-                  <label className="text-xs font-black text-slate-500 uppercase tracking-wider mb-2 block text-center flex items-center justify-center gap-1.5">
-                    <Wallet size={15} />
+                <div className="mt-auto pt-3 border-t border-slate-100">
+                  <label className="text-xs font-black text-slate-500 uppercase tracking-wider mb-1.5 block text-center flex items-center justify-center gap-1.5">
+                    <Wallet size={14} className="text-indigo-500" />
                     المبلغ المستلم نقداً (كاش)
                   </label>
                   <div className="relative group">
-                    <span className="absolute left-6 top-1/2 -translate-y-1/2 text-2xl font-black text-indigo-300 pointer-events-none transition-colors group-focus-within:text-indigo-500">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xl font-black text-indigo-300 pointer-events-none transition-colors group-focus-within:text-indigo-500">
                       دج
                     </span>
                     <input
@@ -619,56 +620,60 @@ export const CheckoutModal = ({
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCashReceived(Number(e.target.value))
                       }
-                      className="w-full text-center py-3 text-4xl sm:text-5xl lg:text-6xl font-black font-digital bg-white border-2 border-slate-200 text-slate-800 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 rounded-2xl outline-none transition-all placeholder:text-slate-200 shadow-inner"
+                      className="w-full text-center py-2 sm:py-2.5 text-3xl sm:text-4xl font-black font-digital bg-slate-50/60 border border-slate-200 text-slate-800 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 rounded-xl outline-none transition-all placeholder:text-slate-300 shadow-inner"
                       placeholder="0"
                     />
                   </div>
 
                   {/* ── شريط الفئات النقدية السريعة (Quick Cash Tender Presets) ── */}
-                  <div className="flex flex-wrap items-center gap-2 mt-3">
+                  <div className="flex flex-col gap-1.5 mt-2.5">
                     {/* زر مبلغ مطابق */}
                     {total > 0 && (
                       <button
                         type="button"
                         onClick={() => setCashReceived(mathResult.effectiveTotal)}
-                        className="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold text-xs border border-emerald-200 transition-all active:scale-95 flex items-center justify-center gap-1 shadow-xs"
+                        className="w-full py-2 px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold text-xs border border-emerald-200 transition-all active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
                       >
-                        <span>مبلغ مطابق</span>
-                        <span className="font-mono text-emerald-600 font-black">
-                          ({formatDZD(mathResult.effectiveTotal)})
+                        <span>مبلغ مطابق:</span>
+                        <span className="font-mono text-emerald-700 font-black">
+                          {formatDZD(mathResult.effectiveTotal)}
                         </span>
                       </button>
                     )}
 
-                    {/* أزرار الفئات النقدية الذكية المقربة */}
-                    {smartPresets.map(val => {
-                      const change = val - mathResult.effectiveTotal;
-                      return (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() => setCashReceived(val)}
-                          className={`flex-1 min-w-[75px] py-1.5 px-2 rounded-xl font-mono border transition-all active:scale-95 flex flex-col items-center justify-center ${
-                            cash === val
-                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200 shadow-xs'
-                          }`}
-                        >
-                          <span className="font-black text-xs">
-                            {val.toLocaleString('fr-DZ')} دج
-                          </span>
-                          {change > 0 && (
-                            <span
-                              className={`text-[10px] font-bold ${
-                                cash === val ? 'text-indigo-200' : 'text-slate-400'
+                    {/* أزرار الفئات النقدية الذكية المقربة في شبكة متناسقة */}
+                    {smartPresets.length > 0 && (
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {smartPresets.map(val => {
+                          const change = val - mathResult.effectiveTotal;
+                          return (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => setCashReceived(val)}
+                              className={`py-1.5 px-1 rounded-lg font-mono border transition-all active:scale-95 flex flex-col items-center justify-center ${
+                                cash === val
+                                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200 shadow-xs'
                               }`}
                             >
-                              (+{change.toLocaleString('fr-DZ')} فكة)
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                              <span className="font-black text-xs">
+                                {val.toLocaleString('fr-DZ')} دج
+                              </span>
+                              {change > 0 && (
+                                <span
+                                  className={`text-[9px] font-bold ${
+                                    cash === val ? 'text-indigo-200' : 'text-slate-400'
+                                  }`}
+                                >
+                                  (+{change.toLocaleString('fr-DZ')})
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   {/* زر تسديد الفاتورة + كامل الديون السابقة للزبون إن وجدت */}
@@ -682,9 +687,9 @@ export const CheckoutModal = ({
                             : selectedCustomer?.debt || 0
                         )
                       }
-                      className="w-full mt-2.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-xs transition-colors border border-rose-200 active:scale-95 flex items-center justify-center gap-2"
+                      className="w-full mt-2 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-xs transition-colors border border-rose-200 active:scale-95 flex items-center justify-center gap-1.5"
                     >
-                      <span>تسديد الفاتورة + كامل الديون السابقة:</span>
+                      <span>تسديد الفاتورة + الديون:</span>
                       <span className="font-mono font-black text-rose-600">
                         {formatDZD(mathResult.effectiveTotal + (selectedCustomer?.debt || 0))}
                       </span>
@@ -695,44 +700,46 @@ export const CheckoutModal = ({
             </div>
 
             {/* LEFT COLUMN (THE LEDGER & ACTIONS) */}
-            <div className="md:w-[50%] bg-slate-900 text-white flex flex-col relative overflow-hidden">
-              {/* Modern Gradients */}
-              <div className="absolute top-0 right-0 w-[40rem] h-[40rem] bg-indigo-500/20 rounded-full blur-[120px] pointer-events-none -translate-y-1/2 translate-x-1/4" />
-              <div className="absolute bottom-0 left-0 w-[40rem] h-[40rem] bg-rose-500/10 rounded-full blur-[120px] pointer-events-none translate-y-1/3 -translate-x-1/4" />
+            <div className="md:w-[46%] bg-slate-900 text-white flex flex-col relative overflow-hidden">
+              {/* Subtle Ambient Light */}
+              <div className="absolute top-0 right-0 w-72 h-72 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none -translate-y-1/2 translate-x-1/4" />
+              <div className="absolute bottom-0 left-0 w-72 h-72 bg-rose-500/5 rounded-full blur-3xl pointer-events-none translate-y-1/3 -translate-x-1/4" />
 
               {/* Scrollable Ledger Body */}
-              <div className="relative z-10 flex-1 overflow-y-auto custom-scrollbar p-5 sm:p-7 flex flex-col gap-5 sm:gap-6">
-                <div className="flex items-center gap-3 text-indigo-300">
-                  <div className="p-2 bg-indigo-500/20 rounded-xl">
-                    <Calculator size={24} strokeWidth={2.5} className="text-indigo-400" />
+              <div className="relative z-10 flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-5 flex flex-col gap-3">
+                <div className="flex items-center gap-2.5 text-indigo-300">
+                  <div className="p-1.5 bg-indigo-500/20 rounded-lg">
+                    <Calculator size={18} strokeWidth={2.5} className="text-indigo-400" />
                   </div>
-                  <h3 className="font-black tracking-widest text-lg uppercase text-transparent bg-clip-text bg-gradient-to-r from-indigo-200 to-indigo-100">
+                  <h3 className="font-black tracking-wide text-xs sm:text-sm uppercase text-transparent bg-clip-text bg-gradient-to-r from-indigo-200 to-indigo-100">
                     كشف الحساب التفاعلي
                   </h3>
                 </div>
 
-                {/* Interactive Ledger */}
-                <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/10 rounded-2xl p-4 sm:p-6 flex flex-col gap-4 sm:gap-6 shadow-2xl">
+                {/* Interactive Ledger Card */}
+                <div className="bg-white/[0.04] backdrop-blur-md border border-white/10 rounded-xl p-3.5 flex flex-col gap-2.5 shadow-lg">
                   {/* Row 1: Previous Debt */}
                   {hasCustomer && (
-                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
-                      <span className="font-bold text-slate-400 text-lg">رصيد الزبون السابق:</span>
+                    <div className="flex justify-between items-center py-1.5 border-b border-white/5">
+                      <span className="font-bold text-slate-400 text-xs sm:text-sm">
+                        رصيد الزبون السابق:
+                      </span>
                       {(selectedCustomer?.debt || 0) > 0 ? (
                         <span
-                          className="font-black text-rose-400 text-2xl tracking-tight"
+                          className="font-black text-rose-400 text-base sm:text-lg tracking-tight"
                           dir="ltr"
                         >
                           -{formatDZD(selectedCustomer?.debt || 0)}
                         </span>
                       ) : (selectedCustomer?.creditBalance || 0) > 0 ? (
                         <span
-                          className="font-black text-emerald-400 text-2xl tracking-tight"
+                          className="font-black text-emerald-400 text-base sm:text-lg tracking-tight"
                           dir="ltr"
                         >
                           +{formatDZD(selectedCustomer?.creditBalance || 0)}
                         </span>
                       ) : (
-                        <span className="font-black text-slate-500 text-2xl tracking-tight">
+                        <span className="font-black text-slate-500 text-base sm:text-lg tracking-tight">
                           0 دج
                         </span>
                       )}
@@ -741,20 +748,20 @@ export const CheckoutModal = ({
 
                   {/* Row 2: New Purchases */}
                   {total > 0 && (
-                    <div className="flex flex-col gap-2 pb-6 border-b border-white/5">
+                    <div className="flex flex-col gap-1.5 py-1.5 border-b border-white/5">
                       <div className="flex justify-between items-center">
-                        <span className="font-bold text-slate-300 text-lg">
+                        <span className="font-bold text-slate-300 text-xs sm:text-sm">
                           مشتريات الفاتورة الحالية:
                         </span>
                         <span
-                          className="font-black text-rose-400 text-3xl tracking-tight"
+                          className="font-black text-rose-400 text-xl sm:text-2xl tracking-tight"
                           dir="ltr"
                         >
                           -{formatDZD(mathResult.effectiveTotal)}
                         </span>
                       </div>
                       {appliedDiscount > 0 && (
-                        <div className="flex justify-between items-center text-xs font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1.5 rounded-lg border border-emerald-500/20">
+                        <div className="flex justify-between items-center text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-md border border-emerald-500/20">
                           <span>الخصم المطبق على الفاتورة:</span>
                           <span dir="ltr">-{formatDZD(appliedDiscount)}</span>
                         </div>
@@ -764,12 +771,12 @@ export const CheckoutModal = ({
 
                   {/* Row 3: Cash Received */}
                   {cash > 0 && (
-                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
-                      <span className="font-bold text-indigo-300 text-lg">
+                    <div className="flex justify-between items-center py-1.5 border-b border-white/5">
+                      <span className="font-bold text-indigo-300 text-xs sm:text-sm">
                         المبلغ المُستلم نقداً:
                       </span>
                       <span
-                        className="font-black text-emerald-400 text-4xl tracking-tight drop-shadow-[0_0_15px_rgba(52,211,153,0.3)]"
+                        className="font-black text-emerald-400 text-xl sm:text-2xl tracking-tight drop-shadow-sm"
                         dir="ltr"
                       >
                         +{formatDZD(cash)}
@@ -779,10 +786,12 @@ export const CheckoutModal = ({
 
                   {/* Row 4: Card Received */}
                   {card > 0 && (
-                    <div className="flex justify-between items-center pb-6 border-b border-white/5">
-                      <span className="font-bold text-blue-300 text-lg">المبلغ بالبطاقة:</span>
+                    <div className="flex justify-between items-center py-1.5 border-b border-white/5">
+                      <span className="font-bold text-blue-300 text-xs sm:text-sm">
+                        المبلغ بالبطاقة:
+                      </span>
                       <span
-                        className="font-black text-blue-400 text-4xl tracking-tight drop-shadow-[0_0_15px_rgba(96,165,250,0.3)]"
+                        className="font-black text-blue-400 text-xl sm:text-2xl tracking-tight drop-shadow-sm"
                         dir="ltr"
                       >
                         +{formatDZD(card)}
@@ -792,37 +801,41 @@ export const CheckoutModal = ({
 
                   {/* FINAL RESULT */}
                   {hasCustomer && (
-                    <div className="pt-2">
-                      <span className="block text-sm font-black text-slate-500 uppercase tracking-widest mb-3">
+                    <div className="pt-1">
+                      <span className="block text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1.5">
                         النتيجة النهائية
                       </span>
                       {finalNet < 0 ? (
-                        <div className="flex justify-between items-center bg-gradient-to-r from-rose-500/10 to-rose-600/5 border border-rose-500/20 p-5 rounded-[1.5rem]">
-                          <span className="font-black text-rose-300 text-lg">الديون المتبقية:</span>
+                        <div className="flex justify-between items-center bg-gradient-to-r from-rose-500/10 to-rose-600/5 border border-rose-500/20 p-3 rounded-xl">
+                          <span className="font-black text-rose-300 text-xs sm:text-sm">
+                            الديون المتبقية:
+                          </span>
                           <span
-                            className="font-black font-digital text-5xl text-rose-400 tracking-tighter"
+                            className="font-black font-digital text-2xl sm:text-3xl text-rose-400 tracking-tight"
                             dir="ltr"
                           >
                             {formatDZD(Math.abs(finalNet))}
                           </span>
                         </div>
                       ) : finalNet > 0 ? (
-                        <div className="flex justify-between items-center bg-gradient-to-r from-emerald-500/10 to-emerald-600/5 border border-emerald-500/20 p-5 rounded-[1.5rem]">
-                          <span className="font-black text-emerald-300 text-lg">
+                        <div className="flex justify-between items-center bg-gradient-to-r from-emerald-500/10 to-emerald-600/5 border border-emerald-500/20 p-3 rounded-xl">
+                          <span className="font-black text-emerald-300 text-xs sm:text-sm">
                             تسبيق إضافي للزبون:
                           </span>
                           <span
-                            className="font-black font-digital text-5xl text-emerald-400 tracking-tighter"
+                            className="font-black font-digital text-2xl sm:text-3xl text-emerald-400 tracking-tight"
                             dir="ltr"
                           >
                             {formatDZD(finalNet)}
                           </span>
                         </div>
                       ) : (
-                        <div className="flex justify-between items-center bg-white/5 border border-white/10 p-5 rounded-[1.5rem]">
-                          <span className="font-black text-slate-400 text-lg">الرصيد مصفر:</span>
+                        <div className="flex justify-between items-center bg-white/5 border border-white/10 p-3 rounded-xl">
+                          <span className="font-black text-slate-400 text-xs sm:text-sm">
+                            الرصيد مصفر:
+                          </span>
                           <span
-                            className="font-black font-digital text-5xl text-white/80 tracking-tighter"
+                            className="font-black font-digital text-2xl sm:text-3xl text-white/80 tracking-tight"
                             dir="ltr"
                           >
                             0 دج
@@ -834,27 +847,27 @@ export const CheckoutModal = ({
                 </div>
 
                 {/* Warnings and Dynamic Banners */}
-                <div className="flex flex-col gap-3 min-h-[60px]">
+                <div className="flex flex-col gap-2 min-h-[44px]">
                   <AnimatePresence mode="popLayout">
                     {isCashShort && (
                       <motion.div
-                        initial={{ opacity: 0, scale: 0.9, y: 10 }}
+                        initial={{ opacity: 0, scale: 0.95, y: 6 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.9, y: 10 }}
-                        className="flex items-center gap-3 bg-rose-500/10 border border-rose-500/20 text-rose-400 p-4 rounded-2xl font-bold"
+                        exit={{ opacity: 0, scale: 0.95, y: 6 }}
+                        className="flex items-center gap-2.5 bg-rose-500/10 border border-rose-500/20 text-rose-400 p-2.5 rounded-xl font-bold text-xs"
                       >
-                        <AlertCircle size={24} />
+                        <AlertCircle size={18} className="shrink-0" />
                         <span>المبلغ المستلم غير كافٍ لتسديد الفاتورة نقداً.</span>
                       </motion.div>
                     )}
 
                     {changeDue > 0 && (
-                      <div className="flex items-center justify-between bg-white/5 border border-white/10 text-slate-200 px-4 py-3 rounded-xl font-bold text-sm">
-                        <span className="flex items-center gap-2 text-slate-300">
-                          <ArrowLeftRight size={16} className="text-amber-400" />
+                      <div className="flex items-center justify-between bg-white/5 border border-white/10 text-slate-200 px-3 py-2 rounded-lg font-bold text-xs sm:text-sm">
+                        <span className="flex items-center gap-1.5 text-slate-300">
+                          <ArrowLeftRight size={14} className="text-amber-400" />
                           باقي الصرف المرجع للزبون:
                         </span>
-                        <span className="font-mono font-bold text-emerald-400 text-lg">
+                        <span className="font-mono font-bold text-emerald-400 text-base sm:text-lg">
                           {formatDZD(changeDue)}
                         </span>
                       </div>
@@ -864,18 +877,18 @@ export const CheckoutModal = ({
               </div>
 
               {/* Action Buttons (Pinned Sticky Footer) */}
-              <div className="relative z-10 p-4 sm:p-6 bg-slate-900/95 backdrop-blur-md border-t border-white/10 flex flex-col gap-3 shrink-0 mt-auto shadow-2xl">
+              <div className="relative z-10 p-3.5 sm:p-4 bg-slate-900/98 backdrop-blur-md border-t border-white/10 flex flex-col gap-2 shrink-0 mt-auto shadow-2xl">
                 {hasCustomer && (
                   <button
                     disabled={isConfirmDisabled || isSubmitting || confirming}
                     onClick={handleConfirmWhatsApp}
-                    className={`w-full py-3.5 sm:py-4 rounded-xl font-bold text-lg sm:text-xl flex items-center justify-center gap-3 transition-all duration-300 shadow-xl
-                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-[#25D366] hover:bg-[#128C7E] text-white shadow-[#25D366]/30 border border-[#25D366]/50 active:scale-[0.98]'}`}
+                    className={`w-full py-2.5 sm:py-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all duration-200 shadow-md
+                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-[#25D366] hover:bg-[#128C7E] text-white shadow-[#25D366]/20 border border-[#25D366]/50 active:scale-[0.98]'}`}
                   >
                     <svg
                       viewBox="0 0 24 24"
-                      width="24"
-                      height="24"
+                      width="18"
+                      height="18"
                       stroke="currentColor"
                       strokeWidth="2"
                       fill="none"
@@ -892,20 +905,20 @@ export const CheckoutModal = ({
                 <button
                   disabled={isConfirmDisabled || isSubmitting || confirming}
                   onClick={handleConfirm}
-                  className={`w-full py-4 sm:py-5 rounded-2xl font-black text-xl sm:text-2xl flex items-center justify-center gap-4 transition-all duration-300 shadow-2xl relative overflow-hidden group
-                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-[0_0_40px_rgba(99,102,241,0.4)] active:scale-[0.98] border border-indigo-400/30'}`}
+                  className={`w-full py-3.5 sm:py-4 rounded-xl font-black text-base sm:text-lg flex items-center justify-center gap-3 transition-all duration-200 shadow-xl relative overflow-hidden group
+                        ${isConfirmDisabled || isSubmitting || confirming ? 'bg-white/5 text-white/20 cursor-not-allowed border border-white/5' : 'bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 bg-[length:200%_auto] hover:bg-[position:right_center] text-white shadow-indigo-500/25 active:scale-[0.98] border border-indigo-400/30'}`}
                 >
                   {confirming || isSubmitting ? (
                     <span className="animate-pulse">جاري التسجيل...</span>
                   ) : (
                     <>
                       <CornerDownLeft
-                        size={28}
+                        size={22}
                         strokeWidth={3}
                         className={
                           isConfirmDisabled
                             ? 'opacity-30'
-                            : 'group-hover:-translate-y-1 group-hover:translate-x-1 transition-transform'
+                            : 'group-hover:-translate-y-0.5 group-hover:translate-x-0.5 transition-transform'
                         }
                       />
                       <span>

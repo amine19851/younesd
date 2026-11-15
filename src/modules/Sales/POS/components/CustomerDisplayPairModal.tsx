@@ -97,10 +97,10 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
             initial={{ scale: 0.94, opacity: 0, y: 15 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.94, opacity: 0, y: 15 }}
-            className="bg-white rounded-3xl p-6 w-full max-w-lg text-right border border-slate-100 shadow-2xl relative overflow-hidden"
+            className="bg-white rounded-2xl p-5 sm:p-6 w-full max-w-lg text-right border border-slate-100 shadow-2xl relative overflow-hidden max-h-[90vh] flex flex-col pos-modal-container"
           >
             {/* Header */}
-            <div className="flex justify-between items-center mb-5 pb-4 border-b border-slate-100">
+            <div className="flex justify-between items-center mb-4 pb-3 border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 border border-indigo-100/80">
                   <Tablet className="w-5 h-5" />
@@ -124,7 +124,7 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
             </div>
 
             {/* Content Body */}
-            <div className="space-y-5">
+            <div className="flex-1 overflow-y-auto custom-scrollbar space-y-4">
               {/* QR Code Frame */}
               <div className="flex flex-col items-center justify-center p-5 bg-gradient-to-b from-indigo-50/50 to-slate-50 rounded-2xl border border-indigo-100/60 text-center">
                 <div className="bg-white p-3.5 rounded-2xl shadow-md border border-slate-100 mb-3">
