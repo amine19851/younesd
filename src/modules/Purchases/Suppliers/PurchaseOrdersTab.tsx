@@ -10,9 +10,11 @@ import {
   Clock,
   Trash2,
   Printer,
+  Camera,
 } from 'lucide-react';
 import { Modal } from '../../../shared/components/Modal';
 import { PurchaseOrderDetailModal } from './components/PurchaseOrderDetailModal';
+import { InvoiceOCRModal } from './components/InvoiceOCRModal';
 import { formatDZD } from '../../../shared/utils/format';
 import { sumMoney, lineTotal } from '../../../core/financial/money';
 import { escapeHtml } from '../../../shared/utils/escapeHtml';
@@ -47,6 +49,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const [search, setSearch] = useState('');
 
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [isOcrModalOpen, setIsOcrModalOpen] = useState(false);
   const [selectedPoForDetail, setSelectedPoForDetail] = useState<PurchaseOrder | null>(null);
   const [newPoSupplier, setNewPoSupplier] = useState<string | number>(suppliers[0]?.id ?? '');
   const [newPoItems, setNewPoItems] = useState<NewPoItem[]>([]);
@@ -390,6 +393,14 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             </div>
             <button
               type="button"
+              onClick={() => setIsOcrModalOpen(true)}
+              className="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-emerald-200 transition-all flex items-center gap-2 shrink-0 active:scale-98"
+            >
+              <Camera className="w-4 h-4" />
+              مسح وصل الشراء (OCR)
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 if (!newPoSupplier && suppliers[0]?.id !== undefined) {
                   setNewPoSupplier(suppliers[0].id);
@@ -701,6 +712,17 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         }
         onConfirmReceipt={handleConfirmReceipt}
         onPrint={handlePrintPo}
+      />
+
+      {/* نافذة مسح وصولات وفواتير الشراء بالذكاء الاصطناعي (OCR) */}
+      <InvoiceOCRModal
+        isOpen={isOcrModalOpen}
+        onClose={() => setIsOcrModalOpen(false)}
+        suppliers={suppliers}
+        products={products}
+        onOrderCreated={createdPo => {
+          setSelectedPoForDetail(createdPo);
+        }}
       />
     </div>
   );
