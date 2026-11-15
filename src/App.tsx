@@ -1,6 +1,6 @@
 import { logger } from './shared/utils/logger';
 import type { LedgerEntry, ErpDocument } from './shared/types';
-import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { parseProduct, parseCustomer } from './shared/utils/parseProduct';
 import { parseSettings } from './modules/Settings/parseSettings';
 import { reconcileProducts, reconcileCustomers } from './db/reconcile';
@@ -15,20 +15,24 @@ import Layout from './components/Layout';
 import SystemDiagnostic from './components/SystemDiagnostic';
 import ChangePinScreen from './components/ChangePinScreen';
 import { CommandPalette } from './components/CommandPalette';
+import { lazyWithRetry } from './shared/utils/lazyWithRetry';
 
-// تطبيق التحميل الكسول (Lazy Loading) للمكونات الثقيلة
-const Dashboard = lazy(() => import('./components/Dashboard'));
-const POSModule = lazy(() => import('./modules/Sales/POS'));
-const Treasury = lazy(() => import('./modules/Treasury/index'));
-const Expenses = lazy(() => import('./modules/Expenses/index'));
-const Assets = lazy(() => import('./modules/Assets/index'));
-const Loans = lazy(() => import('./modules/Loans/index'));
-const Inventory = lazy(() => import('./modules/Inventory/index'));
-const CustomersModule = lazy(() => import('./modules/Sales/Customers'));
-const Suppliers = lazy(() => import('./modules/Purchases/Suppliers/index'));
-const Reports = lazy(() => import('./modules/Reports/index'));
-const Settings = lazy(() => import('./modules/Settings/index'));
-const CustomerDisplay = lazy(() => import('./components/CustomerDisplay'));
+// تطبيق التحميل الكسول (Lazy Loading) للمكونات الثقيلة مع معالجة التحديث التلقائي الفوري
+const Dashboard = lazyWithRetry(() => import('./components/Dashboard'), 'Dashboard');
+const POSModule = lazyWithRetry(() => import('./modules/Sales/POS'), 'POSModule');
+const Treasury = lazyWithRetry(() => import('./modules/Treasury/index'), 'Treasury');
+const Expenses = lazyWithRetry(() => import('./modules/Expenses/index'), 'Expenses');
+const Assets = lazyWithRetry(() => import('./modules/Assets/index'), 'Assets');
+const Loans = lazyWithRetry(() => import('./modules/Loans/index'), 'Loans');
+const Inventory = lazyWithRetry(() => import('./modules/Inventory/index'), 'Inventory');
+const CustomersModule = lazyWithRetry(() => import('./modules/Sales/Customers'), 'CustomersModule');
+const Suppliers = lazyWithRetry(() => import('./modules/Purchases/Suppliers/index'), 'Suppliers');
+const Reports = lazyWithRetry(() => import('./modules/Reports/index'), 'Reports');
+const Settings = lazyWithRetry(() => import('./modules/Settings/index'), 'Settings');
+const CustomerDisplay = lazyWithRetry(
+  () => import('./components/CustomerDisplay'),
+  'CustomerDisplay'
+);
 
 // إدارة الحالة والمخزن
 import { usePersistedState } from './hooks/usePersistedState';

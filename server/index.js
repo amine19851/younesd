@@ -238,6 +238,20 @@ app.get('/download-app', (req, res) => {
 // Serve static client bundle in production (Electron desktop / standalone production server)
 const distPath = path.join(__dirname, '../dist');
 if (require('fs').existsSync(distPath)) {
+  // Prevent caching of service workers and manifest so clients stay in sync
+  app.use((req, res, next) => {
+    if (
+      req.path === '/sw.js' ||
+      req.path === '/registerSW.js' ||
+      req.path === '/manifest.webmanifest'
+    ) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
+
   app.use(express.static(distPath));
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();
