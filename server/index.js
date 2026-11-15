@@ -242,6 +242,14 @@ if (require('fs').existsSync(distPath)) {
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();
     if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
+    // Do not return index.html for missing JS/CSS chunks; return 404 so browsers know chunk is missing
+    if (req.path.startsWith('/assets/')) {
+      return res.status(404).send('Asset not found');
+    }
+    // Prevent caching of index.html so Electron/browsers always get fresh manifest hashes
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.sendFile(path.join(distPath, 'index.html'));
   });
 }

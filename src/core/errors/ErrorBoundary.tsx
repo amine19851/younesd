@@ -34,6 +34,17 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   private handleRetry = () => {
+    const errorMsg = this.state.error?.message || '';
+    const isChunkError =
+      errorMsg.includes('Failed to fetch dynamically imported module') ||
+      errorMsg.includes('Importing a module script failed') ||
+      errorMsg.includes('error loading dynamically imported module');
+
+    if (isChunkError && typeof window !== 'undefined') {
+      window.location.reload();
+      return;
+    }
+
     (this as unknown as { setState: (state: State) => void }).setState({
       hasError: false,
       error: null,
@@ -48,18 +59,36 @@ export class ErrorBoundary extends Component<Props, State> {
         return self.props.fallback;
       }
 
+      const isChunkError =
+        self.state.error?.message?.includes('Failed to fetch dynamically imported module') ||
+        self.state.error?.message?.includes('Importing a module script failed') ||
+        self.state.error?.message?.includes('error loading dynamically imported module');
+
       return (
-        <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
+        <div
+          className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4"
+          dir="rtl"
+        >
           <div className="bg-white rounded-2xl shadow-xl p-8 max-w-md w-full text-center border border-slate-100">
-            <div className="w-20 h-20 bg-rose-100 rounded-full flex items-center justify-center mx-auto mb-6">
-              <AlertTriangle className="w-10 h-10 text-rose-600" />
+            <div
+              className={`w-20 h-20 ${isChunkError ? 'bg-indigo-100' : 'bg-rose-100'} rounded-full flex items-center justify-center mx-auto mb-6`}
+            >
+              {isChunkError ? (
+                <RefreshCw className="w-10 h-10 text-indigo-600 animate-spin" />
+              ) : (
+                <AlertTriangle className="w-10 h-10 text-rose-600" />
+              )}
             </div>
 
-            <h1 className="text-2xl font-bold text-slate-800 mb-2">حدث خطأ غير متوقع</h1>
+            <h1 className="text-2xl font-bold text-slate-800 mb-2">
+              {isChunkError ? 'تم تحديث ملفات النظام' : 'حدث خطأ غير متوقع'}
+            </h1>
 
-            <p className="text-slate-600 mb-8 leading-relaxed">
-              {self.state.error?.message ||
-                'عذراً، حدث خطأ ما أثناء معالجة طلبك. يرجى المحاولة مرة أخرى.'}
+            <p className="text-slate-600 mb-8 leading-relaxed text-sm">
+              {isChunkError
+                ? 'تم بناء أو تثبيت تحديث جديد للنظام في الخلفية. يرجى الضغط على الزر أدناه لإعادة تحميل التطبيق ومتابعة العمل فوراً.'
+                : self.state.error?.message ||
+                  'عذراً، حدث خطأ ما أثناء معالجة طلبك. يرجى المحاولة مرة أخرى.'}
             </p>
 
             <button
@@ -67,7 +96,7 @@ export class ErrorBoundary extends Component<Props, State> {
               className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 px-6 rounded-xl transition-colors active:scale-95 shadow-lg shadow-indigo-200"
             >
               <RefreshCw className="w-5 h-5" />
-              إعادة المحاولة
+              {isChunkError ? 'تحديث وإعادة تحميل التطبيق' : 'إعادة المحاولة'}
             </button>
           </div>
         </div>

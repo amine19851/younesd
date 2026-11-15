@@ -420,7 +420,7 @@ const ShiftCloseModalBody = ({
       className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
       dir="rtl"
     >
-      <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl max-h-[90vh] flex flex-col overflow-hidden pos-modal-container">
         <div className="p-6 pb-3 shrink-0">
           <h2 className="text-2xl font-black text-rose-600 mb-2">إغلاق الوردية (Z-Report)</h2>
           <p className="text-slate-500 text-sm">

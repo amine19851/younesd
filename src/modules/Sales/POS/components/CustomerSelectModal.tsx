@@ -118,7 +118,7 @@ export const CustomerSelectModal = ({
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            className="bg-white/95 backdrop-blur-3xl w-full max-w-2xl rounded-3xl shadow-2xl border border-white flex flex-col max-h-[85vh] h-auto overflow-hidden pos-modal-container"
+            className="bg-white/95 backdrop-blur-3xl w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200/80 flex flex-col max-h-[85vh] h-auto overflow-hidden pos-modal-container"
           >
             {/* Header */}
             <div className="flex justify-between items-center p-5 border-b border-gray-100 bg-white/50 shrink-0">

@@ -137,9 +137,9 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
       className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
       dir="rtl"
     >
-      <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl flex flex-col max-h-[90vh]">
+      <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl flex flex-col max-h-[90vh] overflow-hidden pos-modal-container">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-slate-100">
+        <div className="flex items-center justify-between p-5 border-b border-slate-100 shrink-0">
           <h2 className="text-2xl font-black text-slate-800">تقرير إغلاق الوردية (Z-Report)</h2>
           <button
             type="button"
