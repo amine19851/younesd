@@ -33,7 +33,7 @@ interface ProductListProps {
   onEditProduct: (id: string | number) => void;
   onDeleteProduct: (id: string | number) => void;
   onAddBatch: (id: string | number) => void;
-  statusFilter?: 'all' | 'low' | null;
+  statusFilter?: 'all' | 'low' | 'out' | null;
   onClearStatusFilter?: () => void;
 }
 
@@ -122,6 +122,10 @@ export function ProductList({
     const results = products.filter((item: Product) => {
       if (statusFilter === 'low') {
         if (!isLowStock(item)) return false;
+      }
+      if (statusFilter === 'out') {
+        const total = (Number(item.shopStock) || 0) + (Number(item.warehouseStock) || 0);
+        if (total > 0) return false;
       }
       const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
       if (!matchesCategory) return false;
@@ -410,6 +414,23 @@ export function ProductList({
             <button
               onClick={onClearStatusFilter}
               className="text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg transition-colors"
+            >
+              عرض كافة المنتجات
+            </button>
+          )}
+        </div>
+      )}
+
+      {statusFilter === 'out' && (
+        <div className="bg-slate-100 border border-slate-300 text-slate-800 px-4 py-3 rounded-xl flex items-center justify-between shadow-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-bold">تصفية نشطة:</span>
+            <span>عرض المنتجات منعدمة الرصيد تماماً (رصيد 0) ({filteredProducts.length} منتج)</span>
+          </div>
+          {onClearStatusFilter && (
+            <button
+              onClick={onClearStatusFilter}
+              className="text-xs bg-slate-700 hover:bg-slate-800 text-white font-bold px-3 py-1.5 rounded-lg transition-colors"
             >
               عرض كافة المنتجات
             </button>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { ProductForm } from '../ProductForm';
 import type { Product } from '../../../../shared/types';
 
@@ -162,8 +162,11 @@ describe('ProductForm Smoke Test', () => {
 
     // Switch to edit mode & submit -> must preserve creditPrice/creditPriceCents and set wholesalePriceCents
     rerender(<ProductForm isOpen={true} productId="prod-edit-1" onClose={() => {}} />);
+    await screen.findByDisplayValue('سلعة محفوظة');
     const form = document.querySelector('form')!;
-    fireEvent.submit(form);
+    await act(async () => {
+      fireEvent.submit(form);
+    });
 
     await vi.waitFor(() => {
       expect(ProductsAPI.update).toHaveBeenCalledWith(
