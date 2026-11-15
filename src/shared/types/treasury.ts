@@ -43,6 +43,8 @@ export interface Expense {
   notes: string;
   category: string;
   reference: string;
+  paymentSource?: 'cash' | 'safe' | 'bank';
+  recipient?: string;
 }
 
 export interface ExpenseTemplate {
