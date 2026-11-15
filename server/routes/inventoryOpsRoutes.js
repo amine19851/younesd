@@ -584,7 +584,7 @@ router.get('/inventory/low-stock', requireRole('admin', 'manager', 'cashier'), (
   try {
     const rows = db
       .prepare(
-        `SELECT id, name, barcode, shopStock, warehouseStock, minStock,
+        `SELECT id, name, barcode, category, shopStock, warehouseStock, minStock,
           (COALESCE(shopStock,0) + COALESCE(warehouseStock,0)) AS totalStock,
           (minStock - (COALESCE(shopStock,0) + COALESCE(warehouseStock,0))) AS deficit
         FROM products

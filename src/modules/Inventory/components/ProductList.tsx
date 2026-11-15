@@ -615,8 +615,16 @@ export function ProductList({
                       <td className="p-4 text-slate-600 font-mono text-sm">{p.barcode}</td>
                       <td className="p-4 text-center">{renderStockCell(p, 'shopStock')}</td>
                       <td className="p-4 text-center">{renderStockCell(p, 'warehouseStock')}</td>
-                      <td className="p-4 text-center font-bold text-slate-700">
-                        {(p.shopStock || 0) + (p.warehouseStock || 0)}
+                      <td className="p-4 text-center font-bold">
+                        {(p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
+                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-black border border-slate-200">
+                            0 (منعدم)
+                          </span>
+                        ) : (
+                          <span className="text-slate-700">
+                            {(p.shopStock || 0) + (p.warehouseStock || 0)}
+                          </span>
+                        )}
                       </td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'buyPrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'wholesalePrice')}</td>
@@ -726,11 +734,15 @@ export function ProductList({
                       {Number(p.sellPrice || 0).toLocaleString('en-US')}دج
                     </span>
                   </div>
-                  {p.status === 'low' && (
+                  {p.status === 'out' || (p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
+                    <div className="absolute top-2 left-2 px-2 py-1 bg-slate-900/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
+                      منعدم الرصيد
+                    </div>
+                  ) : p.status === 'low' ? (
                     <div className="absolute top-2 left-2 px-2 py-1 bg-rose-500/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
                       مخزون منخفض
                     </div>
-                  )}
+                  ) : null}
                 </div>
 
                 <h3 className="font-bold text-slate-800 text-sm mb-1 line-clamp-1" title={p.name}>

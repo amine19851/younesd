@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Check, AlertCircle } from 'lucide-react';
+import { Check, AlertCircle } from 'lucide-react';
 import { apiFetch } from '../../../api/client';
 import { uuid } from '../../../lib/uuid';
 import { warehouseEnabled } from '../../../shared/config/features';
 import type { Product } from '../../../shared/types';
+import { Modal } from '../../../shared/components/Modal';
 
 interface StockAdjustmentModalProps {
   isOpen: boolean;
@@ -96,38 +97,60 @@ export function StockAdjustmentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-slate-100 bg-slate-50/50">
-          <div>
-            <h2 className="text-lg font-bold text-slate-800">تسوية المخزون</h2>
-            <p className="text-sm text-slate-500 line-clamp-1">{product.name}</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={
+        <div>
+          <h2 className="text-lg font-bold text-slate-800">تسوية المخزون</h2>
+          <p className="text-sm font-normal text-slate-500 line-clamp-1">{product.name}</p>
         </div>
+      }
+      maxWidth="max-w-md"
+    >
+      <div className="space-y-6">
+        {error && (
+          <div className="flex items-center gap-2 p-3 text-rose-700 bg-rose-50 border border-rose-100 rounded-xl text-sm font-medium">
+            <AlertCircle className="w-5 h-5 flex-shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
 
-        {/* Content */}
-        <div className="p-6 overflow-y-auto">
-          {error && (
-            <div className="mb-6 flex items-center gap-2 p-3 text-rose-700 bg-rose-50 border border-rose-100 rounded-xl text-sm font-medium">
-              <AlertCircle className="w-5 h-5 flex-shrink-0" />
-              <span>{error}</span>
+        <form id="adjust-form" onSubmit={handleSubmit} className="space-y-6">
+          {/* Shop Stock */}
+          <div className="space-y-2">
+            <label className="text-sm font-bold text-slate-700 flex justify-between">
+              <span>مخزون المحل الفعلي</span>
+              <span className="text-slate-500 font-normal">الدفتري: {currentShop}</span>
+            </label>
+            <div className="relative">
+              <input
+                type="number"
+                required
+                min="0"
+                step="0.01"
+                value={countedShop}
+                onChange={e => setCountedShop(e.target.value)}
+                onFocus={e => e.target.select()}
+                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
+              />
+              <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
+                {shopDiff !== 0 && (
+                  <span className={shopDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                    {shopDiff > 0 ? '+' : ''}
+                    {shopDiff}
+                  </span>
+                )}
+              </div>
             </div>
-          )}
+          </div>
 
-          <form id="adjust-form" onSubmit={handleSubmit} className="space-y-6">
-            {/* Shop Stock */}
+          {/* Warehouse Stock */}
+          {warehouseEnabled && (
             <div className="space-y-2">
               <label className="text-sm font-bold text-slate-700 flex justify-between">
-                <span>مخزون المحل الفعلي</span>
-                <span className="text-slate-500 font-normal">الدفتري: {currentShop}</span>
+                <span>مخزون المستودع الفعلي</span>
+                <span className="text-slate-500 font-normal">الدفتري: {currentWarehouse}</span>
               </label>
               <div className="relative">
                 <input
@@ -135,76 +158,46 @@ export function StockAdjustmentModal({
                   required
                   min="0"
                   step="0.01"
-                  value={countedShop}
-                  onChange={e => setCountedShop(e.target.value)}
+                  value={countedWarehouse}
+                  onChange={e => setCountedWarehouse(e.target.value)}
                   onFocus={e => e.target.select()}
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
                 />
                 <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
-                  {shopDiff !== 0 && (
-                    <span className={shopDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                      {shopDiff > 0 ? '+' : ''}
-                      {shopDiff}
+                  {warehouseDiff !== 0 && (
+                    <span className={warehouseDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                      {warehouseDiff > 0 ? '+' : ''}
+                      {warehouseDiff}
                     </span>
                   )}
                 </div>
               </div>
             </div>
+          )}
 
-            {/* Warehouse Stock */}
-            {warehouseEnabled && (
-              <div className="space-y-2">
-                <label className="text-sm font-bold text-slate-700 flex justify-between">
-                  <span>مخزون المستودع الفعلي</span>
-                  <span className="text-slate-500 font-normal">الدفتري: {currentWarehouse}</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    step="0.01"
-                    value={countedWarehouse}
-                    onChange={e => setCountedWarehouse(e.target.value)}
-                    onFocus={e => e.target.select()}
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
-                  />
-                  <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
-                    {warehouseDiff !== 0 && (
-                      <span className={warehouseDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                        {warehouseDiff > 0 ? '+' : ''}
-                        {warehouseDiff}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Reason */}
-            <div className="space-y-2">
-              <label className="text-sm font-bold text-slate-700">سبب التسوية</label>
-              <select
-                value={reason}
-                onChange={e => setReason(e.target.value)}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="تسوية دورية">تسوية دورية (جرد)</option>
-                <option value="خطأ إدخال">تصحيح خطأ إدخال</option>
-                <option value="هدر">تالف / هدر</option>
-                <option value="استهلاك داخلي">استهلاك داخلي</option>
-                <option value="أخرى">أخرى</option>
-              </select>
-            </div>
-          </form>
-        </div>
+          {/* Reason */}
+          <div className="space-y-2">
+            <label className="text-sm font-bold text-slate-700">سبب التسوية</label>
+            <select
+              value={reason}
+              onChange={e => setReason(e.target.value)}
+              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="تسوية دورية">تسوية دورية (جرد)</option>
+              <option value="خطأ إدخال">تصحيح خطأ إدخال</option>
+              <option value="هدر">تالف / هدر</option>
+              <option value="استهلاك داخلي">استهلاك داخلي</option>
+              <option value="أخرى">أخرى</option>
+            </select>
+          </div>
+        </form>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-100 bg-slate-50/50 flex gap-3">
+        <div className="pt-4 border-t border-slate-100 flex gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="flex-1 px-4 py-2.5 text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl font-bold transition-colors"
+            className="flex-1 px-4 py-2.5 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold transition-colors"
           >
             إلغاء
           </button>
@@ -225,6 +218,6 @@ export function StockAdjustmentModal({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

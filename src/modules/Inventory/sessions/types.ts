@@ -35,6 +35,7 @@ export interface LowStockProduct {
   id: number;
   name: string;
   barcode: string;
+  category?: string;
   shopStock: number;
   warehouseStock: number;
   minStock: number;
