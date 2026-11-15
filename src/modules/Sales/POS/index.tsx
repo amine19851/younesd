@@ -47,6 +47,7 @@ import { UnsentSalesBadge } from '../../../components/UnsentSalesBadge';
 import { OutboxManagerModal } from '../../../components/OutboxManagerModal';
 
 import { uuid } from '../../../lib/uuid';
+import type { Supplier } from '../../../data/procurementTypes';
 
 export default function POSModule({
   allowNegativeStock = false,
@@ -481,16 +482,115 @@ export default function POSModule({
   }, []);
 
   const handleCashFlowConfirm = useCallback(
-    async (amount: number, reason: string, type: 'in' | 'out') => {
+    async (
+      amount: number,
+      reason: string,
+      type: 'in' | 'out',
+      supplierId?: string | number,
+      supplierName?: string
+    ) => {
       if (isTrainingMode) {
         notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
         setIsCashflowOpen(false);
         return;
       }
 
-      const docId = `CF-tmp_${uuid().substring(0, 6)}`;
       const date = new Date().toISOString();
       const amountCents = Math.round(amount * 100);
+
+      // سداد دفعة مورد من نقدية الدرج (Décaissement Fournisseur)
+      if (type === 'out' && supplierId) {
+        const paymentDocId = `PAY-${uuid().substring(0, 8)}`;
+        const idempotencyKey = uuid();
+
+        const entries: LedgerEntry[] = [
+          {
+            id: `LED-${uuid()}-1`,
+            date,
+            account: 'cash',
+            debit: 0,
+            credit: amount,
+            debitCents: 0,
+            creditCents: amountCents,
+            description: reason || `تسديد دفعة للمورد - ${supplierName || supplierId}`,
+            documentRef: paymentDocId,
+          },
+          {
+            id: `LED-${uuid()}-2`,
+            date,
+            account: 'AccountsPayable',
+            debit: amount,
+            credit: 0,
+            debitCents: amountCents,
+            creditCents: 0,
+            description: reason || `تسديد دفعة للمورد - ${supplierName || supplierId}`,
+            documentRef: paymentDocId,
+          },
+        ];
+
+        const newDoc: ErpDocument = {
+          id: paymentDocId,
+          type: 'payment',
+          date,
+          amount,
+          amountCents,
+          status: 'مكتمل',
+          details: reason || `تسديد دفعة مورد - ${supplierName || supplierId}`,
+          metadata: {
+            supplierId: String(supplierId),
+            ...(currentShift?.id ? { shiftId: currentShift.id } : {}),
+          },
+        };
+
+        try {
+          await enqueue({
+            endpoint: `/api/suppliers/${supplierId}/payment`,
+            method: 'POST',
+            payload: {
+              amount,
+              amountCents,
+              reference: `POS-${paymentDocId}`,
+              notes: reason,
+              paymentMethod: 'cash',
+              idempotencyKey,
+            },
+            idempotencyKey,
+          });
+
+          await setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
+          await setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
+
+          const setSuppliers = useStore.getState().setSuppliers;
+          if (typeof setSuppliers === 'function') {
+            await setSuppliers((prev: Supplier[]) =>
+              prev.map(s =>
+                String(s.id) === String(supplierId)
+                  ? {
+                      ...s,
+                      debt: Math.max(0, (s.debt ?? s.outstandingBalance ?? 0) - amount),
+                      outstandingBalance: Math.max(
+                        0,
+                        (s.outstandingBalance ?? s.debt ?? 0) - amount
+                      ),
+                    }
+                  : s
+              )
+            );
+          }
+
+          posSounds.playSuccess();
+          notify.success(
+            `تم صرف دفعة للمورد "${supplierName || ''}" بمبلغ ${amount.toLocaleString('ar-DZ')} دج بنجاح!`
+          );
+        } catch (err) {
+          logger.error('❌ Error recording supplier payout from cash drawer:', err);
+          posSounds.playError();
+          notify.error('حدث خطأ أثناء صرف دفعة المورد!');
+        }
+        return;
+      }
+
+      const docId = `CF-tmp_${uuid().substring(0, 6)}`;
 
       const entries: LedgerEntry[] = [
         {

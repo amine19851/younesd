@@ -1,12 +1,29 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, ArrowDownUp, ArrowDownLeft, ArrowUpRight, Tag, Coins } from 'lucide-react';
+import {
+  X,
+  ArrowDownUp,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Tag,
+  Coins,
+  Truck,
+  Building2,
+} from 'lucide-react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
+import { useStore } from '../../../../store/useStore';
+import type { Supplier } from '../../../../data/procurementTypes';
 
-interface CashFlowModalProps {
+export interface CashFlowModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (amount: number, reason: string, type: 'in' | 'out') => void;
+  onConfirm: (
+    amount: number,
+    reason: string,
+    type: 'in' | 'out',
+    supplierId?: string,
+    supplierName?: string
+  ) => void;
 }
 
 const PAYOUT_PRESET_REASONS = [
@@ -27,17 +44,30 @@ const PAYIN_PRESET_REASONS = [
 const PRESET_AMOUNTS = [200, 500, 1000, 2000, 5000];
 
 export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, onConfirm }) => {
+  const suppliers = useStore(state => state.suppliers) || [];
   const [cfType, setCfType] = useState<'in' | 'out'>('out');
+  const [outCategory, setOutCategory] = useState<'expense' | 'supplier'>('expense');
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
   const [cfAmount, setCfAmount] = useState('');
   const [cfReason, setCfReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
+
+  const activeSuppliers = suppliers.filter((s: Supplier) => !s.isArchived);
+  const currentSupplier = selectedSupplierId
+    ? activeSuppliers.find((s: Supplier) => String(s.id) === String(selectedSupplierId))
+    : undefined;
+  const currentSupplierDebt = currentSupplier
+    ? (currentSupplier.debt ?? currentSupplier.outstandingBalance ?? 0)
+    : 0;
 
   useEffect(() => {
     if (isOpen) {
       // Intentional: reset modal state when it opens
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setCfType('out');
+      setOutCategory('expense');
+      setSelectedSupplierId('');
       setCfAmount('');
       setCfReason('');
       setError(null);
@@ -72,16 +102,47 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
       return;
     }
 
-    onConfirm(amount, cfReason.trim(), cfType);
+    const isSupplier = cfType === 'out' && outCategory === 'supplier' && !!currentSupplier;
+    if (isSupplier && currentSupplier) {
+      onConfirm(amount, cfReason.trim(), cfType, String(currentSupplier.id), currentSupplier.name);
+    } else {
+      onConfirm(amount, cfReason.trim(), cfType);
+    }
     onClose();
   };
 
   const handleSelectPresetReason = (reasonText: string) => {
-    setCfReason(reasonText);
+    if (reasonText === 'دفع فاتورة مورد') {
+      setOutCategory('supplier');
+      if (activeSuppliers.length > 0 && !selectedSupplierId) {
+        const first = activeSuppliers[0];
+        if (first) {
+          setSelectedSupplierId(String(first.id));
+          setCfReason(`تسديد دفعة للمورد: ${first.name}`);
+        }
+      } else {
+        setCfReason(reasonText);
+      }
+    } else {
+      setCfReason(reasonText);
+    }
     setError(null);
     posSounds.playAdd();
     if (!cfAmount) {
       amountInputRef.current?.focus();
+    }
+  };
+
+  const handleSupplierChange = (supId: string) => {
+    setSelectedSupplierId(supId);
+    setError(null);
+    const sup = activeSuppliers.find((s: Supplier) => String(s.id) === supId);
+    if (sup) {
+      setCfReason(`تسديد دفعة للمورد: ${sup.name}`);
+      const debt = sup.debt ?? sup.outstandingBalance ?? 0;
+      if (debt > 0 && !cfAmount) {
+        setCfAmount(String(Math.round(debt)));
+      }
     }
   };
 
@@ -173,6 +234,107 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
                     <span>إيداع نقدي (Pay-In)</span>
                   </button>
                 </div>
+
+                {cfType === 'out' && (
+                  <div className="mt-2.5 p-2 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOutCategory('expense');
+                          setSelectedSupplierId('');
+                          setCfReason('');
+                        }}
+                        className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                          outCategory === 'expense'
+                            ? 'bg-white text-slate-800 shadow-sm border border-slate-200 font-black'
+                            : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                      >
+                        <Building2 className="w-3.5 h-3.5 text-slate-600" />
+                        <span>مصاريف ونثريات</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOutCategory('supplier');
+                          if (activeSuppliers.length > 0 && !selectedSupplierId) {
+                            const first = activeSuppliers[0];
+                            if (first) {
+                              setSelectedSupplierId(String(first.id));
+                              setCfReason(`تسديد دفعة للمورد: ${first.name}`);
+                              const debt = first.debt ?? first.outstandingBalance ?? 0;
+                              if (debt > 0 && !cfAmount) setCfAmount(String(Math.round(debt)));
+                            }
+                          }
+                        }}
+                        className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                          outCategory === 'supplier'
+                            ? 'bg-indigo-600 text-white shadow-sm font-black'
+                            : 'text-indigo-600 hover:bg-indigo-50/50'
+                        }`}
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                        <span>تسديد لمورد (Décaissement)</span>
+                      </button>
+                    </div>
+
+                    {outCategory === 'supplier' && (
+                      <div className="pt-2 border-t border-slate-200/80 space-y-2">
+                        <label className="text-[11px] font-black text-slate-600 block">
+                          اختر المورد المستفيد:
+                        </label>
+                        {activeSuppliers.length === 0 ? (
+                          <div className="text-xs text-amber-600 bg-amber-50 p-2 rounded-lg font-bold">
+                            لا يوجد موردون مسجلون حالياً.
+                          </div>
+                        ) : (
+                          <select
+                            aria-label="اختر المورد"
+                            value={selectedSupplierId}
+                            onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                              handleSupplierChange(e.target.value)
+                            }
+                            className="w-full h-10 px-3 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:border-indigo-500 outline-none"
+                          >
+                            <option value="">-- اختر المورد من القائمة --</option>
+                            {activeSuppliers.map((sup: Supplier) => (
+                              <option key={sup.id} value={String(sup.id)}>
+                                {sup.name} {sup.phone ? `(${sup.phone})` : ''} - (الدين:{' '}
+                                {sup.debt ?? sup.outstandingBalance ?? 0} دج)
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {currentSupplier && (
+                          <div className="p-2.5 bg-indigo-50/70 border border-indigo-100 rounded-xl flex items-center justify-between text-xs">
+                            <div>
+                              <span className="text-slate-500 font-bold">
+                                الدين المستحق للمورد:{' '}
+                              </span>
+                              <span className="font-black text-indigo-700">
+                                {currentSupplierDebt.toLocaleString('ar-DZ')} دج
+                              </span>
+                            </div>
+                            {currentSupplierDebt > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCfAmount(String(Math.round(currentSupplierDebt)));
+                                  posSounds.playAdd();
+                                }}
+                                className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-[11px] transition-colors"
+                              >
+                                تسديد كامل الدين
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Amount Input */}
