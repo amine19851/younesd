@@ -90,6 +90,20 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
       'D:\\SuperPOS_home\\server\\backups\\superpos-2026-10-26-180000.db'
     );
     expect(successBox.textContent).toContain('تم التحقق بنجاح عبر SQLite VACUUM INTO');
+
+    // Copy path button test
+    const copyBtn = screen.getByTestId('copy-backup-path-btn');
+    expect(copyBtn).toBeInTheDocument();
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: writeTextSpy,
+      },
+    });
+    fireEvent.click(copyBtn);
+    expect(writeTextSpy).toHaveBeenCalledWith(
+      'D:\\SuperPOS_home\\server\\backups\\superpos-2026-10-26-180000.db'
+    );
   });
 
   it('Failure path (server error): shows clear Arabic error and NO success message', async () => {

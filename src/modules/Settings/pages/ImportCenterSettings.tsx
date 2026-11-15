@@ -7,6 +7,7 @@ import {
   X,
   Users,
   Package,
+  Download,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { parseCSV } from '../../../shared/utils/csvParser';
@@ -210,6 +211,33 @@ export default function ImportCenterSettings() {
     }
   };
 
+  const downloadTemplate = (type: 'products' | 'customers') => {
+    const isProducts = type === 'products';
+    const csvContent = isProducts
+      ? '\uFEFFاسم,باركود,سعر,التكلفة,المخزون,التصنيف\n' +
+        'حليب كانديا 1 لتر,6130001001,150,130,50,ألبان وأجبان\n' +
+        'زيت إيليو 5 لتر,6130001002,650,600,30,مواد غذائية\n' +
+        'سكر بلوري 1 كغ,6130001003,95,85,100,مواد جافة\n'
+      : '\uFEFFالاسم,رقم الهاتف,العنوان\n' +
+        'محمد بن علي,0550123456,حي 5 جويلية باب الزوار\n' +
+        'أحمد قاسمي,0661987654,شارع ديدوش مراد الجزائر\n' +
+        'مؤسسة النور,0770334455,المنطقة الصناعية الرويبة\n';
+
+    const filename = isProducts
+      ? 'superpos_products_template.csv'
+      : 'superpos_customers_template.csv';
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success(`تم تنزيل نموذج ${isProducts ? 'المنتجات' : 'الزبائن'} بنجاح`);
+  };
+
   return (
     <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6" dir="rtl">
       <div className="mb-6 border-b border-slate-100 pb-4">
@@ -219,7 +247,7 @@ export default function ImportCenterSettings() {
         </p>
       </div>
 
-      <div className="flex gap-4 mb-8">
+      <div className="flex gap-4 mb-4">
         <button
           type="button"
           onClick={() => {
@@ -255,6 +283,25 @@ export default function ImportCenterSettings() {
             className={`w-8 h-8 mb-2 ${activeTab === 'customers' ? 'text-indigo-600' : 'text-slate-400'}`}
           />
           <span className="font-bold">استيراد الزبائن</span>
+        </button>
+      </div>
+
+      {/* CSV Sample Template Bar */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 mb-6">
+        <div className="flex items-center gap-2 text-xs text-emerald-900">
+          <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>
+            تجهيز البيانات: حمل ملف النموذج بصيغة CSV متوافق مع Excel والأحرف العربية (UTF-8).
+          </span>
+        </div>
+        <button
+          type="button"
+          data-testid={`download-${activeTab}-template-btn`}
+          onClick={() => downloadTemplate(activeTab)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm shrink-0"
+        >
+          <Download className="w-3.5 h-3.5" />
+          تحميل نموذج CSV {activeTab === 'products' ? 'المنتجات' : 'الزبائن'}
         </button>
       </div>
 

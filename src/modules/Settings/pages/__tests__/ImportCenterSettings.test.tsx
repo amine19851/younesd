@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import '@testing-library/jest-dom';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import toast from 'react-hot-toast';
 import ImportCenterSettings from '../ImportCenterSettings';
@@ -24,6 +25,16 @@ describe('ImportCenterSettings (AF-01)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    if (!window.URL.createObjectURL) {
+      window.URL.createObjectURL = vi.fn().mockReturnValue('blob:mock-url');
+    } else {
+      vi.spyOn(window.URL, 'createObjectURL').mockReturnValue('blob:mock-url');
+    }
+    if (!window.URL.revokeObjectURL) {
+      window.URL.revokeObjectURL = vi.fn();
+    } else {
+      vi.spyOn(window.URL, 'revokeObjectURL').mockImplementation(() => {});
+    }
   });
 
   const uploadSampleProductsCsv = async () => {
@@ -110,33 +121,41 @@ describe('ImportCenterSettings (AF-01)', () => {
       ok: false,
       status: 400,
       headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ error: 'صيغة الملف غير صالحة' }),
+      text: async () => JSON.stringify({ error: 'الملف يحتوي على حقول مكررة' }),
     });
 
     const confirmBtn = screen.getByText('تأكيد الاستيراد');
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('صيغة الملف غير صالحة');
+      expect(toast.error).toHaveBeenCalledWith('الملف يحتوي على حقول مكررة');
     });
   });
 
   it('rejects files larger than 5MB, renders customer-specific preview columns, and forwards optional CSV fields', async () => {
     render(<ImportCenterSettings />);
 
-    // 1. Over-sized CSV (> 5MB) should be rejected before parsing
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
-    const hugeFile = new File(['name,price,barcode\nX,10,1'], 'huge.csv', { type: 'text/csv' });
-    Object.defineProperty(hugeFile, 'size', { value: 6 * 1024 * 1024 });
-    Object.defineProperty(input, 'files', { value: [hugeFile], configurable: true });
+    const oversizedFile = new File(['x'.repeat(100)], 'huge.csv', { type: 'text/csv' });
+    Object.defineProperty(oversizedFile, 'size', {
+      value: 6 * 1024 * 1024,
+      configurable: true,
+    });
+    Object.defineProperty(input, 'files', {
+      value: [oversizedFile],
+      configurable: true,
+    });
     fireEvent.change(input);
 
     expect(toast.error).toHaveBeenCalledWith('حجم الملف يتجاوز الحد الأقصى المسموح به (5MB)');
+    expect(screen.queryByText('معاينة البيانات (Dry-Run)')).toBeNull();
 
-    // 2. Switch to customers tab and verify headers + payload shape (no phantom barcode/price UI)
-    fireEvent.click(screen.getByText('استيراد الزبائن'));
+    // Switch to customers tab
+    const customersTabBtn = screen.getByRole('button', { name: /استيراد الزبائن/i });
+    fireEvent.click(customersTabBtn);
+
     const customerCsv = new File(
-      ['name,phone,address\nأحمد علي,0555123456,الجزائر'],
+      ['الاسم,رقم الهاتف,العنوان\nأحمد علي,0555123456,الجزائر'],
       'customers.csv',
       { type: 'text/csv' }
     );
@@ -171,5 +190,17 @@ describe('ImportCenterSettings (AF-01)', () => {
     expect(JSON.parse(calledInit?.body as string)).toEqual({
       customers: [{ row: 2, name: 'أحمد علي', phone: '0555123456', address: 'الجزائر' }],
     });
+  });
+
+  it('triggers download when download template button is clicked', () => {
+    render(<ImportCenterSettings />);
+
+    const downloadBtn = screen.getByTestId('download-products-template-btn');
+    expect(downloadBtn).toBeInTheDocument();
+
+    fireEvent.click(downloadBtn);
+
+    expect(window.URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith('تم تنزيل نموذج المنتجات بنجاح');
   });
 });

@@ -8,6 +8,14 @@ import { useStore } from '../../../../store/useStore';
 describe('StoreProfileSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useStore.setState({
+      settings: {
+        ...useStore.getState().settings,
+        storeName: 'سوبرماركت يونس للخدمة',
+        storePhone: '0555123456',
+        showLogoOnInvoice: false,
+      },
+    });
   });
 
   it('renders store profile inputs with store state', () => {
@@ -16,6 +24,7 @@ describe('StoreProfileSettings', () => {
         ...useStore.getState().settings,
         storeName: 'سوبرماركت يونس للخدمة',
         storePhone: '0555123456',
+        showLogoOnInvoice: true,
       },
     });
 
@@ -24,11 +33,17 @@ describe('StoreProfileSettings', () => {
     expect(screen.getByDisplayValue('سوبرماركت يونس للخدمة')).toBeInTheDocument();
     expect(screen.getByDisplayValue('0555123456')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /حفظ بيانات المتجر/i })).toBeInTheDocument();
+    expect(screen.getByTestId('show-logo-checkbox')).toBeChecked();
+    expect(screen.getByTestId('receipt-header-preview')).toHaveTextContent('سوبرماركت يونس للخدمة');
   });
 
   it('submits updated store profile values via saveSettings', async () => {
     const saveSpy = vi.fn().mockResolvedValue({ success: true });
     useStore.setState({
+      settings: {
+        ...useStore.getState().settings,
+        showLogoOnInvoice: false,
+      },
       saveSettings: saveSpy,
     });
 
@@ -37,6 +52,11 @@ describe('StoreProfileSettings', () => {
     const nameInput = screen.getByPlaceholderText(/سوبر ماركت يونس/i);
     fireEvent.change(nameInput, { target: { value: 'سوبر ماركت السلام' } });
 
+    const logoCheckbox = screen.getByTestId('show-logo-checkbox');
+    expect(logoCheckbox).not.toBeChecked();
+    fireEvent.click(logoCheckbox);
+    expect(logoCheckbox).toBeChecked();
+
     const submitBtn = screen.getByRole('button', { name: /حفظ بيانات المتجر/i });
     fireEvent.click(submitBtn);
 
@@ -44,6 +64,7 @@ describe('StoreProfileSettings', () => {
       expect(saveSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           storeName: 'سوبر ماركت السلام',
+          showLogoOnInvoice: true,
         })
       );
     });
@@ -54,6 +75,7 @@ describe('StoreProfileSettings', () => {
       settings: {
         ...useStore.getState().settings,
         storeName: 'الاسم القديم المحفوظ',
+        showLogoOnInvoice: false,
       },
       saveSettings: vi.fn().mockResolvedValue({ success: false, error: 'Network failure' }),
     });

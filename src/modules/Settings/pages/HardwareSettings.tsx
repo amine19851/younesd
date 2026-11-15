@@ -1,9 +1,21 @@
 import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
-import { Printer, Zap, Wifi, Save, Loader2 } from 'lucide-react';
+import {
+  Printer,
+  Zap,
+  Wifi,
+  Save,
+  Loader2,
+  Volume2,
+  Monitor,
+  ExternalLink,
+  QrCode,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiFetch } from '../../../api/client';
 import { EscposBuilder } from '../../../core/hardware/escpos';
+import { posSounds } from '../../../shared/utils/audioUtils';
+import { CustomerDisplayPairModal } from '../../Sales/POS/components/CustomerDisplayPairModal';
 
 export default function HardwareSettings() {
   const settings = useStore(state => state.settings);
@@ -13,6 +25,7 @@ export default function HardwareSettings() {
   const [testingPrint, setTestingPrint] = useState(false);
   const [testingDrawer, setTestingDrawer] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
+  const [showPairModal, setShowPairModal] = useState(false);
 
   const [form, setForm] = useState({
     paperSize: (settings.paperSize as '58mm' | '80mm' | 'A4') || '80mm',
@@ -22,6 +35,7 @@ export default function HardwareSettings() {
     autoPrintInvoice: Boolean(settings.autoPrintInvoice),
     autoOpenDrawer: Boolean(settings.autoOpenDrawer),
     arabicRasterMode: Boolean(settings.arabicRasterMode),
+    barcodeSound: Boolean(settings.barcodeSound ?? true),
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -39,6 +53,7 @@ export default function HardwareSettings() {
         autoPrintInvoice: Boolean(settings.autoPrintInvoice),
         autoOpenDrawer: Boolean(settings.autoOpenDrawer),
         arabicRasterMode: Boolean(settings.arabicRasterMode),
+        barcodeSound: Boolean(settings.barcodeSound ?? true),
       });
     }
     setIsSaving(false);
@@ -168,7 +183,7 @@ export default function HardwareSettings() {
       <div className="mb-6 border-b border-slate-100 pb-4">
         <h2 className="text-xl font-black text-slate-800 mb-2">الأجهزة والطابعات</h2>
         <p className="text-slate-500 text-sm leading-relaxed">
-          قم بإعداد الطابعة الحرارية ودرج النقود وورق الطباعة.
+          قم بإعداد الطابعة الحرارية ودرج النقود وشاشة العميل وخصائص قارئ الباركود.
         </p>
       </div>
 
@@ -267,8 +282,86 @@ export default function HardwareSettings() {
           </div>
         )}
 
+        {/* Customer Facing Display Card */}
+        <div className="bg-gradient-to-br from-indigo-50/70 to-blue-50/70 border border-indigo-100 rounded-2xl p-5 space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+              <Monitor className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-800 text-sm">
+                شاشة العميل الإضافية (Customer Facing Display)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                عرض محتويات السلة والأسعار للزبون لحظياً عبر شاشة ثانية، أو جهاز لوحي (Tablet) متصل
+                بالشبكة المحلية.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3 pt-1">
+            <button
+              type="button"
+              data-testid="open-customer-display-btn"
+              onClick={() => {
+                posSounds.playAdd();
+                window.open(
+                  '/customer-display',
+                  'CustomerDisplay',
+                  'width=1024,height=768,menubar=no,toolbar=no'
+                );
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-colors shadow-sm"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              فتح شاشة العميل (نافذة مستقلة)
+            </button>
+
+            <button
+              type="button"
+              data-testid="pair-customer-display-btn"
+              onClick={() => setShowPairModal(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-slate-50 text-indigo-700 text-xs font-bold rounded-xl border border-indigo-200 transition-colors"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              إقران جهاز لوحي / هاتف (QR Code)
+            </button>
+          </div>
+        </div>
+
         {/* Switches */}
         <div className="space-y-4 pt-2">
+          {/* Barcode Sound Switch */}
+          <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+            <label className="flex items-center gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="barcode-sound-checkbox"
+                checked={form.barcodeSound}
+                onChange={e => setForm(prev => ({ ...prev, barcodeSound: e.target.checked }))}
+                className="w-5 h-5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+              />
+              <div>
+                <span className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <Volume2 className="w-4 h-4 text-indigo-600" />
+                  صوت التنبيه عند مسح الباركود
+                </span>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  تشغيل نغمة صوتية فورية عند قراءة كل منتج بنجاح عبر ماسح الباركود.
+                </p>
+              </div>
+            </label>
+            <button
+              type="button"
+              onClick={() => posSounds.playAdd()}
+              data-testid="test-barcode-sound-btn"
+              className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-lg border border-slate-200 transition-colors shrink-0 flex items-center gap-1.5"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-indigo-600" />
+              تجربة الصوت
+            </button>
+          </div>
+
           <label className="flex items-center gap-3 cursor-pointer">
             <input
               type="checkbox"
@@ -348,6 +441,9 @@ export default function HardwareSettings() {
           </button>
         </div>
       </div>
+
+      {/* Customer Display QR Pairing Modal */}
+      <CustomerDisplayPairModal isOpen={showPairModal} onClose={() => setShowPairModal(false)} />
     </form>
   );
 }

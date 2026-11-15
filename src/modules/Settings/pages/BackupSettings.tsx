@@ -7,6 +7,9 @@ import {
   RefreshCw,
   AlertCircle,
   CheckCircle,
+  Copy,
+  Check,
+  ShieldCheck,
 } from 'lucide-react';
 import { SystemAPI } from '../../../api/client';
 import toast from 'react-hot-toast';
@@ -16,6 +19,7 @@ export default function BackupSettings() {
   const saveSettings = useStore(state => state.saveSettings);
 
   const [isBackingUp, setIsBackingUp] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
   const [lastBackupInfo, setLastBackupInfo] = useState<{
     fileName: string;
     fullPath: string;
@@ -56,6 +60,14 @@ export default function BackupSettings() {
     } finally {
       setIsBackingUp(false);
     }
+  };
+
+  const handleCopyPath = () => {
+    if (!lastBackupInfo?.fullPath) return;
+    navigator.clipboard.writeText(lastBackupInfo.fullPath);
+    setCopiedPath(true);
+    toast.success('تم نسخ مسار النسخة الاحتياطية!');
+    setTimeout(() => setCopiedPath(false), 2500);
   };
 
   return (
@@ -122,13 +134,29 @@ export default function BackupSettings() {
 
               {lastBackupInfo && (
                 <div
-                  className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2 text-xs text-emerald-900"
+                  className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-3 text-xs text-emerald-900"
                   data-testid="backup-success-info"
                 >
-                  <div className="flex items-center gap-2 font-bold text-emerald-800 text-sm">
-                    <CheckCircle className="w-4 h-4 text-emerald-600" />
-                    <span>تم حفظ النسخة الاحتياطية والتحقق منها بنجاح</span>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 font-bold text-emerald-800 text-sm">
+                      <CheckCircle className="w-4 h-4 text-emerald-600" />
+                      <span>تم حفظ النسخة الاحتياطية والتحقق منها بنجاح</span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="copy-backup-path-btn"
+                      onClick={handleCopyPath}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg font-bold text-xs transition-colors shrink-0"
+                    >
+                      {copiedPath ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-emerald-600" />
+                      )}
+                      <span>{copiedPath ? 'تم النسخ!' : 'نسخ المسار'}</span>
+                    </button>
                   </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 border-t border-emerald-100 text-slate-700">
                     <div>
                       <span className="font-semibold text-slate-500">اسم الملف: </span>
@@ -170,6 +198,19 @@ export default function BackupSettings() {
               )}
             </div>
           </div>
+        </div>
+
+        {/* Security Best Practices Card */}
+        <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-2 text-xs text-blue-950">
+          <div className="flex items-center gap-2 font-bold text-blue-900 text-sm">
+            <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>إرشادات الأمان والحفظ الخارجي (Best Practices)</span>
+          </div>
+          <p className="text-slate-600 leading-relaxed">
+            لحماية بيانات متجرك من الأعطال المادية المفاجئة لأجهزة الكمبيوتر، يُنصح دائماً بنسخ مجلد
+            النسخ الاحتياطية دورياً (أسبوعياً أو شهرياً) إلى وحدة تخزين خارجية منفصلة (Flash Drive
+            أو قرص صلب خارجي).
+          </p>
         </div>
 
         {/* Cloud Sync Settings */}
