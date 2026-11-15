@@ -2,6 +2,7 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useReturnsHistory } from '../useReturnsHistory';
 import { DocumentsAPI } from '../../../../api/client';
+import type { ErpDocument } from '../../../../shared/types';
 
 vi.mock('../../../../api/client', () => ({
   DocumentsAPI: {
