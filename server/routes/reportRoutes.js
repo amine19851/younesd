@@ -272,7 +272,7 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
       }
     }
 
-    // Deduct returns within the selected date window
+    // Deduct customer sale returns within the selected date window (exclude supplier returns)
     const returns = db
       .prepare(
         `SELECT id, date, details, metadata 
@@ -280,6 +280,7 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
          WHERE type = 'return' 
            AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
            AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND (json_extract(metadata, '$.supplierId') IS NULL)
            AND date >= ? AND date < ?`
       )
       .all(candidateFrom, candidateTo);
@@ -298,6 +299,9 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
           err.message
         );
         corruptedDataCount++;
+        continue;
+      }
+      if (d && !Array.isArray(d) && (d.source === 'Supplier Return' || d.supplierId)) {
         continue;
       }
       const items = Array.isArray(d) ? d : d.items || [];

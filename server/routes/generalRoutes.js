@@ -115,6 +115,19 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), (req, res) =>
           ? newDoc.amountCents
           : toCents(Number(newDoc.amount) || 0);
 
+      const docMetaObj =
+        newDoc.metadata && typeof newDoc.metadata === 'object' ? { ...newDoc.metadata } : {};
+      if (!docMetaObj.shiftId && req && (req.user?.id || req.user?.uid)) {
+        try {
+          const shift = new (require('../repositories/shifts.repository').ShiftsRepository)(
+            db
+          ).findOpenShiftForCashier(req.user.id || req.user.uid);
+          if (shift) docMetaObj.shiftId = shift.id;
+        } catch {
+          /* ignore if shifts table unavailable */
+        }
+      }
+
       db.prepare(
         `
         INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey)
@@ -128,7 +141,7 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), (req, res) =>
         docAmountCents,
         newDoc.status || 'مكتملة',
         typeof newDoc.details === 'string' ? newDoc.details : JSON.stringify(newDoc.details || ''),
-        newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}',
+        JSON.stringify(docMetaObj),
         idempotencyKey
       );
 

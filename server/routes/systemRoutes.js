@@ -63,7 +63,19 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
       console.error('Audit error:', e);
     }
 
-    const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
+    let usersCount = 0;
+    let appUsersCount = 0;
+    try {
+      usersCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
+    } catch {
+      /* ignore */
+    }
+    try {
+      appUsersCount = db.prepare('SELECT COUNT(*) as c FROM app_users').get().c;
+    } catch {
+      /* ignore */
+    }
+    const userCount = Math.max(usersCount, appUsersCount);
     const integrity = db.pragma('integrity_check', { simple: true });
     const journal_mode = db.pragma('journal_mode', { simple: true });
 
@@ -249,7 +261,7 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   }
   try {
     const testGenAI = new GoogleGenerativeAI(apiKey);
-    const fallbackModels = [modelName, 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+    const fallbackModels = [modelName, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
 
     let result;
     let lastError;

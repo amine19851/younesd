@@ -187,8 +187,14 @@ module.exports = {
         FROM ledger
         WHERE documentRef IS NOT NULL AND documentRef != '' 
           AND documentRef NOT LIKE 'SHIFT-%'
+          AND documentRef NOT LIKE 'REC-%'
+          AND documentRef NOT LIKE 'MOB-COUNT-%'
           AND NOT EXISTS (SELECT 1 FROM documents WHERE documents.id = ledger.documentRef)
-          AND NOT EXISTS (SELECT 1 FROM inventory_adjustments WHERE ('ADJ-' || inventory_adjustments.idempotencyKey) = ledger.documentRef)
+          AND NOT EXISTS (
+            SELECT 1 FROM inventory_adjustments
+            WHERE ('ADJ-' || inventory_adjustments.idempotencyKey) = ledger.documentRef
+               OR inventory_adjustments.idempotencyKey = ledger.documentRef
+          )
       `
           )
           .all();

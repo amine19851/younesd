@@ -161,7 +161,11 @@ router.post(
     });
     if (rejected) return;
 
-    const val = validateFinancials(asset.purchaseValue, newDoc, entries);
+    const targetDomainAmount =
+      newDoc && newDoc.type === 'depreciation' && newDoc.amount !== undefined
+        ? newDoc.amount
+        : asset.purchaseValue;
+    const val = validateFinancials(targetDomainAmount, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
 
     db.transaction(() => {
@@ -196,16 +200,21 @@ router.post(
 
       // 2. Insert Document if provided
       if (newDoc) {
+        const docAmountCents =
+          typeof newDoc.amountCents === 'number'
+            ? newDoc.amountCents
+            : toCents(Number(newDoc.amount) || 0);
         db.prepare(
-          'INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
           newDoc.id,
           newDoc.type,
           newDoc.date,
           newDoc.amount,
+          docAmountCents,
           newDoc.status,
           typeof newDoc.reference === 'string' ? newDoc.reference : '',
-          '{}'
+          JSON.stringify({ assetId: asset.id })
         );
       }
 
