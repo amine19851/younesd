@@ -84,8 +84,8 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
   if (type === 'cash_out') {
     const openingFloat = shift.opening_float_cents || 0;
     const cashMovements = repo.sumCashMovementsForShift(shiftId);
-    const sumSales = repo.sumSalesForShift(shiftId);
-    const availableCashCents = openingFloat + cashMovements + sumSales;
+    const { cashIn, cashOut } = repo.sumCashEvents(shiftId);
+    const availableCashCents = openingFloat + cashMovements + cashIn - cashOut;
     if (parsed.value > availableCashCents) {
       return {
         ok: false,

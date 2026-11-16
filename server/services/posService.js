@@ -483,13 +483,21 @@ function createSale(payload, ctx) {
         isReturn: isReturn,
       });
 
+      const effectiveAddChangeToCredit = Boolean(addChangeToCredit && customerId);
       const rawEffectiveTotal = fromCents(calcCents.effectiveTotal);
       const effectiveTotal = isReturn ? -rawEffectiveTotal : rawEffectiveTotal;
       const usedCreditBalance = isReturn ? 0 : fromCents(calcCents.usedCreditBalance);
       const newDebtFromSale = isReturn ? 0 : fromCents(calcCents.newDebtFromSale);
+      const cashOverpaymentToCreditCents =
+        !isReturn &&
+        effectiveAddChangeToCredit &&
+        paymentMethod === 'cash' &&
+        amountPaidCents > calcCents.effectiveTotal
+          ? subCents(amountPaidCents, calcCents.effectiveTotal)
+          : calcCents.surplusToCredit;
       const surplusToCredit = isReturn
         ? Math.abs(effectiveTotal)
-        : fromCents(calcCents.surplusToCredit);
+        : fromCents(cashOverpaymentToCreditCents);
       const totalCOGS = fromCents(ceilToDinarCents(totalCOGSCents));
 
       if (customerId && customerRow && calcCents.newDebtFromSale > 0) {
@@ -616,7 +624,7 @@ function createSale(payload, ctx) {
         ),
         cardAmount: fromCents(resolvedCardPaidCents),
         paymentMethod,
-        addChangeToCredit,
+        addChangeToCredit: effectiveAddChangeToCredit,
         effectiveTotal: Math.abs(effectiveTotal),
         newDebtFromSale,
         usedCreditBalance,

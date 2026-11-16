@@ -140,7 +140,14 @@ export function useCheckoutSubmit({
 
       const usedCreditBalance = isNetReturn ? 0 : mathResult.usedCreditBalance;
       const newDebtFromSale = isNetReturn ? 0 : mathResult.newDebtFromSale;
-      const surplusToCredit = isNetReturn ? Math.abs(finalAmount) : mathResult.surplusToCredit;
+      const surplusToCredit = isNetReturn
+        ? Math.abs(finalAmount)
+        : addChangeToCredit &&
+            Boolean(selectedCustomer) &&
+            cartLogic.paymentMethod === 'cash' &&
+            effectivePaid > mathResult.effectiveTotal
+          ? effectivePaid - mathResult.effectiveTotal
+          : mathResult.surplusToCredit;
 
       const newDoc = {
         id: newDocId,
@@ -191,6 +198,8 @@ export function useCheckoutSubmit({
               id: i.id,
               qty: i.qty,
               isWholesale: i.isWholesale,
+              isSemiWholesale: i.isSemiWholesale,
+              isManualPrice: i.isManualPrice,
               unitType: i.unitType,
               price: i.price,
               priceCents: Math.round((i.price || 0) * 100),
@@ -201,6 +210,7 @@ export function useCheckoutSubmit({
             amountPaidCents: Math.round((advancePayment || 0) * 100),
             cardPaid,
             cardPaidCents: Math.round((cardPaid || 0) * 100),
+            addChangeToCredit: Boolean(addChangeToCredit && selectedCustomer),
             idempotencyKey,
             clientTotal: Math.abs(cartLogic.total),
             clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),

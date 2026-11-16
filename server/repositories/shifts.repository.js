@@ -208,7 +208,7 @@ class ShiftsRepository {
       )
       .get(shiftId);
     const ledgerExpensesCents = expRow ? expRow.total : 0;
-    const expensesCents = Math.max(ledgerExpensesCents, events.cashOut);
+    const expensesCents = ledgerExpensesCents + events.cashOut;
 
     // 6. مرجوعات مبيعات نقدية للزبائن (Retours en espèces)
     const retRow = this.db

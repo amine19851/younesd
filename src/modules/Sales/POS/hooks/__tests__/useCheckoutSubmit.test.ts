@@ -369,21 +369,28 @@ describe('useCheckoutSubmit', () => {
     expect((notify.error as Mock).mock.calls[0]![0]).toMatch(/أقل من سعر الشراء/);
   });
 
-  /* ─── 12. addChangeToCredit=true → رصيد دائن يُسجَّل في الدفتر ─── */
-  it('addChangeToCredit=true: يستدعي enqueue ويُدرج قيد STC في setLedger', async () => {
+  /* ─── 12. addChangeToCredit=true → رصيد دائن يُسجَّل في الدفتر ويُرسل للخادم ─── */
+  it('addChangeToCredit=true: يستدعي enqueue مع addChangeToCredit ويُدرج قيد STC ويحدّث رصيد الزبون', async () => {
     const customer = makeCustomer({ debt: 0, creditBalance: 0 });
     // دفع 300 مقابل 200 → صرف 100 → يجب تسجيله كرصيد دائن
     const cartLogic = makeCartLogic({
+      cart: [makeCartItem({ isSemiWholesale: true, isManualPrice: true })],
       cashReceived: 300,
       total: 200,
       paymentMethod: 'cash' as const,
     });
     const setLedger = vi.fn();
-    const props = makeProps({ selectedCustomer: customer, cartLogic, setLedger });
+    const setCustomers = vi.fn();
+    const props = makeProps({ selectedCustomer: customer, cartLogic, setLedger, setCustomers });
 
     await runCheckout(props, { addChangeToCredit: true });
 
     expect(enqueue).toHaveBeenCalledOnce();
+    const enqueueCall = (enqueue as Mock).mock.calls[0]![0];
+    expect(enqueueCall.payload.addChangeToCredit).toBe(true);
+    expect(enqueueCall.payload.cart[0].isSemiWholesale).toBe(true);
+    expect(enqueueCall.payload.cart[0].isManualPrice).toBe(true);
+
     expect(setLedger).toHaveBeenCalledOnce();
 
     // نتحقق من وجود قيد STC (رصيد دائن إضافي) في الدفتر
@@ -394,6 +401,12 @@ describe('useCheckoutSubmit', () => {
     );
     expect(stcEntry).toBeDefined();
     expect(stcEntry.credit).toBe(100); // الصرف = 300 - 200
+
+    // نتحقق من تحديث رصيد الزبون الدائن محلياً
+    expect(setCustomers).toHaveBeenCalledOnce();
+    const updateCustFn = (setCustomers as Mock).mock.calls[0]![0];
+    const updatedList = updateCustFn([customer]);
+    expect(updatedList[0].creditBalance).toBe(100);
   });
 
   /* ─── 13. التحقق من الـ idempotencyKey ─── */

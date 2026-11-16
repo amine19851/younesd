@@ -1205,6 +1205,14 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     if (updatedProducts.length > 0) {
       io.emit('products_delta', updatedProducts);
     }
+    if (resultDoc?.metadata?.customerId) {
+      io.emit('customers_updated');
+    }
+    io.emit('documents_updated');
+    io.emit('ledger_updated');
+    if (typeof broadcastLiveTicker === 'function') {
+      broadcastLiveTicker();
+    }
 
     return res.json({
       success: true,
