@@ -162,4 +162,126 @@ describe('useRealtimeSync - Suppliers Realtime Sync', () => {
 
     expect(useStore.getState().suppliers).toEqual(healedSuppliers);
   });
+
+  it('handles customers_updated, documents_updated, and ledger_updated both with arrays and empty payloads', async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/customers')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve([{ id: 1, name: 'زبون مجلوب', debt: 100, creditBalance: 0 }]),
+        });
+      }
+      if (url.includes('/api/documents')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              { id: 'DOC-FETCH-1', type: 'sale', date: '2026-11-16', amount: 500, details: [] },
+            ]),
+        });
+      }
+      if (url.includes('/api/ledger')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              {
+                id: 'LED-FETCH-1',
+                date: '2026-11-16',
+                account: 'Cash',
+                debit: 500,
+                credit: 0,
+                description: 'بيع',
+                documentRef: 'DOC-FETCH-1',
+              },
+            ]),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+
+    renderHook(() => useRealtimeSync('192.168.1.50', true));
+
+    // Empty payloads trigger fetch fallback instead of setting undefined
+    await act(async () => {
+      await socketHandlers['customers_updated']!(undefined);
+      await socketHandlers['documents_updated']!(undefined);
+      await socketHandlers['ledger_updated']!(undefined);
+    });
+
+    expect(useStore.getState().customers).toHaveLength(1);
+    expect(useStore.getState().documents).toHaveLength(1);
+    expect(useStore.getState().ledger).toHaveLength(1);
+
+    // Direct array payloads update store directly
+    await act(async () => {
+      await socketHandlers['documents_updated']!([
+        { id: 'DOC-ARR-1', type: 'sale', date: '2026-11-16', amount: 900, details: [] },
+      ]);
+      await socketHandlers['ledger_updated']!([
+        {
+          id: 'LED-ARR-1',
+          date: '2026-11-16',
+          account: 'Cash',
+          debit: 900,
+          credit: 0,
+          description: 'بيع',
+          documentRef: 'DOC-ARR-1',
+        },
+      ]);
+    });
+
+    expect(useStore.getState().documents[0]?.id).toBe('DOC-ARR-1');
+    expect(useStore.getState().ledger[0]?.id).toBe('LED-ARR-1');
+  });
+
+  it('handles treasury_delta, products_deleted, and phone/remote_lock window events', async () => {
+    useStore.setState({
+      fixedAssets: [],
+      loans: [],
+      expenses: [],
+      expenseTemplates: [],
+    });
+
+    const lockListener = vi.fn();
+    const barcodeListener = vi.fn();
+    window.addEventListener('remote_lock', lockListener);
+    window.addEventListener('phone_scan_barcode', barcodeListener);
+
+    const { unmount } = renderHook(() => useRealtimeSync('192.168.1.50', true));
+
+    await act(async () => {
+      socketHandlers['treasury_delta']!({
+        type: 'asset',
+        data: { id: 'AST-1', name: 'رف', purchaseValue: 1000 },
+      });
+      socketHandlers['treasury_delta']!({
+        type: 'loan',
+        data: { id: 'LN-1', employeeName: 'علي', totalAmount: 500, paidAmount: 0 },
+      });
+      socketHandlers['treasury_delta']!({
+        type: 'expense',
+        data: { id: 'EXP-1', amount: 200, date: '2026-11-16' },
+      });
+      socketHandlers['treasury_delta']!({
+        type: 'expense_template',
+        data: { id: 'TPL-1', name: 'كهرباء', amount: 3000 },
+      });
+      socketHandlers['remote_lock']!({ locked: true });
+      socketHandlers['phone_scan_barcode']!({ id: 99, name: 'صنف' });
+    });
+
+    expect(useStore.getState().fixedAssets).toHaveLength(1);
+    expect(useStore.getState().loans).toHaveLength(1);
+    expect(useStore.getState().expenses).toHaveLength(1);
+    expect(useStore.getState().expenseTemplates).toHaveLength(1);
+    expect(lockListener).toHaveBeenCalledOnce();
+    expect(barcodeListener).toHaveBeenCalledOnce();
+
+    unmount();
+    expect(mockDisconnect).toHaveBeenCalledOnce();
+
+    window.removeEventListener('remote_lock', lockListener);
+    window.removeEventListener('phone_scan_barcode', barcodeListener);
+  });
 });

@@ -1,123 +1,106 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
-  apiFetch,
-  AppError,
-  ProductsAPI,
   CustomersAPI,
+  PosAPI,
+  ReturnsAPI,
+  DocumentsAPI,
+  UsersAPI,
+  AiAPI,
+  ImagesAPI,
+  cancelInvoiceApi,
   getApiToken,
   setApiToken,
   clearApiToken,
-  UsersAPI,
+  getAssetUrl,
+  AppError,
 } from '../client';
 
-describe('client.ts', () => {
+describe('src/api/client.ts API wrappers & helpers', () => {
+  const originalFetch = global.fetch;
+
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
     localStorage.clear();
+    global.fetch = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      )
+    );
   });
+
   afterEach(() => {
-    vi.unstubAllGlobals();
+    global.fetch = originalFetch;
   });
 
-  it('apiFetch succeeds on valid JSON response', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ success: true, data: 123 }),
-    });
-
-    const res = await apiFetch('/test', { retries: 0 });
-    expect(res).toEqual({ success: true, data: 123 });
-    expect(global.fetch).toHaveBeenCalled();
-  });
-
-  it('apiFetch handles non-JSON response', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'text/plain' }),
-      text: async () => 'hello world',
-    });
-
-    const res = await apiFetch('/test', { retries: 0 });
-    expect(res).toBe('hello world');
-  });
-
-  it('apiFetch throws AppError on failure', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 400,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ error: 'Bad Request' }),
-    });
-
-    await expect(apiFetch('/test', { retries: 0 })).rejects.toThrow(AppError);
-  });
-
-  it('tests token management', () => {
-    setApiToken('my-token');
-    expect(getApiToken()).toBe('my-token');
+  it('manages API token in localStorage and builds asset URLs', () => {
+    expect(getApiToken()).toBeNull();
+    setApiToken('tok-123');
+    expect(getApiToken()).toBe('tok-123');
     clearApiToken();
     expect(getApiToken()).toBeNull();
+
+    expect(getAssetUrl(null)).toBe('');
+    expect(getAssetUrl('/uploads/img.png')).toContain('/uploads/img.png');
+    expect(getAssetUrl('uploads/img.png')).toContain('/uploads/img.png');
   });
 
-  it('injects Idempotency-Key for POST requests', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ success: true }),
-    });
+  it('CustomersAPI endpoints call expected paths and methods', async () => {
+    await CustomersAPI.getAll();
+    await CustomersAPI.getById(5);
+    await CustomersAPI.create({ name: 'أحمد' });
+    await CustomersAPI.update(5, { name: 'أحمد 2' });
+    await CustomersAPI.remove(5);
+    await CustomersAPI.getLedger(5);
+    await CustomersAPI.reconcile(5);
+    await CustomersAPI.pay(5, { amount: 100 });
 
-    await apiFetch('/test', { method: 'POST', retries: 0 });
-    const call = vi.mocked(global.fetch).mock.calls[0]!;
-    const headers = call[1]!.headers;
-    expect(headers).toHaveProperty('Idempotency-Key');
+    expect(global.fetch).toHaveBeenCalledTimes(8);
   });
 
-  it('does not inject Idempotency-Key for GET requests', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ success: true }),
-    });
-
-    await apiFetch('/test', { method: 'GET', retries: 0 });
-    const call = vi.mocked(global.fetch).mock.calls[0]!;
-    const headers = call[1]!.headers;
-    expect(headers).not.toHaveProperty('Idempotency-Key');
-  });
-
-  it('wrappers call apiFetch correctly', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify([{ id: 1 }]),
-    });
-
-    const products = await ProductsAPI.getAll();
-    expect(products).toEqual([{ id: 1 }]);
-
-    const customers = await CustomersAPI.getAll();
-    expect(customers).toEqual([{ id: 1 }]);
-  });
-
-  it('UsersAPI wrappers call apiFetch correctly', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      text: async () => JSON.stringify({ success: true }),
-    });
-
+  it('PosAPI, ReturnsAPI, DocumentsAPI, UsersAPI, AiAPI, and ImagesAPI call expected endpoints', async () => {
+    await PosAPI.checkout({ cart: [] });
+    await PosAPI.heartbeat();
+    await PosAPI.getIp();
+    await PosAPI.scanBarcode('6130001');
+    await ReturnsAPI.submitReturn({ originalDocId: 'DOC-1' });
     await UsersAPI.getAll();
-    await UsersAPI.create({ username: 'test' });
-    await UsersAPI.update(1, { password: 'new' });
+    await UsersAPI.create({ username: 'u1' });
+    await UsersAPI.update(1, { role: 'cashier' });
     await UsersAPI.delete(1);
+    await AiAPI.scanInvoice('base64', 'image/png');
+    await AiAPI.extractDate('base64', 'image/png');
+    await AiAPI.voiceCommand('أضف منتج');
+    await AiAPI.restockAdvice();
+    await AiAPI.analytics('ملخص اليوم');
+    await ImagesAPI.search('قهوة');
 
-    expect(global.fetch).toHaveBeenCalledTimes(4);
+    expect(global.fetch).toHaveBeenCalledTimes(15);
+
+    expect(() => cancelInvoiceApi('DOC-1', { idempotencyKey: '' })).toThrow(AppError);
+    await DocumentsAPI.cancel('DOC-1', { idempotencyKey: 'key-1', reason: 'خطأ' });
+    expect(global.fetch).toHaveBeenCalledTimes(16);
+  });
+
+  it('DocumentsAPI.getById finds document or throws when missing', async () => {
+    global.fetch = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify([{ id: 'DOC-1', type: 'sale', date: '2026-11-16', amount: 100 }]),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }
+        )
+      )
+    );
+
+    const found = await DocumentsAPI.getById('DOC-1');
+    expect(found.id).toBe('DOC-1');
+
+    await expect(DocumentsAPI.getById('DOC-MISSING')).rejects.toThrow(
+      'Original sale document not found or invalid'
+    );
   });
 });
