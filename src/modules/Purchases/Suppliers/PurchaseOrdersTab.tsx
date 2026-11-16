@@ -18,6 +18,7 @@ import { PurchaseOrderDetailModal } from './components/PurchaseOrderDetailModal'
 import { InvoiceOCRModal } from './components/InvoiceOCRModal';
 import { PriceChangeAdjustmentModal } from './components/PriceChangeAdjustmentModal';
 import { detectBuyPriceChanges, type PriceChangeItem } from './utils/priceChangeDetection';
+import { calculateInvoiceDueDate } from './utils/supplierInvoiceUtils';
 import { BarcodeLabelsModal } from '../../Inventory/components/labels/BarcodeLabelsModal';
 import { formatDZD } from '../../../shared/utils/format';
 import { sumMoney, lineTotal } from '../../../core/financial/money';
@@ -332,7 +333,11 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         poId: String(order.id),
         date: order.date || new Date().toISOString(),
         dueDate:
-          order.expectedDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+          order.expectedDate ||
+          calculateInvoiceDueDate(
+            order.date || new Date().toISOString(),
+            suppliers.find(s => String(s.id) === String(order.supplierId))?.paymentTerms
+          ),
         totalAmount: order.totalAmount,
         paidAmount: 0,
         status: 'غير مدفوعة',
@@ -503,6 +508,31 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           idempotencyKey: newPoId,
         });
       }
+
+      // إنشاء فاتورة مورد مستلمة تلقائياً في دفتر الأستاذ عند الاستلام المباشر (المرحلة 4)
+      const invoiceId = `INV-PO-${newPoId}`;
+      const newInvoice: SupplierInvoice = {
+        id: invoiceId,
+        invoiceNumber: `FAC-${newPoId}`,
+        supplierId: selectedSupplier.id,
+        poId: String(newPoId),
+        date: newPO.date,
+        dueDate: calculateInvoiceDueDate(newPO.date, selectedSupplier.paymentTerms),
+        totalAmount: newPO.totalAmount,
+        paidAmount: 0,
+        status: 'غير مدفوعة',
+        items: newPO.items,
+        isOCR: false,
+      };
+
+      void setSupplierInvoices([newInvoice, ...supplierInvoices]);
+
+      void enqueue({
+        endpoint: '/api/supplier-invoices',
+        method: 'POST',
+        payload: newInvoice,
+        idempotencyKey: `SUP-INV-PO-${newPoId}-${Date.now()}`,
+      });
     }
 
     setPurchaseOrders([newPO, ...purchaseOrders]);

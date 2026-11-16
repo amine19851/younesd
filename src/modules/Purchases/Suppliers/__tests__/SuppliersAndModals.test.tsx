@@ -7,9 +7,10 @@ import { SupplierPaymentModal } from '../components/SupplierPaymentModal';
 import { PurchaseOrderDetailModal } from '../components/PurchaseOrderDetailModal';
 import { SupplierFormModal } from '../components/SupplierFormModal';
 import SupplierStatementView from '../components/SupplierStatement';
+import SupplierProfile from '../components/SupplierProfile';
 import SuppliersPage from '../index';
 import { useStore } from '../../../../store/useStore';
-import type { Supplier, PurchaseOrder } from '../../../../data/procurementTypes';
+import type { Supplier, PurchaseOrder, SupplierInvoice } from '../../../../data/procurementTypes';
 import type { SupplierStatement } from '../utils/supplierLedger';
 
 vi.mock('../../../../db/outbox', () => ({
@@ -214,6 +215,64 @@ describe('Suppliers and Purchases Modals & Flows', () => {
           notes: 'دفعة نقدية تحت الحساب',
           allowAdvancePayment: false,
         });
+      });
+    });
+
+    it('يدعم وضع تسديد فواتير محددة وتخصيص المبالغ (Phase 4)', async () => {
+      const onConfirm = vi.fn();
+      const mockInvoices: SupplierInvoice[] = [
+        {
+          id: 'INV-TEST-1',
+          invoiceNumber: 'FAC-9901',
+          supplierId: mockSupplier.id,
+          date: '2026-05-01',
+          dueDate: '2026-05-15',
+          totalAmount: 12000,
+          paidAmount: 2000,
+          status: 'دفع جزئي',
+          items: [],
+        },
+      ];
+
+      render(
+        <SupplierPaymentModal
+          isOpen={true}
+          onClose={vi.fn()}
+          supplier={mockSupplier}
+          currentBalance={10000}
+          invoices={mockInvoices}
+          onConfirmPayment={onConfirm}
+        />
+      );
+
+      // التبديل إلى وضع تسديد فواتير محددة
+      const specificModeBtn = screen.getByRole('button', { name: /تسديد فواتير محددة/i });
+      fireEvent.click(specificModeBtn);
+
+      // التحقق من ظهور الفاتورة ورقمها
+      expect(screen.getByText('FAC-9901')).toBeInTheDocument();
+
+      // تحديد الفاتورة عبر النقر على خانة الاختيار
+      const checkbox = screen.getByRole('checkbox');
+      fireEvent.click(checkbox);
+
+      // التحقق من تفعيل زر سداد الفواتير بالمبلغ المحسوب تلقائياً
+      const submitBtn = screen.getByRole('button', { name: /تسديد الفواتير/i });
+      expect(submitBtn).toBeInTheDocument();
+      fireEvent.click(submitBtn);
+
+      await waitFor(() => {
+        expect(onConfirm).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amount: 10000,
+            allocatedInvoices: [
+              {
+                invoiceId: 'INV-TEST-1',
+                allocatedAmount: 10000,
+              },
+            ],
+          })
+        );
       });
     });
   });
@@ -446,6 +505,47 @@ describe('Suppliers and Purchases Modals & Flows', () => {
       const exportStatementBtn = screen.getByRole('button', { name: /تصدير Excel/i });
       expect(exportStatementBtn).toBeInTheDocument();
       fireEvent.click(exportStatementBtn);
+    });
+
+    it('يعرض قسم فواتير الشراء وآجال الاستحقاق وأزرار السداد في SupplierProfile (Phase 4)', () => {
+      const onPayInvoice = vi.fn();
+      const mockInvoices: SupplierInvoice[] = [
+        {
+          id: 'INV-PROF-1',
+          invoiceNumber: 'FAC-7700',
+          supplierId: mockSupplier.id,
+          date: '2026-05-10',
+          dueDate: '2026-05-25',
+          totalAmount: 30000,
+          paidAmount: 10000,
+          status: 'دفع جزئي',
+          items: [],
+        },
+      ];
+
+      render(
+        <SupplierProfile
+          supplier={mockSupplier}
+          balance={20000}
+          aging={{ d0_30: 20000, d31_60: 0, d61_90: 0, d90_plus: 0 }}
+          recentDocs={[]}
+          invoices={mockInvoices}
+          onEdit={vi.fn()}
+          onViewStatement={vi.fn()}
+          onMakePayment={vi.fn()}
+          onPayInvoice={onPayInvoice}
+        />
+      );
+
+      // التحقق من عنوان قسم الفواتير وآجال الاستحقاق
+      expect(screen.getByText(/فواتير الشراء وآجال الاستحقاق/i)).toBeInTheDocument();
+      expect(screen.getByText('FAC-7700')).toBeInTheDocument();
+
+      // النقر على زر سداد الفاتورة
+      const payInvoiceBtn = screen.getByRole('button', { name: /سداد/i });
+      fireEvent.click(payInvoiceBtn);
+
+      expect(onPayInvoice).toHaveBeenCalledWith('INV-PROF-1');
     });
   });
 });

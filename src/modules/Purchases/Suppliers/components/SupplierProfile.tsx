@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Edit,
   FileText,
@@ -12,20 +12,32 @@ import {
   Building2,
   FileSpreadsheet,
   Undo2,
+  Receipt,
+  Clock,
+  AlertCircle,
+  CheckCircle2,
+  Calendar,
 } from 'lucide-react';
 import { formatDZD } from '../../../../shared/utils/format';
 import { generateSupplierWhatsAppLink } from '../../../../utils/whatsapp';
 import type { AgingBuckets, LedgerDocument } from '../utils/supplierLedger';
-import type { Supplier } from '../../../../data/procurementTypes';
+import type { Supplier, SupplierInvoice } from '../../../../data/procurementTypes';
+import {
+  getInvoiceDueStatus,
+  getInvoiceRemainingAmount,
+  computeSupplierInvoicesSummary,
+} from '../utils/supplierInvoiceUtils';
 
 interface Props {
   supplier: Supplier;
   balance: number;
   aging: AgingBuckets;
   recentDocs: LedgerDocument[];
+  invoices?: SupplierInvoice[];
   onEdit: () => void;
   onViewStatement: () => void;
   onMakePayment: () => void;
+  onPayInvoice?: (invoiceId: string) => void;
   onReturnGoods?: () => void;
   onBack?: () => void;
 }
@@ -47,15 +59,28 @@ export default function SupplierProfile({
   balance,
   aging,
   recentDocs,
+  invoices = [],
   onEdit,
   onViewStatement,
   onMakePayment,
+  onPayInvoice,
   onReturnGoods,
   onBack,
 }: Props) {
   const limit = supplier.creditLimit ?? 0;
   const usage = limit > 0 ? Math.min(100, Math.round((balance / limit) * 100)) : 0;
   const overdue = aging.d90_plus > 0;
+
+  // فواتير هذا المورد وملخص آجال استحقاقها (المرحلة 4)
+  const supplierInvoices = useMemo(() => {
+    return invoices
+      .filter(inv => String(inv.supplierId) === String(supplier.id))
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [invoices, supplier.id]);
+
+  const invoicesSummary = useMemo(() => {
+    return computeSupplierInvoicesSummary(invoices, supplier.id);
+  }, [invoices, supplier.id]);
 
   const phoneToCall = supplier.phone || supplier.phoneSecondary;
   const whatsappUrl = generateSupplierWhatsAppLink({
@@ -170,7 +195,9 @@ export default function SupplierProfile({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div
           className={`rounded-2xl p-5 shadow-sm border ${
-            overdue ? 'bg-rose-50/80 border-rose-200' : 'bg-white border-slate-100'
+            overdue || invoicesSummary.overdueInvoices > 0
+              ? 'bg-rose-50/80 border-rose-200'
+              : 'bg-white border-slate-100'
           }`}
         >
           <p className="text-xs font-bold text-slate-500">الرصيد المستحق في الدفتر</p>
@@ -181,9 +208,21 @@ export default function SupplierProfile({
           >
             {formatDZD(balance)}
           </p>
-          {overdue && (
+          {invoicesSummary.overdueInvoices > 0 ? (
+            <p className="mt-1 text-xs font-bold text-rose-600 flex items-center gap-1">
+              <AlertCircle size={13} className="shrink-0" />
+              <span>
+                توجد {invoicesSummary.overdueInvoices} فواتير متأخرة عن الاستحقاق (
+                {formatDZD(invoicesSummary.totalOverdueAmount)})
+              </span>
+            </p>
+          ) : overdue ? (
             <p className="mt-1 text-xs font-bold text-rose-600 animate-pulse">
               ⚠️ تنبيه: توجد ديون متأخرة لأكثر من 90 يوماً
+            </p>
+          ) : (
+            <p className="mt-1 text-[11px] text-slate-400 font-medium">
+              شروط الدفع المعمول بها: {supplier.paymentTerms || 'دفع نقدي'}
             </p>
           )}
         </div>
@@ -204,6 +243,125 @@ export default function SupplierProfile({
             />
           </div>
         </div>
+      </div>
+
+      {/* قسم فواتير المشتريات وآجال الاستحقاق (المرحلة 4) */}
+      <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100 space-y-4">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+              <Receipt size={18} />
+            </div>
+            <div>
+              <h3 className="text-xs sm:text-sm font-bold text-slate-800">
+                فواتير الشراء وآجال الاستحقاق (Échéances & Factures)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                متابعة تواريخ استحقاق الفواتير وسداد الفواتير المحددة
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-bold">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-mono">
+              إجمالي: {supplierInvoices.length}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200/60 font-mono">
+              مفتوحة: {invoicesSummary.unpaidInvoices}
+            </span>
+            {invoicesSummary.overdueInvoices > 0 && (
+              <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-mono">
+                متأخرة: {invoicesSummary.overdueInvoices}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {supplierInvoices.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-400">
+            لا توجد فواتير شراء مسجلة لهذا المورد حتى الآن.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-right">
+              <thead>
+                <tr className="bg-slate-50/70 text-slate-600 font-bold border-b border-slate-200">
+                  <th className="p-3">رقم الفاتورة</th>
+                  <th className="p-3">تاريخ الإصدار</th>
+                  <th className="p-3">تاريخ الاستحقاق</th>
+                  <th className="p-3">الحالة الزمنية</th>
+                  <th className="p-3">المبلغ الكلي</th>
+                  <th className="p-3">المسدد</th>
+                  <th className="p-3">المتبقي</th>
+                  <th className="p-3 text-center">الإجراء</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {supplierInvoices.map(inv => {
+                  const remaining = getInvoiceRemainingAmount(inv);
+                  const dueStatus = getInvoiceDueStatus(inv);
+                  const isPaid = dueStatus.status === 'paid' || remaining <= 0;
+
+                  return (
+                    <tr
+                      key={inv.id}
+                      className={`hover:bg-slate-50/50 transition-colors ${
+                        dueStatus.status === 'overdue' ? 'bg-rose-50/30' : ''
+                      }`}
+                    >
+                      <td className="p-3 font-bold text-slate-800">
+                        {inv.invoiceNumber || inv.id}
+                        {inv.poId && (
+                          <span className="block text-[10px] text-slate-400 font-mono font-normal">
+                            أمر شراء: #{inv.poId}
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-3 font-mono text-slate-600">
+                        {inv.date ? new Date(inv.date).toLocaleDateString('fr-DZ') : '—'}
+                      </td>
+                      <td className="p-3 font-mono text-slate-700 font-bold">
+                        {inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('fr-DZ') : '—'}
+                      </td>
+                      <td className="p-3">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${dueStatus.bgClass} ${dueStatus.colorClass} ${dueStatus.borderClass}`}
+                        >
+                          {isPaid ? <CheckCircle2 size={10} /> : <Clock size={10} />}
+                          <span>{dueStatus.label}</span>
+                        </span>
+                      </td>
+                      <td className="p-3 font-mono font-bold text-slate-800">
+                        {formatDZD(inv.totalAmount)}
+                      </td>
+                      <td className="p-3 font-mono text-emerald-600 font-bold">
+                        {formatDZD(inv.paidAmount || 0)}
+                      </td>
+                      <td className="p-3 font-mono font-bold text-rose-600">
+                        {formatDZD(remaining)}
+                      </td>
+                      <td className="p-3 text-center">
+                        {!isPaid && onPayInvoice ? (
+                          <button
+                            type="button"
+                            onClick={() => onPayInvoice(inv.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200/80 font-bold text-[11px] transition-all active:scale-95"
+                            title="تسديد هذه الفاتورة المحددة"
+                          >
+                            <DollarSign size={12} />
+                            <span>سداد</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-emerald-600 font-bold">✓ مسددة</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* بيانات الاتصال + شاحنة التوزيع وسائق التسليم */}
@@ -319,8 +477,9 @@ export default function SupplierProfile({
               >
                 <div className="flex flex-col">
                   <span className="font-bold text-slate-800">{d.label ?? d.ref ?? d.type}</span>
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    {new Date(d.date).toLocaleDateString('fr-DZ')}
+                  <span className="text-[11px] text-slate-400 font-mono flex items-center gap-1">
+                    <Calendar size={11} className="text-slate-400" />
+                    <span>{new Date(d.date).toLocaleDateString('fr-DZ')}</span>
                   </span>
                 </div>
                 <span

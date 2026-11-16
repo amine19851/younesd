@@ -27,6 +27,10 @@ import {
   type LedgerDocument,
 } from './utils/supplierLedger';
 import { exportSuppliersListToCSV } from './utils/exportSuppliersCsv';
+import {
+  allocatePaymentToSpecificInvoices,
+  computeSupplierInvoicesSummary,
+} from './utils/supplierInvoiceUtils';
 import { formatDZD } from '../../../shared/utils/format';
 import type { ErpDocument, Product } from '../../../shared/types';
 import { enqueue } from '../../../db/outbox';
@@ -52,6 +56,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const rawDocuments = useStore((s: AppState) => s.documents) as ErpDocument[];
   const setDocuments = useStore((s: AppState) => s.setDocuments);
   const globalSupplierInvoices = useStore((s: AppState) => s.supplierInvoices) as SupplierInvoice[];
+  const setSupplierInvoices = useStore((s: AppState) => s.setSupplierInvoices);
   const supplierReturns = useStore((s: AppState) => s.supplierReturns) as ErpDocument[];
   const setSupplierReturns = useStore((s: AppState) => s.setSupplierReturns);
   const products = useStore((s: AppState) => s.products) as Product[];
@@ -67,6 +72,9 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [paymentSupplier, setPaymentSupplier] = useState<Supplier | null>(null);
+  const [targetInvoiceIdForPayment, setTargetInvoiceIdForPayment] = useState<string | undefined>(
+    undefined
+  );
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
   const [returnSupplierId, setReturnSupplierId] = useState<string | number | undefined>(undefined);
 
@@ -145,18 +153,52 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     }
   };
 
-  // تسجيل دفعة لمورد وتحديث الأرصدة وسجل المستندات فوراً
+  // تسجيل دفعة لمورد وتحديث الأرصدة وسجل المستندات وسداد الفواتير المحددة (المرحلة 4)
   const handleConfirmPayment = async (params: {
     amount: number;
     paymentMethod: 'cash' | 'safe' | 'bank';
     reference?: string;
     notes?: string;
     allowAdvancePayment?: boolean;
+    allocatedInvoices?: Array<{
+      invoiceId: string;
+      allocatedAmount: number;
+    }>;
   }) => {
     if (!paymentSupplier) return;
     try {
       const docId = 'DOC-SPAY-' + uuid();
       const paymentRef = params.reference || `PAY-${paymentSupplier.id}-${Date.now()}`;
+
+      // 1) تخصيص وسداد الفواتير المحددة وتحديث حالتها في المتجر وDexie (المرحلة 4)
+      if (params.allocatedInvoices && params.allocatedInvoices.length > 0) {
+        const { updatedInvoices, allocationResults } = allocatePaymentToSpecificInvoices(
+          params.allocatedInvoices.map(a => ({
+            invoiceId: a.invoiceId,
+            amount: a.allocatedAmount,
+          })),
+          globalSupplierInvoices
+        );
+
+        await setSupplierInvoices(updatedInvoices);
+
+        // إرسال مهام المزامنة عبر الـ outbox لكل فاتورة سُددت
+        for (const allocRes of allocationResults) {
+          void enqueue({
+            endpoint: `/api/supplier-invoices/${allocRes.invoiceId}/payment`,
+            method: 'POST',
+            payload: {
+              invoiceId: allocRes.invoiceId,
+              supplierId: paymentSupplier.id,
+              allocatedAmount: allocRes.allocatedAmount,
+              newPaidAmount: allocRes.newPaid,
+              newStatus: allocRes.newStatus,
+              paymentRef,
+            },
+            idempotencyKey: `SUP-INV-PAY-${allocRes.invoiceId}-${Date.now()}`,
+          });
+        }
+      }
 
       const newDoc: ErpDocument = {
         id: docId,
@@ -172,6 +214,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         details: {
           paymentMethod: params.paymentMethod,
           notes: params.notes,
+          allocatedInvoices: params.allocatedInvoices,
         },
       };
 
@@ -199,6 +242,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           allowAdvancePayment: params.allowAdvancePayment,
           paymentMethod: params.paymentMethod,
           notes: params.notes,
+          allocatedInvoices: params.allocatedInvoices,
         },
         idempotencyKey: docId,
       });
@@ -206,6 +250,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       notify.success(`تم تسجيل دفعة بقيمة ${formatDZD(params.amount)} بنجاح`);
       setIsPaymentModalOpen(false);
       setPaymentSupplier(null);
+      setTargetInvoiceIdForPayment(undefined);
     } catch (err) {
       console.error('Error recording supplier payment:', err);
       notify.error('حدث خطأ أثناء تسجيل الدفعة');
@@ -534,6 +579,10 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                         filtered.map(({ supplier, balance, overdue }: SupplierRow) => {
                           const contactPhone = supplier.phone || supplier.phoneSecondary;
                           const waUrl = generateSupplierWhatsAppLink(supplier);
+                          const invSummary = computeSupplierInvoicesSummary(
+                            globalSupplierInvoices,
+                            supplier.id
+                          );
 
                           return (
                             <tr
@@ -585,6 +634,11 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                                 ) : (
                                   <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-600/20">
                                     مدين
+                                  </span>
+                                )}
+                                {invSummary.overdueInvoices > 0 && (
+                                  <span className="block mt-1 text-[10px] font-bold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
+                                    ⚠️ {invSummary.overdueInvoices} فواتير متأخرة
                                   </span>
                                 )}
                               </td>
@@ -661,6 +715,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               recentDocs={[...docsOf(selected.id)].sort(
                 (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
               )}
+              invoices={globalSupplierInvoices}
               onEdit={() => {
                 setEditingSupplier(selected);
                 setIsFormModalOpen(true);
@@ -668,6 +723,12 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               onViewStatement={() => setView({ mode: 'statement', id: String(selected.id) })}
               onMakePayment={() => {
                 setPaymentSupplier(selected);
+                setTargetInvoiceIdForPayment(undefined);
+                setIsPaymentModalOpen(true);
+              }}
+              onPayInvoice={(invoiceId: string) => {
+                setPaymentSupplier(selected);
+                setTargetInvoiceIdForPayment(invoiceId);
                 setIsPaymentModalOpen(true);
               }}
               onReturnGoods={() => {
@@ -697,17 +758,20 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             editingSupplier={editingSupplier}
           />
 
-          {/* نافذة تسجيل سداد المورد السريعة */}
+          {/* نافذة تسجيل سداد المورد وسداد الفواتير المحددة (المرحلة 4) */}
           <SupplierPaymentModal
             isOpen={isPaymentModalOpen}
             onClose={() => {
               setIsPaymentModalOpen(false);
               setPaymentSupplier(null);
+              setTargetInvoiceIdForPayment(undefined);
             }}
             supplier={paymentSupplier}
             currentBalance={
               paymentSupplier ? computeBalanceFromDocs(docsOf(paymentSupplier.id)) : 0
             }
+            invoices={globalSupplierInvoices}
+            initialSelectedInvoiceId={targetInvoiceIdForPayment}
             onConfirmPayment={handleConfirmPayment}
           />
 
