@@ -1,5 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Search, User, UserPlus, DollarSign, Phone, MessageCircle, Undo2 } from 'lucide-react';
+import {
+  Search,
+  User,
+  UserPlus,
+  DollarSign,
+  Phone,
+  MessageCircle,
+  Undo2,
+  FileSpreadsheet,
+} from 'lucide-react';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useMigrateSupplierRefs } from './hooks/useMigrateSupplierRefs';
 import PurchaseOrdersTab from './PurchaseOrdersTab';
@@ -17,6 +26,7 @@ import {
   asDocType,
   type LedgerDocument,
 } from './utils/supplierLedger';
+import { exportSuppliersListToCSV } from './utils/exportSuppliersCsv';
 import { formatDZD } from '../../../shared/utils/format';
 import type { ErpDocument, Product } from '../../../shared/types';
 import { enqueue } from '../../../db/outbox';
@@ -327,6 +337,17 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     });
   }, [suppliers, docIndex]);
 
+  // تصدير جدول الموردين الإجمالي بملف Excel / CSV (المرحلة 3)
+  const handleExportSuppliers = () => {
+    try {
+      exportSuppliersListToCSV(suppliers, (s: Supplier) => computeBalanceFromDocs(docsOf(s.id)));
+      notify.success('تم تصدير قائمة الموردين بصيغة Excel/CSV بنجاح');
+    } catch (err) {
+      console.error('Failed to export suppliers list CSV:', err);
+      notify.error('فشل تصدير قائمة الموردين');
+    }
+  };
+
   // التصفية والبحث مع دعم فلاتر الـ KPIs
   const filtered = useMemo(() => {
     return rows.filter((r: SupplierRow) => {
@@ -452,6 +473,16 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportSuppliers}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-sm font-bold transition-all active:scale-95 shrink-0"
+                    title="تصدير بيانات وأرصدة الموردين بصيغة Excel / CSV"
+                  >
+                    <FileSpreadsheet size={16} className="text-emerald-600" />
+                    <span>تصدير Excel</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {

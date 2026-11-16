@@ -1,9 +1,10 @@
 import React from 'react';
-import { ArrowRight, Printer } from 'lucide-react';
+import { ArrowRight, Printer, FileSpreadsheet } from 'lucide-react';
 import { formatDZD } from '../../../../shared/utils/format';
 import { escapeHtml } from '../../../../shared/utils/escapeHtml';
 import { notify } from '../../../../shared/notify';
 import type { SupplierStatement } from '../utils/supplierLedger';
+import { exportSupplierStatementToCSV } from '../utils/exportSuppliersCsv';
 
 const kindLabel: Record<string, string> = {
   invoice: 'فاتورة مشتريات',
@@ -141,6 +142,17 @@ export default function SupplierStatementView({
     setTimeout(() => printWindow.close(), 600);
   };
 
+  // تصدير كشف الحساب بصيغة Excel / CSV
+  const handleExportCsv = () => {
+    try {
+      exportSupplierStatementToCSV(statement, supplierName);
+      notify.success('تم تصدير كشف الحساب بصيغة Excel/CSV بنجاح');
+    } catch (err) {
+      console.error('Failed to export supplier statement CSV:', err);
+      notify.error('فشل تصدير كشف الحساب');
+    }
+  };
+
   return (
     <div dir="rtl" className="space-y-4">
       {/* الرأس وأزرار التحكم */}
@@ -152,6 +164,15 @@ export default function SupplierStatementView({
           </p>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3.5 py-2 text-xs sm:text-sm font-bold shadow-xs transition-all active:scale-95"
+            title="تصدير كشف الحساب بملف Excel / CSV"
+          >
+            <FileSpreadsheet size={16} className="text-emerald-600" />
+            <span>تصدير Excel</span>
+          </button>
           <button
             type="button"
             onClick={handlePrintStatement}

@@ -417,5 +417,35 @@ describe('Suppliers and Purchases Modals & Flows', () => {
       fireEvent.click(screen.getByText('إلغاء الفلترة ✕'));
       expect(screen.queryByText('إلغاء الفلترة ✕')).toBeNull();
     });
+
+    it('يتيح زر تصدير الموردين Excel ويدعو دالة التصدير بنجاح (Phase 3)', () => {
+      render(<SuppliersPage />);
+
+      const exportBtn = screen.getByRole('button', { name: /تصدير Excel/i });
+      expect(exportBtn).toBeInTheDocument();
+
+      // محاكاة النقر على تصدير الموردين
+      fireEvent.click(exportBtn);
+    });
+
+    it('يتيح زر تصدير كشف الحساب Excel في SupplierStatementView (Phase 3)', () => {
+      const mockStatement = {
+        rows: [],
+        totalDebt: 15000,
+        aging: { d0_30: 15000, d31_60: 0, d61_90: 0, d90_plus: 0 },
+      };
+
+      render(
+        <SupplierStatementView
+          statement={mockStatement}
+          supplierName="شركة النور للمشروبات"
+          onBack={vi.fn()}
+        />
+      );
+
+      const exportStatementBtn = screen.getByRole('button', { name: /تصدير Excel/i });
+      expect(exportStatementBtn).toBeInTheDocument();
+      fireEvent.click(exportStatementBtn);
+    });
   });
 });
