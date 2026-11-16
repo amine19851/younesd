@@ -3,7 +3,7 @@ import { notify } from '../../../shared/notify';
 import type { Customer, LedgerEntry as StoreLedgerEntry } from '../../../shared/types';
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { UserPlus } from 'lucide-react';
+import { UserPlus, FileSpreadsheet } from 'lucide-react';
 import { CustomersList } from './components/CustomersList';
 import { DebtKPICards } from './components/DebtKPICards';
 import { QuickPaymentModal } from './components/QuickPaymentModal';
@@ -14,6 +14,7 @@ import { useStore, type AppState } from '../../../store/useStore';
 import { CustomersAPI } from '../../../api/client';
 import { db } from '../../../db/database';
 import type { LedgerEntry as CustomerLedgerEntry } from './components/CustomerLedger';
+import { exportCustomersListToCsv } from './utils/exportCustomersCsv';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -275,18 +276,28 @@ export default function CustomersModule({
           {/* صف البطاقات العلوية (KPI) */}
           <DebtKPICards customers={customers} />
 
-          {/* زر إضافة زبون */}
+          {/* زر إضافة زبون وتصدير الزبائن */}
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-black text-slate-800">سجل الزبائن</h2>
-            <button
-              onClick={() => {
-                setEditingCustomer(null);
-                setIsFormOpen(true);
-              }}
-              className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-xl shadow-lg shadow-blue-500/20 font-bold text-sm transition-all active:scale-95 cursor-pointer"
-            >
-              <UserPlus size={18} /> إضافة زبون جديد
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => exportCustomersListToCsv(customers)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl shadow-sm font-bold text-sm transition-all active:scale-95 cursor-pointer"
+                title="تصدير قائمة الزبائن والديون إلى Excel / CSV"
+              >
+                <FileSpreadsheet size={18} className="text-emerald-600" />
+                تصدير إلى Excel
+              </button>
+              <button
+                onClick={() => {
+                  setEditingCustomer(null);
+                  setIsFormOpen(true);
+                }}
+                className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-xl shadow-lg shadow-blue-500/20 font-bold text-sm transition-all active:scale-95 cursor-pointer"
+              >
+                <UserPlus size={18} /> إضافة زبون جديد
+              </button>
+            </div>
           </div>
 
           {/* جدول الزبائن (يأخذ عرض الشاشة بالكامل) */}

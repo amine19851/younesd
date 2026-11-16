@@ -19,6 +19,7 @@ import {
   Scale,
   MessageCircle,
   RotateCcw,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -38,6 +39,7 @@ import { notify } from '../../../../shared/notify';
 import { ReceiptVoucherModal } from './ReceiptVoucherModal';
 import { generateDebtReminderLink } from '../../../../utils/whatsapp';
 import { useStore } from '../../../../store/useStore';
+import { exportCustomerStatementToCsv } from '../utils/exportCustomersCsv';
 
 interface CustomerProfileProps {
   customer: Customer;
@@ -191,8 +193,15 @@ export const CustomerProfile = ({
 
         <div className="flex flex-wrap items-center gap-3">
           <button
+            onClick={() => exportCustomerStatementToCsv(customer, ledgerEntries)}
+            className="flex items-center justify-center gap-2 px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-2xl font-bold shadow-sm transition-all flex-1 sm:flex-none cursor-pointer"
+            title="تصدير كشف حساب الزبون إلى Excel / CSV"
+          >
+            <FileSpreadsheet size={18} className="text-emerald-600" /> تصدير كشف الحساب
+          </button>
+          <button
             onClick={() => onEdit(customer)}
-            className="flex items-center justify-center gap-2 px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded-2xl font-bold shadow-sm transition-all flex-1 sm:flex-none"
+            className="flex items-center justify-center gap-2 px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded-2xl font-bold shadow-sm transition-all flex-1 sm:flex-none cursor-pointer"
           >
             <Edit2 size={18} /> تعديل البيانات
           </button>
