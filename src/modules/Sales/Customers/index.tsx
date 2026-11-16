@@ -126,9 +126,10 @@ export default function CustomersModule({
             setSelectedCustomerId(null);
           }
           await db.customers.where('id').equals(id).delete();
-        } catch (err) {
+        } catch (err: unknown) {
           logger.error('Error deleting customer:', err);
-          notify.error('تعذر حذف الزبون');
+          const msg = (err as Error)?.message || 'تعذر حذف الزبون';
+          notify.error(msg);
         }
       }
     },

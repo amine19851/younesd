@@ -1,5 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { notify } from '../../../../shared/notify';
+import { useStore } from '../../../../store/useStore';
+import { generateDebtReminderLink } from '../../../../utils/whatsapp';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search,
@@ -70,6 +72,9 @@ export const CustomersList = ({
     return filteredCustomers.slice(start, start + itemsPerPage);
   }, [filteredCustomers, currentPage, itemsPerPage]);
 
+  const settings = useStore(state => state.settings);
+  const storeName = settings?.storeName?.trim() || 'SuperPOS';
+
   const sendWhatsAppReminder = (e: React.MouseEvent, cust: Customer) => {
     e.stopPropagation();
     if (!cust.phone) {
@@ -77,14 +82,7 @@ export const CustomersList = ({
       return;
     }
 
-    // Formatting phone number assuming Algerian format (+213)
-    let formattedPhone = cust.phone.replace(/[^0-9]/g, '');
-    if (formattedPhone.startsWith('0')) {
-      formattedPhone = '213' + formattedPhone.substring(1);
-    }
-
-    const message = `مرحباً ${cust.name}،\nنود تذكيركم بأن رصيد ديونكم الحالي هو: ${formatDZD(cust.debt)}.\nيُرجى تسوية الوضعية في أقرب وقت. شكراً لتفهمكم.`;
-    const whatsappUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(message)}`;
+    const whatsappUrl = generateDebtReminderLink(cust, storeName);
     window.open(whatsappUrl, '_blank');
   };
 

@@ -15,6 +15,7 @@ export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
     let totalReceivables = 0;
     let debtorsCount = 0;
     let blacklistedCount = 0;
+    let exceededLimitCount = 0;
     let nearLimitCount = 0;
 
     customers.forEach((c: Customer) => {
@@ -23,18 +24,33 @@ export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
         debtorsCount++;
       }
       if (c.blacklist) blacklistedCount++;
-      if (c.creditLimit !== null && c.creditLimit > 0 && (c.debt / c.creditLimit) * 100 >= 85) {
-        nearLimitCount++;
+      if (c.creditLimit !== null && c.creditLimit > 0) {
+        if (c.debt >= c.creditLimit) {
+          exceededLimitCount++;
+        } else if ((c.debt / c.creditLimit) * 100 >= 85) {
+          nearLimitCount++;
+        }
       }
     });
 
-    // Mock trend data for sparklines to make it look premium
-    const trendData = Array.from({ length: 10 }).map((_val, _i) => ({
-      // eslint-disable-next-line react-hooks/purity
-      val: Math.random() * 100 + 50,
+    // Deterministic sparkline trend derived from debtor amounts for React purity
+    const sampleDebts = customers
+      .map(c => c.debt || 0)
+      .filter(d => d > 0)
+      .slice(0, 10);
+    const baseCurve = [20, 35, 25, 45, 30, 60, 55, 70, 65, 85];
+    const trendData = baseCurve.map((fallback, idx) => ({
+      val: sampleDebts[idx] !== undefined ? sampleDebts[idx] : fallback,
     }));
 
-    return { totalReceivables, debtorsCount, blacklistedCount, nearLimitCount, trendData };
+    return {
+      totalReceivables,
+      debtorsCount,
+      blacklistedCount,
+      exceededLimitCount,
+      nearLimitCount,
+      trendData,
+    };
   }, [customers]);
 
   const cards = [
@@ -57,8 +73,8 @@ export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
       chartColor: '#4f46e5',
     },
     {
-      label: 'تجاوزوا الحد',
-      value: stats.nearLimitCount.toString(),
+      label: 'تجاوزوا سقف الكريدي',
+      value: stats.exceededLimitCount.toString(),
       icon: AlertTriangle,
       bg: 'bg-gradient-to-br from-amber-50 to-orange-50/50 border-amber-200/60',
       textColor: 'text-amber-700',

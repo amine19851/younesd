@@ -18,6 +18,7 @@ import {
   TrendingUp,
   Scale,
   MessageCircle,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -78,16 +79,22 @@ export const CustomerProfile = ({
   };
 
   // Calculations for stats
-  const { totalPurchases, totalPayments, chartData } = useMemo(() => {
+  const { totalPurchases, totalPayments, totalReturns, chartData } = useMemo(() => {
     let purchases = 0;
     let payments = 0;
+    let returns = 0;
 
     // Group by month for chart (mocking months based on entries or just last 6 records if not enough data)
     const groupedData: Record<string, { name: string; debt: number; pay: number }> = {};
 
     (ledgerEntries || []).forEach((e: LedgerEntry) => {
-      if (e.type === 'credit_sale') purchases += e.amount;
-      else payments += e.amount;
+      if (e.type === 'credit_sale') {
+        purchases += e.amount;
+      } else if (e.type === 'return_credit') {
+        returns += e.amount;
+      } else if (e.type === 'payment') {
+        payments += e.amount;
+      }
 
       const dateStr = e.date.split(' ')[0] || '';
       const month = dateStr.substring(0, 7) || 'Unknown'; // YYYY-MM
@@ -97,7 +104,7 @@ export const CustomerProfile = ({
       }
       if (e.type === 'credit_sale') {
         groupedData[month].debt += e.amount;
-      } else {
+      } else if (e.type === 'payment') {
         groupedData[month].pay += e.amount;
       }
     });
@@ -112,7 +119,12 @@ export const CustomerProfile = ({
       ];
     }
 
-    return { totalPurchases: purchases, totalPayments: payments, chartData: chartDataArray };
+    return {
+      totalPurchases: purchases,
+      totalPayments: payments,
+      totalReturns: returns,
+      chartData: chartDataArray,
+    };
   }, [ledgerEntries]);
 
   // Credit Limit Calculations
@@ -318,6 +330,16 @@ export const CustomerProfile = ({
                 {formatDZD(totalPayments)}
               </span>
             </div>
+            {totalReturns > 0 && (
+              <div className="flex flex-col gap-1 p-3 bg-amber-50/50 rounded-xl border border-amber-100">
+                <div className="flex items-center gap-2 text-amber-700 font-bold text-xs">
+                  <RotateCcw size={14} className="text-amber-500" /> إجمالي المرتجعات الدائنة
+                </div>
+                <span className="font-mono font-black text-amber-600 text-xl pl-6">
+                  {formatDZD(totalReturns)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -430,6 +452,7 @@ export const CustomerProfile = ({
                 ) : (
                   ledgerEntries.map((entry: LedgerEntry, i: number) => {
                     const isSale = entry.type === 'credit_sale';
+                    const isReturn = entry.type === 'return_credit';
                     return (
                       <motion.tr
                         key={entry.id}
@@ -448,11 +471,19 @@ export const CustomerProfile = ({
                             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-black border ${
                               isSale
                                 ? 'bg-rose-50 text-rose-600 border-rose-100'
-                                : 'bg-emerald-50 text-emerald-600 border-emerald-100'
+                                : isReturn
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-600 border-emerald-100'
                             }`}
                           >
-                            {isSale ? <ShoppingCart size={14} /> : <ArrowDownRight size={14} />}
-                            {isSale ? 'شراء بالكريدي' : 'تسديد دفعة'}
+                            {isSale ? (
+                              <ShoppingCart size={14} />
+                            ) : isReturn ? (
+                              <RotateCcw size={14} />
+                            ) : (
+                              <ArrowDownRight size={14} />
+                            )}
+                            {isSale ? 'شراء بالكريدي' : isReturn ? 'مرتجع بالكريدي' : 'تسديد دفعة'}
                           </span>
                         </td>
                         <td className="p-4 text-center">
@@ -538,7 +569,9 @@ export const CustomerProfile = ({
                           </div>
                         </td>
                         <td
-                          className={`p-4 text-center font-mono font-black text-base ${isSale ? 'text-rose-600' : 'text-emerald-600'}`}
+                          className={`p-4 text-center font-mono font-black text-base ${
+                            isSale ? 'text-rose-600' : isReturn ? 'text-amber-600' : 'text-emerald-600'
+                          }`}
                         >
                           {`${isSale ? '+' : '-'}${formatDZD(entry.amount)}`}
                         </td>
