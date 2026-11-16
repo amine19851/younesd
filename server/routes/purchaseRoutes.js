@@ -15,8 +15,8 @@ const crypto = require('crypto');
 // ==========================================
 // POST /api/purchase
 // ==========================================
-router.post('/purchase', requireRole('admin'), (req, res) => {
-  const { products, items, idempotencyKey, supplierId } = req.body;
+router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
+  const { products, items, idempotencyKey, supplierId, location: defaultLocation } = req.body;
   const productsList = products || items;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
   if (!productsList || !Array.isArray(productsList))
@@ -55,8 +55,11 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
       }
 
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
-      const updateProductStmt = db.prepare(
+      const updateShopProductStmt = db.prepare(
         'UPDATE products SET buyPrice=?, shopStock=?, expiryBatches=? WHERE id=?'
+      );
+      const updateWarehouseProductStmt = db.prepare(
+        'UPDATE products SET buyPrice=?, warehouseStock=?, expiryBatches=? WHERE id=?'
       );
 
       productsList.forEach(p => {
@@ -85,17 +88,40 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
         incomingBatches.forEach(b => {
           if (!mergedBatches.some(mb => mb.batchNo === b.batchNo)) mergedBatches.push(b);
         });
+        if (
+          p.batchNumber &&
+          p.expiryDate &&
+          !mergedBatches.some(mb => mb.batchNo === p.batchNumber)
+        ) {
+          mergedBatches.push({
+            batchNo: p.batchNumber,
+            qty: qtyAdded,
+            expiryDate: p.expiryDate,
+          });
+        }
 
-        updateProductStmt.run(
-          p.buyPrice,
-          existing.shopStock + qtyAdded,
-          JSON.stringify(mergedBatches),
-          existing.id
-        );
+        const targetLoc =
+          p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
+        if (targetLoc === 'warehouse') {
+          updateWarehouseProductStmt.run(
+            p.buyPrice,
+            (existing.warehouseStock || 0) + qtyAdded,
+            JSON.stringify(mergedBatches),
+            existing.id
+          );
+        } else {
+          updateShopProductStmt.run(
+            p.buyPrice,
+            (existing.shopStock || 0) + qtyAdded,
+            JSON.stringify(mergedBatches),
+            existing.id
+          );
+        }
+
         if (qtyAdded > 0) {
           dbModule.recordStockLedgerEntry(db, {
             productId: existing.id,
-            location: 'shop',
+            location: targetLoc,
             qtyChange: qtyAdded,
             valuationRate: p.buyPrice || 0,
             voucherType: 'Purchase Receipt',
@@ -233,6 +259,182 @@ router.post('/purchase', requireRole('admin'), (req, res) => {
         return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
     }
     res.status(500).json({ error: 'Transaction Failed', details: error.message });
+  }
+});
+
+// ==========================================
+// POST /api/supplier-invoices
+// ==========================================
+router.post('/supplier-invoices', requireRole('admin', 'manager'), (req, res) => {
+  const idempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+  if (idempotencyKey) {
+    const seen = idem.findOp(idempotencyKey);
+    if (seen) {
+      return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
+    }
+  }
+
+  try {
+    const {
+      id = 'INV-' + crypto.randomUUID(),
+      supplierId,
+      poId,
+      purchaseOrderId,
+      invoiceNumber,
+      date = new Date().toISOString(),
+      dueDate,
+      totalAmount = 0,
+      totalAmountCents,
+      paidAmount = 0,
+      paidAmountCents,
+      status = 'غير مدفوعة',
+      items = [],
+      notes = '',
+    } = req.body || {};
+
+    if (!supplierId) {
+      return res.status(400).json({ success: false, error: 'supplierId is required' });
+    }
+
+    const resolvedTotalCents =
+      typeof totalAmountCents === 'number'
+        ? Math.round(totalAmountCents)
+        : toCents(Number(totalAmount) || 0);
+    const resolvedPaidCents =
+      typeof paidAmountCents === 'number'
+        ? Math.round(paidAmountCents)
+        : toCents(Number(paidAmount) || 0);
+    const resolvedDueCents = Math.max(0, resolvedTotalCents - resolvedPaidCents);
+
+    let savedInvoice;
+    db.transaction(() => {
+      const supExists = db.prepare('SELECT id FROM suppliers WHERE id = ?').get(String(supplierId));
+      if (!supExists) {
+        db.prepare(
+          'INSERT OR IGNORE INTO suppliers (id, name, status, balanceCents) VALUES (?, ?, ?, 0)'
+        ).run(String(supplierId), String(req.body?.supplierName || 'مورد'), 'active');
+      }
+
+      const rawPoId = poId || purchaseOrderId || null;
+      let validPoId = null;
+      if (rawPoId) {
+        const poExists = db
+          .prepare('SELECT id FROM purchase_orders WHERE id = ?')
+          .get(String(rawPoId));
+        if (poExists) validPoId = String(rawPoId);
+      }
+
+      const metaNotes = JSON.stringify({
+        invoiceNumber: invoiceNumber || id,
+        poId: rawPoId,
+        dueDate: dueDate || null,
+        notes: notes || '',
+      });
+
+      db.prepare(
+        `INSERT OR REPLACE INTO supplier_invoices
+          (id, supplierId, purchaseOrderId, date, status, totalAmountCents, paidAmountCents, dueAmountCents, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        String(id),
+        String(supplierId),
+        validPoId,
+        String(date),
+        String(status),
+        resolvedTotalCents,
+        resolvedPaidCents,
+        resolvedDueCents,
+        metaNotes
+      );
+
+      if (Array.isArray(items) && items.length > 0) {
+        db.prepare('DELETE FROM supplier_invoice_items WHERE invoiceId = ?').run(String(id));
+        const insertItem = db.prepare(
+          `INSERT INTO supplier_invoice_items
+            (id, invoiceId, productId, productName, quantity, unitPriceCents, discountCents, lineTotalCents)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        for (const it of items) {
+          const qty = Number(it.qty ?? it.quantity ?? 1) || 1;
+          const unitCents =
+            typeof it.unitPriceCents === 'number'
+              ? Math.round(it.unitPriceCents)
+              : toCents(Number(it.unitPrice ?? it.buyPrice ?? 0) || 0);
+          const discCents = typeof it.discountCents === 'number' ? Math.round(it.discountCents) : 0;
+          const lineCents = Math.max(0, Math.round(qty * unitCents) - discCents);
+          const numericProdId = Number(it.productId ?? it.id);
+          const validProdId = Number.isInteger(numericProdId) && numericProdId > 0 ? numericProdId : null;
+          insertItem.run(
+            'SII-' + crypto.randomUUID(),
+            String(id),
+            validProdId,
+            String(it.productName || it.name || 'صنف'),
+            qty,
+            unitCents,
+            discCents,
+            lineCents
+          );
+        }
+      }
+
+      savedInvoice = db.prepare('SELECT * FROM supplier_invoices WHERE id = ?').get(String(id));
+      if (idempotencyKey) {
+        idem.recordOp(idempotencyKey, JSON.stringify({ invoice: savedInvoice }));
+      }
+    })();
+
+    return res.json({ success: true, invoice: savedInvoice });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ==========================================
+// POST /api/supplier-invoices/:id/payment
+// ==========================================
+router.post('/supplier-invoices/:id/payment', requireRole('admin', 'manager'), (req, res) => {
+  const idempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+  if (idempotencyKey) {
+    const seen = idem.findOp(idempotencyKey);
+    if (seen) {
+      return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
+    }
+  }
+
+  try {
+    const invoiceId = String(req.params.id);
+    const { allocatedAmount, newPaidAmount, newStatus } = req.body || {};
+
+    let updatedInvoice = null;
+    db.transaction(() => {
+      const existing = db
+        .prepare('SELECT * FROM supplier_invoices WHERE id = ?')
+        .get(invoiceId);
+      if (existing) {
+        const nextPaidCents =
+          newPaidAmount !== undefined
+            ? toCents(Number(newPaidAmount) || 0)
+            : (existing.paidAmountCents || 0) + toCents(Number(allocatedAmount) || 0);
+        const nextDueCents = Math.max(0, (existing.totalAmountCents || 0) - nextPaidCents);
+        const resolvedStatus =
+          newStatus || (nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة');
+
+        db.prepare(
+          `UPDATE supplier_invoices
+           SET paidAmountCents = ?, dueAmountCents = ?, status = ?
+           WHERE id = ?`
+        ).run(nextPaidCents, nextDueCents, resolvedStatus, invoiceId);
+
+        updatedInvoice = db.prepare('SELECT * FROM supplier_invoices WHERE id = ?').get(invoiceId);
+      }
+      if (idempotencyKey) {
+        idem.recordOp(idempotencyKey, JSON.stringify({ invoice: updatedInvoice }));
+      }
+    })();
+
+    return res.json({ success: true, invoice: updatedInvoice });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 

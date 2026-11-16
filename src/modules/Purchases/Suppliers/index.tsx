@@ -266,12 +266,38 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
       await setSupplierReturns([returnDoc, ...supplierReturns]);
 
-      await enqueue({
-        endpoint: '/api/supplier-returns',
-        method: 'POST',
-        payload: returnDoc,
-        idempotencyKey: `SUP-RET-${returnDoc.id}-${Date.now()}`,
-      });
+      const detailsObj =
+        returnDoc.details &&
+        typeof returnDoc.details === 'object' &&
+        !Array.isArray(returnDoc.details)
+          ? (returnDoc.details as {
+              items?: Array<{ productId?: string | number; qty: number; unitPrice: number }>;
+            })
+          : {};
+      const returnAmount = returnDoc.total || returnDoc.amount || 0;
+
+      if (returnDoc.supplierId) {
+        await enqueue({
+          endpoint: `/api/suppliers/${returnDoc.supplierId}/return`,
+          method: 'POST',
+          payload: {
+            id: returnDoc.id,
+            amount: returnAmount,
+            amountCents: Math.round(returnAmount * 100),
+            reference: returnDoc.reference,
+            location: 'warehouse',
+            items: Array.isArray(detailsObj.items)
+              ? detailsObj.items.map(it => ({
+                  productId: it.productId,
+                  qty: it.qty,
+                  buyPrice: it.unitPrice,
+                  location: 'warehouse',
+                }))
+              : [],
+          },
+          idempotencyKey: `SUP-RET-${returnDoc.id}`,
+        });
+      }
     } catch (err) {
       console.error('Error recording supplier return:', err);
       throw err;

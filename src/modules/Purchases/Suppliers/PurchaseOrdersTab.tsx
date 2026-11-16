@@ -261,6 +261,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       qtyAdded: number;
       batchNumber?: string;
       expiryDate?: string;
+      location?: 'warehouse' | 'shop';
     }> = [];
 
     order.items.forEach((item: PurchaseOrderItem) => {
@@ -297,6 +298,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           qtyAdded: item.qty,
           batchNumber: batchNo,
           expiryDate: item.expiryDate,
+          location: 'warehouse',
         });
       }
     });
@@ -311,6 +313,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         method: 'POST',
         payload: {
           supplierId: order.supplierId,
+          location: 'warehouse',
           products: purchaseProductsPayload,
           idempotencyKey: `RECV-${order.id}-${Date.now()}`,
         },
@@ -456,6 +459,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         qtyAdded: number;
         batchNumber?: string;
         expiryDate?: string;
+        location?: 'warehouse' | 'shop';
       }> = [];
 
       newPoItems.forEach((item: NewPoItem) => {
@@ -489,6 +493,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             qtyAdded: item.qty,
             batchNumber: batchNo,
             expiryDate: item.expiryDate || undefined,
+            location: 'warehouse',
           });
         }
       });
@@ -502,6 +507,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           method: 'POST',
           payload: {
             supplierId: selectedSupplier.id,
+            location: 'warehouse',
             products: purchaseProductsPayload,
             idempotencyKey: newPoId,
           },

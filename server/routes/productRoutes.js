@@ -183,6 +183,30 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
       }
 
       if (existingId) {
+        const existingProd = db
+          .prepare('SELECT expiryBatches, buyPrice FROM products WHERE id = ?')
+          .get(existingId);
+        let mergedBatches = [];
+        try {
+          mergedBatches =
+            typeof existingProd?.expiryBatches === 'string'
+              ? JSON.parse(existingProd.expiryBatches || '[]')
+              : existingProd?.expiryBatches || [];
+        } catch {
+          mergedBatches = [];
+        }
+        const incomingBatches = Array.isArray(p.expiryBatches) ? p.expiryBatches : [];
+        for (const b of incomingBatches) {
+          if (b && b.batchNo && b.expiryDate) {
+            const idx = mergedBatches.findIndex(mb => mb.batchNo === b.batchNo);
+            if (idx >= 0) {
+              mergedBatches[idx] = b;
+            } else {
+              mergedBatches.push(b);
+            }
+          }
+        }
+
         db.prepare(
           `
           UPDATE products SET 
@@ -191,7 +215,7 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
             buyPrice = COALESCE(?, buyPrice), sellPrice = COALESCE(?, sellPrice), creditPrice = COALESCE(?, creditPrice),
             wholesalePrice = COALESCE(?, wholesalePrice), semiWholesalePrice = COALESCE(?, semiWholesalePrice),
             shopStock = shopStock + ?, warehouseStock = warehouseStock + ?, minStock = COALESCE(?, minStock),
-            status = COALESCE(?, status), imageUrl = COALESCE(?, imageUrl), updated_at = datetime('now')
+            expiryBatches = ?, status = COALESCE(?, status), imageUrl = COALESCE(?, imageUrl), updated_at = datetime('now')
           WHERE id = ?
         `
         ).run(
@@ -208,11 +232,20 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           p.shopStock || 0,
           p.warehouseStock || 0,
           p.minStock,
+          JSON.stringify(mergedBatches),
           p.status,
           p.imageUrl,
           existingId
         );
         newProductId = existingId;
+        if (incomingBatches.length > 0) {
+          syncProductBatches(
+            db,
+            existingId,
+            mergedBatches,
+            p.buyPrice ?? existingProd?.buyPrice ?? 0
+          );
+        }
       } else {
         const stmt = db.prepare(`
           INSERT INTO products (
@@ -448,7 +481,7 @@ router.delete('/products/:id', requireRole('admin'), (req, res) => {
 // GET /api/products/:id/batches
 router.get(
   '/products/:id/batches',
-  requireRole('admin'),
+  requireRole('admin', 'manager', 'cashier'),
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const batches = db
@@ -545,7 +578,7 @@ router.delete(
 // GET /api/batches/expiring
 router.get(
   '/batches/expiring',
-  requireRole('admin'),
+  requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const days = parseInt(req.query.days) || 30;
     const cutoff = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);

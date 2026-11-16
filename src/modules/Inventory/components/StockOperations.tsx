@@ -32,6 +32,7 @@ type BulkItem = {
 };
 
 type InventoryAdjustmentResponse = {
+  ok?: boolean;
   success?: boolean;
   product?: Product;
   error?: string;
@@ -176,7 +177,7 @@ export function StockOperations() {
       })) as InventoryAdjustmentResponse;
 
       setSuccessMsg(true);
-      if (result && result.success && result.product) {
+      if (result && (result.success || result.ok) && result.product) {
         await upsertProduct(result.product);
       }
       setTimeout(() => {
