@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Search, User, UserPlus, DollarSign, Phone, MessageCircle } from 'lucide-react';
+import { Search, User, UserPlus, DollarSign, Phone, MessageCircle, Undo2 } from 'lucide-react';
 import { useStore, type AppState } from '../../../store/useStore';
 import { useMigrateSupplierRefs } from './hooks/useMigrateSupplierRefs';
 import PurchaseOrdersTab from './PurchaseOrdersTab';
 import SupplierProfile from './components/SupplierProfile';
 import { SupplierFormModal } from './components/SupplierFormModal';
 import { SupplierPaymentModal } from './components/SupplierPaymentModal';
+import { SupplierReturnModal } from './components/SupplierReturnModal';
 import type { Supplier, SupplierInvoice } from '../../../data/procurementTypes';
 import SupplierStatementView from './components/SupplierStatement';
 import {
@@ -17,7 +18,7 @@ import {
   type LedgerDocument,
 } from './utils/supplierLedger';
 import { formatDZD } from '../../../shared/utils/format';
-import type { ErpDocument } from '../../../shared/types';
+import type { ErpDocument, Product } from '../../../shared/types';
 import { enqueue } from '../../../db/outbox';
 import { notify } from '../../../shared/notify';
 import { generateSupplierWhatsAppLink } from '../../../utils/whatsapp';
@@ -42,17 +43,22 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const setDocuments = useStore((s: AppState) => s.setDocuments);
   const globalSupplierInvoices = useStore((s: AppState) => s.supplierInvoices) as SupplierInvoice[];
   const supplierReturns = useStore((s: AppState) => s.supplierReturns) as ErpDocument[];
+  const setSupplierReturns = useStore((s: AppState) => s.setSupplierReturns);
+  const products = useStore((s: AppState) => s.products) as Product[];
+  const updateProductsDelta = useStore((s: AppState) => s.updateProductsDelta);
 
   const [view, setView] = useState<View>({ mode: 'list' });
   const [tab, setTab] = useState<'suppliers' | 'purchaseOrders'>('suppliers');
   const [search, setSearch] = useState('');
   const [kpiFilter, setKpiFilter] = useState<'all' | 'withDebt' | 'overdue'>('all');
 
-  // حالة النوافذ المنبثقة للموردين والسداد
+  // حالة النوافذ المنبثقة للموردين والسداد والمرتجعات
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [paymentSupplier, setPaymentSupplier] = useState<Supplier | null>(null);
+  const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
+  const [returnSupplierId, setReturnSupplierId] = useState<string | number | undefined>(undefined);
 
   // حفظ أو تعديل مورد
   const handleSaveSupplier = async (data: Partial<Supplier>) => {
@@ -193,6 +199,27 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     } catch (err) {
       console.error('Error recording supplier payment:', err);
       notify.error('حدث خطأ أثناء تسجيل الدفعة');
+    }
+  };
+
+  // تسجيل وحفظ وصل إرجاع بضاعة لمورد (المرحلة 2)
+  const handleSaveSupplierReturn = async (returnDoc: ErpDocument, updatedProducts: Product[]) => {
+    try {
+      if (updatedProducts.length > 0) {
+        updateProductsDelta(updatedProducts);
+      }
+
+      await setSupplierReturns([returnDoc, ...supplierReturns]);
+
+      await enqueue({
+        endpoint: '/api/supplier-returns',
+        method: 'POST',
+        payload: returnDoc,
+        idempotencyKey: `SUP-RET-${returnDoc.id}-${Date.now()}`,
+      });
+    } catch (err) {
+      console.error('Error recording supplier return:', err);
+      throw err;
     }
   };
 
@@ -424,17 +451,32 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingSupplier(null);
-                    setIsFormModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-100 transition-all active:scale-95 shrink-0"
-                >
-                  <UserPlus size={17} />
-                  <span>مورد جديد</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReturnSupplierId(undefined);
+                      setIsReturnModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-sm font-bold transition-all active:scale-95 shrink-0"
+                    title="تسجيل وصل إرجاع بضاعة لمورد وخصمها من حسابه والمخزون"
+                  >
+                    <Undo2 size={16} />
+                    <span>إرجاع بضاعة</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingSupplier(null);
+                      setIsFormModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-100 transition-all active:scale-95 shrink-0"
+                  >
+                    <UserPlus size={17} />
+                    <span>مورد جديد</span>
+                  </button>
+                </div>
               </div>
 
               {/* جدول الموردين */}
@@ -597,6 +639,10 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 setPaymentSupplier(selected);
                 setIsPaymentModalOpen(true);
               }}
+              onReturnGoods={() => {
+                setReturnSupplierId(selected.id);
+                setIsReturnModalOpen(true);
+              }}
               onBack={() => setView({ mode: 'list' })}
             />
           )}
@@ -632,6 +678,19 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               paymentSupplier ? computeBalanceFromDocs(docsOf(paymentSupplier.id)) : 0
             }
             onConfirmPayment={handleConfirmPayment}
+          />
+
+          {/* نافذة تسجيل وصل إرجاع بضاعة لمورد (المرحلة 2) */}
+          <SupplierReturnModal
+            isOpen={isReturnModalOpen}
+            onClose={() => {
+              setIsReturnModalOpen(false);
+              setReturnSupplierId(undefined);
+            }}
+            suppliers={suppliers}
+            products={products}
+            initialSupplierId={returnSupplierId}
+            onSaveReturn={handleSaveSupplierReturn}
           />
         </>
       )}

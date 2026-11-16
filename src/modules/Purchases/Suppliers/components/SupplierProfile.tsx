@@ -11,6 +11,7 @@ import {
   MessageCircle,
   Building2,
   FileSpreadsheet,
+  Undo2,
 } from 'lucide-react';
 import { formatDZD } from '../../../../shared/utils/format';
 import { generateSupplierWhatsAppLink } from '../../../../utils/whatsapp';
@@ -25,6 +26,7 @@ interface Props {
   onEdit: () => void;
   onViewStatement: () => void;
   onMakePayment: () => void;
+  onReturnGoods?: () => void;
   onBack?: () => void;
 }
 
@@ -48,6 +50,7 @@ export default function SupplierProfile({
   onEdit,
   onViewStatement,
   onMakePayment,
+  onReturnGoods,
   onBack,
 }: Props) {
   const limit = supplier.creditLimit ?? 0;
@@ -120,6 +123,18 @@ export default function SupplierProfile({
               <MessageCircle size={14} className="text-emerald-600" />
               <span>واتساب</span>
             </a>
+          )}
+
+          {onReturnGoods && (
+            <button
+              type="button"
+              onClick={onReturnGoods}
+              className="flex items-center gap-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3.5 py-2 text-xs sm:text-sm font-bold transition-all active:scale-95"
+              title="إرجاع بضاعة لهذا المورد وخصمها من حسابه والمخزون"
+            >
+              <Undo2 size={16} />
+              <span>إرجاع بضاعة</span>
+            </button>
           )}
 
           <button
