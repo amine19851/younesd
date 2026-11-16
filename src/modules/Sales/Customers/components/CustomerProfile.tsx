@@ -63,6 +63,48 @@ export const CustomerProfile = ({
     null
   );
   const [isReconciling, setIsReconciling] = useState(false);
+  const [ledgerTypeFilter, setLedgerTypeFilter] = useState<
+    'all' | 'credit_sale' | 'payment' | 'return_credit'
+  >('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  const filteredLedgerEntries = useMemo(() => {
+    return (ledgerEntries || []).filter((entry: LedgerEntry) => {
+      if (ledgerTypeFilter !== 'all' && entry.type !== ledgerTypeFilter) {
+        return false;
+      }
+      const entryDate = entry.date ? entry.date.slice(0, 10) : '';
+      if (startDate && entryDate < startDate) {
+        return false;
+      }
+      if (endDate && entryDate > endDate) {
+        return false;
+      }
+      return true;
+    });
+  }, [ledgerEntries, ledgerTypeFilter, startDate, endDate]);
+
+  const setDateShortcut = (type: 'today' | '7days' | 'month' | 'all') => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (type === 'today') {
+      setStartDate(today);
+      setEndDate(today);
+    } else if (type === '7days') {
+      const d = new Date();
+      d.setDate(d.getDate() - 7);
+      setStartDate(d.toISOString().slice(0, 10));
+      setEndDate(today);
+    } else if (type === 'month') {
+      const now = new Date();
+      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+      setStartDate(firstDay);
+      setEndDate(today);
+    } else {
+      setStartDate('');
+      setEndDate('');
+    }
+  };
 
   const handleReconcile = async () => {
     try {
@@ -193,7 +235,7 @@ export const CustomerProfile = ({
 
         <div className="flex flex-wrap items-center gap-3">
           <button
-            onClick={() => exportCustomerStatementToCsv(customer, ledgerEntries)}
+            onClick={() => exportCustomerStatementToCsv(customer, filteredLedgerEntries)}
             className="flex items-center justify-center gap-2 px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-2xl font-bold shadow-sm transition-all flex-1 sm:flex-none cursor-pointer"
             title="تصدير كشف حساب الزبون إلى Excel / CSV"
           >
@@ -429,10 +471,80 @@ export const CustomerProfile = ({
 
       {/* ── جدول سجل الحركات (Detailed Transactions Table) ── */}
       <div className="bg-white/80 border border-slate-200 rounded-3xl shadow-sm flex flex-col overflow-hidden">
-        <div className="p-5 border-b border-slate-200 bg-slate-50/50">
-          <h3 className="text-lg font-black text-slate-800">
-            التفاصيل الكاملة للعمليات (كشف الحساب)
-          </h3>
+        <div className="p-5 border-b border-slate-200 bg-slate-50/50 flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-black text-slate-800">
+                التفاصيل الكاملة للعمليات (كشف الحساب)
+              </h3>
+              <p className="text-xs font-bold text-slate-400 mt-0.5">
+                عرض {filteredLedgerEntries.length} من أصل {ledgerEntries.length} حركة مسجلة
+              </p>
+            </div>
+
+            {/* فلتر نوع الحركة */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 hide-scrollbar bg-slate-100 p-1.5 rounded-xl text-xs font-bold">
+              {[
+                { id: 'all', label: 'كافة العمليات' },
+                { id: 'credit_sale', label: 'شراء بالكريدي' },
+                { id: 'payment', label: 'تسديد نقدي' },
+                { id: 'return_credit', label: 'مرتجع كريدي' },
+              ].map(t => (
+                <button
+                  key={t.id}
+                  onClick={() => setLedgerTypeFilter(t.id as typeof ledgerTypeFilter)}
+                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                    ledgerTypeFilter === t.id
+                      ? 'bg-white text-indigo-700 shadow-sm font-black'
+                      : 'text-slate-600 hover:bg-slate-200/50'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* فلتر التاريخ وأزرار الاختصارات */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/60 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-500">الفترة:</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  aria-label="من تاريخ"
+                  value={startDate}
+                  onChange={e => setStartDate(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-700 font-mono font-bold text-xs outline-none focus:border-indigo-400"
+                />
+                <span className="text-slate-400 font-bold">إلى</span>
+                <input
+                  type="date"
+                  aria-label="إلى تاريخ"
+                  value={endDate}
+                  onChange={e => setEndDate(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-slate-700 font-mono font-bold text-xs outline-none focus:border-indigo-400"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {[
+                { id: 'today', label: 'اليوم' },
+                { id: '7days', label: 'آخر 7 أيام' },
+                { id: 'month', label: 'هذا الشهر' },
+                { id: 'all', label: 'الكل' },
+              ].map(s => (
+                <button
+                  key={s.id}
+                  onClick={() => setDateShortcut(s.id as 'today' | '7days' | 'month' | 'all')}
+                  className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-md font-bold text-[11px] transition-colors cursor-pointer"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="overflow-x-auto custom-scrollbar pb-6">
@@ -449,17 +561,21 @@ export const CustomerProfile = ({
             </thead>
             <tbody className="divide-y divide-slate-100/80">
               <AnimatePresence>
-                {(ledgerEntries || []).length === 0 ? (
+                {filteredLedgerEntries.length === 0 ? (
                   <tr>
                     <td colSpan={6}>
                       <div className="flex flex-col items-center justify-center py-20 text-slate-400 gap-3">
                         <Receipt size={56} className="opacity-20" />
-                        <p className="font-bold text-lg">لا توجد حركات مسجلة لهذا الزبون</p>
+                        <p className="font-bold text-lg">
+                          {(ledgerEntries || []).length === 0
+                            ? 'لا توجد حركات مسجلة لهذا الزبون'
+                            : 'لا توجد حركات مطابقة لشروط الفلترة المحددة'}
+                        </p>
                       </div>
                     </td>
                   </tr>
                 ) : (
-                  ledgerEntries.map((entry: LedgerEntry, i: number) => {
+                  filteredLedgerEntries.map((entry: LedgerEntry, i: number) => {
                     const isSale = entry.type === 'credit_sale';
                     const isReturn = entry.type === 'return_credit';
                     return (
