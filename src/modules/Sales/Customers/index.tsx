@@ -9,6 +9,7 @@ import { DebtKPICards } from './components/DebtKPICards';
 import { QuickPaymentModal } from './components/QuickPaymentModal';
 import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfile } from './components/CustomerProfile';
+import { ReceiptVoucherModal } from './components/ReceiptVoucherModal';
 import { useStore, type AppState } from '../../../store/useStore';
 import { CustomersAPI } from '../../../api/client';
 import { db } from '../../../db/database';
@@ -69,6 +70,12 @@ export default function CustomersModule({
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [receiptDocument, setReceiptDocument] = useState<{
+    id: string;
+    date: string;
+    amount: number;
+  } | null>(null);
+  const [isReceiptOpen, setIsReceiptOpen] = useState(false);
 
   // حركات الزبون المحدد
   const [ledgerEntries, setLedgerEntries] = useState<CustomerLedgerEntry[]>([]);
@@ -169,7 +176,12 @@ export default function CustomersModule({
   );
 
   const handleConfirmPayment = useCallback(
-    (customerId: string | number, amount: number, customIdempotencyKey?: string) => {
+    (
+      customerId: string | number,
+      amount: number,
+      customIdempotencyKey?: string,
+      shouldPrintReceipt?: boolean
+    ) => {
       const customer = customers.find(c => c.id === customerId);
       if (!customer) return Promise.reject(new Error('الزبون غير موجود'));
       const idempotencyKey = customIdempotencyKey || uuid();
@@ -217,6 +229,25 @@ export default function CustomersModule({
             notify.success(
               `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
             );
+
+            if (shouldPrintReceipt) {
+              const docId =
+                _res &&
+                typeof _res === 'object' &&
+                'document' in _res &&
+                _res.document &&
+                typeof _res.document === 'object' &&
+                'id' in _res.document
+                  ? String((_res.document as { id: string | number }).id)
+                  : `REC-${Date.now().toString().slice(-6)}`;
+
+              setReceiptDocument({
+                id: docId,
+                date: new Date().toISOString(),
+                amount,
+              });
+              setIsReceiptOpen(true);
+            }
           } catch (localErr) {
             logger.error('Error updating local state/db after successful payment:', localErr);
             setIsPaymentOpen(false);
@@ -301,6 +332,16 @@ export default function CustomersModule({
         }}
         onSave={handleSaveCustomer}
         editingCustomer={editingCustomer}
+      />
+
+      <ReceiptVoucherModal
+        isOpen={isReceiptOpen}
+        onClose={() => {
+          setIsReceiptOpen(false);
+          setReceiptDocument(null);
+        }}
+        document={receiptDocument}
+        customerName={selectedCustomer?.name || ''}
       />
     </div>
   );
