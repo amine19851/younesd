@@ -12,17 +12,14 @@ describe('Stage 4 Audit Fixes: Sync Engine, Offline ID Reconciliation & Mobile C
   describe('1. Customer Offline ID Mapping (TMP-CUST-... -> server ID)', () => {
     it('returns idMap when POST /api/customers receives a TMP-CUST- temporary ID', async () => {
       const tmpId = 'TMP-CUST-998877';
-      const res = await request(app)
-        .post('/api/customers')
-        .set('x-test-role', 'manager')
-        .send({
-          id: tmpId,
-          name: 'زبون مضاف دون اتصال',
-          phone: '0550112299',
-          debt: 0,
-          creditLimit: 20000,
-          idempotencyKey: 'idem-stage4-cust-tmp-1',
-        });
+      const res = await request(app).post('/api/customers').set('x-test-role', 'manager').send({
+        id: tmpId,
+        name: 'زبون مضاف دون اتصال',
+        phone: '0550112299',
+        debt: 0,
+        creditLimit: 20000,
+        idempotencyKey: 'idem-stage4-cust-tmp-1',
+      });
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
@@ -117,23 +114,18 @@ describe('Stage 4 Audit Fixes: Sync Engine, Offline ID Reconciliation & Mobile C
     });
 
     it('excludes soft-deleted products from GET /api/mobile/pull', async () => {
-      const prodRes = await request(app)
-        .post('/api/products')
-        .set('x-test-role', 'admin')
-        .send({
-          name: 'منتج محذوف للاختبار',
-          barcode: '6130000009998',
-          category: 'عام',
-          buyPrice: 100,
-          sellPrice: 150,
-          shopStock: 0,
-        });
+      const prodRes = await request(app).post('/api/products').set('x-test-role', 'admin').send({
+        name: 'منتج محذوف للاختبار',
+        barcode: '6130000009998',
+        category: 'عام',
+        buyPrice: 100,
+        sellPrice: 150,
+        shopStock: 0,
+      });
       const deletedId = prodRes.body.product.id;
       db.prepare("UPDATE products SET status = 'deleted' WHERE id = ?").run(deletedId);
 
-      const pullRes = await request(app)
-        .get('/api/mobile/pull')
-        .set('x-test-role', 'admin');
+      const pullRes = await request(app).get('/api/mobile/pull').set('x-test-role', 'admin');
       expect(pullRes.status).toBe(200);
       const found = pullRes.body.data.products.find(p => p.barcode === '6130000009998');
       expect(found).toBeUndefined();

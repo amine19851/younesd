@@ -5,15 +5,12 @@ describe('Stage 3 Audit Fixes: Inventory, FEFO Batches, Purchases & Suppliers', 
   describe('1. Supplier Invoices & Payment Allocation Endpoints (/api/supplier-invoices)', () => {
     it('persists supplier invoice and items and updates paid/due status on payment allocation', async () => {
       // Create supplier
-      const supRes = await request(app)
-        .post('/api/suppliers')
-        .set('x-test-role', 'manager')
-        .send({
-          id: 'SUP-STAGE3-1',
-          name: 'مؤسسة التوريد الجزائري',
-          phone: '0550998877',
-          creditLimitCents: 50000000,
-        });
+      const supRes = await request(app).post('/api/suppliers').set('x-test-role', 'manager').send({
+        id: 'SUP-STAGE3-1',
+        name: 'مؤسسة التوريد الجزائري',
+        phone: '0550998877',
+        creditLimitCents: 50000000,
+      });
       expect(supRes.status).toBe(200);
 
       // Create supplier invoice via /api/supplier-invoices
@@ -69,19 +66,16 @@ describe('Stage 3 Audit Fixes: Inventory, FEFO Batches, Purchases & Suppliers', 
   describe('2. Purchase Location Parity (warehouseStock vs shopStock) & Supplier Return FEFO', () => {
     it('adds stock to warehouseStock when location="warehouse" and deducts FEFO + warehouseStock on supplier return', async () => {
       // Create product with 10 shopStock and 20 warehouseStock
-      const prodRes = await request(app)
-        .post('/api/products')
-        .set('x-test-role', 'admin')
-        .send({
-          name: 'حليب مجفف 500غ',
-          barcode: '6130003332221',
-          category: 'ألبان',
-          buyPrice: 400,
-          sellPrice: 500,
-          shopStock: 10,
-          warehouseStock: 20,
-          minStock: 5,
-        });
+      const prodRes = await request(app).post('/api/products').set('x-test-role', 'admin').send({
+        name: 'حليب مجفف 500غ',
+        barcode: '6130003332221',
+        category: 'ألبان',
+        buyPrice: 400,
+        sellPrice: 500,
+        shopStock: 10,
+        warehouseStock: 20,
+        minStock: 5,
+      });
       expect(prodRes.status).toBe(200);
       const productId = prodRes.body.product.id;
 
@@ -137,7 +131,9 @@ describe('Stage 3 Audit Fixes: Inventory, FEFO Batches, Purchases & Suppliers', 
 
       // Verify FEFO batch was also deducted from 30 to 20 (2000 cents)
       const batchRow = db
-        .prepare('SELECT quantityCents FROM product_batches WHERE productId = ? AND batchNumber = ?')
+        .prepare(
+          'SELECT quantityCents FROM product_batches WHERE productId = ? AND batchNumber = ?'
+        )
         .get(productId, 'BATCH-S3-01');
       expect(batchRow).toBeDefined();
       expect(batchRow.quantityCents).toBe(2000);
@@ -146,19 +142,16 @@ describe('Stage 3 Audit Fixes: Inventory, FEFO Batches, Purchases & Suppliers', 
 
   describe('3. Bulk Reconciliation (/api/inventory/reconcile) Accounting & Session Audit', () => {
     it('records inventory_adjustments, double-entry ledger rows, and audit logs during bulk reconcile', async () => {
-      const prodRes = await request(app)
-        .post('/api/products')
-        .set('x-test-role', 'admin')
-        .send({
-          name: 'معكرونة 500غ',
-          barcode: '6130004443331',
-          category: 'عجائن',
-          buyPrice: 60,
-          sellPrice: 85,
-          shopStock: 20,
-          warehouseStock: 10,
-          minStock: 5,
-        });
+      const prodRes = await request(app).post('/api/products').set('x-test-role', 'admin').send({
+        name: 'معكرونة 500غ',
+        barcode: '6130004443331',
+        category: 'عجائن',
+        buyPrice: 60,
+        sellPrice: 85,
+        shopStock: 20,
+        warehouseStock: 10,
+        minStock: 5,
+      });
       const productId = prodRes.body.product.id;
 
       const sessionId = 'BULK-TEST-SESSION-S3';

@@ -214,12 +214,7 @@ describe('QuickPaymentModal (AF-02)', () => {
     fireEvent.click(printBtn);
 
     await waitFor(() => {
-      expect(onConfirmPayment).toHaveBeenCalledWith(
-        'c-test-1',
-        2500,
-        expect.any(String),
-        true
-      );
+      expect(onConfirmPayment).toHaveBeenCalledWith('c-test-1', 2500, expect.any(String), true);
     });
   });
 });

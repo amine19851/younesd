@@ -1,5 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { UserPlus, Phone, MapPin, StickyNote, Shield, AlertTriangle, Building2 } from 'lucide-react';
+import {
+  UserPlus,
+  Phone,
+  MapPin,
+  StickyNote,
+  Shield,
+  AlertTriangle,
+  Building2,
+} from 'lucide-react';
 import type { Customer } from '../../../../shared/types';
 import { Modal } from '../../../../shared/components/Modal';
 import { notify } from '../../../../shared/notify';
@@ -314,7 +322,10 @@ export const CustomerFormModal = ({
       </div>
 
       {/* Footer */}
-      <div className="p-6 bg-slate-50/80 border-t border-slate-200 flex justify-end gap-3" dir="rtl">
+      <div
+        className="p-6 bg-slate-50/80 border-t border-slate-200 flex justify-end gap-3"
+        dir="rtl"
+      >
         <button
           type="button"
           onClick={onClose}

@@ -115,9 +115,7 @@ export const QuickPaymentModal = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-xl font-black text-slate-800 tracking-tight">
-                  تسوية الديون
-                </h2>
+                <h2 className="text-xl font-black text-slate-800 tracking-tight">تسوية الديون</h2>
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
                   نقداً (كاش)
                 </span>
@@ -239,7 +237,9 @@ export const QuickPaymentModal = ({
             <div className="relative z-10 flex flex-col gap-5">
               {/* Top Status */}
               <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-center overflow-hidden">
-                <h3 className="text-xs font-bold text-slate-500 mb-3">الوضعية المالية للزبون حالياً</h3>
+                <h3 className="text-xs font-bold text-slate-500 mb-3">
+                  الوضعية المالية للزبون حالياً
+                </h3>
                 {cDebt > 0 ? (
                   <div className="bg-rose-50 p-4 rounded-xl border border-rose-100 flex items-center justify-between">
                     <div className="flex flex-col">
@@ -264,7 +264,9 @@ export const QuickPaymentModal = ({
                   </div>
                 ) : (
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-center">
-                    <p className="font-black text-base text-slate-600">الحساب مسوّى بالكامل (صفر دج)</p>
+                    <p className="font-black text-base text-slate-600">
+                      الحساب مسوّى بالكامل (صفر دج)
+                    </p>
                   </div>
                 )}
               </div>

@@ -363,7 +363,8 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), (req, res) =>
           const discCents = typeof it.discountCents === 'number' ? Math.round(it.discountCents) : 0;
           const lineCents = Math.max(0, Math.round(qty * unitCents) - discCents);
           const numericProdId = Number(it.productId ?? it.id);
-          const validProdId = Number.isInteger(numericProdId) && numericProdId > 0 ? numericProdId : null;
+          const validProdId =
+            Number.isInteger(numericProdId) && numericProdId > 0 ? numericProdId : null;
           insertItem.run(
             'SII-' + crypto.randomUUID(),
             String(id),
@@ -407,9 +408,7 @@ router.post('/supplier-invoices/:id/payment', requireRole('admin', 'manager'), (
 
     let updatedInvoice = null;
     db.transaction(() => {
-      const existing = db
-        .prepare('SELECT * FROM supplier_invoices WHERE id = ?')
-        .get(invoiceId);
+      const existing = db.prepare('SELECT * FROM supplier_invoices WHERE id = ?').get(invoiceId);
       if (existing) {
         const nextPaidCents =
           newPaidAmount !== undefined
@@ -417,7 +416,8 @@ router.post('/supplier-invoices/:id/payment', requireRole('admin', 'manager'), (
             : (existing.paidAmountCents || 0) + toCents(Number(allocatedAmount) || 0);
         const nextDueCents = Math.max(0, (existing.totalAmountCents || 0) - nextPaidCents);
         const resolvedStatus =
-          newStatus || (nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة');
+          newStatus ||
+          (nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة');
 
         db.prepare(
           `UPDATE supplier_invoices

@@ -12,7 +12,9 @@ const {
 describe('Stage 1 Audit Fixes: Backend Security, RBAC, SSRF & Data Integrity', () => {
   beforeEach(() => {
     // Ensure remote lock is reset before each test
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('posRemoteLocked', 'false')").run();
+    db.prepare(
+      "INSERT OR REPLACE INTO settings (key, value) VALUES ('posRemoteLocked', 'false')"
+    ).run();
   });
 
   describe('1. Customer RBAC for Cashiers & Algerian Tax Fields (NIF, NIS, RC, ART)', () => {
@@ -55,9 +57,7 @@ describe('Stage 1 Audit Fixes: Backend Security, RBAC, SSRF & Data Integrity', (
       expect(updateRes.body.customer.rc).toBe('16/00-1234567B20'); // preserved
 
       // Cashier can GET /api/customers
-      const listRes = await request(app)
-        .get('/api/customers')
-        .set('x-test-role', 'cashier');
+      const listRes = await request(app).get('/api/customers').set('x-test-role', 'cashier');
       expect(listRes.status).toBe(200);
       expect(Array.isArray(listRes.body)).toBe(true);
 
@@ -137,19 +137,18 @@ describe('Stage 1 Audit Fixes: Backend Security, RBAC, SSRF & Data Integrity', (
 
   describe('3. Users Routes Role & Status Validation', () => {
     it('rejects invalid roles and invalid statuses in /api/users', async () => {
-      const badCreate = await request(app)
-        .post('/api/users')
-        .set('x-test-role', 'admin')
-        .send({
-          username: 'hacker_user',
-          password: 'password123',
-          role: 'super_root_hacker',
-        });
+      const badCreate = await request(app).post('/api/users').set('x-test-role', 'admin').send({
+        username: 'hacker_user',
+        password: 'password123',
+        role: 'super_root_hacker',
+      });
       expect(badCreate.status).toBe(400);
       expect(badCreate.body.code).toBe('INVALID_ROLE');
 
       const info = db
-        .prepare('INSERT INTO app_users (username, password_hash, role, status) VALUES (?, ?, ?, ?)')
+        .prepare(
+          'INSERT INTO app_users (username, password_hash, role, status) VALUES (?, ?, ?, ?)'
+        )
         .run(`valid_u_${Date.now()}`, 'hash', 'cashier', 'active');
 
       const badUpdateStatus = await request(app)
@@ -250,9 +249,7 @@ describe('Stage 1 Audit Fixes: Backend Security, RBAC, SSRF & Data Integrity', (
       expect(res.body.success).toBe(true);
       expect(res.body.imported).toBe(1);
 
-      const importedCust = db
-        .prepare('SELECT * FROM customers WHERE phone = ?')
-        .get(uniquePhone);
+      const importedCust = db.prepare('SELECT * FROM customers WHERE phone = ?').get(uniquePhone);
       expect(importedCust).toBeDefined();
       expect(importedCust.name).toBe('زبون مستورد تجريبي');
       expect(importedCust.creditLimit).toBe(25000);

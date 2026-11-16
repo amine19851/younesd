@@ -137,14 +137,7 @@ describe('Stage 2 Audit Fixes: Financial Core, POS Checkout, Shifts & Returns', 
       expect(overWithdraw.availableCashCents).toBe(150000);
 
       // Withdraw 1000 DA (100,000 cents) -> succeeds, leaving 500 DA (50,000 cents)
-      const firstWithdraw = recordCashEvent(
-        shiftDb,
-        actor,
-        shiftId,
-        'cash_out',
-        100000,
-        'سحب أول'
-      );
+      const firstWithdraw = recordCashEvent(shiftDb, actor, shiftId, 'cash_out', 100000, 'سحب أول');
       expect(firstWithdraw.ok).toBe(true);
 
       // Attempting another 600 DA (60,000 cents) withdrawal MUST fail because only 500 DA remains!
@@ -246,7 +239,9 @@ describe('Stage 2 Audit Fixes: Financial Core, POS Checkout, Shifts & Returns', 
 
       // Verify customer's creditBalance in DB is now 20 DA (2000 cents)
       const updatedCustomer = db
-        .prepare('SELECT creditBalance, creditBalanceCents, currentDebt, currentDebtCents FROM customers WHERE id = ?')
+        .prepare(
+          'SELECT creditBalance, creditBalanceCents, currentDebt, currentDebtCents FROM customers WHERE id = ?'
+        )
         .get(customerId);
       expect(updatedCustomer.creditBalance).toBe(20);
       expect(updatedCustomer.creditBalanceCents).toBe(2000);
@@ -254,9 +249,7 @@ describe('Stage 2 Audit Fixes: Financial Core, POS Checkout, Shifts & Returns', 
 
       // Verify ledger has matching AccountsReceivable credit of 20 DA
       const arLedger = db
-        .prepare(
-          "SELECT * FROM ledger WHERE documentRef = ? AND account = 'AccountsReceivable'"
-        )
+        .prepare("SELECT * FROM ledger WHERE documentRef = ? AND account = 'AccountsReceivable'")
         .get(checkoutRes.body.document.id);
       expect(arLedger).toBeDefined();
       expect(arLedger.credit).toBe(20);
@@ -325,7 +318,9 @@ describe('Stage 2 Audit Fixes: Financial Core, POS Checkout, Shifts & Returns', 
       expect(cancelRes.invoice.status).toBe('cancelled');
 
       const custAfter = db
-        .prepare('SELECT lifetimeValue, lifetimeValueCents, currentDebtCents FROM customers WHERE id = ?')
+        .prepare(
+          'SELECT lifetimeValue, lifetimeValueCents, currentDebtCents FROM customers WHERE id = ?'
+        )
         .get(customerId);
       expect(custAfter.lifetimeValue).toBe(0);
       expect(custAfter.lifetimeValueCents).toBe(0);

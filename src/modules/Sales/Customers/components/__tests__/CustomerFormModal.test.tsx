@@ -17,13 +17,7 @@ describe('CustomerFormModal Component', () => {
     const onSave = vi.fn();
     const onClose = vi.fn();
 
-    render(
-      <CustomerFormModal
-        isOpen={true}
-        onClose={onClose}
-        onSave={onSave}
-      />
-    );
+    render(<CustomerFormModal isOpen={true} onClose={onClose} onSave={onSave} />);
 
     expect(screen.getByText('إضافة زبون جديد')).toBeDefined();
 
@@ -39,13 +33,7 @@ describe('CustomerFormModal Component', () => {
     const onSave = vi.fn();
     const onClose = vi.fn();
 
-    render(
-      <CustomerFormModal
-        isOpen={true}
-        onClose={onClose}
-        onSave={onSave}
-      />
-    );
+    render(<CustomerFormModal isOpen={true} onClose={onClose} onSave={onSave} />);
 
     const nameInput = screen.getByPlaceholderText('مثال: محمد بن عبد الله');
     fireEvent.change(nameInput, { target: { value: 'عمي إبراهيم' } });

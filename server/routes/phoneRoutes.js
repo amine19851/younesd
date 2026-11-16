@@ -75,9 +75,11 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
     const { text } = req.body;
     if (!text) return res.status(400).json({ success: false, error: 'No text' });
     if (!genAI || typeof genAI.getGenerativeModel !== 'function') {
-      return res
-        .status(503)
-        .json({ success: false, code: 'AI_NOT_CONFIGURED', error: 'خدمة الذكاء الاصطناعي غير مفعلة' });
+      return res.status(503).json({
+        success: false,
+        code: 'AI_NOT_CONFIGURED',
+        error: 'خدمة الذكاء الاصطناعي غير مفعلة',
+      });
     }
 
     const geminiModelName = getGeminiModelName ? getGeminiModelName() : 'gemini-1.5-flash';
@@ -151,8 +153,7 @@ function isPosRemoteLocked(dbInstance = db) {
 
 router.post('/phone/remote-lock', requireRole('admin'), (req, res) => {
   const currentLocked = isPosRemoteLocked(db);
-  isPOSLocked =
-    typeof req.body?.locked === 'boolean' ? req.body.locked : !currentLocked;
+  isPOSLocked = typeof req.body?.locked === 'boolean' ? req.body.locked : !currentLocked;
   try {
     db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
       'posRemoteLocked',
@@ -177,9 +178,11 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
     const { query } = req.body;
     if (!query) return res.status(400).json({ success: false, error: 'لا يوجد سؤال.' });
     if (!genAI || typeof genAI.getGenerativeModel !== 'function') {
-      return res
-        .status(503)
-        .json({ success: false, code: 'AI_NOT_CONFIGURED', error: 'خدمة الذكاء الاصطناعي غير مفعلة' });
+      return res.status(503).json({
+        success: false,
+        code: 'AI_NOT_CONFIGURED',
+        error: 'خدمة الذكاء الاصطناعي غير مفعلة',
+      });
     }
 
     const products = db

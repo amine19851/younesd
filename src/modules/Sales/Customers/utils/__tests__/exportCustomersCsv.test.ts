@@ -26,10 +26,10 @@ describe('exportCustomersCsv utils', () => {
     });
 
     it('sanitizes potential formula injection characters with leading single quote', () => {
-      expect(escapeCsvField('=1+2')).toBe("\"'=1+2\"");
-      expect(escapeCsvField('+213555')).toBe("\"'+213555\"");
-      expect(escapeCsvField('-100')).toBe("\"'-100\"");
-      expect(escapeCsvField('@admin')).toBe("\"'@admin\"");
+      expect(escapeCsvField('=1+2')).toBe('"\'=1+2"');
+      expect(escapeCsvField('+213555')).toBe('"\'+213555"');
+      expect(escapeCsvField('-100')).toBe('"\'-100"');
+      expect(escapeCsvField('@admin')).toBe('"\'@admin"');
     });
   });
 

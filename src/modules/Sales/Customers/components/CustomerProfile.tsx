@@ -695,7 +695,11 @@ export const CustomerProfile = ({
                         </td>
                         <td
                           className={`p-4 text-center font-mono font-black text-base ${
-                            isSale ? 'text-rose-600' : isReturn ? 'text-amber-600' : 'text-emerald-600'
+                            isSale
+                              ? 'text-rose-600'
+                              : isReturn
+                                ? 'text-amber-600'
+                                : 'text-emerald-600'
                           }`}
                         >
                           {`${isSale ? '+' : '-'}${formatDZD(entry.amount)}`}

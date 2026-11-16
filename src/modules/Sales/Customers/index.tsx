@@ -205,7 +205,9 @@ export default function CustomersModule({
             });
             setEditingCustomer(null);
             setIsFormOpen(false);
-            notify.success('تم تحديث بيانات الزبون محلياً وستتم المزامنة تلقائياً عند عودة الاتصال');
+            notify.success(
+              'تم تحديث بيانات الزبون محلياً وستتم المزامنة تلقائياً عند عودة الاتصال'
+            );
             return;
           } else {
             const newCustomer: Customer = {

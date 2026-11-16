@@ -9,17 +9,14 @@ describe('Stage 5 Audit Fixes: Treasury, Fixed Assets Depreciation, Profit Repor
       const today = getTodayAlgiers();
 
       // Create product (cost 100 DA, sell 150 DA)
-      const prodRes = await request(app)
-        .post('/api/products')
-        .set('x-test-role', 'admin')
-        .send({
-          name: 'شوكولاتة بالحليب 100غ',
-          barcode: '6130006667771',
-          category: 'حلويات',
-          buyPrice: 100,
-          sellPrice: 150,
-          shopStock: 50,
-        });
+      const prodRes = await request(app).post('/api/products').set('x-test-role', 'admin').send({
+        name: 'شوكولاتة بالحليب 100غ',
+        barcode: '6130006667771',
+        category: 'حلويات',
+        buyPrice: 100,
+        sellPrice: 150,
+        shopStock: 50,
+      });
       expect(prodRes.status).toBe(200);
       const productId = prodRes.body.product.id;
 
@@ -40,14 +37,11 @@ describe('Stage 5 Audit Fixes: Treasury, Fixed Assets Depreciation, Profit Repor
       expect(saleRes.status).toBe(200);
 
       // 2. Create supplier and record a 5000 DA supplier return
-      await request(app)
-        .post('/api/suppliers')
-        .set('x-test-role', 'manager')
-        .send({
-          id: 'SUP-STAGE5-1',
-          name: 'مورد الشوكولاتة',
-          creditLimitCents: 50000000,
-        });
+      await request(app).post('/api/suppliers').set('x-test-role', 'manager').send({
+        id: 'SUP-STAGE5-1',
+        name: 'مورد الشوكولاتة',
+        creditLimitCents: 50000000,
+      });
 
       const supRetRes = await request(app)
         .post('/api/suppliers/SUP-STAGE5-1/return')
