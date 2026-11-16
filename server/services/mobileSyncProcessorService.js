@@ -41,9 +41,9 @@ function processSyncEvent(event) {
           throw new Error(`Invalid counted quantity: ${payload ? payload.counted : 'empty'}`);
         }
 
-        // Insert into pending_mobile_counts
+        // Insert into pending_mobile_counts (idempotent on event_id)
         const insertCount = db.prepare(`
-          INSERT INTO pending_mobile_counts 
+          INSERT OR IGNORE INTO pending_mobile_counts 
             (event_id, device_id, barcode, counted_quantity, status, created_at)
           VALUES (?, ?, ?, ?, 'pending', CAST(strftime('%s', 'now') AS INTEGER))
         `);

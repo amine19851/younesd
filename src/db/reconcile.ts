@@ -132,11 +132,13 @@ export async function reconcileTable<T, Key>(
   const dexieInstance = (table as any).db || db;
   try {
     const executePurge = async () => {
-      // Preserve pending offline entities (temporary IDs like tmp_...)
+      // Preserve pending offline entities (temporary IDs like tmp_..., TMP-CUST-..., PO-tmp_...)
       const localItems = typeof table.toArray === 'function' ? await table.toArray() : [];
       const pendingOfflineItems = localItems.filter(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (it: any) => typeof it?.id === 'string' && it.id.startsWith('tmp_')
+        (it: any) =>
+          typeof it?.id === 'string' &&
+          (it.id.startsWith('tmp_') || it.id.startsWith('TMP-') || it.id.includes('tmp_'))
       );
       if (typeof table.clear === 'function') {
         await table.clear();

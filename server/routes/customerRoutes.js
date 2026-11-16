@@ -88,7 +88,11 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
       formattedCust = { ...newCust, debt: newCust.currentDebt, blacklist: !!newCust.blacklist };
       delete formattedCust.currentDebt;
 
-      if (c.id && typeof c.id === 'string' && c.id.startsWith('tmp_')) {
+      if (
+        c.id &&
+        typeof c.id === 'string' &&
+        (c.id.startsWith('tmp_') || c.id.startsWith('TMP-') || c.id.includes('tmp_'))
+      ) {
         idMap[c.id] = newCustId;
       }
       if (c.idempotencyKey) {
@@ -97,7 +101,7 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
     })();
 
     const allCustomers = db
-      .prepare('SELECT * FROM customers')
+      .prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'")
       .all()
       .map(c => {
         const out = { ...c, debt: c.currentDebt, blacklist: !!c.blacklist };
@@ -370,7 +374,10 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager', 'cashier')
 
       idem.record(idempotencyKey, docId);
     })();
-    io.emit('customers_updated', db.prepare('SELECT * FROM customers').all());
+    io.emit(
+      'customers_updated',
+      db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
+    );
     io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
     io.emit(
       'ledger_updated',

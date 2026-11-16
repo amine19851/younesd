@@ -1206,10 +1206,16 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       io.emit('products_delta', updatedProducts);
     }
     if (resultDoc?.metadata?.customerId) {
-      io.emit('customers_updated');
+      io.emit(
+        'customers_updated',
+        db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
+      );
     }
-    io.emit('documents_updated');
-    io.emit('ledger_updated');
+    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
     if (typeof broadcastLiveTicker === 'function') {
       broadcastLiveTicker();
     }

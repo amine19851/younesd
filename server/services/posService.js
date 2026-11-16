@@ -693,6 +693,12 @@ function createSale(payload, ctx) {
     })();
 
     io.emit('products_delta', changedProducts);
+    if (customerId) {
+      io.emit(
+        'customers_updated',
+        db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
+      );
+    }
     if (broadcastLiveTicker) broadcastLiveTicker();
     io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
     io.emit(

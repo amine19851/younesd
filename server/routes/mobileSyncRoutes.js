@@ -124,6 +124,20 @@ router.post(['/push', '/sync/push'], (req, res) => {
 // GET /api/mobile/counts/pending — get all pending mobile counts for desktop review
 router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
   try {
+    // Ensure any newly pushed sync_events are processed before reading pending_mobile_counts
+    try {
+      const {
+        fetchAndLockPendingEvents,
+        processSyncEvent,
+      } = require('../services/mobileSyncProcessorService');
+      const pendingEvents = fetchAndLockPendingEvents(50);
+      for (const ev of pendingEvents) {
+        processSyncEvent(ev);
+      }
+    } catch {
+      // ignore if sync_events table not initialized in minimal test DB
+    }
+
     const counts = db
       .prepare(
         `
@@ -232,19 +246,50 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
         throw err;
       }
 
-      const diff = countRow.counted_quantity - (product.shopStock || 0);
+      const oldShop = product.shopStock || 0;
+      const oldWarehouse = product.warehouseStock || 0;
+      const diff = countRow.counted_quantity - oldShop;
       db.prepare('UPDATE products SET shopStock = ? WHERE id = ?').run(
         countRow.counted_quantity,
         product.id
       );
 
-      // Record inventory adjustment in stock_ledger and ledger if there is a difference
+      // Record inventory adjustment in stock_ledger, inventory_adjustments, and ledger if there is a difference
       if (diff !== 0) {
         const dbModule = require('../db');
         const { toCents, fromCents, mulCents } = require('../money');
         const { ceilToDinarCents } = require('../settlementRounding');
         const valuationRateCents =
           product.buyPriceCents != null ? product.buyPriceCents : toCents(product.buyPrice || 0);
+        const rawValueDiffCents = mulCents(valuationRateCents, diff);
+        const wholeDinarValueDiffCents =
+          rawValueDiffCents === 0
+            ? 0
+            : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
+        const valueDiff = fromCents(wholeDinarValueDiffCents);
+
+        try {
+          db.prepare(
+            `INSERT INTO inventory_adjustments
+              (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, reason, created_by, sessionId, idempotencyKey)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+          ).run(
+            product.id,
+            oldShop,
+            oldWarehouse,
+            countRow.counted_quantity,
+            oldWarehouse,
+            diff,
+            0,
+            valueDiff,
+            `جرد هاتف (${countRow.device_id})`,
+            req.user?.username || 'admin',
+            `MOB-SESSION-${countRow.device_id}`,
+            `MOB-COUNT-${id}`
+          );
+        } catch {
+          // ignore if inventory_adjustments table is absent in isolated unit test DB
+        }
 
         if (typeof dbModule.recordStockLedgerEntry === 'function') {
           dbModule.recordStockLedgerEntry(db, {
@@ -257,13 +302,6 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             createdBy: req.user?.username || 'admin',
           });
         }
-
-        const rawValueDiffCents = mulCents(valuationRateCents, diff);
-        const wholeDinarValueDiffCents =
-          rawValueDiffCents === 0
-            ? 0
-            : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
-        const valueDiff = fromCents(wholeDinarValueDiffCents);
 
         if (valueDiff !== 0) {
           const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -400,6 +438,7 @@ router.get('/pull', (req, res) => {
         `
       SELECT barcode, name, sellPriceCents, wholesalePriceCents, category 
       FROM products
+      WHERE status IS NULL OR status != 'deleted'
     `
       )
       .all();

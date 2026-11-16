@@ -57,11 +57,11 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
 
         const [assetsRes, loansRes, expRes, tplRes, suppRes] = await Promise.all([
-          fetch(getApiBase() + '/api/assets', { headers }),
-          fetch(getApiBase() + '/api/loans', { headers }),
-          fetch(getApiBase() + '/api/expenses', { headers }),
-          fetch(getApiBase() + '/api/expense-templates', { headers }),
-          fetch(getApiBase() + '/api/suppliers', { headers }),
+          fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/expense-templates', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
         ]);
 
         if (assetsRes.ok) {
@@ -97,8 +97,8 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
         const [prodRes, suppRes] = await Promise.all([
-          fetch(getApiBase() + '/api/products', { headers }),
-          fetch(getApiBase() + '/api/suppliers', { headers }),
+          fetch(getApiBase() + '/api/products', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
         ]);
         if (prodRes.ok) {
           const products = (await prodRes.json()) as Product[];
@@ -137,10 +137,28 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       removeProduct(deletedId);
     });
 
-    socket.on('customers_updated', async (allCustomers: Customer[]) => {
-      const rec = await reconcileCustomers(allCustomers);
-      if (rec.success) {
-        setCustomers(Array.isArray(allCustomers) ? allCustomers.map(parseCustomer) : []);
+    socket.on('customers_updated', async (allCustomers?: Customer[]) => {
+      try {
+        let list = allCustomers;
+        if (!Array.isArray(list)) {
+          const token = getApiToken();
+          const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+          const res = await fetch(getApiBase() + '/api/customers', {
+            headers,
+            credentials: 'include',
+          });
+          if (res.ok) {
+            list = (await res.json()) as Customer[];
+          }
+        }
+        if (Array.isArray(list)) {
+          const rec = await reconcileCustomers(list);
+          if (rec.success) {
+            setCustomers(list.map(parseCustomer));
+          }
+        }
+      } catch (err) {
+        logger.error('Failed to process customers_updated event', err);
       }
     });
 
@@ -157,9 +175,27 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       triggerSyncUpdate();
     });
 
-    socket.on('documents_updated', (allDocs: ErpDocument[]) => {
-      setDocuments(allDocs);
-      triggerSyncUpdate();
+    socket.on('documents_updated', async (allDocs?: ErpDocument[]) => {
+      if (Array.isArray(allDocs)) {
+        setDocuments(allDocs);
+        triggerSyncUpdate();
+      } else {
+        try {
+          const token = getApiToken();
+          const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+          const res = await fetch(getApiBase() + '/api/documents', {
+            headers,
+            credentials: 'include',
+          });
+          if (res.ok) {
+            const docs = (await res.json()) as ErpDocument[];
+            if (Array.isArray(docs)) setDocuments(docs);
+          }
+        } catch {
+          /* ignore */
+        }
+        triggerSyncUpdate();
+      }
     });
 
     // 🚀 الهاتف المرافق (Flutter)
@@ -171,9 +207,27 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       window.dispatchEvent(new CustomEvent('phone_scan_ocr_invoice', { detail: invoiceDraft }));
     });
 
-    socket.on('ledger_updated', (updatedLedger: LedgerEntry[]) => {
-      setLedger(updatedLedger);
-      triggerSyncUpdate();
+    socket.on('ledger_updated', async (updatedLedger?: LedgerEntry[]) => {
+      if (Array.isArray(updatedLedger)) {
+        setLedger(updatedLedger);
+        triggerSyncUpdate();
+      } else {
+        try {
+          const token = getApiToken();
+          const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+          const res = await fetch(getApiBase() + '/api/ledger', {
+            headers,
+            credentials: 'include',
+          });
+          if (res.ok) {
+            const ledgerRows = (await res.json()) as LedgerEntry[];
+            if (Array.isArray(ledgerRows)) setLedger(ledgerRows);
+          }
+        } catch {
+          /* ignore */
+        }
+        triggerSyncUpdate();
+      }
     });
 
     socket.on('remote_lock', (data: { locked: boolean }) => {
