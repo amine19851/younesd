@@ -4,7 +4,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const { db } = require('../db');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -12,7 +12,7 @@ const router = express.Router();
 router.use(requireAuth);
 
 // GET /api/mobile/tables/active — dine-in orders currently open
-router.get('/tables/active', (req, res) => {
+router.get('/tables/active', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const rows = db
       .prepare(
@@ -44,7 +44,7 @@ router.get('/tables/active', (req, res) => {
 // resolved server-side from products.sellPriceCents for every line item.
 // Idempotency: pass `x-idempotency-key` (or `idempotency-key`) header to
 // safely retry without creating duplicate orders.
-router.post('/orders', (req, res) => {
+router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const { tableId, items, orderType } = req.body || {};
     const idempotencyKey = req.get('x-idempotency-key') || req.get('idempotency-key');
@@ -134,7 +134,7 @@ router.post('/orders', (req, res) => {
 });
 
 // GET /api/mobile/inventory/:barcode — fast stock/price lookup for scanning
-router.get('/inventory/:barcode', (req, res) => {
+router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const { barcode } = req.params;
     const product = db

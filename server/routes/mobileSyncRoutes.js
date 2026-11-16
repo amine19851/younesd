@@ -28,7 +28,12 @@ function verifyDeviceToken(device, req) {
     return false;
   }
   const hash = crypto.createHash('sha256').update(String(rawToken)).digest('hex');
-  return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(device.auth_token_hash));
+  const hashBuf = Buffer.from(hash);
+  const storedBuf = Buffer.from(String(device.auth_token_hash));
+  if (hashBuf.length !== storedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(hashBuf, storedBuf);
 }
 
 router.post('/register', requireRole('admin'), (req, res) => {
@@ -370,6 +375,7 @@ router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) =>
 router.get('/pull', (req, res) => {
   try {
     const device_id = (req.query.device_id || req.headers['x-device-id'] || '').toString();
+    let verifiedDevice = false;
     if (device_id) {
       const device = db
         .prepare('SELECT is_active, auth_token_hash FROM mobile_devices WHERE device_id = ?')
@@ -380,6 +386,13 @@ router.get('/pull', (req, res) => {
       if (device && !verifyDeviceToken(device, req)) {
         return res.status(401).json({ error: 'Invalid or missing device credentials' });
       }
+      if (device) {
+        verifiedDevice = true;
+      }
+    }
+
+    if (process.env.NODE_ENV === 'production' && !req.user && !verifiedDevice) {
+      return res.status(401).json({ error: 'Device authentication required' });
     }
 
     const products = db

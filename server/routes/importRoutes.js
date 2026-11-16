@@ -15,9 +15,7 @@ const router = express.Router();
 router.post('/products', requireRole('admin'), (req, res) => {
   const { products } = req.body;
   if (!Array.isArray(products) || products.length === 0) {
-    return res
-      .status(400)
-      .json({ error: 'Ù…ØµÙÙˆÙØ© Ø§Ù„Ù…Ù†ØªØ¬Ø§Øª ÙØ§Ø±ØºØ© Ø£Ùˆ ØºÙŠØ± ØµØ§Ù„Ø­Ø©' });
+    return res.status(400).json({ error: 'مصفوفة المنتجات فارغة أو غير صالحة' });
   }
 
   try {
@@ -30,9 +28,9 @@ router.post('/products', requireRole('admin'), (req, res) => {
       const insertStmt = db.prepare(`
       INSERT INTO products (
         barcode, name, category,
-        buyPrice, sellPrice,
+        buyPrice, sellPrice, buyPriceCents, sellPriceCents,
         shopStock, minStock, idempotencyKey
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
       for (let i = 0; i < prods.length; i++) {
@@ -40,7 +38,7 @@ router.post('/products', requireRole('admin'), (req, res) => {
         try {
           if (!p.name || !p.barcode || p.price === undefined) {
             skipped++;
-            errors.push(`Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø¨ÙŠØ§Ù†Ø§Øª Ù…ÙÙ‚ÙˆØ¯Ø©`);
+            errors.push(`السطر ${p.row || i + 1}: بيانات مفقودة`);
             continue;
           }
 
@@ -48,14 +46,14 @@ router.post('/products', requireRole('admin'), (req, res) => {
           const existing = db.prepare('SELECT id FROM products WHERE barcode = ?').get(p.barcode);
           if (existing) {
             skipped++;
-            errors.push(
-              `Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø§Ù„Ø¨Ø§Ø±ÙƒÙˆØ¯ ${p.barcode} Ù…ÙˆØ¬ÙˆØ¯ Ù…Ø³Ø¨Ù‚Ø§Ù‹`
-            );
+            errors.push(`السطر ${p.row || i + 1}: الباركود ${p.barcode} موجود مسبقاً`);
             continue;
           }
 
           const sellPrice = normalizeSalePriceDinars(Number(p.price) || 0);
           const buyPrice = Number(p.cost) || 0; // if cost provided
+          const sellPriceCents = Math.round(sellPrice * 100);
+          const buyPriceCents = Math.round(buyPrice * 100);
           const shopStock = Number(p.stock) || 0;
           const idempotencyKey = crypto.randomUUID();
 
@@ -63,18 +61,18 @@ router.post('/products', requireRole('admin'), (req, res) => {
           const priceCheck = validatePricing(buyPrice, { sellPrice });
           if (!priceCheck.valid) {
             skipped++;
-            errors.push(
-              `Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: Ø³Ø¹Ø± Ø§Ù„Ø¨ÙŠØ¹ Ø£Ù‚Ù„ Ù…Ù† Ø³Ø¹Ø± Ø§Ù„ØªÙƒÙ„ÙØ©`
-            );
+            errors.push(`السطر ${p.row || i + 1}: سعر البيع أقل من سعر التكلفة`);
             continue;
           }
 
           const info = insertStmt.run(
             p.barcode,
             String(p.name).trim(),
-            p.category || 'Ø¹Ø§Ù…',
+            p.category || 'عام',
             buyPrice,
             sellPrice,
+            buyPriceCents,
+            sellPriceCents,
             shopStock,
             10, // default minStock
             idempotencyKey
@@ -100,7 +98,7 @@ router.post('/products', requireRole('admin'), (req, res) => {
         } catch (err) {
           if (isStockLedgerError(err)) throw err;
           skipped++;
-          errors.push(`Ø§Ù„Ø³Ø·Ø± ${p.row || i + 1}: ${err.message}`);
+          errors.push(`السطر ${p.row || i + 1}: ${err.message}`);
         }
       }
 
@@ -126,9 +124,7 @@ router.post('/products', requireRole('admin'), (req, res) => {
 router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
   const { customers } = req.body;
   if (!Array.isArray(customers) || customers.length === 0) {
-    return res
-      .status(400)
-      .json({ error: 'Ù…ØµÙÙˆÙØ© Ø§Ù„Ø²Ø¨Ø§Ø¦Ù† ÙØ§Ø±ØºØ© Ø£Ùˆ ØºÙŠØ± ØµØ§Ù„Ø­Ø©' });
+    return res.status(400).json({ error: 'مصفوفة الزبائن فارغة أو غير صالحة' });
   }
 
   const result = db.transaction(custs => {
@@ -138,8 +134,8 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
 
     const insertStmt = db.prepare(`
       INSERT INTO customers (
-        name, phone, address, maxCreditLimit, balance
-      ) VALUES (?, ?, ?, ?, ?)
+        name, phone, address, creditLimit, creditLimitCents, currentDebt, currentDebtCents
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (let i = 0; i < custs.length; i++) {
@@ -147,7 +143,7 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
       try {
         if (!c.name) {
           skipped++;
-          errors.push(`Ø§Ù„Ø³Ø·Ø± ${c.row || i + 1}: Ø§Ù„Ø§Ø³Ù… Ù…ÙÙ‚ÙˆØ¯`);
+          errors.push(`السطر ${c.row || i + 1}: الاسم مفقود`);
           continue;
         }
 
@@ -158,25 +154,30 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
           const existing = db.prepare('SELECT id FROM customers WHERE phone = ?').get(phone);
           if (existing) {
             skipped++;
-            errors.push(
-              `Ø§Ù„Ø³Ø·Ø± ${c.row || i + 1}: Ø§Ù„Ù‡Ø§ØªÙ ${phone} Ù…ÙˆØ¬ÙˆØ¯ Ù…Ø³Ø¨Ù‚Ø§Ù‹`
-            );
+            errors.push(`السطر ${c.row || i + 1}: الهاتف ${phone} موجود مسبقاً`);
             continue;
           }
         }
+
+        const creditLimit = Number(c.creditLimit) || 10000;
+        const creditLimitCents = Math.round(creditLimit * 100);
+        const currentDebt = Number(c.debt || c.balance) || 0;
+        const currentDebtCents = Math.round(currentDebt * 100);
 
         insertStmt.run(
           String(c.name).trim(),
           phone,
           c.address || '',
-          0, // maxCreditLimit
-          0 // balance
+          creditLimit,
+          creditLimitCents,
+          currentDebt,
+          currentDebtCents
         );
 
         imported++;
       } catch (err) {
         skipped++;
-        errors.push(`Ø§Ù„Ø³Ø·Ø± ${c.row || i + 1}: ${err.message}`);
+        errors.push(`السطر ${c.row || i + 1}: ${err.message}`);
       }
     }
 

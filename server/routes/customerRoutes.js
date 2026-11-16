@@ -13,7 +13,7 @@ const { requireCents, fromCents } = require('../money');
 // ==========================================
 // GET /api/customers
 // ==========================================
-router.get('/customers', requireRole('admin', 'manager'), (req, res) => {
+router.get('/customers', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const tableExists = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='customers'")
@@ -62,8 +62,8 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
         .prepare(
           `
         INSERT INTO customers (
-          name, phone, category, creditLimit, currentDebt, loyaltyPoints, lifetimeValue, blacklist, address, note
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          name, phone, category, creditLimit, currentDebt, loyaltyPoints, lifetimeValue, blacklist, address, note, nif, nis, rc, art
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
         )
         .run(
@@ -76,7 +76,11 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
           c.lifetimeValue || 0,
           c.blacklist ? 1 : 0,
           c.address || '',
-          c.note || ''
+          c.note || '',
+          c.nif || null,
+          c.nis || null,
+          c.rc || null,
+          c.art || null
         );
 
       const newCustId = info.lastInsertRowid;
@@ -151,7 +155,7 @@ router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
       `
       UPDATE customers SET
         name = ?, phone = ?, category = ?, creditLimit = ?, creditLimitCents = ?, loyaltyPoints = ?,
-        blacklist = ?, address = ?, note = ?
+        blacklist = ?, address = ?, note = ?, nif = ?, nis = ?, rc = ?, art = ?
       WHERE id = ?
     `
     ).run(
@@ -164,6 +168,10 @@ router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
       c.blacklist !== undefined ? (c.blacklist ? 1 : 0) : existing.blacklist,
       c.address !== undefined ? c.address : existing.address,
       c.note !== undefined ? c.note : existing.note,
+      c.nif !== undefined ? c.nif : existing.nif,
+      c.nis !== undefined ? c.nis : existing.nis,
+      c.rc !== undefined ? c.rc : existing.rc,
+      c.art !== undefined ? c.art : existing.art,
       id
     );
     const allCustomers = db
@@ -236,7 +244,7 @@ router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
 // ==========================================
 // POST /api/customers/:id/payment
 // ==========================================
-router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res) => {
+router.post('/customers/:id/payment', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   const { id } = req.params;
   const { amount, idempotencyKey, amountCents } = req.body;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
@@ -381,7 +389,7 @@ router.post('/customers/:id/payment', requireRole('admin', 'manager'), (req, res
 });
 
 // GET /api/customers/:id/ledger
-router.get('/customers/:id/ledger', requireRole('admin', 'manager'), (req, res) => {
+router.get('/customers/:id/ledger', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const { id } = req.params;
 

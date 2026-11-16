@@ -106,15 +106,39 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
   }
 });
 
-// 🚀 قفل الكاشير عن بعد
+// 🚀 قفل الكاشير عن بعد (مع حفظ الحالة في قاعدة البيانات لمنع الضياع عند إعادة التشغيل)
+function isPosRemoteLocked(dbInstance = db) {
+  try {
+    const row = dbInstance
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('posRemoteLocked');
+    if (row && (row.value === 'true' || row.value === '1')) return true;
+    if (row && (row.value === 'false' || row.value === '0')) return false;
+  } catch {
+    // fallback to memory
+  }
+  return isPOSLocked;
+}
+
 router.post('/phone/remote-lock', requireRole('admin'), (req, res) => {
-  isPOSLocked = !isPOSLocked;
+  const currentLocked = isPosRemoteLocked(db);
+  isPOSLocked =
+    typeof req.body?.locked === 'boolean' ? req.body.locked : !currentLocked;
+  try {
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      'posRemoteLocked',
+      isPOSLocked ? 'true' : 'false'
+    );
+  } catch {
+    // ignore if settings table unavailable
+  }
   io.emit('remote_lock', { locked: isPOSLocked });
   res.json({ success: true, locked: isPOSLocked });
 });
 
 // 🚀 جلب حالة قفل الكاشير الحالية
 router.get('/phone/remote-status', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+  isPOSLocked = isPosRemoteLocked(db);
   res.json({ locked: isPOSLocked });
 });
 
@@ -182,4 +206,4 @@ router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
   }
 });
 
-module.exports = { router, setIo };
+module.exports = { router, setIo, isPosRemoteLocked };

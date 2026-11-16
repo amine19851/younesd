@@ -28,12 +28,18 @@ router.get('/users', (req, res) => {
   }
 });
 
+const ALLOWED_ROLES = new Set(['admin', 'manager', 'cashier']);
+const ALLOWED_STATUSES = new Set(['active', 'inactive']);
+
 // POST /api/users (Create new user)
 router.post('/users', (req, res) => {
   try {
     const { username, password, role, display_name } = req.body;
     if (!username || !password) {
       return res.status(400).json({ error: 'Username and password are required' });
+    }
+    if (role && !ALLOWED_ROLES.has(role)) {
+      return res.status(400).json({ error: 'Invalid role specified', code: 'INVALID_ROLE' });
     }
 
     const existing = db.prepare('SELECT id FROM app_users WHERE username = ?').get(username);
@@ -62,6 +68,13 @@ router.put('/users/:id', (req, res) => {
   try {
     const id = req.params.id;
     const { role, display_name, status, new_password, force_password_change } = req.body;
+
+    if (role && !ALLOWED_ROLES.has(role)) {
+      return res.status(400).json({ error: 'Invalid role specified', code: 'INVALID_ROLE' });
+    }
+    if (status && !ALLOWED_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Invalid status specified', code: 'INVALID_STATUS' });
+    }
 
     // Prevent modifying the main admin
     const user = db.prepare('SELECT * FROM app_users WHERE id = ?').get(id);
@@ -125,6 +138,14 @@ router.put('/users/:id', (req, res) => {
       }
       params.push(id);
       db.prepare(`UPDATE app_users SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+      if (status === 'inactive') {
+        try {
+          const { revokeUserSessions } = require('../services/session.service');
+          revokeUserSessions(db, Number(id));
+        } catch {
+          /* ignore if sessions table not applicable */
+        }
+      }
     }
 
     res.json({ success: true });
@@ -170,6 +191,12 @@ router.delete('/users/:id', (req, res) => {
     }
 
     db.prepare('DELETE FROM app_users WHERE id = ?').run(id);
+    try {
+      const { revokeUserSessions } = require('../services/session.service');
+      revokeUserSessions(db, Number(id));
+    } catch {
+      /* ignore if sessions table not applicable */
+    }
     res.json({ success: true });
   } catch (e) {
     console.error('[users] DELETE error:', e);

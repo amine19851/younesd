@@ -1259,6 +1259,14 @@ router.post(
   validateCheckout,
   asyncHandler(async (req, res) => {
     try {
+      const { isPosRemoteLocked } = require('./phoneRoutes');
+      if (isPosRemoteLocked(db)) {
+        return res.status(423).json({
+          success: false,
+          code: 'POS_REMOTE_LOCKED',
+          error: 'نقطة البيع مقفلة عن بُعد من طرف المدير (POS is remotely locked)',
+        });
+      }
       const result = posService.createSale(req.body, { db, req, io, broadcastLiveTicker });
       res.json(result);
     } catch (err) {
