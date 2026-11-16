@@ -13,6 +13,7 @@ import { ReceiptVoucherModal } from './components/ReceiptVoucherModal';
 import { useStore, type AppState } from '../../../store/useStore';
 import { CustomersAPI } from '../../../api/client';
 import { db } from '../../../db/database';
+import { enqueue } from '../../../db/outbox';
 import type { LedgerEntry as CustomerLedgerEntry } from './components/CustomerLedger';
 import { exportCustomersListToCsv } from './utils/exportCustomersCsv';
 
@@ -93,13 +94,46 @@ export default function CustomersModule({
       setLedgerEntries([]);
       return;
     }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const localMatches: CustomerLedgerEntry[] = (storeLedger as unknown as unknown[])
+        .filter(isCustomerLedgerEntry)
+        .filter(
+          (l: CustomerLedgerEntry) =>
+            String(
+              (l as unknown as { customerId?: string | number; contactId?: string | number })
+                .customerId ||
+                (l as unknown as { customerId?: string | number; contactId?: string | number })
+                  .contactId
+            ) === String(selectedCustomerId)
+        );
+      setLedgerEntries(localMatches);
+      return;
+    }
+
     CustomersAPI.getLedger(selectedCustomerId)
       .then((data: unknown[]) => {
         if (Array.isArray(data) && data.every(isCustomerLedgerEntry)) {
           setLedgerEntries(data);
         }
       })
-      .catch(err => logger.error('Error fetching ledger:', err));
+      .catch(err => {
+        logger.error('Error fetching ledger:', err);
+        const localMatches: CustomerLedgerEntry[] = (storeLedger as unknown as unknown[])
+          .filter(isCustomerLedgerEntry)
+          .filter(
+            (l: CustomerLedgerEntry) =>
+              String(
+                (l as unknown as { customerId?: string | number; contactId?: string | number })
+                  .customerId ||
+                  (l as unknown as { customerId?: string | number; contactId?: string | number })
+                    .contactId
+              ) === String(selectedCustomerId)
+          );
+        if (localMatches.length > 0) {
+          setLedgerEntries(localMatches);
+        }
+      });
   }, [selectedCustomerId, storeCustomers, storeLedger]);
 
   const handleEditCustomer = useCallback((c: Customer) => {
@@ -145,8 +179,75 @@ export default function CustomersModule({
   );
 
   const handleSaveCustomer = useCallback(
-    (data: Partial<Customer>) => {
+    async (data: Partial<Customer>) => {
       const isEdit = !!data.id;
+
+      // دعم العمل دون اتصال (Offline-First) عند عدم وجود إنترنت
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        try {
+          if (isEdit) {
+            const updatedCustomer: Customer = {
+              ...data,
+              id: data.id!,
+              debt: data.debt ?? 0,
+              creditBalance: data.creditBalance ?? 0,
+            } as Customer;
+
+            setCustomers((prev: Customer[]) =>
+              prev.map((c: Customer) => (c.id === data.id ? { ...c, ...updatedCustomer } : c))
+            );
+            await db.customers.put(updatedCustomer);
+            await enqueue({
+              endpoint: `/api/customers/${data.id}`,
+              method: 'PUT',
+              payload: data,
+              idempotencyKey: uuid(),
+            });
+            setEditingCustomer(null);
+            setIsFormOpen(false);
+            notify.success('تم تحديث بيانات الزبون محلياً وستتم المزامنة تلقائياً عند عودة الاتصال');
+            return;
+          } else {
+            const newCustomer: Customer = {
+              id: `cust-offline-${uuid()}`,
+              name: data.name || '',
+              phone: data.phone || '',
+              debt: 0,
+              creditBalance: 0,
+              creditLimit: data.creditLimit ?? 10000,
+              balance: 0,
+              category: data.category || 'عادي',
+              address: data.address || '',
+              note: data.note || '',
+              nif: data.nif || null,
+              nis: data.nis || null,
+              rc: data.rc || null,
+              art: data.art || null,
+              loyaltyPoints: 0,
+              lifetimeValue: 0,
+              blacklist: false,
+            };
+
+            setCustomers((prev: Customer[]) => [...prev, newCustomer]);
+            await db.customers.put(newCustomer);
+            await enqueue({
+              endpoint: '/api/customers',
+              method: 'POST',
+              payload: newCustomer,
+              idempotencyKey: uuid(),
+            });
+            setEditingCustomer(null);
+            setIsFormOpen(false);
+            notify.success('تم حفظ الزبون الجديد محلياً وستتم المزامنة تلقائياً عند عودة الاتصال');
+            return;
+          }
+        } catch (offlineErr) {
+          logger.error('Error saving customer offline:', offlineErr);
+          notify.error('تعذر حفظ بيانات الزبون محلياً');
+          return;
+        }
+      }
+
       const apiCall = isEdit
         ? CustomersAPI.update(data.id as string | number, data)
         : CustomersAPI.create(data);
@@ -177,7 +278,7 @@ export default function CustomersModule({
   );
 
   const handleConfirmPayment = useCallback(
-    (
+    async (
       customerId: string | number,
       amount: number,
       customIdempotencyKey?: string,
@@ -188,32 +289,78 @@ export default function CustomersModule({
       const idempotencyKey = customIdempotencyKey || uuid();
       const amountCents = Math.round(amount * 100);
 
+      const currentDebtCents =
+        customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
+      let creditBalanceCents =
+        customer.creditBalanceCents ??
+        (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+
+      let newDebtCents = currentDebtCents;
+      if (amountCents > currentDebtCents) {
+        creditBalanceCents += amountCents - currentDebtCents;
+        newDebtCents = 0;
+      } else {
+        newDebtCents -= amountCents;
+      }
+
+      const updatedCustomer: Customer = {
+        ...customer,
+        debt: newDebtCents / 100,
+        currentDebt: newDebtCents / 100,
+        currentDebtCents: newDebtCents,
+        creditBalance: creditBalanceCents / 100,
+        creditBalanceCents: creditBalanceCents,
+      };
+
+      // إذا كان الجهاز في وضع عدم الاتصال (Offline-First)
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        try {
+          setCustomers((prev: Customer[]) =>
+            prev.map((c: Customer) => (c.id === customerId ? updatedCustomer : c))
+          );
+          await db.customers.put(updatedCustomer);
+
+          const localEntry: CustomerLedgerEntry = {
+            id: `led-local-${idempotencyKey}`,
+            date: new Date().toISOString(),
+            type: 'payment',
+            amount,
+            description: 'تسديد نقدي لتصفية الكريدي (محلي - بانتظار المزامنة)',
+            balanceAfter: newDebtCents / 100,
+          };
+          setLedgerEntries(prev => [localEntry, ...prev]);
+
+          await enqueue({
+            endpoint: `/api/customers/${customerId}/payment`,
+            method: 'POST',
+            payload: { amount, amountCents, idempotencyKey },
+            idempotencyKey,
+          });
+
+          setIsPaymentOpen(false);
+          notify.success(
+            `تم حفظ دفعة بقيمة ${amount.toLocaleString('en-US')} دج من الزبون ${customer.name} محلياً وستتم المزامنة تلقائياً فور عودة الاتصال.`
+          );
+
+          if (shouldPrintReceipt) {
+            setReceiptDocument({
+              id: `REC-OFFLINE-${Date.now().toString().slice(-6)}`,
+              date: new Date().toISOString(),
+              amount,
+            });
+            setIsReceiptOpen(true);
+          }
+          return;
+        } catch (offlineErr) {
+          logger.error('Error saving offline payment:', offlineErr);
+          notify.error('تعذر حفظ الدفعة محلياً');
+          throw offlineErr;
+        }
+      }
+
       return CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey })
         .then(async _res => {
           try {
-            const currentDebtCents =
-              customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
-            let creditBalanceCents =
-              customer.creditBalanceCents ??
-              (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
-
-            let newDebtCents = currentDebtCents;
-            if (amountCents > currentDebtCents) {
-              creditBalanceCents += amountCents - currentDebtCents;
-              newDebtCents = 0;
-            } else {
-              newDebtCents -= amountCents;
-            }
-
-            const updatedCustomer = {
-              ...customer,
-              debt: newDebtCents / 100,
-              currentDebt: newDebtCents / 100,
-              currentDebtCents: newDebtCents,
-              creditBalance: creditBalanceCents / 100,
-              creditBalanceCents: creditBalanceCents,
-            };
-
             setCustomers((prev: Customer[]) =>
               prev.map((c: Customer) => {
                 if (c.id === customerId) {
