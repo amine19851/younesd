@@ -35,6 +35,33 @@ function initRealtime(server) {
       return next();
     }
     const token = socket.handshake.auth?.token;
+    if (!token && socket.handshake.headers?.cookie) {
+      try {
+        const cookies = socket.handshake.headers.cookie.split(';').map(c => c.trim());
+        const sessionCookie = cookies.find(c => c.startsWith('session_token='));
+        const sessionToken = sessionCookie ? sessionCookie.split('=')[1] : null;
+        if (sessionToken) {
+          const { validateSession } = require('./session.service');
+          const { loadUserById } = require('./auth.service');
+          const { db } = require('../db');
+          const validation = validateSession(db, sessionToken);
+          if (validation.ok) {
+            const u = loadUserById(db, validation.userId);
+            if (u && u.isActive) {
+              socket.user = {
+                id: u.id,
+                uid: u.id,
+                username: u.fullName,
+                role: u.role?.name || u.role,
+              };
+              return next();
+            }
+          }
+        }
+      } catch {
+        // fall through to JWT check
+      }
+    }
     if (!token) return next(new Error('Authentication token required'));
     try {
       socket.user = jwt.verify(token, JWT_SECRET);
@@ -61,6 +88,10 @@ function initRealtime(server) {
     });
 
     socket.on('customer_display:update', data => {
+      // Security guard: unauthenticated customer_display screens are strictly read-only
+      if (!socket.user || socket.user.role === 'customer_display') {
+        return;
+      }
       if (data && typeof data === 'object') {
         latestCustomerDisplayState = {
           ...data,

@@ -166,6 +166,7 @@ function cancelSaleInvoice(
       const docAmount = Number(doc.amount) || 0;
       const currentLtv = Number(customer.lifetimeValue) || 0;
       const newLifetimeValue = Math.max(0, currentLtv - docAmount);
+      const newLifetimeValueCents = Math.round(newLifetimeValue * 100);
 
       db.prepare(
         `
@@ -174,7 +175,8 @@ function cancelSaleInvoice(
             currentDebt        = ?,
             creditBalanceCents = ?,
             creditBalance      = ?,
-            lifetimeValue      = ?
+            lifetimeValue      = ?,
+            lifetimeValueCents = ?
         WHERE id = ?
       `
       ).run(
@@ -183,6 +185,7 @@ function cancelSaleInvoice(
         newCustomerCreditBalanceCents,
         fromCents(newCustomerCreditBalanceCents),
         newLifetimeValue,
+        newLifetimeValueCents,
         metadata.customerId
       );
     }
@@ -271,7 +274,7 @@ function cancelSaleInvoice(
   // product_daily_sales: subtract details.cart line quantities at date = document date (0..10)
   const docDate = (doc.date || doc.createdAt || cancellationTime).substring(0, 10);
   const updateDailySalesStmt = db.prepare(
-    'UPDATE product_daily_sales SET qty = qty - ? WHERE productId = ? AND date = ?'
+    'UPDATE product_daily_sales SET qty = MAX(0, qty - ?) WHERE productId = ? AND date = ?'
   );
 
   for (const item of cart) {

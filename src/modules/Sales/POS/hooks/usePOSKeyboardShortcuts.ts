@@ -31,6 +31,8 @@ interface UsePOSKeyboardShortcutsProps {
   setIsShiftOpenModalOpen?: (val: boolean) => void;
   currentShiftId?: string | null;
   isAnyModalOpen?: boolean;
+  onReprintLastReceiptRef?: MutableRefObject<(() => void) | undefined>;
+  onOpenCashDrawerRef?: MutableRefObject<(() => void) | undefined>;
 }
 
 export function usePOSKeyboardShortcuts({
@@ -49,6 +51,8 @@ export function usePOSKeyboardShortcuts({
   setIsShiftOpenModalOpen,
   currentShiftId,
   isAnyModalOpen = false,
+  onReprintLastReceiptRef,
+  onOpenCashDrawerRef,
 }: UsePOSKeyboardShortcutsProps) {
   const isAnyModalOpenRef = useRef(isAnyModalOpen);
   useEffect(() => {
@@ -182,6 +186,18 @@ export function usePOSKeyboardShortcuts({
         return;
       }
 
+      if (e.key === 'F11' || (e.ctrlKey && (e.key === 'd' || e.key === 'D'))) {
+        e.preventDefault();
+        onOpenCashDrawerRef?.current?.();
+        return;
+      }
+
+      if (e.key === 'F12') {
+        e.preventDefault();
+        onReprintLastReceiptRef?.current?.();
+        return;
+      }
+
       // ─── 2. INSTANT ENTER CHECKOUT (سوبرماركت - دفع فوري) ───────────
       if (e.key === 'Enter') {
         // CRITICAL GUARD (BUG-POS-KEYBOARD): Never trigger instant checkout while an input/search element is focused!
@@ -289,6 +305,8 @@ export function usePOSKeyboardShortcuts({
     setIsShiftCloseModalOpen,
     setIsShiftOpenModalOpen,
     currentShiftId,
+    onReprintLastReceiptRef,
+    onOpenCashDrawerRef,
   ]);
 }
 

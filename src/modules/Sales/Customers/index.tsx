@@ -3,16 +3,19 @@ import { notify } from '../../../shared/notify';
 import type { Customer, LedgerEntry as StoreLedgerEntry } from '../../../shared/types';
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { UserPlus } from 'lucide-react';
+import { UserPlus, FileSpreadsheet } from 'lucide-react';
 import { CustomersList } from './components/CustomersList';
 import { DebtKPICards } from './components/DebtKPICards';
 import { QuickPaymentModal } from './components/QuickPaymentModal';
 import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfile } from './components/CustomerProfile';
+import { ReceiptVoucherModal } from './components/ReceiptVoucherModal';
 import { useStore, type AppState } from '../../../store/useStore';
 import { CustomersAPI } from '../../../api/client';
 import { db } from '../../../db/database';
+import { enqueue } from '../../../db/outbox';
 import type { LedgerEntry as CustomerLedgerEntry } from './components/CustomerLedger';
+import { exportCustomersListToCsv } from './utils/exportCustomersCsv';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -69,6 +72,12 @@ export default function CustomersModule({
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [receiptDocument, setReceiptDocument] = useState<{
+    id: string;
+    date: string;
+    amount: number;
+  } | null>(null);
+  const [isReceiptOpen, setIsReceiptOpen] = useState(false);
 
   // حركات الزبون المحدد
   const [ledgerEntries, setLedgerEntries] = useState<CustomerLedgerEntry[]>([]);
@@ -85,13 +94,46 @@ export default function CustomersModule({
       setLedgerEntries([]);
       return;
     }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const localMatches: CustomerLedgerEntry[] = (storeLedger as unknown as unknown[])
+        .filter(isCustomerLedgerEntry)
+        .filter(
+          (l: CustomerLedgerEntry) =>
+            String(
+              (l as unknown as { customerId?: string | number; contactId?: string | number })
+                .customerId ||
+                (l as unknown as { customerId?: string | number; contactId?: string | number })
+                  .contactId
+            ) === String(selectedCustomerId)
+        );
+      setLedgerEntries(localMatches);
+      return;
+    }
+
     CustomersAPI.getLedger(selectedCustomerId)
       .then((data: unknown[]) => {
         if (Array.isArray(data) && data.every(isCustomerLedgerEntry)) {
           setLedgerEntries(data);
         }
       })
-      .catch(err => logger.error('Error fetching ledger:', err));
+      .catch(err => {
+        logger.error('Error fetching ledger:', err);
+        const localMatches: CustomerLedgerEntry[] = (storeLedger as unknown as unknown[])
+          .filter(isCustomerLedgerEntry)
+          .filter(
+            (l: CustomerLedgerEntry) =>
+              String(
+                (l as unknown as { customerId?: string | number; contactId?: string | number })
+                  .customerId ||
+                  (l as unknown as { customerId?: string | number; contactId?: string | number })
+                    .contactId
+              ) === String(selectedCustomerId)
+          );
+        if (localMatches.length > 0) {
+          setLedgerEntries(localMatches);
+        }
+      });
   }, [selectedCustomerId, storeCustomers, storeLedger]);
 
   const handleEditCustomer = useCallback((c: Customer) => {
@@ -126,9 +168,10 @@ export default function CustomersModule({
             setSelectedCustomerId(null);
           }
           await db.customers.where('id').equals(id).delete();
-        } catch (err) {
+        } catch (err: unknown) {
           logger.error('Error deleting customer:', err);
-          notify.error('تعذر حذف الزبون');
+          const msg = (err as Error)?.message || 'تعذر حذف الزبون';
+          notify.error(msg);
         }
       }
     },
@@ -136,8 +179,77 @@ export default function CustomersModule({
   );
 
   const handleSaveCustomer = useCallback(
-    (data: Partial<Customer>) => {
+    async (data: Partial<Customer>) => {
       const isEdit = !!data.id;
+
+      // دعم العمل دون اتصال (Offline-First) عند عدم وجود إنترنت
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        try {
+          if (isEdit) {
+            const updatedCustomer: Customer = {
+              ...data,
+              id: data.id!,
+              debt: data.debt ?? 0,
+              creditBalance: data.creditBalance ?? 0,
+            } as Customer;
+
+            setCustomers((prev: Customer[]) =>
+              prev.map((c: Customer) => (c.id === data.id ? { ...c, ...updatedCustomer } : c))
+            );
+            await db.customers.put(updatedCustomer);
+            await enqueue({
+              endpoint: `/api/customers/${data.id}`,
+              method: 'PUT',
+              payload: data,
+              idempotencyKey: uuid(),
+            });
+            setEditingCustomer(null);
+            setIsFormOpen(false);
+            notify.success(
+              'تم تحديث بيانات الزبون محلياً وستتم المزامنة تلقائياً عند عودة الاتصال'
+            );
+            return;
+          } else {
+            const newCustomer: Customer = {
+              id: `cust-offline-${uuid()}`,
+              name: data.name || '',
+              phone: data.phone || '',
+              debt: 0,
+              creditBalance: 0,
+              creditLimit: data.creditLimit ?? 10000,
+              balance: 0,
+              category: data.category || 'عادي',
+              address: data.address || '',
+              note: data.note || '',
+              nif: data.nif || null,
+              nis: data.nis || null,
+              rc: data.rc || null,
+              art: data.art || null,
+              loyaltyPoints: 0,
+              lifetimeValue: 0,
+              blacklist: false,
+            };
+
+            setCustomers((prev: Customer[]) => [...prev, newCustomer]);
+            await db.customers.put(newCustomer);
+            await enqueue({
+              endpoint: '/api/customers',
+              method: 'POST',
+              payload: newCustomer,
+              idempotencyKey: uuid(),
+            });
+            setEditingCustomer(null);
+            setIsFormOpen(false);
+            notify.success('تم حفظ الزبون الجديد محلياً وستتم المزامنة تلقائياً عند عودة الاتصال');
+            return;
+          }
+        } catch (offlineErr) {
+          logger.error('Error saving customer offline:', offlineErr);
+          notify.error('تعذر حفظ بيانات الزبون محلياً');
+          return;
+        }
+      }
+
       const apiCall = isEdit
         ? CustomersAPI.update(data.id as string | number, data)
         : CustomersAPI.create(data);
@@ -168,38 +280,89 @@ export default function CustomersModule({
   );
 
   const handleConfirmPayment = useCallback(
-    (customerId: string | number, amount: number, customIdempotencyKey?: string) => {
+    async (
+      customerId: string | number,
+      amount: number,
+      customIdempotencyKey?: string,
+      shouldPrintReceipt?: boolean
+    ) => {
       const customer = customers.find(c => c.id === customerId);
       if (!customer) return Promise.reject(new Error('الزبون غير موجود'));
       const idempotencyKey = customIdempotencyKey || uuid();
       const amountCents = Math.round(amount * 100);
 
+      const currentDebtCents =
+        customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
+      let creditBalanceCents =
+        customer.creditBalanceCents ??
+        (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+
+      let newDebtCents = currentDebtCents;
+      if (amountCents > currentDebtCents) {
+        creditBalanceCents += amountCents - currentDebtCents;
+        newDebtCents = 0;
+      } else {
+        newDebtCents -= amountCents;
+      }
+
+      const updatedCustomer: Customer = {
+        ...customer,
+        debt: newDebtCents / 100,
+        currentDebt: newDebtCents / 100,
+        currentDebtCents: newDebtCents,
+        creditBalance: creditBalanceCents / 100,
+        creditBalanceCents: creditBalanceCents,
+      };
+
+      // إذا كان الجهاز في وضع عدم الاتصال (Offline-First)
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        try {
+          setCustomers((prev: Customer[]) =>
+            prev.map((c: Customer) => (c.id === customerId ? updatedCustomer : c))
+          );
+          await db.customers.put(updatedCustomer);
+
+          const localEntry: CustomerLedgerEntry = {
+            id: `led-local-${idempotencyKey}`,
+            date: new Date().toISOString(),
+            type: 'payment',
+            amount,
+            description: 'تسديد نقدي لتصفية الكريدي (محلي - بانتظار المزامنة)',
+            balanceAfter: newDebtCents / 100,
+          };
+          setLedgerEntries(prev => [localEntry, ...prev]);
+
+          await enqueue({
+            endpoint: `/api/customers/${customerId}/payment`,
+            method: 'POST',
+            payload: { amount, amountCents, idempotencyKey },
+            idempotencyKey,
+          });
+
+          setIsPaymentOpen(false);
+          notify.success(
+            `تم حفظ دفعة بقيمة ${amount.toLocaleString('en-US')} دج من الزبون ${customer.name} محلياً وستتم المزامنة تلقائياً فور عودة الاتصال.`
+          );
+
+          if (shouldPrintReceipt) {
+            setReceiptDocument({
+              id: `REC-OFFLINE-${Date.now().toString().slice(-6)}`,
+              date: new Date().toISOString(),
+              amount,
+            });
+            setIsReceiptOpen(true);
+          }
+          return;
+        } catch (offlineErr) {
+          logger.error('Error saving offline payment:', offlineErr);
+          notify.error('تعذر حفظ الدفعة محلياً');
+          throw offlineErr;
+        }
+      }
+
       return CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey })
         .then(async _res => {
           try {
-            const currentDebtCents =
-              customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
-            let creditBalanceCents =
-              customer.creditBalanceCents ??
-              (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
-
-            let newDebtCents = currentDebtCents;
-            if (amountCents > currentDebtCents) {
-              creditBalanceCents += amountCents - currentDebtCents;
-              newDebtCents = 0;
-            } else {
-              newDebtCents -= amountCents;
-            }
-
-            const updatedCustomer = {
-              ...customer,
-              debt: newDebtCents / 100,
-              currentDebt: newDebtCents / 100,
-              currentDebtCents: newDebtCents,
-              creditBalance: creditBalanceCents / 100,
-              creditBalanceCents: creditBalanceCents,
-            };
-
             setCustomers((prev: Customer[]) =>
               prev.map((c: Customer) => {
                 if (c.id === customerId) {
@@ -216,6 +379,25 @@ export default function CustomersModule({
             notify.success(
               `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
             );
+
+            if (shouldPrintReceipt) {
+              const docId =
+                _res &&
+                typeof _res === 'object' &&
+                'document' in _res &&
+                _res.document &&
+                typeof _res.document === 'object' &&
+                'id' in _res.document
+                  ? String((_res.document as { id: string | number }).id)
+                  : `REC-${Date.now().toString().slice(-6)}`;
+
+              setReceiptDocument({
+                id: docId,
+                date: new Date().toISOString(),
+                amount,
+              });
+              setIsReceiptOpen(true);
+            }
           } catch (localErr) {
             logger.error('Error updating local state/db after successful payment:', localErr);
             setIsPaymentOpen(false);
@@ -243,18 +425,28 @@ export default function CustomersModule({
           {/* صف البطاقات العلوية (KPI) */}
           <DebtKPICards customers={customers} />
 
-          {/* زر إضافة زبون */}
+          {/* زر إضافة زبون وتصدير الزبائن */}
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-black text-slate-800">سجل الزبائن</h2>
-            <button
-              onClick={() => {
-                setEditingCustomer(null);
-                setIsFormOpen(true);
-              }}
-              className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-xl shadow-lg shadow-blue-500/20 font-bold text-sm transition-all active:scale-95 cursor-pointer"
-            >
-              <UserPlus size={18} /> إضافة زبون جديد
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => exportCustomersListToCsv(customers)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl shadow-sm font-bold text-sm transition-all active:scale-95 cursor-pointer"
+                title="تصدير قائمة الزبائن والديون إلى Excel / CSV"
+              >
+                <FileSpreadsheet size={18} className="text-emerald-600" />
+                تصدير إلى Excel
+              </button>
+              <button
+                onClick={() => {
+                  setEditingCustomer(null);
+                  setIsFormOpen(true);
+                }}
+                className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-xl shadow-lg shadow-blue-500/20 font-bold text-sm transition-all active:scale-95 cursor-pointer"
+              >
+                <UserPlus size={18} /> إضافة زبون جديد
+              </button>
+            </div>
           </div>
 
           {/* جدول الزبائن (يأخذ عرض الشاشة بالكامل) */}
@@ -300,6 +492,16 @@ export default function CustomersModule({
         }}
         onSave={handleSaveCustomer}
         editingCustomer={editingCustomer}
+      />
+
+      <ReceiptVoucherModal
+        isOpen={isReceiptOpen}
+        onClose={() => {
+          setIsReceiptOpen(false);
+          setReceiptDocument(null);
+        }}
+        document={receiptDocument}
+        customerName={selectedCustomer?.name || ''}
       />
     </div>
   );

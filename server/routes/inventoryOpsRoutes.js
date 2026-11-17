@@ -322,15 +322,16 @@ router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
 
     const id = tx();
     const adjustment = db.prepare('SELECT * FROM inventory_adjustments WHERE id = ?').get(id);
+    const updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
 
-    io.emit('products_delta', db.prepare('SELECT * FROM products WHERE id = ?').all(productId));
+    io.emit('products_delta', updatedProduct ? [updatedProduct] : []);
     io.emit('stock_ledger_updated', true);
     io.emit(
       'ledger_updated',
       db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
     );
 
-    res.json({ ok: true, duplicate: false, adjustment });
+    res.json({ ok: true, success: true, duplicate: false, adjustment, product: updatedProduct });
   } catch (e) {
     if (isStockLedgerError(e)) {
       return res.status(500).json({
@@ -395,12 +396,18 @@ router.get('/inventory/ledger', requireRole('admin'), (req, res) => {
 });
 
 // POST /api/inventory/reconcile
-router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
+router.post('/inventory/reconcile', requireRole('admin', 'manager'), (req, res) => {
   try {
-    const { reconciliationItems } = req.body;
+    const { reconciliationItems, sessionId: reqSessionId, reason: reqReason } = req.body;
     if (!Array.isArray(reconciliationItems)) {
       return res.status(400).json({ error: 'reconciliationItems must be an array' });
     }
+
+    const sessionId = reqSessionId || `BULK-${Date.now()}`;
+    const createdBy = req.user?.username || 'system';
+    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const txTime = Date.now();
+    const updatedProducts = [];
 
     db.transaction(() => {
       const getProduct = db.prepare(
@@ -409,13 +416,27 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
       const updateProduct = db.prepare(
         'UPDATE products SET shopStock=?, warehouseStock=? WHERE id=?'
       );
+      const insertAdjustment = db.prepare(
+        `INSERT INTO inventory_adjustments
+          (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, reason, created_by, sessionId, idempotencyKey)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+      );
+      const insertLedger = db.prepare(
+        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
 
-      reconciliationItems.forEach(item => {
+      reconciliationItems.forEach((item, idx) => {
         const p = getProduct.get(item.productId);
         if (p) {
-          const shopDiff = item.shopStock - p.shopStock;
-          const warehouseDiff = item.warehouseStock - p.warehouseStock;
+          const oldShop = p.shopStock || 0;
+          const oldWarehouse = p.warehouseStock || 0;
+          const newShop = item.shopStock !== undefined ? Number(item.shopStock) : oldShop;
+          const newWarehouse =
+            item.warehouseStock !== undefined ? Number(item.warehouseStock) : oldWarehouse;
+          const shopDiff = newShop - oldShop;
+          const warehouseDiff = newWarehouse - oldWarehouse;
           const unitCostCents = p.buyPriceCents ?? toCents(p.buyPrice || 0);
+          const docRef = `REC-${sessionId}-${p.id}`;
 
           if (shopDiff !== 0) {
             dbModule.recordStockLedgerEntry(db, {
@@ -424,8 +445,8 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
               qtyChange: shopDiff,
               valuationRateCents: unitCostCents,
               voucherType: 'Stock Reconciliation',
-              voucherRef: 'Bulk Reconcile',
-              createdBy: req.user?.username || 'system',
+              voucherRef: docRef,
+              createdBy,
             });
           }
           if (warehouseDiff !== 0) {
@@ -435,19 +456,103 @@ router.post('/inventory/reconcile', requireRole('admin'), (req, res) => {
               qtyChange: warehouseDiff,
               valuationRateCents: unitCostCents,
               voucherType: 'Stock Reconciliation',
-              voucherRef: 'Bulk Reconcile',
-              createdBy: req.user?.username || 'system',
+              voucherRef: docRef,
+              createdBy,
             });
           }
 
-          updateProduct.run(item.shopStock, item.warehouseStock, item.productId);
+          updateProduct.run(newShop, newWarehouse, item.productId);
+
+          if (shopDiff !== 0 || warehouseDiff !== 0) {
+            const qtyDiff = shopDiff + warehouseDiff;
+            const rawValueDiffCents = mulCents(unitCostCents, qtyDiff);
+            const wholeDinarValueDiffCents =
+              rawValueDiffCents === 0
+                ? 0
+                : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
+            const valueDiff = fromCents(wholeDinarValueDiffCents);
+
+            insertAdjustment.run(
+              p.id,
+              oldShop,
+              oldWarehouse,
+              newShop,
+              newWarehouse,
+              shopDiff,
+              warehouseDiff,
+              valueDiff,
+              item.reason || reqReason || 'جرد جماعي',
+              createdBy,
+              sessionId,
+              `${docRef}-${txTime}-${idx}`
+            );
+
+            if (valueDiff !== 0) {
+              const absValue = Math.abs(valueDiff);
+              if (valueDiff < 0) {
+                insertLedger.run(
+                  `LED-${txTime}-${idx}-SHR`,
+                  nowStr,
+                  'Inventory Shrinkage',
+                  absValue,
+                  0,
+                  'تسوية نقص مخزون (جرد جماعي)',
+                  docRef
+                );
+                insertLedger.run(
+                  `LED-${txTime}-${idx}-INV`,
+                  nowStr,
+                  'Inventory',
+                  0,
+                  absValue,
+                  'تسوية نقص مخزون (جرد جماعي)',
+                  docRef
+                );
+              } else {
+                insertLedger.run(
+                  `LED-${txTime}-${idx}-INV`,
+                  nowStr,
+                  'Inventory',
+                  absValue,
+                  0,
+                  'تسوية زيادة مخزون (جرد جماعي)',
+                  docRef
+                );
+                insertLedger.run(
+                  `LED-${txTime}-${idx}-GAIN`,
+                  nowStr,
+                  'Inventory Gain',
+                  0,
+                  absValue,
+                  'تسوية زيادة مخزون (جرد جماعي)',
+                  docRef
+                );
+              }
+            }
+
+            logAudit(
+              createdBy,
+              'STOCK_RECONCILIATION',
+              'product',
+              String(p.id),
+              { oldShop, newShop, oldWarehouse, newWarehouse, sessionId },
+              req.ip
+            );
+          }
+
+          const updated = db.prepare('SELECT * FROM products WHERE id = ?').get(p.id);
+          if (updated) updatedProducts.push(updated);
         }
       });
     })();
 
     io.emit('products_delta', db.prepare('SELECT * FROM products').all());
     io.emit('stock_ledger_updated', true);
-    res.json({ success: true });
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
+    res.json({ success: true, sessionId, products: updatedProducts });
   } catch (err) {
     if (isStockLedgerError(err)) {
       return res.status(500).json({
@@ -584,7 +689,7 @@ router.get('/inventory/low-stock', requireRole('admin', 'manager', 'cashier'), (
   try {
     const rows = db
       .prepare(
-        `SELECT id, name, barcode, shopStock, warehouseStock, minStock,
+        `SELECT id, name, barcode, category, shopStock, warehouseStock, minStock,
           (COALESCE(shopStock,0) + COALESCE(warehouseStock,0)) AS totalStock,
           (minStock - (COALESCE(shopStock,0) + COALESCE(warehouseStock,0))) AS deficit
         FROM products

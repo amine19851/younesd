@@ -63,9 +63,9 @@ const CartItemRow = React.memo(
       <div
         data-testid="cart-line"
         onClick={() => setActiveCartItemId(item.cartItemId)}
-        className={`group flex items-center px-2 py-1.5 text-xs border-b transition-colors cursor-pointer select-none ${
+        className={`group flex items-center px-3 py-2 sm:py-2.5 text-xs border-b transition-all cursor-pointer select-none ${
           isActive
-            ? 'bg-indigo-50/90 border-indigo-200 text-indigo-950 font-medium ring-1 ring-inset ring-indigo-400/40'
+            ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950 font-medium ring-2 ring-emerald-500/30 shadow-xs'
             : isNegative
               ? 'bg-rose-50/70 border-rose-200 text-rose-900'
               : index % 2 === 0
@@ -74,27 +74,32 @@ const CartItemRow = React.memo(
         }`}
       >
         {/* Col 1: Index */}
-        <div className="w-6 shrink-0 text-center font-mono font-bold text-slate-400 text-[11px]">
+        <div className="w-6 shrink-0 text-center font-mono font-bold text-slate-400 text-xs">
           {index + 1}
         </div>
 
         {/* Col 2: Name & Unit Details */}
         <div className="flex-1 min-w-0 pr-2">
           <div className="flex items-center gap-1.5">
-            <span className="font-extrabold text-slate-900 text-sm truncate">{item.name}</span>
+            <span
+              className="font-black text-slate-900 text-[14px] sm:text-[15px] truncate leading-tight tracking-tight"
+              title={item.name}
+            >
+              {item.name}
+            </span>
             {item.isScale && (
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700 bg-amber-100/80 px-1 py-0.5 rounded shrink-0">
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-amber-800 bg-amber-100 border border-amber-200/80 px-1.5 py-0.5 rounded shrink-0">
                 <Scale size={10} /> ميزان
               </span>
             )}
             {isNegative && (
-              <span className="text-[10px] font-bold text-red-600 bg-red-100 px-1 py-0.5 rounded shrink-0">
+              <span className="text-[10px] font-black text-red-600 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded shrink-0">
                 إرجاع
               </span>
             )}
           </div>
           {/* Subtext: Price / Unit toggle */}
-          <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+          <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
             <button
               onClick={e => {
                 e.stopPropagation();
@@ -102,14 +107,14 @@ const CartItemRow = React.memo(
               }}
               title="تعديل السعر الفردي"
               aria-label={`تعديل السعر لـ ${item.name}`}
-              className="hover:text-indigo-600 hover:underline font-mono tabular-nums inline-flex items-center gap-1"
+              className="hover:text-indigo-600 hover:underline font-mono tabular-nums inline-flex items-center gap-1 font-bold"
             >
               {item.sellPrice && itemPrice !== toInt(item.sellPrice) && (
-                <span className="line-through text-slate-400 text-[10px]">
+                <span className="line-through text-slate-400 text-[11px]">
                   {formatDZDPlain(toInt(item.sellPrice))}
                 </span>
               )}
-              <span>{formatDZDPlain(itemPrice)} دج</span>
+              <span className="text-slate-700">{formatDZDPlain(itemPrice)} دج</span>
             </button>
             {toggleItemPriceMode && (
               <button
@@ -144,11 +149,30 @@ const CartItemRow = React.memo(
                       : 'تجزئة'}
               </button>
             )}
+            {Boolean(item.unitsPerPack && item.unitsPerPack > 1 && !item.isScale) && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  posSounds.playAdd();
+                  const pack = item.unitsPerPack!;
+                  const cur = Math.abs(itemQty);
+                  const next = cur < pack ? pack : cur + pack;
+                  updateQty(item.cartItemId, isNegative ? -next : next);
+                  notify.info(`تم تطبيق كرتونة (${next} حبة)`);
+                }}
+                title={`تحويل إلى كرتونة (${item.unitsPerPack} حبة)`}
+                aria-label={`إضافة كرتونة من ${item.name}`}
+                className="px-1.5 py-0.5 rounded text-[10px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+              >
+                📦 ×{item.unitsPerPack}
+              </button>
+            )}
           </div>
         </div>
 
         {/* Col 3: Quantity Controls */}
-        <div className="w-28 shrink-0 flex items-center justify-center gap-1.5">
+        <div className="w-28 sm:w-32 shrink-0 flex items-center justify-center gap-1.5">
           <button
             onClick={e => {
               e.stopPropagation();
@@ -165,12 +189,12 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'تقليل الوزن (0.1 كغ)' : 'تقليل الكمية'}
             aria-label={`تقليل كمية ${item.name}`}
-            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-600 active:scale-95 transition-all"
+            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-600 active:scale-95 transition-all"
           >
             {(item.isScale ? Math.abs(item.qty) <= 0.1 : Math.abs(itemQty) <= 1) ? (
-              <Trash2 size={13} />
+              <Trash2 size={14} />
             ) : (
-              <Minus size={13} />
+              <Minus size={14} />
             )}
           </button>
           <button
@@ -180,7 +204,7 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'تعديل الوزن يدوياً' : 'تعديل الكمية يدوياً'}
             aria-label={`تعديل كمية ${item.name} يدوياً`}
-            className="font-mono tabular-nums font-black text-slate-800 hover:text-indigo-600 hover:underline min-w-[28px] text-center text-xs px-1 py-1"
+            className="font-mono tabular-nums font-black text-slate-900 hover:text-indigo-600 hover:underline min-w-[28px] sm:min-w-[32px] text-center text-xs sm:text-sm px-1 py-1"
           >
             {item.isScale
               ? Math.abs(item.qty) < 1
@@ -202,16 +226,16 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'زيادة الوزن (0.1 كغ)' : 'زيادة الكمية'}
             aria-label={`زيادة كمية ${item.name}`}
-            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 active:scale-95 transition-all"
+            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 active:scale-95 transition-all"
           >
-            <Plus size={13} />
+            <Plus size={14} />
           </button>
         </div>
 
         {/* Col 4: Line Total */}
-        <div className="w-20 shrink-0 text-left pl-1">
+        <div className="w-20 sm:w-24 shrink-0 text-left pl-1">
           <span
-            className={`font-mono tabular-nums font-black text-sm ${
+            className={`font-mono tabular-nums font-black text-sm sm:text-base ${
               isNegative ? 'text-red-600' : 'text-slate-900'
             }`}
           >
@@ -220,7 +244,7 @@ const CartItemRow = React.memo(
         </div>
 
         {/* Col 5: Direct Row Delete */}
-        <div className="w-7 shrink-0 flex items-center justify-center">
+        <div className="w-7 sm:w-8 shrink-0 flex items-center justify-center">
           <button
             onClick={e => {
               e.stopPropagation();
@@ -229,7 +253,7 @@ const CartItemRow = React.memo(
             }}
             title="حذف هذا السطر (Delete)"
             aria-label={`حذف ${item.name} من السلة`}
-            className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 transition-all"
+            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 transition-all"
           >
             <Trash2 size={14} />
           </button>
@@ -266,6 +290,9 @@ interface CartPanelProps {
   toggleItemPriceMode?: (id: string) => void;
   isDiscountOpen?: boolean;
   setIsDiscountOpen?: (val: boolean) => void;
+  activePriceTier?: 'retail' | 'semi_wholesale' | 'wholesale';
+  onApplyPriceTier?: (tier: 'retail' | 'semi_wholesale' | 'wholesale') => void;
+  onOpenDebtPayment?: () => void;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = ({
@@ -292,6 +319,9 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   toggleItemPriceMode,
   isDiscountOpen,
   setIsDiscountOpen,
+  activePriceTier,
+  onApplyPriceTier,
+  onOpenDebtPayment,
 }) => {
   const [localDiscountOpen, setLocalDiscountOpen] = useState(false);
   const discountNumpadOpen = isDiscountOpen !== undefined ? isDiscountOpen : localDiscountOpen;
@@ -411,9 +441,25 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {custDebt > 0 && (
-                    <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
-                      دين: {formatDZDPlain(custDebt)}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] font-black bg-rose-500/90 text-white px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
+                        دين: {formatDZDPlain(custDebt)}
+                      </span>
+                      {onOpenDebtPayment && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            onOpenDebtPayment();
+                          }}
+                          title="سداد دفعة من الدين الآن"
+                          aria-label="سداد دفعة من الدين"
+                          className="text-[10px] font-black bg-emerald-500 hover:bg-emerald-400 text-white px-1.5 py-0.5 rounded shadow-xs transition-colors"
+                        >
+                          سداد
+                        </button>
+                      )}
+                    </div>
                   )}
                   {custCredit > 0 && (
                     <span className="text-[10px] font-black bg-emerald-400 text-slate-900 px-1.5 py-0.5 rounded font-mono whitespace-nowrap">
@@ -444,13 +490,55 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         )}
       </div>
 
+      {/* ── ZONE 1.5: Price Tier Quick Switcher ─────────────────────── */}
+      {onApplyPriceTier && (
+        <div className="bg-slate-100/90 border-b border-slate-200 px-3 py-1 flex items-center justify-between text-xs select-none">
+          <span className="text-[11px] font-bold text-slate-500">مستوى التسعير:</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onApplyPriceTier('retail')}
+              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
+                activePriceTier === 'retail' || !activePriceTier
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              تجزئة
+            </button>
+            <button
+              type="button"
+              onClick={() => onApplyPriceTier('semi_wholesale')}
+              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
+                activePriceTier === 'semi_wholesale'
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              نصف جملة
+            </button>
+            <button
+              type="button"
+              onClick={() => onApplyPriceTier('wholesale')}
+              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
+                activePriceTier === 'wholesale'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              جملة
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── ZONE 2: High-Density Table Header (Sticky) ─────────────── */}
-      <div className="bg-slate-100/90 border-b border-slate-200 px-2 py-1 flex items-center text-[11px] font-black text-slate-500 shrink-0 select-none">
+      <div className="bg-slate-100/95 border-b border-slate-200 px-3 py-1.5 flex items-center text-xs font-black text-slate-500 shrink-0 select-none">
         <div className="w-6 shrink-0 text-center">#</div>
         <div className="flex-1 min-w-0 pr-2">السلعة</div>
-        <div className="w-28 shrink-0 text-center">الكمية</div>
-        <div className="w-20 shrink-0 text-left">السعر</div>
-        <div className="w-7 shrink-0 text-center"></div>
+        <div className="w-28 sm:w-32 shrink-0 text-center">الكمية</div>
+        <div className="w-20 sm:w-24 shrink-0 text-left pl-1">المجموع</div>
+        <div className="w-7 sm:w-8 shrink-0 text-center"></div>
       </div>
 
       {/* ── ZONE 3: High-Density Items Ledger (15+ Visible Rows) ───── */}
@@ -549,35 +637,42 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         )}
       </div>
 
-      {/* ── ZONE 5: THE DIGITAL TOTAL DISPLAY (المجموع في الأسفل) ───── */}
-      <div className="bg-slate-900 text-white p-3 shrink-0 shadow-inner border-t border-slate-800">
-        <div className="flex items-center justify-between text-xs text-slate-400 font-semibold mb-1">
-          <span>
-            {cart.length} أصناف — {totalPieces} قطعة
+      {/* ── ZONE 5: THE DIGITAL TOTAL DISPLAY (المجموع الرقمي الفاخر) ───── */}
+      <div className="bg-slate-950 text-white p-3.5 sm:p-4 shrink-0 shadow-2xl border-t-2 border-emerald-500/30">
+        <div className="flex items-center justify-between text-xs text-slate-400 font-bold mb-1.5 pb-1 border-b border-slate-800/80">
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-slate-300">
+              {cart.length} أصناف — {totalPieces} قطعة
+            </span>
           </span>
           {globalDiscount > 0 && (
-            <span className="text-emerald-400 font-mono font-bold">
+            <span className="text-amber-400 font-mono font-black bg-amber-400/10 px-2 py-0.5 rounded border border-amber-400/20">
               خصم: -{formatDZDPlain(globalDiscount)} دج
             </span>
           )}
         </div>
         <div className="flex items-baseline justify-between">
-          <span className="text-xs font-extrabold text-slate-300">المجموع الكلي:</span>
+          <span className="text-xs sm:text-sm font-extrabold text-slate-300">
+            {isReturnMode ? 'المبلغ المسترجع:' : 'المجموع الكلي:'}
+          </span>
           <div className="text-left font-mono tabular-nums">
             <span
-              className={`text-4xl font-black tracking-tight ${
-                isReturnMode ? 'text-rose-400' : 'text-emerald-400'
+              className={`text-4xl sm:text-5xl font-black tracking-tight drop-shadow-[0_2px_10px_rgba(52,211,153,0.3)] ${
+                isReturnMode
+                  ? 'text-rose-400 drop-shadow-[0_2px_10px_rgba(244,63,94,0.3)]'
+                  : 'text-emerald-400'
               }`}
             >
               {formatDZDPlain(Math.abs(total))}
             </span>
-            <span className="text-sm font-bold text-slate-400 mr-1.5">د.ج</span>
+            <span className="text-base sm:text-lg font-bold text-slate-400 mr-1.5">د.ج</span>
           </div>
         </div>
       </div>
 
       {/* ── ZONE 6: QUICK PAYMENT TOGGLE + DOMINANT CHECKOUT BUTTON ── */}
-      <div className="bg-white p-2.5 shrink-0 border-t border-slate-200 space-y-2">
+      <div className="bg-white p-2.5 sm:p-3 shrink-0 border-t border-slate-200 space-y-2">
         {!isReturnMode && (
           <div
             role="group"
@@ -589,13 +684,13 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               data-testid="payment-method-cash"
               aria-pressed={paymentMethod === 'cash'}
               onClick={() => setPaymentMethod('cash')}
-              className={`h-8 rounded-lg text-xs font-extrabold border transition-colors flex items-center justify-center gap-1 ${
+              className={`h-9 rounded-xl text-xs font-black border transition-colors flex items-center justify-center gap-1.5 ${
                 paymentMethod === 'cash'
                   ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:text-emerald-700'
               }`}
             >
-              <Banknote size={13} />
+              <Banknote size={14} />
               <span>نقدي</span>
             </button>
             <button
@@ -603,13 +698,13 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               data-testid="payment-method-credit"
               aria-pressed={paymentMethod === 'credit'}
               onClick={() => setPaymentMethod('credit')}
-              className={`h-8 rounded-lg text-xs font-extrabold border transition-colors flex items-center justify-center gap-1 ${
+              className={`h-9 rounded-xl text-xs font-black border transition-colors flex items-center justify-center gap-1.5 ${
                 paymentMethod === 'credit'
                   ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50 hover:text-amber-700'
               }`}
             >
-              <Wallet size={13} />
+              <Wallet size={14} />
               <span>آجل</span>
             </button>
             <button
@@ -618,14 +713,14 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               disabled={isEmpty}
               onClick={onOpenCheckout}
               aria-label="دفع مفصّل (F4)"
-              className={`h-8 rounded-lg text-xs font-extrabold border transition-colors flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`h-9 rounded-xl text-xs font-black border transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${
                 paymentMethod === 'split'
                   ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-violet-50 hover:text-violet-700'
               }`}
             >
               <span>دفع مفصّل</span>
-              <kbd className="text-[9px] font-mono bg-white/80 text-slate-600 px-1 rounded border border-slate-200">
+              <kbd className="text-[10px] font-mono bg-white/80 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200 font-bold">
                 F4
               </kbd>
             </button>
@@ -636,13 +731,13 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           disabled={isEmpty}
           onClick={primaryAction.onClick}
           aria-label={`${primaryAction.label} (${primaryAction.shortcutHint})`}
-          className={`w-full h-12 flex items-center justify-between px-4 rounded-xl font-black text-base text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
+          className={`w-full h-12 sm:h-14 flex items-center justify-between px-5 rounded-xl font-black text-base sm:text-lg text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
         >
-          <div className="flex items-center gap-2">
-            <primaryAction.icon size={22} />
-            <span>{primaryAction.label}</span>
+          <div className="flex items-center gap-2.5">
+            <primaryAction.icon size={24} className="shrink-0" />
+            <span className="tracking-wide">{primaryAction.label}</span>
           </div>
-          <kbd className="font-mono text-xs bg-black/25 px-2 py-1 rounded text-white/90 border border-white/20">
+          <kbd className="font-mono text-xs sm:text-sm bg-black/30 px-2.5 py-1 rounded-lg text-white font-bold border border-white/20 shadow-inner">
             {primaryAction.shortcutHint}
           </kbd>
         </button>

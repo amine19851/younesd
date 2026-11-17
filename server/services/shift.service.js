@@ -84,8 +84,8 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
   if (type === 'cash_out') {
     const openingFloat = shift.opening_float_cents || 0;
     const cashMovements = repo.sumCashMovementsForShift(shiftId);
-    const sumSales = repo.sumSalesForShift(shiftId);
-    const availableCashCents = openingFloat + cashMovements + sumSales;
+    const { cashIn, cashOut } = repo.sumCashEvents(shiftId);
+    const availableCashCents = openingFloat + cashMovements + cashIn - cashOut;
     if (parsed.value > availableCashCents) {
       return {
         ok: false,
@@ -133,19 +133,53 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
     const cashMovementsCents = repo.sumCashMovementsForShift(shiftId);
     const sumSalesCents = repo.sumSalesForShift(shiftId);
 
-    const buildReport = (expectedCashCents, actualCents, differenceCents, closedAt) => ({
-      shiftId,
-      cashier: cashierFullName,
-      openedAt: shift.opened_at || shift.openedAt || new Date().toISOString(),
-      closedAt,
-      openingCashCents: openingFloatCents,
-      closingCashCents: actualCents,
-      expectedCashCents,
-      cashDiffCents: differenceCents,
-      salesCount,
-      totalSalesCents: sumSalesCents,
-      cashMovementsCents,
-    });
+    const buildReport = (expectedCashCents, actualCents, differenceCents, closedAt) => {
+      let breakdown = null;
+      let profitability = null;
+      try {
+        breakdown = repo.getShiftReconciliation(shiftId);
+      } catch {
+        breakdown = null;
+      }
+      try {
+        profitability = repo.getShiftProfitability(shiftId);
+      } catch {
+        profitability = null;
+      }
+
+      return {
+        shiftId,
+        cashier: cashierFullName,
+        openedAt: shift.opened_at || shift.openedAt || new Date().toISOString(),
+        closedAt,
+        openingCashCents: openingFloatCents,
+        closingCashCents: actualCents,
+        expectedCashCents,
+        cashDiffCents: differenceCents,
+        salesCount,
+        totalSalesCents: sumSalesCents,
+        cashMovementsCents,
+        breakdown: breakdown || {
+          openingCashCents: openingFloatCents,
+          cashSalesCents: sumSalesCents,
+          customerPaymentsCents: 0,
+          cashInEventsCents: 0,
+          supplierPaymentsCents: 0,
+          expensesCents: 0,
+          cashReturnsCents: 0,
+          expectedCashCents,
+        },
+        profitability: profitability || {
+          revenueCents: sumSalesCents,
+          cogsCents: 0,
+          grossProfitCents: sumSalesCents,
+          expensesCents: 0,
+          netProfitCents: sumSalesCents,
+          grossMarginPercent: 100,
+          netMarginPercent: 100,
+        },
+      };
+    };
 
     if (shift.status !== 'open') {
       return {

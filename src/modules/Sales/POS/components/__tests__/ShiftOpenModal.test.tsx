@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ShiftOpenModal } from '../ShiftOpenModal';
 
@@ -20,31 +20,21 @@ describe('ShiftOpenModal', () => {
 
   it('calls onClose when close button is clicked', () => {
     const onClose = vi.fn();
-    const { container } = render(
-      <ShiftOpenModal isOpen={true} onClose={onClose} onOpenShift={vi.fn()} />
-    );
-    const buttons = container.querySelectorAll('button');
-    fireEvent.click(buttons[1] as HTMLButtonElement); // Cancel is usually the second button
+    render(<ShiftOpenModal isOpen={true} onClose={onClose} onOpenShift={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }));
     expect(onClose).toHaveBeenCalled();
   });
 
   it('calls onOpenShift when confirm button is clicked', () => {
     const onOpenShift = vi.fn();
-    const { container } = render(
-      <ShiftOpenModal isOpen={true} onClose={vi.fn()} onOpenShift={onOpenShift} />
-    );
-    const buttons = container.querySelectorAll('button');
-    fireEvent.click(buttons[2] as HTMLButtonElement); // Confirm is usually the third button
+    render(<ShiftOpenModal isOpen={true} onClose={vi.fn()} onOpenShift={onOpenShift} />);
+    fireEvent.click(screen.getByRole('button', { name: 'فتح الوردية' }));
     expect(onOpenShift).toHaveBeenCalledWith(0);
   });
 
   it('opens numpad when cash button is clicked', () => {
-    const { container } = render(
-      <ShiftOpenModal isOpen={true} onClose={vi.fn()} onOpenShift={vi.fn()} />
-    );
-    const buttons = container.querySelectorAll('button');
-    fireEvent.click(buttons[0] as HTMLButtonElement); // Numpad button is first
-    // Just verify the state changed by checking if numpad modal was rendered (another div added or so)
-    expect(container.querySelectorAll('div').length).toBeGreaterThan(5);
+    render(<ShiftOpenModal isOpen={true} onClose={vi.fn()} onOpenShift={vi.fn()} />);
+    fireEvent.click(screen.getByText('0 دج'));
+    expect(screen.getByText('المبلغ الافتتاحي (دج)')).toBeDefined();
   });
 });

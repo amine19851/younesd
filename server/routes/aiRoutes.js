@@ -137,8 +137,57 @@ async function searchDuckDuckGoImage(query) {
   return json.results || [];
 }
 
-function downloadFile(fileUrl, outputPath) {
+const MAX_IMAGE_REDIRECTS = 3;
+const MAX_IMAGE_DOWNLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+
+function isSafeExternalUrl(fileUrl) {
+  if (!fileUrl || typeof fileUrl !== 'string') return false;
+  let parsed;
+  try {
+    parsed = new URL(fileUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const hostname = (parsed.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!hostname) return false;
+  if (
+    hostname === 'localhost' ||
+    hostname === '0.0.0.0' ||
+    hostname === '::1' ||
+    hostname === '0:0:0:0:0:0:0:1' ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal')
+  ) {
+    return false;
+  }
+  // Check IPv4 private / loopback / link-local ranges
+  const ipv4Match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [, a, b] = ipv4Match.map(Number);
+    if (
+      a === 127 ||
+      a === 10 ||
+      a === 0 ||
+      (a === 169 && b === 254) ||
+      (a === 192 && b === 168) ||
+      (a === 172 && b >= 16 && b <= 31)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function downloadFile(fileUrl, outputPath, redirectCount = 0) {
   return new Promise((resolve, reject) => {
+    if (redirectCount > MAX_IMAGE_REDIRECTS) {
+      return reject(new Error('Too many redirects while downloading image'));
+    }
+    if (!isSafeExternalUrl(fileUrl)) {
+      return reject(new Error('Unsafe or internal image URL blocked (SSRF protection)'));
+    }
+
     const parsedUrl = url.parse(fileUrl);
     const requester = parsedUrl.protocol === 'https:' ? https : http;
 
@@ -151,14 +200,19 @@ function downloadFile(fileUrl, outputPath) {
       timeout: 10000,
     };
 
-    requester
+    const req = requester
       .get(fileUrl, options, res => {
         if (res.statusCode === 301 || res.statusCode === 302) {
           let redirectUrl = res.headers.location;
+          if (!redirectUrl) {
+            return reject(new Error('Redirect response missing Location header'));
+          }
           if (!redirectUrl.startsWith('http')) {
             redirectUrl = `${parsedUrl.protocol}//${parsedUrl.host}${redirectUrl}`;
           }
-          downloadFile(redirectUrl, outputPath).then(resolve).catch(reject);
+          downloadFile(redirectUrl, outputPath, redirectCount + 1)
+            .then(resolve)
+            .catch(reject);
           return;
         }
 
@@ -173,15 +227,38 @@ function downloadFile(fileUrl, outputPath) {
           return;
         }
 
+        const contentLength = parseInt(res.headers['content-length'] || '0', 10);
+        if (contentLength > MAX_IMAGE_DOWNLOAD_BYTES) {
+          req.destroy();
+          reject(new Error('Image exceeds maximum allowed download size (5MB)'));
+          return;
+        }
+
         const fileStream = fs.createWriteStream(outputPath);
+        let downloadedBytes = 0;
+        let aborted = false;
+
+        res.on('data', chunk => {
+          downloadedBytes += chunk.length;
+          if (downloadedBytes > MAX_IMAGE_DOWNLOAD_BYTES && !aborted) {
+            aborted = true;
+            req.destroy();
+            fileStream.destroy();
+            fs.unlink(outputPath, () => {});
+            reject(new Error('Image stream exceeded maximum allowed download size (5MB)'));
+          }
+        });
+
         res.pipe(fileStream);
 
         fileStream.on('finish', () => {
+          if (aborted) return;
           fileStream.close();
           resolve();
         });
 
         fileStream.on('error', err => {
+          if (aborted) return;
           fs.unlink(outputPath, () => {});
           reject(err);
         });
@@ -1189,4 +1266,4 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
   }
 });
 
-module.exports = { router, setIo };
+module.exports = { router, setIo, isSafeExternalUrl, downloadFile };

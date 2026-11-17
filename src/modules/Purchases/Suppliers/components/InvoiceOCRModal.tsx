@@ -1,0 +1,961 @@
+import React, { useState, useRef, useMemo } from 'react';
+import {
+  Camera,
+  UploadCloud,
+  Sparkles,
+  AlertTriangle,
+  CheckCircle2,
+  Trash2,
+  Plus,
+  RefreshCw,
+  FileText,
+  TrendingUp,
+  HelpCircle,
+  Package,
+  Layers,
+  ArrowRight,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { Modal } from '../../../../shared/components/Modal';
+import { notify } from '../../../../shared/notify';
+import { formatDZD } from '../../../../shared/utils/format';
+import { useStore } from '../../../../store/useStore';
+import { AiAPI } from '../../../../api/client';
+import { uuid } from '../../../../lib/uuid';
+import type { Supplier, PurchaseOrder } from '../../../../data/procurementTypes';
+import type { Product } from '../../../../shared/types';
+import type { OcrInvoiceProduct } from '../../../../store/storeTypes';
+
+export interface InvoiceOCRModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  suppliers: Supplier[];
+  products: Product[];
+  onOrderCreated?: (order: PurchaseOrder) => void;
+}
+
+export interface ReviewItem {
+  id: string;
+  productName: string;
+  qty: number;
+  buyPrice: number;
+  total: number;
+  internalId?: string | number;
+  internalName?: string;
+  matchType: 'alias' | 'exact' | 'fuzzy' | 'new';
+  isMathCorrected?: boolean;
+  priceIncreased?: boolean;
+  oldPrice?: number;
+  suggestedRetailPrice?: number;
+  customRetailPrice?: number;
+  isNew: boolean;
+  barcode?: string;
+  expiryDate?: string;
+}
+
+interface ScanResponseData {
+  success: boolean;
+  meta?: {
+    supplierName?: string;
+    invoiceNumber?: string;
+    date?: string;
+    subtotal?: number;
+    discount?: number;
+    totalTTC?: number;
+    itemsSumMismatch?: boolean;
+    totalMismatch?: boolean;
+    totalCalculatedItems?: number;
+  };
+  products?: Array<{
+    productName: string;
+    qty: number;
+    buyPrice: number;
+    total: number;
+    internalId?: string | number;
+    internalName?: string;
+    matchType?: 'alias' | 'exact' | 'fuzzy' | 'new';
+    isMathCorrected?: boolean;
+    priceIncreased?: boolean;
+    oldPrice?: number;
+    suggestedRetailPrice?: number;
+    isNew?: boolean;
+  }>;
+  error?: string;
+  details?: string;
+}
+
+export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
+  isOpen,
+  onClose,
+  suppliers,
+  products,
+  onOrderCreated,
+}) => {
+  const ingestOcrInvoice = useStore(state => state.ingestOcrInvoice);
+  const purchaseOrders = useStore(state => state.purchaseOrders) as PurchaseOrder[];
+
+  const [step, setStep] = useState<'upload' | 'scanning' | 'review'>('upload');
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string | number>(
+    suppliers[0]?.id ?? ''
+  );
+  const [invoiceNumber, setInvoiceNumber] = useState<string>('');
+  const [invoiceDate, setInvoiceDate] = useState<string>(
+    new Date().toISOString().split('T')[0] ?? ''
+  );
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [items, setItems] = useState<ReviewItem[]>([]);
+  const [docMismatchWarning, setDocMismatchWarning] = useState<string | null>(null);
+  const [filterIssuesOnly, setFilterIssuesOnly] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+
+  // إعادة ضبط الحالة عند إغلاق النافذة
+  const handleClose = () => {
+    if (isSubmitting) return;
+    setStep('upload');
+    setPreviewImage(null);
+    setItems([]);
+    setDocMismatchWarning(null);
+    setFilterIssuesOnly(false);
+    onClose();
+  };
+
+  // تحويل ومعالجة الملف المرفوع
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
+      notify.error('يرجى اختيار ملف صورة صالح (JPG, PNG, WebP) أو PDF.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const result = reader.result as string;
+      setPreviewImage(result);
+      const mimeType = file.type || 'image/jpeg';
+      // استخراج Base64 بدون البادئة data:image/...;base64,
+      const base64Data = result.includes(',') ? result.split(',')[1] : result;
+      if (base64Data) {
+        await executeOcrScan(base64Data, mimeType);
+      }
+    };
+    reader.readAsDataURL(file);
+    // تصفير قيمة المدخل للسماح باختيار نفس الملف مجدداً إن لزم
+    e.target.value = '';
+  };
+
+  // إرسال الصورة لنقطة نهاية الذكاء الاصطناعي
+  const executeOcrScan = async (base64Data: string, mimeType: string) => {
+    setStep('scanning');
+    setDocMismatchWarning(null);
+
+    try {
+      const response = (await AiAPI.scanInvoice(base64Data, mimeType)) as ScanResponseData;
+
+      if (!response || !response.success || !response.products) {
+        throw new Error(
+          response?.error || 'تعذر استخراج بيانات الفاتورة. تأكد من إعداد مفتاح Gemini API.'
+        );
+      }
+
+      // محاولة مطابقة المورد تلقائياً
+      const extractedSupplierName = response.meta?.supplierName?.trim().toLowerCase() || '';
+      if (extractedSupplierName && suppliers.length > 0) {
+        const matched = suppliers.find(
+          s =>
+            s.name.toLowerCase().includes(extractedSupplierName) ||
+            extractedSupplierName.includes(s.name.toLowerCase()) ||
+            (s.company && s.company.toLowerCase().includes(extractedSupplierName))
+        );
+        if (matched) {
+          setSelectedSupplierId(matched.id);
+        }
+      }
+
+      if (response.meta?.invoiceNumber) {
+        setInvoiceNumber(response.meta.invoiceNumber);
+      }
+      if (response.meta?.date) {
+        setInvoiceDate(response.meta.date);
+      }
+
+      if (response.meta?.totalMismatch || response.meta?.itemsSumMismatch) {
+        setDocMismatchWarning(
+          'تنبيه تدقيق: هناك فرق حسابي بين إجمالي الوصل المطبوع ومجموع بنود الفاتورة. يرجى مراجعة الأسعار والكميات.'
+        );
+      }
+
+      const parsedItems: ReviewItem[] = (response.products || []).map(p => {
+        const qty = Number(p.qty) || 1;
+        const buyPrice = Number(p.buyPrice) || 0;
+        const lineTot = Number((qty * buyPrice).toFixed(2));
+        const matchedProd = p.internalId
+          ? products.find(prod => String(prod.id) === String(p.internalId))
+          : undefined;
+
+        return {
+          id: uuid(),
+          productName: p.productName || 'صنف غير مسمى',
+          qty,
+          buyPrice,
+          total: lineTot,
+          internalId: p.internalId,
+          internalName: p.internalName || matchedProd?.name,
+          matchType: p.matchType || (p.internalId ? 'exact' : 'new'),
+          isMathCorrected: p.isMathCorrected,
+          priceIncreased: Boolean(p.priceIncreased),
+          oldPrice: p.oldPrice ?? matchedProd?.buyPrice,
+          suggestedRetailPrice:
+            p.suggestedRetailPrice ||
+            (matchedProd ? matchedProd.sellPrice : Math.ceil(buyPrice * 1.25)),
+          customRetailPrice:
+            p.suggestedRetailPrice ||
+            (matchedProd ? matchedProd.sellPrice : Math.ceil(buyPrice * 1.25)),
+          isNew: Boolean(p.isNew ?? !p.internalId),
+          barcode: matchedProd?.barcode,
+        };
+      });
+
+      setItems(parsedItems);
+      setStep('review');
+      notify.success(`تم استخراج ${parsedItems.length} بند بنجاح من الفاتورة.`);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'فشلت معالجة الفاتورة.';
+      notify.error(message);
+      setStep('upload');
+    }
+  };
+
+  // تحميل نموذج فاتورة جزائرية تجريبية للاختبار السريع (Demo Mock)
+  const handleLoadDemoInvoice = () => {
+    setStep('scanning');
+    setTimeout(() => {
+      // البحث عن منتجات موجودة لربطها
+      const firstProd = products[0];
+      const secondProd = products[1];
+
+      const demoItems: ReviewItem[] = [
+        {
+          id: uuid(),
+          productName: firstProd ? firstProd.name : 'زيت المائدة إيليو 5 لتر',
+          qty: 24,
+          buyPrice: firstProd ? firstProd.buyPrice + 50 : 650,
+          total: 24 * (firstProd ? firstProd.buyPrice + 50 : 650),
+          internalId: firstProd?.id,
+          internalName: firstProd?.name,
+          matchType: 'exact',
+          priceIncreased: true,
+          oldPrice: firstProd ? firstProd.buyPrice : 600,
+          suggestedRetailPrice: firstProd ? firstProd.sellPrice + 60 : 750,
+          customRetailPrice: firstProd ? firstProd.sellPrice + 60 : 750,
+          isNew: false,
+          barcode: firstProd?.barcode || '6130001001',
+        },
+        {
+          id: uuid(),
+          productName: secondProd ? secondProd.name : 'طماطم مصبرة مصطفى 800غ',
+          qty: 48,
+          buyPrice: secondProd ? secondProd.buyPrice : 180,
+          total: 48 * (secondProd ? secondProd.buyPrice : 180),
+          internalId: secondProd?.id,
+          internalName: secondProd?.name,
+          matchType: 'fuzzy',
+          priceIncreased: false,
+          oldPrice: secondProd ? secondProd.buyPrice : 180,
+          suggestedRetailPrice: secondProd ? secondProd.sellPrice : 220,
+          customRetailPrice: secondProd ? secondProd.sellPrice : 220,
+          isNew: false,
+          barcode: secondProd?.barcode || '6130001002',
+        },
+        {
+          id: uuid(),
+          productName: 'بسكويت شوكولاتة ماكسي كرانش 24 قطعة',
+          qty: 12,
+          buyPrice: 320,
+          total: 12 * 320,
+          matchType: 'new',
+          priceIncreased: false,
+          suggestedRetailPrice: 400,
+          customRetailPrice: 400,
+          isNew: true,
+          isMathCorrected: true,
+        },
+      ];
+
+      setInvoiceNumber('BL-DZ-2026/894');
+      setInvoiceDate(new Date().toISOString().split('T')[0] ?? '2026-11-15');
+      if (suppliers[0]) {
+        setSelectedSupplierId(suppliers[0].id);
+      }
+      setItems(demoItems);
+      setDocMismatchWarning(
+        'نموذج تجريبي تفاعلي: تم فحص الوصل آلياً واكتشاف زيادة في سعر شراء الزيت مع اقتراح سعر بيع جديد.'
+      );
+      setStep('review');
+      notify.success('تم تحميل وصل الشراء التجريبي بنجاح للاختبار والمراجعة.');
+    }, 700);
+  };
+
+  // تعديل سطر في جدول المراجعة
+  const handleUpdateItem = (id: string, updates: Partial<ReviewItem>) => {
+    setItems(prev =>
+      prev.map(it => {
+        if (it.id !== id) return it;
+        const updated = { ...it, ...updates };
+        // إعادة حساب الإجمالي إن تغيرت الكمية أو سعر الشراء
+        if (updates.qty !== undefined || updates.buyPrice !== undefined) {
+          updated.total = Number((updated.qty * updated.buyPrice).toFixed(2));
+          // تنبيه لارتفاع السعر إن وُجد سعر قديم
+          if (updated.oldPrice && updated.buyPrice > updated.oldPrice) {
+            updated.priceIncreased = true;
+          } else {
+            updated.priceIncreased = false;
+          }
+        }
+        return updated;
+      })
+    );
+  };
+
+  // ربط سطر بمنتج موجود في المخزون
+  const handleLinkToProduct = (itemId: string, targetProdId: string | number) => {
+    if (targetProdId === 'NEW') {
+      handleUpdateItem(itemId, {
+        internalId: undefined,
+        internalName: undefined,
+        matchType: 'new',
+        isNew: true,
+        oldPrice: undefined,
+        priceIncreased: false,
+      });
+      return;
+    }
+
+    const prod = products.find(p => String(p.id) === String(targetProdId));
+    if (!prod) return;
+
+    const item = items.find(i => i.id === itemId);
+    const buyPrice = item ? item.buyPrice : prod.buyPrice;
+    const priceIncreased = buyPrice > prod.buyPrice;
+
+    handleUpdateItem(itemId, {
+      internalId: prod.id,
+      internalName: prod.name,
+      matchType: 'exact',
+      isNew: false,
+      oldPrice: prod.buyPrice,
+      priceIncreased,
+      suggestedRetailPrice: priceIncreased ? Math.ceil(buyPrice * 1.25) : prod.sellPrice,
+      customRetailPrice: priceIncreased ? Math.ceil(buyPrice * 1.25) : prod.sellPrice,
+      barcode: prod.barcode,
+    });
+  };
+
+  // حذف سطر
+  const handleDeleteItem = (id: string) => {
+    setItems(prev => prev.filter(it => it.id !== id));
+  };
+
+  // إضافة سطر يدوي جديد
+  const handleAddManualItem = () => {
+    const newItem: ReviewItem = {
+      id: uuid(),
+      productName: '',
+      qty: 1,
+      buyPrice: 0,
+      total: 0,
+      matchType: 'new',
+      isNew: true,
+      suggestedRetailPrice: 0,
+      customRetailPrice: 0,
+    };
+    setItems(prev => [...prev, newItem]);
+  };
+
+  // الحسابات الإجمالية للبنود المعروضة
+  const calculatedGrandTotal = useMemo(() => {
+    return items.reduce((sum, it) => sum + (Number(it.total) || 0), 0);
+  }, [items]);
+
+  // إحصائيات المراجعة
+  const stats = useMemo(() => {
+    const matchedCount = items.filter(
+      i => i.matchType === 'exact' || i.matchType === 'alias'
+    ).length;
+    const fuzzyCount = items.filter(i => i.matchType === 'fuzzy').length;
+    const newCount = items.filter(i => i.isNew).length;
+    const priceHikesCount = items.filter(i => i.priceIncreased).length;
+    return { matchedCount, fuzzyCount, newCount, priceHikesCount };
+  }, [items]);
+
+  // تصفية البنود للمراجعة
+  const displayedItems = useMemo(() => {
+    if (!filterIssuesOnly) return items;
+    return items.filter(
+      i => i.priceIncreased || i.matchType === 'fuzzy' || i.isNew || i.isMathCorrected
+    );
+  }, [items, filterIssuesOnly]);
+
+  // تأكيد وحفظ الفاتورة وتغذية المخزون عبر ingestOcrInvoice
+  const handleConfirmAndIngest = async () => {
+    if (!selectedSupplierId) {
+      notify.warning('يرجى اختيار المورد قبل تأكيد الوصل.');
+      return;
+    }
+    if (items.length === 0) {
+      notify.warning('لا توجد بنود في الفاتورة لحفظها.');
+      return;
+    }
+
+    // التحقق من صحة الأسماء والكميات
+    const invalidItem = items.find(it => !it.productName.trim() || it.qty <= 0 || it.buyPrice < 0);
+    if (invalidItem) {
+      notify.error('يرجى التأكد من ملء اسم المنتج والكمية وسعر الشراء لجميع البنود.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      // إعداد قائمة OcrInvoiceProduct
+      const ocrProductsPayload: OcrInvoiceProduct[] = items.map(it => {
+        const sellPrice =
+          Number(it.customRetailPrice) > 0
+            ? Number(it.customRetailPrice)
+            : Number(it.suggestedRetailPrice) > 0
+              ? Number(it.suggestedRetailPrice)
+              : Math.ceil(it.buyPrice * 1.25);
+
+        return {
+          name: it.internalName || it.productName.trim(),
+          barcode: it.barcode || undefined,
+          qty: it.qty,
+          buyPrice: it.buyPrice,
+          sellPrice,
+          isNew: it.isNew,
+          expiryDate: it.expiryDate,
+          category: 'عام',
+        };
+      });
+
+      await ingestOcrInvoice(
+        ocrProductsPayload,
+        selectedSupplierId,
+        calculatedGrandTotal,
+        invoiceNumber || `BL-${Date.now()}`
+      );
+
+      notify.success('تم استلام وصل الشراء وتحديث أرصدة المخزون والأسعار بنجاح!');
+
+      // إشعار المكون الأب بأمر الشراء الجديد
+      if (onOrderCreated && purchaseOrders.length > 0) {
+        const latestPo = purchaseOrders[0];
+        if (latestPo) {
+          onOrderCreated(latestPo);
+        }
+      }
+
+      handleClose();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'فشل حفظ وتغذية الفاتورة.';
+      notify.error(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={handleClose}
+      maxWidth="max-w-5xl"
+      title={
+        <div className="flex items-center gap-3 text-slate-800">
+          <div className="p-2.5 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white shadow-md shadow-emerald-200">
+            <Camera className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-black text-lg">
+                مسح وصولات وفواتير الشراء بالذكاء الاصطناعي
+              </span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-emerald-600" />
+                OCR الذكي
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 font-normal">
+              استخراج آلي وفوري للسلع، الكميات، والأسعار مع كشف ارتفاع التكلفة وحماية هامش الربح
+            </p>
+          </div>
+        </div>
+      }
+    >
+      <div className="p-5 sm:p-6 space-y-6" dir="rtl">
+        {/* المرحلة الأولى: اختيار أو تصوير الفاتورة */}
+        {step === 'upload' && (
+          <div className="space-y-6 animate-fadeIn">
+            {/* منطقة الإفلات والرفع */}
+            <div
+              onClick={() => fileInputRef.current?.click()}
+              className="border-2 border-dashed border-emerald-300 hover:border-emerald-500 bg-emerald-50/40 hover:bg-emerald-50/80 rounded-3xl p-8 sm:p-12 text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-4 group shadow-sm"
+            >
+              <div className="p-4 rounded-3xl bg-white shadow-md shadow-emerald-100 group-hover:scale-110 transition-transform">
+                <UploadCloud className="w-10 h-10 text-emerald-600" />
+              </div>
+              <div className="space-y-1">
+                <p className="font-black text-slate-800 text-base sm:text-lg">
+                  اسحب وأفلت صورة الوصل هنا، أو{' '}
+                  <span className="text-emerald-600 underline">تصفح من جهازك</span>
+                </p>
+                <p className="text-xs text-slate-500">
+                  يدعم صور الفواتير الورقية، وصولات التسليم (Bon de Livraison)، وملفات PDF
+                </p>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,.pdf"
+                onChange={handleFileSelected}
+                className="hidden"
+              />
+            </div>
+
+            {/* أزرار الإجراءات السريعة */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* زر الكاميرا الفورية للهواتف والتابلت واللابتوب */}
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="flex items-center justify-center gap-3 p-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm shadow-md transition-all active:scale-98"
+              >
+                <Camera className="w-5 h-5 text-emerald-400" />
+                <span>التقاط صورة فورية بالكاميرا</span>
+              </button>
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileSelected}
+                className="hidden"
+              />
+
+              {/* زر الوصل التجريبي للاختبار والعرض */}
+              <button
+                type="button"
+                onClick={handleLoadDemoInvoice}
+                className="flex items-center justify-center gap-2 p-4 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm shadow-sm transition-all"
+              >
+                <FileText className="w-5 h-5 text-indigo-600" />
+                <span>تجربة وصل تسليم افتراضي (Demo Bon)</span>
+              </button>
+            </div>
+
+            {/* إرشادات التصوير الأمثل */}
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs text-slate-600 space-y-2">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                <HelpCircle className="w-4 h-4 text-emerald-600" />
+                نصائح لضمان أعلى دقة قراءة بالذكاء الاصطناعي:
+              </span>
+              <ul className="list-disc list-inside space-y-1 pr-1 text-slate-500">
+                <li>احرص على إضاءة جيدة وتجنب الظلال والانعكاسات على الورقة.</li>
+                <li>وجّه الكاميرا بمحاذاة الفاتورة دون إمالة زاوية التصوير.</li>
+                <li>تأكد من وضوح أعمدة الكميات والأسعار والإجمالي.</li>
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {/* المرحلة الثانية: شاشة مؤشر التحليل بالذكاء الاصطناعي */}
+        {step === 'scanning' && (
+          <div className="py-16 flex flex-col items-center justify-center gap-5 text-center animate-fadeIn">
+            <div className="relative">
+              <div className="w-20 h-20 rounded-full border-4 border-emerald-100 border-t-emerald-600 animate-spin flex items-center justify-center" />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <Sparkles className="w-8 h-8 text-emerald-600 animate-pulse" />
+              </div>
+            </div>
+
+            <div className="space-y-1.5 max-w-sm">
+              <h4 className="font-black text-slate-800 text-lg">
+                جاري فحص وتدقيق الوصل بالذكاء الاصطناعي...
+              </h4>
+              <p className="text-xs text-slate-500">
+                يقوم محرك Gemini بتحليل الأسطر، مطابقة السلع في المخزون، والتدقيق الرياضي لمجاميع
+                الفاتورة.
+              </p>
+            </div>
+
+            {previewImage && (
+              <div className="mt-2 w-32 h-20 rounded-xl overflow-hidden border border-slate-200 shadow-sm opacity-60">
+                <img
+                  src={previewImage}
+                  alt="Invoice preview"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* المرحلة الثالثة: المراجعة البشرية والتدقيق (Human-in-the-Loop) */}
+        {step === 'review' && (
+          <div className="space-y-5 animate-fadeIn">
+            {/* بطاقة رأس الفاتورة وتفاصيل المورد */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
+              {/* اختيار المورد */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  المورد (Fournisseur)
+                </label>
+                <select
+                  value={selectedSupplierId}
+                  onChange={e => setSelectedSupplierId(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none"
+                >
+                  {suppliers.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} {s.company ? `(${s.company})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* رقم الفاتورة أو الوصل */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  رقم الوصل / الفاتورة (N° BL)
+                </label>
+                <input
+                  type="text"
+                  placeholder="مثال: BL-2026-44"
+                  value={invoiceNumber}
+                  onChange={e => setInvoiceNumber(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none font-mono"
+                />
+              </div>
+
+              {/* تاريخ الفاتورة */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  تاريخ الوصل (Date)
+                </label>
+                <input
+                  type="date"
+                  value={invoiceDate}
+                  onChange={e => setInvoiceDate(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none font-mono"
+                />
+              </div>
+            </div>
+
+            {/* تنبيه التدقيق الحسابي إن وُجد */}
+            {docMismatchWarning && (
+              <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs text-amber-900">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <span className="font-bold">تنبيه المراجعة المحاسبية:</span>
+                  <p>{docMismatchWarning}</p>
+                </div>
+              </div>
+            )}
+
+            {/* شريط الإحصائيات السريعة والفلترة */}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 font-bold flex items-center gap-1.5">
+                  <Package className="w-3.5 h-3.5 text-slate-500" />
+                  إجمالي البنود: {items.length}
+                </span>
+
+                <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-bold border border-emerald-100 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  مطابق: {stats.matchedCount}
+                </span>
+
+                {stats.fuzzyCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-xl bg-amber-50 text-amber-700 font-bold border border-amber-100 flex items-center gap-1">
+                    <HelpCircle className="w-3.5 h-3.5 text-amber-600" />
+                    تقريبي: {stats.fuzzyCount}
+                  </span>
+                )}
+
+                {stats.newCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-xl bg-blue-50 text-blue-700 font-bold border border-blue-100 flex items-center gap-1">
+                    <Layers className="w-3.5 h-3.5 text-blue-600" />
+                    جديد: {stats.newCount}
+                  </span>
+                )}
+
+                {stats.priceHikesCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-xl bg-rose-50 text-rose-700 font-bold border border-rose-100 flex items-center gap-1 animate-pulse">
+                    <TrendingUp className="w-3.5 h-3.5 text-rose-600" />
+                    ارتفاع سعر: {stats.priceHikesCount}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFilterIssuesOnly(!filterIssuesOnly)}
+                  className={`text-xs px-3 py-1.5 rounded-xl font-bold transition-all flex items-center gap-1.5 ${
+                    filterIssuesOnly
+                      ? 'bg-amber-600 text-white shadow-sm'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  {filterIssuesOnly ? 'عرض الكل' : 'عرض التنبيهات فقط'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleAddManualItem}
+                  className="text-xs px-3 py-1.5 rounded-xl font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition-colors flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  إضافة سطر
+                </button>
+              </div>
+            </div>
+
+            {/* جدول مراجعة البنود */}
+            <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-sm">
+              <div className="max-h-96 overflow-y-auto">
+                <table className="w-full text-right text-xs">
+                  <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0 z-10">
+                    <tr>
+                      <th className="p-3 font-bold text-center w-12">#</th>
+                      <th className="p-3 font-bold text-center w-20">الحالة</th>
+                      <th className="p-3 font-bold min-w-[200px]">اسم الصنف والربط بالمخزون</th>
+                      <th className="p-3 font-bold text-center w-24">الكمية</th>
+                      <th className="p-3 font-bold text-center w-28">سعر الشراء</th>
+                      <th className="p-3 font-bold text-center w-36">سعر البيع المقترح</th>
+                      <th className="p-3 font-bold text-left w-28">الإجمالي</th>
+                      <th className="p-3 font-bold text-center w-12">حذف</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                    {displayedItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="p-8 text-center text-slate-400">
+                          لا توجد بنود تطابق شروط العرض الحالية.
+                        </td>
+                      </tr>
+                    ) : (
+                      displayedItems.map((item, idx) => (
+                        <tr
+                          key={item.id}
+                          className={`hover:bg-slate-50/80 transition-colors ${
+                            item.priceIncreased ? 'bg-rose-50/30' : ''
+                          }`}
+                        >
+                          {/* الرقم التسلسلي */}
+                          <td className="p-3 text-center text-slate-400 font-mono">{idx + 1}</td>
+
+                          {/* شارة الحالة */}
+                          <td className="p-3 text-center">
+                            {item.matchType === 'exact' || item.matchType === 'alias' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                مطابق
+                              </span>
+                            ) : item.matchType === 'fuzzy' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                تقريبي
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                                صنف جديد
+                              </span>
+                            )}
+                          </td>
+
+                          {/* اسم الصنف والربط بالمخزون */}
+                          <td className="p-3 space-y-1.5">
+                            <input
+                              type="text"
+                              value={item.productName}
+                              onChange={e =>
+                                handleUpdateItem(item.id, { productName: e.target.value })
+                              }
+                              placeholder="اسم المنتج في الوصل..."
+                              className="w-full px-2 py-1 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-200 focus:border-emerald-500 rounded-lg text-xs font-bold text-slate-800 outline-none transition-all"
+                            />
+
+                            {/* قائمة ربط المنتج بالمخزون */}
+                            <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                              <span className="shrink-0 text-slate-400">الربط:</span>
+                              <select
+                                value={item.isNew ? 'NEW' : item.internalId || 'NEW'}
+                                onChange={e => handleLinkToProduct(item.id, e.target.value)}
+                                className="bg-slate-100 hover:bg-slate-200/70 border-none rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-700 outline-none max-w-[200px] truncate"
+                              >
+                                <option value="NEW">➕ إنشاء كصنف جديد</option>
+                                <optgroup label="ربط بمنتج موجود في المخزون:">
+                                  {products.map(p => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} ({p.barcode || 'بدون باركود'})
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </select>
+                            </div>
+                          </td>
+
+                          {/* الكمية */}
+                          <td className="p-3 text-center">
+                            <input
+                              type="number"
+                              min="1"
+                              value={item.qty}
+                              onChange={e =>
+                                handleUpdateItem(item.id, {
+                                  qty: Math.max(1, Number(e.target.value) || 1),
+                                })
+                              }
+                              className="w-20 px-2 py-1 text-center font-bold font-mono bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
+                            />
+                          </td>
+
+                          {/* سعر الشراء مع التنبيه */}
+                          <td className="p-3 text-center space-y-1">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={item.buyPrice}
+                              onChange={e =>
+                                handleUpdateItem(item.id, {
+                                  buyPrice: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className={`w-24 px-2 py-1 text-center font-bold font-mono bg-white border rounded-lg text-xs outline-none ${
+                                item.priceIncreased
+                                  ? 'border-rose-400 text-rose-700 bg-rose-50/50 focus:ring-2 focus:ring-rose-500'
+                                  : 'border-slate-200 text-slate-800 focus:ring-2 focus:ring-emerald-500'
+                              }`}
+                            />
+                            {item.priceIncreased && item.oldPrice !== undefined && (
+                              <div className="text-[10px] text-rose-600 font-bold flex items-center justify-center gap-0.5">
+                                <span>كان: {formatDZD(item.oldPrice)}</span>
+                                <ArrowRight className="w-2.5 h-2.5 rotate-180" />
+                              </div>
+                            )}
+                          </td>
+
+                          {/* سعر البيع المقترح / الجديد لحماية هامش الربح */}
+                          <td className="p-3 text-center space-y-1">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={item.customRetailPrice ?? item.suggestedRetailPrice ?? 0}
+                              onChange={e =>
+                                handleUpdateItem(item.id, {
+                                  customRetailPrice: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              placeholder="سعر البيع"
+                              className="w-24 px-2 py-1 text-center font-bold font-mono bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 outline-none"
+                            />
+                            {item.suggestedRetailPrice !== undefined &&
+                              item.suggestedRetailPrice > 0 && (
+                                <div className="text-[10px] text-emerald-600 font-bold">
+                                  مقترح: {formatDZD(item.suggestedRetailPrice)}
+                                </div>
+                              )}
+                          </td>
+
+                          {/* إجمالي السطر */}
+                          <td className="p-3 text-left font-mono font-bold text-slate-800 whitespace-nowrap">
+                            {formatDZD(item.total)}
+                            {item.isMathCorrected && (
+                              <div className="text-[9px] text-teal-600 font-bold text-left">
+                                مصحح آلياً ✓
+                              </div>
+                            )}
+                          </td>
+
+                          {/* حذف السطر */}
+                          <td className="p-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteItem(item.id)}
+                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title="حذف هذا السطر"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* شريط الإجمالي والتأكيد النهائي */}
+            <div className="p-4 rounded-2xl bg-slate-900 text-white flex flex-col sm:flex-row items-center justify-between gap-4 shadow-lg">
+              <div className="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-start">
+                <button
+                  type="button"
+                  onClick={() => setStep('upload')}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>مسح وصل آخر</span>
+                </button>
+
+                <div className="flex flex-col">
+                  <span className="text-[11px] text-slate-400 font-bold">
+                    المبلغ الإجمالي للوصل:
+                  </span>
+                  <span className="text-xl sm:text-2xl font-black font-mono text-emerald-400">
+                    {formatDZD(calculatedGrandTotal)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  disabled={isSubmitting}
+                  className="w-1/2 sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+                >
+                  إلغاء
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleConfirmAndIngest}
+                  disabled={isSubmitting || items.length === 0}
+                  className="w-1/2 sm:w-auto px-6 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white shadow-md shadow-emerald-900/50 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>جاري التحديث...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>تأكيد واستلام الوصل وتغذية المخزون</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+};

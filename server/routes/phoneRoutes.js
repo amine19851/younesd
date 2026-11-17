@@ -18,22 +18,46 @@ const io = {
 
 let isPOSLocked = false;
 
+function safeParseJson(val, fallback) {
+  if (val === null || val === undefined || val === '') return fallback;
+  if (typeof val === 'object') return val;
+  try {
+    return JSON.parse(val);
+  } catch {
+    return fallback;
+  }
+}
+
 router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const { barcode } = req.body;
     if (!barcode) return res.status(400).json({ success: false, error: 'No barcode' });
 
-    // Query local DB
+    // Query local DB by primary or wholesale barcode
     const stmt = db.prepare(
       'SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1'
     );
-    const product = stmt.get(barcode, barcode);
+    let product = stmt.get(barcode, barcode);
+
+    // Fallback to additionalBarcodes in metadata
+    if (!product) {
+      const candidates = db
+        .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10')
+        .all(`%"${barcode}"%`);
+      for (const cand of candidates) {
+        const meta = safeParseJson(cand.metadata, {});
+        if (Array.isArray(meta?.additionalBarcodes) && meta.additionalBarcodes.includes(barcode)) {
+          product = cand;
+          break;
+        }
+      }
+    }
 
     if (product) {
-      // Parse JSON fields
-      product.expiryBatches = JSON.parse(product.expiryBatches || '[]');
-      product.salesHistory = JSON.parse(product.salesHistory || '[]');
-      product.metadata = JSON.parse(product.metadata || '{}');
+      // Parse JSON fields safely
+      product.expiryBatches = safeParseJson(product.expiryBatches, []);
+      product.salesHistory = safeParseJson(product.salesHistory, []);
+      product.metadata = safeParseJson(product.metadata, {});
 
       // Emit to desktop
       io.emit('phone_scan_barcode', product);
@@ -50,6 +74,13 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const { text } = req.body;
     if (!text) return res.status(400).json({ success: false, error: 'No text' });
+    if (!genAI || typeof genAI.getGenerativeModel !== 'function') {
+      return res.status(503).json({
+        success: false,
+        code: 'AI_NOT_CONFIGURED',
+        error: 'خدمة الذكاء الاصطناعي غير مفعلة',
+      });
+    }
 
     const geminiModelName = getGeminiModelName ? getGeminiModelName() : 'gemini-1.5-flash';
 
@@ -106,15 +137,38 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
   }
 });
 
-// 🚀 قفل الكاشير عن بعد
+// 🚀 قفل الكاشير عن بعد (مع حفظ الحالة في قاعدة البيانات لمنع الضياع عند إعادة التشغيل)
+function isPosRemoteLocked(dbInstance = db) {
+  try {
+    const row = dbInstance
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('posRemoteLocked');
+    if (row && (row.value === 'true' || row.value === '1')) return true;
+    if (row && (row.value === 'false' || row.value === '0')) return false;
+  } catch {
+    // fallback to memory
+  }
+  return isPOSLocked;
+}
+
 router.post('/phone/remote-lock', requireRole('admin'), (req, res) => {
-  isPOSLocked = !isPOSLocked;
+  const currentLocked = isPosRemoteLocked(db);
+  isPOSLocked = typeof req.body?.locked === 'boolean' ? req.body.locked : !currentLocked;
+  try {
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      'posRemoteLocked',
+      isPOSLocked ? 'true' : 'false'
+    );
+  } catch {
+    // ignore if settings table unavailable
+  }
   io.emit('remote_lock', { locked: isPOSLocked });
   res.json({ success: true, locked: isPOSLocked });
 });
 
 // 🚀 جلب حالة قفل الكاشير الحالية
 router.get('/phone/remote-status', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+  isPOSLocked = isPosRemoteLocked(db);
   res.json({ locked: isPOSLocked });
 });
 
@@ -123,6 +177,13 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
   try {
     const { query } = req.body;
     if (!query) return res.status(400).json({ success: false, error: 'لا يوجد سؤال.' });
+    if (!genAI || typeof genAI.getGenerativeModel !== 'function') {
+      return res.status(503).json({
+        success: false,
+        code: 'AI_NOT_CONFIGURED',
+        error: 'خدمة الذكاء الاصطناعي غير مفعلة',
+      });
+    }
 
     const products = db
       .prepare('SELECT name, shopStock, warehouseStock, buyPrice, sellPrice FROM products')
@@ -182,4 +243,4 @@ router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
   }
 });
 
-module.exports = { router, setIo };
+module.exports = { router, setIo, isPosRemoteLocked };

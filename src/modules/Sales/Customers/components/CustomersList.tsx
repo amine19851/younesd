@@ -1,5 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { notify } from '../../../../shared/notify';
+import { useStore } from '../../../../store/useStore';
+import { generateDebtReminderLink } from '../../../../utils/whatsapp';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search,
@@ -15,6 +17,8 @@ import {
   MessageCircle,
   Wallet,
   Eye,
+  ArrowUpDown,
+  Filter,
 } from 'lucide-react';
 import type { Customer } from '../../../../shared/types';
 import { formatDZD } from '../../../../shared/utils/format';
@@ -32,6 +36,17 @@ interface CustomersListProps {
 
 const CATEGORIES = ['الكل', 'عادي', 'زبون حي', 'VIP', 'تاجر جملة'];
 
+export type FilterStatus = 'all' | 'has_debt' | 'over_limit' | 'has_credit' | 'blacklisted';
+export type SortOption = 'debt_desc' | 'debt_asc' | 'name_asc' | 'recent';
+
+const STATUS_FILTERS: { id: FilterStatus; label: string }[] = [
+  { id: 'all', label: 'كافة الحالات' },
+  { id: 'has_debt', label: 'عليهم كريدي' },
+  { id: 'over_limit', label: 'تجاوزوا السقف' },
+  { id: 'has_credit', label: 'أصحاب تسبيق' },
+  { id: 'blacklisted', label: 'القائمة السوداء' },
+];
+
 export const CustomersList = ({
   customers,
   onSelectCustomer,
@@ -44,24 +59,88 @@ export const CustomersList = ({
 }: CustomersListProps) => {
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('الكل');
+  const [filterStatus, setFilterStatus] = useState<FilterStatus>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('debt_desc');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState<number>(defaultItemsPerPage);
-  const [prevFilters, setPrevFilters] = useState({ search, filterCategory });
+  const [prevFilters, setPrevFilters] = useState({ search, filterCategory, filterStatus, sortBy });
 
-  if (prevFilters.search !== search || prevFilters.filterCategory !== filterCategory) {
-    setPrevFilters({ search, filterCategory });
+  if (
+    prevFilters.search !== search ||
+    prevFilters.filterCategory !== filterCategory ||
+    prevFilters.filterStatus !== filterStatus ||
+    prevFilters.sortBy !== sortBy
+  ) {
+    setPrevFilters({ search, filterCategory, filterStatus, sortBy });
     setCurrentPage(1);
   }
 
-  const filteredCustomers = useMemo(() => {
-    return customers.filter((c: Customer) => {
-      const matchesSearch =
-        c.name.toLowerCase().includes(search.toLowerCase()) || (c.phone || '').includes(search);
-      const matchesCategory = filterCategory === 'الكل' || c.category === filterCategory;
-      return matchesSearch && matchesCategory;
+  const statusCounts = useMemo(() => {
+    let hasDebt = 0;
+    let overLimit = 0;
+    let hasCredit = 0;
+    let blacklisted = 0;
+
+    customers.forEach(c => {
+      const debt = c.debt ?? c.balance ?? 0;
+      const limit = c.creditLimit ?? 0;
+      const credit = c.creditBalance ?? 0;
+      if (debt > 0) hasDebt++;
+      if (limit > 0 && debt >= limit) overLimit++;
+      if (credit > 0) hasCredit++;
+      if (c.blacklist) blacklisted++;
     });
-  }, [customers, search, filterCategory]);
+
+    return { hasDebt, overLimit, hasCredit, blacklisted };
+  }, [customers]);
+
+  const filteredCustomers = useMemo(() => {
+    const list = customers.filter((c: Customer) => {
+      const q = search.trim().toLowerCase();
+      const matchesSearch =
+        !q ||
+        c.name.toLowerCase().includes(q) ||
+        (c.phone || '').includes(q) ||
+        (c.address || '').toLowerCase().includes(q);
+
+      const matchesCategory = filterCategory === 'الكل' || c.category === filterCategory;
+
+      const debt = c.debt ?? c.balance ?? 0;
+      const limit = c.creditLimit ?? 0;
+      const credit = c.creditBalance ?? 0;
+
+      let matchesStatus = true;
+      if (filterStatus === 'has_debt') {
+        matchesStatus = debt > 0;
+      } else if (filterStatus === 'over_limit') {
+        matchesStatus = limit > 0 && debt >= limit;
+      } else if (filterStatus === 'has_credit') {
+        matchesStatus = credit > 0;
+      } else if (filterStatus === 'blacklisted') {
+        matchesStatus = !!c.blacklist;
+      }
+
+      return matchesSearch && matchesCategory && matchesStatus;
+    });
+
+    return list.sort((a, b) => {
+      const debtA = a.debt ?? a.balance ?? 0;
+      const debtB = b.debt ?? b.balance ?? 0;
+
+      if (sortBy === 'debt_desc') {
+        return debtB - debtA;
+      }
+      if (sortBy === 'debt_asc') {
+        return debtA - debtB;
+      }
+      if (sortBy === 'name_asc') {
+        return a.name.localeCompare(b.name, 'ar');
+      }
+      // 'recent'
+      return String(b.id).localeCompare(String(a.id));
+    });
+  }, [customers, search, filterCategory, filterStatus, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / itemsPerPage));
   const paginatedCustomers = useMemo(() => {
@@ -70,6 +149,9 @@ export const CustomersList = ({
     return filteredCustomers.slice(start, start + itemsPerPage);
   }, [filteredCustomers, currentPage, itemsPerPage]);
 
+  const settings = useStore(state => state.settings);
+  const storeName = settings?.storeName?.trim() || 'SuperPOS';
+
   const sendWhatsAppReminder = (e: React.MouseEvent, cust: Customer) => {
     e.stopPropagation();
     if (!cust.phone) {
@@ -77,14 +159,7 @@ export const CustomersList = ({
       return;
     }
 
-    // Formatting phone number assuming Algerian format (+213)
-    let formattedPhone = cust.phone.replace(/[^0-9]/g, '');
-    if (formattedPhone.startsWith('0')) {
-      formattedPhone = '213' + formattedPhone.substring(1);
-    }
-
-    const message = `مرحباً ${cust.name}،\nنود تذكيركم بأن رصيد ديونكم الحالي هو: ${formatDZD(cust.debt)}.\nيُرجى تسوية الوضعية في أقرب وقت. شكراً لتفهمكم.`;
-    const whatsappUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(message)}`;
+    const whatsappUrl = generateDebtReminderLink(cust, storeName);
     window.open(whatsappUrl, '_blank');
   };
 
@@ -154,6 +229,73 @@ export const CustomersList = ({
               <LayoutList className="w-5 h-5" />
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Status Filters and Sorting Toolbar */}
+      <div className="px-4 py-2.5 sm:px-5 bg-slate-50 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 hide-scrollbar">
+          <span className="flex items-center gap-1 font-bold text-slate-500 ml-1">
+            <Filter size={13} /> الحالة:
+          </span>
+          {STATUS_FILTERS.map(st => {
+            const count =
+              st.id === 'has_debt'
+                ? statusCounts.hasDebt
+                : st.id === 'over_limit'
+                  ? statusCounts.overLimit
+                  : st.id === 'has_credit'
+                    ? statusCounts.hasCredit
+                    : st.id === 'blacklisted'
+                      ? statusCounts.blacklisted
+                      : null;
+            return (
+              <button
+                key={st.id}
+                onClick={() => setFilterStatus(st.id)}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                  filterStatus === st.id
+                    ? 'bg-slate-800 text-white shadow-sm'
+                    : 'bg-white text-slate-600 hover:bg-slate-200/70 border border-slate-200/80'
+                }`}
+              >
+                <span>{st.label}</span>
+                {count !== null && count > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black ${
+                      filterStatus === st.id
+                        ? 'bg-slate-700 text-white'
+                        : st.id === 'has_debt'
+                          ? 'bg-rose-100 text-rose-700'
+                          : st.id === 'over_limit'
+                            ? 'bg-amber-100 text-amber-700'
+                            : st.id === 'has_credit'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Sorting Dropdown */}
+        <div className="flex items-center gap-2 mr-auto sm:mr-0">
+          <ArrowUpDown size={14} className="text-slate-400" />
+          <select
+            aria-label="ترتيب حسب"
+            value={sortBy}
+            onChange={e => setSortBy(e.target.value as SortOption)}
+            className="bg-white text-slate-700 font-bold text-xs py-1.5 px-3 rounded-lg border border-slate-200 shadow-sm cursor-pointer outline-none focus:border-indigo-400"
+          >
+            <option value="debt_desc">الترتيب: الأكثر ديناً (تنازلي)</option>
+            <option value="debt_asc">الترتيب: الأقل ديناً (تصاعدي)</option>
+            <option value="name_asc">الترتيب: أبجدياً (أ - ي)</option>
+            <option value="recent">الترتيب: الأحدث</option>
+          </select>
         </div>
       </div>
 

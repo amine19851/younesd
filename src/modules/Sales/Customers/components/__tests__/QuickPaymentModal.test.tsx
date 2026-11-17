@@ -169,4 +169,52 @@ describe('QuickPaymentModal (AF-02)', () => {
 
     expect(key2).not.toBe(key1);
   });
+
+  it('6. clicking Algerian denominations and credit ratio buttons updates amount correctly', async () => {
+    render(<QuickPaymentModal {...defaultProps} isOpen={true} />);
+
+    const input = screen.getByPlaceholderText('0') as HTMLInputElement;
+
+    // Click full credit button (debt is 5000 in defaultProps)
+    const fullCreditBtn = screen.getByText(/كامل الكريدي/);
+    fireEvent.click(fullCreditBtn);
+    expect(input.value).toBe('5000');
+
+    // Click half credit button
+    const halfCreditBtn = screen.getByText(/نصف الكريدي/);
+    fireEvent.click(halfCreditBtn);
+    expect(input.value).toBe('2500');
+
+    // Click reset / clear button
+    const resetBtn = screen.getByText(/مسح \(0\)/);
+    fireEvent.click(resetBtn);
+    expect(input.value).toBe('');
+
+    // Click +1,000 denomination
+    const plus1000Btn = screen.getByText('+1,000');
+    fireEvent.click(plus1000Btn);
+    expect(input.value).toBe('1000');
+
+    // Click +2,000 denomination
+    const plus2000Btn = screen.getByText('+2,000');
+    fireEvent.click(plus2000Btn);
+    expect(input.value).toBe('3000');
+  });
+
+  it('7. clicking confirm and print passes shouldPrintReceipt=true to onConfirmPayment', async () => {
+    const onConfirmPayment = vi.fn().mockResolvedValue(undefined);
+    render(
+      <QuickPaymentModal {...defaultProps} isOpen={true} onConfirmPayment={onConfirmPayment} />
+    );
+
+    const input = screen.getByPlaceholderText('0') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '2500' } });
+
+    const printBtn = screen.getByText('تأكيد وطباعة سند القبض');
+    fireEvent.click(printBtn);
+
+    await waitFor(() => {
+      expect(onConfirmPayment).toHaveBeenCalledWith('c-test-1', 2500, expect.any(String), true);
+    });
+  });
 });

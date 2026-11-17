@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Modal } from '../../../../shared/components/Modal';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 
@@ -17,10 +18,7 @@ export const ShiftOpenModal = ({ isOpen, onClose, onOpenShift }: ShiftOpenModalP
   useEffect(() => {
     if (!isOpen || numpadOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
         onOpenShift(openingCash);
         posSounds.playSuccess();
@@ -28,20 +26,14 @@ export const ShiftOpenModal = ({ isOpen, onClose, onOpenShift }: ShiftOpenModalP
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, numpadOpen, openingCash, onClose, onOpenShift]);
-
-  if (!isOpen) return null;
+  }, [isOpen, numpadOpen, openingCash, onOpenShift]);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
-      dir="rtl"
-    >
-      <div className="bg-white rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto custom-scrollbar pos-modal-container">
-        <h2 className="text-2xl font-black text-slate-800 mb-2">فتح وردية جديدة</h2>
-        <p className="text-slate-500 mb-6">أدخل المبلغ الموجود في درج النقود لبدء الوردية.</p>
+    <Modal isOpen={isOpen} onClose={onClose} title="فتح وردية جديدة" maxWidth="max-w-md">
+      <div className="p-5 sm:p-6">
+        <p className="text-slate-500 mb-6 text-sm">
+          أدخل المبلغ الموجود في درج النقود لبدء الوردية.
+        </p>
 
         <div className="mb-3">
           <button
@@ -119,6 +111,6 @@ export const ShiftOpenModal = ({ isOpen, onClose, onOpenShift }: ShiftOpenModalP
           }}
         />
       )}
-    </div>
+    </Modal>
   );
 };

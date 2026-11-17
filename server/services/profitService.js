@@ -213,7 +213,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
     }
   }
 
-  // 2. Return documents (refunds and COGS restorations)
+  // 2. Return documents (customer sale refunds and COGS restorations; exclude supplier purchase returns)
   const returnsRows = targetDb
     .prepare(
       `SELECT id, type, date, amount, amountCents, status, details, metadata 
@@ -221,6 +221,7 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
        WHERE type = 'return' 
          AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
          AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+         AND (json_extract(metadata, '$.supplierId') IS NULL)
          AND date >= ? AND date < ?`
     )
     .all(candidateFrom, candidateTo);
@@ -240,6 +241,10 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       details = JSON.parse(row.details || '{}');
     } catch {
       corruptedDataCount++;
+      continue;
+    }
+
+    if (details && (details.source === 'Supplier Return' || details.supplierId)) {
       continue;
     }
 

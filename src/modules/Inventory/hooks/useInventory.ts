@@ -293,6 +293,9 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     const valuation = calculateInventoryValuation(products);
     const totalValuation = valuation.totalCost;
     const lowStockCount = products.filter(isLowStock).length;
+    const outOfStockCount = products.filter(
+      (p: Product) => (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0) <= 0
+    ).length;
 
     const today = new Date();
     const thirtyDaysFromNow = new Date();
@@ -308,7 +311,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       });
     });
 
-    return { totalItems, totalValuation, lowStockCount, nearExpiryCount };
+    return { totalItems, totalValuation, lowStockCount, outOfStockCount, nearExpiryCount };
   }, [products]);
 
   // Expiration batches sorted FEFO

@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { generateProductsCsv, generateLowStockCsv } from '../exportProductsCsv';
+import {
+  generateProductsCsv,
+  generateLowStockCsv,
+  generateBatchesCsv,
+  type ExpirationBatchExportItem,
+} from '../exportProductsCsv';
 import type { Product } from '../../../../shared/types';
 import type { LowStockProduct } from '../../sessions/types';
 
@@ -76,5 +81,36 @@ describe('exportProductsCsv utility', () => {
     expect(csv).toContain('كمية النقص (العجز)');
     expect(csv).toContain('زيت سيم 5ل');
     expect(csv).toContain(',7'); // deficit is 7
+  });
+
+  it('generates batches CSV with UTF-8 BOM, headers, and translated status', () => {
+    const mockBatches: ExpirationBatchExportItem[] = [
+      {
+        productName: 'حليب كانديا 1ل',
+        category: 'ألبان',
+        batchNo: 'B-2026-01',
+        qty: 24,
+        expiryDate: '2026-11-20',
+        daysLeft: 5,
+        status: 'critical',
+      },
+      {
+        productName: 'زبادي طبيعي',
+        category: 'ألبان',
+        batchNo: 'B-2026-EX',
+        qty: 10,
+        expiryDate: '2026-11-01',
+        daysLeft: -14,
+        status: 'expired',
+      },
+    ];
+
+    const csv = generateBatchesCsv(mockBatches);
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('تاريخ الانتهاء');
+    expect(csv).toContain('الأيام المتبقية');
+    expect(csv).toContain('حرجة (30 يوماً)');
+    expect(csv).toContain('منتهية الصلاحية (تالفة)');
+    expect(csv).toContain('B-2026-01');
   });
 });

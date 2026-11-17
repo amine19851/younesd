@@ -503,6 +503,8 @@ router.post('/:id/return', (req, res) => {
       amountCents: returnAmountCents,
     };
 
+    const updatedProducts = [];
+
     db.transaction(() => {
       // 1. Update supplier balance (reduce debt)
       db.prepare(
@@ -513,12 +515,16 @@ router.post('/:id/return', (req, res) => {
       `
       ).run(returnAmountCents, id);
 
-      // 2. If items were passed, deduct from shopStock and record stock ledger entry
+      // 2. If items were passed, deduct stock, FEFO batches, and record stock ledger entry
       if (Array.isArray(req.body.items) && req.body.items.length > 0) {
         const dbModule = require('../db');
-        const getProd = db.prepare('SELECT id, shopStock FROM products WHERE id = ?');
-        const updateStock = db.prepare(
+        const { deductBatchFEFO } = require('../services/fefoService');
+        const getProd = db.prepare('SELECT * FROM products WHERE id = ?');
+        const updateShopStock = db.prepare(
           'UPDATE products SET shopStock = shopStock - ? WHERE id = ?'
+        );
+        const updateWarehouseStock = db.prepare(
+          'UPDATE products SET warehouseStock = warehouseStock - ? WHERE id = ?'
         );
         for (const item of req.body.items) {
           const qty = Number(item.qty || item.quantity);
@@ -526,16 +532,31 @@ router.post('/:id/return', (req, res) => {
           if (pId && Number.isFinite(qty) && qty > 0) {
             const prod = getProd.get(pId);
             if (prod) {
-              updateStock.run(qty, pId);
+              const targetLoc =
+                item.location === 'warehouse' || req.body.location === 'warehouse'
+                  ? 'warehouse'
+                  : 'shop';
+              if (targetLoc === 'warehouse') {
+                updateWarehouseStock.run(qty, pId);
+              } else {
+                updateShopStock.run(qty, pId);
+              }
+              try {
+                deductBatchFEFO(db, pId, qty);
+              } catch {
+                /* ignore if FEFO table not ready */
+              }
               dbModule.recordStockLedgerEntry(db, {
                 productId: pId,
-                location: 'shop',
+                location: targetLoc,
                 qtyChange: -qty,
-                valuationRate: Number(item.buyPrice || item.price || 0),
+                valuationRate: Number(item.buyPrice || item.price || prod.buyPrice || 0),
                 voucherType: 'Purchase Return',
                 voucherRef: docId,
                 createdBy: req.user?.username || 'system',
               });
+              const updatedProd = getProd.get(pId);
+              if (updatedProd) updatedProducts.push(updatedProd);
             }
           }
         }
@@ -598,6 +619,9 @@ router.post('/:id/return', (req, res) => {
 
     const updatedSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
 
+    if (updatedProducts.length > 0) {
+      io.emit('products_delta', updatedProducts);
+    }
     io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
     io.emit(
       'ledger_updated',

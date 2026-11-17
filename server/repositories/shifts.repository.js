@@ -130,6 +130,254 @@ class ShiftsRepository {
   }
 
   /**
+   * @param {string} shiftId
+   * @returns {{
+   *   openingCashCents: number,
+   *   cashSalesCents: number,
+   *   customerPaymentsCents: number,
+   *   cashInEventsCents: number,
+   *   supplierPaymentsCents: number,
+   *   expensesCents: number,
+   *   cashReturnsCents: number,
+   *   expectedCashCents: number
+   * }}
+   */
+  getShiftReconciliation(shiftId) {
+    const shift = this.findById(shiftId);
+    const openingCashCents = shift ? shift.opening_float_cents || 0 : 0;
+
+    // 1. مبيعات نقدية (Ventes en espèces)
+    const cashSalesRow = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100))), 0) as total
+         FROM ledger l
+         JOIN documents d ON d.id = l.documentRef
+         WHERE LOWER(l.account) = 'cash'
+           AND d.type = 'sale'
+           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND json_extract(d.metadata, '$.shiftId') = ?`
+      )
+      .get(shiftId);
+    const cashSalesCents = cashSalesRow ? cashSalesRow.total : 0;
+
+    // 2. تحصيل ديون الزبائن نقداً (Recouvrement crédit clients)
+    const custPayRow = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100))), 0) as total
+         FROM ledger l
+         JOIN documents d ON d.id = l.documentRef
+         WHERE LOWER(l.account) = 'cash'
+           AND d.type = 'payment'
+           AND json_extract(d.metadata, '$.customerId') IS NOT NULL
+           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND json_extract(d.metadata, '$.shiftId') = ?`
+      )
+      .get(shiftId);
+    const customerPaymentsCents = custPayRow ? custPayRow.total : 0;
+
+    // 3. إيداعات نقدية في الصندوق (Alimentation de caisse / Cash In)
+    const events = this.sumCashEvents(shiftId);
+    const cashInEventsCents = events.cashIn;
+
+    // 4. دفعات الموردين المسحوبة من الصندوق (Décaissements fournisseurs)
+    const supPayRow = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+         FROM ledger l
+         JOIN documents d ON d.id = l.documentRef
+         WHERE LOWER(l.account) = 'cash'
+           AND d.type = 'payment'
+           AND json_extract(d.metadata, '$.supplierId') IS NOT NULL
+           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND json_extract(d.metadata, '$.shiftId') = ?`
+      )
+      .get(shiftId);
+    const supplierPaymentsCents = supPayRow ? supPayRow.total : 0;
+
+    // 5. مصاريف ونثريات الصندوق (Dépenses de caisse / Frais)
+    const expRow = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+         FROM ledger l
+         JOIN documents d ON d.id = l.documentRef
+         WHERE LOWER(l.account) = 'cash'
+           AND (d.type = 'cashflow' OR d.type = 'expense')
+           AND (json_extract(d.metadata, '$.supplierId') IS NULL)
+           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND json_extract(d.metadata, '$.shiftId') = ?`
+      )
+      .get(shiftId);
+    const ledgerExpensesCents = expRow ? expRow.total : 0;
+    const expensesCents = ledgerExpensesCents + events.cashOut;
+
+    // 6. مرجوعات مبيعات نقدية للزبائن (Retours en espèces)
+    const retRow = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+         FROM ledger l
+         JOIN documents d ON d.id = l.documentRef
+         WHERE LOWER(l.account) = 'cash'
+           AND d.type = 'return'
+           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND json_extract(d.metadata, '$.shiftId') = ?`
+      )
+      .get(shiftId);
+    const cashReturnsCents = retRow ? retRow.total : 0;
+
+    // النقد المتوقع
+    const expectedCashCents =
+      openingCashCents +
+      cashSalesCents +
+      customerPaymentsCents +
+      cashInEventsCents -
+      supplierPaymentsCents -
+      expensesCents -
+      cashReturnsCents;
+
+    return {
+      openingCashCents,
+      cashSalesCents,
+      customerPaymentsCents,
+      cashInEventsCents,
+      supplierPaymentsCents,
+      expensesCents,
+      cashReturnsCents,
+      expectedCashCents,
+    };
+  }
+
+  /**
+   * @param {string} shiftId
+   * @returns {{
+   *   revenueCents: number,
+   *   cogsCents: number,
+   *   grossProfitCents: number,
+   *   expensesCents: number,
+   *   netProfitCents: number,
+   *   grossMarginPercent: number,
+   *   netMarginPercent: number
+   * }}
+   */
+  getShiftProfitability(shiftId) {
+    // استخراج فواتير المبيعات
+    const sales = this.db
+      .prepare(
+        `SELECT id, details, amount, amountCents FROM documents
+         WHERE type = 'sale'
+           AND status IN ('posted', 'completed', 'مكتمل')
+           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND json_extract(metadata, '$.shiftId') = ?`
+      )
+      .all(shiftId);
+
+    let totalRevenueCents = 0;
+    let totalCogsCents = 0;
+
+    for (const sale of sales) {
+      const revCents =
+        sale.amountCents != null && sale.amountCents > 0
+          ? sale.amountCents
+          : Math.round((sale.amount || 0) * 100);
+      totalRevenueCents += revCents;
+
+      let details = {};
+      try {
+        details = JSON.parse(sale.details || '{}');
+      } catch {
+        details = {};
+      }
+
+      const cart = Array.isArray(details) ? details : details.cart || [];
+      for (const item of cart) {
+        const qty = Number(item.qty || item.quantity || 1);
+        if (qty <= 0) continue;
+
+        let unitCostCents = 0;
+        if (item.costCents != null && Number.isFinite(item.costCents) && item.costCents > 0) {
+          unitCostCents = item.costCents;
+        } else if (
+          item.cost != null &&
+          Number.isFinite(Number(item.cost)) &&
+          Number(item.cost) > 0
+        ) {
+          unitCostCents = Math.round(Number(item.cost) * 100);
+        } else if (item.productId || item.id) {
+          const prod = this.db
+            .prepare(`SELECT buyPrice, buyPriceCents FROM products WHERE id = ?`)
+            .get(item.productId || item.id);
+          if (prod) {
+            unitCostCents =
+              prod.buyPriceCents != null && prod.buyPriceCents > 0
+                ? prod.buyPriceCents
+                : Math.round((prod.buyPrice || 0) * 100);
+          }
+        }
+
+        totalCogsCents += Math.round(unitCostCents * qty);
+      }
+    }
+
+    // استخراج المرتجعات
+    const returns = this.db
+      .prepare(
+        `SELECT id, details, amount, amountCents FROM documents
+         WHERE type = 'return'
+           AND status IN ('posted', 'completed', 'مكتمل')
+           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND json_extract(metadata, '$.shiftId') = ?`
+      )
+      .all(shiftId);
+
+    let totalReturnCents = 0;
+    let totalRestoredCogsCents = 0;
+
+    for (const ret of returns) {
+      const retCents =
+        ret.amountCents != null && ret.amountCents > 0
+          ? ret.amountCents
+          : Math.round((ret.amount || 0) * 100);
+      totalReturnCents += retCents;
+
+      let details = {};
+      try {
+        details = JSON.parse(ret.details || '{}');
+      } catch {
+        details = {};
+      }
+
+      const items = details.items || [];
+      for (const it of items) {
+        const lineCogs = it.lineCogsCents || Math.round((it.lineCogs || 0) * 100);
+        totalRestoredCogsCents += lineCogs;
+      }
+    }
+
+    const netRevenueCents = Math.max(0, totalRevenueCents - totalReturnCents);
+    const netCogsCents = Math.max(0, totalCogsCents - totalRestoredCogsCents);
+    const grossProfitCents = netRevenueCents - netCogsCents;
+
+    // استخراج مصاريف الوردية
+    const recon = this.getShiftReconciliation(shiftId);
+    const expensesCents = recon.expensesCents;
+    const netProfitCents = grossProfitCents - expensesCents;
+
+    const grossMarginPercent =
+      netRevenueCents > 0 ? Math.round((grossProfitCents / netRevenueCents) * 1000) / 10 : 0;
+    const netMarginPercent =
+      netRevenueCents > 0 ? Math.round((netProfitCents / netRevenueCents) * 1000) / 10 : 0;
+
+    return {
+      revenueCents: netRevenueCents,
+      cogsCents: netCogsCents,
+      grossProfitCents,
+      expensesCents,
+      netProfitCents,
+      grossMarginPercent,
+      netMarginPercent,
+    };
+  }
+
+  /**
    * @param {string} shiftId @param {number} expectedCashCents @param {number} actualCashCents
    * @param {number} differenceCents @param {string} closedAt
    * @returns {number} rows changed — 0 means it was already closed (caller must not re-post ledger)

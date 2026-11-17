@@ -21,6 +21,7 @@ describe('TaxesSettings', () => {
         currency: 'د.ج',
         creditMarkupPct: 7.5,
         taxPercent: 0,
+        invoiceFooter: 'شكراً لتعاملكم',
       },
     });
 
@@ -33,6 +34,7 @@ describe('TaxesSettings', () => {
     expect(
       screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i })
     ).toBeInTheDocument();
+    expect(screen.getByTestId('receipt-footer-preview')).toHaveTextContent('شكراً لتعاملكم');
   });
 
   it('submits updated creditMarkupPct and taxPercent as numbers via saveSettings', async () => {
@@ -62,6 +64,21 @@ describe('TaxesSettings', () => {
         })
       );
     });
+  });
+
+  it('populates invoice footer when a preset button is clicked', () => {
+    render(<TaxesSettings />);
+
+    const presetBtn = screen.getByRole('button', {
+      name: /شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام/i,
+    });
+    fireEvent.click(presetBtn);
+
+    const textarea = screen.getByTestId('invoice-footer-input');
+    expect(textarea).toHaveValue('شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.');
+    expect(screen.getByTestId('receipt-footer-preview')).toHaveTextContent(
+      'شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.'
+    );
   });
 
   it('blocks saving and shows inline error when creditMarkupPct is empty or out of range', async () => {

@@ -334,4 +334,52 @@ describe('ProductList Component', () => {
     fireEvent.click(clearBtn);
     expect(mockOnClearFilter).toHaveBeenCalledTimes(1);
   });
+
+  it('filters products by statusFilter="out" and renders banner with clear action', () => {
+    const mockOnClearFilter = vi.fn();
+    const outProd: Product = {
+      id: 'prod-out-1',
+      name: 'شاي أسود منعدم',
+      barcode: '333333',
+      category: 'مشروبات ساخنة',
+      buyPrice: 150,
+      wholesalePrice: 180,
+      sellPrice: 200,
+      shopStock: 0,
+      warehouseStock: 0,
+      minStock: 10,
+      unitsPerPack: 1,
+      status: 'out',
+    };
+    mockProducts.push(outProd);
+
+    try {
+      render(
+        <ProductList
+          onEditProduct={mockOnEditProduct}
+          onDeleteProduct={mockOnDeleteProduct}
+          onAddBatch={mockOnAddBatch}
+          statusFilter="out"
+          onClearStatusFilter={mockOnClearFilter}
+        />
+      );
+
+      // Banner should be visible
+      expect(screen.getByText('تصفية نشطة:')).toBeDefined();
+      expect(screen.getByText(/عرض المنتجات منعدمة الرصيد تماماً/)).toBeDefined();
+
+      // Only outProd should be rendered
+      expect(screen.getByText('شاي أسود منعدم')).toBeDefined();
+      expect(screen.queryByText('حليب البقرة')).toBeNull();
+      expect(screen.queryByText('زيت الزيتون')).toBeNull();
+
+      // Clicking clear should trigger callback
+      const clearBtn = screen.getByText('عرض كافة المنتجات');
+      fireEvent.click(clearBtn);
+      expect(mockOnClearFilter).toHaveBeenCalledTimes(1);
+    } finally {
+      const idx = mockProducts.findIndex(p => p.id === 'prod-out-1');
+      if (idx !== -1) mockProducts.splice(idx, 1);
+    }
+  });
 });

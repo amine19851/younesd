@@ -14,6 +14,7 @@ import {
   Download,
   ArrowUpDown,
   Camera,
+  Tag,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
@@ -33,8 +34,9 @@ interface ProductListProps {
   onEditProduct: (id: string | number) => void;
   onDeleteProduct: (id: string | number) => void;
   onAddBatch: (id: string | number) => void;
-  statusFilter?: 'all' | 'low' | null;
+  statusFilter?: 'all' | 'low' | 'out' | null;
   onClearStatusFilter?: () => void;
+  onPrintLabel?: (product: Product) => void;
 }
 
 export function ProductList({
@@ -43,6 +45,7 @@ export function ProductList({
   onAddBatch,
   statusFilter,
   onClearStatusFilter,
+  onPrintLabel,
 }: ProductListProps) {
   const { products, saveCellEdit, handleUnpack } = useInventory();
 
@@ -122,6 +125,10 @@ export function ProductList({
     const results = products.filter((item: Product) => {
       if (statusFilter === 'low') {
         if (!isLowStock(item)) return false;
+      }
+      if (statusFilter === 'out') {
+        const total = (Number(item.shopStock) || 0) + (Number(item.warehouseStock) || 0);
+        if (total > 0) return false;
       }
       const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
       if (!matchesCategory) return false;
@@ -417,6 +424,23 @@ export function ProductList({
         </div>
       )}
 
+      {statusFilter === 'out' && (
+        <div className="bg-slate-100 border border-slate-300 text-slate-800 px-4 py-3 rounded-xl flex items-center justify-between shadow-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-bold">تصفية نشطة:</span>
+            <span>عرض المنتجات منعدمة الرصيد تماماً (رصيد 0) ({filteredProducts.length} منتج)</span>
+          </div>
+          {onClearStatusFilter && (
+            <button
+              onClick={onClearStatusFilter}
+              className="text-xs bg-slate-700 hover:bg-slate-800 text-white font-bold px-3 py-1.5 rounded-lg transition-colors"
+            >
+              عرض كافة المنتجات
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Content */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
         {viewMode === 'table' ? (
@@ -594,8 +618,16 @@ export function ProductList({
                       <td className="p-4 text-slate-600 font-mono text-sm">{p.barcode}</td>
                       <td className="p-4 text-center">{renderStockCell(p, 'shopStock')}</td>
                       <td className="p-4 text-center">{renderStockCell(p, 'warehouseStock')}</td>
-                      <td className="p-4 text-center font-bold text-slate-700">
-                        {(p.shopStock || 0) + (p.warehouseStock || 0)}
+                      <td className="p-4 text-center font-bold">
+                        {(p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
+                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-black border border-slate-200">
+                            0 (منعدم)
+                          </span>
+                        ) : (
+                          <span className="text-slate-700">
+                            {(p.shopStock || 0) + (p.warehouseStock || 0)}
+                          </span>
+                        )}
                       </td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'buyPrice')}</td>
                       <td className="p-4 text-center">{renderPriceCell(p, 'wholesalePrice')}</td>
@@ -609,6 +641,16 @@ export function ProductList({
                           >
                             <Edit className="w-4 h-4" />
                           </button>
+                          {onPrintLabel && (
+                            <button
+                              onClick={() => onPrintLabel(p)}
+                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg flex items-center gap-1"
+                              title="طباعة ملصق الرف (Étiquette)"
+                              aria-label={`طباعة ملصق ${p.name}`}
+                            >
+                              <Tag className="w-4 h-4" />
+                            </button>
+                          )}
                           <div className="relative">
                             <button
                               onClick={e => {
@@ -622,6 +664,18 @@ export function ProductList({
                             </button>
                             {openMenuId === p.id && (
                               <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
+                                {onPrintLabel && (
+                                  <button
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      onPrintLabel(p);
+                                      setOpenMenuId(null);
+                                    }}
+                                    className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                  >
+                                    <Tag className="w-4 h-4 text-emerald-600" /> طباعة ملصق الرف
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={e => {
@@ -705,11 +759,15 @@ export function ProductList({
                       {Number(p.sellPrice || 0).toLocaleString('en-US')}دج
                     </span>
                   </div>
-                  {p.status === 'low' && (
+                  {p.status === 'out' || (p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
+                    <div className="absolute top-2 left-2 px-2 py-1 bg-slate-900/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
+                      منعدم الرصيد
+                    </div>
+                  ) : p.status === 'low' ? (
                     <div className="absolute top-2 left-2 px-2 py-1 bg-rose-500/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
                       مخزون منخفض
                     </div>
-                  )}
+                  ) : null}
                 </div>
 
                 <h3 className="font-bold text-slate-800 text-sm mb-1 line-clamp-1" title={p.name}>
@@ -745,6 +803,16 @@ export function ProductList({
                   >
                     <Edit className="w-3 h-3" /> تعديل
                   </button>
+                  {onPrintLabel && (
+                    <button
+                      onClick={() => onPrintLabel(p)}
+                      className="px-2 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                      title="طباعة ملصق الرف"
+                      aria-label={`طباعة ملصق ${p.name}`}
+                    >
+                      <Tag className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <div className="relative">
                     <button
                       onClick={e => {
@@ -758,6 +826,18 @@ export function ProductList({
                     </button>
                     {openMenuId === p.id && (
                       <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
+                        {onPrintLabel && (
+                          <button
+                            onClick={e => {
+                              e.stopPropagation();
+                              onPrintLabel(p);
+                              setOpenMenuId(null);
+                            }}
+                            className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          >
+                            <Tag className="w-4 h-4 text-emerald-600" /> طباعة ملصق الرف
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={e => {

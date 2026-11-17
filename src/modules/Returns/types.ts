@@ -2,12 +2,23 @@ export type ReturnLineDraft = {
   id: number; // item id (match the real key in details.cart)
   name: string;
   soldQty: number; // sold in the original sale
-  returnedQty: number; // already returned (cumulative cap) — from server if available
+  returnedQty: number; // already returned (cumulative cap)
   remaining: number; // soldQty - returnedQty
   qtyToReturn: number; // user input
+  price: number; // unit selling price in original sale
 };
 
 export type RefundMethod = 'cash' | 'credit';
+
+export type ReturnReason = 'damaged' | 'customer_change' | 'expired' | 'wrong_item' | 'other';
+
+export const RETURN_REASONS: Record<ReturnReason, string> = {
+  customer_change: 'رغبة وتراجع الزبون',
+  damaged: 'منتج معيب أو تالف',
+  wrong_item: 'صنف خاطئ أو غير مطابق',
+  expired: 'منتهي الصلاحية أو تالف',
+  other: 'سبب آخر',
+};
 
 // Submit payload: UI sends id + qty ONLY; the server computes value/COGS
 export type SubmitReturnPayload = {
@@ -25,11 +36,70 @@ export type ReturnResult = {
     id: string;
     type: string;
     amount: number;
+    date?: string;
     details: {
-      items?: Array<{ name: string; returnQty: number; refundPrice: number; lineRefund: number }>;
+      originalDocId?: string;
+      reason?: string;
+      items?: Array<{
+        name: string;
+        productId?: number;
+        returnQty: number;
+        refundPrice: number;
+        lineRefund: number;
+      }>;
+    };
+    metadata?: {
+      refundMethod?: RefundMethod;
+      customerId?: string;
+      customerName?: string;
+      forcedCreditOverride?: boolean;
+      [k: string]: unknown;
     };
     [k: string]: unknown;
   };
   products?: Array<{ id: number; shopStock: number; warehouseStock: number; [k: string]: unknown }>;
   duplicate?: boolean;
+};
+
+export type ReturnHistoryItem = {
+  id: string;
+  originalDocId: string;
+  date: string;
+  amount: number;
+  customerName?: string;
+  customerId?: string;
+  refundMethod: RefundMethod;
+  reason?: string;
+  itemsCount: number;
+  items: Array<{
+    productId?: number | string;
+    name: string;
+    returnQty: number;
+    refundPrice: number;
+    lineRefund: number;
+  }>;
+};
+
+export type ReturnsHistoryFilter = {
+  dateRange: 'today' | 'week' | 'month' | 'all';
+  search: string;
+};
+
+export type ReturnsSummaryStats = {
+  totalAmount: number;
+  totalCount: number;
+  todayCount: number;
+  todayAmount: number;
+  totalItemsCount: number;
+};
+
+export type EligibleSaleSummary = {
+  id: string;
+  date: string;
+  customerName?: string;
+  customerId?: string;
+  totalAmount: number;
+  itemsCount: number;
+  isExpired: boolean;
+  hoursRemaining: number;
 };

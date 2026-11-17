@@ -1205,6 +1205,20 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     if (updatedProducts.length > 0) {
       io.emit('products_delta', updatedProducts);
     }
+    if (resultDoc?.metadata?.customerId) {
+      io.emit(
+        'customers_updated',
+        db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
+      );
+    }
+    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+    io.emit(
+      'ledger_updated',
+      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+    );
+    if (typeof broadcastLiveTicker === 'function') {
+      broadcastLiveTicker();
+    }
 
     return res.json({
       success: true,
@@ -1259,6 +1273,14 @@ router.post(
   validateCheckout,
   asyncHandler(async (req, res) => {
     try {
+      const { isPosRemoteLocked } = require('./phoneRoutes');
+      if (isPosRemoteLocked(db)) {
+        return res.status(423).json({
+          success: false,
+          code: 'POS_REMOTE_LOCKED',
+          error: 'نقطة البيع مقفلة عن بُعد من طرف المدير (POS is remotely locked)',
+        });
+      }
       const result = posService.createSale(req.body, { db, req, io, broadcastLiveTicker });
       res.json(result);
     } catch (err) {

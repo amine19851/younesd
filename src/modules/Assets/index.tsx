@@ -51,6 +51,11 @@ export default function Assets() {
       return;
     }
 
+    if (!Number.isInteger(valueNum) || !Number.isInteger(salvageNum)) {
+      notify.warning('المبالغ يجب أن تكون أرقاماً صحيحة بالدينار (بدون فكة).');
+      return;
+    }
+
     if (!Number.isFinite(lifeNum) || lifeNum <= 0) {
       notify.warning('العمر الافتراضي يجب أن يكون أكبر من الصفر.');
       return;
@@ -166,11 +171,14 @@ export default function Assets() {
         asset.purchaseValue > asset.salvageValue
       ) {
         const depreciableAmount = asset.purchaseValue - asset.salvageValue;
-        // Since we are working with cents, all values are in cents.
         const monthlyDepreciation = depreciableAmount / asset.usefulLifeMonths;
-        // Don't depreciate more than book value
-        const maxAllowed = asset.purchaseValue - asset.accumulatedDepreciation - asset.salvageValue;
-        const depreciationForPeriod = Math.min(monthlyDepreciation * monthsPassed, maxAllowed);
+        // Don't depreciate more than book value, and round to whole dinars
+        const maxAllowed = Math.max(
+          0,
+          Math.round(asset.purchaseValue - asset.accumulatedDepreciation - asset.salvageValue)
+        );
+        const rawPeriodDepreciation = Math.round(monthlyDepreciation * monthsPassed);
+        const depreciationForPeriod = Math.min(rawPeriodDepreciation, maxAllowed);
 
         if (depreciationForPeriod > 0) {
           totalDepreciationAmount += depreciationForPeriod;

@@ -849,6 +849,20 @@ export const CheckoutModal = ({
                 {/* Warnings and Dynamic Banners */}
                 <div className="flex flex-col gap-2 min-h-[44px]">
                   <AnimatePresence mode="popLayout">
+                    {limit > 0 && finalNet < 0 && Math.abs(finalNet) > limit && (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.95, y: 6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.95, y: 6 }}
+                        className="flex items-center gap-2.5 bg-rose-500/20 border border-rose-500/40 text-rose-300 p-2.5 rounded-xl font-bold text-xs"
+                      >
+                        <ShieldAlert size={18} className="shrink-0 text-rose-400" />
+                        <span>
+                          ⚠️ تنبيه: تجاوز سقف الدين المسموح به ({formatDZD(limit)}) بمقدار{' '}
+                          {formatDZD(Math.abs(finalNet) - limit)}!
+                        </span>
+                      </motion.div>
+                    )}
                     {isCashShort && (
                       <motion.div
                         initial={{ opacity: 0, scale: 0.95, y: 6 }}

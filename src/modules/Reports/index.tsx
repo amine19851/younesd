@@ -49,6 +49,10 @@ import { CashierPerformanceCard } from './components/CashierPerformanceCard';
 import { AuditLogsTab } from './components/AuditLogsTab';
 import { AIInsightsTab } from './components/AIInsightsTab';
 import { InvoicesTab } from './components/InvoicesTab';
+import { HourlySalesDistributionChart } from './components/HourlySalesDistributionChart';
+import { ExpenseBreakdownCard } from './components/ExpenseBreakdownCard';
+import { ReceivablesPayablesCard } from './components/ReceivablesPayablesCard';
+import { DeadStockCard } from './components/DeadStockCard';
 
 // --- SHARED UI PRIMITIVES ---
 
@@ -440,11 +444,28 @@ export default function ReportsPage({
               {/* Daily Sales Trend Chart */}
               <DailySalesTrendChart documents={filteredDocs} isLoading={loadingDocs} />
 
+              {/* Hourly Sales & Peak Hours Distribution Chart */}
+              <HourlySalesDistributionChart documents={filteredDocs} isLoading={loadingDocs} />
+
               {/* Payment Methods Mix Chart */}
               <PaymentMethodsChart documents={filteredDocs} isLoading={loadingDocs} />
 
+              {/* Expense Breakdown & Net Profit Structure */}
+              <ExpenseBreakdownCard
+                grossProfit={sum.data?.grossProfit ?? sum.data?.profit ?? 0}
+                totalExpenses={sum.data?.expenses}
+                netProfit={sum.data?.netProfit}
+                filters={filters}
+              />
+
+              {/* Receivables & Payables Financial Position */}
+              <ReceivablesPayablesCard />
+
               {/* Cashier & Shifts Productivity */}
               <CashierPerformanceCard documents={filteredDocs} isLoading={loadingDocs} />
+
+              {/* Dead Stock & Frozen Capital Analysis */}
+              <DeadStockCard documents={filteredDocs} filters={filters} />
 
               {/* Inventory Valuation - الرصيد الآن */}
               <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">

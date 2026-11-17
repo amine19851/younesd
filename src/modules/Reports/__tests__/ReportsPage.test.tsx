@@ -7,6 +7,9 @@ import type { CurrentUser } from '../../../store/authSlice';
 
 vi.mock('../../../api/client', () => ({
   apiFetch: vi.fn().mockResolvedValue([]),
+  CustomersAPI: {
+    getAll: vi.fn().mockResolvedValue([]),
+  },
 }));
 vi.mock('../../../db/database', () => ({
   db: {
@@ -21,6 +24,11 @@ vi.mock('../../../db/database', () => ({
 vi.mock('../../../hooks/useReport');
 vi.mock('../components/InvoicesTab', () => ({
   InvoicesTab: () => <div data-testid="invoices-tab">محتوى سجل الفواتير والمبيعات</div>,
+}));
+vi.mock('../components/ReceivablesPayablesCard', () => ({
+  ReceivablesPayablesCard: () => (
+    <div data-testid="receivables-payables-card">المركز المالي للذمم والمديونيات</div>
+  ),
 }));
 
 // Mock ResizeObserver for Recharts

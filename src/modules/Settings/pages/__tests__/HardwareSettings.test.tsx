@@ -7,9 +7,17 @@ import { useStore } from '../../../../store/useStore';
 import { apiFetch } from '../../../../api/client';
 import toast from 'react-hot-toast';
 import { DEFAULT_SETTINGS } from '../../parseSettings';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 
 vi.mock('../../../../api/client', () => ({
   apiFetch: vi.fn(),
+}));
+
+vi.mock('../../../../shared/utils/audioUtils', () => ({
+  posSounds: {
+    playAdd: vi.fn(),
+    playSuccess: vi.fn(),
+  },
 }));
 
 vi.mock('react-hot-toast', () => {
@@ -37,6 +45,7 @@ describe('HardwareSettings', () => {
         printerPort: 9100,
         autoPrintInvoice: false,
         autoOpenDrawer: false,
+        barcodeSound: true,
       },
     });
   });
@@ -46,6 +55,8 @@ describe('HardwareSettings', () => {
     expect(screen.getByText('الأجهزة والطابعات')).toBeInTheDocument();
     expect(screen.getByText('حجم ورق الطباعة')).toBeInTheDocument();
     expect(screen.getByText('وضع الطباعة')).toBeInTheDocument();
+    expect(screen.getByTestId('barcode-sound-checkbox')).toBeChecked();
+    expect(screen.getByTestId('open-customer-display-btn')).toBeInTheDocument();
   });
 
   it('network mode: sends valid base64 data to /api/hardware/print and shows success toast when res.success is true', async () => {
@@ -137,5 +148,31 @@ describe('HardwareSettings', () => {
 
     fireEvent.click(rasterCheckbox);
     expect(rasterCheckbox).toBeChecked();
+  });
+
+  it('plays scan sound when test barcode sound button is clicked', () => {
+    render(<HardwareSettings />);
+
+    const testSoundBtn = screen.getByTestId('test-barcode-sound-btn');
+    fireEvent.click(testSoundBtn);
+
+    expect(posSounds.playAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens customer display in new window when button is clicked', () => {
+    const windowOpenSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    render(<HardwareSettings />);
+
+    const openBtn = screen.getByTestId('open-customer-display-btn');
+    fireEvent.click(openBtn);
+
+    expect(windowOpenSpy).toHaveBeenCalledWith(
+      '/customer-display',
+      'CustomerDisplay',
+      expect.stringContaining('width=1024')
+    );
+
+    windowOpenSpy.mockRestore();
   });
 });
