@@ -197,6 +197,18 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
     }
   }, isOpen);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handlePhoneScan = (event: Event) => {
+      const detail = (event as CustomEvent<{ barcode?: string } | undefined>).detail;
+      if (detail?.barcode) {
+        setFormData(prev => ({ ...prev, barcode: detail.barcode as string }));
+      }
+    };
+    window.addEventListener('phone_scan_barcode', handlePhoneScan);
+    return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
+  }, [isOpen]);
+
   const [newBarcode, setNewBarcode] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState('');

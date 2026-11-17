@@ -430,12 +430,22 @@ export const MobileAPI = {
   getPendingCounts: () =>
     apiFetch<{ success: boolean; counts: PendingMobileCount[] }>('/api/mobile/counts/pending'),
   approveCount: (id: number | string) =>
-    apiFetch<{ success: boolean; approved: boolean; newStock: number }>(
+    apiFetch<{ success: boolean; approved: boolean; newStock: number; product?: Product }>(
       `/api/mobile/counts/${id}/approve`,
       { method: 'POST' }
     ),
   rejectCount: (id: number | string) =>
     apiFetch<{ success: boolean; rejected: boolean }>(`/api/mobile/counts/${id}/reject`, {
       method: 'POST',
+    }),
+  registerDevice: (device_id: string, device_name: string) =>
+    apiFetch<{
+      success: boolean;
+      message: string;
+      device_id: string;
+      token: string;
+    }>('/api/mobile/register', {
+      method: 'POST',
+      body: JSON.stringify({ device_id, device_name }),
     }),
 };

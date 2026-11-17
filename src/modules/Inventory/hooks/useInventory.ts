@@ -2,7 +2,8 @@ import { logger } from '../../../shared/utils/logger';
 import { useState, useMemo } from 'react';
 import { notify } from '../../../shared/notify';
 import { useStore, type AppState } from '../../../store/useStore';
-import { ProductsAPI, InventoryAPI } from '../../../api/client';
+import { ProductsAPI, InventoryAPI, AppError } from '../../../api/client';
+import { enqueue } from '../../../db/outbox';
 import type { Product } from '../../../shared/types';
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
@@ -28,19 +29,23 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     const p = products.find((prod: Product) => prod.id === productId);
     if (!p) return false;
 
-    if (p.warehouseStock >= (p.unitsPerPack || 1)) {
-      const updated = {
+    const units = p.unitsPerPack || 1;
+    if (p.warehouseStock >= units) {
+      const updated: Product = {
         ...p,
-        warehouseStock: p.warehouseStock - (p.unitsPerPack || 1),
-        shopStock: p.shopStock + (p.unitsPerPack || 1),
+        warehouseStock: p.warehouseStock - units,
+        shopStock: p.shopStock + units,
+      };
+      const idempotencyKey = uuid();
+      const payload = {
+        productId,
+        shopDelta: units,
+        warehouseDelta: -units,
+        idempotencyKey,
       };
 
       try {
-        const res = (await InventoryAPI.packUnpack({
-          productId,
-          shopStock: updated.shopStock,
-          warehouseStock: updated.warehouseStock,
-        })) as InventoryMutationResponse;
+        const res = (await InventoryAPI.packUnpack(payload)) as InventoryMutationResponse;
 
         if (res.success && res.product) {
           await upsertProduct(res.product);
@@ -48,6 +53,16 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         }
         return false;
       } catch (err) {
+        if (err instanceof AppError && err.status === 0) {
+          await enqueue({
+            endpoint: '/api/inventory/pack-unpack',
+            method: 'POST',
+            payload,
+            idempotencyKey,
+          });
+          await upsertProduct(updated);
+          return true;
+        }
         logger.error('Error unpacking:', err);
         return false;
       }
@@ -59,19 +74,23 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     const p = products.find((prod: Product) => prod.id === productId);
     if (!p) return false;
 
-    if (p.shopStock >= (p.unitsPerPack || 1)) {
-      const updated = {
+    const units = p.unitsPerPack || 1;
+    if (p.shopStock >= units) {
+      const updated: Product = {
         ...p,
-        shopStock: p.shopStock - (p.unitsPerPack || 1),
-        warehouseStock: p.warehouseStock + (p.unitsPerPack || 1),
+        shopStock: p.shopStock - units,
+        warehouseStock: p.warehouseStock + units,
+      };
+      const idempotencyKey = uuid();
+      const payload = {
+        productId,
+        shopDelta: -units,
+        warehouseDelta: units,
+        idempotencyKey,
       };
 
       try {
-        const res = (await InventoryAPI.packUnpack({
-          productId,
-          shopStock: updated.shopStock,
-          warehouseStock: updated.warehouseStock,
-        })) as InventoryMutationResponse;
+        const res = (await InventoryAPI.packUnpack(payload)) as InventoryMutationResponse;
 
         if (res.success && res.product) {
           await upsertProduct(res.product);
@@ -79,6 +98,16 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         }
         return false;
       } catch (err) {
+        if (err instanceof AppError && err.status === 0) {
+          await enqueue({
+            endpoint: '/api/inventory/pack-unpack',
+            method: 'POST',
+            payload,
+            idempotencyKey,
+          });
+          await upsertProduct(updated);
+          return true;
+        }
         logger.error('Error packing:', err);
         return false;
       }

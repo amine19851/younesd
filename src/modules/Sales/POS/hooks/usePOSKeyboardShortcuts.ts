@@ -94,7 +94,9 @@ export function usePOSKeyboardShortcuts({
         e.preventDefault();
         const targetItem = getTargetItem();
         if (targetItem) {
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, targetItem.qty + 1);
+          const isNeg = targetItem.qty < 0;
+          const nextQty = isNeg ? targetItem.qty - 1 : targetItem.qty + 1;
+          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, nextQty);
           posSounds.playAdd();
         }
         return;
@@ -104,8 +106,10 @@ export function usePOSKeyboardShortcuts({
         e.preventDefault();
         const targetItem = getTargetItem();
         if (targetItem) {
-          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, targetItem.qty - 1);
-          if (targetItem.qty - 1 <= 0) posSounds.playRemove();
+          const isNeg = targetItem.qty < 0;
+          const nextQty = isNeg ? targetItem.qty + 1 : targetItem.qty - 1;
+          cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, nextQty);
+          if (nextQty === 0 || (!isNeg && nextQty < 0)) posSounds.playRemove();
           else posSounds.playAdd();
         }
         return;
@@ -279,9 +283,16 @@ export function usePOSKeyboardShortcuts({
         const targetItem = getTargetItem();
         if (targetItem) {
           const isAdd = e.key === '+' || e.key === 'Add';
-          const newQty = isAdd ? targetItem.qty + 1 : targetItem.qty - 1;
+          const isNeg = targetItem.qty < 0;
+          const newQty = isNeg
+            ? isAdd
+              ? targetItem.qty - 1
+              : targetItem.qty + 1
+            : isAdd
+              ? targetItem.qty + 1
+              : targetItem.qty - 1;
           cartLogicRef.current?.handleUpdateQty(targetItem.cartItemId, newQty);
-          if (!isAdd && newQty <= 0) posSounds.playRemove();
+          if (!isAdd && (newQty === 0 || (!isNeg && newQty < 0))) posSounds.playRemove();
           else posSounds.playAdd();
         }
         return;

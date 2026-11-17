@@ -5,6 +5,7 @@ const { db } = dbModule;
 const { logAudit } = require('../services/auditService');
 const { normalizeSalePriceDinars, validatePricing } = require('../money');
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
+const { io } = require('./ioShim');
 const crypto = require('crypto');
 
 const router = express.Router();
@@ -105,6 +106,14 @@ router.post('/products', requireRole('admin'), (req, res) => {
       logAudit('IMPORT_PRODUCTS', req.user?.id || 1, 'products', null, { imported, skipped });
       return { imported, skipped, errors, createdProducts };
     })(products);
+
+    if (result.imported > 0) {
+      io.emit(
+        'products_updated',
+        db.prepare("SELECT * FROM products WHERE status IS NULL OR status != 'deleted'").all()
+      );
+      io.emit('stock_ledger_updated', true);
+    }
 
     res.json({ success: true, ...result });
   } catch (err) {

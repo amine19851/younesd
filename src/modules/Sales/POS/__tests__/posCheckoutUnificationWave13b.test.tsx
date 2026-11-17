@@ -167,9 +167,14 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     fireEvent.click(screen.getByText('كريم بلا دين'));
 
     // Payment mode MUST stay cash rather than forcing credit
-    await waitFor(() => {
-      expect(screen.getByText('كريم بلا دين')).toBeInTheDocument();
-    });
+    const cartPane = screen.getByTestId('pos-cart-pane');
+    await waitFor(
+      () => {
+        expect(within(cartPane).getByText('كريم بلا دين')).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
     expect(screen.getByTestId('payment-method-cash')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('checkout-btn')).toHaveTextContent('دفع نقدي فوري');
 
@@ -202,9 +207,14 @@ describe('Wave 13B: POS Checkout Flow & Shortcut Parity', () => {
     fireEvent.click(screen.getByRole('button', { name: 'اختيار زبون عادي (F5)' }));
     fireEvent.click(screen.getByText('رشيد مدين'));
 
-    await waitFor(() => {
-      expect(screen.getByText('رشيد مدين')).toBeInTheDocument();
-    });
+    const cartPane = screen.getByTestId('pos-cart-pane');
+    await waitFor(
+      () => {
+        expect(within(cartPane).getByText('رشيد مدين')).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
     expect(screen.getByTestId('payment-method-cash')).toHaveAttribute('aria-pressed', 'true');
 
     // Explicitly switch to credit -> primary button and Enter both open CheckoutModal

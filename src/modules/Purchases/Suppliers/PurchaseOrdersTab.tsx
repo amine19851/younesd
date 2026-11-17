@@ -33,6 +33,8 @@ import type {
 
 import { uuid } from '../../../lib/uuid';
 import { enqueue } from '../../../db/outbox';
+import { ProductsAPI, AppError } from '../../../api/client';
+import { logger } from '../../../shared/utils/logger';
 
 type NewPoItem = {
   barcode?: string;
@@ -119,6 +121,29 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
 
     if (deltaProducts.length > 0) {
       await updateProductsDelta(deltaProducts);
+      for (const updated of deltaProducts) {
+        const payload = {
+          ...updated,
+          ...(updated.sellPrice <= updated.buyPrice ? { forcePrice: true } : {}),
+        };
+        try {
+          const res = await ProductsAPI.update(updated.id, payload);
+          if (res && res.product) {
+            await updateProductsDelta([res.product]);
+          }
+        } catch (err) {
+          if (err instanceof AppError && err.status === 0) {
+            await enqueue({
+              endpoint: `/api/products/${updated.id}`,
+              method: 'PUT',
+              payload,
+              idempotencyKey: `PRICE-UPD-${updated.id}-${Date.now()}`,
+            });
+          } else {
+            logger.error('Failed to sync updated product prices:', err);
+          }
+        }
+      }
       notify.success(
         `تم تحديث أسعار البيع لـ ${deltaProducts.length} أصناف بنجاح وحماية هامش الربح!`
       );

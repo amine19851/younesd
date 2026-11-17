@@ -264,6 +264,7 @@ export interface ProductGridProps {
   onProductSelect: (product: Product, qty: number, isScale: boolean, customPrice?: number) => void;
   allowNegativeStock?: boolean;
   resetSignal?: number;
+  isAnyModalOpen?: boolean;
 }
 
 export const ProductGrid = ({
@@ -273,6 +274,7 @@ export const ProductGrid = ({
   onProductSelect,
   allowNegativeStock: propAllowNegativeStock,
   resetSignal,
+  isAnyModalOpen = false,
 }: ProductGridProps) => {
   const storeAllowNegativeStock = useStore((state: AppState) => state.settings.allowNegativeStock);
   const allowNegativeStock =
@@ -294,10 +296,26 @@ export const ProductGrid = ({
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const gridContainerRef = React.useRef<HTMLDivElement>(null);
 
+  const resolveScaleCustomPrice = (totalPrice?: number, qty?: number): number | undefined => {
+    if (totalPrice !== undefined && qty && qty > 0) {
+      return Math.round((totalPrice / qty) * 100) / 100;
+    }
+    return undefined;
+  };
+
+  const selectResolvedProduct = (result: NonNullable<ReturnType<typeof parseBarcodeOrScale>>) => {
+    const customPrice = resolveScaleCustomPrice(result.totalPrice, result.qty);
+    if (customPrice !== undefined) {
+      onProductSelect(result.product, result.qty, result.isScale, customPrice);
+    } else {
+      onProductSelect(result.product, result.qty, result.isScale);
+    }
+  };
+
   const handleCameraScan = (scannedCode: string) => {
     const result = parseBarcodeOrScale(scannedCode, products);
     if (result) {
-      onProductSelect(result.product, result.qty, result.isScale);
+      selectResolvedProduct(result);
       if (searchInputRef.current) searchInputRef.current.value = '';
       setDebouncedQuery('');
       setFocusedIndex(-1);
@@ -309,24 +327,72 @@ export const ProductGrid = ({
     }
   };
 
+  const scannerEnabled =
+    !isAnyModalOpen && !isCameraScannerOpen && !isQuickAddOpen && !editingProduct;
+
+  const resolveAndSelectBarcode = React.useCallback(
+    (scannedCode: string) => {
+      if (
+        typeof document !== 'undefined' &&
+        Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+      ) {
+        return;
+      }
+      const result = parseBarcodeOrScale(scannedCode, products);
+      if (result) {
+        selectResolvedProduct(result);
+        if (searchInputRef.current) searchInputRef.current.value = '';
+        setDebouncedQuery('');
+        setFocusedIndex(-1);
+      } else {
+        posSounds.playError();
+        if (searchInputRef.current) searchInputRef.current.value = '';
+        setDebouncedQuery('');
+        setFocusedIndex(-1);
+        setQuickAddBarcode(scannedCode);
+        setQuickAddName('');
+        setIsQuickAddOpen(true);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [products]
+  );
+
   // 🚀 New Global Barcode Scanner Hook with Smart Scale Support and Unknown Barcode Quick Add
   useBarcodeScanner(scannedCode => {
-    const result = parseBarcodeOrScale(scannedCode, products);
-    if (result) {
-      onProductSelect(result.product, result.qty, result.isScale);
-      if (searchInputRef.current) searchInputRef.current.value = '';
-      setDebouncedQuery('');
-      setFocusedIndex(-1);
-    } else {
-      posSounds.playError();
-      if (searchInputRef.current) searchInputRef.current.value = '';
-      setDebouncedQuery('');
-      setFocusedIndex(-1);
-      setQuickAddBarcode(scannedCode);
-      setQuickAddName('');
-      setIsQuickAddOpen(true);
-    }
-  });
+    resolveAndSelectBarcode(scannedCode);
+  }, scannerEnabled);
+
+  // Listen for live barcode scans forwarded from the Mobile Companion scanner
+  React.useEffect(() => {
+    if (!scannerEnabled) return;
+    const handlePhoneScan = (event: Event) => {
+      if (
+        typeof document !== 'undefined' &&
+        Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+      ) {
+        return;
+      }
+      const detail = (event as CustomEvent<(Product & { notFound?: boolean }) | undefined>).detail;
+      if (!detail) return;
+      if (detail.id != null) {
+        const localMatch =
+          products.find(p => String(p.id) === String(detail.id)) || (detail as Product);
+        selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
+        if (searchInputRef.current) searchInputRef.current.value = '';
+        setDebouncedQuery('');
+        setFocusedIndex(-1);
+        return;
+      }
+      if (detail.barcode) {
+        resolveAndSelectBarcode(detail.barcode);
+      }
+    };
+
+    window.addEventListener('phone_scan_barcode', handlePhoneScan);
+    return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scannerEnabled, products, resolveAndSelectBarcode]);
 
   // Manage debounce locally via ref
   const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -520,7 +586,7 @@ export const ProductGrid = ({
           notify.warning(`المنتج "${result.product.name}" نفد من المخزون ولا يمكن إضافته`);
           return;
         }
-        onProductSelect(result.product, result.qty, result.isScale);
+        selectResolvedProduct(result);
         if (searchInputRef.current) searchInputRef.current.value = '';
         setDebouncedQuery('');
         setFocusedIndex(-1);

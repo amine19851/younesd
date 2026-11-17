@@ -301,14 +301,51 @@ export default function POSModule({
       const item = cartLogic.cart.find((i: CartItem) => i.cartItemId === cartItemId);
       if (!item) return;
 
-      if (!allowNegativeStock && newQty > item.qty && item.barcode !== '999999999') {
+      if (!allowNegativeStock && newQty > 0 && newQty > item.qty && item.barcode !== '999999999') {
         const originalProduct = products.find((p: Product) => String(p.id) === String(item.id));
-        if (originalProduct && newQty > originalProduct.shopStock) {
-          posSounds.playError();
-          notify.warning(
-            `المتوفر في المخزن: ${originalProduct.shopStock} فقط — لا يمكن إضافة المزيد`
-          );
-          return;
+        if (originalProduct) {
+          const otherRowsQty = cartLogic.cart
+            .filter(
+              (i: CartItem) => String(i.id) === String(item.id) && i.cartItemId !== cartItemId
+            )
+            .reduce((sum: number, i: CartItem) => sum + (i.qty > 0 ? i.qty : 0), 0);
+          const totalRequestedQty = otherRowsQty + newQty;
+
+          const meta =
+            originalProduct.metadata &&
+            typeof originalProduct.metadata === 'object' &&
+            !Array.isArray(originalProduct.metadata)
+              ? (originalProduct.metadata as {
+                  isComposite?: boolean;
+                  components?: Array<{ productId: string | number; quantity: number }>;
+                })
+              : null;
+
+          if (
+            meta?.isComposite === true &&
+            Array.isArray(meta.components) &&
+            meta.components.length > 0
+          ) {
+            for (const comp of meta.components) {
+              const subProd = products.find(
+                (p: Product) => String(p.id) === String(comp.productId)
+              );
+              const reqCompQty = totalRequestedQty * (Number(comp.quantity) || 0);
+              if (subProd && reqCompQty > subProd.shopStock) {
+                posSounds.playError();
+                notify.warning(
+                  `المكون "${subProd.name}" المتوفر (${subProd.shopStock}) لا يكفي للكمية المطلوبة (${reqCompQty})`
+                );
+                return;
+              }
+            }
+          } else if (totalRequestedQty > originalProduct.shopStock) {
+            posSounds.playError();
+            notify.warning(
+              `المتوفر في المخزن: ${originalProduct.shopStock} فقط — لا يمكن إضافة المزيد`
+            );
+            return;
+          }
         }
       }
 
@@ -695,31 +732,60 @@ export default function POSModule({
 
   const handleProductSelect = useCallback(
     (product: Product, qty: number, isScale: boolean, customPrice?: number) => {
-      const existingItem = cartLogic.cart.find((i: CartItem) => i.id === product.id);
-      const expectedQty = (existingItem ? existingItem.qty : 0) + qty;
+      const existingItem = cartLogic.cart.find(
+        (i: CartItem) => String(i.id) === String(product.id)
+      );
+      const totalExistingQty = cartLogic.cart
+        .filter((i: CartItem) => String(i.id) === String(product.id))
+        .reduce((sum: number, i: CartItem) => sum + (i.qty > 0 ? i.qty : 0), 0);
+      const expectedQty = totalExistingQty + qty;
 
-      if (
-        !allowNegativeStock &&
-        expectedQty > product.shopStock &&
-        product.barcode !== '999999999'
-      ) {
-        posSounds.playError();
-        notify.warning(
-          `المخزون المتوفر (${product.shopStock}) لا يكفي للكمية المطلوبة (${expectedQty})`
-        );
-        logger.warn(
-          `[Stock Guard] المنتج "${product.name}" غير متوفر في المخزون بالكمية المطلوبة.`
-        );
-        return;
+      if (!allowNegativeStock && !cartLogic.isReturnMode && product.barcode !== '999999999') {
+        const meta =
+          product.metadata &&
+          typeof product.metadata === 'object' &&
+          !Array.isArray(product.metadata)
+            ? (product.metadata as {
+                isComposite?: boolean;
+                components?: Array<{ productId: string | number; quantity: number }>;
+              })
+            : null;
+
+        if (
+          meta?.isComposite === true &&
+          Array.isArray(meta.components) &&
+          meta.components.length > 0
+        ) {
+          for (const comp of meta.components) {
+            const subProd = products.find((p: Product) => String(p.id) === String(comp.productId));
+            const reqCompQty = expectedQty * (Number(comp.quantity) || 0);
+            if (subProd && reqCompQty > subProd.shopStock) {
+              posSounds.playError();
+              notify.warning(
+                `المكون "${subProd.name}" المتوفر (${subProd.shopStock}) لا يكفي للكمية المطلوبة (${reqCompQty})`
+              );
+              return;
+            }
+          }
+        } else if (expectedQty > product.shopStock) {
+          posSounds.playError();
+          notify.warning(
+            `المخزون المتوفر (${product.shopStock}) لا يكفي للكمية المطلوبة (${expectedQty})`
+          );
+          logger.warn(
+            `[Stock Guard] المنتج "${product.name}" غير متوفر في المخزون بالكمية المطلوبة.`
+          );
+          return;
+        }
       }
       posSounds.playAdd();
       cartLogic.addToCart(product, qty, isScale, customPrice);
 
-      if (existingItem) {
+      if (existingItem && !isScale) {
         setActiveCartItemId(existingItem.cartItemId);
       }
     },
-    [allowNegativeStock, cartLogic]
+    [allowNegativeStock, cartLogic, products]
   );
 
   return (
@@ -981,6 +1047,7 @@ export default function POSModule({
               allowNegativeStock={allowNegativeStock}
               resetSignal={resetSignal}
               cart={cartLogic.cart}
+              isAnyModalOpen={isAnyModalOpen}
             />
           </div>
         </div>
@@ -1171,8 +1238,32 @@ export default function POSModule({
                 merged.push(item);
               }
             }
+            if (!allowNegativeStock) {
+              for (const row of merged) {
+                if (row.qty > 0 && row.barcode !== '999999999') {
+                  const prod = products.find((p: Product) => String(p.id) === String(row.id));
+                  if (prod && row.qty > prod.shopStock) {
+                    notify.warning(
+                      `تنبيه: الكمية المطلوبة من "${row.name}" (${row.qty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
+                    );
+                  }
+                }
+              }
+            }
             cartLogic.restoreCart(merged);
           } else {
+            if (!allowNegativeStock) {
+              for (const row of resumedCart.cart) {
+                if (row.qty > 0 && row.barcode !== '999999999') {
+                  const prod = products.find((p: Product) => String(p.id) === String(row.id));
+                  if (prod && row.qty > prod.shopStock) {
+                    notify.warning(
+                      `تنبيه: الكمية المطلوبة من "${row.name}" (${row.qty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
+                    );
+                  }
+                }
+              }
+            }
             cartLogic.restoreCart(resumedCart.cart);
           }
 

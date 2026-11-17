@@ -1043,9 +1043,11 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
               voucherRef: docId,
               createdBy: req.user?.username || 'system',
             });
-            updatedProducts.push(subProd);
+            const updatedSub = getProductStmt.get(subProd.id);
+            if (updatedSub) updatedProducts.push(updatedSub);
           });
-          updatedProducts.push(prod);
+          const updatedParent = getProductStmt.get(prod.id);
+          if (updatedParent) updatedProducts.push(updatedParent);
         } else {
           updateStockStmt.run(update.returnQty, prod.id);
           upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
@@ -1059,9 +1061,18 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
             voucherRef: docId,
             createdBy: req.user?.username || 'system',
           });
-          updatedProducts.push(prod);
+          const updatedProd = getProductStmt.get(prod.id);
+          if (updatedProd) updatedProducts.push(updatedProd);
         }
       });
+
+      if (updatedProducts.length > 1) {
+        const latestById = new Map();
+        for (const p of updatedProducts) {
+          latestById.set(p.id, p);
+        }
+        updatedProducts = Array.from(latestById.values());
+      }
 
       // 5) Create Reversing Ledger Entries (All POSITIVE)
       const insertLedger = db.prepare(

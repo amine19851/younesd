@@ -4,6 +4,7 @@ import { Modal } from '../../../../shared/components/Modal';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { notify } from '../../../../shared/notify';
 import { ProductsAPI } from '../../../../api/client';
+import { enqueue } from '../../../../db/outbox';
 import { useStore } from '../../../../store/useStore';
 import type { Product } from '../../../../shared/types';
 import { uuid } from '../../../../lib/uuid';
@@ -85,7 +86,7 @@ export const QuickAddProductModal = ({
     setError(null);
 
     const newProduct: Product = {
-      id: `prod_${uuid()}`,
+      id: `tmp_${uuid()}`,
       name: trimmedName,
       barcode: barcode.trim(),
       sellPrice: Math.round(numericSellPrice),
@@ -116,7 +117,14 @@ export const QuickAddProductModal = ({
       onSuccess(createdProduct);
       onClose();
     } catch (err) {
-      logger.warn('Failed to create product online, saving locally', err);
+      logger.warn('Failed to create product online, queueing in outbox & saving locally', err);
+      // Queue in outbox so server creates the product before any dependent offline checkout
+      await enqueue({
+        endpoint: '/api/products',
+        method: 'POST',
+        payload: newProduct,
+        idempotencyKey: uuid(),
+      });
       // Fallback local persistence
       const upsert = useStore.getState().upsertProduct;
       if (upsert) {

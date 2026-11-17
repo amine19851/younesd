@@ -328,6 +328,8 @@ function createSale(payload, ctx) {
               voucherRef: docId,
               createdBy: req?.user?.username || 'system',
             });
+            const updatedSub = getProduct.get(subProd.id);
+            if (updatedSub) changedProducts.push(updatedSub);
           });
           // Update main composite product history only, zero stock deduction
           upsertDailySales.run(item.id, todayStr, qty);
@@ -692,7 +694,15 @@ function createSale(payload, ctx) {
       }
     })();
 
-    io.emit('products_delta', changedProducts);
+    const uniqueChangedProducts = Array.from(
+      changedProducts
+        .reduce((map, p) => {
+          if (p && p.id != null) map.set(p.id, p);
+          return map;
+        }, new Map())
+        .values()
+    );
+    io.emit('products_delta', uniqueChangedProducts);
     if (customerId) {
       io.emit(
         'customers_updated',

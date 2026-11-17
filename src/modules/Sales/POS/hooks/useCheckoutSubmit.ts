@@ -229,9 +229,12 @@ export function useCheckoutSubmit({
           cartLogic.cart,
           cartLogic.isReturnMode
         ) as Product[];
-        cartLogic.cart.forEach((item: CartItem) => {
-          const p = nextProducts.find((p: Product) => p.id === item.id);
-          if (p) upsertProduct(p);
+        const origById = new Map(products.map(orig => [String(orig.id), orig]));
+        nextProducts.forEach(nextProd => {
+          const prevProd = origById.get(String(nextProd.id));
+          if (!prevProd || nextProd.shopStock !== prevProd.shopStock) {
+            upsertProduct(nextProd);
+          }
         });
 
         if (selectedCustomer) {

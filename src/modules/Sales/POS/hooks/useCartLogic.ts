@@ -357,21 +357,34 @@ export const useCartLogic = (customerCategory?: string | null) => {
 
   const updateQty = useCallback(
     (cartItemId: string, newQty: number) => {
-      // Intentional: Calling external stable function is safe
-      if (newQty <= 0) {
-        removeFromCart(cartItemId);
-        return;
-      }
-      setCart((prev: CartItem[]) =>
-        prev.map((item: CartItem) => {
-          if (item.cartItemId !== cartItemId) return item;
-          // Scale items preserve 3 decimals precision (grams), non-scale items round to integer
-          const sanitizedQty = item.isScale ? Math.round(newQty * 1000) / 1000 : Math.round(newQty);
-          return { ...item, qty: sanitizedQty };
-        })
-      );
+      let shouldNotifyRemoved = false;
+      setCart((prev: CartItem[]) => {
+        const existing = prev.find((item: CartItem) => item.cartItemId === cartItemId);
+        if (!existing) return prev;
+
+        // Scale items preserve 3 decimals precision (grams), non-scale items round to integer
+        const sanitizedQty = existing.isScale
+          ? Math.round(newQty * 1000) / 1000
+          : Math.round(newQty);
+
+        if (sanitizedQty === 0) {
+          shouldNotifyRemoved = true;
+          return prev.filter((item: CartItem) => item.cartItemId !== cartItemId);
+        }
+
+        // Only remove when decrementing a positive normal item past zero; preserve negative quantities in return mode
+        if (existing.qty > 0 && sanitizedQty < 0 && !isReturnMode) {
+          shouldNotifyRemoved = true;
+          return prev.filter((item: CartItem) => item.cartItemId !== cartItemId);
+        }
+
+        return prev.map((item: CartItem) =>
+          item.cartItemId === cartItemId ? { ...item, qty: sanitizedQty } : item
+        );
+      });
+      void shouldNotifyRemoved;
     },
-    [removeFromCart]
+    [isReturnMode]
   );
 
   const updatePrice = useCallback((cartItemId: string, newPrice: number) => {

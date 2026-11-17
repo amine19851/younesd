@@ -64,181 +64,210 @@ export async function enqueue(op: {
 }
 
 let flushing = false;
+let activeFlushPromise: Promise<void> | null = null;
+let hasRecoveredStale = false;
 export let queuePaused = false; // set true on 401 until resumeBlockedItems() after re-login
 
 export function __resetForTests() {
   flushing = false;
+  activeFlushPromise = null;
+  hasRecoveredStale = false;
   queuePaused = false;
 }
 
 export async function flushOutbox(): Promise<void> {
+  if (activeFlushPromise) return activeFlushPromise;
   if (flushing || queuePaused) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-  flushing = true;
-  try {
-    const items = await db.outbox.where('status').anyOf('pending', 'failed').sortBy('createdAt'); // strict FIFO
-    // Deterministic tie-breaking on createdAt + id
-    items.sort((a, b) => (a.createdAt !== b.createdAt ? a.createdAt - b.createdAt : a.id! - b.id!));
 
-    for (const item of items) {
-      const backoff = Math.min(30000, 1000 * 2 ** item.retries);
-      if (item.status === 'failed' && Date.now() - item.updatedAt < backoff) {
-        // Strict FIFO: do not process later items while the head item is in backoff
-        break;
+  activeFlushPromise = (async () => {
+    flushing = true;
+    try {
+      if (!hasRecoveredStale) {
+        hasRecoveredStale = true;
+        await recoverStaleInflightItems();
       }
+      const items = await db.outbox.where('status').anyOf('pending', 'failed').sortBy('createdAt'); // strict FIFO
+      // Deterministic tie-breaking on createdAt + id
+      items.sort((a, b) =>
+        a.createdAt !== b.createdAt ? a.createdAt - b.createdAt : a.id! - b.id!
+      );
 
-      await db.outbox.update(item.id!, { status: 'inflight', updatedAt: Date.now() });
-      try {
-        const token = getApiToken();
-        const finalEndpoint = normalizeEndpoint(item.endpoint);
-        const res = await fetch(`${getApiBase()}${finalEndpoint}`, {
-          method: item.method,
-          headers: {
-            'Content-Type': 'application/json',
-            'Idempotency-Key': item.idempotencyKey,
-            ...(token ? { Authorization: 'Bearer ' + token } : {}),
-          },
-          credentials: 'include',
-          body: JSON.stringify(item.payload),
-          signal:
-            typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-              ? AbortSignal.timeout(15000)
-              : undefined,
-        });
-
-        // 401 — expired token affects EVERY request → pause whole queue, stop pass.
-        if (res.status === 401) {
-          await db.outbox.update(item.id!, {
-            status: 'blocked',
-            lastError: 'Auth 401 — session expired, queue paused',
-            updatedAt: Date.now(),
-          });
-          queuePaused = true;
-          toast.error('انتهت الجلسة — سجّل الدخول لاستئناف المزامنة', { id: 'outbox-auth' });
-          break; // do NOT process the rest of this pass
+      for (const item of items) {
+        const backoff = Math.min(30000, 1000 * 2 ** item.retries);
+        if (item.status === 'failed' && Date.now() - item.updatedAt < backoff) {
+          // Strict FIFO: do not process later items while the head item is in backoff
+          break;
         }
 
-        // 403 — forbidden for THIS item only → quarantine it, keep flushing rest.
-        if (res.status === 403) {
-          await db.outbox.update(item.id!, {
-            status: 'deadletter',
-            retries: item.retries + 1,
-            lastError: 'Forbidden 403 — requires higher role (admin). Needs manual review.',
-            updatedAt: Date.now(),
+        const freshItem =
+          (typeof db.outbox.get === 'function' ? await db.outbox.get(item.id!) : undefined) ?? item;
+
+        await db.outbox.update(freshItem.id!, { status: 'inflight', updatedAt: Date.now() });
+        try {
+          const token = getApiToken();
+          const finalEndpoint = normalizeEndpoint(freshItem.endpoint);
+          const res = await fetch(`${getApiBase()}${finalEndpoint}`, {
+            method: freshItem.method,
+            headers: {
+              'Content-Type': 'application/json',
+              'Idempotency-Key': freshItem.idempotencyKey,
+              ...(token ? { Authorization: 'Bearer ' + token } : {}),
+            },
+            credentials: 'include',
+            body: JSON.stringify(freshItem.payload),
+            signal:
+              typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+                ? AbortSignal.timeout(15000)
+                : undefined,
           });
-          continue;
-        }
 
-        // 409 — already processed (idempotent dedupe) or business conflict.
-        if (res.status === 409) {
-          const body = await res.json().catch(() => null);
-          const isCheckout = item.method === 'POST' && finalEndpoint === '/api/checkout';
-          const isCheckoutBusinessRejection =
-            isCheckout &&
-            (body?.code === 'INSUFFICIENT_STOCK' ||
-              body?.code === 'UNDERPAID_ANONYMOUS' ||
-              body?.code === 'CREDIT_LIMIT_EXCEEDED' ||
-              body?.code === 'CUSTOMER_BLACKLISTED');
-
-          if (
-            body?.code === 'INVOICE_ALREADY_CANCELLED' &&
-            item.rollback?.type === 'cancel_invoice'
-          ) {
-            import('../core/sync/syncEngine').then(({ syncEngine }) => {
-              syncEngine.rollbackOutboxItem(item).catch(console.error);
-            });
-            await db.outbox.update(item.id!, {
-              status: 'deadletter',
-              retries: item.retries + 1,
-              lastError:
-                'Conflict 409 — Invoice already cancelled with different key. Rolled back.',
+          // 401 — expired token affects EVERY request → pause whole queue, stop pass.
+          if (res.status === 401) {
+            await db.outbox.update(freshItem.id!, {
+              status: 'blocked',
+              lastError: 'Auth 401 — session expired, queue paused',
               updatedAt: Date.now(),
             });
-          } else if (isCheckoutBusinessRejection) {
-            const reason = body?.error || body?.message || 'Checkout business rejection';
-            await db.outbox.update(item.id!, {
+            queuePaused = true;
+            toast.error('انتهت الجلسة — سجّل الدخول لاستئناف المزامنة', { id: 'outbox-auth' });
+            break; // do NOT process the rest of this pass
+          }
+
+          // 403 — forbidden for THIS item only → quarantine it, keep flushing rest.
+          if (res.status === 403) {
+            await db.outbox.update(freshItem.id!, {
               status: 'deadletter',
-              retries: item.retries + 1,
-              lastError: `Business rejection 409 (${body.code}): ${reason}`,
+              retries: freshItem.retries + 1,
+              lastError: 'Forbidden 403 — requires higher role (admin). Needs manual review.',
               updatedAt: Date.now(),
             });
-          } else {
-            // Generic 409 on non-checkout or deduplicated replay: safely drop as already processed per control contract
-            await db.outbox.delete(item.id!);
+            continue;
           }
-          continue;
-        }
 
-        // 429 — rate limited → transient retry, never deadletter.
-        if (res.status === 429) {
-          await db.outbox.update(item.id!, {
-            status: 'failed',
-            retries: item.retries + 1,
-            lastError: 'Rate limited 429 — will retry',
-            updatedAt: Date.now(),
-          });
-          continue;
-        }
+          // 409 — already processed (idempotent dedupe) or business conflict.
+          if (res.status === 409) {
+            const body = await res.json().catch(() => null);
+            const isCheckout = freshItem.method === 'POST' && finalEndpoint === '/api/checkout';
+            const isCheckoutBusinessRejection =
+              isCheckout &&
+              (body?.code === 'INSUFFICIENT_STOCK' ||
+                body?.code === 'UNDERPAID_ANONYMOUS' ||
+                body?.code === 'CREDIT_LIMIT_EXCEEDED' ||
+                body?.code === 'CUSTOMER_BLACKLISTED');
 
-        // other 4xx (400/404/422...) → retry a few times, then quarantine.
-        if (res.status >= 400 && res.status < 500) {
-          const body = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
-          const serverReason = body?.error || body?.message || body?.code || '';
-          const detail = serverReason ? ` (${serverReason})` : '';
+            if (
+              body?.code === 'INVOICE_ALREADY_CANCELLED' &&
+              freshItem.rollback?.type === 'cancel_invoice'
+            ) {
+              const { syncEngine } = await import('../core/sync/syncEngine');
+              if (typeof syncEngine?.rollbackOutboxItem === 'function') {
+                await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
+              }
+              await db.outbox.update(freshItem.id!, {
+                status: 'deadletter',
+                retries: freshItem.retries + 1,
+                lastError:
+                  'Conflict 409 — Invoice already cancelled with different key. Rolled back.',
+                updatedAt: Date.now(),
+              });
+            } else if (isCheckoutBusinessRejection) {
+              const reason = body?.error || body?.message || 'Checkout business rejection';
+              await db.outbox.update(freshItem.id!, {
+                status: 'deadletter',
+                retries: freshItem.retries + 1,
+                lastError: `Business rejection 409 (${body.code}): ${reason}`,
+                updatedAt: Date.now(),
+              });
+            } else {
+              // Generic 409 on non-checkout or deduplicated replay: safely drop as already processed per control contract
+              await db.outbox.delete(freshItem.id!);
+            }
+            continue;
+          }
 
-          const nextRetries = item.retries + 1;
-          const permanent = nextRetries >= MAX_CLIENT_RETRIES;
-          if (permanent && item.rollback?.type === 'cancel_invoice') {
-            import('../core/sync/syncEngine').then(({ syncEngine }) => {
-              syncEngine.rollbackOutboxItem(item).catch(console.error);
+          // 429 — rate limited → transient retry, never deadletter.
+          if (res.status === 429) {
+            await db.outbox.update(freshItem.id!, {
+              status: 'failed',
+              retries: freshItem.retries + 1,
+              lastError: 'Rate limited 429 — will retry',
+              updatedAt: Date.now(),
             });
+            continue;
           }
-          await db.outbox.update(item.id!, {
+
+          // other 4xx (400/404/422...) → retry a few times, then quarantine.
+          if (res.status >= 400 && res.status < 500) {
+            const body = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+            const serverReason = body?.error || body?.message || body?.code || '';
+            const detail = serverReason ? ` (${serverReason})` : '';
+
+            const nextRetries = freshItem.retries + 1;
+            const permanent = nextRetries >= MAX_CLIENT_RETRIES;
+            if (permanent && freshItem.rollback?.type === 'cancel_invoice') {
+              const { syncEngine } = await import('../core/sync/syncEngine');
+              if (typeof syncEngine?.rollbackOutboxItem === 'function') {
+                await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
+              }
+            }
+            await db.outbox.update(freshItem.id!, {
+              status: permanent ? 'deadletter' : 'failed',
+              retries: nextRetries,
+              lastError: `Client ${res.status}${detail}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
+              updatedAt: Date.now(),
+            });
+            continue;
+          }
+
+          if (!res.ok) throw new Error(`Server ${res.status}`); // 5xx → retry later
+
+          const responseData =
+            typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+          if (responseData) {
+            const { syncEngine } = await import('../core/sync/syncEngine');
+            if (responseData.idMap && typeof syncEngine?.reconcileIds === 'function') {
+              await syncEngine.reconcileIds(responseData.idMap).catch(console.error);
+            }
+            if (
+              responseData.invoice &&
+              finalEndpoint.match(/\/api\/invoices\/[^/]+\/cancel/) &&
+              typeof syncEngine?.reconcileDocument === 'function'
+            ) {
+              await syncEngine.reconcileDocument(responseData.invoice).catch(console.error);
+            }
+            if (
+              (responseData.product ||
+                Array.isArray(responseData.products) ||
+                Array.isArray(responseData.restockedProducts)) &&
+              typeof syncEngine?.reconcileProductsFromResponse === 'function'
+            ) {
+              await syncEngine.reconcileProductsFromResponse(responseData).catch(console.error);
+            }
+          }
+          await db.outbox.delete(freshItem.id!); // success
+        } catch (err) {
+          // Only real 5xx counts toward the cap; network failures retry indefinitely.
+          const message = String((err as Error)?.message ?? err);
+          const isServerError = message.startsWith('Server ');
+          const nextRetries = freshItem.retries + 1;
+          const permanent = isServerError && nextRetries >= MAX_SERVER_RETRIES;
+          await db.outbox.update(freshItem.id!, {
             status: permanent ? 'deadletter' : 'failed',
             retries: nextRetries,
-            lastError: `Client ${res.status}${detail}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
+            lastError: message + (permanent ? ' — deadlettered after retries' : ''),
             updatedAt: Date.now(),
           });
-          continue;
+          // Strict FIFO: on network or server error, halt this pass so subsequent items are not processed out of order
+          break;
         }
-
-        if (!res.ok) throw new Error(`Server ${res.status}`); // 5xx → retry later
-
-        const responseData = await res.json().catch(() => null);
-        if (responseData && responseData.idMap) {
-          import('../core/sync/syncEngine').then(({ syncEngine }) => {
-            syncEngine.reconcileIds(responseData.idMap).catch(console.error);
-          });
-        }
-        if (
-          responseData &&
-          responseData.invoice &&
-          finalEndpoint.match(/\/api\/invoices\/[^/]+\/cancel/)
-        ) {
-          import('../core/sync/syncEngine').then(({ syncEngine }) => {
-            syncEngine.reconcileDocument(responseData.invoice).catch(console.error);
-          });
-        }
-        await db.outbox.delete(item.id!); // success
-      } catch (err) {
-        // Only real 5xx counts toward the cap; network failures retry indefinitely.
-        const message = String((err as Error)?.message ?? err);
-        const isServerError = message.startsWith('Server ');
-        const nextRetries = item.retries + 1;
-        const permanent = isServerError && nextRetries >= MAX_SERVER_RETRIES;
-        await db.outbox.update(item.id!, {
-          status: permanent ? 'deadletter' : 'failed',
-          retries: nextRetries,
-          lastError: message + (permanent ? ' — deadlettered after retries' : ''),
-          updatedAt: Date.now(),
-        });
-        // Strict FIFO: on network or server error, halt this pass so subsequent items are not processed out of order
-        break;
       }
+    } finally {
+      flushing = false;
+      activeFlushPromise = null;
     }
-  } finally {
-    flushing = false;
-  }
+  })();
+  return activeFlushPromise;
 }
 
 // Recover stale inflight items abandoned by crash or abrupt reload
