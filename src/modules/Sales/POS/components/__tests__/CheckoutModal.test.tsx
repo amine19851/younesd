@@ -91,4 +91,38 @@ describe('CheckoutModal', () => {
     const { container } = render(<CheckoutModal {...(defaultProps as any)} isOpen={false} />);
     expect(container.innerHTML).toBe('');
   });
+
+  it('requires explicit opt-in checkbox before transferring overpayment change to customer credit', async () => {
+    mockOnConfirmSale.mockClear();
+    const customProps: any = {
+      ...defaultProps,
+      cashReceived: 150,
+      hasCustomer: true,
+      selectedCustomer: { id: '1', name: 'Zob', debt: 0, creditBalance: 0 },
+    };
+    render(<CheckoutModal {...customProps} />);
+
+    const checkbox = screen.getByRole('checkbox');
+    expect((checkbox as HTMLInputElement).checked).toBe(false);
+
+    // Default confirm keeps addChangeToCredit false
+    await act(async () => {
+      fireEvent.click(screen.getByText('إتمام العملية وطباعة الفاتورة'));
+    });
+    expect(mockOnConfirmSale).toHaveBeenLastCalledWith({
+      sendWhatsApp: false,
+      addChangeToCredit: false,
+    });
+
+    // Opting in sets addChangeToCredit true
+    fireEvent.click(checkbox);
+    expect((checkbox as HTMLInputElement).checked).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByText('إتمام العملية وطباعة الفاتورة'));
+    });
+    expect(mockOnConfirmSale).toHaveBeenLastCalledWith({
+      sendWhatsApp: false,
+      addChangeToCredit: true,
+    });
+  });
 });

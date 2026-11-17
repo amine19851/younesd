@@ -153,4 +153,61 @@ describe('Stage 4 Audit Fixes: Sync Engine, Offline ID Reconciliation & Mobile C
       expect(Array.isArray(scanRes.body.product.salesHistory)).toBe(true);
     });
   });
+
+  describe('4. Mobile Sync Health & Live Barcode Scan Device Auth', () => {
+    it('supports /api/mobile/sync/health and enforces device token on /api/mobile/live-scan', async () => {
+      const healthRes = await request(app).get('/api/mobile/sync/health');
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.body.success).toBe(true);
+
+      const regRes = await request(app)
+        .post('/api/mobile/register')
+        .set('x-test-role', 'admin')
+        .send({ device_id: 'DEV-LIVE-1', device_name: 'جهاز الكاشير' });
+      expect(regRes.status).toBe(200);
+      const devToken = regRes.body.token;
+
+      const info = db
+        .prepare(
+          `INSERT INTO products (name, barcode, category, buyPrice, buyPriceCents, sellPrice, sellPriceCents, shopStock, metadata)
+           VALUES ('ماء معدني 1.5ل', '6130009990001', 'مشروبات', 25, 2500, 40, 4000, 30, ?)`
+        )
+        .run(JSON.stringify({ additionalBarcodes: ['6130009990009'] }));
+
+      // Missing fields -> 400
+      const badReq = await request(app).post('/api/mobile/live-scan').send({});
+      expect(badReq.status).toBe(400);
+
+      // Unknown device -> 403
+      const unknownDev = await request(app)
+        .post('/api/mobile/live-scan')
+        .send({ device_id: 'NO-SUCH-DEV', barcode: '6130009990001' });
+      expect(unknownDev.status).toBe(403);
+
+      // Invalid token -> 401
+      const wrongTok = await request(app)
+        .post('/api/mobile/live-scan')
+        .set('x-device-token', 'wrong-token')
+        .send({ device_id: 'DEV-LIVE-1', barcode: '6130009990001' });
+      expect(wrongTok.status).toBe(401);
+
+      // Valid device + secondary barcode -> 200 found
+      const okRes = await request(app)
+        .post('/api/mobile/live-scan')
+        .set('x-device-token', devToken)
+        .send({ device_id: 'DEV-LIVE-1', barcode: '6130009990009' });
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.success).toBe(true);
+      expect(okRes.body.product.id).toBe(info.lastInsertRowid);
+
+      // Unknown product -> 200 notFound
+      const missRes = await request(app)
+        .post('/api/mobile/live-scan')
+        .set('Authorization', `Bearer ${devToken}`)
+        .send({ device_id: 'DEV-LIVE-1', barcode: '0000000000000' });
+      expect(missRes.status).toBe(200);
+      expect(missRes.body.success).toBe(false);
+      expect(missRes.body.notFound).toBe(true);
+    });
+  });
 });

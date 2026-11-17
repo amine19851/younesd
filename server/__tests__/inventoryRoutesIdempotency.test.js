@@ -133,4 +133,71 @@ describe('Inventory Idempotency Regression', () => {
     expect(prod.shopStock).toBe(10);
     expect(prod.warehouseStock).toBe(10);
   });
+
+  it('supports idempotent atomic pack-unpack deltas, reconcile, and GET /api/inventory/adjustments', async () => {
+    const packKey = 'PACK-IDEM-' + Date.now();
+    const pack1 = await fetch(`${baseUrl}/api/inventory/pack-unpack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        productId: 9999,
+        shopDelta: 4,
+        warehouseDelta: -4,
+        idempotencyKey: packKey,
+      }),
+    });
+    expect(pack1.status).toBe(200);
+    const pack1Body = await pack1.json();
+    expect(pack1Body.success).toBe(true);
+    expect(pack1Body.product.shopStock).toBe(14);
+    expect(pack1Body.product.warehouseStock).toBe(6);
+
+    // Replay same pack-unpack idempotencyKey must not apply again
+    const pack2 = await fetch(`${baseUrl}/api/inventory/pack-unpack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        productId: 9999,
+        shopDelta: 4,
+        warehouseDelta: -4,
+        idempotencyKey: packKey,
+      }),
+    });
+    expect(pack2.status).toBe(200);
+    const pack2Body = await pack2.json();
+    expect(pack2Body.duplicate).toBe(true);
+
+    const recKey = 'REC-IDEM-' + Date.now();
+    const rec1 = await fetch(`${baseUrl}/api/inventory/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        idempotencyKey: recKey,
+        reconciliationItems: [{ productId: 9999, shopStock: 12, warehouseStock: 8 }],
+      }),
+    });
+    expect(rec1.status).toBe(200);
+    const rec1Body = await rec1.json();
+    expect(rec1Body.success).toBe(true);
+
+    const recReplay = await fetch(`${baseUrl}/api/inventory/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        idempotencyKey: recKey,
+        reconciliationItems: [{ productId: 9999, shopStock: 12, warehouseStock: 8 }],
+      }),
+    });
+    expect(recReplay.status).toBe(200);
+    const recReplayBody = await recReplay.json();
+    expect(recReplayBody.duplicate).toBe(true);
+
+    const adjRes = await fetch(`${baseUrl}/api/inventory/adjustments`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(adjRes.status).toBe(200);
+    const adjBody = await adjRes.json();
+    expect(adjBody.count).toBeGreaterThan(0);
+    expect(Array.isArray(adjBody.adjustments)).toBe(true);
+  });
 });

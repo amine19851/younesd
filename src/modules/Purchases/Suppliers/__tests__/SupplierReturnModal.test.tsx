@@ -214,4 +214,56 @@ describe('SupplierReturnModal (Phase 2)', () => {
     );
     expect(balanceAfter).toBe(49600);
   });
+
+  it('prevents returning more than available warehouseStock and clears items when reopened', () => {
+    const onSaveReturnMock = vi.fn();
+    const { rerender } = render(
+      <SupplierReturnModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialSupplierId="sup-1"
+        onSaveReturn={onSaveReturnMock}
+      />
+    );
+
+    const searchInput = screen.getByPlaceholderText('اكتب اسم المنتج أو امسح الباركود...');
+    fireEvent.change(searchInput, { target: { value: 'حليب' } });
+    fireEvent.click(screen.getByText('اختيار'));
+
+    // Try returning qty=50 when warehouseStock is 40
+    const qtyInput = screen.getByDisplayValue('1');
+    fireEvent.change(qtyInput, { target: { value: '50' } });
+    fireEvent.click(screen.getByTitle('إضافة البند لقائمة الإرجاع'));
+    expect(screen.queryByText('حليب مبستر أكياس')).toBeNull();
+
+    // Valid qty=10 adds the row
+    fireEvent.change(qtyInput, { target: { value: '10' } });
+    fireEvent.click(screen.getByTitle('إضافة البند لقائمة الإرجاع'));
+    expect(screen.getByText('حليب مبستر أكياس')).toBeInTheDocument();
+
+    // Close and reopen clears stale rows
+    rerender(
+      <SupplierReturnModal
+        isOpen={false}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialSupplierId="sup-1"
+        onSaveReturn={onSaveReturnMock}
+      />
+    );
+    rerender(
+      <SupplierReturnModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialSupplierId="sup-1"
+        onSaveReturn={onSaveReturnMock}
+      />
+    );
+    expect(screen.queryByText('حليب مبستر أكياس')).toBeNull();
+  });
 });
