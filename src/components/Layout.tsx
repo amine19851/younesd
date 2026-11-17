@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getMobileAppUrl } from '../config/mobileUrl';
+import { getApiBase } from '../api/client';
 import type { ReactNode } from 'react';
 import {
   LayoutDashboard,
@@ -310,6 +311,18 @@ export default function Layout({
 
               <div className="bg-white p-4 rounded-2xl border-2 border-slate-100 shadow-sm">
                 <QRCodeSVG value={mobileAppUrl} size={200} level="H" includeMargin={false} />
+              </div>
+
+              <div className="mt-4 w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-center space-y-1">
+                <p className="text-[11px] font-bold text-slate-500">
+                  رابط خادم الـ API للربط المباشر:
+                </p>
+                <p className="text-xs font-mono font-bold text-indigo-700 break-all" dir="ltr">
+                  {getApiBase()}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  لاستخراج رمز المصادقة (Token): المخزون ← مراجعة جرد الهاتف ← ربط جهاز
+                </p>
               </div>
             </motion.div>
           </motion.div>

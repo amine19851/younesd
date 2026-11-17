@@ -91,6 +91,24 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
   const [itemUnitPrice, setItemUnitPrice] = useState<string>('');
   const [itemReason, setItemReason] = useState<ReturnReason>('تالف / كسر');
 
+  const wasOpenRef = React.useRef<boolean>(isOpen);
+  React.useEffect(() => {
+    const justOpened = !wasOpenRef.current && isOpen;
+    wasOpenRef.current = isOpen;
+    if (justOpened) {
+      const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const rand = Math.floor(100 + Math.random() * 900);
+      setSelectedSupplierId(initialSupplierId || (suppliers[0]?.id ?? ''));
+      setReturnRef(`BR-${today}-${rand}`);
+      setNotes('');
+      setItems([]);
+      setSelectedProduct(null);
+      setProductSearch('');
+      setItemQty('1');
+      setItemUnitPrice('');
+    }
+  }, [isOpen, initialSupplierId, suppliers]);
+
   // تحديث بيانات السائق التلقائية عند تغيير المورد
   const currentSupplier = useMemo(() => {
     return suppliers.find(s => String(s.id) === String(selectedSupplierId)) || null;
@@ -142,6 +160,19 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
     if (!Number.isFinite(priceNum) || priceNum < 0) {
       notify.warning('يرجى إدخال سعر شراء صالح للإرجاع');
       return;
+    }
+
+    if (selectedProduct && selectedProduct.id != null) {
+      const alreadyQueued = items
+        .filter(it => String(it.productId) === String(selectedProduct.id))
+        .reduce((sum, it) => sum + it.qty, 0);
+      const availableWarehouse = Math.max(0, selectedProduct.warehouseStock ?? 0);
+      if (alreadyQueued + qtyNum > availableWarehouse) {
+        notify.warning(
+          `الكمية المطلوبة للإرجاع (${alreadyQueued + qtyNum}) تتجاوز الرصيد المتوفر في المستودع (${availableWarehouse})`
+        );
+        return;
+      }
     }
 
     const prodName = selectedProduct ? selectedProduct.name : productSearch.trim();

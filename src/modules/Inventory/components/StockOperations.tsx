@@ -1,5 +1,5 @@
 import { logger } from '../../../shared/utils/logger';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { notify } from '../../../shared/notify';
 import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
 import {
@@ -12,12 +12,18 @@ import {
   Trash2,
   AlertCircle,
   RefreshCw,
+  Camera,
 } from 'lucide-react';
 import { formatDZD } from '../../../shared/utils/format';
 import { computeBulkReconciliationSummary } from '../sessions/logic/calcAdjustment';
+import { getProductThreshold } from '../sessions/logic/lowStock';
 import { useInventory } from '../hooks/useInventory';
 import { useStore, type AppState } from '../../../store/useStore';
-import { InventoryAPI, apiFetch } from '../../../api/client';
+import { InventoryAPI, AppError, apiFetch } from '../../../api/client';
+import { enqueue } from '../../../db/outbox';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import { BarcodeScannerModal } from '../../../shared/components/BarcodeScannerModal';
+import { posSounds } from '../../../shared/utils/audioUtils';
 import type { ErpDocument, Product } from '../../../shared/types';
 import { Modal } from '../../../shared/components/Modal';
 
@@ -35,7 +41,22 @@ type InventoryAdjustmentResponse = {
   ok?: boolean;
   success?: boolean;
   product?: Product;
+  products?: Product[];
   error?: string;
+};
+
+type AdjustmentHistoryRow = {
+  id: number | string;
+  productId: number | string;
+  oldShop: number;
+  oldWarehouse: number;
+  newShop: number;
+  newWarehouse: number;
+  shopDiff: number;
+  warehouseDiff: number;
+  valueDiff: number;
+  reason?: string;
+  created_at: string;
 };
 
 type LedgerRow = {
@@ -85,10 +106,12 @@ export function StockOperations() {
   const { products } = useInventory();
   const documents = useStore((state: AppState) => state.documents) as ErpDocument[];
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+  const updateProductsDelta = useStore((state: AppState) => state.updateProductsDelta);
 
   const [activeTab, setActiveTab] = useState<'single' | 'bulk' | 'ledger' | 'valuation'>('single');
   const [search, setSearch] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<string | number | null>(null);
+  const [singleIdempotencyKey, setSingleIdempotencyKey] = useState<string>(() => uuid());
 
   const [auditForm, setAuditForm] = useState({
     actualShopStock: 0,
@@ -98,10 +121,13 @@ export function StockOperations() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState(false);
+  const [adjustmentsHistory, setAdjustmentsHistory] = useState<AdjustmentHistoryRow[]>([]);
+  const [isHistoryLoading, setIsHistoryLoading] = useState(false);
 
   // Bulk Reconciliation State
   const [bulkSearch, setBulkSearch] = useState('');
   const [bulkItems, setBulkItems] = useState<BulkItem[]>([]);
+  const [bulkIdempotencyKey, setBulkIdempotencyKey] = useState<string>(() => uuid());
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
   const [bulkSuccess, setBulkSuccess] = useState(false);
   const [showBulkConfirmModal, setShowBulkConfirmModal] = useState(false);
@@ -114,6 +140,7 @@ export function StockOperations() {
   // Valuation State
   const [valuationData, setValuationData] = useState<ValuationData | null>(null);
   const [isValuationLoading, setIsValuationLoading] = useState(false);
+  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
 
   const normSearch = normalizeArabic(search);
   const filteredProducts = products
@@ -145,16 +172,37 @@ export function StockOperations() {
       selectedProductRecord.buyPrice
     : 0;
 
+  const fetchAdjustmentsHistory = useCallback(async () => {
+    setIsHistoryLoading(true);
+    try {
+      const data = await apiFetch<{ adjustments?: AdjustmentHistoryRow[] }>(
+        '/api/inventory/adjustments'
+      );
+      if (data && Array.isArray(data.adjustments)) {
+        setAdjustmentsHistory(data.adjustments);
+      }
+    } catch (err) {
+      logger.error('Error loading adjustment history:', err);
+    } finally {
+      setIsHistoryLoading(false);
+    }
+  }, []);
+
+  const selectProductRecord = useCallback((p: Product) => {
+    setSelectedProduct(p.id);
+    setSingleIdempotencyKey(uuid());
+    setAuditForm({
+      actualShopStock: p.shopStock,
+      actualWarehouseStock: p.warehouseStock,
+      reason: 'عجز جرد',
+    });
+    setSearch(p.name);
+  }, []);
+
   const handleSelect = (id: string | number) => {
     const p = products.find((prod: Product) => prod.id === id);
     if (p) {
-      setSelectedProduct(id);
-      setAuditForm({
-        actualShopStock: p.shopStock,
-        actualWarehouseStock: p.warehouseStock,
-        reason: 'عجز جرد',
-      });
-      setSearch(p.name);
+      selectProductRecord(p);
     }
   };
 
@@ -167,47 +215,162 @@ export function StockOperations() {
 
     setIsSubmitting(true);
 
+    const payload = {
+      productId: p.id,
+      countedShop: auditForm.actualShopStock,
+      countedWarehouse: auditForm.actualWarehouseStock,
+      baseShop: p.shopStock,
+      baseWarehouse: p.warehouseStock,
+      reason: auditForm.reason,
+      idempotencyKey: singleIdempotencyKey,
+    };
+
+    const nextTotal = auditForm.actualShopStock + auditForm.actualWarehouseStock;
+    const threshold = getProductThreshold(p);
+    const optimisticProduct: Product = {
+      ...p,
+      shopStock: auditForm.actualShopStock,
+      warehouseStock: auditForm.actualWarehouseStock,
+      status: nextTotal === 0 ? 'out' : nextTotal <= threshold ? 'low' : 'good',
+    };
+
     try {
-      const result = (await InventoryAPI.adjust({
-        productId: p.id,
-        countedShop: auditForm.actualShopStock,
-        countedWarehouse: auditForm.actualWarehouseStock,
-        reason: auditForm.reason,
-        idempotencyKey: uuid(),
-      })) as InventoryAdjustmentResponse;
+      const result = (await InventoryAPI.adjust(payload)) as InventoryAdjustmentResponse;
 
       setSuccessMsg(true);
-      if (result && (result.success || result.ok) && result.product) {
-        await upsertProduct(result.product);
-      }
+      await upsertProduct(result?.product ?? optimisticProduct);
+      setSingleIdempotencyKey(uuid());
+      void fetchAdjustmentsHistory();
       setTimeout(() => {
         setSuccessMsg(false);
         setSelectedProduct(null);
         setSearch('');
       }, 2000);
     } catch (err) {
-      logger.error(err);
-      notify.error('خطأ في الاتصال بالخادم.');
+      if (err instanceof AppError && err.status === 0) {
+        await enqueue({
+          endpoint: '/inventory/adjust',
+          method: 'POST',
+          payload,
+          idempotencyKey: singleIdempotencyKey,
+        });
+        await upsertProduct(optimisticProduct);
+        setSuccessMsg(true);
+        setSingleIdempotencyKey(uuid());
+        notify.info('تم حفظ التسوية محلياً وسيتم ترحيلها للخادم فور عودة الاتصال.');
+        setTimeout(() => {
+          setSuccessMsg(false);
+          setSelectedProduct(null);
+          setSearch('');
+        }, 2000);
+      } else {
+        logger.error(err);
+        notify.error(err instanceof AppError ? err.message : 'خطأ في الاتصال بالخادم.');
+      }
     } finally {
       setIsSubmitting(false);
     }
   };
 
   // Bulk Reconciliation Functions
-  const addBulkItem = (p: Product) => {
-    if (bulkItems.some((item: BulkItem) => item.productId === p.id)) return;
-    setBulkItems([
-      ...bulkItems,
-      {
-        product: p,
-        productId: p.id,
-        shopStock: p.shopStock,
-        warehouseStock: p.warehouseStock,
-        buyPrice: p.buyPrice,
-      },
-    ]);
+  const addBulkItem = useCallback((p: Product) => {
+    setBulkItems(prev => {
+      if (prev.some((item: BulkItem) => item.productId === p.id)) return prev;
+      return [
+        ...prev,
+        {
+          product: p,
+          productId: p.id,
+          shopStock: p.shopStock,
+          warehouseStock: p.warehouseStock,
+          buyPrice: p.buyPrice,
+        },
+      ];
+    });
     setBulkSearch('');
-  };
+  }, []);
+
+  const matchProductByScan = useCallback(
+    (codeOrDetail: string | Partial<Product>): Product | undefined => {
+      if (typeof codeOrDetail === 'string') {
+        const clean = codeOrDetail.trim();
+        if (!clean) return undefined;
+        return products.find((p: Product) => {
+          if (p.barcode === clean || p.wholesaleBarcode === clean) return true;
+          if (p.metadata && typeof p.metadata === 'object' && !Array.isArray(p.metadata)) {
+            const extras = (p.metadata as { additionalBarcodes?: unknown }).additionalBarcodes;
+            if (Array.isArray(extras) && extras.includes(clean)) return true;
+          }
+          return false;
+        });
+      }
+      if (codeOrDetail.id != null) {
+        return products.find((p: Product) => String(p.id) === String(codeOrDetail.id));
+      }
+      if (codeOrDetail.barcode) {
+        return products.find(
+          (p: Product) =>
+            p.barcode === codeOrDetail.barcode || p.wholesaleBarcode === codeOrDetail.barcode
+        );
+      }
+      return undefined;
+    },
+    [products]
+  );
+
+  const handleBarcodeScan = useCallback(
+    (codeOrDetail: string | Partial<Product>) => {
+      const matched = matchProductByScan(codeOrDetail);
+      if (!matched) {
+        posSounds.playError();
+        const label = typeof codeOrDetail === 'string' ? codeOrDetail : codeOrDetail.barcode || '';
+        if (label) {
+          notify.warning(`لم يتم العثور على صنف بالباركود: ${label}`);
+        }
+        return;
+      }
+      posSounds.playAdd();
+      if (activeTab === 'single') {
+        selectProductRecord(matched);
+      } else if (activeTab === 'bulk') {
+        addBulkItem(matched);
+      }
+    },
+    [matchProductByScan, activeTab, selectProductRecord, addBulkItem]
+  );
+
+  const scannerEnabled =
+    (activeTab === 'single' || activeTab === 'bulk') &&
+    !isCameraScannerOpen &&
+    !showBulkConfirmModal;
+
+  useBarcodeScanner(code => {
+    if (
+      typeof document !== 'undefined' &&
+      Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+    ) {
+      return;
+    }
+    handleBarcodeScan(code);
+  }, scannerEnabled);
+
+  useEffect(() => {
+    if (!scannerEnabled) return;
+    const handlePhoneScan = (event: Event) => {
+      if (
+        typeof document !== 'undefined' &&
+        Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+      ) {
+        return;
+      }
+      const detail = (event as CustomEvent<Partial<Product> | undefined>).detail;
+      if (detail) {
+        handleBarcodeScan(detail);
+      }
+    };
+    window.addEventListener('phone_scan_barcode', handlePhoneScan);
+    return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
+  }, [scannerEnabled, handleBarcodeScan]);
 
   const removeBulkItem = (productId: string | number) => {
     setBulkItems(bulkItems.filter((item: BulkItem) => item.productId !== productId));
@@ -243,22 +406,67 @@ export function StockOperations() {
   const handleBulkSubmit = async () => {
     if (bulkItems.length === 0) return;
     setIsBulkSubmitting(true);
+    const payload = {
+      idempotencyKey: bulkIdempotencyKey,
+      reason: 'جرد جماعي',
+      reconciliationItems: bulkItems.map((item: BulkItem) => ({
+        productId: item.productId,
+        shopStock: item.shopStock,
+        warehouseStock: item.warehouseStock,
+        buyPrice: item.buyPrice,
+      })),
+    };
+
+    const optimisticProducts: Product[] = bulkItems.map((item: BulkItem) => {
+      const nextTotal = item.shopStock + item.warehouseStock;
+      const threshold = getProductThreshold(item.product);
+      return {
+        ...item.product,
+        shopStock: item.shopStock,
+        warehouseStock: item.warehouseStock,
+        status: nextTotal === 0 ? 'out' : nextTotal <= threshold ? 'low' : 'good',
+      };
+    });
+
     try {
       const data = await apiFetch<InventoryAdjustmentResponse>('/api/inventory/reconcile', {
         method: 'POST',
-        body: JSON.stringify({ reconciliationItems: bulkItems }),
+        body: JSON.stringify(payload),
       });
       if (data.success) {
+        await updateProductsDelta(
+          Array.isArray(data.products) && data.products.length > 0
+            ? data.products
+            : optimisticProducts
+        );
         setBulkSuccess(true);
         setBulkItems([]);
         setShowBulkConfirmModal(false);
+        setBulkIdempotencyKey(uuid());
+        void fetchAdjustmentsHistory();
         setTimeout(() => setBulkSuccess(false), 2000);
       } else {
-        notify.error('خطأ في معالجة الطلب: ' + data.error);
+        notify.error('خطأ في معالجة الطلب: ' + (data.error || 'خطأ غير معروف'));
       }
     } catch (err) {
-      logger.error(err);
-      notify.error('خطأ في الاتصال بالخادم.');
+      if (err instanceof AppError && err.status === 0) {
+        await enqueue({
+          endpoint: '/api/inventory/reconcile',
+          method: 'POST',
+          payload,
+          idempotencyKey: bulkIdempotencyKey,
+        });
+        await updateProductsDelta(optimisticProducts);
+        setBulkSuccess(true);
+        setBulkItems([]);
+        setShowBulkConfirmModal(false);
+        setBulkIdempotencyKey(uuid());
+        notify.info('تم حفظ الجرد الجماعي محلياً وسيتم ترحيله فور عودة الاتصال.');
+        setTimeout(() => setBulkSuccess(false), 2000);
+      } else {
+        logger.error(err);
+        notify.error(err instanceof AppError ? err.message : 'خطأ في الاتصال بالخادم.');
+      }
     } finally {
       setIsBulkSubmitting(false);
     }
@@ -291,6 +499,21 @@ export function StockOperations() {
   };
 
   useEffect(() => {
+    if (activeTab === 'single') {
+      let active = true;
+      void apiFetch<{ adjustments?: AdjustmentHistoryRow[] }>('/api/inventory/adjustments')
+        .then(data => {
+          if (active && data && Array.isArray(data.adjustments)) {
+            setAdjustmentsHistory(data.adjustments);
+          }
+        })
+        .catch(err => {
+          if (active) logger.error('Error loading adjustment history:', err);
+        });
+      return () => {
+        active = false;
+      };
+    }
     if (activeTab === 'ledger') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       fetchLedger();
@@ -359,18 +582,28 @@ export function StockOperations() {
               <label className="block text-sm font-semibold text-slate-700 mb-2">
                 البحث عن المنتج لتسويته
               </label>
-              <div className="relative">
-                <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
-                <input
-                  type="text"
-                  placeholder="اكتب اسم المنتج أو الباركود..."
-                  className="w-full pl-4 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
-                  value={search}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                    setSearch(e.target.value);
-                    setSelectedProduct(null);
-                  }}
-                />
+              <div className="relative flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
+                  <input
+                    type="text"
+                    placeholder="اكتب اسم المنتج أو الباركود..."
+                    className="w-full pl-4 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                    value={search}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                      setSearch(e.target.value);
+                      setSelectedProduct(null);
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsCameraScannerOpen(true)}
+                  title="مسح الباركود بالكاميرا"
+                  className="px-4 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl flex items-center justify-center transition-colors shrink-0"
+                >
+                  <Camera className="w-5 h-5" />
+                </button>
               </div>
 
               {search && !selectedProduct && (
@@ -486,45 +719,90 @@ export function StockOperations() {
 
           {/* History */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-3xl mx-auto">
-            <div className="flex items-center gap-3 mb-6">
-              <History className="w-6 h-6 text-slate-400" />
-              <h3 className="text-lg font-bold text-slate-800">سجل التسويات الأخيرة</h3>
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center gap-3">
+                <History className="w-6 h-6 text-slate-400" />
+                <h3 className="text-lg font-bold text-slate-800">سجل التسويات الأخيرة</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => void fetchAdjustmentsHistory()}
+                disabled={isHistoryLoading}
+                className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-600 disabled:opacity-50 transition-all"
+                title="تحديث السجل"
+              >
+                <RefreshCw className={`w-4 h-4 ${isHistoryLoading ? 'animate-spin' : ''}`} />
+              </button>
             </div>
             <div className="space-y-3">
-              {documents
-                .filter((d: ErpDocument) => d.type === 'scrap')
-                .slice(0, 5)
-                .map((doc: ErpDocument) => {
-                  const parsedDetails = parseScrapDetails(doc.details);
-                  const diff = parsedDetails.diff ?? 0;
-                  return (
-                    <div
-                      key={doc.id}
-                      className="p-4 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between"
-                    >
-                      <div>
-                        <p className="font-bold text-slate-800">
-                          {parsedDetails.productName || 'تسوية مخزون'}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-1">
-                          السبب: {parsedDetails.reason || 'تحديث'} | التاريخ:{' '}
-                          {new Date(doc.date).toLocaleString('ar-DZ')}
-                        </p>
+              {adjustmentsHistory.length > 0
+                ? adjustmentsHistory.slice(0, 10).map((adj: AdjustmentHistoryRow) => {
+                    const matchedProd = products.find(
+                      (pr: Product) => String(pr.id) === String(adj.productId)
+                    );
+                    const totalDiff = (adj.shopDiff || 0) + (adj.warehouseDiff || 0);
+                    return (
+                      <div
+                        key={adj.id}
+                        className="p-4 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between"
+                      >
+                        <div>
+                          <p className="font-bold text-slate-800">
+                            {matchedProd?.name || `منتج #${adj.productId}`}
+                          </p>
+                          <p className="text-xs text-slate-500 mt-1">
+                            السبب: {adj.reason || 'تسوية'} | التاريخ:{' '}
+                            {new Date(adj.created_at).toLocaleString('ar-DZ')}
+                          </p>
+                        </div>
+                        <div className="text-left">
+                          <p
+                            className={`font-bold ${totalDiff < 0 ? 'text-rose-600' : 'text-emerald-600'}`}
+                          >
+                            {totalDiff > 0 ? '+' : ''}
+                            {totalDiff} حبة
+                          </p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {formatDZD(Number(adj.valueDiff || 0))}
+                          </p>
+                        </div>
                       </div>
-                      <div className="text-left">
-                        <p
-                          className={`font-bold ${diff < 0 ? 'text-rose-600' : 'text-emerald-600'}`}
+                    );
+                  })
+                : documents
+                    .filter((d: ErpDocument) => d.type === 'scrap')
+                    .slice(0, 5)
+                    .map((doc: ErpDocument) => {
+                      const parsedDetails = parseScrapDetails(doc.details);
+                      const diff = parsedDetails.diff ?? 0;
+                      return (
+                        <div
+                          key={doc.id}
+                          className="p-4 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between"
                         >
-                          {diff > 0 ? '+' : ''}
-                          {diff} حبة
-                        </p>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {doc.amount.toLocaleString()} دج
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
+                          <div>
+                            <p className="font-bold text-slate-800">
+                              {parsedDetails.productName || 'تسوية مخزون'}
+                            </p>
+                            <p className="text-xs text-slate-500 mt-1">
+                              السبب: {parsedDetails.reason || 'تحديث'} | التاريخ:{' '}
+                              {new Date(doc.date).toLocaleString('ar-DZ')}
+                            </p>
+                          </div>
+                          <div className="text-left">
+                            <p
+                              className={`font-bold ${diff < 0 ? 'text-rose-600' : 'text-emerald-600'}`}
+                            >
+                              {diff > 0 ? '+' : ''}
+                              {diff} حبة
+                            </p>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {doc.amount.toLocaleString()} دج
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
             </div>
           </div>
         </div>
@@ -542,15 +820,25 @@ export function StockOperations() {
             </p>
           </div>
 
-          <div className="relative">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
-            <input
-              type="text"
-              placeholder="ابحث بالاسم أو الباركود لإضافة صنف للجرد..."
-              className="w-full pl-4 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
-              value={bulkSearch}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setBulkSearch(e.target.value)}
-            />
+          <div className="relative flex gap-2">
+            <div className="relative flex-1">
+              <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
+              <input
+                type="text"
+                placeholder="ابحث بالاسم أو الباركود لإضافة صنف للجرد..."
+                className="w-full pl-4 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                value={bulkSearch}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setBulkSearch(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsCameraScannerOpen(true)}
+              title="مسح الباركود بالكاميرا"
+              className="px-4 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl flex items-center justify-center transition-colors shrink-0"
+            >
+              <Camera className="w-5 h-5" />
+            </button>
             {bulkSearch && (
               <div className="absolute z-10 top-full mt-2 w-full bg-white border border-slate-200 shadow-xl rounded-xl overflow-hidden max-h-60 overflow-y-auto">
                 {filteredBulkProducts.map((p: Product) => (
@@ -999,6 +1287,16 @@ export function StockOperations() {
           )}
         </div>
       )}
+      <BarcodeScannerModal
+        isOpen={isCameraScannerOpen}
+        onClose={() => setIsCameraScannerOpen(false)}
+        onScan={code => handleBarcodeScan(code)}
+        title={
+          activeTab === 'bulk'
+            ? 'مسح الباركود لإضافة صنف للجرد الجماعي'
+            : 'مسح الباركود لتسوية الصنف'
+        }
+      />
     </div>
   );
 }

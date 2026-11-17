@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Check, AlertCircle } from 'lucide-react';
-import { apiFetch } from '../../../api/client';
+import { apiFetch, AppError } from '../../../api/client';
 import { uuid } from '../../../lib/uuid';
 import { warehouseEnabled } from '../../../shared/config/features';
 import type { Product } from '../../../shared/types';
 import { Modal } from '../../../shared/components/Modal';
+import { useStore } from '../../../store/useStore';
+import { enqueue } from '../../../db/outbox';
+import { getProductThreshold } from '../sessions/logic/lowStock';
 
 interface StockAdjustmentModalProps {
   isOpen: boolean;
@@ -29,11 +32,17 @@ export function StockAdjustmentModal({
   // Idempotency key: generated ONCE per modal open, stable across retries (rule #6).
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => uuid());
 
-  // Fresh idempotency key per modal open; stable across retries of the same open (rule #6).
+  // Fresh state & idempotency key per modal open/product switch (rule #6).
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (isOpen) setIdempotencyKey(uuid());
-  }, [isOpen]);
+    if (isOpen && product) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCountedShop(String(product.shopStock ?? 0));
+      setCountedWarehouse(String(product.warehouseStock ?? 0));
+      setReason('تسوية دورية');
+      setError(null);
+      setIdempotencyKey(uuid());
+    }
+  }, [isOpen, product]);
 
   if (!isOpen || !product) return null;
 
@@ -71,24 +80,53 @@ export function StockAdjustmentModal({
     setIsSubmitting(true);
     setError(null);
 
-    try {
-      await apiFetch('/api/inventory/adjust', {
-        method: 'POST',
-        body: JSON.stringify({
-          productId: product.id,
-          countedShop: newShop,
-          countedWarehouse: newWarehouse,
-          baseShop: currentShop,
-          baseWarehouse: currentWarehouse,
-          reason,
+    const payload = {
+      productId: product.id,
+      countedShop: newShop,
+      countedWarehouse: newWarehouse,
+      baseShop: currentShop,
+      baseWarehouse: currentWarehouse,
+      reason,
+      idempotencyKey,
+    };
 
-          idempotencyKey,
-        }),
-      });
+    const total = newShop + newWarehouse;
+    const threshold = getProductThreshold(product);
+    const optimisticStatus: Product['status'] =
+      total === 0 ? 'out' : total <= threshold ? 'low' : 'good';
+    const optimisticProduct: Product = {
+      ...product,
+      shopStock: newShop,
+      warehouseStock: newWarehouse,
+      status: optimisticStatus,
+    };
+
+    try {
+      const res = await apiFetch<{ ok?: boolean; success?: boolean; product?: Product }>(
+        '/api/inventory/adjust',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      await useStore.getState().upsertProduct(res?.product ?? optimisticProduct);
       setIdempotencyKey(uuid());
       onSuccess();
       onClose();
     } catch (err: unknown) {
+      if (err instanceof AppError && err.status === 0) {
+        await enqueue({
+          endpoint: '/inventory/adjust',
+          method: 'POST',
+          payload,
+          idempotencyKey,
+        });
+        await useStore.getState().upsertProduct(optimisticProduct);
+        setIdempotencyKey(uuid());
+        onSuccess();
+        onClose();
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'فشلت عملية التسوية';
       setError(msg);
     } finally {

@@ -128,11 +128,40 @@ export function updateInventoryAfterSale(
   cartItems: CartItem[],
   isReturnMode: boolean
 ): Product[] {
+  const deltaById = new Map<string, number>();
+
+  for (const cartItem of cartItems) {
+    const qtyDiff =
+      cartItem.qty < 0 ? Math.abs(cartItem.qty) : isReturnMode ? cartItem.qty : -cartItem.qty;
+    const prod = currentProducts.find(p => String(p.id) === String(cartItem.id));
+    const meta =
+      prod?.metadata && typeof prod.metadata === 'object' && !Array.isArray(prod.metadata)
+        ? (prod.metadata as {
+            isComposite?: boolean;
+            components?: Array<{ productId: string | number; quantity: number }>;
+          })
+        : null;
+
+    if (
+      meta?.isComposite === true &&
+      Array.isArray(meta.components) &&
+      meta.components.length > 0
+    ) {
+      for (const comp of meta.components) {
+        const key = String(comp.productId);
+        const compDelta = qtyDiff * (Number(comp.quantity) || 0);
+        deltaById.set(key, (deltaById.get(key) || 0) + compDelta);
+      }
+    } else {
+      const key = String(cartItem.id);
+      deltaById.set(key, (deltaById.get(key) || 0) + qtyDiff);
+    }
+  }
+
   return currentProducts.map(p => {
-    const cartItem = cartItems.find(item => item.id === p.id);
-    if (cartItem) {
-      const qtyDiff = isReturnMode ? cartItem.qty : -cartItem.qty;
-      return { ...p, shopStock: (p.shopStock || 0) + qtyDiff };
+    const delta = deltaById.get(String(p.id));
+    if (delta !== undefined && delta !== 0) {
+      return { ...p, shopStock: (p.shopStock || 0) + delta };
     }
     return p;
   });

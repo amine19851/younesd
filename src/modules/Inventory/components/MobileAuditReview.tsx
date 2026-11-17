@@ -10,17 +10,29 @@ import {
   ArrowDownRight,
   Minus,
   CheckCheck,
+  KeyRound,
+  Copy,
 } from 'lucide-react';
-import { MobileAPI, type PendingMobileCount } from '../../../api/client';
+import { MobileAPI, getApiBase, type PendingMobileCount } from '../../../api/client';
 import { notify, notifyError } from '../../../shared/notify';
 import { useStore } from '../../../store/useStore';
 import { db } from '../../../db/database';
+import type { Product } from '../../../shared/types';
 
 export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [counts, setCounts] = useState<PendingMobileCount[]>([]);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
+  const [showPairingPanel, setShowPairingPanel] = useState(false);
+  const [pairingDeviceId, setPairingDeviceId] = useState('device-expo-1');
+  const [pairingDeviceName, setPairingDeviceName] = useState('جهاز الجرد المحمول');
+  const [isRegisteringDevice, setIsRegisteringDevice] = useState(false);
+  const [pairedCredentials, setPairedCredentials] = useState<{
+    device_id: string;
+    token: string;
+    serverUrl: string;
+  } | null>(null);
 
   const fetchPendingCounts = useCallback(async () => {
     try {
@@ -72,13 +84,16 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         notify.success(`تم اعتماد جرد المنتج (${count.product_name || count.barcode}) بنجاح`);
         setCounts(prev => prev.filter(c => c.id !== count.id));
 
-        // Update local Dexie product stock optimistically
-        if (count.product_id) {
+        if (res.product) {
+          await db.products.put(res.product);
+          await useStore.getState().upsertProduct(res.product);
+        } else if (count.product_id) {
           const numId = Number(count.product_id);
           const existing = await db.products.get(numId);
           if (existing) {
+            const updated: Product = { ...existing, shopStock: count.counted_quantity };
             await db.products.update(numId, { shopStock: count.counted_quantity });
-            useStore.getState().upsertProduct({ ...existing, shopStock: count.counted_quantity });
+            await useStore.getState().upsertProduct(updated);
           }
         }
       }
@@ -110,24 +125,74 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   };
 
   const handleApproveAll = async () => {
-    if (counts.length === 0) return;
+    const eligible = counts.filter(c => c.product_id != null);
+    if (eligible.length === 0) {
+      if (counts.length > 0) {
+        notify.info('لا توجد قراءات مرتبطة بمنتجات مسجلة للاعتماد التلقائي');
+      }
+      return;
+    }
     const confirmAll = await notify.confirm(
-      `هل أنت متأكد من رغبتك في اعتماد جميع قراءات الجرد المعلقة (${counts.length} صنف) وتحديث المخزون؟`
+      `هل أنت متأكد من رغبتك في اعتماد جميع قراءات الجرد المعلقة (${eligible.length} صنف) وتحديث المخزون؟`
     );
     if (!confirmAll) return;
 
     setLoading(true);
     let successCount = 0;
-    for (const c of counts) {
+    const approvedProducts: Product[] = [];
+    for (const c of eligible) {
       try {
         const res = await MobileAPI.approveCount(c.id);
-        if (res && res.success) successCount++;
+        if (res && res.success) {
+          successCount++;
+          if (res.product) {
+            approvedProducts.push(res.product);
+          } else if (c.product_id) {
+            const numId = Number(c.product_id);
+            const existing = await db.products.get(numId);
+            if (existing) {
+              const updated: Product = { ...existing, shopStock: c.counted_quantity };
+              await db.products.update(numId, { shopStock: c.counted_quantity });
+              approvedProducts.push(updated);
+            }
+          }
+        }
       } catch {
         // continue best effort
       }
     }
-    notify.success(`تم اعتماد ${successCount} من أصل ${counts.length} قراءة بنجاح`);
+    if (approvedProducts.length > 0) {
+      await db.products.bulkPut(approvedProducts);
+      await useStore.getState().updateProductsDelta(approvedProducts);
+    }
+    notify.success(`تم اعتماد ${successCount} من أصل ${eligible.length} قراءة بنجاح`);
     await fetchPendingCounts();
+  };
+
+  const handleRegisterDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = pairingDeviceId.trim();
+    const name = pairingDeviceName.trim();
+    if (!id || !name) {
+      notify.info('يرجى إدخال معرف الجهاز واسمه أولاً');
+      return;
+    }
+    setIsRegisteringDevice(true);
+    try {
+      const res = await MobileAPI.registerDevice(id, name);
+      if (res && res.success) {
+        setPairedCredentials({
+          device_id: res.device_id,
+          token: res.token,
+          serverUrl: getApiBase(),
+        });
+        notify.success(`تم تسجيل الجهاز "${name}" وتوليد رمز المصادقة بنجاح`);
+      }
+    } catch (err) {
+      notifyError(err, 'تعذر تسجيل الجهاز المحمول');
+    } finally {
+      setIsRegisteringDevice(false);
+    }
   };
 
   // Metrics calculation
@@ -178,7 +243,15 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <button
+            type="button"
+            onClick={() => setShowPairingPanel(prev => !prev)}
+            className="px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 text-sm"
+          >
+            <KeyRound className="w-4 h-4" />
+            ربط جهاز جوال
+          </button>
           <button
             onClick={handleRefresh}
             disabled={loading}
@@ -199,6 +272,93 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           )}
         </div>
       </div>
+
+      {showPairingPanel && (
+        <div className="bg-white p-6 rounded-2xl border border-indigo-200 shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-black text-slate-800">
+                توليد رمز ربط لتطبيق الهاتف (Live POS & الجرد الأعمى)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                أدخل معرف الجهاز واسمه ثم انسخ رابط الخادم ورمز المصادقة إلى شاشة الإعدادات في تطبيق
+                الهاتف.
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleRegisterDevice}
+            className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end"
+          >
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                معرف الجهاز (Device ID)
+              </label>
+              <input
+                type="text"
+                value={pairingDeviceId}
+                onChange={e => setPairingDeviceId(e.target.value)}
+                placeholder="device-expo-1"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500"
+                dir="ltr"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                اسم الجهاز (للعرض)
+              </label>
+              <input
+                type="text"
+                value={pairingDeviceName}
+                onChange={e => setPairingDeviceName(e.target.value)}
+                placeholder="جهاز الجرد المحمول"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isRegisteringDevice}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-sm shadow-sm transition-colors disabled:opacity-50"
+            >
+              {isRegisteringDevice ? 'جاري التوليد...' : 'توليد رمز الربط'}
+            </button>
+          </form>
+
+          {pairedCredentials && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-2 text-xs">
+              <div className="font-bold text-emerald-800">بيانات الربط جاهزة (انسخها للتطبيق):</div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 font-mono" dir="ltr">
+                <div className="bg-white p-2 rounded-lg border border-emerald-100">
+                  <span className="text-slate-400 block text-[10px]">Server URL</span>
+                  <span className="text-slate-800 break-all">{pairedCredentials.serverUrl}</span>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-emerald-100">
+                  <span className="text-slate-400 block text-[10px]">Device ID</span>
+                  <span className="text-slate-800 break-all">{pairedCredentials.device_id}</span>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-emerald-100 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-slate-400 block text-[10px]">API Token</span>
+                    <span className="text-slate-800 break-all">{pairedCredentials.token}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(pairedCredentials.token);
+                      notify.success('تم نسخ رمز المصادقة');
+                    }}
+                    className="p-1.5 bg-emerald-100 text-emerald-700 rounded-lg hover:bg-emerald-200 shrink-0"
+                    title="نسخ التوكن"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Metrics Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -353,8 +513,12 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                         <div className="flex items-center justify-center gap-2">
                           <button
                             onClick={() => handleApprove(count)}
-                            disabled={isProcessing || loading}
-                            title="اعتماد القراءة وتحديث المخزون"
+                            disabled={isProcessing || loading || !count.product_id}
+                            title={
+                              !count.product_id
+                                ? 'الباركود غير مرتبط بصنف في النظام'
+                                : 'اعتماد القراءة وتحديث المخزون'
+                            }
                             className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 transition-colors active:scale-95 disabled:opacity-50 shadow-sm"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />

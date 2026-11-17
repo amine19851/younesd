@@ -53,11 +53,6 @@ export function ProductList({
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('الكل');
 
-  // Use global barcode scanner to auto-fill the search box in inventory
-  useBarcodeScanner((barcode: string) => {
-    setSearch(barcode);
-  });
-
   // Inline Spreadsheet Editing State
   const [editingCell, setEditingCell] = useState<{ id: string | number; field: string } | null>(
     null
@@ -66,6 +61,38 @@ export function ProductList({
 
   const [adjustingProduct, setAdjustingProduct] = useState<Product | null>(null);
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
+
+  const scannerEnabled = !adjustingProduct && !isCameraScannerOpen;
+
+  // Use global barcode scanner to auto-fill the search box in inventory (only when no modal is open)
+  useBarcodeScanner((barcode: string) => {
+    if (
+      typeof document !== 'undefined' &&
+      Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+    ) {
+      return;
+    }
+    setSearch(barcode);
+  }, scannerEnabled);
+
+  React.useEffect(() => {
+    if (!scannerEnabled) return;
+    const handlePhoneScan = (event: Event) => {
+      if (
+        typeof document !== 'undefined' &&
+        Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+      ) {
+        return;
+      }
+      const detail = (event as CustomEvent<{ barcode?: string; name?: string } | undefined>).detail;
+      const query = detail?.barcode || detail?.name;
+      if (query) {
+        setSearch(query);
+      }
+    };
+    window.addEventListener('phone_scan_barcode', handlePhoneScan);
+    return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
+  }, [scannerEnabled]);
 
   const [deletingIds, setDeletingIds] = useState<Set<string | number>>(new Set());
   const [openMenuId, setOpenMenuId] = useState<string | number | null>(null);

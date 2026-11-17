@@ -23,6 +23,21 @@ export const useInventoryStore = create<InventoryState>()(
       scannedItems: [],
       addItem: (barcode, quantity) =>
         set(state => {
+          const existingIndex = state.scannedItems.findIndex(
+            item => !item.isSynced && item.barcode === barcode
+          );
+          if (existingIndex !== -1) {
+            const nextItems = state.scannedItems.map((item, idx) =>
+              idx === existingIndex
+                ? {
+                    ...item,
+                    quantity: item.quantity + quantity,
+                    timestamp: new Date().toISOString(),
+                  }
+                : item
+            );
+            return { scannedItems: nextItems };
+          }
           const newItem: ScannedItem = {
             id: 'scan_' + Date.now() + '_' + Math.random().toString(36).substring(7),
             barcode,

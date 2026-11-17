@@ -1,7 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Search, Plus, Barcode, X } from 'lucide-react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { Search, Plus, Barcode, X, Camera } from 'lucide-react';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { useNewSessionStore, type NewSessionState } from '../store/useNewSessionStore';
+import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
+import { BarcodeScannerModal } from '../../../../shared/components/BarcodeScannerModal';
+import { notify } from '../../../../shared/notify';
+import { posSounds } from '../../../../shared/utils/audioUtils';
 import type { Product } from '../../../../shared/types';
 import type { CountRow } from '../types';
 
@@ -24,24 +28,86 @@ export const ProductPicker: React.FC = () => {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [isFocused, setIsFocused] = useState(false);
+  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Auto-add if exact barcode matches
+  const findProductByBarcode = useCallback(
+    (code: string): Product | undefined => {
+      const normalized = code.trim();
+      if (!normalized) return undefined;
+      return products.find(
+        (p: Product) =>
+          p.barcode === normalized ||
+          p.wholesaleBarcode === normalized ||
+          getAdditionalBarcodes(p).includes(normalized)
+      );
+    },
+    [products]
+  );
+
+  const handleScannedBarcode = useCallback(
+    (scannedCode: string) => {
+      const matched = findProductByBarcode(scannedCode);
+      if (matched) {
+        posSounds.playAdd();
+        addProduct(matched);
+        setSearchTerm('');
+      } else {
+        posSounds.playError();
+        notify.warning(`لم يتم العثور على منتج بالباركود: ${scannedCode}`);
+      }
+    },
+    [findProductByBarcode, addProduct]
+  );
+
+  useBarcodeScanner(scannedCode => {
+    if (
+      typeof document !== 'undefined' &&
+      Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+    ) {
+      return;
+    }
+    handleScannedBarcode(scannedCode);
+  }, !isCameraScannerOpen);
+
+  useEffect(() => {
+    if (isCameraScannerOpen) return;
+    const handlePhoneScan = (event: Event) => {
+      if (
+        typeof document !== 'undefined' &&
+        Boolean(document.querySelector('[role="dialog"], [aria-modal="true"]'))
+      ) {
+        return;
+      }
+      const detail = (event as CustomEvent<(Product & { notFound?: boolean }) | undefined>).detail;
+      if (!detail) return;
+      if (detail.id != null) {
+        const localMatch =
+          products.find(p => String(p.id) === String(detail.id)) || (detail as Product);
+        posSounds.playAdd();
+        addProduct(localMatch);
+        setSearchTerm('');
+        return;
+      }
+      if (detail.barcode) {
+        handleScannedBarcode(detail.barcode);
+      }
+    };
+    window.addEventListener('phone_scan_barcode', handlePhoneScan);
+    return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
+  }, [isCameraScannerOpen, products, addProduct, handleScannedBarcode]);
+
+  // Auto-add if exact barcode matches typed input
   useEffect(() => {
     if (searchTerm && products.length > 0) {
-      const exactMatch = products.find(
-        (p: Product) =>
-          p.barcode === searchTerm ||
-          p.wholesaleBarcode === searchTerm ||
-          getAdditionalBarcodes(p).includes(searchTerm)
-      );
+      const exactMatch = findProductByBarcode(searchTerm);
       if (exactMatch) {
         addProduct(exactMatch);
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setSearchTerm('');
       }
     }
-  }, [searchTerm, products, addProduct]);
+  }, [searchTerm, products, findProductByBarcode, addProduct]);
 
   const searchLower = searchTerm.toLowerCase();
   const results = searchTerm
@@ -73,22 +139,38 @@ export const ProductPicker: React.FC = () => {
           onFocus={() => setIsFocused(true)}
           onBlur={() => setTimeout(() => setIsFocused(false), 200)}
           placeholder="ابحث بالاسم أو امسح الباركود لإضافة منتج..."
-          className="w-full pl-12 pr-12 py-4 bg-white border border-slate-200 rounded-2xl shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none text-lg"
+          className="w-full pl-20 pr-12 py-4 bg-white border border-slate-200 rounded-2xl shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none text-lg"
           dir="rtl"
         />
-        <div className="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400">
+        <div className="absolute inset-y-0 left-0 pl-3 flex items-center gap-2 text-slate-400">
           {searchTerm ? (
             <button
+              type="button"
               onClick={() => setSearchTerm('')}
               className="p-1 hover:text-rose-500 transition-colors"
             >
               <X size={20} />
             </button>
           ) : (
-            <Barcode size={24} />
+            <Barcode size={22} />
           )}
+          <button
+            type="button"
+            onClick={() => setIsCameraScannerOpen(true)}
+            title="مسح الباركود بالكاميرا"
+            className="p-1.5 rounded-lg hover:bg-indigo-50 hover:text-indigo-600 transition-colors"
+          >
+            <Camera size={20} />
+          </button>
         </div>
       </div>
+
+      <BarcodeScannerModal
+        isOpen={isCameraScannerOpen}
+        onClose={() => setIsCameraScannerOpen(false)}
+        onScan={handleScannedBarcode}
+        title="مسح الباركود لإضافته لجلسة الجرد"
+      />
 
       {isFocused && results.length > 0 && (
         <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-xl border border-slate-100 overflow-hidden z-50 max-h-80 overflow-y-auto">

@@ -407,8 +407,7 @@ function App() {
         if (prodRes) {
           const prodReconcile = await reconcileProducts(prodRes);
           if (prodReconcile.success && Array.isArray(prodRes)) {
-            const parsedProducts = prodRes.map(parseProduct);
-            setProducts(parsedProducts);
+            setProducts(prodReconcile.items ?? prodRes.map(parseProduct));
           }
         } else {
           await reconcileProducts(null);
@@ -417,8 +416,7 @@ function App() {
         if (custRes) {
           const custReconcile = await reconcileCustomers(custRes);
           if (custReconcile.success && Array.isArray(custRes)) {
-            const parsedCustomers = custRes.map(parseCustomer);
-            setCustomers(parsedCustomers);
+            setCustomers(custReconcile.items ?? custRes.map(parseCustomer));
           }
         } else {
           await reconcileCustomers(null);

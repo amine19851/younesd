@@ -9,6 +9,8 @@ import type {
   SubmitSessionError,
 } from '../types';
 import { enqueue } from '../../../../db/outbox';
+import { useStore } from '../../../../store/useStore';
+import { getProductThreshold } from '../logic/lowStock';
 
 export const inventoryApi = {
   getInventorySessions: async (): Promise<InventorySession[]> => {
@@ -69,6 +71,26 @@ export const inventoryApi = {
       payload,
       idempotencyKey: payload.idempotencyKey,
     });
+
+    // Optimistic local state update so Inventory reflects the counted quantities immediately
+    const storeState = useStore.getState();
+    const localProduct = storeState.products.find(p => Number(p.id) === Number(payload.productId));
+    if (localProduct) {
+      const nextShop = payload.countedShop ?? localProduct.shopStock ?? 0;
+      const nextWarehouse = payload.countedWarehouse ?? localProduct.warehouseStock ?? 0;
+      if (nextShop !== localProduct.shopStock || nextWarehouse !== localProduct.warehouseStock) {
+        const total = nextShop + nextWarehouse;
+        const threshold = getProductThreshold(localProduct);
+        const status = total === 0 ? 'out' : total <= threshold ? 'low' : 'good';
+        await storeState.upsertProduct({
+          ...localProduct,
+          shopStock: nextShop,
+          warehouseStock: nextWarehouse,
+          status,
+        });
+      }
+    }
+
     // Optimistic return (the real response happens in background)
     return { ok: true, duplicate: false, adjustment: null };
   },

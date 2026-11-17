@@ -104,7 +104,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           const products = (await prodRes.json()) as Product[];
           const rec = await reconcileProducts(products);
           if (rec.success) {
-            setProducts(products.map(parseProduct));
+            setProducts(rec.items ?? products.map(parseProduct));
           }
         }
         if (suppRes.ok) {
@@ -129,7 +129,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
     socket.on('products_updated', async (allProducts: Product[]) => {
       const rec = await reconcileProducts(allProducts);
       if (rec.success) {
-        setProducts(Array.isArray(allProducts) ? allProducts.map(parseProduct) : []);
+        setProducts(rec.items ?? (Array.isArray(allProducts) ? allProducts.map(parseProduct) : []));
       }
     });
 
@@ -154,7 +154,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         if (Array.isArray(list)) {
           const rec = await reconcileCustomers(list);
           if (rec.success) {
-            setCustomers(list.map(parseCustomer));
+            setCustomers(rec.items ?? list.map(parseCustomer));
           }
         }
       } catch (err) {

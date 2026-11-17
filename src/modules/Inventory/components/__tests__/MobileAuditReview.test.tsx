@@ -5,10 +5,12 @@ import { MobileAuditReview } from '../MobileAuditReview';
 import { MobileAPI } from '../../../../api/client';
 
 vi.mock('../../../../api/client', () => ({
+  getApiBase: () => 'http://localhost:3000',
   MobileAPI: {
     getPendingCounts: vi.fn(),
     approveCount: vi.fn(),
     rejectCount: vi.fn(),
+    registerDevice: vi.fn(),
   },
 }));
 
@@ -150,6 +152,53 @@ describe('MobileAuditReview UI Component', () => {
     await waitFor(() => {
       expect(MobileAPI.rejectCount).toHaveBeenCalledWith(102);
       expect(screen.queryByText('زيت نباتي 5 لتر')).toBeNull();
+    });
+  });
+
+  it('approves all eligible counts via handleApproveAll and supports mobile device registration pairing', async () => {
+    vi.mocked(MobileAPI.approveCount).mockResolvedValue({
+      success: true,
+      approved: true,
+      newStock: 15,
+    });
+    vi.mocked(MobileAPI.registerDevice).mockResolvedValue({
+      success: true,
+      message: 'Device registered',
+      device_id: 'device-expo-9',
+      token: 'tok-abc-123',
+    });
+
+    Object.assign(navigator, {
+      clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+
+    render(<MobileAuditReview lang="ar" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('حليب معقم 1 لتر')).toBeDefined();
+    });
+
+    // Open device pairing panel & register device
+    fireEvent.click(screen.getByRole('button', { name: /ربط جهاز جوال/i }));
+    const devIdInput = screen.getByPlaceholderText('device-expo-1');
+    const devNameInput = screen.getByPlaceholderText('جهاز الجرد المحمول');
+    fireEvent.change(devIdInput, { target: { value: 'device-expo-9' } });
+    fireEvent.change(devNameInput, { target: { value: 'جهاز مستودع ب' } });
+    fireEvent.click(screen.getByRole('button', { name: /توليد رمز الربط/i }));
+
+    await waitFor(() => {
+      expect(MobileAPI.registerDevice).toHaveBeenCalledWith('device-expo-9', 'جهاز مستودع ب');
+      expect(screen.getByText('tok-abc-123')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTitle('نسخ التوكن'));
+
+    // Approve all eligible counts
+    fireEvent.click(screen.getByRole('button', { name: /اعتماد الكل/i }));
+    await waitFor(() => {
+      expect(MobileAPI.approveCount).toHaveBeenCalledWith(101);
+      expect(MobileAPI.approveCount).toHaveBeenCalledWith(102);
+      expect(MobileAPI.approveCount).toHaveBeenCalledWith(103);
     });
   });
 });

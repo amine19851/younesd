@@ -46,7 +46,10 @@ export default function HeldCartsPanel({
             : null,
           paymentMethod: undefined,
         }));
-        setHeldCarts(mapped); // يستبدل الكاش المحلي كاملاً ويُخزَّن في Dexie تلقائياً عبر الشريحة
+        const localOnly = heldCarts.filter(c => String(c.id).startsWith('local_'));
+        const seenIds = new Set(mapped.map(m => String(m.id)));
+        const preservedLocal = localOnly.filter(c => !seenIds.has(String(c.id)));
+        setHeldCarts([...mapped, ...preservedLocal]);
       })
       .catch(() => setError('لا يوجد اتصال — تُعرض آخر نسخة محفوظة محلياً (Offline)'))
       .finally(() => setLoading(false));

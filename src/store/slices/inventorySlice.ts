@@ -129,6 +129,16 @@ export const createInventorySlice: StateCreator<
 
     const poItems: PurchaseOrderItem[] = [];
     const productsToUpdate: Product[] = [];
+    const newProductsToCreate: Product[] = [];
+    const purchaseProductsPayload: Array<{
+      productId: string | number;
+      qtyAdded: number;
+      buyPrice: number;
+      location: 'warehouse';
+      batchNumber?: string;
+      expiryDate?: string;
+    }> = [];
+
     ocrProducts.forEach((p: OcrInvoiceProduct) => {
       let finalBarcode = p.barcode;
       const qty = p.convertedQty ?? p.qty;
@@ -141,6 +151,8 @@ export const createInventorySlice: StateCreator<
       if (!existingProduct && p.isNew === false) {
         existingProduct = state.products.find((sp: Product) => sp.name === p.name);
       }
+
+      let assignedBatchNo: string | undefined;
 
       if (existingProduct) {
         const oldQty = existingProduct.warehouseStock || 0;
@@ -158,8 +170,9 @@ export const createInventorySlice: StateCreator<
 
         const newBatches = [...(existingProduct.expiryBatches || [])];
         if (p.expiryDate && qty > 0) {
+          assignedBatchNo = `B-tmp_${(uuid().split('-')[0] || 'TMP').toUpperCase()}`;
           newBatches.push({
-            batchNo: `B-tmp_${(uuid().split('-')[0] || '').toUpperCase()}`,
+            batchNo: assignedBatchNo,
             qty: qty,
             expiryDate: p.expiryDate,
           });
@@ -180,8 +193,9 @@ export const createInventorySlice: StateCreator<
         const newBatches: NonNullable<Product['expiryBatches']> = [];
         if (p.expiryDate) {
           const batchPrefix = uuid().split('-')[0] ?? 'TMP';
+          assignedBatchNo = `B-tmp_${batchPrefix.toUpperCase()}`;
           newBatches.push({
-            batchNo: `B-tmp_${batchPrefix.toUpperCase()}`,
+            batchNo: assignedBatchNo,
             qty: qty,
             expiryDate: p.expiryDate,
           });
@@ -205,13 +219,15 @@ export const createInventorySlice: StateCreator<
           salesHistory: [],
         };
         productsToUpdate.push(newProduct);
+        newProductsToCreate.push(newProduct);
       }
 
       const latestProduct = productsToUpdate[productsToUpdate.length - 1];
+      const resolvedProductId = existingProduct?.id || latestProduct?.id;
 
       poItems.push({
         id: `tmp_${uuid()}`,
-        productId: existingProduct?.id || latestProduct?.id,
+        productId: resolvedProductId,
         barcode: finalBarcode,
         productName: p.name,
         qty: qty,
@@ -219,7 +235,20 @@ export const createInventorySlice: StateCreator<
         unitPrice: p.buyPrice,
         total: fromCents(mulCents(toCents(p.buyPrice), qty)),
         receivedQty: qty,
+        ...(assignedBatchNo ? { batchNo: assignedBatchNo } : {}),
+        ...(p.expiryDate ? { expiryDate: p.expiryDate } : {}),
       });
+
+      if (resolvedProductId) {
+        purchaseProductsPayload.push({
+          productId: resolvedProductId,
+          qtyAdded: qty,
+          buyPrice: p.buyPrice,
+          location: 'warehouse',
+          ...(assignedBatchNo ? { batchNumber: assignedBatchNo } : {}),
+          ...(p.expiryDate ? { expiryDate: p.expiryDate } : {}),
+        });
+      }
     });
 
     const newPO: PurchaseOrder = {
@@ -243,20 +272,47 @@ export const createInventorySlice: StateCreator<
       isOCR: true,
     };
 
+    // Update local Dexie + Zustand products immediately
+    if (productsToUpdate.length > 0) {
+      await state.updateProductsDelta(productsToUpdate);
+    }
+
+    // Queue brand-new products BEFORE /api/purchase so reconcileIds maps tmp_ -> real ID
+    // Keep server initial stocks at 0 so the subsequent /api/purchase adds warehouseStock once without 2x duplication
+    for (const newProd of newProductsToCreate) {
+      await enqueue({
+        endpoint: '/api/products',
+        method: 'POST',
+        payload: {
+          ...newProd,
+          shopStock: 0,
+          warehouseStock: 0,
+          expiryBatches: [],
+          ...(newProd.sellPrice <= newProd.buyPrice ? { forcePrice: true } : {}),
+          idempotencyKey: newProd.id,
+        },
+        idempotencyKey: `OCR-PROD-${newProd.id}`,
+      });
+    }
+
     const idempotencyKey = uuid();
     await enqueue({
-      endpoint: '/purchase',
+      endpoint: '/api/purchase',
       method: 'POST',
       payload: {
         idempotencyKey,
         supplierId,
-        items: poItems.map(i => ({
-          productId: i.productId,
-          qtyAdded: i.qty,
-          buyPrice: i.unitPrice,
-        })),
+        location: 'warehouse',
+        products: purchaseProductsPayload,
       },
       idempotencyKey,
+    });
+
+    await enqueue({
+      endpoint: '/api/supplier-invoices',
+      method: 'POST',
+      payload: newInvoice,
+      idempotencyKey: `SUP-INV-${newInvoice.id}`,
     });
 
     await state.setPurchaseOrders([newPO, ...state.purchaseOrders]);

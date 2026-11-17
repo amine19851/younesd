@@ -80,60 +80,137 @@ class SyncEngine {
     };
 
     try {
-      await db.transaction(
-        'rw',
-        [
-          db.products,
-          db.customers,
-          db.suppliers,
-          db.documents,
-          db.purchase_orders,
-          db.supplier_invoices,
-        ],
-        async () => {
-          for (const [tmpId, finalId] of Object.entries(idMap)) {
-            const numericTmpId = Number(tmpId);
-            const productKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
-            const customerKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
+      const txTables = [
+        db.products,
+        db.customers,
+        db.suppliers,
+        db.documents,
+        db.purchase_orders,
+        db.supplier_invoices,
+        ...(db.outbox ? [db.outbox] : []),
+      ];
 
-            const p = await db.products.get(productKey);
-            if (p) {
-              await db.products.delete(productKey);
-              p.id = Number(finalId);
-              await db.products.put(p);
-            }
-            const c = await db.customers.get(customerKey);
-            if (c) {
-              await db.customers.delete(customerKey);
-              c.id = Number(finalId);
-              await db.customers.put(c);
-            }
+      await db.transaction('rw', txTables, async () => {
+        for (const [tmpId, finalId] of Object.entries(idMap)) {
+          const numericTmpId = Number(tmpId);
+          const productKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
+          const customerKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
 
-            // Suppliers could be string or number IDs depending on generation
-            const supplierKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
-            const s = await db.suppliers.get(supplierKey);
-            if (s) {
-              await db.suppliers.delete(supplierKey);
-              (s as { id?: string | number }).id = finalId;
-              await db.suppliers.put(s);
+          const p = await db.products.get(productKey);
+          if (p) {
+            await db.products.delete(productKey);
+            p.id = Number(finalId);
+            await db.products.put(p);
+          }
+          const c = await db.customers.get(customerKey);
+          if (c) {
+            await db.customers.delete(customerKey);
+            c.id = Number(finalId);
+            await db.customers.put(c);
+          }
+
+          // Suppliers could be string or number IDs depending on generation
+          const supplierKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
+          const s = await db.suppliers.get(supplierKey);
+          if (s) {
+            await db.suppliers.delete(supplierKey);
+            (s as { id?: string | number }).id = finalId;
+            await db.suppliers.put(s);
+          }
+        }
+        const [docs, pos, invs, sups] = await Promise.all([
+          db.documents.toArray(),
+          db.purchase_orders.toArray(),
+          db.supplier_invoices.toArray(),
+          db.suppliers.toArray(),
+        ]);
+        for (const d of docs) if (touches(d)) await db.documents.put(deepRewrite(d) as typeof d);
+        for (const p of pos)
+          if (touches(p)) await db.purchase_orders.put(deepRewrite(p) as typeof p);
+        for (const i of invs)
+          if (touches(i)) await db.supplier_invoices.put(deepRewrite(i) as typeof i);
+        for (const s of sups) if (touches(s)) await db.suppliers.put(deepRewrite(s) as typeof s);
+
+        if (db.outbox && typeof db.outbox.toArray === 'function') {
+          const queued = await db.outbox.toArray();
+          for (const ob of queued) {
+            if (touches(ob)) {
+              await db.outbox.put(deepRewrite(ob) as typeof ob);
             }
           }
-          const [docs, pos, invs, sups] = await Promise.all([
-            db.documents.toArray(),
-            db.purchase_orders.toArray(),
-            db.supplier_invoices.toArray(),
-            db.suppliers.toArray(),
-          ]);
-          for (const d of docs) if (touches(d)) await db.documents.put(deepRewrite(d) as typeof d);
-          for (const p of pos)
-            if (touches(p)) await db.purchase_orders.put(deepRewrite(p) as typeof p);
-          for (const i of invs)
-            if (touches(i)) await db.supplier_invoices.put(deepRewrite(i) as typeof i);
-          for (const s of sups) if (touches(s)) await db.suppliers.put(deepRewrite(s) as typeof s);
         }
-      );
+      });
+
+      // Keep in-memory Zustand state aligned with rewritten IDs
+      try {
+        const { useStore } = await import('../../store/useStore');
+        const state = useStore.getState();
+        if (state && typeof useStore.setState === 'function') {
+          const rewriteList = <T>(list: T[] | undefined): T[] => {
+            if (!Array.isArray(list)) return [];
+            const rewritten = list.map(entry =>
+              touches(entry) ? (deepRewrite(entry) as T) : entry
+            );
+            const seenIdxById = new Map<string, number>();
+            const dedupedList: T[] = [];
+            for (const item of rewritten) {
+              const idVal =
+                item && typeof item === 'object' && 'id' in item
+                  ? String((item as { id?: string | number }).id)
+                  : '';
+              if (idVal && seenIdxById.has(idVal)) {
+                dedupedList[seenIdxById.get(idVal)!] = item;
+              } else {
+                if (idVal) seenIdxById.set(idVal, dedupedList.length);
+                dedupedList.push(item);
+              }
+            }
+            return dedupedList;
+          };
+
+          useStore.setState({
+            products: touches(state.products) ? rewriteList(state.products) : state.products,
+            customers: touches(state.customers) ? rewriteList(state.customers) : state.customers,
+            suppliers: touches(state.suppliers) ? rewriteList(state.suppliers) : state.suppliers,
+            documents: touches(state.documents) ? rewriteList(state.documents) : state.documents,
+            purchaseOrders: touches(state.purchaseOrders)
+              ? rewriteList(state.purchaseOrders)
+              : state.purchaseOrders,
+            supplierInvoices: touches(state.supplierInvoices)
+              ? rewriteList(state.supplierInvoices)
+              : state.supplierInvoices,
+          });
+        }
+      } catch {
+        // Ignore store sync failure in isolated DB unit tests
+      }
     } catch (err) {
       logger.error('reconcileIds failed:', err);
+    }
+  }
+
+  async reconcileProductsFromResponse(responseData: {
+    product?: Record<string, unknown>;
+    products?: Record<string, unknown>[];
+    restockedProducts?: Record<string, unknown>[];
+  }): Promise<void> {
+    const rawList: Record<string, unknown>[] = [];
+    if (responseData.product && typeof responseData.product === 'object') {
+      rawList.push(responseData.product);
+    }
+    if (Array.isArray(responseData.products)) {
+      rawList.push(...responseData.products);
+    }
+    if (Array.isArray(responseData.restockedProducts)) {
+      rawList.push(...responseData.restockedProducts);
+    }
+    if (rawList.length === 0) return;
+
+    try {
+      const { useStore } = await import('../../store/useStore');
+      await useStore.getState().updateProductsDelta(rawList as never);
+    } catch {
+      // Ignore in isolated unit test environments without store initialization
     }
   }
 

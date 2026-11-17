@@ -12,11 +12,22 @@ export interface ReconcileOptions<T = unknown> {
   insertMode?: 'bulkAdd' | 'bulkPut';
 }
 
-export interface ReconcileResult {
+export interface ReconcileResult<T = unknown> {
   success: boolean;
   reason?: string;
   count?: number;
+  items?: T[];
   error?: unknown;
+}
+
+export function isPendingOfflineId(id: unknown): boolean {
+  return (
+    typeof id === 'string' &&
+    (id.startsWith('tmp_') ||
+      id.startsWith('TMP-') ||
+      id.startsWith('prod_') ||
+      id.includes('tmp_'))
+  );
 }
 
 /**
@@ -55,7 +66,7 @@ export async function reconcileTable<T, Key>(
   table: Table<T, Key> | undefined,
   data: unknown,
   options?: ReconcileOptions<T>
-): Promise<ReconcileResult> {
+): Promise<ReconcileResult<T>> {
   const entityName = options?.entityName || table?.name || 'table';
 
   if (!table) {
@@ -126,24 +137,32 @@ export async function reconcileTable<T, Key>(
   // Prepare items for insertion
   const transform = options?.transformItem || ((x: unknown) => x as T);
   const itemsToInsert = data.map(transform);
+  let reconciledItems: T[] = itemsToInsert;
 
   // Atomic transaction: all-or-nothing
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const dexieInstance = (table as any).db || db;
   try {
     const executePurge = async () => {
-      // Preserve pending offline entities (temporary IDs like tmp_..., TMP-CUST-..., PO-tmp_...)
+      // Preserve pending offline entities (temporary IDs like tmp_..., TMP-CUST-..., PO-tmp_..., prod_...)
       const localItems = typeof table.toArray === 'function' ? await table.toArray() : [];
       const pendingOfflineItems = localItems.filter(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (it: any) =>
-          typeof it?.id === 'string' &&
-          (it.id.startsWith('tmp_') || it.id.startsWith('TMP-') || it.id.includes('tmp_'))
+        (it: any) => isPendingOfflineId(it?.id)
       );
       if (typeof table.clear === 'function') {
         await table.clear();
       }
-      const combined = [...itemsToInsert, ...pendingOfflineItems];
+      const existingIds = new Set(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        itemsToInsert.map((it: any) => String(it?.id ?? ''))
+      );
+      const uniquePending = pendingOfflineItems.filter(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (it: any) => !existingIds.has(String(it?.id ?? ''))
+      );
+      const combined = [...itemsToInsert, ...uniquePending];
+      reconciledItems = combined;
       if (combined.length > 0) {
         if (options?.insertMode === 'bulkPut' && typeof table.bulkPut === 'function') {
           await table.bulkPut(combined);
@@ -161,7 +180,7 @@ export async function reconcileTable<T, Key>(
       await executePurge();
     }
 
-    return { success: true, count: itemsToInsert.length };
+    return { success: true, count: itemsToInsert.length, items: reconciledItems };
   } catch (err) {
     const msg = `[Reconcile] ${entityName} purge aborted: transaction failed and rolled back.`;
     console.warn(msg, err);
@@ -177,7 +196,7 @@ export async function reconcileTable<T, Key>(
 export async function reconcileProducts(
   data: unknown,
   options?: ReconcileOptions<Product>
-): Promise<ReconcileResult> {
+): Promise<ReconcileResult<Product>> {
   if (!db?.products) {
     const msg = '[Reconcile] products purge skipped: db.products is unavailable.';
     console.warn(msg);
@@ -198,7 +217,7 @@ export async function reconcileProducts(
 export async function reconcileCustomers(
   data: unknown,
   options?: ReconcileOptions<Customer>
-): Promise<ReconcileResult> {
+): Promise<ReconcileResult<Customer>> {
   if (!db?.customers) {
     const msg = '[Reconcile] customers purge skipped: db.customers is unavailable.';
     console.warn(msg);

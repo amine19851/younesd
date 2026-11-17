@@ -546,10 +546,10 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         <AnimatePresence initial={false}>
           {cart.map((item, index) => {
             const itemQty = toInt(item.qty);
-            const itemPrice = toInt(item.price);
+            const itemPrice = Math.round((item.price ?? 0) * 100) / 100;
             const lineTotal = item.isScale
-              ? Math.round(itemPrice * Math.abs(item.qty))
-              : itemPrice * itemQty;
+              ? Math.round(itemPrice * Math.abs(item.qty) * 100) / 100
+              : Math.round(itemPrice * itemQty * 100) / 100;
             const isNegative = itemQty < 0 || item.qty < 0;
 
             return (

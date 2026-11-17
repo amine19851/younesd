@@ -151,6 +151,7 @@ export const CheckoutModal = ({
 }: CheckoutModalProps) => {
   const [confirming, setConfirming] = useState(false);
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
+  const [addChangeToCredit, setAddChangeToCredit] = useState(false);
 
   const isNetReturn = total < 0;
   const isCredit = paymentMethod === 'credit';
@@ -171,6 +172,8 @@ export const CheckoutModal = ({
 
   useEffect(() => {
     if (isOpen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAddChangeToCredit(false);
       if (total === 0) setPaymentMethod('cash');
       if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived(0);
     }
@@ -191,19 +194,25 @@ export const CheckoutModal = ({
 
   const smartPresets = getSmartCashPresets(mathResult.effectiveTotal);
 
-  let changeDue = mathResult.changeDue;
-  let addedSurplus = mathResult.surplusToCredit;
-
-  if (
+  const hasOverpaymentForCredit = Boolean(
     hasCustomer &&
     selectedCustomer &&
     !isNetReturn &&
     total > 0 &&
-    (paymentMethod === 'cash' || paymentMethod === 'split')
-  ) {
-    if (effectivePaid > mathResult.effectiveTotal) {
+    (paymentMethod === 'cash' || paymentMethod === 'split') &&
+    effectivePaid > mathResult.effectiveTotal
+  );
+
+  let changeDue = mathResult.changeDue;
+  let addedSurplus = mathResult.surplusToCredit;
+
+  if (hasOverpaymentForCredit) {
+    if (addChangeToCredit) {
       addedSurplus = effectivePaid - mathResult.effectiveTotal;
       changeDue = 0;
+    } else {
+      addedSurplus = 0;
+      changeDue = effectivePaid - mathResult.effectiveTotal;
     }
   }
 
@@ -247,24 +256,30 @@ export const CheckoutModal = ({
     confirmingRef.current = true;
     setConfirming(true);
     try {
-      await onConfirmSale({ sendWhatsApp: false, addChangeToCredit: true });
+      await onConfirmSale({
+        sendWhatsApp: false,
+        addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
+      });
     } finally {
       confirmingRef.current = false;
       setConfirming(false);
     }
-  }, [onConfirmSale]);
+  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit]);
 
   const handleConfirmWhatsApp = useCallback(async () => {
     if (confirmingRef.current) return;
     confirmingRef.current = true;
     setConfirming(true);
     try {
-      await onConfirmSale({ sendWhatsApp: true, addChangeToCredit: true });
+      await onConfirmSale({
+        sendWhatsApp: true,
+        addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
+      });
     } finally {
       confirmingRef.current = false;
       setConfirming(false);
     }
-  }, [onConfirmSale]);
+  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -848,9 +863,45 @@ export const CheckoutModal = ({
 
                 {/* Warnings and Dynamic Banners */}
                 <div className="flex flex-col gap-2 min-h-[44px]">
+                  {hasOverpaymentForCredit && (
+                    <label
+                      key="overpayment-credit-toggle"
+                      className="flex items-center justify-between gap-2 bg-indigo-500/15 border border-indigo-400/30 text-indigo-100 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer select-none"
+                    >
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={addChangeToCredit}
+                          onChange={e => setAddChangeToCredit(e.target.checked)}
+                          className="w-4 h-4 accent-indigo-500 rounded"
+                        />
+                        <span>تحويل باقي الصرف كرصيد دائن للزبون</span>
+                      </span>
+                      <span className="font-mono text-emerald-300">
+                        {formatDZD(effectivePaid - mathResult.effectiveTotal)}
+                      </span>
+                    </label>
+                  )}
+
+                  {changeDue > 0 && (
+                    <div
+                      key="change-due-banner"
+                      className="flex items-center justify-between bg-white/5 border border-white/10 text-slate-200 px-3 py-2 rounded-lg font-bold text-xs sm:text-sm"
+                    >
+                      <span className="flex items-center gap-1.5 text-slate-300">
+                        <ArrowLeftRight size={14} className="text-amber-400" />
+                        باقي الصرف المرجع للزبون:
+                      </span>
+                      <span className="font-mono font-bold text-emerald-400 text-base sm:text-lg">
+                        {formatDZD(changeDue)}
+                      </span>
+                    </div>
+                  )}
+
                   <AnimatePresence mode="popLayout">
                     {limit > 0 && finalNet < 0 && Math.abs(finalNet) > limit && (
                       <motion.div
+                        key="credit-limit-warning"
                         initial={{ opacity: 0, scale: 0.95, y: 6 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.95, y: 6 }}
@@ -865,6 +916,7 @@ export const CheckoutModal = ({
                     )}
                     {isCashShort && (
                       <motion.div
+                        key="cash-short-warning"
                         initial={{ opacity: 0, scale: 0.95, y: 6 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.95, y: 6 }}
@@ -873,18 +925,6 @@ export const CheckoutModal = ({
                         <AlertCircle size={18} className="shrink-0" />
                         <span>المبلغ المستلم غير كافٍ لتسديد الفاتورة نقداً.</span>
                       </motion.div>
-                    )}
-
-                    {changeDue > 0 && (
-                      <div className="flex items-center justify-between bg-white/5 border border-white/10 text-slate-200 px-3 py-2 rounded-lg font-bold text-xs sm:text-sm">
-                        <span className="flex items-center gap-1.5 text-slate-300">
-                          <ArrowLeftRight size={14} className="text-amber-400" />
-                          باقي الصرف المرجع للزبون:
-                        </span>
-                        <span className="font-mono font-bold text-emerald-400 text-base sm:text-lg">
-                          {formatDZD(changeDue)}
-                        </span>
-                      </div>
                     )}
                   </AnimatePresence>
                 </div>

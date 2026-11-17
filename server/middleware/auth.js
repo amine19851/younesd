@@ -20,9 +20,11 @@ const PUBLIC_PATHS = [
   '/ip',
   '/heartbeat',
   '/mobile/health',
+  '/mobile/sync/health',
   '/mobile/push',
   '/mobile/sync/push',
   '/mobile/pull',
+  '/mobile/live-scan',
 ];
 
 function authMiddleware(req, res, next) {

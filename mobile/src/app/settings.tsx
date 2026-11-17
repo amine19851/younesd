@@ -26,16 +26,20 @@ export default function SettingsScreen() {
 
   const testConnection = async () => {
     try {
-      const formattedUrl = url.replace(/\/$/, '');
-      const res = await fetch(formattedUrl + '/api/mobile/sync/health', {
-        headers: { Authorization: `Bearer ${token}` },
+      const formattedUrl = url.trim().replace(/\/+$/, '');
+      if (!formattedUrl) {
+        setStatus('يرجى إدخال رابط الخادم أولاً');
+        return;
+      }
+      const res = await fetch(formattedUrl + '/api/mobile/health', {
+        headers: token ? { Authorization: `Bearer ${token.trim()}` } : undefined,
       });
       if (res.ok) {
         setStatus('نجاح: الاتصال بالسيرفر سليم');
       } else {
         setStatus('فشل: السيرفر لا يستجيب بشكل صحيح (' + res.status + ')');
       }
-    } catch (err) {
+    } catch {
       setStatus('خطأ: تعذر الاتصال بالسيرفر');
     }
   };

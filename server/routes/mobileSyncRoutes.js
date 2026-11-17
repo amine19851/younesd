@@ -7,7 +7,7 @@ const { requireRole } = require('../middleware/auth');
  * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
  */
 
-router.get('/health', (req, res) => {
+router.get(['/health', '/sync/health'], (req, res) => {
   res.json({ success: true, message: 'SuperPOS Mobile API is running', version: 1 });
 });
 
@@ -193,45 +193,54 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
 router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
-    const countRow = db.prepare('SELECT * FROM pending_mobile_counts WHERE id = ?').get(id);
-    if (!countRow) {
-      return res.status(404).json({ error: 'Count record not found' });
-    }
-    if (countRow.status !== 'pending') {
-      return res.status(409).json({ error: `Count is already ${countRow.status}` });
-    }
-
-    let product = db
-      .prepare('SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1')
-      .get(countRow.barcode, countRow.barcode);
-
-    if (!product) {
-      // Check additionalBarcodes in metadata
-      const candidateProducts = db
-        .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10')
-        .all(`%"${countRow.barcode}"%`);
-      for (const cand of candidateProducts) {
-        try {
-          const meta =
-            typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
-          if (
-            Array.isArray(meta?.additionalBarcodes) &&
-            meta.additionalBarcodes.includes(countRow.barcode)
-          ) {
-            product = cand;
-            break;
-          }
-        } catch {
-          // ignore JSON error
-        }
-      }
-    }
-
-    if (!product) {
-      return res.status(404).json({ error: `Product with barcode ${countRow.barcode} not found` });
-    }
+    let approvedProductId = null;
+    let countedQuantity = 0;
 
     db.transaction(() => {
+      const countRow = db.prepare('SELECT * FROM pending_mobile_counts WHERE id = ?').get(id);
+      if (!countRow) {
+        const err = new Error('Count record not found');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (countRow.status !== 'pending') {
+        const err = new Error(`Count is already ${countRow.status}`);
+        err.statusCode = 409;
+        throw err;
+      }
+
+      let product = db
+        .prepare('SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1')
+        .get(countRow.barcode, countRow.barcode);
+
+      if (!product) {
+        // Check additionalBarcodes in metadata
+        const candidateProducts = db
+          .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10')
+          .all(`%"${countRow.barcode}"%`);
+        for (const cand of candidateProducts) {
+          try {
+            const meta =
+              typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
+            if (
+              Array.isArray(meta?.additionalBarcodes) &&
+              meta.additionalBarcodes.includes(countRow.barcode)
+            ) {
+              product = cand;
+              break;
+            }
+          } catch {
+            // ignore JSON error
+          }
+        }
+      }
+
+      if (!product) {
+        const err = new Error(`Product with barcode ${countRow.barcode} not found`);
+        err.statusCode = 404;
+        throw err;
+      }
+
       const updateResult = db
         .prepare(
           `UPDATE pending_mobile_counts 
@@ -245,6 +254,9 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
         err.statusCode = 409;
         throw err;
       }
+
+      approvedProductId = product.id;
+      countedQuantity = countRow.counted_quantity;
 
       const oldShop = product.shopStock || 0;
       const oldWarehouse = product.warehouseStock || 0;
@@ -271,8 +283,8 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
         try {
           db.prepare(
             `INSERT INTO inventory_adjustments
-              (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, reason, created_by, sessionId, idempotencyKey)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+              (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, valueDiffCents, reason, created_by, sessionId, idempotencyKey)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
           ).run(
             product.id,
             oldShop,
@@ -282,6 +294,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             diff,
             0,
             valueDiff,
+            wholeDinarValueDiffCents,
             `جرد هاتف (${countRow.device_id})`,
             req.user?.username || 'admin',
             `MOB-SESSION-${countRow.device_id}`,
@@ -316,7 +329,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
 
           if (valueDiff < 0) {
             insertLedger.run(
-              `LED-${txTime}-SHR`,
+              `LED-${txTime}-${id}-SHR`,
               nowStr,
               'Inventory Shrinkage',
               absValue,
@@ -327,7 +340,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
               docRef
             );
             insertLedger.run(
-              `LED-${txTime}-INV`,
+              `LED-${txTime}-${id}-INV`,
               nowStr,
               'Inventory',
               0,
@@ -339,7 +352,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             );
           } else {
             insertLedger.run(
-              `LED-${txTime}-INV`,
+              `LED-${txTime}-${id}-INV`,
               nowStr,
               'Inventory',
               absValue,
@@ -350,7 +363,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
               docRef
             );
             insertLedger.run(
-              `LED-${txTime}-GAIN`,
+              `LED-${txTime}-${id}-GAIN`,
               nowStr,
               'Inventory Gain',
               0,
@@ -366,17 +379,24 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
     })();
 
     const ioModule = require('./ioShim');
-    ioModule.io.emit(
-      'products_delta',
-      db.prepare('SELECT * FROM products WHERE id = ?').all(product.id)
-    );
+    const updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(approvedProductId);
+    ioModule.io.emit('products_delta', updatedProduct ? [updatedProduct] : []);
+    ioModule.io.emit('stock_ledger_updated', true);
     ioModule.io.emit(
       'ledger_updated',
       db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
     );
 
-    res.json({ success: true, approved: true, newStock: countRow.counted_quantity });
+    res.json({
+      success: true,
+      approved: true,
+      newStock: countedQuantity,
+      product: updatedProduct || null,
+    });
   } catch (error) {
+    if (error.statusCode === 404) {
+      return res.status(404).json({ error: error.message });
+    }
     if (error.statusCode === 409) {
       return res.status(409).json({ error: error.message });
     }
@@ -446,6 +466,101 @@ router.get('/pull', (req, res) => {
     res.json({ success: true, timestamp: Math.floor(Date.now() / 1000), data: { products } });
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/mobile/live-scan — forward a live barcode scan from paired mobile device to desktop POS/Inventory via Socket.IO
+router.post('/live-scan', (req, res) => {
+  try {
+    const device_id = String(
+      req.body?.device_id || req.body?.deviceId || req.headers['x-device-id'] || ''
+    ).trim();
+    const barcode = String(req.body?.barcode || '').trim();
+
+    if (!device_id || !barcode) {
+      return res.status(400).json({ success: false, error: 'device_id and barcode are required' });
+    }
+
+    const device = db
+      .prepare('SELECT is_active, auth_token_hash FROM mobile_devices WHERE device_id = ?')
+      .get(device_id);
+    if (!device || device.is_active === 0) {
+      return res
+        .status(403)
+        .json({ success: false, error: 'Device is not registered or is blocked' });
+    }
+
+    if (!verifyDeviceToken(device, req)) {
+      return res
+        .status(401)
+        .json({ success: false, error: 'Invalid or missing device credentials' });
+    }
+
+    db.prepare('UPDATE mobile_devices SET last_sync_at = ? WHERE device_id = ?').run(
+      Math.floor(Date.now() / 1000),
+      device_id
+    );
+
+    let product = db
+      .prepare('SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1')
+      .get(barcode, barcode);
+
+    if (!product) {
+      const candidates = db
+        .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10')
+        .all(`%"${barcode}"%`);
+      for (const cand of candidates) {
+        try {
+          const meta =
+            typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
+          if (
+            Array.isArray(meta?.additionalBarcodes) &&
+            meta.additionalBarcodes.includes(barcode)
+          ) {
+            product = cand;
+            break;
+          }
+        } catch {
+          // ignore corrupted metadata JSON
+        }
+      }
+    }
+
+    const ioModule = require('./ioShim');
+    if (product) {
+      try {
+        product.expiryBatches =
+          typeof product.expiryBatches === 'string'
+            ? JSON.parse(product.expiryBatches || '[]')
+            : product.expiryBatches || [];
+      } catch {
+        product.expiryBatches = [];
+      }
+      try {
+        product.salesHistory =
+          typeof product.salesHistory === 'string'
+            ? JSON.parse(product.salesHistory || '[]')
+            : product.salesHistory || [];
+      } catch {
+        product.salesHistory = [];
+      }
+      try {
+        product.metadata =
+          typeof product.metadata === 'string'
+            ? JSON.parse(product.metadata || '{}')
+            : product.metadata || {};
+      } catch {
+        product.metadata = {};
+      }
+
+      ioModule.io.emit('phone_scan_barcode', product);
+      return res.json({ success: true, product });
+    }
+
+    ioModule.io.emit('phone_scan_barcode', { barcode, notFound: true });
+    return res.json({ success: false, notFound: true, barcode, error: 'Product not found' });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 

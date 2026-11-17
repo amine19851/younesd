@@ -1,14 +1,23 @@
 import { useInventoryStore } from '../store/inventoryStore';
 import { useSettingsStore } from '../store/settingsStore';
 
+export type LiveScanResult = {
+  ok: boolean;
+  found?: boolean;
+  productName?: string;
+  message: string;
+};
+
 export const pushUnsyncedItems = async () => {
   const settings = useSettingsStore.getState();
-  if (!settings.isConfigured()) {
+  const serverUrl = settings.serverUrl?.trim();
+  const apiToken = settings.apiToken?.trim();
+  if (!serverUrl || !apiToken) {
     console.warn('Sync failed: Server URL or API Token is not configured.');
     return;
   }
 
-  const API_URL = settings.serverUrl.replace(/\/+$/, '') + '/api/mobile/push';
+  const API_URL = serverUrl.replace(/\/+$/, '') + '/api/mobile/push';
 
   const state = useInventoryStore.getState();
   const unsyncedItems = state.scannedItems.filter(item => !item.isSynced);
@@ -20,7 +29,8 @@ export const pushUnsyncedItems = async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${settings.apiToken}`,
+        Authorization: `Bearer ${apiToken}`,
+        'x-device-token': apiToken,
       },
       body: JSON.stringify({
         device_id: settings.deviceId || 'device-expo-mobile',
@@ -44,5 +54,72 @@ export const pushUnsyncedItems = async () => {
     }
   } catch (error) {
     console.error('Sync failed:', error);
+  }
+};
+
+export const sendLiveBarcodeScan = async (barcode: string): Promise<LiveScanResult> => {
+  const cleanBarcode = barcode.trim();
+  if (!cleanBarcode) {
+    return { ok: false, message: 'الباركود فارغ' };
+  }
+
+  const settings = useSettingsStore.getState();
+  const serverUrl = settings.serverUrl?.trim();
+  const apiToken = settings.apiToken?.trim();
+  if (!serverUrl || !apiToken) {
+    return {
+      ok: false,
+      message: 'يرجى ضبط رابط الخادم ورمز المصادقة في الإعدادات أولاً.',
+    };
+  }
+
+  const endpoint = serverUrl.replace(/\/+$/, '') + '/api/mobile/live-scan';
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiToken}`,
+        'x-device-token': apiToken,
+      },
+      body: JSON.stringify({
+        device_id: settings.deviceId || 'device-expo-mobile',
+        barcode: cleanBarcode,
+        token: apiToken,
+      }),
+    });
+
+    const data = (await response.json().catch(() => null)) as {
+      success?: boolean;
+      product?: { name?: string };
+      error?: string;
+    } | null;
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        message: data?.error || `فشل الإرسال (HTTP ${response.status})`,
+      };
+    }
+
+    if (data?.success && data.product?.name) {
+      return {
+        ok: true,
+        found: true,
+        productName: data.product.name,
+        message: `تم إرسال "${data.product.name}" إلى شاشة الكاشير بنجاح`,
+      };
+    }
+
+    return {
+      ok: true,
+      found: false,
+      message: `تم إرسال الباركود (${cleanBarcode}) — الصنف غير مسجل بعد`,
+    };
+  } catch {
+    return {
+      ok: false,
+      message: 'تعذر الوصول إلى الخادم لإرسال المسح المباشر.',
+    };
   }
 };

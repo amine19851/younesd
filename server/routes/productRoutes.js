@@ -514,38 +514,56 @@ router.post(
     const qtyCents = Math.round(qtyVal * 100);
     const costCents = Math.round((parseFloat(cost) || 0) * 100);
 
-    const existing = db
-      .prepare('SELECT id FROM product_batches WHERE productId = ? AND batchNumber = ?')
-      .get(id, batchNo);
+    let batches = [];
+    let updatedProduct = null;
+    let notFound = false;
+    db.transaction(() => {
+      const product = db.prepare('SELECT id FROM products WHERE id = ?').get(id);
+      if (!product) {
+        notFound = true;
+        return;
+      }
 
-    if (existing) {
-      db.prepare('UPDATE product_batches SET quantityCents = ?, expiryDate = ? WHERE id = ?').run(
-        qtyCents,
-        expiryDate,
-        existing.id
-      );
-    } else {
-      const batchId = 'BATCH-' + crypto.randomUUID();
-      db.prepare(
+      const existing = db
+        .prepare('SELECT id FROM product_batches WHERE productId = ? AND batchNumber = ?')
+        .get(id, batchNo);
+
+      if (existing) {
+        db.prepare('UPDATE product_batches SET quantityCents = ?, expiryDate = ? WHERE id = ?').run(
+          qtyCents,
+          expiryDate,
+          existing.id
+        );
+      } else {
+        const batchId = 'BATCH-' + crypto.randomUUID();
+        db.prepare(
+          `
+          INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
         `
-        INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `
-      ).run(batchId, id, batchNo, expiryDate, qtyCents, costCents, new Date().toISOString());
+        ).run(batchId, id, batchNo, expiryDate, qtyCents, costCents, new Date().toISOString());
+      }
+
+      batches = db
+        .prepare(
+          'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
+        )
+        .all(id)
+        .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
+      db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
+        JSON.stringify(batches),
+        id
+      );
+      updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    })();
+
+    if (notFound) {
+      return res.status(404).json({ error: 'Product not found' });
     }
-
-    const batches = db
-      .prepare(
-        'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
-      )
-      .all(id)
-      .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
-    db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
-      JSON.stringify(batches),
-      id
-    );
-
-    res.json({ success: true, batches });
+    if (updatedProduct) {
+      io.emit('products_delta', [updatedProduct]);
+    }
+    res.json({ success: true, batches, product: updatedProduct });
   })
 );
 
@@ -555,23 +573,42 @@ router.delete(
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const { id, batchNo } = req.params;
-    db.prepare('DELETE FROM product_batches WHERE productId = ? AND batchNumber = ?').run(
-      id,
-      batchNo
-    );
+    let batches = [];
+    let updatedProduct = null;
+    let notFound = false;
 
-    const batches = db
-      .prepare(
-        'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
-      )
-      .all(id)
-      .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
-    db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
-      JSON.stringify(batches),
-      id
-    );
+    db.transaction(() => {
+      const product = db.prepare('SELECT id FROM products WHERE id = ?').get(id);
+      if (!product) {
+        notFound = true;
+        return;
+      }
 
-    res.json({ success: true, batches });
+      db.prepare('DELETE FROM product_batches WHERE productId = ? AND batchNumber = ?').run(
+        id,
+        batchNo
+      );
+
+      batches = db
+        .prepare(
+          'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
+        )
+        .all(id)
+        .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
+      db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
+        JSON.stringify(batches),
+        id
+      );
+      updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    })();
+
+    if (notFound) {
+      return res.status(404).json({ error: 'Product not found' });
+    }
+    if (updatedProduct) {
+      io.emit('products_delta', [updatedProduct]);
+    }
+    res.json({ success: true, batches, product: updatedProduct });
   })
 );
 

@@ -418,4 +418,34 @@ describe('ProductGrid', () => {
     tiles = screen.getAllByTestId('product-tile');
     expect(tiles.length).toBe(35);
   });
+
+  /* ─── 19. استقبال مسح الباركود المباشر من الهاتف عبر حدث phone_scan_barcode ─── */
+  it('يستقبل حدث phone_scan_barcode للمنتج المسجل ويضيفه فوراً للسلة، ويفتح الإضافة السريعة للباركود غير المسجل', async () => {
+    const { onProductSelect } = renderProductGrid();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('phone_scan_barcode', {
+          detail: makeProduct({ id: 1, name: 'كوفي', barcode: '123' }),
+        })
+      );
+    });
+
+    expect(onProductSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1, name: 'كوفي' }),
+      1,
+      false
+    );
+
+    // Unknown barcode triggers Quick Add modal
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('phone_scan_barcode', {
+          detail: { barcode: '613999000111', notFound: true },
+        })
+      );
+    });
+
+    expect(screen.getByDisplayValue('613999000111')).toBeInTheDocument();
+  });
 });
