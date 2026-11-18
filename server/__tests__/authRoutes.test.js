@@ -51,17 +51,18 @@ describe('Auth Routes (Login)', () => {
 
   beforeEach(() => {
     // Clear existing users to ensure isolation
-    db.prepare('DELETE FROM app_users').run();
+    db.prepare('DELETE FROM sessions').run();
+    db.prepare('DELETE FROM users').run();
 
-    // Insert one active test user
+    // Insert test users into unified users table
     const hash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
     const insert = db.prepare(`
-      INSERT INTO app_users 
-      (username, password_hash, role, display_name, status, must_change_password)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO users
+      (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials)
+      VALUES (?, ?, '!bcrypt-only!', ?, ?, 1, datetime('now'), 0)
     `);
-    insert.run('auth_test_user', hash, 'cashier', 'Auth Test User', 'active', 0);
-    insert.run('admin', hash, 'admin', 'Admin', 'active', 0);
+    insert.run('Auth Test User', 'auth_test_user', hash, 1);
+    insert.run('Admin', 'admin', hash, 3);
   });
 
   it('Missing credentials returns 400', async () => {

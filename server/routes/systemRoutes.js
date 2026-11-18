@@ -8,6 +8,7 @@ const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { requireRole } = require('../middleware/auth');
 
 const { createBackup, logError, getBackupStatus } = require('../services/backupService');
+const { backupsDir } = require('../config/paths');
 // For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
@@ -30,7 +31,6 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
     let lastBackupFile = null;
     let backupCount = 0;
     try {
-      const backupsDir = path.join(__dirname, '..', 'backups');
       if (fs.existsSync(backupsDir)) {
         const files = fs
           .readdirSync(backupsDir)
@@ -63,19 +63,12 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
       console.error('Audit error:', e);
     }
 
-    let usersCount = 0;
-    let appUsersCount = 0;
+    let userCount = 0;
     try {
-      usersCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
+      userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
     } catch {
       /* ignore */
     }
-    try {
-      appUsersCount = db.prepare('SELECT COUNT(*) as c FROM app_users').get().c;
-    } catch {
-      /* ignore */
-    }
-    const userCount = Math.max(usersCount, appUsersCount);
     const integrity = db.pragma('integrity_check', { simple: true });
     const journal_mode = db.pragma('journal_mode', { simple: true });
 
@@ -126,7 +119,7 @@ router.get('/tunnel', (req, res) => {
 router.post('/backup', requireRole('admin'), async (req, res) => {
   try {
     const file = await createBackup(true); // Is manual
-    res.json({ success: true, message: 'Backup created successfully in server/backups', file });
+    res.json({ success: true, message: `Backup created successfully in ${backupsDir}`, file });
   } catch (error) {
     logError('ManualBackup', error);
     res.status(500).json({ success: false, message: error.message });
@@ -566,13 +559,21 @@ router.post('/system/data-doctor/log', requireRole('admin'), (req, res) => {
 
 router.get('/system/audit-logs', requireRole('admin'), (req, res) => {
   try {
-    const limit = Number(req.query.limit) || 100;
+    const rawLimit = parseInt(String(req.query.limit ?? 100), 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 1000) : 100;
     const logs = db.prepare('SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT ?').all(limit);
-    // Parse JSON details to return structured objects
-    const formatted = logs.map(l => ({
-      ...l,
-      details: l.details ? JSON.parse(l.details) : {},
-    }));
+    // Parse JSON details to return structured objects safely
+    const formatted = logs.map(l => {
+      let details = {};
+      if (l.details) {
+        try {
+          details = typeof l.details === 'string' ? JSON.parse(l.details) : l.details;
+        } catch {
+          details = { raw: String(l.details) };
+        }
+      }
+      return { ...l, details };
+    });
     res.json(formatted);
   } catch {
     res.status(500).json({ error: 'Failed to fetch audit logs' });

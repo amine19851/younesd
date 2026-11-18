@@ -85,11 +85,6 @@ export default function ChangePinScreen({
             setConfirmPin('');
           } else if (body.code === 'INVALID_PIN') {
             setError('الرمز السري الحالي غير صحيح. يرجى إدخال رمز الدخول مجدداً');
-            try {
-              sessionStorage.removeItem('current_pin_temp');
-            } catch {
-              // ignore
-            }
             setMode('full');
             setStep(0);
             setCurrentPin('');
@@ -132,11 +127,6 @@ export default function ChangePinScreen({
           }
         } else {
           toast.success('تم تغيير الرمز السري بنجاح');
-          try {
-            sessionStorage.removeItem('current_pin_temp');
-          } catch {
-            // ignore
-          }
 
           // Update local state to remove the block
           const currentUser = useStore.getState().currentUser;

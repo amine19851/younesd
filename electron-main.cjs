@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, shell, session } = require('electron');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
@@ -9,6 +9,57 @@ const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
 let mainWindow;
 let backendProcess = null;
 const BACKEND_PORT = process.env.PORT || 3000;
+
+function getAllowedAppOrigins() {
+  const origins = new Set([`http://127.0.0.1:${BACKEND_PORT}`, `http://localhost:${BACKEND_PORT}`]);
+  if (!app.isPackaged) {
+    origins.add('http://localhost:5173');
+    origins.add('http://127.0.0.1:5173');
+  }
+  return origins;
+}
+
+function isAllowedNavigationUrl(targetUrl) {
+  if (!targetUrl || typeof targetUrl !== 'string') return false;
+  if (targetUrl === 'about:blank' || targetUrl.startsWith('data:text/html')) return true;
+  try {
+    const parsed = new URL(targetUrl);
+    return getAllowedAppOrigins().has(parsed.origin);
+  } catch {
+    return false;
+  }
+}
+
+function isSafeExternalOpenUrl(targetUrl) {
+  if (!targetUrl || typeof targetUrl !== 'string') return false;
+  try {
+    const parsed = new URL(targetUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return parsed.hostname === 'wa.me' || parsed.hostname === 'api.whatsapp.com';
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedIpcSender(event) {
+  if (!event || !event.senderFrame || !event.senderFrame.url) return true;
+  return isAllowedNavigationUrl(event.senderFrame.url);
+}
+
+function resolveBackendHost() {
+  if (process.env.HOST) return process.env.HOST;
+  if (process.env.SUPERPOS_ALLOW_LAN === '1') return '0.0.0.0';
+  try {
+    const configPath = path.join(app.getPath('userData'), 'network-config.json');
+    if (fs.existsSync(configPath)) {
+      const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (cfg && cfg.allowLan === true) return '0.0.0.0';
+    }
+  } catch {
+    /* ignore invalid network config */
+  }
+  return app.isPackaged ? '127.0.0.1' : '0.0.0.0';
+}
 
 function waitForServer(port, maxRetries = 40) {
   return new Promise(resolve => {
@@ -43,6 +94,45 @@ function waitForServer(port, maxRetries = 40) {
   });
 }
 
+function applyWindowSecurityGuards(win) {
+  if (!win || !win.webContents) return;
+  const wc = win.webContents;
+
+  if (typeof wc.setWindowOpenHandler === 'function') {
+    wc.setWindowOpenHandler(({ url }) => {
+      if (url === 'about:blank' || isAllowedNavigationUrl(url)) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            webPreferences: {
+              nodeIntegration: false,
+              contextIsolation: true,
+              sandbox: true,
+              webSecurity: true,
+              preload: path.join(__dirname, 'preload.js'),
+            },
+          },
+        };
+      }
+      if (isSafeExternalOpenUrl(url) && shell && typeof shell.openExternal === 'function') {
+        Promise.resolve(shell.openExternal(url)).catch(() => {});
+      }
+      return { action: 'deny' };
+    });
+  }
+
+  if (typeof wc.on === 'function') {
+    wc.on('will-navigate', (event, targetUrl) => {
+      if (!isAllowedNavigationUrl(targetUrl)) {
+        event.preventDefault();
+      }
+    });
+    wc.on('will-attach-webview', event => {
+      event.preventDefault();
+    });
+  }
+}
+
 async function createWindow() {
   const iconPath = path.join(__dirname, 'public', 'icons', 'icon-512.png');
 
@@ -55,11 +145,14 @@ async function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       preload: path.join(__dirname, 'preload.js'),
       webSecurity: true,
     },
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
   });
+
+  applyWindowSecurityGuards(mainWindow);
 
   // Clear any stale Service Workers and HTTP/CacheStorage caches to prevent chunk mismatch in desktop Electron
   if (
@@ -131,15 +224,17 @@ async function createWindow() {
   });
 }
 
-// Window Display & Sizing IPC Handlers
+// Window Display & Sizing IPC Handlers with senderFrame verification
 if (ipcMain && typeof ipcMain.on === 'function') {
   ipcMain.on('window:set-fullscreen', (event, isFullscreen) => {
+    if (!isTrustedIpcSender(event)) return;
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setFullScreen(Boolean(isFullscreen));
     }
   });
 
   ipcMain.on('window:set-mode', (event, mode) => {
+    if (!isTrustedIpcSender(event)) return;
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (mode === 'fullscreen') {
       mainWindow.setFullScreen(true);
@@ -183,11 +278,15 @@ function startBackend() {
   let desktopJwtSecret;
   if (app.isPackaged) {
     try {
-      desktopJwtSecret = getOrCreateDesktopJwtSecret(app.getPath('userData'));
+      desktopJwtSecret =
+        safeStorage && typeof safeStorage.isEncryptionAvailable === 'function'
+          ? getOrCreateDesktopJwtSecret(app.getPath('userData'), { safeStorage })
+          : getOrCreateDesktopJwtSecret(app.getPath('userData'));
     } catch (secretErr) {
       logStream.write(`[error] Failed to prepare desktop JWT secret: ${secretErr.message}\n`);
+      if (typeof logStream.end === 'function') logStream.end();
       console.error('Failed to prepare desktop JWT secret:', secretErr.message);
-      return;
+      return false;
     }
   }
 
@@ -217,6 +316,7 @@ function startBackend() {
     ...process.env,
     DATABASE_DIR: dbDir,
     PORT: String(BACKEND_PORT),
+    HOST: resolveBackendHost(),
     NODE_ENV: app.isPackaged ? 'production' : process.env.NODE_ENV || 'development',
   };
 
@@ -240,11 +340,25 @@ function startBackend() {
     console.error('Failed to start backend process.', err);
     logStream.write(`[error] Failed to start backend: ${err.message}\n`);
   });
+
+  if (typeof backendProcess.once === 'function') {
+    backendProcess.once('exit', () => {
+      backendProcess = null;
+      if (typeof logStream.end === 'function') {
+        logStream.end();
+      }
+    });
+  }
+
+  return true;
 }
 
 function stopBackendGracefully() {
   return new Promise(resolve => {
-    if (!backendProcess) return resolve();
+    if (!backendProcess || backendProcess.exitCode !== null) {
+      backendProcess = null;
+      return resolve();
+    }
 
     let finished = false;
     const finish = () => {
@@ -264,7 +378,7 @@ function stopBackendGracefully() {
         }
         finish();
       }
-    }, 4000);
+    }, 15000);
 
     backendProcess.once('exit', () => {
       clearTimeout(timer);
@@ -278,6 +392,7 @@ function stopBackendGracefully() {
         backendProcess.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
       }
     } catch {
+      clearTimeout(timer);
       finish();
     }
   });
@@ -297,6 +412,21 @@ if (!gotTheLock) {
 
   // App lifecycle
   app.whenReady().then(() => {
+    if (
+      session &&
+      session.defaultSession &&
+      typeof session.defaultSession.setPermissionRequestHandler === 'function'
+    ) {
+      session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+        const originUrl = typeof webContents?.getURL === 'function' ? webContents.getURL() : '';
+        const allowedOrigin = isAllowedNavigationUrl(originUrl);
+        if (allowedOrigin && (permission === 'media' || permission === 'clipboard-read')) {
+          return callback(true);
+        }
+        return callback(false);
+      });
+    }
+
     startBackend();
     createWindow();
 

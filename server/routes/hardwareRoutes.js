@@ -11,7 +11,7 @@ const { requireRole } = require('../middleware/auth');
 const { logAudit } = require('../services/auditService');
 const router = express.Router();
 
-const DISALLOWED_PORTS = [
+const DISALLOWED_PORTS = new Set([
   21, // FTP
   22, // SSH
   23, // Telnet
@@ -24,12 +24,18 @@ const DISALLOWED_PORTS = [
   445, // SMB
   1433, // MSSQL
   1521, // Oracle
+  2375, // Docker
+  2376, // Docker TLS
   3306, // MySQL
+  5000, // Dev HTTP
   5432, // PostgreSQL
+  5984, // CouchDB
   6379, // Redis
   8080, // Web Proxy / HTTP Alt
+  9200, // Elasticsearch
+  11211, // Memcached
   27017, // MongoDB
-];
+]);
 
 let _io = null;
 const setIo = instance => {
@@ -37,24 +43,41 @@ const setIo = instance => {
 };
 
 /**
- * Validate IP address or hostname
+ * Validate private-LAN / loopback thermal printer host only (blocks cloud metadata, 0.0.0.0, public IPs).
  */
 function isValidHost(host) {
   if (!host || typeof host !== 'string') return false;
-  const trimmed = host.trim();
+  const trimmed = host.trim().toLowerCase();
   if (!trimmed || trimmed.length > 255) return false;
-  // Allow IPv4, IPv6, localhost, and standard hostnames
-  const ipv4Regex = /^(\d{1,3}\.){3}\d{1,3}$/;
-  const hostnameRegex = /^[a-zA-Z0-9.-]+$/;
-  return ipv4Regex.test(trimmed) || hostnameRegex.test(trimmed);
+
+  if (trimmed === 'localhost' || trimmed.endsWith('.local')) {
+    return true;
+  }
+
+  const ipv4Match = trimmed.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4Match) return false;
+
+  const octets = ipv4Match.slice(1).map(Number);
+  if (octets.some(o => Number.isNaN(o) || o < 0 || o > 255)) return false;
+
+  const [a, b] = octets;
+  if (a === 169 && b === 254) return false; // Link-local / cloud metadata
+  if (a === 127) return true; // Loopback / local spooler
+  if (a === 10) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  return false;
 }
 
 /**
- * Validate port number
+ * Validate strict TCP port number (returns null when malformed).
  */
 function parsePort(port, defaultPort = 9100) {
-  const p = parseInt(port, 10);
-  if (isNaN(p) || p < 1 || p > 65535) return defaultPort;
+  if (port === undefined || port === null || port === '') return defaultPort;
+  const raw = String(port).trim();
+  if (!/^\d+$/.test(raw)) return null;
+  const p = Number(raw);
+  if (!Number.isSafeInteger(p) || p < 1 || p > 65535) return null;
   return p;
 }
 
@@ -138,7 +161,13 @@ router.post('/print', requireRole('admin', 'manager', 'cashier'), async (req, re
     }
 
     const port = parsePort(rawPort, 9100);
-    if (DISALLOWED_PORTS.includes(port)) {
+    if (port === null) {
+      return res.status(400).json({
+        success: false,
+        error: 'رقم المنفذ غير صالح (Invalid port)',
+      });
+    }
+    if (DISALLOWED_PORTS.has(port)) {
       return res.status(400).json({
         success: false,
         error: `المنفذ المحدد (${port}) غير مسموح به لأجهزة الطباعة (Port not allowed)`,
@@ -163,6 +192,14 @@ router.post('/print', requireRole('admin', 'manager', 'cashier'), async (req, re
     }
 
     await sendTcpData(ip.trim(), port, buffer, 4000);
+    logAudit(
+      req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+      'HARDWARE_PRINT',
+      'hardware',
+      ip.trim(),
+      { port, bytesSent: buffer.length },
+      req.ip
+    );
 
     return res.json({
       success: true,
@@ -193,7 +230,13 @@ router.post('/open-drawer', requireRole('admin', 'manager', 'cashier'), async (r
     }
 
     const port = parsePort(rawPort, 9100);
-    if (DISALLOWED_PORTS.includes(port)) {
+    if (port === null) {
+      return res.status(400).json({
+        success: false,
+        error: 'رقم المنفذ غير صالح (Invalid port)',
+      });
+    }
+    if (DISALLOWED_PORTS.has(port)) {
       return res.status(400).json({
         success: false,
         error: `المنفذ المحدد (${port}) غير مسموح به لأجهزة الطباعة (Port not allowed)`,
@@ -255,7 +298,13 @@ router.post('/test-connection', requireRole('admin', 'manager', 'cashier'), (req
   }
 
   const port = parsePort(rawPort, 9100);
-  if (DISALLOWED_PORTS.includes(port)) {
+  if (port === null) {
+    return res.status(400).json({
+      success: false,
+      error: 'رقم المنفذ غير صالح (Invalid port)',
+    });
+  }
+  if (DISALLOWED_PORTS.has(port)) {
     return res.status(400).json({
       success: false,
       error: `المنفذ المحدد (${port}) غير مسموح به لأجهزة الطباعة (Port not allowed)`,
@@ -279,6 +328,18 @@ router.post('/test-connection', requireRole('admin', 'manager', 'cashier'), (req
       finished = true;
       const latencyMs = Date.now() - startTime;
       cleanup();
+      try {
+        logAudit(
+          req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+          'HARDWARE_TEST_CONNECTION',
+          'hardware',
+          ip.trim(),
+          { port, latencyMs, ok: true },
+          req.ip
+        );
+      } catch {
+        /* ignore */
+      }
       return res.json({
         success: true,
         latencyMs,

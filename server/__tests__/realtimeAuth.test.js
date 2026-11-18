@@ -16,7 +16,7 @@ process.env.DATABASE_DIR = tempDir;
 import serverModule from '../index.js';
 import env from '../config/env.js';
 
-const { server } = serverModule;
+const { server, db } = serverModule;
 
 describe('Realtime Channels Auth', () => {
   let testServer;
@@ -26,6 +26,18 @@ describe('Realtime Channels Auth', () => {
   let invalidToken;
 
   beforeAll(async () => {
+    // Ensure admin user id=1 and cashier user id=2 exist and are active without locked credentials
+    db.prepare(
+      'UPDATE users SET is_active = 1, must_change_credentials = 0, token_version = 1 WHERE id = 1'
+    ).run();
+    db.prepare(
+      `INSERT OR IGNORE INTO users (id, full_name, username, pin_hash, role_id, is_active, created_at, must_change_credentials, token_version)
+       VALUES (2, 'Cashier RT', 'cashier_rt', '!bcrypt-only!', 1, 1, datetime('now'), 0, 1)`
+    ).run();
+    db.prepare(
+      'UPDATE users SET is_active = 1, must_change_credentials = 0, token_version = 1, role_id = 1 WHERE id = 2'
+    ).run();
+
     // Start the local test server
     await new Promise(resolve => {
       testServer = server.listen(0, '127.0.0.1', () => {
@@ -36,7 +48,11 @@ describe('Realtime Channels Auth', () => {
     });
 
     // Use the actual JWT_SECRET the server is using to avoid cache mismatch issues
-    validToken = jwt.sign({ uid: 1, role: 'admin' }, env.JWT_SECRET, { expiresIn: '1h' });
+    validToken = jwt.sign(
+      { uid: 1, id: 1, username: 'admin', role: 'admin', tokenVersion: 1 },
+      env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
     invalidToken = jwt.sign({ uid: 1, role: 'admin' }, 'wrong_secret_that_should_fail', {
       expiresIn: '1h',
     });

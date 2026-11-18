@@ -647,7 +647,7 @@ router.post('/:id/return', (req, res) => {
 const { getSupplierDetail, recordInvoiceItems } = require('../services/supplierDetail.service');
 
 // GET /api/suppliers/:id/detail
-router.get('/:id/detail', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+router.get('/:id/detail', requireRole('admin', 'manager'), (req, res) => {
   const result = getSupplierDetail(db, req.params.id);
   if (!result.ok) return res.status(404).json(result);
   res.json(result);

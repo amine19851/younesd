@@ -220,11 +220,6 @@ export default function PinLogin({ onLogin }: { onLogin: (pin?: string) => void 
 
         if (res.ok) {
           toast.success('تم تسجيل الدخول بنجاح');
-          try {
-            sessionStorage.setItem('current_pin_temp', pinToUse);
-          } catch {
-            // ignore storage errors
-          }
           onLogin(pinToUse);
         } else {
           if (res.code === 'TOO_MANY_ATTEMPTS') {
@@ -382,11 +377,6 @@ export default function PinLogin({ onLogin }: { onLogin: (pin?: string) => void 
       if (res.ok) {
         toast.success('تمت استعادة رمز المالك بنجاح!');
         setShowRecovery(false);
-        try {
-          sessionStorage.setItem('current_pin_temp', recoveryPin);
-        } catch {
-          // ignore storage errors
-        }
         onLogin(recoveryPin);
       } else {
         if (res.code === 'TOO_MANY_ATTEMPTS') {

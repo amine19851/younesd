@@ -594,18 +594,13 @@ function App() {
   }
 
   if (user?.mustChangeCredentials) {
-    const effectivePin = lastEnteredPin || sessionStorage.getItem('current_pin_temp') || '';
+    const effectivePin = lastEnteredPin || '';
     return (
       <ChangePinScreen
         key={effectivePin ? 'has-pin' : 'no-pin'}
         initialCurrentPin={effectivePin}
         onSuccess={() => {
           setLastEnteredPin('');
-          try {
-            sessionStorage.removeItem('current_pin_temp');
-          } catch {
-            // ignore
-          }
           import('./db/outbox').then(({ resumeBlockedItems }) => {
             void resumeBlockedItems();
           });
@@ -620,7 +615,10 @@ function App() {
       <CommandPalette />
       <div className="relative min-h-screen bg-slate-50 text-slate-800">
         <Layout
-          onLogout={() => logout()}
+          onLogout={() => {
+            setLastEnteredPin('');
+            return logout();
+          }}
           activeTab={activeTab}
           setActiveTab={handleNavigate}
           lang={lang}

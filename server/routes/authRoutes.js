@@ -1,43 +1,84 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const argon2 = require('argon2');
 const jwt = require('jsonwebtoken');
-const rateLimit = require('express-rate-limit');
 const { db } = require('../db');
 const { JWT_SECRET } = require('../config/env');
 const { runBackup } = require('../services/backupService');
+const { revokeUserSessions } = require('../services/session.service');
+const {
+  checkLoginRateLimit,
+  recordFailedAttempt,
+  clearAttempts,
+} = require('../services/loginThrottle');
+const { logAudit } = require('../services/auditService');
 const fs = require('fs');
 
 const router = express.Router();
 const { authMiddleware } = require('../middleware/auth');
 const JWT_EXPIRES_IN = '30d';
 
-const { isTestEnvironment } = require('../lib/isTestEnvironment');
-const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: isTestEnvironment() ? 100 : 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'too many login attempts' },
-});
+async function verifyPasswordHash(password, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  if (storedHash.startsWith('$2')) {
+    return bcrypt.compareSync(password, storedHash);
+  }
+  if (storedHash.startsWith('$argon2')) {
+    return argon2.verify(storedHash, password);
+  }
+  return false;
+}
 
 // POST /api/auth/login  { username, password } -> { token, role, username, displayName }
-router.post('/auth/login', loginLimiter, (req, res) => {
+router.post('/auth/login', async (req, res) => {
   try {
     const { username, password } = req.body || {};
     if (!username || !password) {
       return res.status(400).json({ error: 'username and password required' });
     }
+
+    const throttleKey = `login:${String(username).trim().toLowerCase()}`;
+    const limitCheck = checkLoginRateLimit(db, throttleKey, req.ip);
+    if (!limitCheck.allowed) {
+      res.setHeader('Retry-After', Math.ceil(limitCheck.retryAfterMs / 1000));
+      return res.status(429).json({
+        error: 'too many login attempts',
+        code: 'TOO_MANY_ATTEMPTS',
+        retryAfterMs: limitCheck.retryAfterMs,
+      });
+    }
+
     const user = db
-      .prepare('SELECT * FROM app_users WHERE LOWER(username) = LOWER(?)')
-      .get(username);
-    if (!user) return res.status(401).json({ error: 'invalid credentials' });
-    const stored = user.password_hash || '';
-    // SECURITY (rule #4): passwords are ALWAYS bcrypt-hashed — no plaintext comparison, no auto-upgrade.
-    const ok = stored.startsWith('$2') && bcrypt.compareSync(password, stored);
-    if (!ok) return res.status(401).json({ error: 'invalid credentials' });
+      .prepare(
+        `SELECT u.id, u.username, u.full_name, u.password_hash, u.is_active, u.must_change_credentials, u.token_version,
+                r.name AS role
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE LOWER(u.username) = LOWER(?)`
+      )
+      .get(String(username).trim());
+
+    if (!user || user.is_active !== 1) {
+      recordFailedAttempt(db, throttleKey, req.ip);
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+
+    const ok = await verifyPasswordHash(password, user.password_hash);
+    if (!ok) {
+      recordFailedAttempt(db, throttleKey, req.ip);
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+
+    clearAttempts(db, throttleKey, req.ip);
 
     const token = jwt.sign(
-      { uid: user.id, username: user.username, role: user.role, tokenVersion: user.token_version },
+      {
+        id: user.id,
+        uid: user.id,
+        username: user.username || user.full_name,
+        role: user.role,
+        tokenVersion: user.token_version,
+      },
       JWT_SECRET,
       { expiresIn: JWT_EXPIRES_IN }
     );
@@ -45,9 +86,9 @@ router.post('/auth/login', loginLimiter, (req, res) => {
       token,
       id: user.id,
       role: user.role,
-      username: user.username,
-      displayName: user.display_name || user.username,
-      mustChangePassword: !!user.must_change_password,
+      username: user.username || user.full_name,
+      displayName: user.full_name || user.username,
+      mustChangePassword: !!user.must_change_credentials,
     });
   } catch (e) {
     console.error('[auth/login]', e);
@@ -58,26 +99,35 @@ router.post('/auth/login', loginLimiter, (req, res) => {
 // GET /api/auth/me  -> current user from token (set by auth middleware)
 router.get('/auth/me', (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'not authenticated' });
+  const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name || 'admin';
   return res.json({
-    username: req.user.username || null,
-    role: req.user.role || 'admin',
+    id: req.user.id ?? req.user.uid ?? null,
+    username: req.user.username || req.user.fullName || null,
+    role,
   });
 });
 
 // POST /api/auth/change-password
-router.post('/auth/change-password', authMiddleware, (req, res) => {
+router.post('/auth/change-password', authMiddleware, async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
   if (!newPassword || String(newPassword).length < 8) {
     return res.status(400).json({ error: 'New password must be at least 8 characters.' });
   }
-  const user = db.prepare(`SELECT * FROM app_users WHERE id = ?`).get(req.user.uid);
-  if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
+  const actorId = req.user.id ?? req.user.uid;
+  const user = db.prepare(`SELECT * FROM users WHERE id = ? AND is_active = 1`).get(actorId);
+  if (!user || !(await verifyPasswordHash(currentPassword, user.password_hash))) {
     return res.status(401).json({ error: 'Current password is incorrect.' });
   }
-  const newHash = bcrypt.hashSync(newPassword, 10);
-  db.prepare(
-    `UPDATE app_users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?`
-  ).run(newHash, user.id);
+  const newHash = await argon2.hash(String(newPassword));
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE users
+       SET password_hash = ?, must_change_credentials = 0, token_version = token_version + 1, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(newHash, user.id);
+    revokeUserSessions(db, user.id);
+    logAudit(user.username || user.full_name, 'PASSWORD_CHANGED', 'user', user.id, {}, req.ip);
+  })();
   res.json({ success: true });
 });
 

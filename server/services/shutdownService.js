@@ -2,6 +2,7 @@ function createShutdownHandler({
   runBackup,
   waitForOffsiteIdle,
   stopAccepting,
+  onAfterBackup,
   log,
   logError,
   exit,
@@ -46,6 +47,14 @@ function createShutdownHandler({
       logError('[shutdown] waiting for offsite copy failed:', e);
     } finally {
       clearTimeout(timer);
+    }
+
+    if (typeof onAfterBackup === 'function') {
+      try {
+        await onAfterBackup();
+      } catch (e) {
+        logError('[shutdown] onAfterBackup failed:', e);
+      }
     }
 
     exit(ok ? 0 : 1);

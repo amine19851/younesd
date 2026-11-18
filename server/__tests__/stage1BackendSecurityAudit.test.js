@@ -147,9 +147,10 @@ describe('Stage 1 Audit Fixes: Backend Security, RBAC, SSRF & Data Integrity', (
 
       const info = db
         .prepare(
-          'INSERT INTO app_users (username, password_hash, role, status) VALUES (?, ?, ?, ?)'
+          `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+           VALUES (?, ?, '!bcrypt-only!', ?, 1, 1, datetime('now'))`
         )
-        .run(`valid_u_${Date.now()}`, 'hash', 'cashier', 'active');
+        .run(`valid_u_${Date.now()}`, `valid_u_${Date.now()}`, 'hash');
 
       const badUpdateStatus = await request(app)
         .put(`/api/users/${info.lastInsertRowid}`)

@@ -6,6 +6,8 @@ const fs = require('fs');
 const https = require('https');
 const http = require('http');
 const url = require('url');
+const dns = require('dns');
+const net = require('net');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const { db } = require('../db');
@@ -140,6 +142,62 @@ async function searchDuckDuckGoImage(query) {
 const MAX_IMAGE_REDIRECTS = 3;
 const MAX_IMAGE_DOWNLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 
+function isPrivateOrReservedIpv4(ip) {
+  const ipv4Match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4Match) return true;
+  const parts = ipv4Match.slice(1).map(Number);
+  if (parts.some(n => Number.isNaN(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) || // CGNAT
+    (a === 169 && b === 254) || // Link-local / Metadata
+    (a === 172 && b >= 16 && b <= 31) || // RFC1918
+    (a === 192 && b === 168) || // RFC1918
+    a >= 224 // Multicast / Reserved
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isPrivateOrReservedIp(ip) {
+  if (!ip || typeof ip !== 'string') return true;
+  const clean = ip.split('%')[0].toLowerCase();
+  const ipVersion = net.isIP(clean);
+  if (ipVersion === 4) {
+    return isPrivateOrReservedIpv4(clean);
+  }
+  if (ipVersion === 6) {
+    if (clean === '::' || clean === '::1' || clean === '0:0:0:0:0:0:0:1') return true;
+    // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+    if (clean.startsWith('::ffff:')) {
+      const suffix = clean.slice(7);
+      if (suffix.includes('.')) {
+        return isPrivateOrReservedIpv4(suffix);
+      }
+      const hexGroups = suffix.split(':');
+      if (hexGroups.length === 2) {
+        const hi = parseInt(hexGroups[0], 16);
+        const lo = parseInt(hexGroups[1], 16);
+        if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+          const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+          return isPrivateOrReservedIpv4(ipv4);
+        }
+      }
+      return true;
+    }
+    const firstWord = parseInt(clean.split(':')[0] || '0', 16);
+    if ((firstWord & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((firstWord & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((firstWord & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    return false;
+  }
+  return true;
+}
+
 function isSafeExternalUrl(fileUrl) {
   if (!fileUrl || typeof fileUrl !== 'string') return false;
   let parsed;
@@ -149,34 +207,53 @@ function isSafeExternalUrl(fileUrl) {
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  const hostname = (parsed.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = (parsed.hostname || '')
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   if (!hostname) return false;
   if (
     hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
     hostname === '0.0.0.0' ||
-    hostname === '::1' ||
-    hostname === '0:0:0:0:0:0:0:1' ||
     hostname.endsWith('.local') ||
-    hostname.endsWith('.internal')
+    hostname.endsWith('.internal') ||
+    hostname.endsWith('.arpa')
   ) {
     return false;
   }
-  // Check IPv4 private / loopback / link-local ranges
-  const ipv4Match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const [, a, b] = ipv4Match.map(Number);
-    if (
-      a === 127 ||
-      a === 10 ||
-      a === 0 ||
-      (a === 169 && b === 254) ||
-      (a === 192 && b === 168) ||
-      (a === 172 && b >= 16 && b <= 31)
-    ) {
-      return false;
-    }
+  // Reject non-canonical numeric/hex/octal hostnames (e.g. 2130706433, 0x7f000001, 0177.0.0.1)
+  if (/^(0x[0-9a-f]+|\d+)$/i.test(hostname)) {
+    return false;
+  }
+  if (/^\d+(\.\d+){1,3}$/.test(hostname)) {
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) return false;
+    const segments = hostname.split('.');
+    if (segments.some(s => s.length > 1 && s.startsWith('0'))) return false;
+    return !isPrivateOrReservedIpv4(hostname);
+  }
+  if (net.isIP(hostname) !== 0) {
+    return !isPrivateOrReservedIp(hostname);
   }
   return true;
+}
+
+function ssrfSafeLookup(hostname, options, callback) {
+  const opts = typeof options === 'object' && options !== null ? { ...options } : {};
+  dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
+    if (err) return callback(err);
+    if (!Array.isArray(addresses) || addresses.length === 0) {
+      return callback(new Error('DNS resolution returned no addresses'));
+    }
+    const unsafe = addresses.find(a => isPrivateOrReservedIp(a.address));
+    if (unsafe) {
+      return callback(new Error('Resolved IP blocked (SSRF protection)'));
+    }
+    if (opts.all) {
+      return callback(null, addresses);
+    }
+    return callback(null, addresses[0].address, addresses[0].family);
+  });
 }
 
 function downloadFile(fileUrl, outputPath, redirectCount = 0) {
@@ -188,27 +265,32 @@ function downloadFile(fileUrl, outputPath, redirectCount = 0) {
       return reject(new Error('Unsafe or internal image URL blocked (SSRF protection)'));
     }
 
-    const parsedUrl = url.parse(fileUrl);
+    const parsedUrl = new URL(fileUrl);
     const requester = parsedUrl.protocol === 'https:' ? https : http;
 
     const options = {
+      lookup: ssrfSafeLookup,
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36',
-        Referer: parsedUrl.protocol + '//' + parsedUrl.host,
+        Referer: `${parsedUrl.protocol}//${parsedUrl.host}`,
       },
       timeout: 10000,
     };
 
     const req = requester
       .get(fileUrl, options, res => {
-        if (res.statusCode === 301 || res.statusCode === 302) {
-          let redirectUrl = res.headers.location;
-          if (!redirectUrl) {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+          const location = res.headers.location;
+          res.resume();
+          if (!location) {
             return reject(new Error('Redirect response missing Location header'));
           }
-          if (!redirectUrl.startsWith('http')) {
-            redirectUrl = `${parsedUrl.protocol}//${parsedUrl.host}${redirectUrl}`;
+          let redirectUrl;
+          try {
+            redirectUrl = new URL(location, fileUrl).toString();
+          } catch {
+            return reject(new Error('Invalid redirect Location header'));
           }
           downloadFile(redirectUrl, outputPath, redirectCount + 1)
             .then(resolve)
@@ -217,12 +299,14 @@ function downloadFile(fileUrl, outputPath, redirectCount = 0) {
         }
 
         if (res.statusCode !== 200) {
+          res.resume();
           reject(new Error(`Failed to download image. Status code: ${res.statusCode}`));
           return;
         }
 
         const contentType = res.headers['content-type'] || '';
         if (!contentType.startsWith('image/')) {
+          res.resume();
           reject(new Error(`Invalid content-type: ${contentType}`));
           return;
         }
@@ -1266,4 +1350,4 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
   }
 });
 
-module.exports = { router, setIo, isSafeExternalUrl, downloadFile };
+module.exports = { router, setIo, isSafeExternalUrl, downloadFile, ssrfSafeLookup };

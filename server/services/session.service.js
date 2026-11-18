@@ -65,10 +65,41 @@ function revokeUserSessions(db, userId, exceptToken = null) {
     .run(now, userId);
 }
 
+function extractSessionTokenFromCookie(cookieHeader) {
+  if (!cookieHeader || typeof cookieHeader !== 'string') return undefined;
+  const cookies = cookieHeader.split(';').map(c => c.trim());
+  const sessionCookie = cookies.find(c => c.startsWith('session_token='));
+  return sessionCookie ? sessionCookie.split('=')[1] : undefined;
+}
+
+function isHttpsRequest(req) {
+  if (!req) return false;
+  if (req.secure === true) return true;
+  const forwardedProto = req.headers?.['x-forwarded-proto'];
+  if (!forwardedProto) return false;
+  const firstProto = String(forwardedProto).split(',')[0].trim().toLowerCase();
+  return firstProto === 'https';
+}
+
+function getSessionCookieOptions(req, expiresAt = undefined) {
+  const opts = {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: isHttpsRequest(req),
+  };
+  if (expiresAt !== undefined) {
+    opts.expires = new Date(expiresAt);
+  }
+  return opts;
+}
+
 module.exports = {
   createSession,
   touchSession,
   validateSession,
   revokeSession,
   revokeUserSessions,
+  extractSessionTokenFromCookie,
+  isHttpsRequest,
+  getSessionCookieOptions,
 };

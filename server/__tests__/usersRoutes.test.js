@@ -12,7 +12,10 @@ app.use('/api', usersRoutes);
 describe('Users API (usersRoutes)', () => {
   beforeEach(() => {
     // Clear non-admin users before each test
-    db.prepare('DELETE FROM app_users WHERE username != ?').run('admin');
+    db.prepare('DELETE FROM sessions WHERE user_id != 1').run();
+    db.prepare('DELETE FROM users WHERE (username IS NULL OR username != ?) AND id != 1').run(
+      'admin'
+    );
   });
 
   it('GET /api/users should return a list of users', async () => {
@@ -35,18 +38,21 @@ describe('Users API (usersRoutes)', () => {
     expect(res.body.id).toBeDefined();
 
     // Verify in db
-    const user = db.prepare('SELECT * FROM app_users WHERE username = ?').get('testcashier');
+    const user = db
+      .prepare(
+        `SELECT u.*, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id WHERE u.username = ?`
+      )
+      .get('testcashier');
     expect(user).toBeDefined();
     expect(user.role).toBe('cashier');
-    expect(user.must_change_password).toBe(1);
+    expect(user.must_change_credentials).toBe(1);
   });
 
   it('POST /api/users should reject duplicate username', async () => {
-    db.prepare('INSERT INTO app_users (username, password_hash, role) VALUES (?, ?, ?)').run(
-      'duplicate',
-      'hash',
-      'cashier'
-    );
+    db.prepare(
+      `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+       VALUES (?, ?, '!bcrypt-only!', ?, 1, 1, datetime('now'))`
+    ).run('duplicate', 'duplicate', 'hash');
 
     const res = await request(app).post('/api/users').send({
       username: 'duplicate',
@@ -58,8 +64,11 @@ describe('Users API (usersRoutes)', () => {
 
   it('PUT /api/users/:id should update user properties', async () => {
     const info = db
-      .prepare('INSERT INTO app_users (username, password_hash, role) VALUES (?, ?, ?)')
-      .run('editme', 'hash', 'cashier');
+      .prepare(
+        `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+         VALUES (?, ?, '!bcrypt-only!', ?, 1, 1, datetime('now'))`
+      )
+      .run('editme', 'editme', 'hash');
     const newId = info.lastInsertRowid;
 
     const res = await request(app).put(`/api/users/${newId}`).send({
@@ -70,15 +79,22 @@ describe('Users API (usersRoutes)', () => {
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
 
-    const user = db.prepare('SELECT * FROM app_users WHERE id = ?').get(newId);
+    const user = db
+      .prepare(
+        `SELECT u.*, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?`
+      )
+      .get(newId);
     expect(user.role).toBe('manager');
-    expect(user.status).toBe('inactive');
+    expect(user.is_active).toBe(0);
   });
 
   it('PUT /api/users/:id should reset password', async () => {
     const info = db
-      .prepare('INSERT INTO app_users (username, password_hash, role) VALUES (?, ?, ?)')
-      .run('resetme', 'oldhash', 'cashier');
+      .prepare(
+        `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+         VALUES (?, ?, '!bcrypt-only!', ?, 1, 1, datetime('now'))`
+      )
+      .run('resetme', 'resetme', 'oldhash');
     const newId = info.lastInsertRowid;
 
     const res = await request(app).put(`/api/users/${newId}`).send({
@@ -89,22 +105,25 @@ describe('Users API (usersRoutes)', () => {
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
 
-    const user = db.prepare('SELECT * FROM app_users WHERE id = ?').get(newId);
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(newId);
     expect(user.password_hash).not.toBe('oldhash');
-    expect(user.must_change_password).toBe(1);
+    expect(user.must_change_credentials).toBe(1);
   });
 
   it('DELETE /api/users/:id should delete a user', async () => {
     const info = db
-      .prepare('INSERT INTO app_users (username, password_hash, role) VALUES (?, ?, ?)')
-      .run('deleteme', 'hash', 'cashier');
+      .prepare(
+        `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+         VALUES (?, ?, '!bcrypt-only!', ?, 1, 1, datetime('now'))`
+      )
+      .run('deleteme', 'deleteme', 'hash');
     const newId = info.lastInsertRowid;
 
     const res = await request(app).delete(`/api/users/${newId}`);
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
 
-    const user = db.prepare('SELECT * FROM app_users WHERE id = ?').get(newId);
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(newId);
     expect(user).toBeUndefined();
   });
 
@@ -135,8 +154,11 @@ describe('Users API (usersRoutes)', () => {
 
     it('PUT /api/users/:id should update password without forcing change', async () => {
       const info = db
-        .prepare('INSERT INTO app_users (username, password_hash, role) VALUES (?, ?, ?)')
-        .run('testforce', 'hash', 'cashier');
+        .prepare(
+          `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+           VALUES (?, ?, '!bcrypt-only!', ?, 1, 1, datetime('now'))`
+        )
+        .run('testforce', 'testforce', 'hash');
       const newId = info.lastInsertRowid;
 
       const res = await request(app).put(`/api/users/${newId}`).send({
@@ -167,13 +189,13 @@ describe('Users API (usersRoutes)', () => {
       });
 
       // Temporary inject UID 999 for test logic matching
-      db.prepare('UPDATE app_users SET id = 999 WHERE id = ?').run(setup.body.id);
+      db.prepare('UPDATE users SET id = 999 WHERE id = ?').run(setup.body.id);
 
       const res = await request(app).delete('/api/users/999');
       expect(res.status).toBe(400);
       expect(res.body.error).toBe('Cannot delete your own account');
 
-      db.prepare('DELETE FROM app_users WHERE id = 999').run();
+      db.prepare('DELETE FROM users WHERE id = 999').run();
     });
   });
 });

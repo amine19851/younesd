@@ -1,0 +1,219 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import vm from 'vm';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+const {
+  getOrCreateDesktopJwtSecret,
+  getSecretPath,
+  getEncryptedSecretPath,
+} = require('../electron-secret-helper.cjs');
+
+describe('Wave 1 Electron safeStorage & BrowserWindow Security Hardening', () => {
+  let tempDir;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superpos-elec-sec-'));
+  });
+
+  afterEach(() => {
+    if (tempDir && fs.existsSync(tempDir)) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  const mockSafeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: s => Buffer.from('ENC:' + Buffer.from(s, 'utf8').toString('base64'), 'utf8'),
+    decryptString: buf => {
+      const text = buf.toString('utf8');
+      if (!text.startsWith('ENC:')) throw new Error('Corrupt ciphertext');
+      return Buffer.from(text.slice(4), 'base64').toString('utf8');
+    },
+  };
+
+  it('stores encrypted secret via safeStorage and migrates plaintext jwt.key securely', () => {
+    const legacyPlain = getOrCreateDesktopJwtSecret(tempDir);
+    expect(fs.existsSync(getSecretPath(tempDir))).toBe(true);
+    expect(fs.existsSync(getEncryptedSecretPath(tempDir))).toBe(false);
+
+    // Next call with safeStorage migrates legacy key to jwt.key.enc and removes plaintext jwt.key
+    const migratedSecret = getOrCreateDesktopJwtSecret(tempDir, { safeStorage: mockSafeStorage });
+    expect(migratedSecret).toBe(legacyPlain);
+    expect(fs.existsSync(getEncryptedSecretPath(tempDir))).toBe(true);
+    expect(fs.existsSync(getSecretPath(tempDir))).toBe(false);
+
+    // Subsequent reads return exact same decrypted secret
+    const secondRead = getOrCreateDesktopJwtSecret(tempDir, { safeStorage: mockSafeStorage });
+    expect(secondRead).toBe(legacyPlain);
+  });
+
+  it('fails closed if jwt.key.enc is corrupted under safeStorage', () => {
+    const encPath = getEncryptedSecretPath(tempDir);
+    fs.mkdirSync(path.dirname(encPath), { recursive: true });
+    fs.writeFileSync(encPath, 'CORRUPT_DATA');
+
+    expect(() => getOrCreateDesktopJwtSecret(tempDir, { safeStorage: mockSafeStorage })).toThrow(
+      /Failed to read or decrypt desktop JWT secret/
+    );
+  });
+
+  it('falls back gracefully when safeStorage encryption is unavailable and creates nested dir', () => {
+    const unavailableStorage = { isEncryptionAvailable: () => false };
+    const nestedDir = path.join(tempDir, 'nested', 'secrets');
+    const secret = getOrCreateDesktopJwtSecret(nestedDir, { safeStorage: unavailableStorage });
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(fs.existsSync(getSecretPath(nestedDir))).toBe(true);
+    expect(fs.existsSync(getEncryptedSecretPath(nestedDir))).toBe(false);
+  });
+
+  it('configures sandbox: true, window open handler, navigation lock, and shell.openExternal allowlist', async () => {
+    const electronMainPath = path.resolve(process.cwd(), 'electron-main.cjs');
+    const mainRequire = createRequire(electronMainPath);
+    const code = fs.readFileSync(electronMainPath, 'utf8');
+
+    let capturedWindowOptions = null;
+    let windowOpenHandler = null;
+    const wcEvents = {};
+    let permHandler = null;
+    const openExternalMock = vi.fn(() => Promise.resolve());
+
+    class MockBrowserWindow {
+      constructor(opts) {
+        capturedWindowOptions = opts;
+        this.webContents = {
+          openDevTools: vi.fn(),
+          setWindowOpenHandler: fn => {
+            windowOpenHandler = fn;
+          },
+          on: (evt, fn) => {
+            wcEvents[evt] = fn;
+          },
+          session: {
+            clearStorageData: vi.fn(() => Promise.resolve()),
+          },
+        };
+      }
+      loadURL = vi.fn();
+      once = vi.fn();
+      on = vi.fn();
+      show = vi.fn();
+      maximize = vi.fn();
+      isDestroyed = () => false;
+      static getAllWindows() {
+        return [];
+      }
+    }
+
+    const sandbox = {
+      require: id => {
+        if (id === 'electron') {
+          return {
+            app: {
+              isPackaged: true,
+              getPath: () => tempDir,
+              requestSingleInstanceLock: () => true,
+              whenReady: () => Promise.resolve(),
+              on: vi.fn(),
+              quit: vi.fn(),
+            },
+            BrowserWindow: MockBrowserWindow,
+            ipcMain: { on: vi.fn() },
+            safeStorage: mockSafeStorage,
+            shell: { openExternal: openExternalMock },
+            session: {
+              defaultSession: {
+                setPermissionRequestHandler: fn => {
+                  permHandler = fn;
+                },
+              },
+            },
+          };
+        }
+        if (id === 'child_process') {
+          return {
+            spawn: vi.fn(() => ({
+              stdout: null,
+              stderr: null,
+              on: vi.fn(),
+              once: vi.fn(),
+              kill: vi.fn(),
+              exitCode: null,
+            })),
+          };
+        }
+        if (id === 'http') {
+          return {
+            get: vi.fn((_u, cb) => {
+              cb({ statusCode: 200 });
+              return { on: vi.fn(), setTimeout: vi.fn(), destroy: vi.fn() };
+            }),
+          };
+        }
+        if (id === 'electron-updater') throw new Error('not installed');
+        if (id.startsWith('./') || id.startsWith('../')) return mainRequire(id);
+        return require(id);
+      },
+      process: {
+        ...process,
+        env: { PORT: '3000' },
+        resourcesPath: tempDir,
+      },
+      __dirname: process.cwd(),
+      __filename: electronMainPath,
+      console,
+      setTimeout,
+      clearTimeout,
+      Buffer,
+      URL,
+      Promise,
+      encodeURIComponent,
+    };
+
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+
+    expect(capturedWindowOptions.webPreferences.sandbox).toBe(true);
+    expect(capturedWindowOptions.webPreferences.nodeIntegration).toBe(false);
+    expect(capturedWindowOptions.webPreferences.contextIsolation).toBe(true);
+
+    // Safe local print & customer display popups allowed with hardened options
+    expect(windowOpenHandler({ url: 'about:blank' }).action).toBe('allow');
+    expect(windowOpenHandler({ url: 'http://127.0.0.1:3000/customer-display' }).action).toBe(
+      'allow'
+    );
+
+    // WhatsApp links delegated to shell.openExternal and denied as popup BrowserWindow
+    expect(windowOpenHandler({ url: 'https://wa.me/213550112233' }).action).toBe('deny');
+    expect(openExternalMock).toHaveBeenCalledWith('https://wa.me/213550112233');
+
+    // Untrusted external URL denied without shell.openExternal
+    openExternalMock.mockClear();
+    expect(windowOpenHandler({ url: 'https://evil.example/phish' }).action).toBe('deny');
+    expect(openExternalMock).not.toHaveBeenCalled();
+
+    // Navigation & webview guards
+    const navPrevent = vi.fn();
+    wcEvents['will-navigate']({ preventDefault: navPrevent }, 'https://evil.example/redirect');
+    expect(navPrevent).toHaveBeenCalledTimes(1);
+
+    const webviewPrevent = vi.fn();
+    wcEvents['will-attach-webview']({ preventDefault: webviewPrevent });
+    expect(webviewPrevent).toHaveBeenCalledTimes(1);
+
+    // Permission handler
+    const permCb = vi.fn();
+    permHandler({ getURL: () => 'http://127.0.0.1:3000/' }, 'media', permCb);
+    expect(permCb).toHaveBeenCalledWith(true);
+
+    const permDenyCb = vi.fn();
+    permHandler({ getURL: () => 'https://evil.example/' }, 'geolocation', permDenyCb);
+    expect(permDenyCb).toHaveBeenCalledWith(false);
+  });
+});

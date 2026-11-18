@@ -56,11 +56,6 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       return await readFailure(res);
     }
     const body = (await res.json()) as { user: CurrentUser };
-    try {
-      sessionStorage.setItem('current_pin_temp', pin);
-    } catch {
-      // ignore
-    }
     set({ currentUser: body.user });
     if (!body.user.mustChangeCredentials) {
       import('../db/outbox').then(({ resumeBlockedItems }) => {
@@ -81,11 +76,6 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
       return await readFailure(res);
     }
     const body = (await res.json()) as { user: CurrentUser };
-    try {
-      sessionStorage.setItem('current_pin_temp', pin);
-    } catch {
-      // ignore
-    }
     set({ currentUser: body.user });
     if (!body.user.mustChangeCredentials) {
       import('../db/outbox').then(({ resumeBlockedItems }) => {
@@ -116,11 +106,6 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
   },
 
   logout: async () => {
-    try {
-      sessionStorage.removeItem('current_pin_temp');
-    } catch {
-      // ignore
-    }
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
     set({ currentUser: null });
   },

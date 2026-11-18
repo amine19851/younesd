@@ -48,16 +48,17 @@ describe('Hardware Routes (ESC/POS & Drawer Kick)', () => {
     });
 
     // 3. Create test cashier/admin user & login to obtain JWT token
-    db.prepare('DELETE FROM app_users').run();
+    db.prepare('DELETE FROM sessions').run();
+    db.prepare('DELETE FROM users WHERE id != 1').run();
     const bcrypt = require('bcryptjs');
     const hash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
     db.prepare(
       `
-      INSERT INTO app_users 
-      (username, password_hash, role, display_name, status, must_change_password)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO users
+      (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials)
+      VALUES (?, ?, '!bcrypt-only!', ?, 1, 1, datetime('now'), 0)
     `
-    ).run('cashier1', hash, 'cashier', 'Cashier User', 'active', 0);
+    ).run('Cashier User', 'cashier1', hash);
 
     const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',

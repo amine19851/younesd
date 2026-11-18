@@ -18,6 +18,13 @@ function getSecretPath(userDataDir) {
   return path.join(userDataDir, 'secrets', 'jwt.key');
 }
 
+function getEncryptedSecretPath(userDataDir) {
+  if (!userDataDir || typeof userDataDir !== 'string') {
+    throw new Error('userDataDir must be a non-empty string');
+  }
+  return path.join(userDataDir, 'secrets', 'jwt.key.enc');
+}
+
 /**
  * Validates a secret string.
  * Must be a 64-character hexadecimal string after trimming whitespace.
@@ -36,29 +43,7 @@ function validateSecret(raw) {
   return trimmed;
 }
 
-/**
- * Obtains or creates a persistent JWT secret for packaged desktop execution.
- * Fails closed on any error; never falls back to an unpersisted ephemeral key.
- *
- * @param {string} userDataDir - Base Electron userData directory
- * @returns {string} 64-character hex JWT secret
- */
-function getOrCreateDesktopJwtSecret(userDataDir) {
-  const keyPath = getSecretPath(userDataDir);
-  const secretsDir = path.dirname(keyPath);
-
-  // 1. Try to read existing key first
-  try {
-    const existing = fs.readFileSync(keyPath, 'utf8');
-    return validateSecret(existing);
-  } catch (err) {
-    if (err.code !== 'ENOENT') {
-      // Unreadable, permission denied, or other filesystem failure -> fail closed
-      throw new Error(`Failed to read existing desktop JWT secret at ${keyPath}: ${err.message}`);
-    }
-  }
-
-  // 2. Key genuinely does not exist (ENOENT): create directory and generate key
+function ensureSecretsDir(secretsDir) {
   try {
     if (!fs.existsSync(secretsDir)) {
       fs.mkdirSync(secretsDir, { recursive: true, mode: 0o700 });
@@ -66,16 +51,105 @@ function getOrCreateDesktopJwtSecret(userDataDir) {
   } catch (dirErr) {
     throw new Error(`Failed to create secrets directory at ${secretsDir}: ${dirErr.message}`);
   }
+}
 
+/**
+ * Obtains or creates a persistent JWT secret for packaged desktop execution.
+ * Uses Electron safeStorage (DPAPI on Windows) when available, and keeps plain file
+ * mode for headless Node/test verification scripts. Fails closed on errors.
+ *
+ * @param {string} userDataDir - Base Electron userData directory
+ * @param {{ safeStorage?: { isEncryptionAvailable?: () => boolean, encryptString: (s: string) => Buffer, decryptString: (b: Buffer) => string } }} [options]
+ * @returns {string} 64-character hex JWT secret
+ */
+function getOrCreateDesktopJwtSecret(userDataDir, options = {}) {
+  const keyPath = getSecretPath(userDataDir);
+  const encPath = getEncryptedSecretPath(userDataDir);
+  const secretsDir = path.dirname(keyPath);
+  const safeStorage = options && options.safeStorage;
+  const canEncrypt =
+    safeStorage &&
+    typeof safeStorage.isEncryptionAvailable === 'function' &&
+    safeStorage.isEncryptionAvailable() &&
+    typeof safeStorage.encryptString === 'function' &&
+    typeof safeStorage.decryptString === 'function';
+
+  // Encrypted DPAPI / Keychain path when running under Electron safeStorage
+  if (canEncrypt) {
+    try {
+      const encBuf = fs.readFileSync(encPath);
+      return validateSecret(safeStorage.decryptString(encBuf));
+    } catch (encErr) {
+      if (encErr.code !== 'ENOENT') {
+        throw new Error(
+          `Failed to read or decrypt desktop JWT secret at ${encPath}: ${encErr.message}`
+        );
+      }
+    }
+
+    ensureSecretsDir(secretsDir);
+
+    // Migrate legacy plaintext jwt.key if present
+    let secretToStore = null;
+    try {
+      const legacyPlain = fs.readFileSync(keyPath, 'utf8');
+      secretToStore = validateSecret(legacyPlain);
+    } catch (legacyErr) {
+      if (legacyErr.code !== 'ENOENT') {
+        throw new Error(
+          `Failed to read legacy desktop JWT secret at ${keyPath}: ${legacyErr.message}`
+        );
+      }
+    }
+
+    if (!secretToStore) {
+      secretToStore = crypto.randomBytes(32).toString('hex');
+    }
+
+    try {
+      const encryptedBlob = safeStorage.encryptString(secretToStore);
+      fs.writeFileSync(encPath, encryptedBlob, { flag: 'wx', mode: 0o600 });
+      try {
+        if (fs.existsSync(keyPath)) fs.unlinkSync(keyPath);
+      } catch {
+        /* best effort plaintext removal after encrypted persist */
+      }
+      return secretToStore;
+    } catch (writeErr) {
+      if (writeErr.code === 'EEXIST') {
+        try {
+          const encBuf = fs.readFileSync(encPath);
+          return validateSecret(safeStorage.decryptString(encBuf));
+        } catch (readErr) {
+          throw new Error(
+            `Encrypted desktop JWT secret already existed but could not be read: ${readErr.message}`
+          );
+        }
+      }
+      throw new Error(
+        `Failed to persist encrypted desktop JWT secret to ${encPath}: ${writeErr.message}`
+      );
+    }
+  }
+
+  // Fallback / headless Node file store (<userData>/secrets/jwt.key)
+  try {
+    const existing = fs.readFileSync(keyPath, 'utf8');
+    return validateSecret(existing);
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      throw new Error(`Failed to read existing desktop JWT secret at ${keyPath}: ${err.message}`);
+    }
+  }
+
+  ensureSecretsDir(secretsDir);
   const generatedKey = crypto.randomBytes(32).toString('hex');
 
-  // 3. Exclusive write (flag 'wx') with requested 0600 mode
   try {
     fs.writeFileSync(keyPath, generatedKey + '\n', { flag: 'wx', mode: 0o600 });
     return generatedKey;
   } catch (writeErr) {
     if (writeErr.code === 'EEXIST') {
-      // Collision / race: read and validate the existing key
       try {
         const existing = fs.readFileSync(keyPath, 'utf8');
         return validateSecret(existing);
@@ -91,6 +165,7 @@ function getOrCreateDesktopJwtSecret(userDataDir) {
 
 module.exports = {
   getSecretPath,
+  getEncryptedSecretPath,
   validateSecret,
   getOrCreateDesktopJwtSecret,
 };

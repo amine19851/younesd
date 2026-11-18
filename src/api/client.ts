@@ -253,8 +253,23 @@ export const DocumentsAPI = {
   cancel: cancelInvoiceApi,
 };
 
+export interface AdminUserRecord {
+  id: number;
+  username: string;
+  display_name: string;
+  fullName: string;
+  role: 'admin' | 'manager' | 'cashier';
+  roleId: number;
+  status: 'active' | 'inactive';
+  isActive: number | boolean;
+  must_change_password?: number | boolean;
+  mustChangeCredentials?: number | boolean;
+  hasPin?: number | boolean;
+  createdAt?: string;
+}
+
 export const UsersAPI = {
-  getAll: () => apiFetch<unknown[]>('/api/users'),
+  getAll: () => apiFetch<AdminUserRecord[]>('/api/users'),
   create: (body: Record<string, unknown>) =>
     apiFetch<{ success: boolean; id: number }>('/api/users', {
       method: 'POST',

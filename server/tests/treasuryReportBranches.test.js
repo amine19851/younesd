@@ -52,9 +52,22 @@ describe('Treasury and Report Branches Coverage', () => {
       }
     });
 
-    const admin = db.prepare("SELECT * FROM app_users WHERE role = 'admin' LIMIT 1").get();
+    const admin = db
+      .prepare(
+        `SELECT u.id, u.username, u.full_name, u.token_version, r.name AS role
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE r.name = 'admin' LIMIT 1`
+      )
+      .get();
     token = jwt.sign(
-      { id: admin.id, username: admin.username, role: admin.role },
+      {
+        id: admin.id,
+        uid: admin.id,
+        username: admin.username || admin.full_name,
+        role: admin.role,
+        tokenVersion: admin.token_version,
+      },
       process.env.JWT_SECRET,
       { expiresIn: '1d' }
     );

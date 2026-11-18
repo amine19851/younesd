@@ -67,6 +67,18 @@ function openShift(db, actor, openingFloatCents, opts = {}) {
  * @param {{ clock?: () => Date, idGenerator?: () => string }} [opts]
  * @returns {{ ok: true } | { ok: false, code: 'FORBIDDEN' | 'SHIFT_NOT_OPEN' }}
  */
+function canAccessOtherCashierShift(actor) {
+  const roleName = typeof actor?.role === 'string' ? actor.role : actor?.role?.name;
+  return roleName === 'admin' || roleName === 'manager';
+}
+
+function isShiftOwnerOrSupervisor(shift, actor) {
+  if (canAccessOtherCashierShift(actor)) return true;
+  const actorId = actor?.id ?? actor?.uid;
+  if (actorId === undefined || actorId === null) return false;
+  return Number(shift.cashier_user_id) === Number(actorId);
+}
+
 function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {}) {
   if (typeof type !== 'string' || !['cash_in', 'cash_out'].includes(type)) {
     throw new InvalidInputError('INVALID_TYPE', ['cash_in', 'cash_out']);
@@ -80,6 +92,7 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
   const repo = new ShiftsRepository(db);
   const shift = repo.findById(shiftId);
   if (!shift || shift.status !== 'open') return { ok: false, code: 'SHIFT_NOT_OPEN' };
+  if (!isShiftOwnerOrSupervisor(shift, actor)) return { ok: false, code: 'FORBIDDEN' };
 
   if (type === 'cash_out') {
     const openingFloat = shift.opening_float_cents || 0;
@@ -125,6 +138,7 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
   const run = db.transaction(() => {
     const shift = repo.findById(shiftId);
     if (!shift) return { ok: false, code: 'SHIFT_NOT_FOUND' };
+    if (!isShiftOwnerOrSupervisor(shift, actor)) return { ok: false, code: 'FORBIDDEN' };
 
     openingFloatCents = shift.opening_float_cents;
 

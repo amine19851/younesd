@@ -15,7 +15,8 @@ const shiftRouter = Router();
 
 shiftRouter.get('/current', requireAuth, (req, res) => {
   const repo = new (require('../repositories/shifts.repository').ShiftsRepository)(db);
-  const shift = repo.findOpenShiftForCashier(req.user.id);
+  const actorId = req.user.id ?? req.user.uid;
+  const shift = actorId ? repo.findOpenShiftForCashier(actorId) : null;
   if (!shift) return res.json({ shift: null });
   res.json({
     shift: {
