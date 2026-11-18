@@ -5,6 +5,8 @@ const crypto = require('crypto');
 const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
+const { toCents, addCents, mulCents } = require('../money');
+const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
 const { requireRole } = require('../middleware/auth');
 
 const { createBackup, logError, getBackupStatus } = require('../services/backupService');
@@ -186,11 +188,45 @@ router.get('/settings', (req, res) => {
   }
 });
 
+const BOOLEAN_POLICY_KEYS = new Set([
+  'requirePinForVoid',
+  'enforceShiftBalance',
+  'enforceOpenShift',
+]);
+
 // 2. Update settings
 router.post('/settings', requireRole('admin'), (req, res) => {
   const settingsToUpdate = req.body;
   try {
     const ignoredKeys = [];
+    for (const [key, value] of Object.entries(settingsToUpdate || {})) {
+      if (key === 'lockDate') {
+        const str = value === null || value === undefined ? '' : String(value).trim();
+        if (str !== '') {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+            return res.status(400).json({
+              success: false,
+              code: 'INVALID_LOCK_DATE',
+              error: 'صيغة تاريخ الإقفال غير صالحة، يجب أن تكون YYYY-MM-DD',
+            });
+          }
+          const [y, m, d] = str.split('-').map(Number);
+          const checkDate = new Date(Date.UTC(y, m - 1, d));
+          if (
+            checkDate.getUTCFullYear() !== y ||
+            checkDate.getUTCMonth() + 1 !== m ||
+            checkDate.getUTCDate() !== d
+          ) {
+            return res.status(400).json({
+              success: false,
+              code: 'INVALID_LOCK_DATE',
+              error: 'تاريخ الإقفال غير صحيح',
+            });
+          }
+        }
+      }
+    }
+
     const updateStmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     db.transaction(() => {
       for (const [key, value] of Object.entries(settingsToUpdate)) {
@@ -206,10 +242,8 @@ router.post('/settings', requireRole('admin'), (req, res) => {
           if (!strVal) continue;
         }
 
-        if (key === 'creditMarkupPct') {
-          const oldRow = db
-            .prepare('SELECT value FROM settings WHERE key = ?')
-            .get('creditMarkupPct');
+        if (key === 'creditMarkupPct' || key === 'lockDate') {
+          const oldRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
           const oldVal = oldRow ? oldRow.value : null;
           const actor =
             req.user?.username ||
@@ -218,15 +252,24 @@ router.post('/settings', requireRole('admin'), (req, res) => {
               : 'admin');
           logAudit(
             actor,
-            'UPDATE_CREDIT_MARKUP_SETTING',
+            key === 'lockDate' ? 'UPDATE_LOCK_DATE_SETTING' : 'UPDATE_CREDIT_MARKUP_SETTING',
             'setting',
-            'creditMarkupPct',
+            key,
             { oldValue: oldVal, newValue: value },
             req.ip
           );
         }
 
-        updateStmt.run(key, typeof value === 'string' ? value : JSON.stringify(value));
+        let storedValue;
+        if (key === 'lockDate') {
+          storedValue = value === null || value === undefined ? '' : String(value).trim();
+        } else if (BOOLEAN_POLICY_KEYS.has(key)) {
+          const isTrue = value === true || value === 'true' || value === 1 || value === '1';
+          storedValue = isTrue ? 'true' : 'false';
+        } else {
+          storedValue = typeof value === 'string' ? value : JSON.stringify(value);
+        }
+        updateStmt.run(key, storedValue);
       }
     })();
     const responsePayload = { success: true, message: 'Settings saved successfully' };
@@ -431,12 +474,46 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
 
         const updateWh = db.prepare('UPDATE products SET warehouseStock = 0 WHERE id = ?');
         const updateShop = db.prepare('UPDATE products SET shopStock = 0 WHERE id = ?');
+        let totalFixValueCents = 0;
 
         for (const prod of negativeProducts) {
           const buyCents =
             typeof prod.buyPriceCents === 'number'
               ? prod.buyPriceCents
-              : Math.round((Number(prod.buyPrice) || 0) * 100);
+              : toCents(Number(prod.buyPrice) || 0);
+          if (prod.warehouseStock < 0) {
+            totalFixValueCents = addCents(
+              totalFixValueCents,
+              mulCents(buyCents, Math.abs(prod.warehouseStock))
+            );
+          }
+          if (prod.shopStock < 0) {
+            totalFixValueCents = addCents(
+              totalFixValueCents,
+              mulCents(buyCents, Math.abs(prod.shopStock))
+            );
+          }
+        }
+
+        const fixDoc =
+          totalFixValueCents > 0
+            ? recordInventoryVarianceDocAndLedger(db, {
+                rawValueCents: totalFixValueCents,
+                docPrefix: 'DOC-INV-FIX',
+                voucherType: 'Data Doctor Negative Stock Fix',
+                reference: 'Auto-fix: negative stock',
+                description: 'تصحيح تلقائي للمخزون السالب',
+                metadata: { fixedProductsCount: negativeProducts.length },
+                actorId: req.user?.id ?? null,
+              })
+            : null;
+        const fixVoucherRef = fixDoc?.docId || 'Auto-fix: negative stock';
+
+        for (const prod of negativeProducts) {
+          const buyCents =
+            typeof prod.buyPriceCents === 'number'
+              ? prod.buyPriceCents
+              : toCents(Number(prod.buyPrice) || 0);
 
           if (prod.warehouseStock < 0) {
             dbModule.recordStockLedgerEntry(db, {
@@ -445,7 +522,7 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
               qtyChange: Math.abs(prod.warehouseStock),
               valuationRateCents: buyCents,
               voucherType: 'تصحيح',
-              voucherRef: 'Auto-fix: negative stock',
+              voucherRef: fixVoucherRef,
               createdBy: String(req.user?.id || req.user?.username || 'system'),
             });
             updateWh.run(prod.id);
@@ -457,7 +534,7 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
               qtyChange: Math.abs(prod.shopStock),
               valuationRateCents: buyCents,
               voucherType: 'تصحيح',
-              voucherRef: 'Auto-fix: negative stock',
+              voucherRef: fixVoucherRef,
               createdBy: String(req.user?.id || req.user?.username || 'system'),
             });
             updateShop.run(prod.id);

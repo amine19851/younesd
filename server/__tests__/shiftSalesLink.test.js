@@ -29,6 +29,8 @@ describe('Shift Sales and Cashflow Link', () => {
   });
 
   beforeEach(() => {
+    db.prepare('DELETE FROM document_items').run();
+    db.prepare('DELETE FROM invoice_cancellations').run();
     db.prepare('DELETE FROM ledger').run();
     db.prepare('DELETE FROM documents').run();
     db.prepare('DELETE FROM shift_cash_events').run();

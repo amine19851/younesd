@@ -12,6 +12,7 @@ import { safeBulkPut } from '../../db/repositories/repository';
 import { db } from '../../db/database';
 import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
+import { warehouseEnabled } from '../../shared/config/features';
 import { toCents, fromCents, addCents, mulCents } from '../../core/financial/money';
 
 export const createInventorySlice: StateCreator<
@@ -130,11 +131,12 @@ export const createInventorySlice: StateCreator<
     const poItems: PurchaseOrderItem[] = [];
     const productsToUpdate: Product[] = [];
     const newProductsToCreate: Product[] = [];
+    const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
     const purchaseProductsPayload: Array<{
       productId: string | number;
       qtyAdded: number;
       buyPrice: number;
-      location: 'warehouse';
+      location: 'warehouse' | 'shop';
       batchNumber?: string;
       expiryDate?: string;
     }> = [];
@@ -155,7 +157,9 @@ export const createInventorySlice: StateCreator<
       let assignedBatchNo: string | undefined;
 
       if (existingProduct) {
-        const oldQty = existingProduct.warehouseStock || 0;
+        const oldQty = warehouseEnabled
+          ? existingProduct.warehouseStock || 0
+          : existingProduct.shopStock || 0;
         const oldPrice = existingProduct.buyPrice;
         let newBuyPrice = p.buyPrice;
 
@@ -185,7 +189,7 @@ export const createInventorySlice: StateCreator<
           buyPriceCents: toCents(newBuyPrice),
           sellPrice: p.sellPrice,
           sellPriceCents: toCents(p.sellPrice),
-          warehouseStock: oldQty + qty,
+          ...(warehouseEnabled ? { warehouseStock: oldQty + qty } : { shopStock: oldQty + qty }),
           expiryBatches: newBatches,
         };
         productsToUpdate.push(updatedProduct);
@@ -212,8 +216,8 @@ export const createInventorySlice: StateCreator<
           sellPriceCents: toCents(p.sellPrice),
           wholesalePrice: fromCents(mulCents(toCents(p.sellPrice), 0.9)),
           wholesalePriceCents: mulCents(toCents(p.sellPrice), 0.9),
-          shopStock: 0,
-          warehouseStock: qty,
+          shopStock: warehouseEnabled ? 0 : qty,
+          warehouseStock: warehouseEnabled ? qty : 0,
           minStock: 10,
           expiryBatches: newBatches,
           salesHistory: [],
@@ -244,7 +248,7 @@ export const createInventorySlice: StateCreator<
           productId: resolvedProductId,
           qtyAdded: qty,
           buyPrice: p.buyPrice,
-          location: 'warehouse',
+          location: targetLocation,
           ...(assignedBatchNo ? { batchNumber: assignedBatchNo } : {}),
           ...(p.expiryDate ? { expiryDate: p.expiryDate } : {}),
         });
@@ -302,7 +306,7 @@ export const createInventorySlice: StateCreator<
       payload: {
         idempotencyKey,
         supplierId,
-        location: 'warehouse',
+        location: targetLocation,
         products: purchaseProductsPayload,
       },
       idempotencyKey,

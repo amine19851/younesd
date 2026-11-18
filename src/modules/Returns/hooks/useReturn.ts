@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import { DocumentsAPI, ReturnsAPI, CustomersAPI } from '../../../api/client';
-import { toCents } from '../../../core/financial/money';
+import { fromCents, toCents } from '../../../core/financial/money';
 import {
   type ReturnLineDraft,
   type RefundMethod,
@@ -16,11 +16,24 @@ import type { ErpDocument, Product } from '../../../shared/types';
 
 type SaleCartItem = {
   id: string | number;
+  productId?: string | number;
   name: string;
   qty: number;
   price?: number;
+  priceCents?: number;
   finalPrice?: number;
+  effectiveLineTotalCents?: number;
 };
+
+export function parseSaleTimestampUtc(rawDate?: string): number {
+  if (!rawDate) return Date.now();
+  const s = String(rawDate).trim();
+  if (!s) return Date.now();
+  let iso = s.includes(' ') && !s.includes('T') ? s.replace(' ', 'T') : s;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) iso += 'T00:00:00Z';
+  else if (!iso.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(iso)) iso += 'Z';
+  return new Date(iso).getTime();
+}
 
 type ReturnDetailItem = {
   productId: string | number;
@@ -79,9 +92,9 @@ export function useReturn() {
       try {
         const doc = (await DocumentsAPI.getById(idToLoad)) as ErpDocument;
 
-        // Check 24-hour return window safely
+        // Check 24-hour return window safely (matching server UTC semantics)
         const hasDate = Boolean(doc.date);
-        const saleDate = hasDate ? new Date(doc.date).getTime() : Date.now();
+        const saleDate = hasDate ? parseSaleTimestampUtc(doc.date) : Date.now();
         const now = Date.now();
         const elapsedMs = now - saleDate;
         const isExpired = hasDate
@@ -143,9 +156,12 @@ export function useReturn() {
           throw new Error('فاتورة البيع لا تحتوي على بنود صالحة أو تنسيقها غير معروف');
         }
 
-        // Fetch all documents to calculate prior returns
+        // Fetch all documents to calculate prior active returns (exclude cancelled returns)
         const allDocs = (await DocumentsAPI.getAll()) as ErpDocument[];
-        const returnDocs = allDocs.filter((d: ErpDocument) => d.type === 'return');
+        const returnDocs = allDocs.filter(
+          (d: ErpDocument) =>
+            d.type === 'return' && d.status !== 'cancelled' && d.status !== 'ملغاة'
+        );
 
         const returnedMap: Record<number, number> = {};
 
@@ -181,19 +197,49 @@ export function useReturn() {
           hoursRemaining,
         });
 
-        setLines(
-          cart.map((c: SaleCartItem) => {
-            const returnedQty = returnedMap[Number(c.id)] || 0;
-            const soldQty = Number(c.qty || 0);
-            const price = Number(c.finalPrice ?? c.price ?? 0);
-            return {
-              id: Number(c.id),
+        // Aggregate duplicate cart lines per productId and use effective settled line totals when available
+        const aggregatedByProduct = new Map<
+          number,
+          { id: number; name: string; soldQty: number; totalCents: number }
+        >();
+        for (const c of cart) {
+          const pid = Number(c.productId ?? c.id);
+          if (!Number.isFinite(pid)) continue;
+          const lineQty = Number(c.qty || 0);
+          const lineUnitCents =
+            typeof c.priceCents === 'number'
+              ? c.priceCents
+              : toCents(Number(c.finalPrice ?? c.price ?? 0));
+          const lineTotalCents =
+            typeof c.effectiveLineTotalCents === 'number'
+              ? Math.round(c.effectiveLineTotalCents)
+              : Math.round(lineUnitCents * lineQty);
+          const prev = aggregatedByProduct.get(pid);
+          if (prev) {
+            prev.soldQty += lineQty;
+            prev.totalCents += lineTotalCents;
+          } else {
+            aggregatedByProduct.set(pid, {
+              id: pid,
               name: c.name,
-              soldQty,
+              soldQty: lineQty,
+              totalCents: lineTotalCents,
+            });
+          }
+        }
+
+        setLines(
+          Array.from(aggregatedByProduct.values()).map(agg => {
+            const returnedQty = returnedMap[agg.id] || 0;
+            const unitPriceCents = agg.soldQty > 0 ? Math.round(agg.totalCents / agg.soldQty) : 0;
+            return {
+              id: agg.id,
+              name: agg.name,
+              soldQty: agg.soldQty,
               returnedQty,
-              remaining: Math.max(0, soldQty - returnedQty),
+              remaining: Math.max(0, agg.soldQty - returnedQty),
               qtyToReturn: 0,
-              price,
+              price: fromCents(unitPriceCents),
             };
           })
         );

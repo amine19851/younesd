@@ -11,6 +11,7 @@ describe('Product Batches & FEFO', () => {
   });
 
   beforeEach(() => {
+    db.prepare('DELETE FROM document_items').run();
     db.prepare('DELETE FROM product_batches').run();
     db.prepare('DELETE FROM stock_ledger').run();
     db.prepare('DELETE FROM documents').run();

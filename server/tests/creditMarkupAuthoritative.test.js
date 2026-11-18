@@ -228,9 +228,10 @@ describe('CREDIT-MARKUP-1: Server-Authoritative Credit Markup on Unpaid Principa
     let testCustomerId;
 
     beforeEach(() => {
+      db.prepare("DELETE FROM document_items WHERE document_id LIKE 'DOC-TEST-MKP%'").run();
+      db.prepare('DELETE FROM invoice_cancellations WHERE invoiceId LIKE ?').run('DOC-TEST-MKP%');
       db.prepare('DELETE FROM documents WHERE id LIKE ?').run('DOC-TEST-MKP%');
       db.prepare('DELETE FROM ledger WHERE documentRef LIKE ?').run('DOC-TEST-MKP%');
-      db.prepare('DELETE FROM invoice_cancellations WHERE invoiceId LIKE ?').run('DOC-TEST-MKP%');
       db.prepare('DELETE FROM settings WHERE key = ?').run('creditMarkupPct');
       db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run('creditMarkupPct', '5');
 
@@ -257,6 +258,7 @@ describe('CREDIT-MARKUP-1: Server-Authoritative Credit Markup on Unpaid Principa
 
     afterEach(() => {
       if (testProductId) {
+        db.prepare('DELETE FROM document_items WHERE product_id = ?').run(testProductId);
         db.prepare('DELETE FROM stock_ledger WHERE product_id = ?').run(testProductId);
         db.prepare('DELETE FROM product_daily_sales WHERE productId = ?').run(testProductId);
         db.prepare('DELETE FROM products WHERE id = ?').run(testProductId);

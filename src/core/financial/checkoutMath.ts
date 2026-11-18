@@ -1,4 +1,13 @@
-import { roundMoney, subMoney, addMoney, moneyGt, moneyGte, pctOf } from './money';
+import {
+  roundMoney,
+  subMoney,
+  addMoney,
+  moneyGt,
+  moneyGte,
+  pctOf,
+  toCents,
+  fromCents,
+} from './money';
 
 export interface CheckoutInput {
   cartTotal: number;
@@ -112,8 +121,10 @@ export function calculateCheckout(input: CheckoutInput): CheckoutResult {
       }
 
       // Rule 1 & 2: Markup base = unpaid principal only (remainingToPay)
+      // Round markup to whole dinars to stay aligned with SQLite integer-dinar settlement constraints.
       if (remainingToPay > 0 && safeMarkupPct > 0) {
-        markupAmount = pctOf(remainingToPay, safeMarkupPct);
+        const rawMarkupCents = toCents(pctOf(remainingToPay, safeMarkupPct));
+        markupAmount = fromCents(Math.round(rawMarkupCents / 100) * 100);
       }
 
       effectiveTotal = addMoney(cartTotal, markupAmount);

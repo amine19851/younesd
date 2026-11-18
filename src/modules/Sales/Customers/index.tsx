@@ -39,7 +39,9 @@ export default function CustomersModule({
     return (
       typeof entry.id === 'string' &&
       typeof entry.date === 'string' &&
-      (entry.type === 'credit_sale' || entry.type === 'payment') &&
+      (entry.type === 'credit_sale' ||
+        entry.type === 'payment' ||
+        entry.type === 'return_credit') &&
       typeof entry.amount === 'number' &&
       typeof entry.description === 'string' &&
       typeof entry.balanceAfter === 'number'

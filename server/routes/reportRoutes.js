@@ -316,7 +316,7 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
             profitCents: 0,
           };
         }
-        const qty = Number(it.qty) || 0;
+        const qty = Number(it.returnQty ?? it.qty) || 0;
         const lineRefundCents = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
         const lineCogsCents = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
 

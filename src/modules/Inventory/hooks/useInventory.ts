@@ -8,6 +8,7 @@ import type { Product } from '../../../shared/types';
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
 import { uuid } from '../../../lib/uuid';
+import { warehouseEnabled } from '../../../shared/config/features';
 import { toCents } from '../../../core/financial/money';
 import { calculateInventoryValuation } from '../../../core/financial/inventoryMath';
 import { isLowStock, getProductThreshold } from '../sessions/logic/lowStock';
@@ -240,7 +241,9 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 
     const updated = {
       ...p,
-      warehouseStock: p.warehouseStock + newBatchForm.qty,
+      ...(warehouseEnabled
+        ? { warehouseStock: p.warehouseStock + newBatchForm.qty }
+        : { shopStock: p.shopStock + newBatchForm.qty }),
       expiryBatches: updatedBatches,
     };
 
@@ -285,12 +288,22 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     let newWarehouseStock = p.warehouseStock;
     let newShopStock = p.shopStock;
 
-    if (newWarehouseStock >= deletedQty) {
-      newWarehouseStock -= deletedQty;
+    if (warehouseEnabled) {
+      if (newWarehouseStock >= deletedQty) {
+        newWarehouseStock -= deletedQty;
+      } else {
+        const remainder = deletedQty - newWarehouseStock;
+        newWarehouseStock = 0;
+        newShopStock = Math.max(0, newShopStock - remainder);
+      }
     } else {
-      const remainder = deletedQty - newWarehouseStock;
-      newWarehouseStock = 0;
-      newShopStock = Math.max(0, newShopStock - remainder);
+      if (newShopStock >= deletedQty) {
+        newShopStock -= deletedQty;
+      } else {
+        const remainder = deletedQty - newShopStock;
+        newShopStock = 0;
+        newWarehouseStock = Math.max(0, newWarehouseStock - remainder);
+      }
     }
 
     const updated = {

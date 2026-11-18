@@ -3,8 +3,15 @@ const { requireRole } = require('../middleware/auth');
 const dbModule = require('../db');
 const { db } = dbModule;
 const { logAudit } = require('../services/auditService');
-const { normalizeSalePriceDinars, validatePricing } = require('../money');
+const {
+  normalizeSalePriceDinars,
+  validatePricing,
+  toCents,
+  addCents,
+  mulCents,
+} = require('../money');
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
+const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
 const { io } = require('./ioShim');
 const crypto = require('crypto');
 
@@ -25,6 +32,7 @@ router.post('/products', requireRole('admin'), (req, res) => {
       let skipped = 0;
       let errors = [];
       const createdProducts = [];
+      let totalImportValueCents = 0;
 
       const insertStmt = db.prepare(`
       INSERT INTO products (
@@ -53,8 +61,8 @@ router.post('/products', requireRole('admin'), (req, res) => {
 
           const sellPrice = normalizeSalePriceDinars(Number(p.price) || 0);
           const buyPrice = Number(p.cost) || 0; // if cost provided
-          const sellPriceCents = Math.round(sellPrice * 100);
-          const buyPriceCents = Math.round(buyPrice * 100);
+          const sellPriceCents = toCents(sellPrice);
+          const buyPriceCents = toCents(buyPrice);
           const shopStock = Number(p.stock) || 0;
           const idempotencyKey = crypto.randomUUID();
 
@@ -87,11 +95,15 @@ router.post('/products', requireRole('admin'), (req, res) => {
               productId: newId,
               location: 'shop',
               qtyChange: shopStock,
-              valuationRate: buyPrice,
+              valuationRateCents: buyPriceCents,
               voucherType: 'Manual Adjustment',
               voucherRef: 'CSV_IMPORT',
               createdBy: req.user?.username || 'system',
             });
+            totalImportValueCents = addCents(
+              totalImportValueCents,
+              mulCents(buyPriceCents, shopStock)
+            );
           }
 
           createdProducts.push({ id: newId, name: p.name, barcode: p.barcode });
@@ -101,6 +113,18 @@ router.post('/products', requireRole('admin'), (req, res) => {
           skipped++;
           errors.push(`السطر ${p.row || i + 1}: ${err.message}`);
         }
+      }
+
+      if (totalImportValueCents > 0) {
+        recordInventoryVarianceDocAndLedger(db, {
+          rawValueCents: totalImportValueCents,
+          docPrefix: 'DOC-INV-CSV',
+          voucherType: 'CSV Import',
+          reference: 'CSV_IMPORT',
+          description: 'استيراد أرصدة افتتاحية للمنتجات',
+          metadata: { importedCount: imported, voucherRef: 'CSV_IMPORT' },
+          actorId: req.user?.id ?? null,
+        });
       }
 
       logAudit(

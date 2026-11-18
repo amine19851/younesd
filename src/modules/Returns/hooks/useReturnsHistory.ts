@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { DocumentsAPI } from '../../../api/client';
 import type { ErpDocument } from '../../../shared/types';
+import { parseSaleTimestampUtc } from './useReturn';
 import type {
   ReturnHistoryItem,
   ReturnsHistoryFilter,
@@ -48,11 +49,19 @@ export function useReturnsHistory() {
 
         const now = Date.now();
         setLastFetchedAt(now);
-        setTodayIsoDate(new Date(now).toISOString().slice(0, 10));
+        const algiersToday = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Africa/Algiers',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date(now));
+        setTodayIsoDate(algiersToday);
 
-        // 1) Parse returns
+        // 1) Parse active customer returns (exclude cancelled returns and supplier returns)
         const parsedReturns: ReturnHistoryItem[] = [];
-        const returnDocs = allDocs.filter(d => d.type === 'return');
+        const returnDocs = allDocs.filter(
+          d => d.type === 'return' && d.status !== 'cancelled' && d.status !== 'ملغاة'
+        );
 
         for (const d of returnDocs) {
           let detailsObj: Record<string, unknown> = {};
@@ -79,6 +88,14 @@ export function useReturnsHistory() {
             metaObj = d.metadata;
           }
 
+          if (
+            metaObj.supplierId != null ||
+            detailsObj.supplierId != null ||
+            detailsObj.source === 'Supplier Return'
+          ) {
+            continue;
+          }
+
           const itemsRaw = Array.isArray(detailsObj.items) ? detailsObj.items : [];
           const items = itemsRaw.map((it: unknown) => {
             const rec = isRecord(it) ? it : {};
@@ -103,7 +120,10 @@ export function useReturnsHistory() {
             amount: Number(d.amount || 0),
             customerName:
               typeof metaObj.customerName === 'string' ? metaObj.customerName : undefined,
-            customerId: typeof metaObj.customerId === 'string' ? metaObj.customerId : undefined,
+            customerId:
+              typeof metaObj.customerId === 'string' || typeof metaObj.customerId === 'number'
+                ? String(metaObj.customerId)
+                : undefined,
             refundMethod: (metaObj.refundMethod as RefundMethod) || 'cash',
             reason: typeof detailsObj.reason === 'string' ? detailsObj.reason : undefined,
             itemsCount: totalItemsCount,
@@ -115,11 +135,13 @@ export function useReturnsHistory() {
         setHistory(parsedReturns);
 
         // 2) Parse eligible sales (within last 24h, not cancelled)
-        const salesDocs = allDocs.filter(d => d.type === 'sale' && d.status !== 'cancelled');
+        const salesDocs = allDocs.filter(
+          d => d.type === 'sale' && d.status !== 'cancelled' && d.status !== 'ملغاة'
+        );
         const eligible: EligibleSaleSummary[] = [];
 
         for (const s of salesDocs) {
-          const saleTime = new Date(s.date).getTime();
+          const saleTime = parseSaleTimestampUtc(s.date);
           const diff = now - saleTime;
           const isExpired = isNaN(saleTime) || saleTime <= 0 || diff > ONE_DAY_MS;
           const hoursRemaining = Math.max(0, Math.round((ONE_DAY_MS - diff) / (60 * 60 * 1000)));
@@ -161,7 +183,10 @@ export function useReturnsHistory() {
                   : typeof detailsObj.customerName === 'string'
                     ? detailsObj.customerName
                     : undefined,
-              customerId: typeof metaObj.customerId === 'string' ? metaObj.customerId : undefined,
+              customerId:
+                typeof metaObj.customerId === 'string' || typeof metaObj.customerId === 'number'
+                  ? String(metaObj.customerId)
+                  : undefined,
               totalAmount: Number(s.amount || 0),
               itemsCount: cart.length,
               isExpired,
@@ -201,7 +226,14 @@ export function useReturnsHistory() {
       totalCount += 1;
       totalItemsCount += item.itemsCount;
 
-      const itemDateStr = item.date ? item.date.slice(0, 10) : '';
+      const itemDateStr = item.date
+        ? new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Africa/Algiers',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date(parseSaleTimestampUtc(item.date)))
+        : '';
       if (todayIsoDate && itemDateStr === todayIsoDate) {
         todayCount += 1;
         todayAmount += item.amount;
@@ -221,15 +253,21 @@ export function useReturnsHistory() {
   const filteredHistory = useMemo(() => {
     const referenceTimestamp = lastFetchedAt || 0;
     const query = filter.search.trim().toLowerCase();
+    const algiersFmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Algiers',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
 
     return history.filter(item => {
       // Date filter
       if (filter.dateRange !== 'all') {
-        const itemTime = item.date ? new Date(item.date).getTime() : 0;
+        const itemTime = item.date ? parseSaleTimestampUtc(item.date) : 0;
         const diff = referenceTimestamp > 0 ? referenceTimestamp - itemTime : 0;
 
         if (filter.dateRange === 'today') {
-          const itemDay = item.date ? item.date.slice(0, 10) : '';
+          const itemDay = item.date ? algiersFmt.format(new Date(itemTime)) : '';
           if (todayIsoDate && itemDay !== todayIsoDate) return false;
         } else if (filter.dateRange === 'week' && diff > SEVEN_DAYS_MS) {
           return false;

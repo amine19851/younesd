@@ -63,6 +63,26 @@ module.exports = {
       });
     };
 
+    const hasTable = tableName => {
+      try {
+        return !!db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+          .get(tableName);
+      } catch {
+        return false;
+      }
+    };
+
+    const hasColumn = (tableName, columnName) => {
+      try {
+        if (!hasTable(tableName)) return false;
+        const cols = db.prepare(`PRAGMA table_info("${tableName}")`).all();
+        return cols.some(c => c.name === columnName);
+      } catch {
+        return false;
+      }
+    };
+
     // ERROR CHECKS
     addCheck('sqlite_integrity', 'Database internal integrity', 'error', () => {
       const pragma = quick ? 'quick_check' : 'integrity_check';
@@ -417,6 +437,164 @@ module.exports = {
         })),
       };
     });
+
+    // WAVE 2 WARNING CHECKS
+    addCheck(
+      'product_batches_duplicate_location',
+      'Duplicate product batch numbers in same location',
+      'warning',
+      () => {
+        if (!hasTable('product_batches') || !hasColumn('product_batches', 'location')) {
+          return { skipped: true, note: 'product_batches.location not available' };
+        }
+        const rows = db
+          .prepare(
+            `
+            SELECT productId, batchNumber, COALESCE(location, 'shop') as location, COUNT(*) as c
+            FROM product_batches
+            GROUP BY productId, batchNumber, COALESCE(location, 'shop')
+            HAVING c > 1
+          `
+          )
+          .all();
+        return { count: rows.length, samples: rows };
+      }
+    );
+
+    addCheck(
+      'product_batches_negative_qty',
+      'Product batches with negative quantity',
+      'warning',
+      () => {
+        if (!hasTable('product_batches')) {
+          return { skipped: true, note: 'product_batches not available' };
+        }
+        const rows = db
+          .prepare(
+            'SELECT id, productId, batchNumber, quantityCents FROM product_batches WHERE quantityCents < 0'
+          )
+          .all();
+        return { count: rows.length, samples: rows };
+      }
+    );
+
+    addCheck(
+      'purchase_missing_inventory_ledger',
+      'Posted purchases missing Inventory GL or stock ledger',
+      'warning',
+      () => {
+        if (!hasColumn('ledger', 'account') || !hasTable('stock_ledger')) {
+          return { skipped: true, note: 'ledger.account or stock_ledger not available' };
+        }
+        const rows = db
+          .prepare(
+            `
+            SELECT id
+            FROM documents
+            WHERE type = 'purchase'
+              AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+              AND (
+                NOT EXISTS (
+                  SELECT 1 FROM ledger l
+                  WHERE l.documentRef = documents.id AND l.account = 'Inventory'
+                )
+                OR NOT EXISTS (
+                  SELECT 1 FROM stock_ledger sl WHERE sl.voucher_ref = documents.id
+                )
+              )
+          `
+          )
+          .all();
+        return { count: rows.length, samples: rows.map(r => r.id) };
+      }
+    );
+
+    addCheck('return_missing_ledger', 'Active returns without ledger rows', 'warning', () => {
+      if (!hasTable('ledger') || !hasTable('documents')) {
+        return { skipped: true, note: 'documents or ledger not available' };
+      }
+      const rows = db
+        .prepare(
+          `
+            SELECT id
+            FROM documents
+            WHERE type = 'return'
+              AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+              AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.documentRef = documents.id)
+          `
+        )
+        .all();
+      return { count: rows.length, samples: rows.map(r => r.id) };
+    });
+
+    // WAVE 2 INFO OBSERVABILITY CHECKS
+    addCheck(
+      'sale_missing_document_items',
+      'Posted sales missing relational document_items rows',
+      'info',
+      () => {
+        if (!hasTable('document_items') || !hasColumn('documents', 'details')) {
+          return { skipped: true, note: 'document_items or documents.details not available' };
+        }
+        const rows = db
+          .prepare(
+            `
+            SELECT id
+            FROM documents
+            WHERE type = 'sale'
+              AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+              AND json_valid(details) = 1
+              AND json_array_length(json_extract(details, '$.cart')) > 0
+              AND NOT EXISTS (SELECT 1 FROM document_items di WHERE di.document_id = documents.id)
+          `
+          )
+          .all();
+        return { count: rows.length, samples: rows.map(r => r.id) };
+      }
+    );
+
+    addCheck(
+      'document_missing_cashier_user_id',
+      'Documents without linked cashier_user_id',
+      'info',
+      () => {
+        if (!hasColumn('documents', 'cashier_user_id')) {
+          return { skipped: true, note: 'documents.cashier_user_id not available' };
+        }
+        const rows = db.prepare('SELECT id FROM documents WHERE cashier_user_id IS NULL').all();
+        return { count: rows.length, samples: rows.map(r => r.id) };
+      }
+    );
+
+    addCheck(
+      'inventory_gl_vs_stock_valuation',
+      'Inventory GL balance vs product stock valuation',
+      'info',
+      () => {
+        if (!hasColumn('ledger', 'account') || !hasColumn('products', 'buyPriceCents')) {
+          return { skipped: true, note: 'ledger.account or products.buyPriceCents not available' };
+        }
+        const glRow = db
+          .prepare(
+            `SELECT COALESCE(SUM(COALESCE(debitCents, CAST(ROUND(debit*100) AS INTEGER)) - COALESCE(creditCents, CAST(ROUND(credit*100) AS INTEGER))), 0) as glCents
+             FROM ledger WHERE account = 'Inventory'`
+          )
+          .get();
+        const stockRow = db
+          .prepare(
+            `SELECT COALESCE(SUM(CAST(ROUND((COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, CAST(ROUND(buyPrice*100) AS INTEGER))) AS INTEGER)), 0) as stockValueCents
+             FROM products WHERE status IS NULL OR status != 'deleted'`
+          )
+          .get();
+        const glCents = glRow?.glCents || 0;
+        const stockValueCents = stockRow?.stockValueCents || 0;
+        const diffCents = glCents - stockValueCents;
+        return {
+          count: Math.abs(diffCents) > 100 ? 1 : 0,
+          samples: [{ glCents, stockValueCents, diffCents }],
+        };
+      }
+    );
 
     return result;
   },

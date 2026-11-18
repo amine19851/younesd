@@ -4,7 +4,9 @@ const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { randomUUID: uuidv4 } = require('crypto');
 const { idem } = require('../services/idempotencyService');
-const { fromCents } = require('../money');
+const { toCents, fromCents, addCents, mulCents } = require('../money');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { assertValidQuantityValue, InsufficientStockError } = require('../checkoutGuards');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { logAudit } = require('../services/auditService');
 
@@ -243,11 +245,24 @@ router.patch('/:id/archive', (req, res) => {
 });
 
 // POST /api/suppliers/:id/payment (Record Payment)
-router.post('/:id/payment', (req, res) => {
+router.post('/:id/payment', lockDateGuard, (req, res) => {
   try {
     const { id } = req.params;
-    const { reference } = req.body;
+    const { reference, paymentMethod: rawPaymentMethod } = req.body;
     const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
+
+    const methodNorm = String(rawPaymentMethod || 'cash')
+      .trim()
+      .toLowerCase();
+    const accountByMethod = { cash: 'Cash', safe: 'Safe', bank: 'Bank' };
+    const creditAccount = accountByMethod[methodNorm];
+    if (!creditAccount) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PAYMENT_METHOD',
+        error: 'طريقة الدفع غير صالحة (المسموح: cash, safe, bank)',
+      });
+    }
 
     let paymentAmountCents = req.body.amountCents;
     if (paymentAmountCents == null && typeof req.body.amount === 'number' && req.body.amount > 0) {
@@ -293,11 +308,7 @@ router.post('/:id/payment', (req, res) => {
 
     const currentBalanceCents = supplier.balanceCents ?? 0;
     const allowAdvancePayment = Boolean(req.body.allowAdvancePayment || req.body.allowOverpayment);
-    if (
-      currentBalanceCents > 0 &&
-      paymentAmountCents > currentBalanceCents &&
-      !allowAdvancePayment
-    ) {
+    if (paymentAmountCents > Math.max(0, currentBalanceCents) && !allowAdvancePayment) {
       return res.status(400).json({
         success: false,
         code: 'PAYMENT_EXCEEDS_BALANCE',
@@ -305,15 +316,26 @@ router.post('/:id/payment', (req, res) => {
       });
     }
 
-    const paymentMetadata = { supplierId: id };
-    const userId = req.user?.id || req.user?.uid;
-    const shift =
-      req && userId
+    const paymentMetadata = {
+      supplierId: id,
+      ...(req.body.paymentMethod != null ? { paymentMethod: methodNorm } : {}),
+    };
+    const candidateUserId = req.user?.id ?? req.user?.uid ?? null;
+    const verifiedUserId =
+      candidateUserId !== null &&
+      candidateUserId !== undefined &&
+      db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateUserId)
+        ? candidateUserId
+        : null;
+    if (creditAccount === 'Cash') {
+      const shiftLookupId = verifiedUserId ?? candidateUserId;
+      const shift = shiftLookupId
         ? new (require('../repositories/shifts.repository').ShiftsRepository)(
             db
-          ).findOpenShiftForCashier(userId)
+          ).findOpenShiftForCashier(shiftLookupId)
         : undefined;
-    if (shift) paymentMetadata.shiftId = shift.id;
+      if (shift) paymentMetadata.shiftId = shift.id;
+    }
 
     const docId = idempotencyKey || 'DOC-SPAY-' + uuidv4();
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
@@ -323,6 +345,8 @@ router.post('/:id/payment', (req, res) => {
       source: 'Supplier Payment',
       amountCents: paymentAmountCents,
       amount: totalAmount,
+      paymentMethod: methodNorm,
+      creditAccount,
       reference: reference || null,
       supplierId: id,
       supplierName: supplier.name,
@@ -333,6 +357,7 @@ router.post('/:id/payment', (req, res) => {
       reference: reference || null,
       supplierId: id,
       amountCents: paymentAmountCents,
+      paymentMethod: methodNorm,
     };
 
     db.transaction(() => {
@@ -348,8 +373,8 @@ router.post('/:id/payment', (req, res) => {
       // 2. Insert document
       db.prepare(
         `
-        INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         docId,
@@ -359,10 +384,11 @@ router.post('/:id/payment', (req, res) => {
         paymentAmountCents,
         'posted',
         JSON.stringify(details),
-        JSON.stringify(paymentMetadata)
+        JSON.stringify(paymentMetadata),
+        verifiedUserId
       );
 
-      // 3. Insert ledger entries (Debit AccountsPayable, Credit Cash)
+      // 3. Insert ledger entries (Debit AccountsPayable, Credit selected payment account)
       const insertLedger = db.prepare(`
         INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -385,7 +411,7 @@ router.post('/:id/payment', (req, res) => {
       insertLedger.run(
         `LED-${docId}-2`,
         nowStr,
-        'Cash',
+        creditAccount,
         0,
         totalAmount,
         0,
@@ -416,6 +442,7 @@ router.post('/:id/payment', (req, res) => {
       success: true,
       docId,
       reference,
+      paymentMethod: methodNorm,
       supplier: updatedSupplier,
     });
   } catch (err) {
@@ -425,7 +452,7 @@ router.post('/:id/payment', (req, res) => {
 });
 
 // POST /api/suppliers/:id/return (Record Return)
-router.post('/:id/return', (req, res) => {
+router.post('/:id/return', lockDateGuard, (req, res) => {
   try {
     const { id } = req.params;
     const { reference } = req.body;
@@ -474,49 +501,31 @@ router.post('/:id/return', (req, res) => {
     }
 
     const returnMetadata = { supplierId: id };
-    const returnUserId = req.user?.id || req.user?.uid;
+    const candidateReturnUserId = req.user?.id ?? req.user?.uid ?? null;
+    const verifiedReturnUserId =
+      candidateReturnUserId !== null &&
+      candidateReturnUserId !== undefined &&
+      db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateReturnUserId)
+        ? candidateReturnUserId
+        : null;
+    const shiftLookupId = verifiedReturnUserId ?? candidateReturnUserId;
     const shift =
-      req && returnUserId
+      req && shiftLookupId
         ? new (require('../repositories/shifts.repository').ShiftsRepository)(
             db
-          ).findOpenShiftForCashier(returnUserId)
+          ).findOpenShiftForCashier(shiftLookupId)
         : undefined;
     if (shift) returnMetadata.shiftId = shift.id;
 
     const docId = idempotencyKey || 'DOC-SRET-' + uuidv4();
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
     const totalAmount = fromCents(returnAmountCents);
-
-    const details = {
-      source: 'Supplier Return',
-      amountCents: returnAmountCents,
-      amount: totalAmount,
-      reference: reference || null,
-      supplierId: id,
-      supplierName: supplier.name,
-    };
-
-    const resultPayload = {
-      docId,
-      reference: reference || null,
-      supplierId: id,
-      amountCents: returnAmountCents,
-    };
-
+    const incomingItems = Array.isArray(req.body.items) ? req.body.items : [];
+    const itemizedDetails = [];
     const updatedProducts = [];
 
     db.transaction(() => {
-      // 1. Update supplier balance (reduce debt)
-      db.prepare(
-        `
-        UPDATE suppliers 
-        SET balanceCents = balanceCents - ?, updated_at = datetime('now') 
-        WHERE id = ?
-      `
-      ).run(returnAmountCents, id);
-
-      // 2. If items were passed, deduct stock, FEFO batches, and record stock ledger entry
-      if (Array.isArray(req.body.items) && req.body.items.length > 0) {
+      if (incomingItems.length > 0) {
         const dbModule = require('../db');
         const { deductBatchFEFO } = require('../services/fefoService');
         const getProd = db.prepare('SELECT * FROM products WHERE id = ?');
@@ -526,47 +535,126 @@ router.post('/:id/return', (req, res) => {
         const updateWarehouseStock = db.prepare(
           'UPDATE products SET warehouseStock = warehouseStock - ? WHERE id = ?'
         );
-        for (const item of req.body.items) {
-          const qty = Number(item.qty || item.quantity);
+        let computedItemsCents = 0;
+
+        for (const item of incomingItems) {
           const pId = item.productId || item.id;
-          if (pId && Number.isFinite(qty) && qty > 0) {
-            const prod = getProd.get(pId);
-            if (prod) {
-              const targetLoc =
-                item.location === 'warehouse' || req.body.location === 'warehouse'
-                  ? 'warehouse'
-                  : 'shop';
-              if (targetLoc === 'warehouse') {
-                updateWarehouseStock.run(qty, pId);
-              } else {
-                updateShopStock.run(qty, pId);
-              }
-              try {
-                deductBatchFEFO(db, pId, qty);
-              } catch {
-                /* ignore if FEFO table not ready */
-              }
-              dbModule.recordStockLedgerEntry(db, {
-                productId: pId,
-                location: targetLoc,
-                qtyChange: -qty,
-                valuationRate: Number(item.buyPrice || item.price || prod.buyPrice || 0),
-                voucherType: 'Purchase Return',
-                voucherRef: docId,
-                createdBy: req.user?.username || 'system',
-              });
-              const updatedProd = getProd.get(pId);
-              if (updatedProd) updatedProducts.push(updatedProd);
+          const prod = pId ? getProd.get(pId) : null;
+          if (!prod) {
+            const err = new Error(`Product ${pId} not found`);
+            err.statusCode = 404;
+            err.code = 'PRODUCT_NOT_FOUND';
+            throw err;
+          }
+
+          const qty = assertValidQuantityValue(item.qty || item.quantity, {
+            productId: prod.id,
+            isScale: item.isScale === true || prod.unitType === 'weight' || prod.isScale === 1,
+            barcode: prod.barcode,
+          });
+          const targetLoc =
+            item.location === 'warehouse' || req.body.location === 'warehouse'
+              ? 'warehouse'
+              : 'shop';
+          const available =
+            Number(targetLoc === 'warehouse' ? prod.warehouseStock : prod.shopStock) || 0;
+          if (available - qty < 0) {
+            throw new InsufficientStockError({
+              productId: prod.id,
+              productName: prod.name,
+              available,
+              requested: qty,
+            });
+          }
+
+          const unitBuyCents =
+            item.buyPrice !== undefined && item.buyPrice !== null
+              ? toCents(item.buyPrice)
+              : item.price !== undefined && item.price !== null
+                ? toCents(item.price)
+                : (prod.buyPriceCents ?? toCents(prod.buyPrice || 0));
+          const lineValueCents = mulCents(unitBuyCents, qty);
+          computedItemsCents = addCents(computedItemsCents, lineValueCents);
+
+          if (targetLoc === 'warehouse') {
+            updateWarehouseStock.run(qty, prod.id);
+          } else {
+            updateShopStock.run(qty, prod.id);
+          }
+
+          try {
+            deductBatchFEFO(db, prod.id, qty, {
+              location: targetLoc,
+              allowExpired: Boolean(
+                item.allowExpired ||
+                req.body.allowExpired ||
+                item.reason === 'expired' ||
+                req.body.reason === 'expired'
+              ),
+              batchNumber: item.batchNumber || item.batchNo || null,
+            });
+          } catch (batchErr) {
+            if (!String(batchErr?.message || '').includes('no such table')) {
+              throw batchErr;
             }
           }
+
+          dbModule.recordStockLedgerEntry(db, {
+            productId: prod.id,
+            location: targetLoc,
+            qtyChange: -qty,
+            valuationRateCents: unitBuyCents,
+            voucherType: 'Purchase Return',
+            voucherRef: docId,
+            createdBy: req.user?.username || 'system',
+          });
+
+          itemizedDetails.push({
+            productId: prod.id,
+            name: prod.name,
+            qty,
+            buyPriceCents: unitBuyCents,
+            lineTotalCents: lineValueCents,
+            location: targetLoc,
+          });
+          const updatedProd = getProd.get(prod.id);
+          if (updatedProd) updatedProducts.push(updatedProd);
+        }
+
+        if (Math.abs(returnAmountCents - computedItemsCents) > 100) {
+          const mismatchErr = new Error(
+            `قيمة المرتجع (${fromCents(returnAmountCents)} دج) لا تطابق مجموع الأصناف (${fromCents(computedItemsCents)} دج)`
+          );
+          mismatchErr.statusCode = 400;
+          mismatchErr.code = 'RETURN_AMOUNT_MISMATCH';
+          throw mismatchErr;
         }
       }
 
-      // 3. Insert document
+      // Update supplier balance (reduce debt)
       db.prepare(
         `
-        INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        UPDATE suppliers 
+        SET balanceCents = balanceCents - ?, updated_at = datetime('now') 
+        WHERE id = ?
+      `
+      ).run(returnAmountCents, id);
+
+      const details = {
+        source: 'Supplier Return',
+        amountCents: returnAmountCents,
+        amount: totalAmount,
+        reference: reference || null,
+        supplierId: id,
+        supplierName: supplier.name,
+        ...(itemizedDetails.length > 0 ? { items: itemizedDetails } : { creditMemoOnly: true }),
+      };
+
+      // Insert document
+      db.prepare(
+        `
+        INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         docId,
@@ -576,10 +664,30 @@ router.post('/:id/return', (req, res) => {
         returnAmountCents,
         'posted',
         JSON.stringify(details),
-        JSON.stringify(returnMetadata)
+        JSON.stringify(returnMetadata),
+        verifiedReturnUserId
       );
 
-      // 4. Insert ledger entries (Debit AccountsPayable, Credit Inventory)
+      if (itemizedDetails.length > 0) {
+        const insertDocItem = db.prepare(
+          `INSERT INTO document_items (id, document_id, product_id, quantity, unit_price_cents, total_cents, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
+        const itemCreatedAt = new Date().toISOString();
+        itemizedDetails.forEach((it, idx) => {
+          insertDocItem.run(
+            `ITEM-${docId}-${idx + 1}`,
+            docId,
+            it.productId,
+            -it.qty,
+            it.buyPriceCents,
+            -it.lineTotalCents,
+            itemCreatedAt
+          );
+        });
+      }
+
+      // Insert ledger entries (Debit AccountsPayable, Credit Inventory)
       const insertLedger = db.prepare(`
         INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -612,6 +720,12 @@ router.post('/:id/return', (req, res) => {
       );
 
       if (idempotencyKey) {
+        const resultPayload = {
+          docId,
+          reference: reference || null,
+          supplierId: id,
+          amountCents: returnAmountCents,
+        };
         idem.record(idempotencyKey, docId);
         idem.recordOp(idempotencyKey, JSON.stringify(resultPayload));
       }
@@ -639,6 +753,26 @@ router.post('/:id/return', (req, res) => {
       supplier: updatedSupplier,
     });
   } catch (err) {
+    if (err instanceof InsufficientStockError || err?.code === 'INSUFFICIENT_STOCK') {
+      return res.status(409).json({
+        success: false,
+        code: 'INSUFFICIENT_STOCK',
+        error: `المخزون المتوفر لا يكفي لإرجاع الكمية المطلوبة للمنتج ${err.productName || ''}`,
+        productId: err.productId,
+        available: err.available,
+        requested: err.requested,
+      });
+    }
+    if (err?.code === 'INVALID_QTY') {
+      return res.status(400).json({ success: false, code: 'INVALID_QTY', error: err.message });
+    }
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({
+        success: false,
+        code: err.code || 'VALIDATION_ERROR',
+        error: err.message,
+      });
+    }
     console.error('Error recording return:', err);
     res.status(500).json({ success: false, error: err.message });
   }
@@ -654,10 +788,15 @@ router.get('/:id/detail', requireRole('admin', 'manager'), (req, res) => {
 });
 
 // POST /api/suppliers/invoices/:invoiceId/items
-router.post('/invoices/:invoiceId/items', requireRole('admin', 'manager'), (req, res) => {
-  const result = recordInvoiceItems(db, req.params.invoiceId, req.body.items);
-  if (!result.ok) return res.status(400).json(result);
-  res.status(201).json(result);
-});
+router.post(
+  '/invoices/:invoiceId/items',
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  (req, res) => {
+    const result = recordInvoiceItems(db, req.params.invoiceId, req.body.items);
+    if (!result.ok) return res.status(400).json(result);
+    res.status(201).json(result);
+  }
+);
 
 module.exports = router;

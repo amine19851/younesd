@@ -77,11 +77,22 @@ export const createSettingsSlice: StateCreator<
   },
 
   isDateLocked: (dateString: string) => {
-    const lockDateStr = get().settings.lockDate;
-    if (!lockDateStr) return false;
-    const d1 = new Date(dateString).getTime();
-    const d2 = new Date(lockDateStr).getTime();
-    return d1 <= d2;
+    const lockDateStr = String(get().settings.lockDate || '').trim();
+    if (!lockDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(lockDateStr)) return false;
+    const raw = String(dateString || '').trim();
+    if (!raw) return false;
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+      return raw.slice(0, 10) <= lockDateStr;
+    }
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return false;
+    const algiersYmd = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Algiers',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(parsed);
+    return algiersYmd <= lockDateStr;
   },
 
   toggleTrainingMode: () => set((state: AppState) => ({ isTrainingMode: !state.isTrainingMode })),

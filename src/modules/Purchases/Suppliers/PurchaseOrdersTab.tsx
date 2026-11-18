@@ -21,6 +21,7 @@ import { detectBuyPriceChanges, type PriceChangeItem } from './utils/priceChange
 import { calculateInvoiceDueDate } from './utils/supplierInvoiceUtils';
 import { BarcodeLabelsModal } from '../../Inventory/components/labels/BarcodeLabelsModal';
 import { formatDZD } from '../../../shared/utils/format';
+import { warehouseEnabled } from '../../../shared/config/features';
 import { sumMoney, lineTotal } from '../../../core/financial/money';
 import { escapeHtml } from '../../../shared/utils/escapeHtml';
 import type { Product } from '../../../shared/types';
@@ -289,6 +290,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       location?: 'warehouse' | 'shop';
     }> = [];
 
+    const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
     order.items.forEach((item: PurchaseOrderItem) => {
       const existingProduct = products.find(
         (p: Product) =>
@@ -312,7 +314,9 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
 
         productsToUpdate.push({
           ...existingProduct,
-          warehouseStock: (existingProduct.warehouseStock || 0) + item.qty,
+          ...(warehouseEnabled
+            ? { warehouseStock: (existingProduct.warehouseStock || 0) + item.qty }
+            : { shopStock: (existingProduct.shopStock || 0) + item.qty }),
           buyPrice: item.unitPrice,
           expiryBatches: newBatches,
         });
@@ -323,7 +327,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           qtyAdded: item.qty,
           batchNumber: batchNo,
           expiryDate: item.expiryDate,
-          location: 'warehouse',
+          location: targetLocation,
         });
       }
     });
@@ -338,7 +342,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         method: 'POST',
         payload: {
           supplierId: order.supplierId,
-          location: 'warehouse',
+          location: targetLocation,
           products: purchaseProductsPayload,
           idempotencyKey: `RECV-${order.id}-${Date.now()}`,
         },
@@ -487,6 +491,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         location?: 'warehouse' | 'shop';
       }> = [];
 
+      const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
       newPoItems.forEach((item: NewPoItem) => {
         const existingProduct = products.find(
           (p: Product) => p.name === item.productName || p.barcode === item.barcode
@@ -507,7 +512,9 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
 
           productsToUpdate.push({
             ...existingProduct,
-            warehouseStock: existingProduct.warehouseStock + item.qty,
+            ...(warehouseEnabled
+              ? { warehouseStock: (existingProduct.warehouseStock || 0) + item.qty }
+              : { shopStock: (existingProduct.shopStock || 0) + item.qty }),
             buyPrice: item.unitPrice,
             expiryBatches: newBatches,
           });
@@ -518,7 +525,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             qtyAdded: item.qty,
             batchNumber: batchNo,
             expiryDate: item.expiryDate || undefined,
-            location: 'warehouse',
+            location: targetLocation,
           });
         }
       });
@@ -532,7 +539,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           method: 'POST',
           payload: {
             supplierId: selectedSupplier.id,
-            location: 'warehouse',
+            location: targetLocation,
             products: purchaseProductsPayload,
             idempotencyKey: newPoId,
           },

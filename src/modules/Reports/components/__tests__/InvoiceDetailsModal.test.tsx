@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { InvoiceDetailsModal } from '../InvoiceDetailsModal';
 import type { ErpDocument } from '../../../../shared/types';
 import { notify } from '../../../../shared/notify';
+import { useStore, type AppState } from '../../../../store/useStore';
 
 vi.mock('../../../../shared/notify', () => ({
   notify: {
@@ -106,5 +107,37 @@ describe('InvoiceDetailsModal Component', () => {
 
     expect(screen.getByText('فاتورة مبيعات ملغاة')).toBeDefined();
     expect(screen.getByText('ملغاة')).toBeDefined();
+  });
+
+  it('prompts for supervisor PIN before calling onRefund when requirePinForVoid is enabled', async () => {
+    vi.mocked(useStore).mockImplementation((selector: (state: AppState) => unknown) =>
+      selector({
+        products: [
+          { id: 1, name: 'حليب', buyPrice: 500, price: 750 },
+          { id: 2, name: 'قهوة', buyPrice: 350, price: 500 },
+        ],
+        settings: { requirePinForVoid: true },
+      } as unknown as AppState)
+    );
+    const onRefundMock = vi.fn();
+
+    render(
+      <InvoiceDetailsModal
+        isOpen={true}
+        onClose={vi.fn()}
+        document={mockDoc}
+        onRefund={onRefundMock}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /إرجاع الفاتورة بالكامل/i }));
+
+    const pinInput = screen.getByLabelText('رمز المشرف لإلغاء الفاتورة');
+    fireEvent.change(pinInput, { target: { value: '7788' } });
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإلغاء' }));
+
+    await vi.waitFor(() => {
+      expect(onRefundMock).toHaveBeenCalledWith(mockDoc, '7788');
+    });
   });
 });

@@ -114,4 +114,61 @@ describe('useReturnsHistory', () => {
     expect(result.current.filteredHistory).toHaveLength(1);
     expect(result.current.filteredHistory[0]?.id).toBe('DOC-RET-2');
   });
+
+  it('excludes cancelled Arabic/English returns, cancelled sales, and supplier returns', async () => {
+    const nowIso = new Date().toISOString();
+    const mockDocs = [
+      {
+        id: 'DOC-RET-ACTIVE',
+        type: 'return',
+        status: 'posted',
+        date: nowIso,
+        amount: 500,
+        details: {
+          originalDocId: 'DOC-SAL-1',
+          items: [{ name: 'A', returnQty: 1, lineRefund: 500 }],
+        },
+        metadata: { refundMethod: 'cash' },
+      },
+      {
+        id: 'DOC-RET-CANCELLED-AR',
+        type: 'return',
+        status: 'ملغاة',
+        date: nowIso,
+        amount: 900,
+        details: { originalDocId: 'DOC-SAL-2' },
+        metadata: {},
+      },
+      {
+        id: 'DOC-RET-SUPPLIER',
+        type: 'return',
+        status: 'posted',
+        date: nowIso,
+        amount: 1200,
+        details: { source: 'Supplier Return' },
+        metadata: { supplierId: 'sup-1' },
+      },
+      {
+        id: 'DOC-SAL-CANCELLED-AR',
+        type: 'sale',
+        status: 'ملغاة',
+        date: nowIso,
+        amount: 1000,
+        details: { cart: [{ id: 1, name: 'A', qty: 1, price: 1000 }] },
+        metadata: {},
+      },
+    ];
+
+    vi.mocked(DocumentsAPI.getAll).mockResolvedValue(mockDocs as unknown as ErpDocument[]);
+
+    const { result } = renderHook(() => useReturnsHistory());
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    expect(result.current.history).toHaveLength(1);
+    expect(result.current.history[0]?.id).toBe('DOC-RET-ACTIVE');
+    expect(result.current.eligibleSales).toHaveLength(0);
+  });
 });

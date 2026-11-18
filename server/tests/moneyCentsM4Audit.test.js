@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 describe('M4 source code audit — additional read paths migrated', () => {
-  test('posRoutes /sales/today uses valuationRateCents in SQL', () => {
+  test('posRoutes /sales/today uses authoritative documents.amountCents (not COGS valuationRateCents)', () => {
     const source = fs.readFileSync(
       path.join(
         process.cwd().endsWith('server')
@@ -13,9 +13,9 @@ describe('M4 source code audit — additional read paths migrated', () => {
       ),
       'utf8'
     );
-    expect(source).toContain('valuationRateCents');
-    expect(source).toContain('totalCents');
-    expect(source).toContain('fromCents(row?.totalCents');
+    expect(source).toContain('amountCents');
+    expect(source).toContain('fromCents(');
+    expect(source).toContain('FROM documents');
   });
 
   test('inventoryRoutes /inventory/valuation uses buyPriceCents', () => {

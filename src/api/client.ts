@@ -210,6 +210,7 @@ export const ReturnsAPI = {
 export type CancelInvoiceBody = {
   idempotencyKey: string;
   reason?: string;
+  supervisorPin?: string;
 };
 
 export type CancelInvoiceResponse = {

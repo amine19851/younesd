@@ -403,6 +403,34 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
   return { ok: true, owner, session: newSession };
 }
 
+async function verifySupervisorPin(db, pin) {
+  if (!pin || typeof pin !== 'string') return { ok: false, code: 'VOID_PIN_REQUIRED' };
+  const cleanPin = pin.trim();
+  if (!cleanPin) return { ok: false, code: 'VOID_PIN_REQUIRED' };
+
+  const supervisors = db
+    .prepare(
+      `SELECT u.id, u.full_name, u.pin_hash
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       WHERE u.is_active = 1 AND r.name IN ('admin', 'manager')`
+    )
+    .all();
+
+  for (const sup of supervisors) {
+    if (!sup.pin_hash || !sup.pin_hash.startsWith('$argon2')) continue;
+    try {
+      const ok = await argon2.verify(sup.pin_hash, cleanPin);
+      if (ok) {
+        return { ok: true, supervisor: { id: sup.id, fullName: sup.full_name } };
+      }
+    } catch {
+      /* ignore invalid hash format */
+    }
+  }
+  return { ok: false, code: 'INVALID_SUPERVISOR_PIN' };
+}
+
 module.exports = {
   loginWithPin,
   hasPermission,
@@ -411,4 +439,5 @@ module.exports = {
   changePin,
   enrollRecoveryCode,
   recoverOwnerPin,
+  verifySupervisorPin,
 };

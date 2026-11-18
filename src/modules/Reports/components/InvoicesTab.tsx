@@ -199,12 +199,13 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     setShowDetailsModal(true);
   };
 
-  const handleCancelInvoice = async (doc: ErpDocument) => {
+  const handleCancelInvoice = async (doc: ErpDocument, supervisorPin?: string) => {
     try {
       const idempotencyKey = crypto.randomUUID();
       await useStore.getState().cancelInvoice(doc.id, {
         idempotencyKey,
         reason: 'إلغاء الفاتورة من شاشة التقارير',
+        ...(supervisorPin ? { supervisorPin } : {}),
       });
       toast.success('تم إلغاء الفاتورة وإعادة البضاعة للمخزن بنجاح');
       setShowDetailsModal(false);

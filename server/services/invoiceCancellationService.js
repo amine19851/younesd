@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { fromCents, readMoneyCents } = require('../money');
+const { restoreBatchFEFO } = require('./fefoService');
 const dbModule = require('../db');
 
 function safeJsonParse(value, fallback) {
@@ -107,8 +108,12 @@ function cancelSaleInvoice(
     throw err;
   }
 
-  // R3: If any document type='return' has details.originalDocId === invoiceId -> 409 INVOICE_HAS_RETURNS
-  const returnDocs = db.prepare("SELECT details FROM documents WHERE type = 'return'").all();
+  // R3: If any active document type='return' has details.originalDocId === invoiceId -> 409 INVOICE_HAS_RETURNS
+  const returnDocs = db
+    .prepare(
+      "SELECT details FROM documents WHERE type = 'return' AND (status IS NULL OR status NOT IN ('cancelled', 'ملغاة'))"
+    )
+    .all();
   for (const r of returnDocs) {
     const d = safeJsonParse(r.details, {});
     if (d.originalDocId === invoiceId) {
@@ -143,13 +148,15 @@ function cancelSaleInvoice(
 
   let debtReducedCents = 0;
   let creditAddedCents = 0;
+  let customerUpdated = false;
   if (metadata.customerId) {
     const customer = db
       .prepare(
-        'SELECT currentDebt, currentDebtCents, creditBalance, creditBalanceCents, lifetimeValue FROM customers WHERE id = ?'
+        'SELECT currentDebt, currentDebtCents, creditBalance, creditBalanceCents, lifetimeValue, lifetimeValueCents FROM customers WHERE id = ?'
       )
       .get(metadata.customerId);
     if (customer) {
+      customerUpdated = true;
       const currentDebtCents = readMoneyCents(customer, 'currentDebtCents', 'currentDebt');
       const currentCreditBalanceCents = readMoneyCents(
         customer,
@@ -163,10 +170,10 @@ function cancelSaleInvoice(
       const newCustomerDebtCents = currentDebtCents - debtReducedCents;
       const newCustomerCreditBalanceCents = currentCreditBalanceCents + creditAddedCents;
 
-      const docAmount = Number(doc.amount) || 0;
-      const currentLtv = Number(customer.lifetimeValue) || 0;
-      const newLifetimeValue = Math.max(0, currentLtv - docAmount);
-      const newLifetimeValueCents = Math.round(newLifetimeValue * 100);
+      const docAmountCents = readMoneyCents(doc, 'amountCents', 'amount');
+      const currentLtvCents = readMoneyCents(customer, 'lifetimeValueCents', 'lifetimeValue');
+      const newLifetimeValueCents = Math.max(0, currentLtvCents - Math.abs(docAmountCents));
+      const newLifetimeValue = fromCents(newLifetimeValueCents);
 
       db.prepare(
         `
@@ -251,17 +258,40 @@ function cancelSaleInvoice(
   const updateStockStmt = db.prepare('UPDATE products SET shopStock = shopStock + ? WHERE id = ?');
   const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
 
+  const allocByProduct = new Map();
+  for (const item of cart) {
+    if (Array.isArray(item.batchAllocations) && item.batchAllocations.length > 0 && item.id) {
+      const prev = allocByProduct.get(String(item.id)) || [];
+      allocByProduct.set(String(item.id), prev.concat(item.batchAllocations));
+    }
+    if (Array.isArray(item.componentBatchAllocations)) {
+      for (const compAlloc of item.componentBatchAllocations) {
+        if (compAlloc?.productId && Array.isArray(compAlloc.allocations)) {
+          const prev = allocByProduct.get(String(compAlloc.productId)) || [];
+          allocByProduct.set(String(compAlloc.productId), prev.concat(compAlloc.allocations));
+        }
+      }
+    }
+  }
+
   for (const sRow of stockRows) {
     const absQty = Math.abs(sRow.qty_change);
     if (absQty <= 0) continue;
 
     updateStockStmt.run(absQty, sRow.product_id);
+    restoreBatchFEFO(
+      db,
+      sRow.product_id,
+      absQty,
+      allocByProduct.get(String(sRow.product_id)) || [],
+      { location: sRow.location || 'shop' }
+    );
 
     dbModule.recordStockLedgerEntry(db, {
       productId: sRow.product_id,
       location: 'shop',
       qtyChange: absQty,
-      valuationRate: sRow.valuation_rate,
+      valuationRateCents: sRow.valuationRateCents ?? Math.round((sRow.valuation_rate || 0) * 100),
       voucherType: 'Sales Invoice Cancel',
       voucherRef: invoiceId,
       createdBy: actor,
@@ -341,6 +371,7 @@ function cancelSaleInvoice(
     reversal: reversalSummary,
     manualRefundRequired: reversalBankCents > 0,
     restockedProducts,
+    customerUpdated,
   };
 }
 

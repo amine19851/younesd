@@ -9,9 +9,16 @@ const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { idem } = require('../services/idempotencyService');
 const { io } = require('./ioShim');
-const { normalizeSalePriceDinars, validatePricing } = require('../money');
+const { normalizeSalePriceDinars, validatePricing, toCents } = require('../money');
+const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
 
-function syncProductBatches(dbInstance, productId, expiryBatches, defaultCost = 0) {
+function syncProductBatches(
+  dbInstance,
+  productId,
+  expiryBatches,
+  defaultCost = 0,
+  defaultLocation = 'shop'
+) {
   if (expiryBatches === undefined || expiryBatches === null) return;
   let list = [];
   if (typeof expiryBatches === 'string') {
@@ -27,19 +34,19 @@ function syncProductBatches(dbInstance, productId, expiryBatches, defaultCost = 
   try {
     const existingBatches = dbInstance
       .prepare(
-        'SELECT id, batchNumber, quantityCents, expiryDate FROM product_batches WHERE productId = ?'
+        "SELECT id, batchNumber, COALESCE(location, 'shop') as location, quantityCents, expiryDate FROM product_batches WHERE productId = ?"
       )
       .all(productId);
 
     const existingMap = new Map();
     for (const eb of existingBatches) {
-      existingMap.set(eb.batchNumber, eb);
+      existingMap.set(`${eb.batchNumber}::${eb.location || 'shop'}`, eb);
     }
 
-    const seenBatchNumbers = new Set();
+    const seenKeys = new Set();
     const insertStmt = dbInstance.prepare(`
-      INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const updateStmt = dbInstance.prepare(`
       UPDATE product_batches 
@@ -52,12 +59,14 @@ function syncProductBatches(dbInstance, productId, expiryBatches, defaultCost = 
 
     for (const b of list) {
       if (!b || !b.batchNo || !b.expiryDate) continue;
-      seenBatchNumbers.add(b.batchNo);
+      const loc = b.location === 'warehouse' ? 'warehouse' : defaultLocation;
+      const key = `${b.batchNo}::${loc}`;
+      seenKeys.add(key);
       const qty = typeof b.qty === 'number' ? b.qty : parseFloat(b.qty) || 0;
       const qtyCents = Math.round(qty * 100);
       const costCents = Math.round((typeof b.cost === 'number' ? b.cost : defaultCost) * 100);
 
-      const existing = existingMap.get(b.batchNo);
+      const existing = existingMap.get(key);
       if (existing) {
         updateStmt.run(qtyCents, b.expiryDate, existing.id);
       } else {
@@ -66,6 +75,7 @@ function syncProductBatches(dbInstance, productId, expiryBatches, defaultCost = 
           batchId,
           productId,
           b.batchNo,
+          loc,
           b.expiryDate,
           qtyCents,
           costCents,
@@ -75,7 +85,8 @@ function syncProductBatches(dbInstance, productId, expiryBatches, defaultCost = 
     }
 
     for (const eb of existingBatches) {
-      if (!seenBatchNumbers.has(eb.batchNumber)) {
+      const key = `${eb.batchNumber}::${eb.location || 'shop'}`;
+      if (!seenKeys.has(key)) {
         deleteStmt.run(eb.id);
       }
     }
@@ -175,6 +186,7 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
     let newProduct;
     let newProductId;
     let idMap = {};
+    let initDoc = null;
     db.transaction(() => {
       let existingId = null;
       if (p.barcode && p.barcode.trim() !== '') {
@@ -182,9 +194,10 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
         if (exist) existingId = exist.id;
       }
 
+      let existingProd = null;
       if (existingId) {
-        const existingProd = db
-          .prepare('SELECT expiryBatches, buyPrice FROM products WHERE id = ?')
+        existingProd = db
+          .prepare('SELECT expiryBatches, buyPrice, buyPriceCents FROM products WHERE id = ?')
           .get(existingId);
         let mergedBatches = [];
         try {
@@ -198,7 +211,10 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
         const incomingBatches = Array.isArray(p.expiryBatches) ? p.expiryBatches : [];
         for (const b of incomingBatches) {
           if (b && b.batchNo && b.expiryDate) {
-            const idx = mergedBatches.findIndex(mb => mb.batchNo === b.batchNo);
+            const bLoc = b.location === 'warehouse' ? 'warehouse' : 'shop';
+            const idx = mergedBatches.findIndex(
+              mb => mb.batchNo === b.batchNo && (mb.location || 'shop') === bLoc
+            );
             if (idx >= 0) {
               mergedBatches[idx] = b;
             } else {
@@ -279,25 +295,54 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
         newProductId = info.lastInsertRowid;
         syncProductBatches(db, newProductId, p.expiryBatches, p.buyPrice || 0);
       }
-      if (p.shopStock && p.shopStock > 0) {
+
+      const addedShopQty = Number(p.shopStock) || 0;
+      const addedWarehouseQty = Number(p.warehouseStock) || 0;
+      const totalAddedQty = addedShopQty + addedWarehouseQty;
+      const unitCostCents =
+        existingId && p.buyPrice === undefined
+          ? (existingProd?.buyPriceCents ?? toCents(existingProd?.buyPrice || 0))
+          : toCents(p.buyPrice || 0);
+
+      if (totalAddedQty !== 0) {
+        initDoc = recordInventoryVarianceDocAndLedger(db, {
+          qtyDelta: totalAddedQty,
+          unitCostCents,
+          docPrefix: 'DOC-INV-INIT',
+          voucherType: existingId ? 'Product Barcode Merge Stock' : 'Initial Stock',
+          reference: `PRODUCT-${newProductId}`,
+          description: existingId
+            ? `إضافة رصيد منتج بالباركود: ${p.name || newProductId}`
+            : `رصيد افتتاحي للمنتج: ${p.name || newProductId}`,
+          metadata: {
+            productId: Number(newProductId),
+            shopStock: addedShopQty,
+            warehouseStock: addedWarehouseQty,
+          },
+          actorId: req.user?.id ?? null,
+        });
+      }
+
+      const initVoucherRef = initDoc?.docId || 'Initial Stock';
+      if (addedShopQty > 0) {
         dbModule.recordStockLedgerEntry(db, {
           productId: newProductId,
           location: 'shop',
-          qtyChange: p.shopStock,
-          valuationRate: p.buyPrice || 0,
+          qtyChange: addedShopQty,
+          valuationRateCents: unitCostCents,
           voucherType: 'Manual Adjustment',
-          voucherRef: 'Initial Stock',
+          voucherRef: initVoucherRef,
           createdBy: req.user?.username || 'system',
         });
       }
-      if (p.warehouseStock && p.warehouseStock > 0) {
+      if (addedWarehouseQty > 0) {
         dbModule.recordStockLedgerEntry(db, {
           productId: newProductId,
           location: 'warehouse',
-          qtyChange: p.warehouseStock,
-          valuationRate: p.buyPrice || 0,
+          qtyChange: addedWarehouseQty,
+          valuationRateCents: unitCostCents,
           voucherType: 'Manual Adjustment',
-          voucherRef: 'Initial Stock',
+          voucherRef: initVoucherRef,
           createdBy: req.user?.username || 'system',
         });
       }
@@ -311,6 +356,17 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
       }
     })();
     io.emit('products_delta', [newProduct]);
+    if (initDoc) {
+      try {
+        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+        io.emit(
+          'ledger_updated',
+          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+        );
+      } catch {
+        // ignore in minimal DB schemas
+      }
+    }
     res.json({ success: true, product: newProduct, idMap });
   } catch (error) {
     if (isStockLedgerError(error)) {
@@ -367,10 +423,29 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
       });
     }
     let updatedProduct;
+    let adjDoc = null;
     db.transaction(() => {
-      const oldProduct = db
-        .prepare('SELECT id, shopStock, warehouseStock FROM products WHERE id = ?')
-        .get(id);
+      const oldProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+
+      const effectiveShopStock =
+        p.shopStock !== undefined ? Number(p.shopStock) : (oldProduct?.shopStock ?? 0);
+      const effectiveWarehouseStock =
+        p.warehouseStock !== undefined
+          ? Number(p.warehouseStock)
+          : (oldProduct?.warehouseStock ?? 0);
+      const effectiveBuyPrice =
+        p.buyPrice !== undefined ? Number(p.buyPrice) : (oldProduct?.buyPrice ?? 0);
+      const effectiveBuyCents =
+        p.buyPrice !== undefined
+          ? toCents(Number(p.buyPrice) || 0)
+          : (oldProduct?.buyPriceCents ?? toCents(oldProduct?.buyPrice || 0));
+
+      const resolvedExpiryBatches =
+        p.expiryBatches === undefined
+          ? oldProduct?.expiryBatches || '[]'
+          : typeof p.expiryBatches === 'string'
+            ? p.expiryBatches
+            : JSON.stringify(p.expiryBatches || []);
 
       const stmt = db.prepare(`
         UPDATE products SET
@@ -387,17 +462,15 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
         p.category,
         p.unitType,
         p.unitsPerPack,
-        p.buyPrice,
+        effectiveBuyPrice,
         p.sellPrice,
         p.creditPrice,
         p.wholesalePrice,
         p.semiWholesalePrice,
-        p.shopStock,
-        p.warehouseStock,
+        effectiveShopStock,
+        effectiveWarehouseStock,
         p.minStock,
-        typeof p.expiryBatches === 'string'
-          ? p.expiryBatches
-          : JSON.stringify(p.expiryBatches || []),
+        resolvedExpiryBatches,
         typeof p.salesHistory === 'string'
           ? p.salesHistory
           : JSON.stringify(p.salesHistory || [0, 0, 0, 0, 0, 0, 0]),
@@ -408,21 +481,36 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
       );
 
       if (p.expiryBatches !== undefined) {
-        syncProductBatches(db, id, p.expiryBatches, p.buyPrice || 0);
+        syncProductBatches(db, id, p.expiryBatches, effectiveBuyPrice);
       }
 
       if (oldProduct) {
-        const shopDiff = (p.shopStock || 0) - (oldProduct.shopStock || 0);
-        const warehouseDiff = (p.warehouseStock || 0) - (oldProduct.warehouseStock || 0);
+        const shopDiff = effectiveShopStock - (oldProduct.shopStock || 0);
+        const warehouseDiff = effectiveWarehouseStock - (oldProduct.warehouseStock || 0);
+        const netQtyDiff = shopDiff + warehouseDiff;
 
+        if (netQtyDiff !== 0) {
+          adjDoc = recordInventoryVarianceDocAndLedger(db, {
+            qtyDelta: netQtyDiff,
+            unitCostCents: effectiveBuyCents,
+            docPrefix: 'DOC-INV-EDIT',
+            voucherType: 'Manual Product Stock Edit',
+            reference: `PRODUCT-${oldProduct.id}`,
+            description: `تعديل رصيد المنتج: ${p.name || oldProduct.name || oldProduct.id}`,
+            metadata: { productId: oldProduct.id, shopDiff, warehouseDiff },
+            actorId: req.user?.id ?? null,
+          });
+        }
+
+        const voucherRef = adjDoc?.docId || null;
         if (shopDiff !== 0) {
           dbModule.recordStockLedgerEntry(db, {
             productId: oldProduct.id,
             location: 'shop',
             qtyChange: shopDiff,
-            valuationRate: p.buyPrice || 0,
+            valuationRateCents: effectiveBuyCents,
             voucherType: 'Manual Adjustment',
-            voucherRef: null,
+            voucherRef,
             createdBy: req.user?.username || 'system',
           });
         }
@@ -431,9 +519,9 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
             productId: oldProduct.id,
             location: 'warehouse',
             qtyChange: warehouseDiff,
-            valuationRate: p.buyPrice || 0,
+            valuationRateCents: effectiveBuyCents,
             voucherType: 'Manual Adjustment',
-            voucherRef: null,
+            voucherRef,
             createdBy: req.user?.username || 'system',
           });
         }
@@ -442,6 +530,17 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
       updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
     })();
     io.emit('products_delta', [updatedProduct]);
+    if (adjDoc) {
+      try {
+        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+        io.emit(
+          'ledger_updated',
+          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+        );
+      } catch {
+        // ignore in minimal DB schemas
+      }
+    }
     res.json({ success: true, product: updatedProduct });
   } catch (error) {
     if (isStockLedgerError(error)) {
@@ -488,6 +587,7 @@ router.get(
       .prepare(
         `
     SELECT id, batchNumber, expiryDate,
+           COALESCE(location, 'shop') as location,
            quantityCents / 100.0 as quantity,
            costCents
     FROM product_batches
@@ -506,10 +606,11 @@ router.post(
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const { batchNo, expiryDate, qty, cost } = req.body;
+    const { batchNo, expiryDate, qty, cost, location } = req.body;
     if (!batchNo || !expiryDate) {
       return res.status(400).json({ error: 'batchNo and expiryDate are required' });
     }
+    const loc = location === 'warehouse' ? 'warehouse' : 'shop';
     const qtyVal = parseFloat(qty) || 0;
     const qtyCents = Math.round(qtyVal * 100);
     const costCents = Math.round((parseFloat(cost) || 0) * 100);
@@ -525,31 +626,36 @@ router.post(
       }
 
       const existing = db
-        .prepare('SELECT id FROM product_batches WHERE productId = ? AND batchNumber = ?')
-        .get(id, batchNo);
+        .prepare(
+          "SELECT id FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
+        )
+        .get(id, batchNo, loc);
 
       if (existing) {
-        db.prepare('UPDATE product_batches SET quantityCents = ?, expiryDate = ? WHERE id = ?').run(
-          qtyCents,
-          expiryDate,
-          existing.id
-        );
+        db.prepare(
+          'UPDATE product_batches SET quantityCents = ?, expiryDate = ?, location = ? WHERE id = ?'
+        ).run(qtyCents, expiryDate, loc, existing.id);
       } else {
         const batchId = 'BATCH-' + crypto.randomUUID();
         db.prepare(
           `
-          INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `
-        ).run(batchId, id, batchNo, expiryDate, qtyCents, costCents, new Date().toISOString());
+        ).run(batchId, id, batchNo, loc, expiryDate, qtyCents, costCents, new Date().toISOString());
       }
 
       batches = db
         .prepare(
-          'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
+          "SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC"
         )
         .all(id)
-        .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
+        .map(b => ({
+          batchNo: b.batchNo,
+          qty: b.qtyCents / 100,
+          expiryDate: b.expiryDate,
+          ...(b.location !== 'shop' ? { location: b.location } : {}),
+        }));
       db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
         JSON.stringify(batches),
         id
@@ -573,6 +679,7 @@ router.delete(
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
     const { id, batchNo } = req.params;
+    const targetLocation = req.query?.location;
     let batches = [];
     let updatedProduct = null;
     let notFound = false;
@@ -584,17 +691,28 @@ router.delete(
         return;
       }
 
-      db.prepare('DELETE FROM product_batches WHERE productId = ? AND batchNumber = ?').run(
-        id,
-        batchNo
-      );
+      if (targetLocation === 'shop' || targetLocation === 'warehouse') {
+        db.prepare(
+          "DELETE FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
+        ).run(id, batchNo, targetLocation);
+      } else {
+        db.prepare('DELETE FROM product_batches WHERE productId = ? AND batchNumber = ?').run(
+          id,
+          batchNo
+        );
+      }
 
       batches = db
         .prepare(
-          'SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC'
+          "SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC"
         )
         .all(id)
-        .map(b => ({ batchNo: b.batchNo, qty: b.qtyCents / 100, expiryDate: b.expiryDate }));
+        .map(b => ({
+          batchNo: b.batchNo,
+          qty: b.qtyCents / 100,
+          expiryDate: b.expiryDate,
+          ...(b.location !== 'shop' ? { location: b.location } : {}),
+        }));
       db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
         JSON.stringify(batches),
         id
