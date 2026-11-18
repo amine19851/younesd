@@ -28,7 +28,11 @@ class SuppliersDetailRepository {
   sumOutstandingDebt(supplierId) {
     const row = this.db
       .prepare(
-        `SELECT COALESCE(SUM(dueAmountCents), 0) as total FROM supplier_invoices WHERE supplierId = ? AND status != 'paid'`
+        `SELECT COALESCE(SUM(dueAmountCents), 0) as total
+         FROM supplier_invoices
+         WHERE supplierId = ?
+           AND status NOT IN ('paid', 'مدفوعة', 'cancelled', 'ملغاة')
+           AND dueAmountCents > 0`
       )
       .get(supplierId);
     return row.total;

@@ -32,6 +32,7 @@ import {
   computeSupplierInvoicesSummary,
 } from './utils/supplierInvoiceUtils';
 import { formatDZD } from '../../../shared/utils/format';
+import { warehouseEnabled } from '../../../shared/config/features';
 import type { ErpDocument, Product } from '../../../shared/types';
 import { enqueue } from '../../../db/outbox';
 import { notify } from '../../../shared/notify';
@@ -225,8 +226,12 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           String(s.id) === String(paymentSupplier.id)
             ? {
                 ...s,
-                debt: Math.max(0, (s.debt || 0) - params.amount),
-                outstandingBalance: Math.max(0, (s.outstandingBalance || 0) - params.amount),
+                debt: params.allowAdvancePayment
+                  ? (s.debt || 0) - params.amount
+                  : Math.max(0, (s.debt || 0) - params.amount),
+                outstandingBalance: params.allowAdvancePayment
+                  ? (s.outstandingBalance || 0) - params.amount
+                  : Math.max(0, (s.outstandingBalance || 0) - params.amount),
               }
             : s
         )
@@ -275,8 +280,20 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             })
           : {};
       const returnAmount = returnDoc.total || returnDoc.amount || 0;
+      const stockLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
 
       if (returnDoc.supplierId) {
+        setSuppliers(
+          suppliers.map(s =>
+            String(s.id) === String(returnDoc.supplierId)
+              ? {
+                  ...s,
+                  debt: (s.debt || 0) - returnAmount,
+                  outstandingBalance: (s.outstandingBalance || 0) - returnAmount,
+                }
+              : s
+          )
+        );
         await enqueue({
           endpoint: `/api/suppliers/${returnDoc.supplierId}/return`,
           method: 'POST',
@@ -285,13 +302,13 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             amount: returnAmount,
             amountCents: Math.round(returnAmount * 100),
             reference: returnDoc.reference,
-            location: 'warehouse',
+            location: stockLocation,
             items: Array.isArray(detailsObj.items)
               ? detailsObj.items.map(it => ({
                   productId: it.productId,
                   qty: it.qty,
                   buyPrice: it.unitPrice,
-                  location: 'warehouse',
+                  location: stockLocation,
                 }))
               : [],
           },
@@ -354,11 +371,15 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     });
 
     // 2) المرتجعات من متجر supplierReturns
+    const seenReturnDocIds = new Set<string>();
     supplierReturns.forEach((ret: ErpDocument) => {
+      if (ret.status === 'cancelled' || ret.status === 'ملغاة') return;
       const s = resolve(ret.supplierId, ret.supplierName);
       if (!s) return;
+      const retId = String(ret.id || uuid());
+      seenReturnDocIds.add(retId);
       out.push({
-        id: ret.id || uuid(),
+        id: retId,
         type: 'return',
         supplierId: String(s.id),
         amount: ret.total || ret.amount || 0,
@@ -368,11 +389,55 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       });
     });
 
-    // 3) الدفعات/المرتجعات/الرصيد الافتتاحي من documents
+    // 3) الدفعات/المرتجعات/الرصيد الافتتاحي من documents (مع منع تكرار المرتجعات وتصفية مرتجعات الزبائن)
+    const parseJsonRecord = (val: unknown): Record<string, unknown> => {
+      if (!val) return {};
+      if (typeof val === 'string') {
+        try {
+          const parsed = JSON.parse(val) as unknown;
+          return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : {};
+        } catch {
+          return {};
+        }
+      }
+      return typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : {};
+    };
+
     rawDocuments.forEach((doc: ErpDocument) => {
       if (!['payment', 'return', 'opening'].includes(doc.type)) return;
-      const s = resolve(doc.supplierId, doc.supplierName);
+      if (doc.status === 'cancelled' || doc.status === 'ملغاة') return;
+      if (doc.type === 'return' && seenReturnDocIds.has(String(doc.id))) return;
+
+      const metaObj = parseJsonRecord((doc as unknown as { metadata?: unknown }).metadata);
+      const detailsObj = parseJsonRecord(doc.details);
+      const docSupplierId =
+        doc.supplierId ??
+        (typeof metaObj.supplierId === 'string' || typeof metaObj.supplierId === 'number'
+          ? metaObj.supplierId
+          : undefined) ??
+        (typeof detailsObj.supplierId === 'string' || typeof detailsObj.supplierId === 'number'
+          ? detailsObj.supplierId
+          : undefined);
+      const docSupplierName =
+        doc.supplierName ??
+        (typeof metaObj.supplierName === 'string' ? metaObj.supplierName : undefined) ??
+        (typeof detailsObj.supplierName === 'string' ? detailsObj.supplierName : undefined);
+
+      // لا تدخل مستندات بدون معرف مورد (مثل مرتجعات الزبائن أو مدفوعات الديون) في كشف المورد
+      if (
+        docSupplierId == null &&
+        detailsObj.source !== 'Supplier Return' &&
+        detailsObj.source !== 'Supplier Payment' &&
+        !doc.supplierName
+      ) {
+        return;
+      }
+
+      const s = resolve(docSupplierId, docSupplierName);
       if (!s) return;
+      if (doc.type === 'return') seenReturnDocIds.add(String(doc.id));
       out.push({
         id: doc.id,
         type: asDocType(doc.type),

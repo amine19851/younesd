@@ -4,7 +4,16 @@ const router = express.Router();
 const posService = require('../services/posService');
 const AppError = require('../errors/AppError');
 const EPS = 1e-6;
-const { ceilToDinarCents } = require('../settlementRounding');
+const {
+  ceilToDinarCents,
+  settleTotalCents,
+  allocateWholeDinarLineTotals,
+} = require('../settlementRounding');
+const { allocateDiscountCents } = require('../discountAllocation');
+const { assertValidQty } = require('../checkoutGuards');
+const { restoreBatchFEFO } = require('../services/fefoService');
+const { getAlgiersDate, getTodayAlgiers } = require('../services/profitService');
+const { verifySupervisorPin } = require('../services/auth.service');
 const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
@@ -13,7 +22,16 @@ const { validateCheckout } = require('../middleware/validate');
 const { cancelSaleInvoice } = require('../services/invoiceCancellationService');
 
 const { logAudit } = require('../services/auditService');
-const { fromCents, mulCents, readMoneyCents, readJsonMoneyCents } = require('../money');
+const {
+  toCents,
+  fromCents,
+  addCents,
+  subCents,
+  mulCents,
+  requireCents,
+  readMoneyCents,
+  readJsonMoneyCents,
+} = require('../money');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const socketService = require('../services/socketService');
 const { activeClients } = socketService;
@@ -72,7 +90,7 @@ function broadcastLiveTicker() {
 // ==========================================
 router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+    const today = getTodayAlgiers();
     const { shiftId } = req.query;
 
     if (shiftId && typeof shiftId === 'string' && shiftId.trim()) {
@@ -100,46 +118,87 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
           AND json_extract(d.metadata, '$.shiftId') = ?
       `
         )
-        .get(shiftId.trim());
+        .get(cleanShiftId);
 
       const returnsRow = db
         .prepare(
           `
-        SELECT COUNT(d.id) AS returnsCount
+        SELECT
+          COUNT(d.id) AS returnsCount,
+          COALESCE(SUM(ABS(COALESCE(d.amountCents, ROUND(d.amount * 100)))), 0) AS returnsTotalCents
         FROM documents d
         WHERE d.type = 'return'
-          AND d.status = 'posted'
+          AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+          AND json_extract(d.metadata, '$.supplierId') IS NULL
           AND json_extract(d.metadata, '$.shiftId') = ?
       `
         )
-        .get(shiftId.trim());
+        .get(cleanShiftId);
 
+      const salesTotalCents = shiftRow?.totalCents || 0;
+      const returnsTotalCents = returnsRow?.returnsTotalCents || 0;
       return res.json({
-        total: fromCents(shiftRow?.totalCents || 0),
+        total: fromCents(salesTotalCents),
+        netTotal: fromCents(salesTotalCents - returnsTotalCents),
         count: shiftRow?.count || 0,
         returns: returnsRow?.returnsCount || 0,
-        shiftId: shiftId.trim(),
+        returnsTotal: fromCents(returnsTotalCents),
+        shiftId: cleanShiftId,
         date: today,
       });
     }
 
-    // نجمع المدخلات السالبة (مبيعات) من مخزن المحل فقط
-    const row = db
+    // Safe UTC candidate window around Africa/Algiers local today (ADR-REPORT-DATE-01)
+    const todayAnchor = new Date(`${today}T00:00:00Z`);
+    const prevDate = new Date(todayAnchor.getTime() - 24 * 60 * 60 * 1000)
+      .toISOString()
+      .split('T')[0];
+    const nextDate = new Date(todayAnchor.getTime() + 48 * 60 * 60 * 1000)
+      .toISOString()
+      .split('T')[0];
+
+    const docRows = db
       .prepare(
         `
-      SELECT
-        COALESCE(SUM(ABS(qty_change) * COALESCE(valuationRateCents, CAST(ROUND(valuation_rate * 100) AS INTEGER))), 0) AS totalCents,
-        COUNT(DISTINCT voucher_ref)                         AS count
-      FROM stock_ledger
-      WHERE location = 'shop'
-        AND qty_change < 0
-        AND voucher_type = 'Sales Invoice'
-        AND date(posting_date) = ?
-        AND voucher_ref NOT IN (SELECT id FROM documents WHERE type = 'sale' AND status = 'cancelled')
+      SELECT id, type, date, amount, amountCents, status, details, metadata
+      FROM documents
+      WHERE type IN ('sale', 'return')
+        AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+        AND date >= ? AND date < ?
     `
       )
-      .get(today);
-    res.json({ total: fromCents(row?.totalCents || 0), count: row?.count || 0, date: today });
+      .all(prevDate, nextDate);
+
+    let salesTotalCents = 0;
+    let salesCount = 0;
+    let returnsTotalCents = 0;
+    let returnsCount = 0;
+
+    for (const row of docRows) {
+      if (getAlgiersDate(row.date) !== today) continue;
+      const meta = safeJsonParse(row.metadata, {});
+      if (meta && meta.isVoided === 1) continue;
+      if (row.type === 'sale' && row.status === 'posted') {
+        salesTotalCents += readMoneyCents(row, 'amountCents', 'amount');
+        salesCount += 1;
+      } else if (row.type === 'return') {
+        if (meta && meta.supplierId) continue;
+        const details = safeJsonParse(row.details, {});
+        if (details && (details.source === 'Supplier Return' || details.supplierId)) continue;
+        returnsTotalCents += Math.abs(readMoneyCents(row, 'amountCents', 'amount'));
+        returnsCount += 1;
+      }
+    }
+
+    const netSalesCents = salesTotalCents - returnsTotalCents;
+    res.json({
+      total: fromCents(netSalesCents),
+      grossTotal: fromCents(salesTotalCents),
+      returnsTotal: fromCents(returnsTotalCents),
+      count: salesCount,
+      returns: returnsCount,
+      date: today,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -157,9 +216,9 @@ router.post(
   requireAuth,
   requireRole('admin', 'manager'),
   lockDateGuard,
-  (req, res) => {
+  asyncHandler(async (req, res) => {
     const { invoiceId } = req.params;
-    const { idempotencyKey, reason } = req.body || {};
+    const { idempotencyKey, reason, supervisorPin, pin } = req.body || {};
 
     if (!idempotencyKey || typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
       return res.status(400).json({
@@ -167,6 +226,29 @@ router.post(
         code: 'VALIDATION_ERROR',
         error: 'idempotencyKey required',
       });
+    }
+
+    // Policy: requirePinForVoid — verify active admin/manager PIN when enabled
+    const requirePinRow = db
+      .prepare("SELECT value FROM settings WHERE key = 'requirePinForVoid'")
+      .get();
+    const requirePinForVoid = requirePinRow?.value === 'true' || requirePinRow?.value === '1';
+    if (requirePinForVoid) {
+      const check = await verifySupervisorPin(db, supervisorPin || pin);
+      if (!check.ok) {
+        if (check.code === 'VOID_PIN_REQUIRED') {
+          return res.status(403).json({
+            success: false,
+            code: 'VOID_PIN_REQUIRED',
+            error: 'مطلوب رمز المشرف (PIN) لإلغاء الفواتير',
+          });
+        }
+        return res.status(401).json({
+          success: false,
+          code: 'INVALID_SUPERVISOR_PIN',
+          error: 'رمز المشرف غير صحيح',
+        });
+      }
     }
 
     const normalizedKey = idempotencyKey.trim();
@@ -237,6 +319,12 @@ router.post(
         cancellation: cancelResult.cancellation,
         document: cancelResult.invoice,
       });
+      if (cancelResult.customerUpdated) {
+        io.emit(
+          'customers_updated',
+          db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
+        );
+      }
       if (broadcastLiveTicker) broadcastLiveTicker();
 
       return res.json({
@@ -274,7 +362,7 @@ router.post(
       console.error('Cancel Invoice Error:', error);
       return res.status(500).json({ success: false, error: 'Cancel invoice failed' });
     }
-  }
+  })
 );
 
 // 🚀 نقطة الدفع (ACID Transaction + Delta Sync)
@@ -989,7 +1077,22 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           ...(usedFallback && { method: 'fallback' }),
         });
 
-        stockUpdates.push({ productId, returnQty, cost: fromCents(avgCostCents) });
+        const batchAllocations = saleLines.flatMap(l =>
+          Array.isArray(l.batchAllocations) ? l.batchAllocations : []
+        );
+        const componentBatchAllocations = saleLines.flatMap(l =>
+          Array.isArray(l.componentBatchAllocations) ? l.componentBatchAllocations : []
+        );
+
+        stockUpdates.push({
+          productId,
+          returnQty,
+          cost: fromCents(avgCostCents),
+          costCents: avgCostCents,
+          lineRefundCents,
+          allocations: batchAllocations,
+          componentAllocations: componentBatchAllocations,
+        });
       });
 
       const afterCumulativeCogsCents = priorCumulativeCogsCents + cogsAmountCents;
@@ -1043,6 +1146,10 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
             }
             const compReturnQty = comp.quantity * update.returnQty;
             updateStockStmt.run(compReturnQty, subProd.id);
+            const compAllocs = (update.componentAllocations || [])
+              .filter(c => String(c.productId) === String(subProd.id))
+              .flatMap(c => c.allocations || []);
+            restoreBatchFEFO(db, subProd.id, compReturnQty, compAllocs, { location: 'shop' });
 
             const subBuyCents = subProd.buyPriceCents ?? Math.round((subProd.buyPrice || 0) * 100);
 
@@ -1062,13 +1169,16 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           if (updatedParent) updatedProducts.push(updatedParent);
         } else {
           updateStockStmt.run(update.returnQty, prod.id);
+          restoreBatchFEFO(db, prod.id, update.returnQty, update.allocations || [], {
+            location: 'shop',
+          });
           upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
 
           dbModule.recordStockLedgerEntry(db, {
             productId: prod.id,
             location: 'shop',
             qtyChange: update.returnQty,
-            valuationRate: update.cost,
+            valuationRateCents: update.costCents ?? Math.round((update.cost || 0) * 100),
             voucherType: 'Sales Return',
             voucherRef: docId,
             createdBy: req.user?.username || 'system',
@@ -1150,12 +1260,19 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         forcedCreditOverride: Boolean(forcedCreditOverride),
       };
       delete returnMetadata.shiftId;
-      const shift =
-        req && req.user
-          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-              db
-            ).findOpenShiftForCashier(req.user.id)
-          : undefined;
+      const candidateActorId = req?.user?.id ?? req?.user?.uid ?? null;
+      const verifiedActorId =
+        candidateActorId !== null &&
+        candidateActorId !== undefined &&
+        db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateActorId)
+          ? candidateActorId
+          : null;
+      const shiftLookupId = verifiedActorId ?? candidateActorId;
+      const shift = shiftLookupId
+        ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+            db
+          ).findOpenShiftForCashier(shiftLookupId)
+        : undefined;
       if (shift) returnMetadata.shiftId = shift.id;
 
       resultDoc = {
@@ -1163,61 +1280,98 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         type: 'return',
         date: nowStr,
         amount: refundAmount,
+        amountCents: refundAmountCents,
         status: 'completed',
         details: docDetails,
         metadata: returnMetadata,
       };
 
       db.prepare(
-        'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         resultDoc.id,
         resultDoc.type,
         resultDoc.date,
         resultDoc.amount,
+        refundAmountCents,
         resultDoc.status,
         JSON.stringify(resultDoc.details),
         JSON.stringify(resultDoc.metadata),
-        idempotencyKey
+        idempotencyKey,
+        verifiedActorId
       );
 
-      // 7) Adjust Customer Balances if AR
-      if (refundMethod === 'credit' && origMetadata.customerId) {
+      if (stockUpdates.length > 0) {
+        const insertDocItem = db.prepare(
+          `INSERT INTO document_items (id, document_id, product_id, quantity, unit_price_cents, total_cents, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
+        const itemCreatedAt = new Date().toISOString();
+        stockUpdates.forEach((u, idx) => {
+          const lineRefundCents = Number(u.lineRefundCents || 0);
+          const unitPriceCents = u.returnQty > 0 ? Math.round(lineRefundCents / u.returnQty) : 0;
+          insertDocItem.run(
+            `ITEM-${docId}-${idx + 1}`,
+            docId,
+            u.productId,
+            -u.returnQty,
+            unitPriceCents,
+            -lineRefundCents,
+            itemCreatedAt
+          );
+        });
+      }
+
+      // 7) Adjust Customer Balances if AR & always reduce lifetimeValue on customer return
+      if (origMetadata.customerId) {
         const freshCust = db
           .prepare(
-            'SELECT currentDebt, currentDebtCents, creditBalance, creditBalanceCents FROM customers WHERE id = ?'
+            'SELECT currentDebt, currentDebtCents, creditBalance, creditBalanceCents, lifetimeValue, lifetimeValueCents FROM customers WHERE id = ?'
           )
           .get(origMetadata.customerId);
         if (freshCust) {
-          const currentDebtCents = readMoneyCents(freshCust, 'currentDebtCents', 'currentDebt');
-          const currentCreditBalanceCents = readMoneyCents(
-            freshCust,
-            'creditBalanceCents',
-            'creditBalance'
-          );
+          const currentLtvCents = readMoneyCents(freshCust, 'lifetimeValueCents', 'lifetimeValue');
+          const newLtvCents = Math.max(0, currentLtvCents - refundAmountCents);
 
-          const debtDeductionCents = Math.min(refundAmountCents, currentDebtCents);
-          const excessCreditCents = refundAmountCents - debtDeductionCents;
+          if (refundMethod === 'credit') {
+            const currentDebtCents = readMoneyCents(freshCust, 'currentDebtCents', 'currentDebt');
+            const currentCreditBalanceCents = readMoneyCents(
+              freshCust,
+              'creditBalanceCents',
+              'creditBalance'
+            );
 
-          const newDebtCents = currentDebtCents - debtDeductionCents;
-          const newCreditBalanceCents = currentCreditBalanceCents + excessCreditCents;
+            const debtDeductionCents = Math.min(refundAmountCents, currentDebtCents);
+            const excessCreditCents = refundAmountCents - debtDeductionCents;
 
-          db.prepare(
+            const newDebtCents = currentDebtCents - debtDeductionCents;
+            const newCreditBalanceCents = currentCreditBalanceCents + excessCreditCents;
+
+            db.prepare(
+              `
+              UPDATE customers
+              SET currentDebtCents   = ?,
+                  currentDebt        = ?,
+                  creditBalanceCents = ?,
+                  creditBalance      = ?,
+                  lifetimeValue      = ?,
+                  lifetimeValueCents = ?
+              WHERE id = ?
             `
-            UPDATE customers
-            SET currentDebtCents   = ?,
-                currentDebt        = ?,
-                creditBalanceCents = ?,
-                creditBalance      = ?
-            WHERE id = ?
-          `
-          ).run(
-            newDebtCents,
-            fromCents(newDebtCents),
-            newCreditBalanceCents,
-            fromCents(newCreditBalanceCents),
-            origMetadata.customerId
-          );
+            ).run(
+              newDebtCents,
+              fromCents(newDebtCents),
+              newCreditBalanceCents,
+              fromCents(newCreditBalanceCents),
+              fromCents(newLtvCents),
+              newLtvCents,
+              origMetadata.customerId
+            );
+          } else {
+            db.prepare(
+              'UPDATE customers SET lifetimeValue = ?, lifetimeValueCents = ? WHERE id = ?'
+            ).run(fromCents(newLtvCents), newLtvCents, origMetadata.customerId);
+          }
         }
       }
 
@@ -1288,6 +1442,387 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
     return res.status(500).json({ success: false, error: error.message });
   }
 });
+
+// ==========================================
+// ↩️ المرتجع السريع من نقطة البيع (POS Quick Return without negative checkout quantities)
+// ==========================================
+router.post(
+  '/returns/quick',
+  requireRole('admin', 'manager', 'cashier'),
+  lockDateGuard,
+  asyncHandler(async (req, res) => {
+    const {
+      cart,
+      customerId,
+      refundMethod: rawRefundMethod,
+      paymentMethod,
+      reason,
+      idempotencyKey,
+      globalDiscount,
+      globalDiscountCents,
+    } = req.body || {};
+
+    if (!idempotencyKey) {
+      return res.status(400).json({ error: 'idempotencyKey required' });
+    }
+    if (!Array.isArray(cart) || cart.length === 0) {
+      return res.status(400).json({ error: 'cart items array required' });
+    }
+
+    const seen = db
+      .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+      .get(idempotencyKey);
+    if (seen) {
+      return res.json({
+        success: true,
+        duplicate: true,
+        document: parseDocJsonFields(
+          db.prepare('SELECT * FROM documents WHERE id = ?').get(seen.id)
+        ),
+      });
+    }
+
+    try {
+      let resultDoc;
+      let updatedProducts = [];
+
+      db.transaction(() => {
+        const docId = 'DOC-RET-' + crypto.randomUUID();
+        const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+        const todayStr = nowStr.substring(0, 10);
+
+        const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
+        const updateStock = db.prepare(
+          'UPDATE products SET shopStock = shopStock + ? WHERE id = ?'
+        );
+        const updateDailySalesReturn = db.prepare(
+          'UPDATE product_daily_sales SET qty = MAX(0, qty - ?) WHERE productId = ? AND date = ?'
+        );
+
+        let subtotalCents = 0;
+        let totalCogsCents = 0;
+        const parsedLines = [];
+
+        for (const item of cart) {
+          const prod = getProduct.get(item.id);
+          if (!prod) throw new AppError(`Product ${item.id} not found`, 404, 'PRODUCT_NOT_FOUND');
+
+          const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
+          let lineSellCents = requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`);
+          if (item.priceCents !== undefined || item.price !== undefined) {
+            lineSellCents =
+              item.priceCents !== undefined ? Number(item.priceCents) : toCents(item.price);
+          }
+          const lineBuyCents = requireCents(prod, 'buyPriceCents', `منتج ${prod.name}`);
+
+          subtotalCents = addCents(subtotalCents, mulCents(lineSellCents, qty));
+          totalCogsCents = addCents(totalCogsCents, mulCents(lineBuyCents, qty));
+          parsedLines.push({ prod, qty, lineSellCents, lineBuyCents });
+        }
+
+        const discountCents =
+          globalDiscountCents !== undefined
+            ? Number(globalDiscountCents) || 0
+            : toCents(globalDiscount || 0);
+        if (discountCents < 0 || discountCents > subtotalCents) {
+          throw new AppError('Invalid return discount amount', 400, 'INVALID_DISCOUNT');
+        }
+
+        const netBeforeRoundCents = subCents(subtotalCents, discountCents);
+        const settlement = settleTotalCents(netBeforeRoundCents);
+        const refundAmountCents = settlement.settledTotalCents;
+        const ledgerCogsCents = ceilToDinarCents(totalCogsCents);
+
+        const lineSubtotals = parsedLines.map(l => mulCents(l.lineSellCents, l.qty));
+        const lineDiscounts = allocateDiscountCents(lineSubtotals, discountCents);
+        const discountedTotals = lineSubtotals.map((s, i) => subCents(s, lineDiscounts[i]));
+        const allocatedRefunds = allocateWholeDinarLineTotals(discountedTotals, refundAmountCents);
+
+        let refundMethod =
+          rawRefundMethod === 'credit' || paymentMethod === 'credit' ? 'credit' : 'cash';
+        let customerRow = null;
+        if (customerId) {
+          customerRow = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+          if (customerRow) {
+            const curDebt = readMoneyCents(customerRow, 'currentDebtCents', 'currentDebt');
+            if (curDebt > 0) refundMethod = 'credit';
+          }
+        }
+
+        const returnDetails = [];
+        parsedLines.forEach((line, idx) => {
+          const { prod, qty, lineBuyCents } = line;
+          const lineRefundCents = allocatedRefunds[idx] ?? 0;
+          const lineCogsCents = mulCents(lineBuyCents, qty);
+
+          let meta = safeJsonParse(prod.metadata, {});
+          const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+
+          if (isComposite) {
+            updateDailySalesReturn.run(qty, prod.id, todayStr);
+            meta.components.forEach(comp => {
+              const subProd = getProduct.get(comp.productId);
+              if (!subProd)
+                throw new AppError(`Composite component ${comp.productId} not found`, 404);
+              const compQty = comp.quantity * qty;
+              updateStock.run(compQty, subProd.id);
+              restoreBatchFEFO(db, subProd.id, compQty, [], { location: 'shop' });
+              const subBuyCents =
+                subProd.buyPriceCents ?? Math.round((subProd.buyPrice || 0) * 100);
+              dbModule.recordStockLedgerEntry(db, {
+                productId: subProd.id,
+                location: 'shop',
+                qtyChange: compQty,
+                valuationRateCents: subBuyCents,
+                voucherType: 'Sales Return - Composite Component',
+                voucherRef: docId,
+                createdBy: req.user?.username || 'system',
+              });
+              const updatedSub = getProduct.get(subProd.id);
+              if (updatedSub) updatedProducts.push(updatedSub);
+            });
+          } else {
+            updateStock.run(qty, prod.id);
+            restoreBatchFEFO(db, prod.id, qty, [], { location: 'shop' });
+            updateDailySalesReturn.run(qty, prod.id, todayStr);
+            dbModule.recordStockLedgerEntry(db, {
+              productId: prod.id,
+              location: 'shop',
+              qtyChange: qty,
+              valuationRateCents: lineBuyCents,
+              voucherType: 'Sales Return',
+              voucherRef: docId,
+              createdBy: req.user?.username || 'system',
+            });
+            const updatedProd = getProduct.get(prod.id);
+            if (updatedProd) updatedProducts.push(updatedProd);
+          }
+
+          returnDetails.push({
+            productId: prod.id,
+            name: prod.name,
+            returnQty: qty,
+            refundPrice: fromCents(qty > 0 ? Math.round(lineRefundCents / qty) : 0),
+            cost: fromCents(lineBuyCents),
+            lineRefund: fromCents(lineRefundCents),
+            lineCogs: fromCents(lineCogsCents),
+            lineRefundCents,
+            lineCogsCents,
+          });
+        });
+
+        const refundAmount = fromCents(refundAmountCents);
+        const cogsAmount = fromCents(ledgerCogsCents);
+        const txTime = Date.now();
+        const insertLedger = db.prepare(
+          'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        const creditAccount = refundMethod === 'credit' ? 'AccountsReceivable' : 'Cash';
+        if (refundAmountCents > 0) {
+          insertLedger.run(
+            `LED-${txTime}-SR`,
+            nowStr,
+            'SalesRevenue',
+            refundAmount,
+            0,
+            refundAmountCents,
+            0,
+            'إرجاع مبيعات (نقطة البيع)',
+            docId
+          );
+          insertLedger.run(
+            `LED-${txTime}-CR`,
+            nowStr,
+            creditAccount,
+            0,
+            refundAmount,
+            0,
+            refundAmountCents,
+            `إرجاع مبيعات (${creditAccount})`,
+            docId
+          );
+        }
+        if (ledgerCogsCents > 0) {
+          insertLedger.run(
+            `LED-${txTime}-INV`,
+            nowStr,
+            'Inventory',
+            cogsAmount,
+            0,
+            ledgerCogsCents,
+            0,
+            'تكلفة إرجاع مبيعات',
+            docId
+          );
+          insertLedger.run(
+            `LED-${txTime}-COGS`,
+            nowStr,
+            'COGS',
+            0,
+            cogsAmount,
+            0,
+            ledgerCogsCents,
+            'تكلفة إرجاع مبيعات',
+            docId
+          );
+        }
+
+        const candidateActorId = req?.user?.id ?? req?.user?.uid ?? null;
+        const verifiedActorId =
+          candidateActorId !== null &&
+          candidateActorId !== undefined &&
+          db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateActorId)
+            ? candidateActorId
+            : null;
+        const shiftLookupId = verifiedActorId ?? candidateActorId;
+        const shift = shiftLookupId
+          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+              db
+            ).findOpenShiftForCashier(shiftLookupId)
+          : undefined;
+
+        const docDetails = {
+          source: 'POS Quick Return',
+          reason: reason || 'مرتجع سريع من نقطة البيع',
+          items: returnDetails,
+        };
+        const returnMetadata = {
+          refundMethod,
+          ...(customerId ? { customerId: Number(customerId) } : {}),
+          ...(shift ? { shiftId: shift.id } : {}),
+        };
+
+        resultDoc = {
+          id: docId,
+          type: 'return',
+          date: nowStr,
+          amount: refundAmount,
+          amountCents: refundAmountCents,
+          status: 'posted',
+          details: docDetails,
+          metadata: returnMetadata,
+        };
+
+        db.prepare(
+          'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          docId,
+          'return',
+          nowStr,
+          refundAmount,
+          refundAmountCents,
+          'posted',
+          JSON.stringify(docDetails),
+          JSON.stringify(returnMetadata),
+          idempotencyKey,
+          verifiedActorId
+        );
+
+        const insertDocItem = db.prepare(
+          `INSERT INTO document_items (id, document_id, product_id, quantity, unit_price_cents, total_cents, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
+        const itemCreatedAt = new Date().toISOString();
+        returnDetails.forEach((d, idx) => {
+          insertDocItem.run(
+            `ITEM-${docId}-${idx + 1}`,
+            docId,
+            d.productId,
+            -d.returnQty,
+            d.returnQty > 0 ? Math.round(d.lineRefundCents / d.returnQty) : 0,
+            -d.lineRefundCents,
+            itemCreatedAt
+          );
+        });
+
+        if (customerRow) {
+          const curLtvCents = readMoneyCents(customerRow, 'lifetimeValueCents', 'lifetimeValue');
+          const nextLtvCents = Math.max(0, curLtvCents - refundAmountCents);
+          if (refundMethod === 'credit') {
+            const curDebt = readMoneyCents(customerRow, 'currentDebtCents', 'currentDebt');
+            const curCred = readMoneyCents(customerRow, 'creditBalanceCents', 'creditBalance');
+            const debtDed = Math.min(refundAmountCents, curDebt);
+            const excess = refundAmountCents - debtDed;
+            const newDebt = curDebt - debtDed;
+            const newCred = curCred + excess;
+            db.prepare(
+              `UPDATE customers SET currentDebtCents = ?, currentDebt = ?, creditBalanceCents = ?, creditBalance = ?, lifetimeValue = ?, lifetimeValueCents = ? WHERE id = ?`
+            ).run(
+              newDebt,
+              fromCents(newDebt),
+              newCred,
+              fromCents(newCred),
+              fromCents(nextLtvCents),
+              nextLtvCents,
+              customerId
+            );
+          } else {
+            db.prepare(
+              'UPDATE customers SET lifetimeValue = ?, lifetimeValueCents = ? WHERE id = ?'
+            ).run(fromCents(nextLtvCents), nextLtvCents, customerId);
+          }
+        }
+
+        logAudit(
+          req.user ? req.user.username : 'system',
+          'RETURN_QUICK',
+          'document',
+          docId,
+          {
+            amount: refundAmount,
+            items: returnDetails.map(i => ({ id: i.productId, qty: i.returnQty })),
+          },
+          req.ip
+        );
+      })();
+
+      if (updatedProducts.length > 0) io.emit('products_delta', updatedProducts);
+      if (resultDoc?.metadata?.customerId) {
+        io.emit(
+          'customers_updated',
+          db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
+        );
+      }
+      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+      io.emit(
+        'ledger_updated',
+        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+      );
+      broadcastLiveTicker();
+
+      return res.json({ success: true, document: resultDoc, products: updatedProducts });
+    } catch (error) {
+      if (isStockLedgerError(error)) {
+        return res
+          .status(500)
+          .json({ error: 'فشل تسجيل حركة المخزون للمرتجع السريع.', code: 'LEDGER_WRITE_FAILED' });
+      }
+      if (error instanceof AppError) {
+        return res
+          .status(error.statusCode)
+          .json({ success: false, code: error.code, error: error.message });
+      }
+      if (error && error.code === 'INVALID_QTY') {
+        return res.status(400).json({ success: false, code: 'INVALID_QTY', error: error.message });
+      }
+      if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+        const again = db
+          .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
+          .get(idempotencyKey);
+        if (again) {
+          return res.json({
+            success: true,
+            duplicate: true,
+            document: parseDocJsonFields(
+              db.prepare('SELECT * FROM documents WHERE id = ?').get(again.id)
+            ),
+          });
+        }
+      }
+      return res.status(500).json({ success: false, error: error.message });
+    }
+  })
+);
 
 router.post(
   '/checkout',

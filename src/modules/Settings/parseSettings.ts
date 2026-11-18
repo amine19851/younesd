@@ -28,6 +28,7 @@ export interface AppSettings {
   // Shifts, RBAC & Stock
   requirePinForVoid: boolean;
   enforceShiftBalance: boolean;
+  enforceOpenShift: boolean;
   allowNegativeStock: boolean;
   lockDate: string;
 
@@ -61,6 +62,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSyncCloud: false,
   requirePinForVoid: false,
   enforceShiftBalance: false,
+  enforceOpenShift: false,
   allowNegativeStock: true, // matches initial Zustand state
   lockDate: '',
   taxPercent: 0,
@@ -131,6 +133,7 @@ export const ALLOWLISTED_KEYS = new Set([
   'autoSyncCloud',
   'requirePinForVoid',
   'enforceShiftBalance',
+  'enforceOpenShift',
 ]);
 
 const BOOLEAN_KEYS = new Set([
@@ -140,6 +143,7 @@ const BOOLEAN_KEYS = new Set([
   'autoSyncCloud',
   'requirePinForVoid',
   'enforceShiftBalance',
+  'enforceOpenShift',
   'allowNegativeStock',
   'showLogoOnInvoice',
   'barcodeSound',

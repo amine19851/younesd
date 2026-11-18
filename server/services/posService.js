@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const AppError = require('../errors/AppError');
-const { toCents, fromCents, mulCents, subCents, requireCents } = require('../money');
+const { toCents, fromCents, addCents, mulCents, subCents, requireCents } = require('../money');
 const { allocateDiscountCents } = require('../discountAllocation');
 const {
   settleTotalCents,
@@ -260,6 +260,31 @@ function createSale(payload, ctx) {
 
     // Policy: strictly reject negative selling to prevent partial stock mutation.
     db.transaction(() => {
+      const candidateSaleActorId = req?.user?.id ?? req?.user?.uid ?? null;
+      const verifiedSaleActorId =
+        candidateSaleActorId !== null &&
+        candidateSaleActorId !== undefined &&
+        db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateSaleActorId)
+          ? candidateSaleActorId
+          : null;
+
+      // Optional A4 policy: off by default (selling outside shifts allowed unless admin sets enforceOpenShift = 'true')
+      if (Array.isArray(cart) && cart.length > 0 && verifiedSaleActorId !== null) {
+        const enforceShiftRow = db
+          .prepare("SELECT value FROM settings WHERE key = 'enforceOpenShift'")
+          .get();
+        const enforceOpenShift =
+          enforceShiftRow?.value === 'true' || enforceShiftRow?.value === '1';
+        if (enforceOpenShift) {
+          const openShift = new (require('../repositories/shifts.repository').ShiftsRepository)(
+            db
+          ).findOpenShiftForCashier(verifiedSaleActorId);
+          if (!openShift) {
+            throw new AppError('يجب فتح وردية قبل إتمام عملية البيع', 409, 'SHIFT_REQUIRED');
+          }
+        }
+      }
+
       let cartTotalCents = 0;
       let totalCOGSCents = 0;
       const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
@@ -360,15 +385,22 @@ function createSale(payload, ctx) {
         cartTotalCents += mulCents(lineSellCents, qty);
         totalCOGSCents += mulCents(lineBuyCents, qty);
 
+        const componentBatchAllocations = [];
+        let lineBatchAllocations = [];
+
         if (isComposite) {
           compositeComponents.forEach(({ subProd, reqQty, subBuyCents }) => {
             updateStock.run(reqQty, subProd.id);
+            let subAllocs = [];
             try {
               const { deductBatchFEFO } = require('../services/fefoService');
-              deductBatchFEFO(db, subProd.id, reqQty);
+              subAllocs = deductBatchFEFO(db, subProd.id, reqQty, { location: 'shop' }) || [];
             } catch (e) {
               void e;
               /* ignore */
+            }
+            if (subAllocs.length > 0) {
+              componentBatchAllocations.push({ productId: subProd.id, allocations: subAllocs });
             }
             dbModule.recordStockLedgerEntry(db, {
               productId: subProd.id,
@@ -391,7 +423,7 @@ function createSale(payload, ctx) {
           // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
           try {
             const { deductBatchFEFO } = require('../services/fefoService');
-            deductBatchFEFO(db, item.id, qty);
+            lineBatchAllocations = deductBatchFEFO(db, item.id, qty, { location: 'shop' }) || [];
           } catch (e) {
             void e;
             // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
@@ -409,6 +441,8 @@ function createSale(payload, ctx) {
           priceCents: lineSellCents,
           costCents: lineBuyCents,
           name: prod.name,
+          ...(lineBatchAllocations.length > 0 ? { batchAllocations: lineBatchAllocations } : {}),
+          ...(componentBatchAllocations.length > 0 ? { componentBatchAllocations } : {}),
         });
         if (!isComposite) {
           dbModule.recordStockLedgerEntry(db, {
@@ -544,7 +578,7 @@ function createSale(payload, ctx) {
       const cashOverpaymentToCreditCents =
         !isReturn &&
         effectiveAddChangeToCredit &&
-        paymentMethod === 'cash' &&
+        (paymentMethod === 'cash' || paymentMethod === 'split') &&
         amountPaidCents > calcCents.effectiveTotal
           ? subCents(amountPaidCents, calcCents.effectiveTotal)
           : calcCents.surplusToCredit;
@@ -583,21 +617,38 @@ function createSale(payload, ctx) {
         }
       }
 
-      if (customerId && (newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0)) {
-        db.prepare(
-          `UPDATE customers SET 
-          creditBalance = COALESCE(creditBalance,0) - ? + MAX(0, ? - currentDebt),
-          currentDebt = MAX(0, currentDebt - ?) + ?,
-          lifetimeValue = lifetimeValue + ?
-          WHERE id = ?`
-        ).run(
-          usedCreditBalance,
-          surplusToCredit,
-          surplusToCredit,
-          newDebtFromSale,
-          effectiveTotal,
-          customerId
-        );
+      if (customerId && customerRow) {
+        const ltvDeltaCents = isReturn
+          ? -Math.abs(calcCents.effectiveTotal)
+          : calcCents.effectiveTotal;
+        const curLtvCents =
+          customerRow.lifetimeValueCents != null
+            ? customerRow.lifetimeValueCents
+            : toCents(customerRow.lifetimeValue || 0);
+        const nextLtvCents = Math.max(0, addCents(curLtvCents, ltvDeltaCents));
+
+        if (newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0) {
+          db.prepare(
+            `UPDATE customers SET 
+            creditBalance = COALESCE(creditBalance,0) - ? + MAX(0, ? - currentDebt),
+            currentDebt = MAX(0, currentDebt - ?) + ?,
+            lifetimeValue = ?,
+            lifetimeValueCents = ?
+            WHERE id = ?`
+          ).run(
+            usedCreditBalance,
+            surplusToCredit,
+            surplusToCredit,
+            newDebtFromSale,
+            fromCents(nextLtvCents),
+            nextLtvCents,
+            customerId
+          );
+        } else if (ltvDeltaCents !== 0) {
+          db.prepare(
+            `UPDATE customers SET lifetimeValue = ?, lifetimeValueCents = ? WHERE id = ?`
+          ).run(fromCents(nextLtvCents), nextLtvCents, customerId);
+        }
       }
 
       const details = {
@@ -645,27 +696,49 @@ function createSale(payload, ctx) {
         details,
       };
 
-      const saleActorId = req?.user?.id ?? req?.user?.uid ?? null;
-      const shift = saleActorId
+      const fallbackActorId = req?.user?.id ?? req?.user?.uid ?? null;
+      const shiftLookupActorId = verifiedSaleActorId ?? fallbackActorId;
+      const shift = shiftLookupActorId
         ? new (require('../repositories/shifts.repository').ShiftsRepository)(
             db
-          ).findOpenShiftForCashier(saleActorId)
+          ).findOpenShiftForCashier(shiftLookupActorId)
         : undefined;
       const metadata = customerId ? { customerId: Number(customerId) } : {};
       if (shift) metadata.shiftId = shift.id;
 
       db.prepare(
-        'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         docId,
         isReturn ? 'return' : 'sale',
         nowStr,
         effectiveTotal,
+        isReturn ? -Math.abs(calcCents.effectiveTotal) : calcCents.effectiveTotal,
         'posted',
         JSON.stringify(details),
         JSON.stringify(metadata),
-        idempotencyKey
+        idempotencyKey,
+        verifiedSaleActorId
       );
+
+      if (realCart.length > 0) {
+        const insertDocItem = db.prepare(
+          `INSERT INTO document_items (id, document_id, product_id, quantity, unit_price_cents, total_cents, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
+        const itemCreatedAt = new Date().toISOString();
+        realCart.forEach((l, idx) => {
+          insertDocItem.run(
+            `ITEM-${docId}-${idx + 1}`,
+            docId,
+            l.id,
+            l.qty,
+            l.priceCents,
+            l.effectiveLineTotalCents ?? mulCents(l.priceCents, l.qty),
+            itemCreatedAt
+          );
+        });
+      }
 
       const entries = checkoutLogic.buildLedgerEntries({
         now: Date.now(),

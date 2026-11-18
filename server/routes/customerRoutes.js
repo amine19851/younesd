@@ -9,6 +9,7 @@ const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
 const { requireCents, fromCents } = require('../money');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
 
 // ==========================================
 // GET /api/customers
@@ -248,152 +249,157 @@ router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
 // ==========================================
 // POST /api/customers/:id/payment
 // ==========================================
-router.post('/customers/:id/payment', requireRole('admin', 'manager', 'cashier'), (req, res) => {
-  const { id } = req.params;
-  const { amount, idempotencyKey, amountCents } = req.body;
-  if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+router.post(
+  '/customers/:id/payment',
+  requireRole('admin', 'manager', 'cashier'),
+  lockDateGuard,
+  (req, res) => {
+    const { id } = req.params;
+    const { amount, idempotencyKey, amountCents } = req.body;
+    if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
 
-  let paymentAmountCents = amountCents;
-  if (paymentAmountCents == null && typeof amount === 'number' && amount > 0) {
-    paymentAmountCents = Math.round(amount * 100);
-  }
-
-  if (typeof paymentAmountCents !== 'number' || paymentAmountCents <= 0) {
-    return res.status(400).json({ error: 'amountCents must be a positive integer' });
-  }
-
-  const rejected = rejectNonWholeDinars(res, { amount, amountCents });
-  if (rejected) return;
-
-  const respondDuplicate = documentId => {
-    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId);
-    if (doc && typeof doc.details === 'string') {
-      try {
-        doc.details = JSON.parse(doc.details);
-      } catch {
-        /* ignored */
-      }
+    let paymentAmountCents = amountCents;
+    if (paymentAmountCents == null && typeof amount === 'number' && amount > 0) {
+      paymentAmountCents = Math.round(amount * 100);
     }
-    return res.json({ success: true, duplicate: true, document: doc });
-  };
-  const seen = idem.find(idempotencyKey);
-  if (seen) return respondDuplicate(seen.document_id);
 
-  try {
-    let resultDoc;
-    db.transaction(() => {
-      const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
-      if (!customer) throw new Error('Customer not found');
+    if (typeof paymentAmountCents !== 'number' || paymentAmountCents <= 0) {
+      return res.status(400).json({ error: 'amountCents must be a positive integer' });
+    }
 
-      let currentDebtCents = requireCents(customer, 'currentDebtCents', 'الدين الحالي') || 0;
-      let creditBalanceCents = requireCents(customer, 'creditBalanceCents', 'الرصيد الدائن') || 0;
+    const rejected = rejectNonWholeDinars(res, { amount, amountCents });
+    if (rejected) return;
 
-      let surplus = 0;
-      if (paymentAmountCents > currentDebtCents) {
-        surplus = paymentAmountCents - currentDebtCents;
-        currentDebtCents = 0;
-        creditBalanceCents += surplus;
-      } else {
-        currentDebtCents -= paymentAmountCents;
+    const respondDuplicate = documentId => {
+      const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId);
+      if (doc && typeof doc.details === 'string') {
+        try {
+          doc.details = JSON.parse(doc.details);
+        } catch {
+          /* ignored */
+        }
       }
+      return res.json({ success: true, duplicate: true, document: doc });
+    };
+    const seen = idem.find(idempotencyKey);
+    if (seen) return respondDuplicate(seen.document_id);
 
-      db.prepare(
-        'UPDATE customers SET currentDebt = ?, currentDebtCents = ?, creditBalance = ?, creditBalanceCents = ? WHERE id = ?'
-      ).run(
-        fromCents(currentDebtCents),
-        currentDebtCents,
-        fromCents(creditBalanceCents),
-        creditBalanceCents,
-        id
-      );
+    try {
+      let resultDoc;
+      db.transaction(() => {
+        const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+        if (!customer) throw new Error('Customer not found');
 
-      const docId = 'DOC-PAY-' + require('crypto').randomUUID();
-      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-      const details = {
-        source: 'Server-Authoritative Payment',
-        amountCents: paymentAmountCents,
-        amount: fromCents(paymentAmountCents),
-      };
+        let currentDebtCents = requireCents(customer, 'currentDebtCents', 'الدين الحالي') || 0;
+        let creditBalanceCents = requireCents(customer, 'creditBalanceCents', 'الرصيد الدائن') || 0;
 
-      const paymentMetadata = { customerId: Number(id) };
-      const shift =
-        req && req.user
-          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-              db
-            ).findOpenShiftForCashier(req.user.id)
-          : undefined;
-      if (shift) paymentMetadata.shiftId = shift.id;
+        let surplus = 0;
+        if (paymentAmountCents > currentDebtCents) {
+          surplus = paymentAmountCents - currentDebtCents;
+          currentDebtCents = 0;
+          creditBalanceCents += surplus;
+        } else {
+          currentDebtCents -= paymentAmountCents;
+        }
 
-      resultDoc = {
-        id: docId,
-        type: 'payment',
-        date: nowStr,
-        amount: fromCents(paymentAmountCents),
-        amountCents: paymentAmountCents,
-        status: 'posted',
-        details,
-        metadata: paymentMetadata,
-      };
+        db.prepare(
+          'UPDATE customers SET currentDebt = ?, currentDebtCents = ?, creditBalance = ?, creditBalanceCents = ? WHERE id = ?'
+        ).run(
+          fromCents(currentDebtCents),
+          currentDebtCents,
+          fromCents(creditBalanceCents),
+          creditBalanceCents,
+          id
+        );
 
-      db.prepare(
-        'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(
-        docId,
-        'payment',
-        nowStr,
-        fromCents(paymentAmountCents),
-        paymentAmountCents,
-        'posted',
-        JSON.stringify(details),
-        JSON.stringify(paymentMetadata)
-      );
+        const docId = 'DOC-PAY-' + require('crypto').randomUUID();
+        const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+        const details = {
+          source: 'Server-Authoritative Payment',
+          amountCents: paymentAmountCents,
+          amount: fromCents(paymentAmountCents),
+        };
 
-      const entries = checkoutLogic.buildLedgerEntries({
-        now: Date.now(),
-        newDocId: docId,
-        isDebtSettlement: true,
-        advancePayment: paymentAmountCents,
-      });
+        const paymentMetadata = { customerId: Number(id) };
+        const shift =
+          req && req.user
+            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                db
+              ).findOpenShiftForCashier(req.user.id)
+            : undefined;
+        if (shift) paymentMetadata.shiftId = shift.id;
 
-      const insertLedger = db.prepare(
-        'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      );
-      entries.forEach(e =>
-        insertLedger.run(
-          e.id,
+        resultDoc = {
+          id: docId,
+          type: 'payment',
+          date: nowStr,
+          amount: fromCents(paymentAmountCents),
+          amountCents: paymentAmountCents,
+          status: 'posted',
+          details,
+          metadata: paymentMetadata,
+        };
+
+        db.prepare(
+          'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          docId,
+          'payment',
           nowStr,
-          e.account,
-          fromCents(e.debit),
-          fromCents(e.credit),
-          e.debit,
-          e.credit,
-          e.description,
-          e.documentRef
-        )
-      );
+          fromCents(paymentAmountCents),
+          paymentAmountCents,
+          'posted',
+          JSON.stringify(details),
+          JSON.stringify(paymentMetadata)
+        );
 
-      idem.record(idempotencyKey, docId);
-    })();
-    io.emit(
-      'customers_updated',
-      db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
-    );
-    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-    io.emit(
-      'ledger_updated',
-      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-    );
-    res.json({ success: true, document: resultDoc });
-  } catch (error) {
-    if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      const again = idem.findOp(idempotencyKey);
-      if (again) return respondDuplicate(again.document_id);
+        const entries = checkoutLogic.buildLedgerEntries({
+          now: Date.now(),
+          newDocId: docId,
+          isDebtSettlement: true,
+          advancePayment: paymentAmountCents,
+        });
+
+        const insertLedger = db.prepare(
+          'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        entries.forEach(e =>
+          insertLedger.run(
+            e.id,
+            nowStr,
+            e.account,
+            fromCents(e.debit),
+            fromCents(e.credit),
+            e.debit,
+            e.credit,
+            e.description,
+            e.documentRef
+          )
+        );
+
+        idem.record(idempotencyKey, docId);
+      })();
+      io.emit(
+        'customers_updated',
+        db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
+      );
+      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+      io.emit(
+        'ledger_updated',
+        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+      );
+      res.json({ success: true, document: resultDoc });
+    } catch (error) {
+      if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+        const again = idem.findOp(idempotencyKey);
+        if (again) return respondDuplicate(again.document_id);
+      }
+      if (['Customer not found'].includes(error.message))
+        return res.status(400).json({ error: error.message });
+      res.status(500).json({ error: 'Transaction Failed', details: error.message });
     }
-    if (['Customer not found'].includes(error.message))
-      return res.status(400).json({ error: error.message });
-    res.status(500).json({ error: 'Transaction Failed', details: error.message });
   }
-});
+);
 
 // GET /api/customers/:id/ledger
 router.get('/customers/:id/ledger', requireRole('admin', 'manager', 'cashier'), (req, res) => {
@@ -405,6 +411,8 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager', 'cashier'), 
       FROM ledger l
       JOIN documents d ON l.documentRef = d.id
       WHERE json_extract(d.metadata, '$.customerId') = ?
+        AND (d.status IS NULL OR d.status NOT IN ('cancelled', 'ملغاة'))
+        AND l.id NOT LIKE 'LED-CANCEL-%'
       ORDER BY l.date ASC
     `;
 

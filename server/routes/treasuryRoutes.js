@@ -7,6 +7,7 @@ const { asyncHandler } = require('../middleware/asyncHandler');
 const { toCents, addCents, isWholeDinars } = require('../money');
 const { validateExpense, validateLoan } = require('../middleware/validate');
 const { logAudit } = require('../services/auditService');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
 
 let io;
 function setIo(socketIo) {
@@ -147,6 +148,7 @@ router.get(
 router.post(
   '/assets',
   requireRole('admin', 'manager'),
+  lockDateGuard,
   asyncHandler(async (req, res) => {
     const { idempotencyKey, newDoc, entries, ...asset } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
@@ -205,6 +207,18 @@ router.post(
           typeof newDoc.amountCents === 'number'
             ? newDoc.amountCents
             : toCents(Number(newDoc.amount) || 0);
+        const touchesCash =
+          Array.isArray(entries) &&
+          entries.some(e => String(e.account || '').toLowerCase() === 'cash');
+        const shift =
+          touchesCash && req && (req.user?.id || req.user?.uid)
+            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                db
+              ).findOpenShiftForCashier(req.user.id || req.user.uid)
+            : undefined;
+        const assetMetadata = { assetId: asset.id };
+        if (shift) assetMetadata.shiftId = shift.id;
+        if (req.user?.id || req.user?.uid) assetMetadata.recordedBy = req.user.id || req.user.uid;
         db.prepare(
           'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
@@ -215,7 +229,7 @@ router.post(
           docAmountCents,
           newDoc.status,
           typeof newDoc.reference === 'string' ? newDoc.reference : '',
-          JSON.stringify({ assetId: asset.id })
+          JSON.stringify(assetMetadata)
         );
       }
 
@@ -253,6 +267,7 @@ router.get(
 router.post(
   '/loans',
   requireRole('admin', 'manager'),
+  lockDateGuard,
   validateLoan,
   asyncHandler(async (req, res) => {
     const { idempotencyKey, newDoc, entries, ...loan } = req.body;
@@ -344,6 +359,7 @@ router.post(
 router.post(
   '/loans/:id/payment',
   requireRole('admin', 'manager'),
+  lockDateGuard,
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const { idempotencyKey, newDoc, entries, payment } = req.body;
@@ -530,6 +546,7 @@ router.get(
 router.post(
   '/expenses',
   requireRole('admin', 'manager'),
+  lockDateGuard,
   validateExpense,
   asyncHandler(async (req, res) => {
     const { idempotencyKey, newDoc, entries, ...expense } = req.body;

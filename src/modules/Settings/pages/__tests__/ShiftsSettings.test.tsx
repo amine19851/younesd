@@ -1,39 +1,62 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ShiftsSettings from '../ShiftsSettings';
 import { useStore } from '../../../../store/useStore';
 import { DEFAULT_SETTINGS } from '../../parseSettings';
 
-describe('ShiftsSettings — Dead Controls & Honest Badges', () => {
+describe('ShiftsSettings — Policy Controls & Lock Date', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-  });
-
-  it('renders dead switches as disabled with honest warning badges', () => {
-    render(<ShiftsSettings />);
-
-    // 1. requirePinForVoid badge
-    expect(screen.getByText('طلب رمز المشرف لإلغاء الفواتير')).toBeInTheDocument();
-    expect(screen.getAllByText('قريباً — غير مفعل حالياً').length).toBe(2);
-
-    // 2. enforceShiftBalance badge
-    expect(screen.getByText('إلزام تطابق الدرج عند إغلاق الوردية')).toBeInTheDocument();
-
-    // 3. allowNegativeStock badge
-    expect(screen.getByText('السماح بالبيع بالسالب (Negative Stock)')).toBeInTheDocument();
-    expect(screen.getByText('معطل — الخادم يمنع البيع بالسالب دائماً')).toBeInTheDocument();
-
-    // Checkboxes must all be disabled
-    const checkboxes = screen.getAllByRole('checkbox');
-    expect(checkboxes.length).toBe(3);
-    checkboxes.forEach(cb => {
-      expect(cb).toBeDisabled();
+    useStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        requirePinForVoid: false,
+        enforceShiftBalance: false,
+        enforceOpenShift: false,
+        lockDate: '',
+      },
+      saveSettings: vi.fn().mockResolvedValue({ success: true }),
     });
   });
 
-  it('renders lockDate as disabled with honest badge and does not allow saving (SETTINGS-2 deferred)', () => {
+  it('enables policy toggles and keeps allowNegativeStock permanently disabled', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({ saveSettings: saveSpy });
+
+    render(<ShiftsSettings />);
+
+    expect(screen.getByText('طلب رمز المشرف لإلغاء الفواتير')).toBeInTheDocument();
+    expect(screen.getByText('إلزام تطابق الدرج عند إغلاق الوردية')).toBeInTheDocument();
+    expect(screen.getByText('إلزام فتح وردية قبل البيع (نقاط البيع)')).toBeInTheDocument();
+    expect(screen.getByText('السماح بالبيع بالسالب (Negative Stock)')).toBeInTheDocument();
+    expect(screen.getByText('معطل — الخادم يمنع البيع بالسالب دائماً')).toBeInTheDocument();
+
+    const checkboxes = screen.getAllByRole('checkbox');
+    expect(checkboxes.length).toBe(4);
+    expect(checkboxes[0]).not.toBeDisabled(); // requirePinForVoid
+    expect(checkboxes[1]).not.toBeDisabled(); // enforceShiftBalance
+    expect(checkboxes[2]).not.toBeDisabled(); // enforceOpenShift
+    expect(checkboxes[3]).toBeDisabled(); // allowNegativeStock stays locked off
+
+    fireEvent.click(checkboxes[0]!);
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith({ requirePinForVoid: true });
+    });
+
+    fireEvent.click(checkboxes[1]!);
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith({ enforceShiftBalance: true });
+    });
+
+    fireEvent.click(checkboxes[2]!);
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith({ enforceOpenShift: true });
+    });
+  });
+
+  it('enables lockDate input and saves or clears lock date via saveSettings', async () => {
     const saveSpy = vi.fn().mockResolvedValue({ success: true });
     useStore.setState({
       settings: {
@@ -45,21 +68,27 @@ describe('ShiftsSettings — Dead Controls & Honest Badges', () => {
 
     render(<ShiftsSettings />);
 
-    // Honest badge
-    expect(
-      screen.getByText('قريباً — يُفعَّل بعد إصلاح منطق الإقفال (SETTINGS-2)')
-    ).toBeInTheDocument();
+    expect(screen.getByText('مفعل حتى 2026-10-01')).toBeInTheDocument();
 
-    // Input is disabled & readOnly
     const input = document.getElementById('lock-date-input') as HTMLInputElement;
     expect(input).toBeInTheDocument();
-    expect(input).toBeDisabled();
+    expect(input).not.toBeDisabled();
     expect(input.value).toBe('2026-10-01');
 
-    // No save button exists
-    expect(screen.queryByRole('button', { name: /حفظ تاريخ الإقفال/i })).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: '2026-11-15' } });
+    const saveBtn = screen.getByRole('button', { name: /حفظ تاريخ الإقفال/i });
+    expect(saveBtn).not.toBeDisabled();
+    fireEvent.click(saveBtn);
 
-    // No call to saveSettings
-    expect(saveSpy).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith({ lockDate: '2026-11-15' });
+    });
+
+    const clearBtn = screen.getByRole('button', { name: /إلغاء الإقفال/i });
+    fireEvent.click(clearBtn);
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith({ lockDate: '' });
+    });
   });
 });

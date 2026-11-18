@@ -63,9 +63,12 @@ export const TopProductsSchema = z.object({
   items: z
     .array(
       z.object({
-        id: z.string().optional(),
+        id: z
+          .union([z.string(), z.number()])
+          .transform(v => String(v))
+          .optional(),
         name: z.string().catch('—'),
-        qty: int,
+        qty: z.coerce.number().catch(0),
         revenue: cents,
         profit: cents,
       })

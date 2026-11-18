@@ -36,7 +36,7 @@ export interface InvoiceDetailsModalProps {
   isOpen: boolean;
   onClose: () => void;
   document: ErpDocument | null;
-  onRefund?: (doc: ErpDocument) => void;
+  onRefund?: (doc: ErpDocument, supervisorPin?: string) => void | Promise<void>;
   isOffline?: boolean;
   autoPrint?: boolean;
 }
@@ -56,9 +56,19 @@ export function InvoiceDetailsModal({
   const storePhone = settings?.storePhone?.trim() || '';
   const taxId = settings?.taxId?.trim() || '';
   const invoiceFooter = settings?.invoiceFooter?.trim() || '';
+  const requirePinForVoid = Boolean(settings?.requirePinForVoid);
   const [copiedId, setCopiedId] = useState(false);
+  const [showVoidPinPrompt, setShowVoidPinPrompt] = useState(false);
+  const [voidPin, setVoidPin] = useState('');
+  const [prevModalKey, setPrevModalKey] = useState('');
 
   const documentId = document?.id;
+  const currentModalKey = `${isOpen ? 'open' : 'closed'}|${documentId ?? ''}`;
+  if (currentModalKey !== prevModalKey) {
+    setPrevModalKey(currentModalKey);
+    if (showVoidPinPrompt) setShowVoidPinPrompt(false);
+    if (voidPin) setVoidPin('');
+  }
   useEffect(() => {
     if (!isOpen || !autoPrint || !documentId) return;
     const timer = window.setTimeout(() => {
@@ -504,17 +514,57 @@ export function InvoiceDetailsModal({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
-            {!isReturn && !isCancelled && onRefund && (
+          <div className="flex flex-wrap items-center gap-2">
+            {!isReturn && !isCancelled && onRefund && showVoidPinPrompt && (
+              <div className="flex items-center gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3 py-1.5">
+                <input
+                  type="password"
+                  value={voidPin}
+                  onChange={e => setVoidPin(e.target.value)}
+                  placeholder="أدخل رمز المشرف (PIN)"
+                  aria-label="رمز المشرف لإلغاء الفاتورة"
+                  dir="ltr"
+                  className="w-36 px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+                <button
+                  type="button"
+                  disabled={!voidPin.trim()}
+                  onClick={async () => {
+                    const pin = voidPin.trim();
+                    if (!pin) return;
+                    await onRefund(document, pin);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+                >
+                  تأكيد الإلغاء
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowVoidPinPrompt(false);
+                    setVoidPin('');
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-bold"
+                >
+                  تراجع
+                </button>
+              </div>
+            )}
+
+            {!isReturn && !isCancelled && onRefund && !showVoidPinPrompt && (
               <button
                 type="button"
                 onClick={async () => {
+                  if (requirePinForVoid) {
+                    setShowVoidPinPrompt(true);
+                    return;
+                  }
                   if (
                     await notify.confirm(
                       'هل أنت متأكد من رغبتك في إرجاع هذه الفاتورة بالكامل؟ سيتم إعادة المنتجات للمخزون.'
                     )
                   ) {
-                    onRefund(document);
+                    await onRefund(document);
                   }
                 }}
                 className="px-5 py-2.5 rounded-xl font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors flex items-center gap-2 shadow-sm text-xs"

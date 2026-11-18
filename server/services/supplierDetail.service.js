@@ -79,10 +79,17 @@ function recordInvoiceItems(db, invoiceId, items) {
         `SELECT COALESCE(SUM(lineTotalCents), 0) as total FROM supplier_invoice_items WHERE invoiceId = ?`
       )
       .get(invoiceId);
-    const dueAmountCents = sumRow.total - (invoice.paidAmountCents ?? 0);
+    const paidCents = invoice.paidAmountCents ?? 0;
+    const dueAmountCents = Math.max(0, sumRow.total - paidCents);
+    const nextStatus =
+      dueAmountCents === 0 && sumRow.total > 0
+        ? 'مدفوعة'
+        : paidCents > 0
+          ? 'دفع جزئي'
+          : 'غير مدفوعة';
     db.prepare(
-      `UPDATE supplier_invoices SET totalAmountCents = ?, dueAmountCents = ? WHERE id = ?`
-    ).run(sumRow.total, dueAmountCents, invoiceId);
+      `UPDATE supplier_invoices SET totalAmountCents = ?, dueAmountCents = ?, status = ? WHERE id = ?`
+    ).run(sumRow.total, dueAmountCents, nextStatus, invoiceId);
   });
   run();
   return { ok: true };

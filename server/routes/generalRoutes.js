@@ -6,6 +6,7 @@ const { io } = require('./ioShim');
 const { idem } = require('../services/idempotencyService');
 const { toCents, addCents } = require('../money');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
 
 // ==========================================
 // GET /api/ledger
@@ -65,7 +66,7 @@ router.get('/transactions', requireRole('admin', 'manager'), (req, res) => {
 // ==========================================
 // POST /api/documents/deposit
 // ==========================================
-router.post('/documents/deposit', requireRole('admin', 'manager'), (req, res) => {
+router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   const { newDoc, entries, idempotencyKey } = req.body;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
   if (!newDoc || !entries || !Array.isArray(entries) || entries.length === 0) {

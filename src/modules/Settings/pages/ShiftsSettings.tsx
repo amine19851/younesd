@@ -15,8 +15,51 @@ import { Modal } from '../../../shared/components/Modal';
 
 export default function ShiftsSettings() {
   const settings = useStore(state => state.settings);
+  const saveSettings = useStore(state => state.saveSettings);
 
-  const lockDate = (settings.lockDate as string) || '';
+  const storedLockDate = (settings.lockDate as string) || '';
+  const [lockDateInput, setLockDateInput] = useState(storedLockDate);
+  const [prevStoredLockDate, setPrevStoredLockDate] = useState(storedLockDate);
+  if (storedLockDate !== prevStoredLockDate) {
+    setPrevStoredLockDate(storedLockDate);
+    setLockDateInput(storedLockDate);
+  }
+  const [savingSettingKey, setSavingSettingKey] = useState<string | null>(null);
+
+  const requirePinForVoid = Boolean(settings.requirePinForVoid);
+  const enforceShiftBalance = Boolean(settings.enforceShiftBalance);
+  const enforceOpenShift = Boolean(settings.enforceOpenShift);
+
+  const handleSaveLockDate = async () => {
+    setSavingSettingKey('lockDate');
+    try {
+      await saveSettings({ lockDate: lockDateInput.trim() });
+    } finally {
+      setSavingSettingKey(null);
+    }
+  };
+
+  const handleClearLockDate = async () => {
+    setLockDateInput('');
+    setSavingSettingKey('lockDate');
+    try {
+      await saveSettings({ lockDate: '' });
+    } finally {
+      setSavingSettingKey(null);
+    }
+  };
+
+  const handleTogglePolicy = async (
+    key: 'requirePinForVoid' | 'enforceShiftBalance' | 'enforceOpenShift',
+    checked: boolean
+  ) => {
+    setSavingSettingKey(key);
+    try {
+      await saveSettings({ [key]: checked });
+    } finally {
+      setSavingSettingKey(null);
+    }
+  };
 
   const [showEnrollModal, setShowEnrollModal] = useState(false);
   const [currentPin, setCurrentPin] = useState('');
@@ -92,22 +135,46 @@ export default function ShiftsSettings() {
                 <label htmlFor="lock-date-input" className="block text-sm font-bold text-slate-800">
                   تاريخ الإقفال المحاسبي (Lock Date)
                 </label>
-                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                  قريباً — يُفعَّل بعد إصلاح منطق الإقفال (SETTINGS-2)
+                <span
+                  className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                    storedLockDate
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-100 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  {storedLockDate ? `مفعل حتى ${storedLockDate}` : 'غير محدد'}
                 </span>
               </div>
               <p className="text-xs text-slate-600 mb-3">
-                يمنع التعديل أو الحذف على أي حركة مالية أو فاتورة قبل هذا التاريخ.
+                يمنع التعديل أو الحذف أو تسجيل أي حركة مالية أو فاتورة في أو قبل هذا التاريخ.
               </p>
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
                 <input
                   id="lock-date-input"
                   type="date"
-                  value={lockDate}
-                  disabled={true}
-                  readOnly={true}
-                  className="w-full sm:w-64 bg-slate-100 border border-amber-200 text-slate-500 rounded-lg px-3 py-2 text-sm cursor-not-allowed"
+                  value={lockDateInput}
+                  onChange={e => setLockDateInput(e.target.value)}
+                  disabled={savingSettingKey === 'lockDate'}
+                  className="w-full sm:w-64 bg-white border border-amber-300 text-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
+                <button
+                  type="button"
+                  onClick={handleSaveLockDate}
+                  disabled={savingSettingKey === 'lockDate' || lockDateInput === storedLockDate}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                >
+                  حفظ تاريخ الإقفال
+                </button>
+                {storedLockDate && (
+                  <button
+                    type="button"
+                    onClick={handleClearLockDate}
+                    disabled={savingSettingKey === 'lockDate'}
+                    className="px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors disabled:opacity-50"
+                  >
+                    إلغاء الإقفال
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -120,49 +187,92 @@ export default function ShiftsSettings() {
             سياسات الحماية
           </h3>
           <div className="space-y-4">
-            <div className="flex items-start gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl opacity-80">
+            <label className="flex items-start gap-3 p-3 bg-white border border-slate-200 rounded-xl cursor-pointer hover:border-indigo-300 transition-colors">
               <input
                 type="checkbox"
-                checked={false}
-                disabled={true}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-not-allowed"
+                checked={requirePinForVoid}
+                disabled={savingSettingKey === 'requirePinForVoid'}
+                onChange={e => void handleTogglePolicy('requirePinForVoid', e.target.checked)}
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-pointer"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-bold text-slate-700">
                     طلب رمز المشرف لإلغاء الفواتير
                   </span>
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                    قريباً — غير مفعل حالياً
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                      requirePinForVoid
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {requirePinForVoid ? 'مفعل' : 'غير مفعل'}
                   </span>
                 </div>
                 <span className="block text-xs text-slate-500 mt-1">
-                  لا يمكن للكاشير العادي إلغاء فاتورة بعد حفظها بدون رمز مرور المشرف (قيد التطوير).
+                  يتطلب إدخال رمز مرور المشرف (admin/manager) عند إلغاء أي فاتورة بيع.
                 </span>
               </div>
-            </div>
+            </label>
 
-            <div className="flex items-start gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl opacity-80">
+            <label className="flex items-start gap-3 p-3 bg-white border border-slate-200 rounded-xl cursor-pointer hover:border-indigo-300 transition-colors">
               <input
                 type="checkbox"
-                checked={false}
-                disabled={true}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-not-allowed"
+                checked={enforceShiftBalance}
+                disabled={savingSettingKey === 'enforceShiftBalance'}
+                onChange={e => void handleTogglePolicy('enforceShiftBalance', e.target.checked)}
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-pointer"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-bold text-slate-700">
                     إلزام تطابق الدرج عند إغلاق الوردية
                   </span>
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                    قريباً — غير مفعل حالياً
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                      enforceShiftBalance
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {enforceShiftBalance ? 'مفعل' : 'غير مفعل'}
                   </span>
                 </div>
                 <span className="block text-xs text-slate-500 mt-1">
-                  يمنع إغلاق الوردية إذا كان هناك عجز أو زيادة غير مبررة في الصندوق (قيد التطوير).
+                  يمنع إغلاق الوردية إذا كان هناك عجز أو زيادة عن النقد المتوقع في الصندوق.
                 </span>
               </div>
-            </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-3 bg-white border border-slate-200 rounded-xl cursor-pointer hover:border-indigo-300 transition-colors">
+              <input
+                type="checkbox"
+                checked={enforceOpenShift}
+                disabled={savingSettingKey === 'enforceOpenShift'}
+                onChange={e => void handleTogglePolicy('enforceOpenShift', e.target.checked)}
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-pointer"
+              />
+              <div className="flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-bold text-slate-700">
+                    إلزام فتح وردية قبل البيع (نقاط البيع)
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                      enforceOpenShift
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {enforceOpenShift ? 'مفعل' : 'اختياري (مسموح بالبيع بدون وردية)'}
+                  </span>
+                </div>
+                <span className="block text-xs text-slate-500 mt-1">
+                  عند تفعيله، يمنع إتمام البيع من الخادم ما لم يفتح الكاشير وردية نشطة.
+                </span>
+              </div>
+            </label>
 
             <div className="flex items-start gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl opacity-80">
               <input

@@ -211,6 +211,27 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
     const { cashIn, cashOut } = repo.sumCashEvents(shiftId);
     const expectedCashCents = openingFloatCents + cashMovementsCents + cashIn - cashOut;
     const differenceCents = parsed.value - expectedCashCents;
+
+    let enforceShiftBalance = false;
+    try {
+      const policyRow = db
+        .prepare("SELECT value FROM settings WHERE key = 'enforceShiftBalance'")
+        .get();
+      enforceShiftBalance = policyRow?.value === 'true' || policyRow?.value === '1';
+    } catch {
+      // ignore if minimal unit test DB lacks settings table
+    }
+    if (enforceShiftBalance && differenceCents !== 0) {
+      return {
+        ok: false,
+        code: 'SHIFT_BALANCE_MISMATCH',
+        error: 'يجب تطابق النقد الفعلي مع النقد المتوقع في الصندوق قبل إغلاق الوردية',
+        expectedCashCents,
+        actualCashCents: parsed.value,
+        differenceCents,
+      };
+    }
+
     const closedAt = clock().toISOString();
 
     const changed = repo.closeShift(
@@ -247,7 +268,7 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
             description: 'Cash drawer adjustment to actual count',
           },
         ],
-        closedAt.slice(0, 7)
+        closedAt
       );
     }
 

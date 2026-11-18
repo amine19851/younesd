@@ -9,6 +9,8 @@ const { io } = require('./ioShim');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
 const { requireCents, toCents, fromCents, mulCents } = require('../money');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
 
 function recordInventoryVarianceLedger(
   dbInstance,
@@ -74,7 +76,7 @@ function recordInventoryVarianceLedger(
 // ==========================================
 // POST /api/inventory/pack-unpack
 // ==========================================
-router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
+router.post('/inventory/pack-unpack', requireRole('admin'), lockDateGuard, (req, res) => {
   try {
     const {
       productId,
@@ -173,6 +175,21 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
       const unitCostCents = oldProduct.buyPriceCents ?? toCents(oldProduct.buyPrice || 0);
       const docRef = idempotencyKey ? `TRF-${idempotencyKey}` : 'Pack/Unpack';
       const voucherType = 'Manual Adjustment';
+      const netQtyDiff = shopDiff + warehouseDiff;
+      const varianceDoc =
+        netQtyDiff !== 0
+          ? recordInventoryVarianceDocAndLedger(db, {
+              qtyDelta: netQtyDiff,
+              unitCostCents,
+              docPrefix: 'DOC-INV-PACK',
+              voucherType,
+              reference: docRef,
+              description: 'تفكيك أو تجميع المخزون',
+              metadata: { productId: oldProduct.id, shopDiff, warehouseDiff },
+              actorId: req.user?.id ?? null,
+            })
+          : null;
+      const effectiveVoucherRef = varianceDoc?.docId || docRef;
 
       if (shopDiff !== 0) {
         dbModule.recordStockLedgerEntry(db, {
@@ -181,7 +198,7 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
           qtyChange: shopDiff,
           valuationRateCents: unitCostCents,
           voucherType,
-          voucherRef: docRef,
+          voucherRef: effectiveVoucherRef,
           createdBy: req.user?.username || 'system',
         });
       }
@@ -192,7 +209,7 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
           qtyChange: warehouseDiff,
           valuationRateCents: unitCostCents,
           voucherType,
-          voucherRef: docRef,
+          voucherRef: effectiveVoucherRef,
           createdBy: req.user?.username || 'system',
         });
       }
@@ -228,6 +245,16 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
     })();
     if (!isDuplicate && updatedProduct) {
       io.emit('products_delta', [updatedProduct]);
+      io.emit('stock_ledger_updated', true);
+      try {
+        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+        io.emit(
+          'ledger_updated',
+          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
+        );
+      } catch {
+        // ignore in minimal DB schemas
+      }
     }
     res.json({ success: true, duplicate: isDuplicate, product: updatedProduct });
   } catch (error) {
@@ -250,7 +277,7 @@ router.post('/inventory/pack-unpack', requireRole('admin'), (req, res) => {
 // ==========================================
 // POST /api/inventory/adjust
 // ==========================================
-router.post('/inventory/adjust', requireRole('admin'), (req, res) => {
+router.post('/inventory/adjust', requireRole('admin'), lockDateGuard, (req, res) => {
   const idempotencyKey = req.body?.idempotencyKey || req.headers['idempotency-key'];
   try {
     const { productId, countedShop, countedWarehouse, reason, sessionId } = req.body || {};
@@ -496,7 +523,7 @@ router.get('/inventory/ledger', requireRole('admin'), (req, res) => {
 });
 
 // POST /api/inventory/reconcile
-router.post('/inventory/reconcile', requireRole('admin', 'manager'), (req, res) => {
+router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   try {
     const {
       reconciliationItems,

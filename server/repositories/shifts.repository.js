@@ -80,7 +80,7 @@ class ShiftsRepository {
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
-           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -139,6 +139,7 @@ class ShiftsRepository {
    *   supplierPaymentsCents: number,
    *   expensesCents: number,
    *   cashReturnsCents: number,
+   *   otherCashMovementsCents: number,
    *   expectedCashCents: number
    * }}
    */
@@ -146,55 +147,55 @@ class ShiftsRepository {
     const shift = this.findById(shiftId);
     const openingCashCents = shift ? shift.opening_float_cents || 0 : 0;
 
-    // 1. مبيعات نقدية (Ventes en espèces)
+    // 1. مبيعات نقدية صافية (صافي المدين - الدائن لحساب النقد في فواتير البيع)
     const cashSalesRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100)) - COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'sale'
-           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
     const cashSalesCents = cashSalesRow ? cashSalesRow.total : 0;
 
-    // 2. تحصيل ديون الزبائن نقداً (Recouvrement crédit clients)
+    // 2. تحصيل ديون الزبائن نقداً
     const custPayRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.debitCents, ROUND(l.debit*100)) - COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'payment'
            AND json_extract(d.metadata, '$.customerId') IS NOT NULL
-           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
     const customerPaymentsCents = custPayRow ? custPayRow.total : 0;
 
-    // 3. إيداعات نقدية في الصندوق (Alimentation de caisse / Cash In)
+    // 3. إيداعات نقدية في الصندوق (Cash In)
     const events = this.sumCashEvents(shiftId);
     const cashInEventsCents = events.cashIn;
 
-    // 4. دفعات الموردين المسحوبة من الصندوق (Décaissements fournisseurs)
+    // 4. دفعات الموردين المسحوبة من الصندوق
     const supPayRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100)) - COALESCE(l.debitCents, ROUND(l.debit*100))), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'payment'
            AND json_extract(d.metadata, '$.supplierId') IS NOT NULL
-           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
     const supplierPaymentsCents = supPayRow ? supPayRow.total : 0;
 
-    // 5. مصاريف ونثريات الصندوق (Dépenses de caisse / Frais)
+    // 5. مصاريف ونثريات الصندوق (استبعاد الإيداعات الدائنة الإيجابية داخل cashflow)
     const expRow = this.db
       .prepare(
         `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
@@ -203,28 +204,40 @@ class ShiftsRepository {
          WHERE LOWER(l.account) = 'cash'
            AND (d.type = 'cashflow' OR d.type = 'expense')
            AND (json_extract(d.metadata, '$.supplierId') IS NULL)
-           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND COALESCE(l.creditCents, ROUND(l.credit*100)) > 0
+           AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
     const ledgerExpensesCents = expRow ? expRow.total : 0;
     const expensesCents = ledgerExpensesCents + events.cashOut;
 
-    // 6. مرجوعات مبيعات نقدية للزبائن (Retours en espèces)
+    // 6. مرجوعات مبيعات نقدية للزبائن
     const retRow = this.db
       .prepare(
-        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
+        `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100)) - COALESCE(l.debitCents, ROUND(l.debit*100))), 0) as total
          FROM ledger l
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'return'
-           AND d.status IN ('posted', 'completed', 'مكتمل')
+           AND json_extract(d.metadata, '$.supplierId') IS NULL
+           AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
     const cashReturnsCents = retRow ? retRow.total : 0;
 
-    // النقد المتوقع
+    // 7. حركات الخزينة الأخرى المرتبطة بالوردية (قروض، سداد قروض، شراء أصول نقداً، إيداعات وتحويلات)
+    const totalLedgerCashCents = this.sumCashMovementsForShift(shiftId);
+    const accountedLedgerCashCents =
+      cashSalesCents +
+      customerPaymentsCents -
+      supplierPaymentsCents -
+      ledgerExpensesCents -
+      cashReturnsCents;
+    const otherCashMovementsCents = totalLedgerCashCents - accountedLedgerCashCents;
+
+    // النقد المتوقع (متطابق رياضياً مع sumCashMovementsForShift)
     const expectedCashCents =
       openingCashCents +
       cashSalesCents +
@@ -232,7 +245,8 @@ class ShiftsRepository {
       cashInEventsCents -
       supplierPaymentsCents -
       expensesCents -
-      cashReturnsCents;
+      cashReturnsCents +
+      otherCashMovementsCents;
 
     return {
       openingCashCents,
@@ -242,6 +256,7 @@ class ShiftsRepository {
       supplierPaymentsCents,
       expensesCents,
       cashReturnsCents,
+      otherCashMovementsCents,
       expectedCashCents,
     };
   }
@@ -264,7 +279,7 @@ class ShiftsRepository {
       .prepare(
         `SELECT id, details, amount, amountCents FROM documents
          WHERE type = 'sale'
-           AND status IN ('posted', 'completed', 'مكتمل')
+           AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
            AND json_extract(metadata, '$.shiftId') = ?`
       )
@@ -317,12 +332,13 @@ class ShiftsRepository {
       }
     }
 
-    // استخراج المرتجعات
+    // استخراج مرتجعات الزبائن فقط (استبعاد مرتجعات الموردين)
     const returns = this.db
       .prepare(
         `SELECT id, details, amount, amountCents FROM documents
          WHERE type = 'return'
-           AND status IN ('posted', 'completed', 'مكتمل')
+           AND json_extract(metadata, '$.supplierId') IS NULL
+           AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
            AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
            AND json_extract(metadata, '$.shiftId') = ?`
       )

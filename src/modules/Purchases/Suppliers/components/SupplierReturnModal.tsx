@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '../../../../shared/components/Modal';
 import { formatDZD } from '../../../../shared/utils/format';
+import { warehouseEnabled } from '../../../../shared/config/features';
 import { sumMoney, lineTotal } from '../../../../core/financial/money';
 import { escapeHtml } from '../../../../shared/utils/escapeHtml';
 import type { Product, ErpDocument } from '../../../../shared/types';
@@ -166,10 +167,15 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
       const alreadyQueued = items
         .filter(it => String(it.productId) === String(selectedProduct.id))
         .reduce((sum, it) => sum + it.qty, 0);
-      const availableWarehouse = Math.max(0, selectedProduct.warehouseStock ?? 0);
-      if (alreadyQueued + qtyNum > availableWarehouse) {
+      const availableStock = Math.max(
+        0,
+        warehouseEnabled ? (selectedProduct.warehouseStock ?? 0) : (selectedProduct.shopStock ?? 0)
+      );
+      if (alreadyQueued + qtyNum > availableStock) {
         notify.warning(
-          `الكمية المطلوبة للإرجاع (${alreadyQueued + qtyNum}) تتجاوز الرصيد المتوفر في المستودع (${availableWarehouse})`
+          warehouseEnabled
+            ? `الكمية المطلوبة للإرجاع (${alreadyQueued + qtyNum}) تتجاوز الرصيد المتوفر في المستودع (${availableStock})`
+            : `الكمية المطلوبة للإرجاع (${alreadyQueued + qtyNum}) تتجاوز الرصيد المتوفر في المتجر (${availableStock})`
         );
         return;
       }
@@ -343,11 +349,13 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
         if (item.productId) {
           const prod = products.find(p => String(p.id) === String(item.productId));
           if (prod) {
-            const currentStock = prod.warehouseStock ?? 0;
+            const currentStock = warehouseEnabled
+              ? (prod.warehouseStock ?? 0)
+              : (prod.shopStock ?? 0);
             const newStock = Math.max(0, currentStock - item.qty);
             deltaProducts.push({
               ...prod,
-              warehouseStock: newStock,
+              ...(warehouseEnabled ? { warehouseStock: newStock } : { shopStock: newStock }),
             });
           }
         }
@@ -523,8 +531,12 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                         <div>
                           <span className="font-bold text-slate-800 block">{p.name}</span>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            المخزون الحالي: {p.warehouseStock ?? 0} | سعر الشراء:{' '}
-                            {formatDZD(p.buyPrice || 0)}
+                            المخزون الحالي:{' '}
+                            {Math.max(
+                              0,
+                              warehouseEnabled ? (p.warehouseStock ?? 0) : (p.shopStock ?? 0)
+                            )}{' '}
+                            | سعر الشراء: {formatDZD(p.buyPrice || 0)}
                           </span>
                         </div>
                         <span className="text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded">

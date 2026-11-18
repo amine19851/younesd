@@ -144,7 +144,7 @@ export function useCheckoutSubmit({
         ? Math.abs(finalAmount)
         : addChangeToCredit &&
             Boolean(selectedCustomer) &&
-            cartLogic.paymentMethod === 'cash' &&
+            (cartLogic.paymentMethod === 'cash' || cartLogic.paymentMethod === 'split') &&
             effectivePaid > mathResult.effectiveTotal
           ? effectivePaid - mathResult.effectiveTotal
           : mathResult.surplusToCredit;
@@ -190,36 +190,65 @@ export function useCheckoutSubmit({
 
       try {
         const idempotencyKey = cartSessionId || crypto.randomUUID();
-        await enqueue({
-          endpoint: '/api/checkout',
-          method: 'POST',
-          payload: {
-            cart: cartLogic.cart.map((i: CartItem) => ({
-              id: i.id,
-              qty: i.qty,
-              isWholesale: i.isWholesale,
-              isSemiWholesale: i.isSemiWholesale,
-              isManualPrice: i.isManualPrice,
-              unitType: i.unitType,
-              price: i.price,
-              priceCents: Math.round((i.price || 0) * 100),
-            })),
-            paymentMethod: cartLogic.paymentMethod,
-            customerId: selectedCustomer?.id ?? null,
-            amountPaid: advancePayment,
-            amountPaidCents: Math.round((advancePayment || 0) * 100),
-            cardPaid,
-            cardPaidCents: Math.round((cardPaid || 0) * 100),
-            addChangeToCredit: Boolean(addChangeToCredit && selectedCustomer),
+        if (isNetReturn) {
+          await enqueue({
+            endpoint: '/api/returns/quick',
+            method: 'POST',
+            payload: {
+              cart: cartLogic.cart.map((i: CartItem) => ({
+                id: i.id,
+                qty: Math.abs(Number(i.qty) || 0),
+                isScale: i.isScale,
+                isWholesale: i.isWholesale,
+                isSemiWholesale: i.isSemiWholesale,
+                isManualPrice: i.isManualPrice,
+                unitType: i.unitType,
+                price: i.price,
+                priceCents: Math.round((i.price || 0) * 100),
+              })),
+              refundMethod: cartLogic.paymentMethod === 'credit' ? 'credit' : 'cash',
+              paymentMethod: cartLogic.paymentMethod,
+              customerId: selectedCustomer?.id ?? null,
+              idempotencyKey,
+              clientTotal: Math.abs(cartLogic.total),
+              clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
+              globalDiscount: cartLogic.globalDiscount || 0,
+              globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
+            },
             idempotencyKey,
-            clientTotal: Math.abs(cartLogic.total),
-            clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
-            globalDiscount: cartLogic.globalDiscount || 0,
-            globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
-            creditMarkupPct: cartLogic.creditMarkupPct,
-          },
-          idempotencyKey,
-        });
+          });
+        } else {
+          await enqueue({
+            endpoint: '/api/checkout',
+            method: 'POST',
+            payload: {
+              cart: cartLogic.cart.map((i: CartItem) => ({
+                id: i.id,
+                qty: i.qty,
+                isWholesale: i.isWholesale,
+                isSemiWholesale: i.isSemiWholesale,
+                isManualPrice: i.isManualPrice,
+                unitType: i.unitType,
+                price: i.price,
+                priceCents: Math.round((i.price || 0) * 100),
+              })),
+              paymentMethod: cartLogic.paymentMethod,
+              customerId: selectedCustomer?.id ?? null,
+              amountPaid: advancePayment,
+              amountPaidCents: Math.round((advancePayment || 0) * 100),
+              cardPaid,
+              cardPaidCents: Math.round((cardPaid || 0) * 100),
+              addChangeToCredit: Boolean(addChangeToCredit && selectedCustomer),
+              idempotencyKey,
+              clientTotal: Math.abs(cartLogic.total),
+              clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
+              globalDiscount: cartLogic.globalDiscount || 0,
+              globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
+              creditMarkupPct: cartLogic.creditMarkupPct,
+            },
+            idempotencyKey,
+          });
+        }
 
         setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
         setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);

@@ -42,6 +42,7 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   'autoSyncCloud',
   'requirePinForVoid',
   'enforceShiftBalance',
+  'enforceOpenShift',
 ]);
 
 const { isTestEnvironment } = require('../lib/isTestEnvironment');

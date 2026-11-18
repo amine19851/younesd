@@ -6,6 +6,7 @@ const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { idem } = require('../services/idempotencyService');
 const { io } = require('./ioShim');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
 const { fromCents, toCents, addCents, mulCents } = require('../money');
@@ -15,7 +16,7 @@ const crypto = require('crypto');
 // ==========================================
 // POST /api/purchase
 // ==========================================
-router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
+router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   const { products, items, idempotencyKey, supplierId, location: defaultLocation } = req.body;
   const productsList = products || items;
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
@@ -56,25 +57,33 @@ router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
 
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
       const updateShopProductStmt = db.prepare(
-        'UPDATE products SET buyPrice=?, shopStock=?, expiryBatches=? WHERE id=?'
+        'UPDATE products SET buyPrice=?, buyPriceCents=?, shopStock=?, expiryBatches=? WHERE id=?'
       );
       const updateWarehouseProductStmt = db.prepare(
-        'UPDATE products SET buyPrice=?, warehouseStock=?, expiryBatches=? WHERE id=?'
+        'UPDATE products SET buyPrice=?, buyPriceCents=?, warehouseStock=?, expiryBatches=? WHERE id=?'
       );
+      const purchaseLineItems = [];
 
       productsList.forEach(p => {
         if (p.buyPrice !== undefined && p.buyPrice !== null && Number(p.buyPrice) < 0) {
           throw new Error('buyPrice cannot be negative');
         }
 
-        const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
-          productId: p.productId || p.id,
-          isScale: p.isScale === true,
-          barcode: p.barcode,
-        });
-        totalAmountCents = addCents(totalAmountCents, mulCents(toCents(p.buyPrice || 0), qtyAdded));
         const existing = getProductStmt.get(p.productId || p.id);
         if (!existing) throw new Error(`Product ${p.productId || p.id} not found`);
+
+        const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
+          productId: p.productId || p.id,
+          isScale: p.isScale === true || existing.unitType === 'weight' || existing.isScale === 1,
+          barcode: p.barcode || existing.barcode,
+        });
+        const resolvedBuyPrice =
+          p.buyPrice !== undefined && p.buyPrice !== null && Number.isFinite(Number(p.buyPrice))
+            ? Number(p.buyPrice)
+            : Number(existing.buyPrice || 0);
+        const unitBuyCents = toCents(resolvedBuyPrice);
+        const lineTotalCents = mulCents(unitBuyCents, qtyAdded);
+        totalAmountCents = addCents(totalAmountCents, lineTotalCents);
 
         const expiryBatches =
           typeof existing.expiryBatches === 'string'
@@ -104,14 +113,16 @@ router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
           p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
         if (targetLoc === 'warehouse') {
           updateWarehouseProductStmt.run(
-            p.buyPrice,
+            resolvedBuyPrice,
+            unitBuyCents,
             (existing.warehouseStock || 0) + qtyAdded,
             JSON.stringify(mergedBatches),
             existing.id
           );
         } else {
           updateShopProductStmt.run(
-            p.buyPrice,
+            resolvedBuyPrice,
+            unitBuyCents,
             (existing.shopStock || 0) + qtyAdded,
             JSON.stringify(mergedBatches),
             existing.id
@@ -123,7 +134,7 @@ router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
             productId: existing.id,
             location: targetLoc,
             qtyChange: qtyAdded,
-            valuationRate: p.buyPrice || 0,
+            valuationRateCents: unitBuyCents,
             voucherType: 'Purchase Receipt',
             voucherRef: docId,
             createdBy: req.user?.username || 'system',
@@ -132,12 +143,15 @@ router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
 
         if (p.batchNumber && p.expiryDate) {
           const batchId = 'BATCH-' + crypto.randomUUID();
-          const qtyStored = Math.round((p.qtyAdded || 0) * 100);
-          const costC = toCents(p.buyPrice || 0);
+          const qtyStored = Math.round(qtyAdded * 100);
           db.prepare(
             `
-            INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt, location)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(productId, batchNumber, location) DO UPDATE SET
+              quantityCents = quantityCents + excluded.quantityCents,
+              costCents = excluded.costCents,
+              expiryDate = excluded.expiryDate
           `
           ).run(
             batchId,
@@ -145,14 +159,25 @@ router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
             p.batchNumber,
             p.expiryDate,
             qtyStored,
-            costC,
-            new Date().toISOString()
+            unitBuyCents,
+            new Date().toISOString(),
+            targetLoc
           );
         }
+
+        purchaseLineItems.push({
+          productId: existing.id,
+          name: existing.name,
+          qty: qtyAdded,
+          unitCostCents: unitBuyCents,
+          lineTotalCents,
+          location: targetLoc,
+        });
       });
 
       const roundedTotalCents = ceilToDinarCents(totalAmountCents);
       const totalAmount = fromCents(roundedTotalCents);
+      const roundingVarianceCents = roundedTotalCents - totalAmountCents;
 
       if (supplierObj) {
         const currentBalanceCents = supplierObj.balanceCents ?? 0;
@@ -169,7 +194,22 @@ router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
         }
       }
 
-      const details = { source: 'Server-Authoritative Purchase', itemsCount: productsList.length };
+      const candidateActorId = req?.user?.id ?? req?.user?.uid ?? null;
+      const verifiedActorId =
+        candidateActorId !== null &&
+        candidateActorId !== undefined &&
+        db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateActorId)
+          ? candidateActorId
+          : null;
+
+      const details = {
+        source: 'Server-Authoritative Purchase',
+        itemsCount: productsList.length,
+        rawTotalCents: totalAmountCents,
+        roundedTotalCents,
+        roundingVarianceCents,
+        items: purchaseLineItems,
+      };
       const metadata = supplierId ? { supplierId } : {};
 
       resultDoc = {
@@ -177,21 +217,43 @@ router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
         type: 'purchase',
         date: nowStr,
         amount: totalAmount,
+        amountCents: roundedTotalCents,
         status: 'posted',
         details,
       };
 
       db.prepare(
-        'INSERT INTO documents (id, type, date, amount, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         docId,
         'purchase',
         nowStr,
         totalAmount,
+        roundedTotalCents,
         'posted',
         JSON.stringify(details),
-        JSON.stringify(metadata)
+        JSON.stringify(metadata),
+        verifiedActorId
       );
+
+      if (purchaseLineItems.length > 0) {
+        const insertDocItem = db.prepare(
+          `INSERT INTO document_items (id, document_id, product_id, quantity, unit_price_cents, total_cents, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
+        const itemCreatedAt = new Date().toISOString();
+        purchaseLineItems.forEach((it, idx) => {
+          insertDocItem.run(
+            `ITEM-${docId}-${idx + 1}`,
+            docId,
+            it.productId,
+            it.qty,
+            it.unitCostCents,
+            it.lineTotalCents,
+            itemCreatedAt
+          );
+        });
+      }
 
       const insertLedger = db.prepare(
         'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
@@ -265,7 +327,7 @@ router.post('/purchase', requireRole('admin', 'manager'), (req, res) => {
 // ==========================================
 // POST /api/supplier-invoices
 // ==========================================
-router.post('/supplier-invoices', requireRole('admin', 'manager'), (req, res) => {
+router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   const idempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
   if (idempotencyKey) {
     const seen = idem.findOp(idempotencyKey);
@@ -393,49 +455,56 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), (req, res) =>
 // ==========================================
 // POST /api/supplier-invoices/:id/payment
 // ==========================================
-router.post('/supplier-invoices/:id/payment', requireRole('admin', 'manager'), (req, res) => {
-  const idempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
-  if (idempotencyKey) {
-    const seen = idem.findOp(idempotencyKey);
-    if (seen) {
-      return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
+router.post(
+  '/supplier-invoices/:id/payment',
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  (req, res) => {
+    const idempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    if (idempotencyKey) {
+      const seen = idem.findOp(idempotencyKey);
+      if (seen) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
+      }
     }
-  }
 
-  try {
-    const invoiceId = String(req.params.id);
-    const { allocatedAmount, newPaidAmount, newStatus } = req.body || {};
+    try {
+      const invoiceId = String(req.params.id);
+      const { allocatedAmount, newPaidAmount, newStatus } = req.body || {};
 
-    let updatedInvoice = null;
-    db.transaction(() => {
-      const existing = db.prepare('SELECT * FROM supplier_invoices WHERE id = ?').get(invoiceId);
-      if (existing) {
-        const nextPaidCents =
-          newPaidAmount !== undefined
-            ? toCents(Number(newPaidAmount) || 0)
-            : (existing.paidAmountCents || 0) + toCents(Number(allocatedAmount) || 0);
-        const nextDueCents = Math.max(0, (existing.totalAmountCents || 0) - nextPaidCents);
-        const resolvedStatus =
-          newStatus ||
-          (nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة');
+      let updatedInvoice = null;
+      db.transaction(() => {
+        const existing = db.prepare('SELECT * FROM supplier_invoices WHERE id = ?').get(invoiceId);
+        if (existing) {
+          const nextPaidCents =
+            newPaidAmount !== undefined
+              ? toCents(Number(newPaidAmount) || 0)
+              : (existing.paidAmountCents || 0) + toCents(Number(allocatedAmount) || 0);
+          const nextDueCents = Math.max(0, (existing.totalAmountCents || 0) - nextPaidCents);
+          const resolvedStatus =
+            newStatus ||
+            (nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة');
 
-        db.prepare(
-          `UPDATE supplier_invoices
+          db.prepare(
+            `UPDATE supplier_invoices
            SET paidAmountCents = ?, dueAmountCents = ?, status = ?
            WHERE id = ?`
-        ).run(nextPaidCents, nextDueCents, resolvedStatus, invoiceId);
+          ).run(nextPaidCents, nextDueCents, resolvedStatus, invoiceId);
 
-        updatedInvoice = db.prepare('SELECT * FROM supplier_invoices WHERE id = ?').get(invoiceId);
-      }
-      if (idempotencyKey) {
-        idem.recordOp(idempotencyKey, JSON.stringify({ invoice: updatedInvoice }));
-      }
-    })();
+          updatedInvoice = db
+            .prepare('SELECT * FROM supplier_invoices WHERE id = ?')
+            .get(invoiceId);
+        }
+        if (idempotencyKey) {
+          idem.recordOp(idempotencyKey, JSON.stringify({ invoice: updatedInvoice }));
+        }
+      })();
 
-    return res.json({ success: true, invoice: updatedInvoice });
-  } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+      return res.json({ success: true, invoice: updatedInvoice });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
   }
-});
+);
 
 module.exports = { router };

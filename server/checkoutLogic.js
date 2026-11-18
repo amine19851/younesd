@@ -1,4 +1,5 @@
-const { addCents, subCents, mulCents, toCents } = require('./money');
+const { addCents, subCents, mulCents, toCents, fromCents } = require('./money');
+const { roundToStepCents } = require('./settlementRounding');
 
 function calculateCheckout(input) {
   const { cartTotal, amountPaid, hasCustomer, paymentMethod, creditMarkupPct } = input;
@@ -86,9 +87,11 @@ function calculateCheckout(input) {
       }
 
       // Rule 1 & 2: Markup base = unpaid principal only (remainingToPay)
-      // Applies whenever customer is selected and leaves new debt > 0 regardless of payment method
+      // Applies whenever customer is selected and leaves new debt > 0 regardless of payment method.
+      // Round markup to whole dinars (100 cents) so documents/ledger integer-dinar CHECK invariants never break.
       if (remainingToPay > 0 && safeMarkupPct > 0) {
-        markupAmount = mulCents(remainingToPay, safeMarkupPct / 100);
+        const rawMarkupCents = mulCents(remainingToPay, safeMarkupPct / 100);
+        markupAmount = roundToStepCents(rawMarkupCents, 100);
       }
 
       effectiveTotal = addCents(cartTotal, markupAmount);
@@ -142,9 +145,15 @@ function buildLedgerEntries(input) {
 
   let surplusToCredit = input.surplusToCredit;
 
-  if (!isNetReturn && !isDebtSettlement && paymentMethod === 'cash') {
-    if (advancePayment > effectiveTotal && addChangeToCredit) {
-      surplusToCredit = advancePayment - effectiveTotal;
+  if (
+    !isNetReturn &&
+    !isDebtSettlement &&
+    (paymentMethod === 'cash' || paymentMethod === 'split')
+  ) {
+    const totalPaidCents = addCents(toCents(advancePayment), toCents(cardAmount));
+    const effTotalCents = toCents(effectiveTotal);
+    if (totalPaidCents > effTotalCents && addChangeToCredit) {
+      surplusToCredit = fromCents(subCents(totalPaidCents, effTotalCents));
     }
   }
 

@@ -76,7 +76,8 @@ const mockProducts: Product[] = [
     buyPriceCents: 2000,
     sellPrice: 25,
     sellPriceCents: 2500,
-    warehouseStock: 100,
+    shopStock: 100,
+    warehouseStock: 0,
     category: 'ألبان',
   } as unknown as Product,
   {
@@ -87,7 +88,8 @@ const mockProducts: Product[] = [
     buyPriceCents: 2500,
     sellPrice: 30,
     sellPriceCents: 3000,
-    warehouseStock: 40,
+    shopStock: 40,
+    warehouseStock: 0,
     category: 'ألبان',
   } as unknown as Product,
 ];
@@ -149,7 +151,7 @@ describe('SupplierReturnModal (Phase 2)', () => {
     expect(screen.getAllByText(/200[,.]00/).length).toBeGreaterThan(0);
   });
 
-  it('submits return document, deducts warehouseStock delta, and reduces ledger debt balance', async () => {
+  it('submits return document, deducts shopStock delta (unified stock A3), and reduces ledger debt balance', async () => {
     const onSaveReturnMock = vi.fn().mockResolvedValue(undefined);
 
     render(
@@ -197,7 +199,7 @@ describe('SupplierReturnModal (Phase 2)', () => {
     // Verify stock delta deduction: 100 - 20 = 80
     expect(deltaProducts.length).toBe(1);
     expect(deltaProducts[0]?.id).toBe('prod-yoghurt');
-    expect(deltaProducts[0]?.warehouseStock).toBe(80);
+    expect(deltaProducts[0]?.shopStock).toBe(80);
 
     // Verify accounting ledger effect: debt is reduced from 50,000 to 49,600
     const balanceBefore = computeSupplierBalance(
@@ -215,7 +217,7 @@ describe('SupplierReturnModal (Phase 2)', () => {
     expect(balanceAfter).toBe(49600);
   });
 
-  it('prevents returning more than available warehouseStock and clears items when reopened', () => {
+  it('prevents returning more than available shopStock and clears items when reopened', () => {
     const onSaveReturnMock = vi.fn();
     const { rerender } = render(
       <SupplierReturnModal

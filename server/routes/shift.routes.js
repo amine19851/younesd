@@ -10,6 +10,7 @@ const {
 } = require('../services/shift.service');
 const { requireAuth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/requirePermission');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { parseCents, MAX_CENTS } = require('../lib/parseCents');
 const shiftRouter = Router();
 
@@ -85,7 +86,7 @@ shiftRouter.post('/:id/cash-event', requirePermission('shift:cash_event'), (req,
   }
 });
 
-shiftRouter.post('/:id/close', requirePermission('shift:close'), (req, res) => {
+shiftRouter.post('/:id/close', requirePermission('shift:close'), lockDateGuard, (req, res) => {
   // openingFloatCents in req.body is completely ignored per ADR
   const { actualCashCents } = req.body || {};
 
@@ -100,7 +101,11 @@ shiftRouter.post('/:id/close', requirePermission('shift:close'), (req, res) => {
 
   try {
     const result = closeShift(db, req.user, req.params.id, 0, parsed.value);
-    if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 404).json(result);
+    if (!result.ok) {
+      const status =
+        result.code === 'FORBIDDEN' ? 403 : result.code === 'SHIFT_BALANCE_MISMATCH' ? 400 : 404;
+      return res.status(status).json(result);
+    }
 
     // Synchronize WAL journal pages to main database on shift close to truncate WAL file
     try {
