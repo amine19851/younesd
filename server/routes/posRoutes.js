@@ -76,6 +76,18 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
     const { shiftId } = req.query;
 
     if (shiftId && typeof shiftId === 'string' && shiftId.trim()) {
+      const cleanShiftId = shiftId.trim();
+      const roleName =
+        typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name || '';
+      const actorId = req.user?.id ?? req.user?.uid;
+      if (roleName === 'cashier' && actorId !== undefined && actorId !== null) {
+        const ownedShift = db
+          .prepare('SELECT cashier_user_id FROM shifts WHERE id = ?')
+          .get(cleanShiftId);
+        if (ownedShift && Number(ownedShift.cashier_user_id) !== Number(actorId)) {
+          return res.status(403).json({ error: 'Insufficient permission for this shift' });
+        }
+      }
       const shiftRow = db
         .prepare(
           `

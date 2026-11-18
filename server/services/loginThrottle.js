@@ -20,6 +20,18 @@ function normalizeIp(ip) {
   return str;
 }
 
+function normalizeUserKey(userId) {
+  if (userId == null) return 'unknown';
+  const str = String(userId).trim();
+  if (/^\d+$/.test(str)) {
+    const num = Number(str);
+    if (Number.isSafeInteger(num)) {
+      return String(num);
+    }
+  }
+  return str.toLowerCase();
+}
+
 function cleanupOldAttempts(db, now = Date.now()) {
   try {
     const res = db
@@ -35,7 +47,8 @@ function cleanupOldAttempts(db, now = Date.now()) {
 function checkLoginRateLimit(db, userId, ip, now = Date.now()) {
   try {
     const normIp = normalizeIp(ip);
-    const userKey = `u:${userId}|${normIp}`;
+    const normUser = normalizeUserKey(userId);
+    const userKey = `u:${normUser}|${normIp}`;
     const ipKey = `ip:${normIp}`;
 
     const rows = db
@@ -67,7 +80,8 @@ function checkLoginRateLimit(db, userId, ip, now = Date.now()) {
 function recordFailedAttempt(db, userId, ip, now = Date.now()) {
   try {
     const normIp = normalizeIp(ip);
-    const userKey = `u:${userId}|${normIp}`;
+    const normUser = normalizeUserKey(userId);
+    const userKey = `u:${normUser}|${normIp}`;
     const ipKey = `ip:${normIp}`;
 
     const tx = db.transaction(() => {
@@ -156,7 +170,8 @@ function recordFailedAttempt(db, userId, ip, now = Date.now()) {
 function clearAttempts(db, userId, ip) {
   try {
     const normIp = normalizeIp(ip);
-    const userKey = `u:${userId}|${normIp}`;
+    const normUser = normalizeUserKey(userId);
+    const userKey = `u:${normUser}|${normIp}`;
     db.prepare('DELETE FROM login_attempts WHERE key = ?').run(userKey);
   } catch (err) {
     console.error('Login throttle clear failed:', err);
@@ -166,6 +181,7 @@ function clearAttempts(db, userId, ip) {
 module.exports = {
   THROTTLE,
   normalizeIp,
+  normalizeUserKey,
   cleanupOldAttempts,
   checkLoginRateLimit,
   recordFailedAttempt,

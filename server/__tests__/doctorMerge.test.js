@@ -59,22 +59,20 @@ describe('POST /api/system/doctor/merge (F-10)', () => {
     const adminHash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
     db.prepare(
       `
-      INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password, token_version)
-      VALUES ('admin_merge', ?, 'admin', 'Admin Merge', 'active', 0, 1)
+      INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials, token_version)
+      VALUES ('Admin Merge', 'admin_merge', '!bcrypt-only!', ?, 3, 1, datetime('now'), 0, 1)
     `
     ).run(adminHash);
     const managerHash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
     db.prepare(
       `
-      INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password, token_version)
-      VALUES ('manager_merge', ?, 'manager', 'Manager Merge', 'active', 0, 1)
+      INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials, token_version)
+      VALUES ('Manager Merge', 'manager_merge', '!bcrypt-only!', ?, 2, 1, datetime('now'), 0, 1)
     `
     ).run(managerHash);
 
-    const adminId = db.prepare("SELECT id FROM app_users WHERE username = 'admin_merge'").get().id;
-    const managerId = db
-      .prepare("SELECT id FROM app_users WHERE username = 'manager_merge'")
-      .get().id;
+    const adminId = db.prepare("SELECT id FROM users WHERE username = 'admin_merge'").get().id;
+    const managerId = db.prepare("SELECT id FROM users WHERE username = 'manager_merge'").get().id;
     adminToken = tokenFor(adminId, 'admin_merge', 'admin');
     managerToken = tokenFor(managerId, 'manager_merge', 'manager');
 

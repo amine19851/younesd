@@ -12,9 +12,8 @@ router.get(['/health', '/sync/health'], (req, res) => {
 });
 
 function verifyDeviceToken(device, req) {
-  if (!device.auth_token_hash) {
-    // Legacy / test device registered without token hash
-    return true;
+  if (!device || !device.auth_token_hash) {
+    return false;
   }
   const crypto = require('crypto');
   const rawToken =
@@ -449,8 +448,15 @@ router.get('/pull', (req, res) => {
       }
     }
 
-    if (process.env.NODE_ENV === 'production' && !req.user && !verifiedDevice) {
+    if (!req.user && !verifiedDevice) {
       return res.status(401).json({ error: 'Device authentication required' });
+    }
+    if (req.user && !verifiedDevice) {
+      const roleName =
+        typeof req.user.role === 'string' ? req.user.role : req.user.role?.name || '';
+      if (!['admin', 'manager', 'cashier'].includes(roleName)) {
+        return res.status(403).json({ error: 'Insufficient permission for mobile pull' });
+      }
     }
 
     const products = db

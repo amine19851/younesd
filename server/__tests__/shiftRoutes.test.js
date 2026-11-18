@@ -19,9 +19,6 @@ describe('Shift Routes (Z-Report)', () => {
     db.prepare(
       `INSERT OR IGNORE INTO users (id, full_name, pin_hash, role_id, created_at) VALUES (2, 'Cashier', 'hash', 2, '2026-01-01T00:00:00Z')`
     ).run();
-    db.prepare(
-      `INSERT OR IGNORE INTO app_users (id, username, password_hash, role, status, token_version) VALUES (2, 'cashier_app', 'hash', 'cashier', 'active', 1)`
-    ).run();
   });
 
   beforeEach(() => {

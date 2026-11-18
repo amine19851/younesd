@@ -56,7 +56,7 @@ describe('Token Version Auth Behavior', () => {
   });
 
   it('1. New database receives token_version INTEGER NOT NULL DEFAULT 1.', () => {
-    const cols = db.pragma('table_info(app_users)');
+    const cols = db.pragma('table_info(users)');
     const tv = cols.find(c => c.name === 'token_version');
     expect(tv).toBeDefined();
     expect(tv.type).toBe('INTEGER');
@@ -64,8 +64,8 @@ describe('Token Version Auth Behavior', () => {
     expect(tv.dflt_value).toBe('1');
   });
 
-  it('2. Existing app_users rows receive default 1.', () => {
-    const user = db.prepare("SELECT * FROM app_users WHERE username = 'admin'").get();
+  it('2. Existing users rows receive default 1.', () => {
+    const user = db.prepare("SELECT * FROM users WHERE username = 'admin'").get();
     expect(user.token_version).toBe(1);
   });
 
@@ -155,9 +155,10 @@ describe('Token Version Auth Behavior', () => {
 
   it('9. Inactive user returns 401.', () => {
     db.prepare(
-      "INSERT INTO app_users (username, password_hash, role, status, token_version) VALUES ('inactive', 'hash', 'cashier', 'inactive', 1)"
+      `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, token_version)
+       VALUES ('Inactive', 'inactive', '!bcrypt-only!', 'hash', 1, 0, datetime('now'), 1)`
     ).run();
-    const id = db.prepare("SELECT id FROM app_users WHERE username = 'inactive'").get().id;
+    const id = db.prepare("SELECT id FROM users WHERE username = 'inactive'").get().id;
     const inactiveToken = jwt.sign(
       { uid: id, username: 'inactive', role: 'cashier', tokenVersion: 1 },
       JWT_SECRET,
@@ -190,7 +191,7 @@ describe('Token Version Auth Behavior', () => {
 
   it('11. Password change increments version exactly once.', async () => {
     const oldVersion = db
-      .prepare('SELECT token_version FROM app_users WHERE id = 1')
+      .prepare('SELECT token_version FROM users WHERE id = 1')
       .get().token_version;
     const res = await request(app)
       .post('/api/auth/change-password')
@@ -199,7 +200,7 @@ describe('Token Version Auth Behavior', () => {
     expect(res.status).toBe(200);
 
     const newVersion = db
-      .prepare('SELECT token_version FROM app_users WHERE id = 1')
+      .prepare('SELECT token_version FROM users WHERE id = 1')
       .get().token_version;
     expect(newVersion).toBe(oldVersion + 1);
   });
@@ -224,12 +225,13 @@ describe('Token Version Auth Behavior', () => {
 
   it('14. Admin password change increments version.', async () => {
     db.prepare(
-      "INSERT INTO app_users (username, password_hash, role) VALUES ('target', 'hash', 'cashier')"
+      `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+       VALUES ('Target User', 'target', '!bcrypt-only!', 'hash', 1, 1, datetime('now'))`
     ).run();
-    const targetId = db.prepare("SELECT id FROM app_users WHERE username = 'target'").get().id;
+    const targetId = db.prepare("SELECT id FROM users WHERE username = 'target'").get().id;
 
     const oldV = db
-      .prepare('SELECT token_version FROM app_users WHERE id = ?')
+      .prepare('SELECT token_version FROM users WHERE id = ?')
       .get(targetId).token_version;
 
     const res = await request(app)
@@ -239,15 +241,15 @@ describe('Token Version Auth Behavior', () => {
     expect(res.status).toBe(200);
 
     const newV = db
-      .prepare('SELECT token_version FROM app_users WHERE id = ?')
+      .prepare('SELECT token_version FROM users WHERE id = ?')
       .get(targetId).token_version;
     expect(newV).toBe(oldV + 1);
   });
 
   it('15. Admin role change increments version.', async () => {
-    const targetId = db.prepare("SELECT id FROM app_users WHERE username = 'target'").get().id;
+    const targetId = db.prepare("SELECT id FROM users WHERE username = 'target'").get().id;
     const oldV = db
-      .prepare('SELECT token_version FROM app_users WHERE id = ?')
+      .prepare('SELECT token_version FROM users WHERE id = ?')
       .get(targetId).token_version;
 
     const res = await request(app)
@@ -257,15 +259,15 @@ describe('Token Version Auth Behavior', () => {
     expect(res.status).toBe(200);
 
     const newV = db
-      .prepare('SELECT token_version FROM app_users WHERE id = ?')
+      .prepare('SELECT token_version FROM users WHERE id = ?')
       .get(targetId).token_version;
     expect(newV).toBe(oldV + 1);
   });
 
   it('16. Admin status change increments version.', async () => {
-    const targetId = db.prepare("SELECT id FROM app_users WHERE username = 'target'").get().id;
+    const targetId = db.prepare("SELECT id FROM users WHERE username = 'target'").get().id;
     const oldV = db
-      .prepare('SELECT token_version FROM app_users WHERE id = ?')
+      .prepare('SELECT token_version FROM users WHERE id = ?')
       .get(targetId).token_version;
 
     const res = await request(app)
@@ -275,15 +277,15 @@ describe('Token Version Auth Behavior', () => {
     expect(res.status).toBe(200);
 
     const newV = db
-      .prepare('SELECT token_version FROM app_users WHERE id = ?')
+      .prepare('SELECT token_version FROM users WHERE id = ?')
       .get(targetId).token_version;
     expect(newV).toBe(oldV + 1);
   });
 
   it('17. Unrelated profile update does not increment version.', async () => {
-    const targetId = db.prepare("SELECT id FROM app_users WHERE username = 'target'").get().id;
+    const targetId = db.prepare("SELECT id FROM users WHERE username = 'target'").get().id;
     const oldV = db
-      .prepare('SELECT token_version FROM app_users WHERE id = ?')
+      .prepare('SELECT token_version FROM users WHERE id = ?')
       .get(targetId).token_version;
 
     const res = await request(app)
@@ -293,7 +295,7 @@ describe('Token Version Auth Behavior', () => {
     expect(res.status).toBe(200);
 
     const newV = db
-      .prepare('SELECT token_version FROM app_users WHERE id = ?')
+      .prepare('SELECT token_version FROM users WHERE id = ?')
       .get(targetId).token_version;
     expect(newV).toBe(oldV); // No increment!
   });

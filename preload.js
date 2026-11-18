@@ -13,10 +13,13 @@ contextBridge.exposeInMainWorld('electron', {
   },
   receive: (channel, func) => {
     let validChannels = ['fromMain'];
-    if (validChannels.includes(channel)) {
+    if (validChannels.includes(channel) && typeof func === 'function') {
       // Deliberately strip event as it includes `sender`
-      ipcRenderer.on(channel, (event, ...args) => func(...args));
+      const subscription = (_event, ...args) => func(...args);
+      ipcRenderer.on(channel, subscription);
+      return () => ipcRenderer.removeListener(channel, subscription);
     }
+    return () => {};
   },
   setZoomFactor: factor => {
     try {

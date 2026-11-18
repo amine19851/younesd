@@ -61,7 +61,11 @@ function runMigrations(db, opts = {}) {
       db.exec('COMMIT; PRAGMA foreign_keys = ON;');
       maxAppliedVersion = Math.max(maxAppliedVersion, version);
     } catch (err) {
-      db.exec('ROLLBACK;');
+      try {
+        db.exec('ROLLBACK;');
+      } finally {
+        db.exec('PRAGMA foreign_keys = ON;');
+      }
       throw err;
     }
   }

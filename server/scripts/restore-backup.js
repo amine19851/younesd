@@ -1,15 +1,22 @@
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const http = require('http');
 const Database = require('better-sqlite3');
-const { verifyBackupFile, restoreBackup } = require('../services/backupService');
+const {
+  verifyBackupFile,
+  restoreBackup,
+  hashFileSha256Sync,
+} = require('../services/backupService');
+const { backupsDir: defaultBackupsDir } = require('../config/paths');
 
 function parseArgs(argv) {
+  const baseDir = process.env.DATABASE_DIR
+    ? path.resolve(process.env.DATABASE_DIR)
+    : path.join(__dirname, '..');
   const args = {
     list: false,
     from: null,
-    target: path.join(process.env.DATABASE_DIR || path.join(__dirname, '..'), 'database.sqlite'),
+    target: path.join(baseDir, 'database.sqlite'),
     port: process.env.PORT || 3000,
     skipHealthProbe: false,
     yes: false,
@@ -62,15 +69,17 @@ async function runRestoreCli(argsObj = null, io = { log: console.log, error: con
   const args = argsObj || parseArgs(process.argv);
 
   if (args.list) {
-    const backupsDir = path.join(__dirname, '..', 'backups');
-    if (!fs.existsSync(backupsDir)) {
+    const resolvedBackupsDir = process.env.DATABASE_DIR
+      ? path.join(path.resolve(process.env.DATABASE_DIR), 'backups')
+      : defaultBackupsDir;
+    if (!fs.existsSync(resolvedBackupsDir)) {
       io.log('No backups directory found.');
       return { exitCode: 0, code: 'OK' };
     }
     const files = fs
-      .readdirSync(backupsDir)
+      .readdirSync(resolvedBackupsDir)
       .filter(f => f.startsWith('superpos-') && f.endsWith('.db'))
-      .map(f => path.join(backupsDir, f))
+      .map(f => path.join(resolvedBackupsDir, f))
       .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
 
     for (const f of files) {
@@ -80,8 +89,7 @@ async function runRestoreCli(argsObj = null, io = { log: console.log, error: con
       if (fs.existsSync(manifestPath)) {
         try {
           const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-          const fileBuffer = fs.readFileSync(f);
-          const sha256 = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+          const sha256 = hashFileSha256Sync(f);
           if (manifest.sha256 === sha256) manifestStatus = 'ok';
           else manifestStatus = 'sha-mismatch';
         } catch {

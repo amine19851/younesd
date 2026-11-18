@@ -103,7 +103,16 @@ router.post('/products', requireRole('admin'), (req, res) => {
         }
       }
 
-      logAudit('IMPORT_PRODUCTS', req.user?.id || 1, 'products', null, { imported, skipped });
+      logAudit(
+        req.user?.username ||
+          req.user?.fullName ||
+          String(req.user?.id ?? req.user?.uid ?? 'system'),
+        'IMPORT_PRODUCTS',
+        'products',
+        null,
+        { imported, skipped },
+        req.ip
+      );
       return { imported, skipped, errors, createdProducts };
     })(products);
 
@@ -190,7 +199,14 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
       }
     }
 
-    logAudit('IMPORT_CUSTOMERS', req.user?.id || 1, 'customers', null, { imported, skipped });
+    logAudit(
+      req.user?.username || req.user?.fullName || String(req.user?.id ?? req.user?.uid ?? 'system'),
+      'IMPORT_CUSTOMERS',
+      'customers',
+      null,
+      { imported, skipped },
+      req.ip
+    );
     return { imported, skipped, errors };
   })(customers);
 

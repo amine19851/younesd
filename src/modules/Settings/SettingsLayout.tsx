@@ -1,10 +1,22 @@
 import React, { useState } from 'react';
-import { Store, Percent, Printer, Clock, HardDrive, Menu, X, FileUp, Monitor } from 'lucide-react';
+import {
+  Store,
+  Percent,
+  Printer,
+  Clock,
+  HardDrive,
+  Menu,
+  X,
+  FileUp,
+  Monitor,
+  Users,
+} from 'lucide-react';
 import StoreProfileSettings from './pages/StoreProfileSettings';
 import DisplaySettings from './pages/DisplaySettings';
 import TaxesSettings from './pages/TaxesSettings';
 import HardwareSettings from './pages/HardwareSettings';
 import ShiftsSettings from './pages/ShiftsSettings';
+import UsersSettings from './pages/UsersSettings';
 import BackupSettings from './pages/BackupSettings';
 import ImportCenterSettings from './pages/ImportCenterSettings';
 
@@ -14,6 +26,7 @@ const NAV_ITEMS = [
   { id: 'taxes', label: 'الضرائب والرسوم', icon: Percent },
   { id: 'hardware', label: 'الأجهزة والطابعات', icon: Printer },
   { id: 'shifts', label: 'الورديات والصلاحيات', icon: Clock },
+  { id: 'users', label: 'المستخدمون والصلاحيات', icon: Users },
   { id: 'backup', label: 'النسخ الاحتياطي', icon: HardDrive },
   { id: 'import', label: 'مركز الاستيراد', icon: FileUp },
 ];
@@ -42,6 +55,8 @@ export function SettingsLayout() {
         return <HardwareSettings />;
       case 'shifts':
         return <ShiftsSettings />;
+      case 'users':
+        return <UsersSettings />;
       case 'backup':
         return <BackupSettings />;
       case 'import':

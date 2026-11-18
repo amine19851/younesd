@@ -118,9 +118,50 @@ function createSale(payload, ctx) {
 
   // CASHFLOW INTERCEPT
   if (cart && cart.length === 0 && newDoc && entries) {
+    const actorRole = typeof req?.user?.role === 'string' ? req.user.role : req?.user?.role?.name;
+    const isAllowedCashierCashflowAccount = account => {
+      const clean = String(account || '')
+        .trim()
+        .toLowerCase();
+      if (!clean) return false;
+      if (
+        [
+          'cash',
+          'safe',
+          'bank',
+          'equity',
+          'owner equity',
+          'revenue',
+          'expense',
+          'expenses',
+        ].includes(clean)
+      ) {
+        return true;
+      }
+      return clean.endsWith('_expense') || clean.endsWith(' expense');
+    };
+    if (actorRole === 'cashier') {
+      if (newDoc.type !== 'cashflow') {
+        throw new AppError('Cashiers may only submit cashflow records via this path', 403);
+      }
+      if (!Array.isArray(entries) || entries.length === 0) {
+        throw new AppError('Cashflow ledger entries are required', 400);
+      }
+      if (entries.some(e => !isAllowedCashierCashflowAccount(e?.account))) {
+        throw new AppError('Unauthorized ledger account for cashier cashflow', 403);
+      }
+    }
+
     const val = validateFinancials(newDoc.amount, newDoc, entries);
     if (!val.valid) throw new AppError(val.error, 400);
     try {
+      const candidateActorId = req?.user?.id ?? req?.user?.uid ?? null;
+      const actorId =
+        candidateActorId !== null &&
+        candidateActorId !== undefined &&
+        db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateActorId)
+          ? candidateActorId
+          : null;
       if (newDoc.type === 'cashflow') {
         let meta = {};
         if (newDoc.metadata) {
@@ -133,52 +174,61 @@ function createSale(payload, ctx) {
         }
         if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {};
         delete meta.shiftId;
-        const shift =
-          req && req.user
-            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-                db
-              ).findOpenShiftForCashier(req.user.id)
-            : undefined;
+        const shift = actorId
+          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+              db
+            ).findOpenShiftForCashier(actorId)
+          : undefined;
         if (shift) meta.shiftId = shift.id;
         newDoc.metadata = meta;
       }
+      const docAmountCents =
+        typeof newDoc.amountCents === 'number'
+          ? newDoc.amountCents
+          : toCents(Number(newDoc.amount) || 0);
       db.transaction(() => {
         db.prepare(
-          'INSERT INTO documents (id, type, date, amount, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
           newDoc.id,
           newDoc.type,
           newDoc.date,
           newDoc.amount,
+          docAmountCents,
           newDoc.status,
           JSON.stringify(
             typeof newDoc.details === 'string' ? { note: newDoc.details } : newDoc.details || {}
           ),
           newDoc.metadata ? JSON.stringify(newDoc.metadata) : '{}',
-          idempotencyKey
+          idempotencyKey,
+          actorId
         );
 
         const insertLedger = db.prepare(
-          'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        entries.forEach(e =>
+        entries.forEach(e => {
+          const dCents =
+            typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit) || 0);
+          const cCents =
+            typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit) || 0);
           insertLedger.run(
             e.id,
             newDoc.date,
             e.account,
             e.debit,
             e.credit,
+            dCents,
+            cCents,
             e.description,
             e.documentRef
-          )
-        );
-
-        // idem.record(idempotencyKey, newDoc.id);
+          );
+        });
 
         // Cash pull or deposit
         if (newDoc.type === 'cashflow') {
           logAudit(
-            req.user ? req.user.username : 'system',
+            req?.user ? req.user.username || req.user.fullName : 'system',
             'CASH_FLOW',
             'document',
             newDoc.id,
@@ -186,7 +236,7 @@ function createSale(payload, ctx) {
               amount: newDoc.amount,
               details: newDoc.details,
             },
-            req.ip
+            req?.ip || null
           );
         }
       })();
@@ -199,6 +249,7 @@ function createSale(payload, ctx) {
 
       return { success: true, document: newDoc };
     } catch (err) {
+      if (err instanceof AppError) throw err;
       throw new AppError(err.message, 500);
     }
   }
@@ -594,12 +645,12 @@ function createSale(payload, ctx) {
         details,
       };
 
-      const shift =
-        req && req.user
-          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-              db
-            ).findOpenShiftForCashier(req.user.id)
-          : undefined;
+      const saleActorId = req?.user?.id ?? req?.user?.uid ?? null;
+      const shift = saleActorId
+        ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+            db
+          ).findOpenShiftForCashier(saleActorId)
+        : undefined;
       const metadata = customerId ? { customerId: Number(customerId) } : {};
       if (shift) metadata.shiftId = shift.id;
 

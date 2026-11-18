@@ -30,17 +30,18 @@ describe('Wave 20: Financial & Inventory Integrity Security Suite', () => {
       });
     });
 
-    // Create admin user in app_users
-    db.prepare('DELETE FROM app_users').run();
+    // Create admin user in users
+    db.prepare('DELETE FROM sessions').run();
+    db.prepare('DELETE FROM users').run();
     const bcrypt = require('bcryptjs');
     const hash = bcrypt.hashSync('Wave20TestPass123!', 10);
     db.prepare(
-      `INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run('wave20_admin', hash, 'admin', 'Wave 20 Admin', 'active', 0);
+      `INSERT INTO users (id, full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials, token_version)
+       VALUES (1, ?, ?, '!bcrypt-only!', ?, 3, 1, datetime('now'), 0, 1)`
+    ).run('Wave 20 Admin', 'wave20_admin', hash);
 
     adminToken = jwt.sign(
-      { uid: 1, username: 'wave20_admin', role: 'admin' },
+      { uid: 1, username: 'wave20_admin', role: 'admin', tokenVersion: 1 },
       process.env.JWT_SECRET
     );
   });

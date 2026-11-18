@@ -336,21 +336,31 @@ describe('Wave 23 - Reports, Hardware Security & Last Admin Guards', () => {
 
   describe('4. usersRoutes - Last Admin Protection', () => {
     beforeEach(() => {
-      // Ensure clean state: delete extra test admins/users
-      db.prepare("DELETE FROM app_users WHERE username LIKE 'w23_%'").run();
+      // Ensure clean state: delete extra test admins/users and keep main admin active
+      db.prepare("DELETE FROM users WHERE username LIKE 'w23_%'").run();
+      db.prepare('UPDATE users SET is_active = 1, role_id = 3 WHERE id = 1').run();
     });
 
     it('blocks downgrading the role or disabling the status of the only remaining active admin', async () => {
       // Query current active admin
       const admin = db
         .prepare(
-          "SELECT id, username, role, status FROM app_users WHERE role = 'admin' AND status = 'active' LIMIT 1"
+          `SELECT u.id, u.username, r.name AS role, u.is_active
+           FROM users u
+           JOIN roles r ON r.id = u.role_id
+           WHERE r.name = 'admin' AND u.is_active = 1 LIMIT 1`
         )
         .get();
       expect(admin).toBeDefined();
 
       // Ensure no other active admins exist
-      db.prepare("DELETE FROM app_users WHERE role = 'admin' AND id != ?").run(admin.id);
+      const adminRoleId = db.prepare("SELECT id FROM roles WHERE name = 'admin'").get().id;
+      const otherAdmins = db
+        .prepare('SELECT id FROM users WHERE role_id = ? AND is_active = 1 AND id != ?')
+        .all(adminRoleId, admin.id);
+      for (const a of otherAdmins) {
+        db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(a.id);
+      }
 
       // Attempt to downgrade to cashier
       const resDowngrade = await request(app)
@@ -367,29 +377,36 @@ describe('Wave 23 - Reports, Hardware Security & Last Admin Guards', () => {
         .send({ status: 'inactive' });
 
       expect(resDisable.status).toBe(400);
+
+      for (const a of otherAdmins) {
+        db.prepare('UPDATE users SET is_active = 1 WHERE id = ?').run(a.id);
+      }
     });
 
     it('blocks deleting the last remaining active admin account', async () => {
       // Create a second non-admin user
       const cashier = db
         .prepare(
-          'INSERT INTO app_users (username, password_hash, role, status, display_name) VALUES (?, ?, ?, ?, ?)'
+          `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+           VALUES ('Cashier', 'w23_cashier', '!bcrypt-only!', 'hash', 1, 1, datetime('now'))`
         )
-        .run('w23_cashier', 'hash', 'cashier', 'active', 'Cashier');
+        .run();
 
       // Create an admin named w23_sole_admin
       const soleAdmin = db
         .prepare(
-          'INSERT INTO app_users (username, password_hash, role, status, display_name) VALUES (?, ?, ?, ?, ?)'
+          `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+           VALUES ('Sole Admin', 'w23_sole_admin', '!bcrypt-only!', 'hash', 3, 1, datetime('now'))`
         )
-        .run('w23_sole_admin', 'hash', 'admin', 'active', 'Sole Admin');
+        .run();
 
-      // Temporarily remove other admins
+      // Temporarily deactivate other admins
+      const adminRoleId = db.prepare("SELECT id FROM roles WHERE name = 'admin'").get().id;
       const otherAdmins = db
-        .prepare("SELECT id FROM app_users WHERE role = 'admin' AND id != ?")
-        .all(soleAdmin.lastInsertRowid);
+        .prepare('SELECT id FROM users WHERE role_id = ? AND id != ?')
+        .all(adminRoleId, soleAdmin.lastInsertRowid);
       for (const a of otherAdmins) {
-        db.prepare("UPDATE app_users SET status = 'inactive' WHERE id = ?").run(a.id);
+        db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(a.id);
       }
 
       // Attempt to delete sole admin
@@ -403,7 +420,7 @@ describe('Wave 23 - Reports, Hardware Security & Last Admin Guards', () => {
 
       // Restore other admins
       for (const a of otherAdmins) {
-        db.prepare("UPDATE app_users SET status = 'active' WHERE id = ?").run(a.id);
+        db.prepare('UPDATE users SET is_active = 1 WHERE id = ?').run(a.id);
       }
     });
 
@@ -411,13 +428,15 @@ describe('Wave 23 - Reports, Hardware Security & Last Admin Guards', () => {
       // Create admin 1 and admin 2
       const admin1 = db
         .prepare(
-          'INSERT INTO app_users (username, password_hash, role, status, display_name) VALUES (?, ?, ?, ?, ?)'
+          `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+           VALUES ('Admin One', 'w23_admin1', '!bcrypt-only!', 'hash', 3, 1, datetime('now'))`
         )
-        .run('w23_admin1', 'hash', 'admin', 'active', 'Admin One');
+        .run();
 
       db.prepare(
-        'INSERT INTO app_users (username, password_hash, role, status, display_name) VALUES (?, ?, ?, ?, ?)'
-      ).run('w23_admin2', 'hash', 'admin', 'active', 'Admin Two');
+        `INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at)
+         VALUES ('Admin Two', 'w23_admin2', '!bcrypt-only!', 'hash', 3, 1, datetime('now'))`
+      ).run();
 
       // Downgrade admin 1 to cashier
       const res = await request(app)

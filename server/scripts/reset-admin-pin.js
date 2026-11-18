@@ -2,18 +2,34 @@ const path = require('path');
 const readline = require('readline');
 const Database = require('better-sqlite3');
 const argon2 = require('argon2');
+try {
+  require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
+} catch {
+  /* optional dotenv load */
+}
 const { validateNewPin } = require('../services/pinPolicy');
 
 function parseArgs(argv) {
-  const args = { userId: null, dbPath: null, help: false };
+  const args = { userId: null, dbPath: null, help: false, error: null };
   for (let i = 2; i < argv.length; i++) {
-    if (argv[i] === '--help' || argv[i] === '-h') {
+    const token = argv[i];
+    if (token === '--help' || token === '-h') {
       args.help = true;
-    } else if (argv[i] === '--user-id' && argv[i + 1]) {
-      args.userId = parseInt(argv[i + 1], 10);
+    } else if (token === '--user-id') {
+      const next = argv[i + 1];
+      if (!next || !/^\d+$/.test(next.trim())) {
+        args.error = 'INVALID_USER_ID';
+      } else {
+        args.userId = parseInt(next.trim(), 10);
+      }
       i++;
-    } else if (argv[i] === '--db' && argv[i + 1]) {
-      args.dbPath = argv[i + 1];
+    } else if (token === '--db') {
+      const next = argv[i + 1];
+      if (!next) {
+        args.error = 'INVALID_DB_PATH';
+      } else {
+        args.dbPath = next;
+      }
       i++;
     }
   }
@@ -97,30 +113,38 @@ async function resetAdminPin({ dbPath, userId, newPin, hostname }) {
 }
 
 async function promptSecret(promptText) {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout,
     });
 
-    // hide typing
-    const stdin = process.openStdin();
-    const onData = char => {
-      char = char + '';
-      switch (char) {
-        case '\n':
-        case '\r':
-        case '\u0004':
-          stdin.removeListener('data', onData);
-          break;
-        default:
-          process.stdout.write('\x1B[2K\x1B[200D' + promptText);
-          break;
+    const stdin = process.stdin;
+    const cleanup = () => {
+      stdin.removeListener('data', onData);
+      rl.removeListener('SIGINT', onSigint);
+    };
+
+    const onData = chunk => {
+      const str = String(chunk);
+      if (str === '\n' || str === '\r' || str === '\u0004') {
+        stdin.removeListener('data', onData);
+      } else {
+        process.stdout.write('\x1B[2K\x1B[200D' + promptText);
       }
     };
+
+    const onSigint = () => {
+      cleanup();
+      rl.close();
+      reject(Object.assign(new Error('ABORTED'), { code: 'ABORTED' }));
+    };
+
     stdin.on('data', onData);
+    rl.once('SIGINT', onSigint);
 
     rl.question(promptText, ans => {
+      cleanup();
       rl.close();
       resolve(ans.trim());
     });
@@ -142,6 +166,9 @@ async function defaultReadSecret(isTty) {
     for await (const line of rl) {
       lines.push(line.trim());
       if (lines.length === 2) break;
+    }
+    if (lines.length < 2 || !lines[0]) {
+      throw Object.assign(new Error('PIN_MISMATCH'), { code: 'PIN_MISMATCH' });
     }
     if (lines[0] !== lines[1]) {
       throw Object.assign(new Error('PIN_MISMATCH'), { code: 'PIN_MISMATCH' });
@@ -166,6 +193,10 @@ async function runResetCli(argv, io = console, deps = {}) {
     io.log('Usage: node server/scripts/reset-admin-pin.js [--db <path>] [--user-id <id>]');
     io.log('Resets the admin PIN to a temporary PIN (6–12 digits, non-sequential, non-repeating).');
     return { exitCode: 0, code: 'HELP' };
+  }
+  if (args.error) {
+    io.error(args.error);
+    return { exitCode: 1, code: args.error };
   }
   const readSecret = deps.readSecret || (() => defaultReadSecret(process.stdin.isTTY));
 

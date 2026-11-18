@@ -42,23 +42,21 @@ describe('Settings secret keys (F-01)', () => {
     const adminHash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
     db.prepare(
       `
-      INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password, token_version)
-      VALUES ('admin_secrets', ?, 'admin', 'Admin Secrets', 'active', 0, 1)
+      INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials, token_version)
+      VALUES ('Admin Secrets', 'admin_secrets', '!bcrypt-only!', ?, 3, 1, datetime('now'), 0, 1)
     `
     ).run(adminHash);
     const managerHash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
     db.prepare(
       `
-      INSERT INTO app_users (username, password_hash, role, display_name, status, must_change_password, token_version)
-      VALUES ('manager_secrets', ?, 'manager', 'Manager Secrets', 'active', 0, 1)
+      INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials, token_version)
+      VALUES ('Manager Secrets', 'manager_secrets', '!bcrypt-only!', ?, 2, 1, datetime('now'), 0, 1)
     `
     ).run(managerHash);
 
-    const adminId = db
-      .prepare("SELECT id FROM app_users WHERE username = 'admin_secrets'")
-      .get().id;
+    const adminId = db.prepare("SELECT id FROM users WHERE username = 'admin_secrets'").get().id;
     const managerId = db
-      .prepare("SELECT id FROM app_users WHERE username = 'manager_secrets'")
+      .prepare("SELECT id FROM users WHERE username = 'manager_secrets'")
       .get().id;
     adminToken = tokenFor(adminId, 'admin_secrets', 'admin');
     managerToken = tokenFor(managerId, 'manager_secrets', 'manager');

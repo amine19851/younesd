@@ -50,23 +50,64 @@ const hash = pw => bcrypt.hashSync(pw, 10);
 
 // 1) Removed legacy must_change_password migration
 
-// 2) Seed Initial Admin
+// 2) Seed Initial Admin into unified users table
 function seedInitialAdmin() {
   try {
-    const { c } = db.prepare(`SELECT COUNT(*) AS c FROM app_users`).get();
-    if (c > 0) return; // never overwrite existing users
+    const adminRole = db.prepare(`SELECT id FROM roles WHERE name = 'admin'`).get();
+    const adminRoleId = adminRole ? adminRole.id : 3;
+
+    const existingAdmin = db
+      .prepare(
+        `SELECT id, username, password_hash, must_change_credentials
+         FROM users
+         WHERE LOWER(username) = 'admin' OR id = 1
+         ORDER BY CASE WHEN LOWER(username) = 'admin' THEN 0 ELSE 1 END, id ASC
+         LIMIT 1`
+      )
+      .get();
+
+    const { isTestEnvironment } = require('./lib/isTestEnvironment');
+
+    if (existingAdmin) {
+      if (existingAdmin.username && existingAdmin.password_hash) {
+        return; // already seeded
+      }
+      const initialPw = process.env.ADMIN_INITIAL_PASSWORD || 'admin123';
+      const pwHash = hash(initialPw);
+      const nextMustChange = isTestEnvironment() ? 0 : (existingAdmin.must_change_credentials ?? 1);
+      db.prepare(
+        `UPDATE users
+         SET username = COALESCE(username, 'admin'),
+             password_hash = COALESCE(password_hash, ?),
+             must_change_credentials = ?
+         WHERE id = ?`
+      ).run(pwHash, nextMustChange, existingAdmin.id);
+
+      if (!process.env.ADMIN_INITIAL_PASSWORD && process.env.NODE_ENV !== 'test') {
+        console.log('\n===== INITIAL ADMIN (shown ONCE) =====');
+        console.log('  username: admin');
+        console.log('  password: ' + initialPw);
+        console.log('  You MUST change this on first login.');
+        console.log('======================================\n');
+      }
+      return;
+    }
+
+    const { c } = db.prepare(`SELECT COUNT(*) AS c FROM users`).get();
+    if (c > 0) return;
 
     const initialPw = process.env.ADMIN_INITIAL_PASSWORD || 'admin123'; // ~12 chars, URL-safe
     const pwHash = hash(initialPw);
-
-    const { isTestEnvironment } = require('./lib/isTestEnvironment');
     const mustChange = isTestEnvironment() ? 0 : 1;
+    const defaultPinHash =
+      '$argon2id$v=19$m=65536,p=4,t=3$VbmPrHyYA/Oih18P/G7uiA$Vn7Foqa5CbuTj0iaBzVjQuB1ea4HeALSUjGl1OjZFc8';
+
     db.prepare(
       `
-        INSERT INTO app_users (username, password_hash, role, display_name, must_change_password)
-        VALUES (?, ?, 'admin', 'Admin', ?)
+        INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials)
+        VALUES ('Admin', 'admin', ?, ?, ?, 1, datetime('now'), ?)
       `
-    ).run('admin', pwHash, mustChange);
+    ).run(defaultPinHash, pwHash, adminRoleId, mustChange);
 
     if (!process.env.ADMIN_INITIAL_PASSWORD && process.env.NODE_ENV !== 'test') {
       console.log('\n===== INITIAL ADMIN (shown ONCE) =====');

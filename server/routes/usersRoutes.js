@@ -1,13 +1,18 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
+const argon2 = require('argon2');
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
+const { revokeUserSessions } = require('../services/session.service');
+const { validateNewPin } = require('../services/pinPolicy');
+const { logAudit } = require('../services/auditService');
 
 const router = express.Router();
-const hash = pw => bcrypt.hashSync(pw, 10);
 
 // Only admins can manage users
 router.use('/users', requireRole('admin'));
+
+const ALLOWED_ROLES = new Set(['admin', 'manager', 'cashier']);
+const ALLOWED_STATUSES = new Set(['active', 'inactive']);
 
 // GET /api/users
 router.get('/users', (req, res) => {
@@ -15,9 +20,22 @@ router.get('/users', (req, res) => {
     const users = db
       .prepare(
         `
-      SELECT id, username, display_name, role, status, must_change_password
-      FROM app_users
-      ORDER BY id ASC
+      SELECT
+        u.id,
+        COALESCE(u.username, '') AS username,
+        u.full_name AS display_name,
+        u.full_name AS fullName,
+        r.name AS role,
+        u.role_id AS roleId,
+        CASE WHEN u.is_active = 1 THEN 'active' ELSE 'inactive' END AS status,
+        u.is_active AS isActive,
+        u.must_change_credentials AS must_change_password,
+        u.must_change_credentials AS mustChangeCredentials,
+        CASE WHEN u.pin_hash IS NOT NULL AND u.pin_hash != '' AND u.pin_hash NOT LIKE '!%' THEN 1 ELSE 0 END AS hasPin,
+        u.created_at AS createdAt
+      FROM users u
+      JOIN roles r ON r.id = u.role_id
+      ORDER BY u.id ASC
     `
       )
       .all();
@@ -28,33 +46,76 @@ router.get('/users', (req, res) => {
   }
 });
 
-const ALLOWED_ROLES = new Set(['admin', 'manager', 'cashier']);
-const ALLOWED_STATUSES = new Set(['active', 'inactive']);
-
 // POST /api/users (Create new user)
-router.post('/users', (req, res) => {
+router.post('/users', async (req, res) => {
   try {
-    const { username, password, role, display_name } = req.body;
-    if (!username || !password) {
+    const { username, password, pin, role, display_name, fullName, force_password_change } =
+      req.body || {};
+
+    const cleanUsername = typeof username === 'string' && username.trim() ? username.trim() : null;
+    const resolvedFullName =
+      (typeof fullName === 'string' && fullName.trim()) ||
+      (typeof display_name === 'string' && display_name.trim()) ||
+      cleanUsername;
+
+    if (!resolvedFullName || (!password && !pin)) {
       return res.status(400).json({ error: 'Username and password are required' });
     }
-    if (role && !ALLOWED_ROLES.has(role)) {
+
+    const targetRole = role || 'cashier';
+    if (!ALLOWED_ROLES.has(targetRole)) {
       return res.status(400).json({ error: 'Invalid role specified', code: 'INVALID_ROLE' });
     }
 
-    const existing = db.prepare('SELECT id FROM app_users WHERE username = ?').get(username);
-    if (existing) {
-      return res.status(400).json({ error: 'Username already exists' });
+    if (pin !== undefined && pin !== null && pin !== '') {
+      const pinStr = String(pin);
+      const pinCheck = validateNewPin(pinStr);
+      if (!pinCheck.ok) {
+        return res.status(400).json({
+          error: 'الرمز السري يجب أن يتكون من 6 إلى 12 رقماً غير متكررة أو متسلسلة',
+          code: pinCheck.code,
+        });
+      }
     }
 
-    const pwHash = hash(password);
-    const stmt = db.prepare(`
-      INSERT INTO app_users (username, password_hash, role, display_name, must_change_password)
-      VALUES (?, ?, ?, ?, ?)
-    `);
+    if (cleanUsername) {
+      const existing = db
+        .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)')
+        .get(cleanUsername);
+      if (existing) {
+        return res.status(400).json({ error: 'Username already exists' });
+      }
+    }
 
-    // Force them to change password on first login for security
-    const result = stmt.run(username, pwHash, role || 'cashier', display_name || username, 1);
+    const roleRow = db.prepare('SELECT id FROM roles WHERE name = ?').get(targetRole);
+    if (!roleRow) {
+      return res.status(400).json({ error: 'Invalid role specified', code: 'INVALID_ROLE' });
+    }
+
+    const pwHash = password ? await argon2.hash(String(password)) : null;
+    const pinHash =
+      pin !== undefined && pin !== null && pin !== ''
+        ? await argon2.hash(String(pin))
+        : '!bcrypt-only!';
+    const mustChange = force_password_change === false ? 0 : 1;
+
+    const result = db
+      .prepare(
+        `
+      INSERT INTO users (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials, token_version)
+      VALUES (?, ?, ?, ?, ?, 1, datetime('now'), ?, 1)
+    `
+      )
+      .run(resolvedFullName, cleanUsername, pinHash, pwHash, roleRow.id, mustChange);
+
+    logAudit(
+      req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+      'USER_CREATED',
+      'user',
+      result.lastInsertRowid,
+      { username: cleanUsername, fullName: resolvedFullName, role: targetRole },
+      req.ip
+    );
 
     res.json({ success: true, id: result.lastInsertRowid });
   } catch (e) {
@@ -63,11 +124,20 @@ router.post('/users', (req, res) => {
   }
 });
 
-// PUT /api/users/:id (Update user & reset password)
-router.put('/users/:id', (req, res) => {
+// PUT /api/users/:id (Update user, role, status & reset password/PIN)
+router.put('/users/:id', async (req, res) => {
   try {
     const id = req.params.id;
-    const { role, display_name, status, new_password, force_password_change } = req.body;
+    const {
+      role,
+      display_name,
+      fullName,
+      status,
+      isActive,
+      new_password,
+      new_pin,
+      force_password_change,
+    } = req.body || {};
 
     if (role && !ALLOWED_ROLES.has(role)) {
       return res.status(400).json({ error: 'Invalid role specified', code: 'INVALID_ROLE' });
@@ -75,26 +145,52 @@ router.put('/users/:id', (req, res) => {
     if (status && !ALLOWED_STATUSES.has(status)) {
       return res.status(400).json({ error: 'Invalid status specified', code: 'INVALID_STATUS' });
     }
+    if (new_pin !== undefined && new_pin !== null && new_pin !== '') {
+      const pinCheck = validateNewPin(String(new_pin));
+      if (!pinCheck.ok) {
+        return res.status(400).json({
+          error: 'الرمز السري يجب أن يتكون من 6 إلى 12 رقماً غير متكررة أو متسلسلة',
+          code: pinCheck.code,
+        });
+      }
+    }
 
-    // Prevent modifying the main admin
-    const user = db.prepare('SELECT * FROM app_users WHERE id = ?').get(id);
+    const user = db
+      .prepare(
+        `SELECT u.*, r.name AS role_name
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE u.id = ?`
+      )
+      .get(id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    if (
-      user.username === 'admin' &&
-      ((role && role !== 'admin') || (status && status !== 'active'))
-    ) {
+    const normalizedNextActive =
+      status !== undefined
+        ? status === 'active'
+          ? 1
+          : 0
+        : isActive !== undefined
+          ? isActive
+            ? 1
+            : 0
+          : user.is_active;
+
+    const isMainAdmin = user.username === 'admin' || Number(user.id) === 1;
+    if (isMainAdmin && ((role && role !== 'admin') || normalizedNextActive !== 1)) {
       return res.status(400).json({ error: 'Cannot downgrade or disable the main admin account' });
     }
 
-    // Dynamic guard: prevent downgrading or disabling the last remaining active admin
-    const willBeInactiveOrNonAdmin = (role && role !== 'admin') || (status && status !== 'active');
+    const willBeInactiveOrNonAdmin = (role && role !== 'admin') || normalizedNextActive !== 1;
 
-    if (user.role === 'admin' && willBeInactiveOrNonAdmin) {
+    if (user.role_name === 'admin' && willBeInactiveOrNonAdmin) {
       const remainingAdminsCount =
         db
           .prepare(
-            "SELECT COUNT(*) AS count FROM app_users WHERE role = 'admin' AND status = 'active' AND id != ?"
+            `SELECT COUNT(*) AS count
+             FROM users u
+             JOIN roles r ON r.id = u.role_id
+             WHERE r.name = 'admin' AND u.is_active = 1 AND u.id != ?`
           )
           .get(id)?.count || 0;
       if (remainingAdminsCount < 1) {
@@ -106,46 +202,81 @@ router.put('/users/:id', (req, res) => {
       }
     }
 
-    let updates = [];
-    let params = [];
+    const updates = [];
+    const params = [];
+    let securityChanged = false;
 
-    if (role) {
-      updates.push('role = ?');
-      params.push(role);
+    if (role && role !== user.role_name) {
+      const roleRow = db.prepare('SELECT id FROM roles WHERE name = ?').get(role);
+      if (!roleRow) {
+        return res.status(400).json({ error: 'Invalid role specified', code: 'INVALID_ROLE' });
+      }
+      updates.push('role_id = ?');
+      params.push(roleRow.id);
+      securityChanged = true;
     }
-    if (display_name) {
-      updates.push('display_name = ?');
-      params.push(display_name);
+
+    const nextName =
+      (typeof fullName === 'string' && fullName.trim()) ||
+      (typeof display_name === 'string' && display_name.trim()) ||
+      null;
+    if (nextName) {
+      updates.push('full_name = ?');
+      params.push(nextName);
     }
-    if (status) {
-      updates.push('status = ?');
-      params.push(status);
+
+    if (status !== undefined || isActive !== undefined) {
+      if (normalizedNextActive !== user.is_active) {
+        securityChanged = true;
+      }
+      updates.push('is_active = ?');
+      params.push(normalizedNextActive);
     }
 
     if (new_password) {
       updates.push('password_hash = ?');
-      params.push(hash(new_password));
-      if (force_password_change) {
-        updates.push('must_change_password = 1');
-      } else {
-        updates.push('must_change_password = 0');
+      params.push(await argon2.hash(String(new_password)));
+      updates.push('must_change_credentials = ?');
+      params.push(force_password_change ? 1 : 0);
+      securityChanged = true;
+    }
+
+    if (new_pin) {
+      updates.push('pin_hash = ?');
+      params.push(await argon2.hash(String(new_pin)));
+      if (!new_password) {
+        updates.push('must_change_credentials = ?');
+        params.push(force_password_change ? 1 : 0);
       }
+      securityChanged = true;
     }
 
     if (updates.length > 0) {
-      if (status || new_password || role) {
+      if (securityChanged) {
         updates.push('token_version = token_version + 1');
       }
+      updates.push("updated_at = datetime('now')");
       params.push(id);
-      db.prepare(`UPDATE app_users SET ${updates.join(', ')} WHERE id = ?`).run(...params);
-      if (status === 'inactive') {
-        try {
-          const { revokeUserSessions } = require('../services/session.service');
+
+      db.transaction(() => {
+        db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+        if (securityChanged) {
           revokeUserSessions(db, Number(id));
-        } catch {
-          /* ignore if sessions table not applicable */
         }
-      }
+        logAudit(
+          req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
+          'USER_UPDATED',
+          'user',
+          id,
+          {
+            role: role || undefined,
+            status: status || undefined,
+            resetPassword: !!new_password,
+            resetPin: !!new_pin,
+          },
+          req.ip
+        );
+      })();
     }
 
     res.json({ success: true });
@@ -160,20 +291,27 @@ router.delete('/users/:id', (req, res) => {
   try {
     const id = req.params.id;
     const user = db
-      .prepare('SELECT id, username, role, status FROM app_users WHERE id = ?')
+      .prepare(
+        `SELECT u.id, u.username, u.is_active, r.name AS role_name
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE u.id = ?`
+      )
       .get(id);
 
     if (!user) return res.status(404).json({ error: 'User not found' });
-    if (user.username === 'admin') {
+    if (user.username === 'admin' || Number(user.id) === 1) {
       return res.status(400).json({ error: 'Cannot delete the main admin account' });
     }
 
-    // Dynamic guard: prevent deleting the last remaining active admin
-    if (user.role === 'admin') {
+    if (user.role_name === 'admin') {
       const remainingAdminsCount =
         db
           .prepare(
-            "SELECT COUNT(*) AS count FROM app_users WHERE role = 'admin' AND status = 'active' AND id != ?"
+            `SELECT COUNT(*) AS count
+             FROM users u
+             JOIN roles r ON r.id = u.role_id
+             WHERE r.name = 'admin' AND u.is_active = 1 AND u.id != ?`
           )
           .get(id)?.count || 0;
       if (remainingAdminsCount < 1) {
@@ -185,18 +323,39 @@ router.delete('/users/:id', (req, res) => {
       }
     }
 
-    // Cannot delete yourself
-    if (id == req.user.uid) {
+    const actorId = req.user?.id ?? req.user?.uid;
+    if (Number(id) === Number(actorId)) {
       return res.status(400).json({ error: 'Cannot delete your own account' });
     }
 
-    db.prepare('DELETE FROM app_users WHERE id = ?').run(id);
     try {
-      const { revokeUserSessions } = require('../services/session.service');
-      revokeUserSessions(db, Number(id));
-    } catch {
-      /* ignore if sessions table not applicable */
+      db.transaction(() => {
+        revokeUserSessions(db, Number(id));
+        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+        db.prepare('DELETE FROM users WHERE id = ?').run(id);
+        logAudit(
+          req.user?.username || req.user?.fullName || String(actorId ?? 'system'),
+          'USER_DELETED',
+          'user',
+          id,
+          { username: user.username },
+          req.ip
+        );
+      })();
+    } catch (fkErr) {
+      if (
+        fkErr &&
+        typeof fkErr.code === 'string' &&
+        fkErr.code.includes('SQLITE_CONSTRAINT_FOREIGNKEY')
+      ) {
+        return res.status(409).json({
+          error: 'لا يمكن حذف مستخدم مرتبط بسجلات مالية أو ورديات؛ يمكنك تعطيله بدلاً من الحذف',
+          code: 'USER_HAS_HISTORY',
+        });
+      }
+      throw fkErr;
     }
+
     res.json({ success: true });
   } catch (e) {
     console.error('[users] DELETE error:', e);

@@ -12,11 +12,13 @@ app.set('trust proxy', false); // LAN/VPN deployment, XFF must never be trusted
 const server = http.createServer(app);
 
 const socketService = require('./services/socketService');
-const { io } = socketService.initRealtime(server);
+socketService.initRealtime(server);
+const io = socketService.getScopedIo();
 
 const { runBackup, startBackupSchedule } = require('./services/backupService');
+let backupScheduleTimer = null;
 if (process.env.NODE_ENV !== 'test') {
-  startBackupSchedule();
+  backupScheduleTimer = startBackupSchedule();
 }
 
 // 🔒 إعداد مفتاح Gemini من ملف .env
@@ -191,10 +193,6 @@ const { db } = require('./db');
 
 console.log('✅ Database Engine & Backup System Ready.');
 
-io.on('connection', socket => {
-  console.log(`🟢 جهاز متصل: ${socket.id}`);
-});
-
 // ==========================================
 // 2. مسارات الـ API (Endpoints)
 // ==========================================
@@ -303,7 +301,10 @@ if (process.env.NODE_ENV !== 'test') {
   });
 
   // Start the background worker for Mobile App Event Sourcing
-  const { startSyncProcessor } = require('./services/mobileSyncProcessorService');
+  const {
+    startSyncProcessor,
+    stopSyncProcessor,
+  } = require('./services/mobileSyncProcessorService');
   startSyncProcessor(5000); // Poll every 5 seconds
 
   server.on('error', e => {
@@ -321,14 +322,34 @@ if (process.env.NODE_ENV !== 'test') {
   const { waitForOffsiteIdle } = require('./services/backupService');
 
   const stopAccepting = () => {
+    if (backupScheduleTimer) {
+      clearInterval(backupScheduleTimer);
+      backupScheduleTimer = null;
+    }
+    stopSyncProcessor();
+    socketService.closeRealtime();
     server.close();
     if (server.closeIdleConnections) server.closeIdleConnections();
+  };
+
+  const onAfterBackup = () => {
+    try {
+      db.pragma('wal_checkpoint(TRUNCATE)');
+    } catch (e) {
+      console.error('[shutdown] wal_checkpoint failed:', e.message);
+    }
+    try {
+      db.close();
+    } catch (e) {
+      console.error('[shutdown] db.close failed:', e.message);
+    }
   };
 
   const shutdown = createShutdownHandler({
     runBackup,
     waitForOffsiteIdle,
     stopAccepting,
+    onAfterBackup,
     log: console.log,
     logError: console.error,
     exit: process.exit,

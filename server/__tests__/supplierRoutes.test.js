@@ -30,16 +30,17 @@ describe('Supplier Routes', () => {
     });
 
     // Create a user and get a token for testing
-    db.prepare('DELETE FROM app_users').run();
+    db.prepare('DELETE FROM sessions').run();
+    db.prepare('DELETE FROM users WHERE id != 1').run();
     const bcrypt = require('bcryptjs');
     const hash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
     db.prepare(
       `
-      INSERT INTO app_users 
-      (username, password_hash, role, display_name, status, must_change_password)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO users
+      (full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials)
+      VALUES (?, ?, '!bcrypt-only!', ?, 3, 1, datetime('now'), 0)
     `
-    ).run('supplier_test_user', hash, 'admin', 'Admin User', 'active', 0);
+    ).run('Admin User', 'supplier_test_user', hash);
 
     const res = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',

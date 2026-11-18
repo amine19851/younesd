@@ -1,7 +1,12 @@
 const { Router } = require('express');
 const { db } = require('../db');
 const { loginWithPin, changePin } = require('../services/auth.service');
-const { createSession, revokeSession } = require('../services/session.service');
+const {
+  createSession,
+  revokeSession,
+  extractSessionTokenFromCookie,
+  getSessionCookieOptions,
+} = require('../services/session.service');
 
 const authRouter = Router();
 const { requirePermission } = require('../middleware/requirePermission');
@@ -71,12 +76,7 @@ authRouter.post('/api/auth/login-pin', async (req, res) => {
     }
 
     const { token, expiresAt } = createSession(db, result.user);
-    res.cookie('session_token', token, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: process.env.NODE_ENV === 'production',
-      expires: new Date(expiresAt),
-    });
+    res.cookie('session_token', token, getSessionCookieOptions(req, expiresAt));
 
     res.json({
       user: {
@@ -132,14 +132,8 @@ authRouter.post('/api/auth/login-owner', async (req, res) => {
       result.user.mustChangeCredentials = true;
     }
 
-    const { createSession } = require('../services/session.service');
     const { token, expiresAt } = createSession(db, result.user);
-    res.cookie('session_token', token, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: process.env.NODE_ENV === 'production',
-      expires: new Date(expiresAt),
-    });
+    res.cookie('session_token', token, getSessionCookieOptions(req, expiresAt));
 
     res.json({
       user: {
@@ -156,16 +150,10 @@ authRouter.post('/api/auth/login-owner', async (req, res) => {
 });
 
 authRouter.post('/api/auth/logout', (req, res) => {
-  const cookieHeader = req.headers.cookie;
-  let token = undefined;
-  if (cookieHeader) {
-    const cookies = cookieHeader.split(';').map(c => c.trim());
-    const sessionCookie = cookies.find(c => c.startsWith('session_token='));
-    if (sessionCookie) token = sessionCookie.split('=')[1];
-  }
+  const token = extractSessionTokenFromCookie(req.headers.cookie);
 
   if (token) revokeSession(db, token);
-  res.clearCookie('session_token');
+  res.clearCookie('session_token', getSessionCookieOptions(req));
   res.status(204).end();
 });
 
@@ -212,12 +200,11 @@ authRouter.post(
 
     // Replacement session was atomically issued inside changePin transaction
     if (result.session) {
-      res.cookie('session_token', result.session.token, {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: process.env.NODE_ENV === 'production',
-        expires: new Date(result.session.expiresAt),
-      });
+      res.cookie(
+        'session_token',
+        result.session.token,
+        getSessionCookieOptions(req, result.session.expiresAt)
+      );
     }
 
     res.json({ ok: true });
@@ -284,12 +271,11 @@ authRouter.post('/api/auth/recovery/recover', async (req, res) => {
 
     // Replacement session was atomically issued inside recoverOwnerPin transaction
     if (result.session) {
-      res.cookie('session_token', result.session.token, {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: process.env.NODE_ENV === 'production',
-        expires: new Date(result.session.expiresAt),
-      });
+      res.cookie(
+        'session_token',
+        result.session.token,
+        getSessionCookieOptions(req, result.session.expiresAt)
+      );
     }
 
     const user = loadUserById(db, result.owner.id);

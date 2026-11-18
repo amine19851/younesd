@@ -40,7 +40,7 @@ if exist "%DBDIR%\database.sqlite-shm" copy /y "%DBDIR%\database.sqlite-shm" "%B
 
 echo Backup created at: "%BACKUPDIR%"
 
-echo The app may stay open. You will type a NEW temporary 4-digit PIN twice. Do not use 1111 or 1234.
+echo The app may stay open. You will type a NEW temporary 6 to 12-digit PIN twice. Do not use 1111 or 1234.
 
 call npm run reset-admin-pin
 set "RC=%ERRORLEVEL%"

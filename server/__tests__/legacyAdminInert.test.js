@@ -32,16 +32,16 @@ describe('Legacy Admin Inert', () => {
     });
 
     // Clear existing users to ensure isolation
-    db.prepare('DELETE FROM app_users').run();
+    db.prepare('DELETE FROM sessions').run();
+    db.prepare('DELETE FROM users').run();
     const bcrypt = require('bcryptjs');
     const hash = bcrypt.hashSync('CorrectHorseBattery123!', 10);
-    const insert = db.prepare(`
-      INSERT INTO app_users 
-      (username, password_hash, role, display_name, status, must_change_password)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    // Ensure admin user has must_change_password = 1 (simulating legacy lock)
-    insert.run('admin', hash, 'admin', 'Admin', 'active', 1);
+    // Ensure admin user has must_change_credentials = 1 (simulating legacy lock)
+    db.prepare(
+      `INSERT INTO users
+       (id, full_name, username, pin_hash, password_hash, role_id, is_active, created_at, must_change_credentials)
+       VALUES (1, 'Admin', 'admin', '!bcrypt-only!', ?, 3, 1, datetime('now'), 1)`
+    ).run(hash);
 
     // Login as admin to get token
     const res = await fetch(`${baseUrl}/api/auth/login`, {

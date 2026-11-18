@@ -5,6 +5,21 @@ const Database = require('better-sqlite3');
 
 const { backupsDir, logsDir } = require('../config/paths');
 
+function hashFileSha256Sync(filePath) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead));
+    }
+    return hash.digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function logError(context, error) {
   const timestamp = new Date().toISOString();
   const msg = `[${timestamp}] [${context}] ${error.message || error}\n${error.stack || ''}\n\n`;
@@ -62,8 +77,7 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
       }
     }
 
-    const fileBuffer = fs.readFileSync(destPath);
-    const sha256 = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+    const sha256 = hashFileSha256Sync(destPath);
 
     return {
       sizeBytes: stats.size,
@@ -77,11 +91,23 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
   }
 }
 
-function runBackup(isManual = false, overrideDest = null, options = { minBytes: 10240 }) {
+let activeBackupPromise = null;
+
+function resolveUniqueBackupDest(baseTimestamp) {
+  let candidate = path.join(backupsDir, `superpos-${baseTimestamp}.db`);
+  let suffix = 2;
+  while (fs.existsSync(candidate) || fs.existsSync(candidate + '.partial')) {
+    candidate = path.join(backupsDir, `superpos-${baseTimestamp}-${suffix}.db`);
+    suffix += 1;
+  }
+  return candidate;
+}
+
+function executeBackupOnce(isManual, overrideDest, options) {
   try {
     const now = new Date();
     const timestamp = now.toISOString().replace(/T/, '-').replace(/:/g, '').split('.')[0]; // YYYY-MM-DD-HHmmss
-    const destPath = overrideDest || path.join(backupsDir, `superpos-${timestamp}.db`);
+    const destPath = overrideDest || resolveUniqueBackupDest(timestamp);
     const partialPath = destPath + '.partial';
 
     return new Promise((resolve, reject) => {
@@ -132,6 +158,21 @@ function runBackup(isManual = false, overrideDest = null, options = { minBytes: 
   }
 }
 
+function runBackup(isManual = false, overrideDest = null, options = { minBytes: 10240 }) {
+  const start = activeBackupPromise
+    ? activeBackupPromise
+        .catch(() => {})
+        .then(() => executeBackupOnce(isManual, overrideDest, options))
+    : executeBackupOnce(isManual, overrideDest, options);
+  const tracked = Promise.resolve(start).finally(() => {
+    if (activeBackupPromise === tracked) {
+      activeBackupPromise = null;
+    }
+  });
+  activeBackupPromise = tracked;
+  return tracked;
+}
+
 let offsiteCopyChain = Promise.resolve();
 
 function waitForOffsiteIdle() {
@@ -156,7 +197,7 @@ function selectBackupsToKeep(
   const remove = [];
 
   for (const f of files) {
-    const match = f.match(/^superpos-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})\.db$/);
+    const match = f.match(/^superpos-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.db$/);
     if (!match) {
       keep.add(f);
       continue;
@@ -494,6 +535,16 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
       } catch {
         /* ignore */
       }
+      try {
+        fs.unlinkSync(path.join(targetDir, f + '-wal'));
+      } catch {
+        /* ignore */
+      }
+      try {
+        fs.unlinkSync(path.join(targetDir, f + '-shm'));
+      } catch {
+        /* ignore */
+      }
     });
 
     const currentFiles = fs.readdirSync(targetDir);
@@ -501,6 +552,15 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
     currentFiles.forEach(f => {
       if (/^superpos-.+\.db\.manifest\.json$/.test(f)) {
         const dbName = f.replace('.manifest.json', '');
+        if (!remainingDbs.has(dbName)) {
+          try {
+            fs.unlinkSync(path.join(targetDir, f));
+          } catch {
+            /* ignore */
+          }
+        }
+      } else if (/^superpos-.+\.db-(wal|shm)$/.test(f)) {
+        const dbName = f.replace(/-(wal|shm)$/, '');
         if (!remainingDbs.has(dbName)) {
           try {
             fs.unlinkSync(path.join(targetDir, f));
@@ -621,6 +681,7 @@ module.exports = {
   logError,
   restoreBackup,
   verifyBackupFile,
+  hashFileSha256Sync,
   selectBackupsToKeep,
   getBackupStatus,
   waitForOffsiteIdle,
