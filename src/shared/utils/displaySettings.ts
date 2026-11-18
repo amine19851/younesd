@@ -227,6 +227,8 @@ export function useDisplaySettings() {
   // Global Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+
       // Zoom in: Ctrl + '+' or Ctrl + '='
       if (e.ctrlKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) {
         e.preventDefault();

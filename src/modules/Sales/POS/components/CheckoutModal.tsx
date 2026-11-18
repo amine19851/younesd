@@ -174,8 +174,8 @@ export const CheckoutModal = ({
     if (isOpen) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAddChangeToCredit(false);
-      if (total === 0) setPaymentMethod('cash');
-      if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived(0);
+      if (total === 0) setPaymentMethod?.('cash');
+      if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived?.(0);
     }
   }, [isOpen, total, paymentMethod, cash, setPaymentMethod, setCashReceived]);
 
@@ -291,6 +291,23 @@ export const CheckoutModal = ({
         return;
       }
 
+      // F1, F2, F3 functional payment shortcuts (always active even when cash/search input is focused)
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setPaymentMethod?.('cash');
+        return;
+      }
+      if (e.key === 'F2') {
+        e.preventDefault();
+        setPaymentMethod?.('credit');
+        return;
+      }
+      if (e.key === 'F3') {
+        e.preventDefault();
+        setPaymentMethod?.('split');
+        return;
+      }
+
       // If user is typing in a search or text input, handle Enter for confirmation
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         if (e.key === 'Escape') {
@@ -304,16 +321,8 @@ export const CheckoutModal = ({
         }
         return;
       }
-      if (e.key === 'F1') {
-        e.preventDefault();
-        setPaymentMethod('cash');
-      } else if (e.key === 'F2') {
-        e.preventDefault();
-        setPaymentMethod('credit');
-      } else if (e.key === 'F3') {
-        e.preventDefault();
-        setPaymentMethod('split');
-      } else if (e.key === 'Enter') {
+
+      if (e.key === 'Enter') {
         if (!isConfirmDisabled && !isSubmitting && !confirmingRef.current) {
           e.preventDefault();
           handleConfirm();

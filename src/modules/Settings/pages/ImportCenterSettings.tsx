@@ -11,7 +11,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { parseCSV } from '../../../shared/utils/csvParser';
-import { apiFetch } from '../../../api/client';
+import { apiFetch, ProductsAPI, CustomersAPI } from '../../../api/client';
+import { useStore } from '../../../store/useStore';
 
 const MAX_CSV_SIZE_BYTES = 5 * 1024 * 1024;
 
@@ -197,6 +198,40 @@ export default function ImportCenterSettings() {
 
       toast.success(`تم استيراد ${data.imported ?? 0} بنجاح! تم تخطي ${data.skipped ?? 0}`);
       const serverErrors = Array.isArray(data.errors) ? data.errors.map(e => String(e)) : [];
+
+      if (activeTab === 'products') {
+        try {
+          const prodRes = await ProductsAPI.getAll();
+          if (Array.isArray(prodRes)) {
+            const { reconcileProducts } = await import('../../../db/reconcile');
+            const { parseProduct } = await import('../../../shared/utils/parseProduct');
+            const reconciled = await reconcileProducts(prodRes);
+            if (reconciled.success) {
+              await useStore
+                .getState()
+                .setProducts(reconciled.items ?? prodRes.map(parseProduct), { persist: false });
+            }
+          }
+        } catch {
+          // best-effort reload
+        }
+      } else {
+        try {
+          const custRes = await CustomersAPI.getAll();
+          if (Array.isArray(custRes)) {
+            const { reconcileCustomers } = await import('../../../db/reconcile');
+            const { parseCustomer } = await import('../../../shared/utils/parseProduct');
+            const reconciled = await reconcileCustomers(custRes);
+            if (reconciled.success) {
+              await useStore
+                .getState()
+                .setCustomers(reconciled.items ?? custRes.map(parseCustomer), { persist: false });
+            }
+          }
+        } catch {
+          // best-effort reload
+        }
+      }
 
       handleCancel();
       if (serverErrors.length > 0) {

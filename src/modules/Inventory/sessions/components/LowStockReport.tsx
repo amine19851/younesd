@@ -58,7 +58,7 @@ export const LowStockReport = ({ products }: Props) => {
   const totalDeficit = filteredProducts.reduce((acc, p) => acc + (p.deficit || 0), 0);
 
   return (
-    <div className="bg-white rounded-2xl border border-rose-200 shadow-sm overflow-hidden flex flex-col h-full min-h-[500px]">
+    <div className="print-area printable-area bg-white rounded-2xl border border-rose-200 shadow-sm overflow-hidden flex flex-col h-full min-h-[500px]">
       <div className="p-4 sm:p-5 border-b border-rose-100 bg-rose-50/30 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-rose-100 text-rose-600 rounded-lg">
@@ -75,7 +75,7 @@ export const LowStockReport = ({ products }: Props) => {
         </div>
 
         {/* Search & Category Filter Controls */}
-        <div className="flex items-center gap-2 flex-1 max-w-md mx-2">
+        <div className="flex items-center gap-2 flex-1 max-w-md mx-2 no-print">
           <div className="relative flex-1 min-w-[180px]">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -114,7 +114,7 @@ export const LowStockReport = ({ products }: Props) => {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 no-print">
           <button
             onClick={() => exportLowStockToCSV(filteredProducts)}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:border-slate-300 text-slate-700 rounded-xl text-xs font-bold shadow-xs transition-all"

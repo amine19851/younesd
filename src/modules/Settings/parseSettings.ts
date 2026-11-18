@@ -20,6 +20,7 @@ export interface AppSettings {
   printerPort: number;
   autoPrintInvoice: boolean;
   autoOpenDrawer: boolean;
+  arabicRasterMode: boolean;
 
   // Backup & Sync
   autoBackupLocal: boolean;
@@ -58,6 +59,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   printerPort: 9100,
   autoPrintInvoice: true,
   autoOpenDrawer: true,
+  arabicRasterMode: false,
   autoBackupLocal: false,
   autoSyncCloud: false,
   requirePinForVoid: false,
@@ -128,6 +130,7 @@ export const ALLOWLISTED_KEYS = new Set([
   'printerPort',
   'autoOpenDrawer',
   'autoPrintInvoice',
+  'arabicRasterMode',
   'storeFooter',
   'autoBackupLocal',
   'autoSyncCloud',
@@ -139,6 +142,7 @@ export const ALLOWLISTED_KEYS = new Set([
 const BOOLEAN_KEYS = new Set([
   'autoPrintInvoice',
   'autoOpenDrawer',
+  'arabicRasterMode',
   'autoBackupLocal',
   'autoSyncCloud',
   'requirePinForVoid',

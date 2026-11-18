@@ -1,5 +1,5 @@
 import { logger } from '../../../shared/utils/logger';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Sparkles, Plus, Trash2, Loader2, Upload, AlertTriangle } from 'lucide-react';
 import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -288,11 +288,23 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
         ? 'low'
         : 'good';
 
+  const lastInitKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (isOpen) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setIdempotencyKey(`prod-submit-${uuid()}`);
+    if (!isOpen) {
+      lastInitKeyRef.current = null;
+      return;
     }
+
+    const initKey = `${productId || 'new'}`;
+    if (lastInitKeyRef.current === initKey) {
+      return;
+    }
+    lastInitKeyRef.current = initKey;
+
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setIdempotencyKey(`prod-submit-${uuid()}`);
+
     if (productId) {
       const p = products.find((prod: Product) => prod.id === productId);
       if (p) {
@@ -347,6 +359,7 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
         imageUrl: '',
       });
     }
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, [isOpen, productId, products]);
 
   const handleAIFill = () => {
@@ -448,12 +461,15 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
     }
 
     // The frontend block for selling below buy price was removed
+    const cPrice = Number(formData.creditPrice || 0);
 
     // Instead of mutating formData, we create a normalized version
     const normalizedFormData = {
       ...formData,
       sellPrice: sPrice,
       sellPriceCents: toCents(sPrice),
+      creditPrice: cPrice || undefined,
+      creditPriceCents: cPrice ? toCents(cPrice) : undefined,
       wholesalePrice: wholesalePrice || undefined,
       wholesalePriceCents: wholesalePrice ? toCents(wholesalePrice) : undefined,
       semiWholesalePrice: semiWholesalePrice || undefined,
@@ -475,8 +491,8 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
       const updated = {
         ...existing,
         ...normalizedFormData,
-        creditPrice: existing.creditPrice,
-        creditPriceCents: existing.creditPriceCents,
+        creditPrice: normalizedFormData.creditPrice,
+        creditPriceCents: normalizedFormData.creditPriceCents,
         metadata: {
           ...toProductMetadata(existing.metadata),
           additionalBarcodes: normalizedFormData.additionalBarcodes,
@@ -545,6 +561,8 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
         buyPriceCents: toCents(bPrice),
         sellPrice: sPrice,
         sellPriceCents: toCents(sPrice),
+        creditPrice: normalizedFormData.creditPrice,
+        creditPriceCents: normalizedFormData.creditPriceCents,
         wholesalePrice: wholesalePrice || undefined,
         wholesalePriceCents: wholesalePrice ? toCents(wholesalePrice) : undefined,
         semiWholesalePrice: semiWholesalePrice || undefined,

@@ -192,6 +192,7 @@ export function usePOSKeyboardShortcuts({
 
       if (e.key === 'F11' || (e.ctrlKey && (e.key === 'd' || e.key === 'D'))) {
         e.preventDefault();
+        e.stopPropagation();
         onOpenCashDrawerRef?.current?.();
         return;
       }

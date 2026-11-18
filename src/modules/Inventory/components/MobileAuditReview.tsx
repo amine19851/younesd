@@ -12,8 +12,10 @@ import {
   CheckCheck,
   KeyRound,
   Copy,
+  QrCode,
 } from 'lucide-react';
-import { MobileAPI, getApiBase, type PendingMobileCount } from '../../../api/client';
+import { QRCodeSVG } from 'qrcode.react';
+import { MobileAPI, getApiBase, apiFetch, type PendingMobileCount } from '../../../api/client';
 import { notify, notifyError } from '../../../shared/notify';
 import { useStore } from '../../../store/useStore';
 import { db } from '../../../db/database';
@@ -179,12 +181,24 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     }
     setIsRegisteringDevice(true);
     try {
+      let resolvedUrl = getApiBase();
+      try {
+        const netRes = await apiFetch<{ ip: string }>('/api/system/network');
+        if (netRes?.ip && netRes.ip !== 'localhost' && netRes.ip !== '127.0.0.1') {
+          resolvedUrl = `http://${netRes.ip}:3000`;
+        } else if (window.location.hostname && window.location.hostname !== 'localhost') {
+          resolvedUrl = `http://${window.location.hostname}:3000`;
+        }
+      } catch {
+        // use fallback getApiBase()
+      }
+
       const res = await MobileAPI.registerDevice(id, name);
       if (res && res.success) {
         setPairedCredentials({
           device_id: res.device_id,
           token: res.token,
-          serverUrl: getApiBase(),
+          serverUrl: resolvedUrl,
         });
         notify.success(`تم تسجيل الجهاز "${name}" وتوليد رمز المصادقة بنجاح`);
       }
@@ -326,8 +340,35 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           </form>
 
           {pairedCredentials && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-2 text-xs">
-              <div className="font-bold text-emerald-800">بيانات الربط جاهزة (انسخها للتطبيق):</div>
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-4 text-xs">
+              <div className="flex flex-col md:flex-row items-center gap-4">
+                <div className="bg-white p-2.5 rounded-xl border border-emerald-200 shadow-sm shrink-0">
+                  <QRCodeSVG
+                    value={JSON.stringify({
+                      serverUrl: pairedCredentials.serverUrl,
+                      deviceId: pairedCredentials.device_id,
+                      token: pairedCredentials.token,
+                    })}
+                    size={110}
+                    level="M"
+                    includeMargin={false}
+                  />
+                </div>
+                <div className="space-y-1 text-right">
+                  <div className="font-bold text-emerald-800 text-sm flex items-center gap-1.5">
+                    <QrCode className="w-4 h-4 text-emerald-600" />
+                    <span>رمز الاقتران السريع (امسحه من شاشة إعدادات التطبيق):</span>
+                  </div>
+                  <p className="text-[11px] text-emerald-700 leading-relaxed">
+                    افتح تطبيق الهاتف ← شاشة الإعدادات ← اضغط زر &quot;مسح رمز QR للربط
+                    التلقائي&quot; لملء بيانات الخادم والمصادقة وفحص الاتصال آلياً في ثانية واحدة.
+                  </p>
+                </div>
+              </div>
+
+              <div className="font-bold text-slate-700 pt-2 border-t border-emerald-200/60">
+                أو يمكنك نسخ البيانات يدوياً:
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2 font-mono" dir="ltr">
                 <div className="bg-white p-2 rounded-lg border border-emerald-100">
                   <span className="text-slate-400 block text-[10px]">Server URL</span>

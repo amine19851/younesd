@@ -18,6 +18,7 @@ import { apiFetch } from '../../api/client';
 import { escapeHtml } from '../../shared/utils/escapeHtml';
 import { logger } from '../../shared/utils/logger';
 
+export type { ReceiptData, ReceiptStoreInfo } from './escpos';
 export type PrintMode = 'browser' | 'escpos_network' | 'escpos_usb';
 
 export interface PrinterConfig extends ReceiptStoreInfo {
@@ -121,8 +122,45 @@ export class PrinterService {
         return this.printBrowser(receipt, config);
       }
 
-      // For paired WebUSB devices, build the payload
+      // For paired WebUSB devices, build the payload and send to bulk out endpoint
       const bytes = buildReceiptEscpos(receipt, config);
+      const dev = devices[0] as {
+        opened?: boolean;
+        open?: () => Promise<void>;
+        selectConfiguration?: (c: number) => Promise<void>;
+        claimInterface?: (i: number) => Promise<void>;
+        transferOut?: (ep: number, data: BufferSource) => Promise<unknown>;
+        configuration?: {
+          interfaces?: Array<{
+            interfaceNumber: number;
+            alternates?: Array<{
+              endpoints?: Array<{ endpointNumber: number; direction: string }>;
+            }>;
+          }>;
+        };
+      };
+
+      if (dev && typeof dev.open === 'function') {
+        if (!dev.opened) {
+          await dev.open();
+        }
+        if (typeof dev.selectConfiguration === 'function' && !dev.configuration) {
+          await dev.selectConfiguration(1).catch(() => {});
+        }
+        let endpointNumber = 1;
+        const iface = dev.configuration?.interfaces?.[0];
+        if (iface) {
+          if (typeof dev.claimInterface === 'function') {
+            await dev.claimInterface(iface.interfaceNumber).catch(() => {});
+          }
+          const outEp = iface.alternates?.[0]?.endpoints?.find(ep => ep.direction === 'out');
+          if (outEp) endpointNumber = outEp.endpointNumber;
+        }
+        if (typeof dev.transferOut === 'function') {
+          await dev.transferOut(endpointNumber, bytes as unknown as BufferSource);
+        }
+      }
+
       logger.info('Printing via WebUSB:', bytes.length, 'bytes');
       return { success: true, mode: 'escpos_usb' };
     } catch (err: unknown) {

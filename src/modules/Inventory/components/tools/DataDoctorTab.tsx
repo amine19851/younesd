@@ -94,6 +94,21 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
       const res = (await InventoryAPI.fix({ type })) as FixResponse;
       if (res.success) {
         await fetchDiagnosis();
+        try {
+          const prodRes = await ProductsAPI.getAll();
+          if (Array.isArray(prodRes)) {
+            const { reconcileProducts } = await import('../../../../db/reconcile');
+            const { parseProduct } = await import('../../../../shared/utils/parseProduct');
+            const reconciled = await reconcileProducts(prodRes);
+            if (reconciled.success) {
+              await useStore
+                .getState()
+                .setProducts(reconciled.items ?? prodRes.map(parseProduct), { persist: false });
+            }
+          }
+        } catch (syncErr) {
+          logger.error('Failed to refresh products after DataDoctor fix:', syncErr);
+        }
       }
     } catch (err) {
       logger.error(err);
