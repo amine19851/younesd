@@ -19,6 +19,7 @@ export const createTreasurySlice: StateCreator<
         | 'expenses'
         | 'expenseTemplates'
         | 'setLedger'
+        | 'mergeLedgerDelta'
         | 'setFixedAssets'
         | 'setLoans'
         | 'setExpenses'
@@ -37,6 +38,21 @@ export const createTreasurySlice: StateCreator<
     const parsedLedger = nextLedger.map(parseLedgerEntry);
     set({ ledger: parsedLedger });
     await safeBulkPut(db.ledger, parsedLedger, 'writing ledger to Dexie');
+  },
+
+  mergeLedgerDelta: async (entries: Partial<LedgerEntry>[]) => {
+    const parsed = entries.filter(Boolean).map(e => parseLedgerEntry(e));
+    if (parsed.length === 0) return;
+    set((state: AppState) => {
+      const next = [...state.ledger];
+      for (const entry of parsed) {
+        const idx = next.findIndex(l => String(l.id) === String(entry.id));
+        if (idx !== -1) next[idx] = entry;
+        else next.unshift(entry);
+      }
+      return { ledger: next };
+    });
+    await safeBulkPut(db.ledger, parsed, 'merging ledger delta to Dexie');
   },
 
   setFixedAssets: async (updater: ArrayUpdater<FixedAsset>) => {

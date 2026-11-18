@@ -43,8 +43,19 @@ export async function apiFetch<T = unknown>(
     ...(headers as Record<string, string>),
   };
 
-  if (['POST', 'PUT', 'DELETE'].includes(method) && !customHeaders['Idempotency-Key']) {
-    customHeaders['Idempotency-Key'] = crypto.randomUUID();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !customHeaders['Idempotency-Key']) {
+    let bodyKey: string | undefined;
+    if (typeof rest.body === 'string' && rest.body.includes('idempotencyKey')) {
+      try {
+        const parsed = JSON.parse(rest.body) as { idempotencyKey?: unknown };
+        if (typeof parsed.idempotencyKey === 'string' && parsed.idempotencyKey.trim()) {
+          bodyKey = parsed.idempotencyKey.trim();
+        }
+      } catch {
+        // ignore non-JSON bodies
+      }
+    }
+    customHeaders['Idempotency-Key'] = bodyKey || crypto.randomUUID();
   }
 
   let attempt = 0;
@@ -244,12 +255,38 @@ export function cancelInvoiceApi(
 }
 
 export const DocumentsAPI = {
-  getAll: () => apiFetch<ErpDocument[]>('/api/documents'),
+  getAll: (params?: {
+    limit?: number;
+    type?: string;
+    status?: string;
+    from?: string;
+    to?: string;
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.type) qs.set('type', params.type);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<ErpDocument[]>(`/api/documents${suffix}`);
+  },
   getById: async (id: string): Promise<ErpDocument> => {
-    const docs = await DocumentsAPI.getAll();
-    const doc = docs.find(d => d.id === id);
-    if (!doc) throw new Error('Original sale document not found or invalid');
-    return doc;
+    try {
+      const res = await apiFetch<ErpDocument | ErpDocument[]>(
+        `/api/documents/${encodeURIComponent(id)}`
+      );
+      const doc = Array.isArray(res) ? res.find(d => d.id === id) : res;
+      if (!doc || !doc.id) throw new Error('Original sale document not found or invalid');
+      return doc;
+    } catch (err) {
+      if (err instanceof AppError && err.status === 404) {
+        throw new Error('Original sale document not found or invalid');
+      }
+      throw err;
+    }
   },
   cancel: cancelInvoiceApi,
 };
@@ -359,13 +396,25 @@ export type SuspendedCartSummary = {
   note?: string;
   customerId?: number | null;
   cashierUserId?: number;
+  globalDiscount?: number;
+  paymentMethod?: 'cash' | 'credit' | 'split';
+  isReturnMode?: boolean;
 };
 
 export const CartsAPI = {
-  suspend: (items: CartItem[], customerId?: number, note?: string) =>
+  suspend: (
+    items: CartItem[],
+    customerId?: number,
+    note?: string,
+    extras?: {
+      globalDiscount?: number;
+      paymentMethod?: 'cash' | 'credit' | 'split';
+      isReturnMode?: boolean;
+    }
+  ) =>
     apiFetch<{ ok: boolean; suspendedCartId?: string; code?: string }>('/api/carts/suspend', {
       method: 'POST',
-      body: JSON.stringify({ items, customerId, note }),
+      body: JSON.stringify({ items, customerId, note, ...extras }),
     }),
 
   listSuspended: () =>
@@ -464,4 +513,49 @@ export const MobileAPI = {
       method: 'POST',
       body: JSON.stringify({ device_id, device_name }),
     }),
+};
+
+export const PurchaseOrdersAPI = {
+  getAll: (params?: { status?: string; supplierId?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.supplierId) qs.set('supplierId', params.supplierId);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{ success: boolean; purchaseOrders: unknown[] }>(
+      `/api/purchase-orders${suffix}`
+    );
+  },
+  create: (body: Record<string, unknown>) =>
+    apiFetch<{ success: boolean; purchaseOrder: unknown; idMap?: Record<string, string | number> }>(
+      '/api/purchase-orders',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  update: (id: string, body: Record<string, unknown>) =>
+    apiFetch<{ success: boolean; purchaseOrder: unknown }>(
+      `/api/purchase-orders/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    ),
+};
+
+export const SupplierInvoicesAPI = {
+  getAll: (params?: { supplierId?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.supplierId) qs.set('supplierId', params.supplierId);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{ success: boolean; supplierInvoices: unknown[] }>(
+      `/api/supplier-invoices${suffix}`
+    );
+  },
+  create: (body: Record<string, unknown>) =>
+    apiFetch<{ success: boolean; invoice: unknown }>('/api/supplier-invoices', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  pay: (id: string, body: Record<string, unknown>) =>
+    apiFetch<{ success: boolean; invoice: unknown }>(
+      `/api/supplier-invoices/${encodeURIComponent(id)}/payment`,
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
 };

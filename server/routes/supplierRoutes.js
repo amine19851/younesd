@@ -9,6 +9,12 @@ const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { assertValidQuantityValue, InsufficientStockError } = require('../checkoutGuards');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { logAudit } = require('../services/auditService');
+const { extractIdempotencyKey } = require('../idempotency');
+const {
+  emitSuppliersDelta,
+  emitDocumentsDelta,
+  emitLedgerDelta,
+} = require('../services/realtimeDelta');
 
 // Real-time socket emitter shim
 let _io = null;
@@ -104,14 +110,11 @@ router.post('/', (req, res) => {
       }
     })();
 
-    io.emit(
-      'suppliers_updated',
-      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
-    );
+    io.emit('suppliers_delta', newSupplier ? { upsert: [newSupplier] } : { upsert: [] });
     res.json({ success: true, supplier: newSupplier });
   } catch (err) {
     if (String(err.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
+      const idempotencyKey = extractIdempotencyKey(req);
       if (idempotencyKey) {
         const again = idem.findOp(idempotencyKey);
         if (again) {
@@ -181,10 +184,7 @@ router.put('/:id', (req, res) => {
     );
 
     const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
-    io.emit(
-      'suppliers_updated',
-      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
-    );
+    if (updated) emitSuppliersDelta(io, [updated]);
     res.json({ success: true, supplier: updated });
   } catch (err) {
     console.error('Error updating supplier:', err);
@@ -234,10 +234,7 @@ router.patch('/:id/archive', (req, res) => {
       );
     }
 
-    io.emit(
-      'suppliers_updated',
-      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
-    );
+    io.emit('suppliers_delta', { deletedIds: [id] });
     res.json({ success: true, id });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -428,15 +425,9 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
 
     const updatedSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
 
-    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-    io.emit(
-      'ledger_updated',
-      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-    );
-    io.emit(
-      'suppliers_updated',
-      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
-    );
+    emitDocumentsDelta(io, db, [docId]);
+    emitLedgerDelta(io, db, docId);
+    if (updatedSupplier) emitSuppliersDelta(io, [updatedSupplier]);
 
     res.json({
       success: true,
@@ -736,15 +727,9 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
     if (updatedProducts.length > 0) {
       io.emit('products_delta', updatedProducts);
     }
-    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-    io.emit(
-      'ledger_updated',
-      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-    );
-    io.emit(
-      'suppliers_updated',
-      db.prepare('SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY updated_at DESC').all()
-    );
+    emitDocumentsDelta(io, db, [docId]);
+    emitLedgerDelta(io, db, docId);
+    if (updatedSupplier) emitSuppliersDelta(io, [updatedSupplier]);
 
     res.json({
       success: true,

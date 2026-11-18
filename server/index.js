@@ -43,7 +43,9 @@ app.use(
   })
 );
 
+const { gzipMiddleware } = require('./middleware/gzipMiddleware');
 app.use(corsMiddleware);
+app.use(gzipMiddleware({ threshold: 1024 }));
 
 // Rate limiting
 const globalLimiter = rateLimit({

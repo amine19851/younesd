@@ -5,6 +5,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { db } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const socketService = require('../services/socketService');
 
 const router = express.Router();
 
@@ -126,6 +127,22 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
 
     createOrder();
 
+    try {
+      const createdDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
+      socketService.emit('mobile_orders_updated', {
+        action: 'created',
+        id,
+        amountCents: totalCents,
+      });
+      if (createdDoc) {
+        require('../services/realtimeDelta').emitDocumentsDelta(socketService.getScopedIo(), [
+          createdDoc,
+        ]);
+      }
+    } catch {
+      // non-fatal if socket not running
+    }
+
     res.status(201).json({ id, status: 'open', amountCents: totalCents, date: now });
   } catch (err) {
     console.error('[mobileRoutes] create order failed:', err?.message);
@@ -137,12 +154,36 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
 router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
     const { barcode } = req.params;
-    const product = db
+    let product = db
       .prepare(
         `SELECT id, name, barcode, shopStock, warehouseStock, sellPriceCents, wholesalePriceCents
          FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1`
       )
       .get(barcode, barcode);
+
+    if (!product && barcode) {
+      const candidates = db
+        .prepare(
+          `SELECT id, name, barcode, shopStock, warehouseStock, sellPriceCents, wholesalePriceCents, metadata
+           FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 15`
+        )
+        .all(`%"${barcode}"%`);
+      for (const cand of candidates) {
+        try {
+          const meta =
+            typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
+          if (
+            Array.isArray(meta?.additionalBarcodes) &&
+            meta.additionalBarcodes.includes(barcode)
+          ) {
+            product = cand;
+            break;
+          }
+        } catch {
+          // ignore malformed metadata
+        }
+      }
+    }
 
     if (!product) return res.status(404).json({ error: 'Product not found' });
 

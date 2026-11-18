@@ -20,14 +20,24 @@ export interface ReconcileResult<T = unknown> {
   error?: unknown;
 }
 
+const OFFLINE_ID_PREFIXES = [
+  'tmp_',
+  'TMP-',
+  'PO-tmp_',
+  'cust-offline-',
+  'DOC-SALE-',
+  'DOC-RET-',
+  'DOC-SPAY-',
+  'DOC-PAY-',
+  'PAY-',
+  'led-local-',
+  'local_',
+];
+
 export function isPendingOfflineId(id: unknown): boolean {
-  return (
-    typeof id === 'string' &&
-    (id.startsWith('tmp_') ||
-      id.startsWith('TMP-') ||
-      id.startsWith('prod_') ||
-      id.includes('tmp_'))
-  );
+  if (typeof id !== 'string') return false;
+  if (id.includes('tmp_')) return true;
+  return OFFLINE_ID_PREFIXES.some(prefix => id.startsWith(prefix));
 }
 
 /**
@@ -50,6 +60,60 @@ export function isValidEntityRow(row: unknown): boolean {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
   const record = row as Record<string, unknown>;
   return 'id' in record && isValidEntityId(record.id);
+}
+
+/**
+ * Collects entity IDs referenced by active outbox items so optimistic local
+ * mutations (e.g. deducted stock or customer debt) are not overwritten before
+ * the outbox flushes cleanly to the server.
+ */
+async function collectPendingOutboxEntityIds(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  dexieInstance: any,
+  entityName: string
+): Promise<Set<string>> {
+  const lockedIds = new Set<string>();
+  try {
+    if (!dexieInstance?.outbox || typeof dexieInstance.outbox.where !== 'function') {
+      return lockedIds;
+    }
+    const activeItems = await dexieInstance.outbox
+      .where('status')
+      .anyOf('pending', 'failed', 'inflight')
+      .toArray();
+    for (const op of activeItems) {
+      const payload = op?.payload;
+      if (!payload || typeof payload !== 'object') continue;
+      if (entityName === 'products') {
+        if (payload.id !== undefined && payload.id !== null) lockedIds.add(String(payload.id));
+        if (payload.productId !== undefined && payload.productId !== null)
+          lockedIds.add(String(payload.productId));
+        if (Array.isArray(payload.cart)) {
+          for (const item of payload.cart) {
+            if (item?.id !== undefined && item?.id !== null) lockedIds.add(String(item.id));
+            if (item?.productId !== undefined && item?.productId !== null)
+              lockedIds.add(String(item.productId));
+          }
+        }
+        if (Array.isArray(payload.products)) {
+          for (const p of payload.products) {
+            if (p?.id !== undefined && p?.id !== null) lockedIds.add(String(p.id));
+            if (p?.productId !== undefined && p?.productId !== null)
+              lockedIds.add(String(p.productId));
+          }
+        }
+      } else if (entityName === 'customers') {
+        if (payload.id !== undefined && payload.id !== null) lockedIds.add(String(payload.id));
+        if (payload.customerId !== undefined && payload.customerId !== null)
+          lockedIds.add(String(payload.customerId));
+        const match = String(op?.endpoint || '').match(/\/api\/customers\/([^/]+)/);
+        if (match?.[1]) lockedIds.add(match[1]);
+      }
+    }
+  } catch {
+    // Non-fatal in minimal test mocks without outbox table
+  }
+  return lockedIds;
 }
 
 /**
@@ -134,34 +198,61 @@ export async function reconcileTable<T, Key>(
     return { success: false, reason: 'SUSPICIOUS_EMPTY_RESPONSE' };
   }
 
-  // Prepare items for insertion
+  // Prepare items for insertion (deduplicated by string id)
   const transform = options?.transformItem || ((x: unknown) => x as T);
-  const itemsToInsert = data.map(transform);
+  const itemsToInsertRaw = data.map(transform);
+  const dedupedServerMap = new Map<string, T>();
+  for (const item of itemsToInsertRaw) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const idKey = String((item as any)?.id ?? '');
+    dedupedServerMap.set(idKey, item);
+  }
+  const itemsToInsert = Array.from(dedupedServerMap.values());
   let reconciledItems: T[] = itemsToInsert;
 
   // Atomic transaction: all-or-nothing
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const dexieInstance = (table as any).db || db;
+  const lockedOutboxIds = await collectPendingOutboxEntityIds(dexieInstance, entityName);
+
   try {
     const executePurge = async () => {
-      // Preserve pending offline entities (temporary IDs like tmp_..., TMP-CUST-..., PO-tmp_..., prod_...)
       const localItems = typeof table.toArray === 'function' ? await table.toArray() : [];
+      const localById = new Map<string, T>();
+      for (const it of localItems) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        localById.set(String((it as any)?.id ?? ''), it);
+      }
+
       const pendingOfflineItems = localItems.filter(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (it: any) => isPendingOfflineId(it?.id)
+        (it: any) => isPendingOfflineId(it?.id) || lockedOutboxIds.has(String(it?.id ?? ''))
       );
+
       if (typeof table.clear === 'function') {
         await table.clear();
       }
-      const existingIds = new Set(
+
+      // If an entity has an active un-flushed outbox mutation, keep local optimistic state over stale server snapshot
+      const mergedMap = new Map<string, T>();
+      for (const serverItem of itemsToInsert) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        itemsToInsert.map((it: any) => String(it?.id ?? ''))
-      );
-      const uniquePending = pendingOfflineItems.filter(
+        const idStr = String((serverItem as any)?.id ?? '');
+        if (lockedOutboxIds.has(idStr) && localById.has(idStr)) {
+          mergedMap.set(idStr, localById.get(idStr)!);
+        } else {
+          mergedMap.set(idStr, serverItem);
+        }
+      }
+      for (const pendingItem of pendingOfflineItems) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (it: any) => !existingIds.has(String(it?.id ?? ''))
-      );
-      const combined = [...itemsToInsert, ...uniquePending];
+        const idStr = String((pendingItem as any)?.id ?? '');
+        if (!mergedMap.has(idStr)) {
+          mergedMap.set(idStr, pendingItem);
+        }
+      }
+
+      const combined = Array.from(mergedMap.values());
       reconciledItems = combined;
       if (combined.length > 0) {
         if (options?.insertMode === 'bulkPut' && typeof table.bulkPut === 'function') {

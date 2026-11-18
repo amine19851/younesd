@@ -28,6 +28,26 @@ interface InvoicesTabProps {
   searchQuery?: string;
 }
 
+function extractSearchBlob(doc: ErpDocument): string {
+  let detailsText = '';
+  if (doc.details) {
+    if (typeof doc.details === 'string') {
+      detailsText = doc.details;
+    } else if (Array.isArray(doc.details)) {
+      detailsText = (doc.details as Array<{ name?: string; barcode?: string }>)
+        .map(item => `${item?.name ?? ''} ${item?.barcode ?? ''}`)
+        .join(' ');
+    } else {
+      try {
+        detailsText = JSON.stringify(doc.details);
+      } catch {
+        detailsText = '';
+      }
+    }
+  }
+  return `${doc.id} ${doc.customerName ?? ''} ${doc.cashier ?? ''} ${detailsText}`.toLowerCase();
+}
+
 export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: InvoicesTabProps) {
   const [documents, setDocuments] = useState<ErpDocument[]>([]);
   const [offlineDocIds, setOfflineDocIds] = useState<Set<string>>(new Set());
@@ -60,7 +80,9 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     setError(null);
     try {
       // 1. Fetch server documents
-      const serverDocs = await apiFetch<ErpDocument[]>('/api/documents').catch(() => []);
+      const serverDocs = await apiFetch<ErpDocument[]>('/api/documents?excludeCarts=1').catch(
+        () => []
+      );
 
       // 2. Fetch local Dexie documents
       let localDocs: ErpDocument[] = [];
@@ -105,6 +127,15 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     fetchDocuments();
   }, [fetchDocuments]);
 
+  // Pre-indexed search map for fast filtering
+  const searchIndexMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const doc of documents) {
+      map.set(doc.id, extractSearchBlob(doc));
+    }
+    return map;
+  }, [documents]);
+
   // Filtered documents
   const filteredDocuments = useMemo(() => {
     return documents.filter(doc => {
@@ -134,26 +165,15 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
 
       // Search query
       if (effectiveSearch) {
-        const idMatch = doc.id.toLowerCase().includes(effectiveSearch);
-        const customerMatch = (doc.customerName || '').toLowerCase().includes(effectiveSearch);
-        const cashierMatch = (doc.cashier || '').toLowerCase().includes(effectiveSearch);
-        let itemsMatch = false;
-        if (doc.details) {
-          try {
-            const raw = typeof doc.details === 'string' ? doc.details : JSON.stringify(doc.details);
-            itemsMatch = raw.toLowerCase().includes(effectiveSearch);
-          } catch {
-            // ignore
-          }
-        }
-        if (!idMatch && !customerMatch && !cashierMatch && !itemsMatch) {
+        const blob = searchIndexMap.get(doc.id) ?? '';
+        if (!blob.includes(effectiveSearch)) {
           return false;
         }
       }
 
       return true;
     });
-  }, [documents, filters, typeFilter, statusFilter, effectiveSearch]);
+  }, [documents, filters, typeFilter, statusFilter, effectiveSearch, searchIndexMap]);
 
   // Financial KPIs for filtered set
   const stats = useMemo(() => {

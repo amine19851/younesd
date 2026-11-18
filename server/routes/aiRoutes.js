@@ -838,6 +838,7 @@ router.post(
       const products = db.prepare('SELECT id, name FROM products').all();
       const productNames = products.map(p => p.name);
       const results = [];
+      const matchedProductIds = [];
 
       for (const file of files) {
         const baseName = path.parse(file.originalname).name;
@@ -855,6 +856,7 @@ router.post(
               imageUrl,
               matchedProduct.id
             );
+            matchedProductIds.push(matchedProduct.id);
 
             results.push({
               file: file.originalname,
@@ -884,8 +886,16 @@ router.post(
         }
       }
 
-      const updatedProducts = db.prepare('SELECT * FROM products').all();
-      io.emit('products_updated', updatedProducts);
+      if (matchedProductIds.length > 0) {
+        const uniqueIds = [...new Set(matchedProductIds)];
+        const placeholders = uniqueIds.map(() => '?').join(', ');
+        const changedProducts = db
+          .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+          .all(...uniqueIds);
+        if (changedProducts.length > 0) {
+          io.emit('products_delta', changedProducts);
+        }
+      }
 
       res.json({ success: true, results });
     } catch (error) {
@@ -1118,6 +1128,7 @@ router.post('/products/bulk-auto-categorize', requireRole('admin', 'manager'), a
         const CHUNK_SIZE = 40;
         let currentProcessed = 0;
         const total = productsToCategorize.length;
+        const categorizedIds = [];
 
         for (let i = 0; i < total; i += CHUNK_SIZE) {
           const chunk = productsToCategorize.slice(i, i + CHUNK_SIZE);
@@ -1191,6 +1202,7 @@ ${JSON.stringify(chunk)}
               for (const item of categorizedData) {
                 if (item.category && item.id) {
                   updateStmt.run(item.category, item.id);
+                  categorizedIds.push(item.id);
                   currentProcessed++;
                   io.emit('bulk_categorize_progress', {
                     current: currentProcessed,
@@ -1223,9 +1235,19 @@ ${JSON.stringify(chunk)}
           await new Promise(r => setTimeout(r, 2000));
         }
 
-        // Notify complete
-        const updatedProducts = db.prepare('SELECT * FROM products').all();
-        io.emit('products_updated', updatedProducts);
+        // Notify complete via compact delta (never full table dump)
+        if (categorizedIds.length > 0) {
+          const uniqueIds = [...new Set(categorizedIds)];
+          if (uniqueIds.length <= 200) {
+            const placeholders = uniqueIds.map(() => '?').join(', ');
+            const changed = db
+              .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+              .all(...uniqueIds);
+            if (changed.length > 0) io.emit('products_delta', changed);
+          } else {
+            io.emit('products_updated', { refresh: true });
+          }
+        }
       } catch (err) {
         if (process.env.NODE_ENV !== 'test')
           console.error('Background bulk categorize error:', err);

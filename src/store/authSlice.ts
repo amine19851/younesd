@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand';
+import { resumeBlockedItems } from '../db/outbox';
 
 export type Role = { id: number; name: string; permissions: string[] };
 export type CurrentUser = {
@@ -58,9 +59,7 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
     const body = (await res.json()) as { user: CurrentUser };
     set({ currentUser: body.user });
     if (!body.user.mustChangeCredentials) {
-      import('../db/outbox').then(({ resumeBlockedItems }) => {
-        resumeBlockedItems().catch(console.error);
-      });
+      resumeBlockedItems().catch(console.error);
     }
     return { ok: true };
   },
@@ -78,9 +77,7 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
     const body = (await res.json()) as { user: CurrentUser };
     set({ currentUser: body.user });
     if (!body.user.mustChangeCredentials) {
-      import('../db/outbox').then(({ resumeBlockedItems }) => {
-        resumeBlockedItems().catch(console.error);
-      });
+      resumeBlockedItems().catch(console.error);
     }
     return { ok: true };
   },
@@ -98,9 +95,7 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
     const body = (await res.json()) as { user: CurrentUser };
     set({ currentUser: body.user });
     if (!body.user.mustChangeCredentials) {
-      import('../db/outbox').then(({ resumeBlockedItems }) => {
-        resumeBlockedItems().catch(console.error);
-      });
+      resumeBlockedItems().catch(console.error);
     }
     return { ok: true };
   },
@@ -117,9 +112,7 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, get) => ({
         const body = (await res.json()) as { user: CurrentUser };
         set({ currentUser: body.user });
         if (!body.user.mustChangeCredentials) {
-          import('../db/outbox').then(({ resumeBlockedItems }) => {
-            resumeBlockedItems().catch(console.error);
-          });
+          resumeBlockedItems().catch(console.error);
         }
       } else {
         set({ currentUser: null });

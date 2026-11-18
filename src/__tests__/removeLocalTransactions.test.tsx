@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import 'fake-indexeddb/auto';
 import React from 'react';
-import { render, act } from '@testing-library/react';
+import { render, act, waitFor } from '@testing-library/react';
 import App from '../App';
 import { useStore } from '../store/useStore';
 import { db } from '../db/database';
@@ -14,8 +14,8 @@ vi.mock('../api/client', async () => {
   return {
     ...actual,
     apiFetch: vi.fn().mockImplementation((url: string) => {
-      if (url === '/api/ledger') return Promise.resolve([]);
-      if (url === '/api/documents') return Promise.resolve([]);
+      if (url === '/api/ledger' || url.startsWith('/api/ledger')) return Promise.resolve([]);
+      if (url === '/api/documents' || url.startsWith('/api/documents')) return Promise.resolve([]);
       if (url === '/api/settings') return Promise.resolve({ success: true, settings: {} });
       return Promise.resolve({});
     }),
@@ -140,18 +140,20 @@ describe('ARCH-1 PR5: Remove legacy localStorage younes_transactions read path',
 
     render(<App />);
 
-    await act(async () => {
-      await new Promise(r => setTimeout(r, 100));
-    });
-
     // The store should reflect Dexie/server data, not the localStorage zombie data
-    const currentTransactions = useStore.getState().transactions;
-    expect(
-      currentTransactions.some(
-        (t: Transaction) =>
-          t.id === 99999 || (t as { note?: string }).note === 'STALE_ZOMBIE_TX_FROM_LOCALSTORAGE'
-      )
-    ).toBe(false);
-    expect(currentTransactions.some((t: Transaction) => t.id === 101)).toBe(true);
+    await waitFor(
+      () => {
+        const currentTransactions = useStore.getState().transactions;
+        expect(
+          currentTransactions.some(
+            (t: Transaction) =>
+              t.id === 99999 ||
+              (t as { note?: string }).note === 'STALE_ZOMBIE_TX_FROM_LOCALSTORAGE'
+          )
+        ).toBe(false);
+        expect(currentTransactions.some((t: Transaction) => t.id === 101)).toBe(true);
+      },
+      { timeout: 3000 }
+    );
   });
 });

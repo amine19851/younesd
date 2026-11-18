@@ -141,10 +141,24 @@ router.post('/products', requireRole('admin'), (req, res) => {
     })(products);
 
     if (result.imported > 0) {
-      io.emit(
-        'products_updated',
-        db.prepare("SELECT * FROM products WHERE status IS NULL OR status != 'deleted'").all()
-      );
+      if (
+        Array.isArray(result.createdProducts) &&
+        result.createdProducts.length > 0 &&
+        result.createdProducts.length <= 200
+      ) {
+        const ids = result.createdProducts.map(p => p.id).filter(Boolean);
+        if (ids.length > 0) {
+          const placeholders = ids.map(() => '?').join(', ');
+          const rows = db
+            .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+            .all(...ids);
+          if (rows.length > 0) io.emit('products_delta', rows);
+        } else {
+          io.emit('products_updated', { refresh: true });
+        }
+      } else {
+        io.emit('products_updated', { refresh: true });
+      }
       io.emit('stock_ledger_updated', true);
     }
 
@@ -236,5 +250,7 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
 
   res.json({ success: true, ...result });
 });
+
+router.setIo = require('./ioShim').setIo;
 
 module.exports = router;

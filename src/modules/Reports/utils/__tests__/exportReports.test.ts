@@ -46,11 +46,11 @@ describe('exportReports with full financial breakdown', () => {
   };
 
   it('should export to excel including grossProfit, netProfit, expenses, returns and date range', async () => {
-    const XLSX = await import('@e965/xlsx');
-    exportToExcel(
+    await exportToExcel(
       fullData as unknown as Parameters<typeof exportToExcel>[0],
       '2026-10-01 to 2026-10-31'
     );
+    const XLSX = await import('@e965/xlsx');
 
     expect(XLSX.utils.book_new).toHaveBeenCalled();
     expect(XLSX.utils.aoa_to_sheet).toHaveBeenCalled();
@@ -91,18 +91,18 @@ describe('exportReports with full financial breakdown', () => {
     const autoTable = (await import('jspdf-autotable')).default;
     vi.mocked(autoTable).mockClear();
 
-    expect(() =>
+    await expect(
       exportToPDF(
         fullData as unknown as Parameters<typeof exportToPDF>[0],
         '2026-10-01 to 2026-10-31'
       )
-    ).not.toThrow();
+    ).resolves.not.toThrow();
 
     expect(autoTable).toHaveBeenCalledTimes(2);
   });
 
-  it('handles empty summary gracefully', () => {
-    expect(() => exportToExcel({}, '2026-10-01')).not.toThrow();
-    expect(() => exportToPDF({}, '2026-10-01')).not.toThrow();
+  it('handles empty summary gracefully', async () => {
+    await expect(exportToExcel({}, '2026-10-01')).resolves.not.toThrow();
+    await expect(exportToPDF({}, '2026-10-01')).resolves.not.toThrow();
   });
 });

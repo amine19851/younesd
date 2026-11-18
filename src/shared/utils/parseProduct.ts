@@ -1,4 +1,5 @@
 import type { Customer, ErpDocument, LedgerEntry, Product } from '../types';
+import type { Supplier } from '../../data/procurementTypes';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -89,6 +90,41 @@ export const parseDocument = (d: unknown): ErpDocument => {
     amount: toSafeDinar(base.amountCents),
     details: toArr(base.details),
     metadata: toObj(base.metadata),
+  };
+};
+
+export const parseSupplier = (s: unknown): Supplier => {
+  const base = toObj(s);
+  return {
+    id: typeof base.id === 'string' || typeof base.id === 'number' ? base.id : '',
+    name: typeof base.name === 'string' ? base.name : '',
+    company: typeof base.company === 'string' ? base.company : '',
+    category: typeof base.category === 'string' ? base.category : '',
+    phone: typeof base.phone === 'string' ? base.phone : '',
+    phoneSecondary: typeof base.phoneSecondary === 'string' ? base.phoneSecondary : '',
+    address: typeof base.address === 'string' ? base.address : '',
+    marketRegion: typeof base.marketRegion === 'string' ? base.marketRegion : '',
+    nif: typeof base.nif === 'string' ? base.nif : '',
+    rc: typeof base.rc === 'string' ? base.rc : '',
+    nis: typeof base.nis === 'string' ? base.nis : '',
+    articleNo: typeof base.articleNo === 'string' ? base.articleNo : '',
+    ccp: typeof base.ccp === 'string' ? base.ccp : '',
+    rib: typeof base.rib === 'string' ? base.rib : '',
+    debt: typeof base.debt === 'number' ? base.debt : 0,
+    creditLimit: typeof base.creditLimit === 'number' ? base.creditLimit : 0,
+    status: typeof base.status === 'string' ? base.status : undefined,
+    lastSupply: typeof base.lastSupply === 'string' ? base.lastSupply : '',
+    regDate: typeof base.regDate === 'string' ? base.regDate : '',
+    paymentTerms: typeof base.paymentTerms === 'string' ? base.paymentTerms : '',
+    driverName: typeof base.driverName === 'string' ? base.driverName : '',
+    driverPlate: typeof base.driverPlate === 'string' ? base.driverPlate : '',
+    internalNotes: typeof base.internalNotes === 'string' ? base.internalNotes : '',
+    communicationMethod:
+      typeof base.communicationMethod === 'string' ? base.communicationMethod : '',
+    email: typeof base.email === 'string' ? base.email : undefined,
+    outstandingBalance: typeof base.outstandingBalance === 'number' ? base.outstandingBalance : 0,
+    tags: Array.isArray(base.tags) ? (base.tags as string[]) : undefined,
+    isArchived: Boolean(base.isArchived),
   };
 };
 

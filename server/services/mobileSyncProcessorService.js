@@ -54,7 +54,9 @@ function processSyncEvent(event) {
           counted
         );
       } else if (event.entity_type === 'receiving') {
-        // Feature 2: Back-door receiving (for later)
+        throw new Error('RECEIVING_NOT_SUPPORTED');
+      } else {
+        throw new Error(`UNSUPPORTED_ENTITY_TYPE: ${event.entity_type}`);
       }
 
       const markProcessed = db.prepare(`
@@ -66,6 +68,17 @@ function processSyncEvent(event) {
     });
 
     processTransaction();
+    if (event.entity_type === 'inventory_count') {
+      try {
+        require('./socketService').emit('mobile_counts_updated', {
+          action: 'ingested',
+          eventId: event.event_id,
+          deviceId: event.device_id,
+        });
+      } catch {
+        // non-fatal when socket isn't initialized in unit tests
+      }
+    }
   } catch (error) {
     console.error(`Failed to process event ${event.event_id}:`, error);
 

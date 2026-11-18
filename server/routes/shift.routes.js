@@ -12,6 +12,7 @@ const { requireAuth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/requirePermission');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { parseCents, MAX_CENTS } = require('../lib/parseCents');
+const socketService = require('../services/socketService');
 const shiftRouter = Router();
 
 shiftRouter.get('/current', requireAuth, (req, res) => {
@@ -42,6 +43,7 @@ shiftRouter.post('/open', requirePermission('shift:open'), (req, res) => {
   try {
     const result = openShift(db, req.user, parsed.value);
     if (!result.ok) return res.status(result.code === 'FORBIDDEN' ? 403 : 409).json(result);
+    socketService.emit('shifts_updated', { action: 'opened', shiftId: result.shiftId || null });
     res.status(201).json(result);
   } catch (err) {
     if (err instanceof InvalidAmountError) {
@@ -74,6 +76,7 @@ shiftRouter.post('/:id/cash-event', requirePermission('shift:cash_event'), (req,
         result.code === 'FORBIDDEN' ? 403 : result.code === 'INSUFFICIENT_CASH_FLOAT' ? 400 : 409;
       return res.status(status).json(result);
     }
+    socketService.emit('shifts_updated', { action: 'cash_event', shiftId: req.params.id });
     res.status(201).json(result);
   } catch (err) {
     if (err instanceof InvalidInputError) {
@@ -114,6 +117,7 @@ shiftRouter.post('/:id/close', requirePermission('shift:close'), lockDateGuard, 
       // Non-fatal WAL checkpoint failure, do not block response
     }
 
+    socketService.emit('shifts_updated', { action: 'closed', shiftId: req.params.id });
     res.status(200).json({ success: true, zReport: result.zReport });
   } catch (err) {
     if (err instanceof InvalidAmountError) {

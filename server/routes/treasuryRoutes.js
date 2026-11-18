@@ -8,6 +8,7 @@ const { toCents, addCents, isWholeDinars } = require('../money');
 const { validateExpense, validateLoan } = require('../middleware/validate');
 const { logAudit } = require('../services/auditService');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 
 let io;
 function setIo(socketIo) {
@@ -241,13 +242,8 @@ router.post(
 
     if (io) {
       io.emit('treasury_delta', { type: 'asset', data: asset });
-      if (newDoc || (entries && entries.length > 0)) {
-        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-        io.emit(
-          'ledger_updated',
-          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-        );
-      }
+      if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
+      if (entries && entries.length > 0) emitLedgerDelta(io, entries);
     }
 
     res.json({ success: true, duplicate: false, asset });
@@ -343,13 +339,8 @@ router.post(
 
     if (io) {
       io.emit('treasury_delta', { type: 'loan', data: loan });
-      if (newDoc || entries) {
-        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-        io.emit(
-          'ledger_updated',
-          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-        );
-      }
+      if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
+      if (entries && entries.length > 0) emitLedgerDelta(io, entries);
     }
 
     res.json({ success: true, duplicate: false, loan });
@@ -520,12 +511,12 @@ router.post(
 
     if (io) {
       if (updatedLoan) io.emit('treasury_delta', { type: 'loan', data: updatedLoan });
-      if (newDoc || entries) {
-        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-        io.emit(
-          'ledger_updated',
-          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-        );
+      const resolvedLoanDocId = newDoc?.id || (payment?.id ? `DOC-LPAY-${payment.id}` : null);
+      if (resolvedLoanDocId) emitDocumentsDelta(io, db, [resolvedLoanDocId]);
+      if (entries && entries.length > 0) {
+        emitLedgerDelta(io, entries);
+      } else if (resolvedLoanDocId) {
+        emitLedgerDelta(io, db, resolvedLoanDocId);
       }
     }
 
@@ -617,13 +608,8 @@ router.post(
 
     if (io) {
       io.emit('treasury_delta', { type: 'expense', data: expense });
-      if (newDoc || entries) {
-        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-        io.emit(
-          'ledger_updated',
-          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-        );
-      }
+      if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
+      if (entries && entries.length > 0) emitLedgerDelta(io, entries);
     }
 
     res.json({ success: true, duplicate: false, expense });

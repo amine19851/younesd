@@ -277,6 +277,15 @@ router.post('/settings', requireRole('admin'), (req, res) => {
       console.warn('Blocked writing unallowlisted setting keys:', ignoredKeys);
       responsePayload.ignored = ignoredKeys;
     }
+    const safeBroadcastSettings = {};
+    for (const [k, v] of Object.entries(settingsToUpdate || {})) {
+      if (SETTINGS_KEY_ALLOWLIST.has(k) && !isSecretSettingKey(k)) {
+        safeBroadcastSettings[k] = v;
+      }
+    }
+    if (Object.keys(safeBroadcastSettings).length > 0) {
+      io.emit('settings_updated', safeBroadcastSettings);
+    }
     res.json(responsePayload);
   } catch (error) {
     console.error('Error saving settings:', error);
@@ -553,8 +562,8 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
       }
     })();
 
-    const updatedProducts = db.prepare('SELECT * FROM products').all();
-    io.emit('products_updated', updatedProducts);
+    io.emit('products_updated', { refresh: true });
+    io.emit('stock_ledger_updated', true);
 
     const responseData = { success: true };
     sealIdempotencyKey(res, req.user?.id || 1, responseData);
@@ -576,8 +585,15 @@ router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
   const sourceProductIds = req.body.sourceProductIds ?? req.body.duplicateIds;
   try {
     const { merged } = mergeProducts(db, { targetProductId, sourceProductIds });
-    const updatedProducts = db.prepare('SELECT * FROM products').all();
-    io.emit('products_updated', updatedProducts);
+    const targetProd = db.prepare('SELECT * FROM products WHERE id = ?').get(targetProductId);
+    if (targetProd) io.emit('products_delta', [targetProd]);
+    if (Array.isArray(sourceProductIds)) {
+      for (const sid of sourceProductIds) {
+        if (sid !== undefined && sid !== null && String(sid) !== String(targetProductId)) {
+          io.emit('products_deleted', sid);
+        }
+      }
+    }
     res.json({ success: true, merged });
   } catch (err) {
     const status = err instanceof MergeError ? err.status : 500;

@@ -514,6 +514,14 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     [rows]
   );
 
+  const supplierInvoicesSummaryMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeSupplierInvoicesSummary>>();
+    for (const s of suppliers) {
+      map.set(String(s.id), computeSupplierInvoicesSummary(globalSupplierInvoices, s.id));
+    }
+    return map;
+  }, [globalSupplierInvoices, suppliers]);
+
   const selected =
     view.mode !== 'list'
       ? suppliers.find((s: Supplier) => String(s.id) === String(view.id))
@@ -670,10 +678,16 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                         filtered.map(({ supplier, balance, overdue }: SupplierRow) => {
                           const contactPhone = supplier.phone || supplier.phoneSecondary;
                           const waUrl = generateSupplierWhatsAppLink(supplier);
-                          const invSummary = computeSupplierInvoicesSummary(
-                            globalSupplierInvoices,
-                            supplier.id
-                          );
+                          const invSummary = supplierInvoicesSummaryMap.get(
+                            String(supplier.id)
+                          ) || {
+                            totalInvoices: 0,
+                            totalAmount: 0,
+                            paidAmount: 0,
+                            remainingAmount: 0,
+                            overdueInvoices: 0,
+                            pendingInvoices: 0,
+                          };
 
                           return (
                             <tr

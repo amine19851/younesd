@@ -114,6 +114,17 @@ router.post(['/push', '/sync/push'], (req, res) => {
     });
 
     transaction(events);
+    if (insertedCount > 0) {
+      try {
+        require('./ioShim').io.emit('mobile_counts_updated', {
+          action: 'pushed',
+          deviceId: device_id,
+          inserted: insertedCount,
+        });
+      } catch {
+        // non-fatal if socket not running
+      }
+    }
     res.json({ success: true, received: events.length, inserted: insertedCount });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -381,10 +392,8 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
     const updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(approvedProductId);
     ioModule.io.emit('products_delta', updatedProduct ? [updatedProduct] : []);
     ioModule.io.emit('stock_ledger_updated', true);
-    ioModule.io.emit(
-      'ledger_updated',
-      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-    );
+    ioModule.io.emit('mobile_counts_updated', { action: 'approved', id });
+    require('../services/realtimeDelta').emitLedgerDelta(ioModule.io, db, `MOB-COUNT-${id}`);
 
     res.json({
       success: true,
@@ -423,6 +432,12 @@ router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) =>
       return res.status(409).json({ error: `Count is already ${existing.status}` });
     }
 
+    try {
+      require('./ioShim').io.emit('mobile_counts_updated', { action: 'rejected', id });
+    } catch {
+      // non-fatal if socket not running
+    }
+
     res.json({ success: true, rejected: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -459,17 +474,64 @@ router.get('/pull', (req, res) => {
       }
     }
 
-    const products = db
-      .prepare(
-        `
-      SELECT barcode, name, sellPriceCents, wholesalePriceCents, category 
-      FROM products
-      WHERE status IS NULL OR status != 'deleted'
-    `
-      )
-      .all();
+    const since = (req.query.since || '').toString();
+    const lastId = Number(req.query.last_id || req.query.lastId) || 0;
+    const rawLimit = Number(req.query.limit);
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 2000) : 1000;
+    const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
 
-    res.json({ success: true, timestamp: Math.floor(Date.now() / 1000), data: { products } });
+    let products;
+    if (since) {
+      products =
+        lastId > 0
+          ? db
+              .prepare(
+                `SELECT id, barcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+                 FROM products
+                 WHERE (status IS NULL OR status != 'deleted')
+                   AND ((updated_at > ?) OR (updated_at = ? AND id > ?))
+                 ORDER BY updated_at ASC, id ASC
+                 LIMIT ?`
+              )
+              .all(since, since, lastId, limit)
+          : db
+              .prepare(
+                `SELECT id, barcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+                 FROM products
+                 WHERE (status IS NULL OR status != 'deleted')
+                   AND updated_at > ?
+                 ORDER BY updated_at ASC, id ASC
+                 LIMIT ?`
+              )
+              .all(since, limit);
+    } else {
+      products = db
+        .prepare(
+          `SELECT id, barcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+           FROM products
+           WHERE status IS NULL OR status != 'deleted'
+           ORDER BY updated_at ASC, id ASC
+           LIMIT ?`
+        )
+        .all(limit);
+    }
+
+    const lastItem = products[products.length - 1];
+    const hasMore = products.length === limit;
+
+    res.json({
+      success: true,
+      timestamp: Math.floor(Date.now() / 1000),
+      serverTime,
+      count: products.length,
+      hasMore,
+      nextCursor: {
+        since: lastItem ? lastItem.updated_at : since,
+        lastId: lastItem ? lastItem.id : lastId,
+      },
+      data: { products },
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

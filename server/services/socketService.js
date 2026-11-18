@@ -17,15 +17,25 @@ const EVENT_ROOM_MAP = {
   products_updated: 'pos',
   products_deleted: 'pos',
   customers_updated: 'pos',
+  customers_delta: 'pos',
+  customers_deleted: 'pos',
   'parked_sale:created': 'pos',
   'parked_sale:removed': 'pos',
+  suspended_carts_updated: 'pos',
+  mobile_orders_updated: 'pos',
   phone_scan_barcode: 'pos',
   remote_lock: 'pos',
   invoice_cancelled: 'pos',
+  settings_updated: 'pos',
+  shifts_updated: 'pos',
 
   // Management events (admin, manager — NEVER cashier or customer_display)
   documents_updated: 'management',
+  documents_delta: 'management',
   suppliers_updated: 'management',
+  suppliers_delta: 'management',
+  purchase_orders_updated: 'management',
+  supplier_invoices_updated: 'management',
   treasury_delta: 'management',
   stock_ledger_updated: 'management',
   phone_scan_ocr_invoice: 'management',
@@ -35,6 +45,7 @@ const EVENT_ROOM_MAP = {
 
   // Admin-only financial ledger stream
   ledger_updated: 'admin',
+  ledger_delta: 'admin',
 
   // Dedicated customer-facing display screen
   'customer_display:update': 'customer_display',
@@ -127,7 +138,10 @@ function assignSocketRooms(socket) {
 }
 
 function initRealtime(server) {
-  io = new Server(server, { cors: corsOptions });
+  io = new Server(server, {
+    cors: corsOptions,
+    perMessageDeflate: { threshold: 1024 },
+  });
 
   io.use((socket, next) => {
     if (process.env.NODE_ENV === 'test') {

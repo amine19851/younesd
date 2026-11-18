@@ -1,6 +1,4 @@
-import * as XLSX from '@e965/xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import type * as XLSXType from '@e965/xlsx';
 import { formatDZD } from '../../../shared/utils/format';
 import type { TopProducts, Valuation, Movements, LowStockItem } from '../../../schemas/reports';
 
@@ -19,11 +17,12 @@ export interface ReportData {
   lowStock?: LowStockItem[];
 }
 
-export const exportToExcel = (data: ReportData, dateRange: string) => {
+export const exportToExcel = async (data: ReportData, dateRange: string) => {
+  const XLSX = await import('@e965/xlsx');
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
 
-  const applySheetCols = (ws: XLSX.WorkSheet, widths: number[]) => {
+  const applySheetCols = (ws: XLSXType.WorkSheet, widths: number[]) => {
     ws['!cols'] = widths.map(wch => ({ wch }));
   };
 
@@ -147,7 +146,9 @@ const formatPdfMoney = (amount: number): string =>
     .replace(/\s*د\.?ج$/u, '')
     .trim()} DZD`;
 
-export const exportToPDF = (data: ReportData, dateRange: string) => {
+export const exportToPDF = async (data: ReportData, dateRange: string) => {
+  const { default: jsPDF } = await import('jspdf');
+  const { default: autoTable } = await import('jspdf-autotable');
   const doc = new jsPDF({ orientation: 'portrait' });
 
   doc.setFontSize(18);

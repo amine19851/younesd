@@ -17,6 +17,7 @@ export const createSalesSlice: StateCreator<
         | 'transactions'
         | 'heldCarts'
         | 'setCustomers'
+        | 'mergeCustomersDelta'
         | 'setTransactions'
         | 'setHeldCarts'
       >
@@ -26,11 +27,41 @@ export const createSalesSlice: StateCreator<
   transactions: [],
   heldCarts: [],
 
-  setCustomers: async (updater: ArrayUpdater<Customer>) => {
+  setCustomers: async (updater: ArrayUpdater<Customer>, opts?: { persist?: boolean }) => {
     const nextCustomers = typeof updater === 'function' ? updater(get().customers) : updater;
     const parsedCustomers = nextCustomers.map(parseCustomer);
     set({ customers: parsedCustomers });
-    await safeBulkPut(db.customers, parsedCustomers, 'writing customers to Dexie');
+    if (opts?.persist !== false) {
+      await safeBulkPut(db.customers, parsedCustomers, 'writing customers to Dexie');
+    }
+  },
+
+  mergeCustomersDelta: async (
+    changed: Partial<Customer>[],
+    deletedIds: Array<string | number> = []
+  ) => {
+    const parsed = changed.filter(Boolean).map(c => parseCustomer(c));
+    const delSet = new Set(deletedIds.map(String));
+    set((state: AppState) => {
+      const next = state.customers.filter(c => !delSet.has(String(c.id)));
+      for (const cust of parsed) {
+        const idx = next.findIndex(c => String(c.id) === String(cust.id));
+        if (idx !== -1) next[idx] = cust;
+        else next.push(cust);
+      }
+      return { customers: next };
+    });
+    if (parsed.length > 0) {
+      await safeBulkPut(db.customers, parsed, 'merging customers delta to Dexie');
+    }
+    if (deletedIds.length > 0 && typeof db.customers.delete === 'function') {
+      await Promise.all(
+        deletedIds.map(id => {
+          const numId = Number(id);
+          return db.customers.delete((Number.isInteger(numId) ? numId : id) as never);
+        })
+      );
+    }
   },
 
   setTransactions: async (updater: ArrayUpdater<Transaction>) => {
