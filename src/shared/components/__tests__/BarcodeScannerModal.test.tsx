@@ -118,4 +118,42 @@ describe('BarcodeScannerModal Component', () => {
 
     expect(handleClose).toHaveBeenCalled();
   });
+
+  it('does not restart the camera when parent re-renders with new inline callback identities', async () => {
+    let scanCallback: ((text: string) => void) | undefined;
+    mockStart.mockImplementation((_camera, _config, onSuccess) => {
+      scanCallback = onSuccess;
+      return Promise.resolve();
+    });
+
+    const firstScan = vi.fn();
+    const firstClose = vi.fn();
+    const secondScan = vi.fn();
+    const secondClose = vi.fn();
+
+    const { rerender } = render(
+      <BarcodeScannerModal isOpen={true} onClose={firstClose} onScan={firstScan} />
+    );
+
+    await waitFor(() => {
+      expect(mockStart).toHaveBeenCalledTimes(1);
+    });
+
+    rerender(<BarcodeScannerModal isOpen={true} onClose={secondClose} onScan={secondScan} />);
+    rerender(
+      <BarcodeScannerModal
+        isOpen={true}
+        onClose={() => secondClose()}
+        onScan={v => secondScan(v)}
+      />
+    );
+
+    expect(mockStart).toHaveBeenCalledTimes(1);
+    expect(mockStop).not.toHaveBeenCalled();
+
+    scanCallback?.('613999111222');
+    expect(secondScan).toHaveBeenCalledWith('613999111222');
+    expect(secondClose).toHaveBeenCalled();
+    expect(firstScan).not.toHaveBeenCalled();
+  });
 });

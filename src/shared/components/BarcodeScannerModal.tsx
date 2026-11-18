@@ -21,6 +21,13 @@ export function BarcodeScannerModal({
   const [isInitializing, setIsInitializing] = useState(true);
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const isStoppingRef = useRef(false);
+  const onScanRef = useRef(onScan);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onScanRef.current = onScan;
+    onCloseRef.current = onClose;
+  }, [onScan, onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -54,9 +61,9 @@ export function BarcodeScannerModal({
             } catch {
               // ignore audio errors
             }
-            onScan(decodedText.trim());
+            onScanRef.current(decodedText.trim());
             stopScanner();
-            onClose();
+            onCloseRef.current();
           },
           () => {
             // Frame error - ignored as frames scan continuously
@@ -101,7 +108,7 @@ export function BarcodeScannerModal({
       clearTimeout(timer);
       stopScanner();
     };
-  }, [isOpen, onScan, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

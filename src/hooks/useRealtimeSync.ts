@@ -7,6 +7,7 @@ import type { Expense, ExpenseTemplate, FixedAsset, Loan } from '../shared/types
 import type { Supplier } from '../data/procurementTypes';
 import { parseProduct, parseCustomer } from '../shared/utils/parseProduct';
 import { reconcileProducts, reconcileCustomers } from '../db/reconcile';
+import { db } from '../db/database';
 import { getApiBase, getApiToken } from '../api/client';
 import toast from 'react-hot-toast';
 
@@ -17,10 +18,12 @@ type TreasuryBootstrap = {
   templates?: ExpenseTemplate[];
 };
 
-type TreasuryDeltaPayload = {
-  type: 'asset' | 'loan' | 'expense' | 'expense_template';
-  data: FixedAsset | Loan | Expense | ExpenseTemplate;
-};
+type TreasuryDeltaPayload =
+  | {
+      type: 'asset' | 'loan' | 'expense' | 'expense_template';
+      data: FixedAsset | Loan | Expense | ExpenseTemplate;
+    }
+  | { type: 'expense_template_deleted'; data: { id: string } };
 
 type HasId = { id: string | number };
 
@@ -268,6 +271,14 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             );
           return [...prev, template];
         });
+      } else if (type === 'expense_template_deleted') {
+        const deletedId = String((data as { id?: string | number })?.id ?? '');
+        if (deletedId) {
+          setExpenseTemplates((prev: ExpenseTemplate[]) =>
+            prev.filter((t: ExpenseTemplate) => String(t.id) !== deletedId)
+          );
+          void db.expenseTemplates.delete(deletedId).catch(() => {});
+        }
       }
     });
 

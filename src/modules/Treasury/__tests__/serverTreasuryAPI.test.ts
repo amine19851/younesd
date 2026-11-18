@@ -165,4 +165,54 @@ describe('Server Authoritative Treasury API', () => {
     const asset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get('test-asset-3');
     expect(asset).toBeUndefined();
   });
+
+  it('4. should create and idempotently delete an expense template via DELETE /api/expense-templates/:id', async () => {
+    const templateId = 'tpl-delete-test-1';
+    const createRes = await fetch(`${baseUrl}/api/expense-templates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
+      body: JSON.stringify({
+        id: templateId,
+        name: 'قالب تجربة الحذف',
+        amount: 2500,
+        category: 'خدمات',
+        frequency: 'monthly',
+        isFixed: true,
+        idempotencyKey: 'TEST-TPL-CREATE-1',
+      }),
+    });
+    expect(createRes.status).toBe(200);
+
+    const deleteRes = await fetch(`${baseUrl}/api/expense-templates/${templateId}`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer test-admin-token',
+        'Idempotency-Key': 'DEL-TPL-1',
+      },
+      body: JSON.stringify({ idempotencyKey: 'DEL-TPL-1' }),
+    });
+    expect(deleteRes.status).toBe(200);
+    const deleteJson = await deleteRes.json();
+    expect(deleteJson.success).toBe(true);
+    expect(deleteJson.deleted).toBe(true);
+    expect(deleteJson.deletedId).toBe(templateId);
+
+    const rowAfterDelete = db
+      .prepare('SELECT * FROM expense_templates WHERE id = ?')
+      .get(templateId);
+    expect(rowAfterDelete).toBeUndefined();
+
+    const dupRes = await fetch(`${baseUrl}/api/expense-templates/${templateId}`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer test-admin-token',
+        'Idempotency-Key': 'DEL-TPL-1',
+      },
+    });
+    expect(dupRes.status).toBe(200);
+    const dupJson = await dupRes.json();
+    expect(dupJson.duplicate).toBe(true);
+  });
 });

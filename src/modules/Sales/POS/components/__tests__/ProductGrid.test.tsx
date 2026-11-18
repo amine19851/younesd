@@ -448,4 +448,35 @@ describe('ProductGrid', () => {
 
     expect(screen.getByDisplayValue('613999000111')).toBeInTheDocument();
   });
+
+  /* ─── 20. الحفاظ على البحث الفرنسي ومنع تدميره مع دعم باركود AZERTY ─── */
+  it('يحافظ على النص الفرنسي عند البحث العادي ويحوّل رموز AZERTY عند إدخال باركود صريح', async () => {
+    const frenchProducts: Product[] = [
+      makeProduct({ id: 101, name: 'Café Crème', barcode: '1234567890' }),
+    ];
+    const { onProductSelect } = renderProductGrid({ products: frenchProducts });
+    const searchInput = screen.getByPlaceholderText(
+      'ابحث بالاسم أو امسح الباركود...'
+    ) as HTMLInputElement;
+
+    fireEvent.change(searchInput, { target: { value: 'café' } });
+    expect(searchInput.value).toBe('café');
+
+    await waitFor(
+      () => {
+        expect(screen.getByText('Café Crème')).toBeInTheDocument();
+      },
+      { timeout: 1000 }
+    );
+
+    fireEvent.change(searchInput, { target: { value: '&é"\'(-è_çà' } });
+    expect(searchInput.value).toBe('1234567890');
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    expect(onProductSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 101, barcode: '1234567890' }),
+      1,
+      false
+    );
+  });
 });

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   normalizeArabic,
   normalizeArabicNumerals,
+  normalizeAzertyBarcodeChar,
+  normalizeAzertyBarcodeInput,
   extractDigitFromKeyEvent,
   isSubmitKeyEvent,
   isDeleteKeyEvent,
@@ -118,5 +120,23 @@ describe('isSubmitKeyEvent and isDeleteKeyEvent utilities', () => {
     expect(isDeleteKeyEvent({ key: 'Delete' } as KeyboardEvent)).toBe(true);
     expect(isDeleteKeyEvent({ key: 'Backspace', ctrlKey: true } as KeyboardEvent)).toBe(false);
     expect(isDeleteKeyEvent({ key: 'Escape' } as KeyboardEvent)).toBe(false);
+  });
+});
+
+describe('AZERTY barcode normalization helpers', () => {
+  it('converts individual top-row AZERTY characters to digits without changing letters', () => {
+    expect(normalizeAzertyBarcodeChar('&')).toBe('1');
+    expect(normalizeAzertyBarcodeChar('é')).toBe('2');
+    expect(normalizeAzertyBarcodeChar('à')).toBe('0');
+    expect(normalizeAzertyBarcodeChar('a')).toBe('a');
+  });
+
+  it('normalizes full AZERTY barcode strings while preserving French words', () => {
+    expect(normalizeAzertyBarcodeInput('&é"\'(-è_çà')).toBe('1234567890');
+    expect(normalizeAzertyBarcodeInput('café')).toBe('café');
+    expect(normalizeAzertyBarcodeInput("l'eau")).toBe("l'eau");
+    expect(normalizeAzertyBarcodeInput('crème')).toBe('crème');
+    expect(normalizeAzertyBarcodeInput('thé')).toBe('thé');
+    expect(normalizeAzertyBarcodeInput('-&"', 3)).toBe('613');
   });
 });

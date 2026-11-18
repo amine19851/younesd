@@ -19,6 +19,7 @@ import type { Expense, ExpenseTemplate } from '../../shared/types/treasury';
 import { Modal } from '../../shared/components/Modal';
 import { ExpenseVoucherModal } from './components/ExpenseVoucherModal';
 import { uuid } from '../../lib/uuid';
+import { db } from '../../db/database';
 import { enqueue } from '../../db/outbox';
 import { notify } from '../../shared/notify';
 
@@ -269,10 +270,17 @@ export default function Expenses() {
   const handleDeleteTemplate = async (id: string) => {
     if (await notify.confirm('هل أنت متأكد من حذف هذا القالب؟')) {
       setExpenseTemplates(templates.filter((t: ExpenseTemplate) => t.id !== id));
+      try {
+        await db.expenseTemplates?.delete(id);
+      } catch {
+        // ignore Dexie unavailability in isolated tests
+      }
+      const idempotencyKey = `DEL-TPL-${id}`;
       enqueue({
         endpoint: `/api/expense-templates/${id}`,
         method: 'DELETE',
-        payload: { idempotencyKey: `DEL-TPL-${id}` },
+        payload: { idempotencyKey },
+        idempotencyKey,
       });
     }
   };

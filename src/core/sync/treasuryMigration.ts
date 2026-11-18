@@ -2,81 +2,79 @@
 import { enqueue } from '../../db/outbox';
 import { logger } from '../../shared/utils/logger';
 
+const toFiniteDinar = (value: unknown): number => {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : 0;
+};
+
+function migrateCollection(
+  storageKey: string,
+  label: string,
+  endpoint: string,
+  idPrefix: string,
+  mapRecord: (record: Record<string, any>) => Record<string, any>
+): number {
+  const raw = localStorage.getItem(storageKey);
+  if (!raw) return 0;
+
+  let count = 0;
+  const items = JSON.parse(raw);
+  if (Array.isArray(items) && items.length > 0) {
+    logger.info(`Migrating ${items.length} ${label} to server`);
+    items.forEach((record: Record<string, any>) => {
+      const idempotencyKey = `${idPrefix}-${record.id}`;
+      enqueue({
+        endpoint,
+        method: 'POST',
+        payload: {
+          ...mapRecord(record),
+          idempotencyKey,
+        },
+        idempotencyKey,
+      });
+    });
+    count = items.length;
+  }
+  localStorage.removeItem(storageKey);
+  return count;
+}
+
 export const migrateTreasuryFromLocalStorage = () => {
   try {
     let migratedCount = 0;
 
-    // 1. Fixed Assets
-    const rawAssets = localStorage.getItem('younes_fixed_assets');
-    if (rawAssets) {
-      const assets = JSON.parse(rawAssets);
-      if (Array.isArray(assets) && assets.length > 0) {
-        logger.info(`Migrating ${assets.length} fixed assets to server`);
-        assets.forEach((asset: Record<string, any>) => {
-          const assetPayload = {
-            ...asset,
-            purchaseValue: Math.round((Number(asset.purchaseValue) || 0) * 100),
-            salvageValue: Math.round((Number(asset.salvageValue) || 0) * 100),
-            accumulatedDepreciation: Math.round((Number(asset.accumulatedDepreciation) || 0) * 100),
-            idempotencyKey: `mig-ast-${asset.id}`,
-          };
-          enqueue({
-            endpoint: '/api/assets',
-            method: 'POST',
-            payload: assetPayload,
-          });
-        });
-        migratedCount += assets.length;
-      }
-      localStorage.removeItem('younes_fixed_assets');
-    }
+    // 1. Fixed Assets (API expects dinar values and converts to cents server-side)
+    migratedCount += migrateCollection(
+      'younes_fixed_assets',
+      'fixed assets',
+      '/api/assets',
+      'mig-ast',
+      asset => ({
+        ...asset,
+        purchaseValue: toFiniteDinar(asset.purchaseValue),
+        salvageValue: toFiniteDinar(asset.salvageValue),
+        accumulatedDepreciation: toFiniteDinar(asset.accumulatedDepreciation),
+      })
+    );
 
-    // 2. Loans
-    const rawLoans = localStorage.getItem('younes_loans');
-    if (rawLoans) {
-      const loans = JSON.parse(rawLoans);
-      if (Array.isArray(loans) && loans.length > 0) {
-        logger.info(`Migrating ${loans.length} loans to server`);
-        loans.forEach((loan: Record<string, any>) => {
-          const loanPayload = {
-            ...loan,
-            totalAmount: Math.round((Number(loan.totalAmount) || 0) * 100),
-            paidAmount: Math.round((Number(loan.paidAmount) || 0) * 100),
-            idempotencyKey: `mig-loan-${loan.id}`,
-          };
-          enqueue({
-            endpoint: '/api/loans',
-            method: 'POST',
-            payload: loanPayload,
-          });
-        });
-        migratedCount += loans.length;
-      }
-      localStorage.removeItem('younes_loans');
-    }
+    // 2. Loans (API expects dinar values and converts to cents server-side)
+    migratedCount += migrateCollection('younes_loans', 'loans', '/api/loans', 'mig-loan', loan => ({
+      ...loan,
+      totalAmount: toFiniteDinar(loan.totalAmount),
+      paidAmount: toFiniteDinar(loan.paidAmount),
+    }));
 
-    // 3. Expense Templates
-    const rawTemplates = localStorage.getItem('younes_expense_templates');
-    if (rawTemplates) {
-      const templates = JSON.parse(rawTemplates);
-      if (Array.isArray(templates) && templates.length > 0) {
-        logger.info(`Migrating ${templates.length} expense templates to server`);
-        templates.forEach((tpl: Record<string, any>) => {
-          const tplPayload = {
-            ...tpl,
-            amount: Math.round((Number(tpl.amount) || 0) * 100),
-            idempotencyKey: `mig-tpl-${tpl.id}`,
-          };
-          enqueue({
-            endpoint: '/api/expense-templates',
-            method: 'POST',
-            payload: tplPayload,
-          });
-        });
-        migratedCount += templates.length;
-      }
-      localStorage.removeItem('younes_expense_templates');
-    }
+    // 3. Expense Templates (API expects dinar values and converts to cents server-side)
+    migratedCount += migrateCollection(
+      'younes_expense_templates',
+      'expense templates',
+      '/api/expense-templates',
+      'mig-tpl',
+      tpl => ({
+        ...tpl,
+        amount: toFiniteDinar(tpl.amount),
+      })
+    );
 
     if (migratedCount > 0) {
       logger.info(`✅ Successfully queued ${migratedCount} treasury records for sync.`);
