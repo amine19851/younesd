@@ -1,25 +1,5 @@
 import { useEffect, useRef } from 'react';
-
-// AZERTY / French layout normalization map for barcode scanners
-const normalizeChar = (char: string) => {
-  const map: Record<string, string> = {
-    '&': '1',
-    é: '2',
-    É: '2',
-    '"': '3',
-    "'": '4',
-    '(': '5',
-    '-': '6',
-    è: '7',
-    È: '7',
-    _: '8',
-    ç: '9',
-    Ç: '9',
-    à: '0',
-    À: '0',
-  };
-  return map[char] || char;
-};
+import { normalizeAzertyBarcodeChar } from '../shared/utils/normalizeArabic';
 
 export const useBarcodeScanner = (onScan: (barcode: string) => void, enabled = true) => {
   const buffer = useRef('');
@@ -64,7 +44,7 @@ export const useBarcodeScanner = (onScan: (barcode: string) => void, enabled = t
 
       // Only capture visible characters (length 1)
       if (e.key && e.key.length === 1) {
-        buffer.current += normalizeChar(e.key);
+        buffer.current += normalizeAzertyBarcodeChar(e.key);
       }
     };
 

@@ -6,6 +6,7 @@ import { motion } from 'framer-motion';
 import { Search, Package, Camera, Edit3 } from 'lucide-react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { parseBarcodeOrScale } from '../../../../shared/utils/scaleBarcode';
+import { normalizeAzertyBarcodeInput } from '../../../../shared/utils/normalizeArabic';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { getAssetUrl, ProductsAPI } from '../../../../api/client';
 import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
@@ -399,29 +400,8 @@ export const ProductGrid = ({
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     let val = e.target.value;
 
-    // Normalize AZERTY/Arabic keyboard layout barcode symbols to digits
-    const normalizedVal = val
-      .split('')
-      .map((char: string) => {
-        const map: Record<string, string> = {
-          '&': '1',
-          é: '2',
-          É: '2',
-          '"': '3',
-          "'": '4',
-          '(': '5',
-          '-': '6',
-          è: '7',
-          È: '7',
-          _: '8',
-          ç: '9',
-          Ç: '9',
-          à: '0',
-          À: '0',
-        };
-        return map[char] || char;
-      })
-      .join('');
+    // Normalize AZERTY barcode strings only when the entire input is pure top-row barcode symbols/digits
+    const normalizedVal = normalizeAzertyBarcodeInput(val);
 
     if (normalizedVal !== val) {
       val = normalizedVal;
@@ -577,8 +557,11 @@ export const ProductGrid = ({
         return;
       }
 
-      // 2. Barcode or scale resolution
-      const result = parseBarcodeOrScale(currentQuery, products);
+      // 2. Barcode or scale resolution (including short AZERTY top-row barcodes on Enter)
+      const normalizedQuery = normalizeAzertyBarcodeInput(currentQuery, 3);
+      const result =
+        parseBarcodeOrScale(currentQuery, products) ??
+        (normalizedQuery !== currentQuery ? parseBarcodeOrScale(normalizedQuery, products) : null);
       if (result) {
         const isOutOfStock = result.product.shopStock <= 0;
         if (isOutOfStock && !allowNegativeStock) {

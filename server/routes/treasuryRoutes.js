@@ -6,6 +6,7 @@ const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { toCents, addCents, isWholeDinars } = require('../money');
 const { validateExpense, validateLoan } = require('../middleware/validate');
+const { logAudit } = require('../services/auditService');
 
 let io;
 function setIo(socketIo) {
@@ -670,6 +671,59 @@ router.post(
     }
 
     res.json({ success: true, duplicate: false, template: mapped });
+  })
+);
+
+router.delete(
+  '/expense-templates/:id',
+  requireRole('admin', 'manager'),
+  asyncHandler(async (req, res) => {
+    const templateId = String(req.params.id || '').trim();
+    if (!templateId) {
+      return res.status(400).json({ error: 'template id required' });
+    }
+
+    const idempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    if (idempotencyKey) {
+      const seen = idem.find(idempotencyKey);
+      if (seen) {
+        return res.json({ success: true, duplicate: true, deletedId: templateId });
+      }
+    }
+
+    let deletedChanges = 0;
+    db.transaction(() => {
+      const info = db.prepare('DELETE FROM expense_templates WHERE id = ?').run(templateId);
+      deletedChanges = info.changes;
+      if (deletedChanges > 0) {
+        if (idempotencyKey) {
+          idem.record(idempotencyKey, templateId);
+        }
+        logAudit(
+          req.user?.fullName || req.user?.username || 'system',
+          'DELETE_EXPENSE_TEMPLATE',
+          'expense_template',
+          templateId,
+          { deleted: true },
+          req.ip
+        );
+      }
+    })();
+
+    if (deletedChanges === 0) {
+      return res.status(404).json({ error: 'Expense template not found' });
+    }
+
+    if (io) {
+      io.emit('treasury_delta', { type: 'expense_template_deleted', data: { id: templateId } });
+    }
+
+    res.json({
+      success: true,
+      duplicate: false,
+      deletedId: templateId,
+      deleted: true,
+    });
   })
 );
 

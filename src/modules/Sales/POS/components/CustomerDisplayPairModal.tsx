@@ -22,7 +22,7 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
     if (!isOpen) return;
 
     let isMounted = true;
-    apiFetch<{ ip: string }>('/system/network')
+    apiFetch<{ ip: string }>('/api/system/network')
       .then(res => {
         if (isMounted && res?.ip && res.ip !== 'localhost' && res.ip !== '127.0.0.1') {
           setLanIp(res.ip);

@@ -64,6 +64,49 @@ export function isSubmitKeyEvent(e: KeyboardEvent): boolean {
   return e.key === 'Enter' || e.code === 'NumpadEnter';
 }
 
+const AZERTY_BARCODE_CHAR_MAP: Record<string, string> = {
+  '&': '1',
+  é: '2',
+  É: '2',
+  '"': '3',
+  "'": '4',
+  '(': '5',
+  '-': '6',
+  è: '7',
+  È: '7',
+  _: '8',
+  ç: '9',
+  Ç: '9',
+  à: '0',
+  À: '0',
+};
+
+const AZERTY_PURE_BARCODE_PATTERN = /^[0-9&éÉ"'(\-èÈ_çÇàÀ]+$/;
+
+/**
+ * Converts a single top-row AZERTY/French-layout symbol into its unshifted digit
+ * when emitted by a hardware barcode scanner without NumLock/US layout.
+ */
+export function normalizeAzertyBarcodeChar(char: string): string {
+  return AZERTY_BARCODE_CHAR_MAP[char] ?? char;
+}
+
+/**
+ * Normalizes a full barcode string entered under a French AZERTY layout only when
+ * every non-digit character belongs exclusively to the top-row digit keys and length >= minLength.
+ * Leaves normal French text such as "café", "l'eau", or "crème" untouched.
+ */
+export function normalizeAzertyBarcodeInput(input: string, minLength = 6): string {
+  const trimmed = input.trim();
+  if (trimmed.length < minLength || !AZERTY_PURE_BARCODE_PATTERN.test(trimmed)) {
+    return input;
+  }
+  return input
+    .split('')
+    .map(ch => AZERTY_BARCODE_CHAR_MAP[ch] ?? ch)
+    .join('');
+}
+
 /**
  * Checks if key event corresponds to character deletion (Backspace or Delete).
  */
