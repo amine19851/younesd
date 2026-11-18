@@ -27,7 +27,7 @@ import { ProductGrid } from './components/ProductGrid';
 import { CheckoutModal } from './components/CheckoutModal';
 import { CustomerSelectModal } from './components/CustomerSelectModal';
 import { QuickPaymentModal } from '../Customers/components/QuickPaymentModal';
-import { ReturnsScreen } from '../../Returns/components/ReturnsScreen';
+import { ReturnsScreen } from '../../Returns';
 import { printerService, type PrinterConfig } from '../../../core/hardware/printerService';
 
 import { CashFlowModal } from './components/CashFlowModal';

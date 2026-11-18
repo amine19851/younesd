@@ -1,0 +1,220 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const memStorage = new Map<string, string>();
+
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: {
+    getItem: vi.fn(async (key: string) => memStorage.get(key) ?? null),
+    setItem: vi.fn(async (key: string, val: string) => {
+      memStorage.set(key, val);
+    }),
+    removeItem: vi.fn(async (key: string) => {
+      memStorage.delete(key);
+    }),
+    clear: vi.fn(async () => {
+      memStorage.clear();
+    }),
+  },
+}));
+
+import { useInventoryStore } from '../store/inventoryStore';
+import { useCatalogStore } from '../store/catalogStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
+
+describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
+  beforeEach(() => {
+    memStorage.clear();
+    useInventoryStore.setState({ scannedItems: [] });
+    useCatalogStore.setState({ productsByBarcode: {}, lastUpdated: null, isLoading: false });
+    useSettingsStore.setState({ serverUrl: null, apiToken: null, deviceId: null });
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  describe('useInventoryStore', () => {
+    it('adds new scanned items and increments quantity on repeated unsynced scans', () => {
+      const store = useInventoryStore.getState();
+      store.addItem('6130001001', 2);
+      store.addItem('6130001001', 3);
+
+      const items = useInventoryStore.getState().scannedItems;
+      expect(items).toHaveLength(1);
+      expect(items[0]?.barcode).toBe('6130001001');
+      expect(items[0]?.quantity).toBe(5);
+      expect(items[0]?.isSynced).toBe(false);
+    });
+
+    it('updates item quantity and removes item when quantity drops to zero or negative', () => {
+      const store = useInventoryStore.getState();
+      store.addItem('6130001002', 4);
+      const id = useInventoryStore.getState().scannedItems[0]!.id;
+
+      useInventoryStore.getState().updateQuantity(id, 10);
+      expect(useInventoryStore.getState().scannedItems[0]?.quantity).toBe(10);
+
+      useInventoryStore.getState().updateQuantity(id, 0);
+      expect(useInventoryStore.getState().scannedItems).toHaveLength(0);
+    });
+
+    it('removes items explicitly and clears only synced items', () => {
+      const store = useInventoryStore.getState();
+      store.addItem('AAA', 1);
+      store.addItem('BBB', 2);
+      store.addItem('CCC', 3);
+
+      const items = useInventoryStore.getState().scannedItems;
+      useInventoryStore.getState().markAsSynced([items[0]!.id]);
+      useInventoryStore.getState().removeItem(items[1]!.id);
+      useInventoryStore.getState().clearSyncedItems();
+
+      const remaining = useInventoryStore.getState().scannedItems;
+      expect(remaining).toHaveLength(1);
+      expect(remaining[0]?.barcode).toBe('CCC');
+    });
+  });
+
+  describe('useCatalogStore', () => {
+    it('indexes products by trimmed barcode and retrieves them in O(1)', () => {
+      useCatalogStore.getState().setProducts([
+        {
+          id: 1,
+          barcode: ' 613000111 ',
+          name: 'حليب كانديا',
+          sellPriceCents: 15000,
+          category: 'ألبان',
+        },
+      ]);
+
+      const found = useCatalogStore.getState().findProduct('613000111');
+      expect(found?.name).toBe('حليب كانديا');
+      expect(found?.sellPriceCents).toBe(15000);
+      expect(useCatalogStore.getState().findProduct('UNKNOWN')).toBeUndefined();
+    });
+
+    it('pulls catalog from /api/mobile/pull with auth headers and handles failures gracefully', async () => {
+      const noCfg = await useCatalogStore.getState().pullCatalog('', '', 'dev-1');
+      expect(noCfg.success).toBe(false);
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            products: [
+              { id: 10, barcode: '613999', name: 'زيت إيليو', sellPriceCents: 65000 },
+            ],
+          },
+        }),
+      });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const res = await useCatalogStore
+        .getState()
+        .pullCatalog('http://192.168.1.5:3000/', 'tok-abc', 'dev-mobile-1');
+
+      expect(res).toEqual({ success: true, count: 1 });
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://192.168.1.5:3000/api/mobile/pull?limit=2000',
+        expect.objectContaining({
+          method: 'GET',
+          headers: expect.objectContaining({
+            Authorization: 'Bearer tok-abc',
+            'x-device-token': 'tok-abc',
+            'x-device-id': 'dev-mobile-1',
+          }),
+        })
+      );
+      expect(useCatalogStore.getState().findProduct('613999')?.name).toBe('زيت إيليو');
+
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 401 });
+      const failRes = await useCatalogStore
+        .getState()
+        .pullCatalog('http://192.168.1.5:3000', 'bad-tok', 'dev-1');
+      expect(failRes.success).toBe(false);
+      expect(failRes.error).toContain('401');
+    });
+  });
+
+  describe('syncService (pushUnsyncedItems & sendLiveBarcodeScan)', () => {
+    it('pushes unsynced counts to /api/mobile/push and marks them as synced', async () => {
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'mobile-secret-tok',
+        deviceId: 'scanner-1',
+      });
+      useInventoryStore.getState().addItem('123456', 7);
+
+      const mockFetch = vi.fn().mockResolvedValue({ ok: true });
+      vi.stubGlobal('fetch', mockFetch);
+
+      await pushUnsyncedItems();
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://192.168.1.10:3000/api/mobile/push',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            Authorization: 'Bearer mobile-secret-tok',
+            'x-device-token': 'mobile-secret-tok',
+          }),
+        })
+      );
+      expect(useInventoryStore.getState().scannedItems[0]?.isSynced).toBe(true);
+    });
+
+    it('sends live barcode scans and handles found, unknown, unconfigured and network error states', async () => {
+      const emptyScan = await sendLiveBarcodeScan('   ');
+      expect(emptyScan.ok).toBe(false);
+
+      const unconfigured = await sendLiveBarcodeScan('613001');
+      expect(unconfigured.ok).toBe(false);
+
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'tok-live',
+        deviceId: 'scanner-live',
+      });
+
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, product: { name: 'قهوة أروما' } }),
+      });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const foundRes = await sendLiveBarcodeScan('613001');
+      expect(foundRes.ok).toBe(true);
+      expect(foundRes.found).toBe(true);
+      expect(foundRes.productName).toBe('قهوة أروما');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true }),
+      });
+      const unknownRes = await sendLiveBarcodeScan('999000');
+      expect(unknownRes.ok).toBe(true);
+      expect(unknownRes.found).toBe(false);
+
+      mockFetch.mockRejectedValueOnce(new Error('Network down'));
+      const errRes = await sendLiveBarcodeScan('613001');
+      expect(errRes.ok).toBe(false);
+    });
+  });
+
+  describe('useSettingsStore', () => {
+    it('tracks configuration completeness properly', () => {
+      expect(useSettingsStore.getState().isConfigured()).toBe(false);
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.15:3000',
+        apiToken: 'tok',
+      });
+      expect(useSettingsStore.getState().isConfigured()).toBe(true);
+      useSettingsStore.getState().clearSettings();
+      expect(useSettingsStore.getState().isConfigured()).toBe(false);
+    });
+  });
+});

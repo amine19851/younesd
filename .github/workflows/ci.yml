@@ -16,6 +16,7 @@ concurrency:
 # CI-TEETH-01
 #   desktop: desktop (full gate - frontend, backend, e2e)
 #   server:  server (backend tests and prod audit)
+#   mobile:  mobile (Expo TypeScript & Store/Sync unit tests)
 # main runs should never be cancelled in progress.
 
 jobs:
@@ -74,6 +75,9 @@ jobs:
           sudo apt-get clean
           sudo apt-get update -o Acquire::Retries=3 || true
           npx playwright install-deps chromium
+
+      - name: '🧹 Deadcode & Dependency Hygiene Check (knip)'
+        run: npm run deadcode
 
       - name: Run gate and check for BACKUP_VERIFY_FAILED
         run: |
@@ -171,3 +175,23 @@ jobs:
           else
             echo "$JSON" | gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" --input -
           fi
+
+  mobile:
+    name: mobile (Expo TypeScript & Store/Sync unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install root test runner dependencies
+        run: npm ci --ignore-scripts
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+      - name: TypeScript typecheck (mobile/)
+        run: npm run typecheck:mobile
+      - name: Run mobile unit tests
+        run: npm run test:mobile

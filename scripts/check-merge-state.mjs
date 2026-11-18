@@ -3,7 +3,7 @@ import { execSync } from 'child_process';
 function getGitOutput(command) {
   try {
     return execSync(command, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
-  } catch (error) {
+  } catch {
     return null;
   }
 }

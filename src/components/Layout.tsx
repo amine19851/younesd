@@ -33,6 +33,7 @@ import { UnsentSalesBadge } from './UnsentSalesBadge';
 import { LogoutWarningModal } from './LogoutWarningModal';
 import { OutboxManagerModal } from './OutboxManagerModal';
 import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard';
+import type { AppNotification } from '../shared/types/notifications';
 
 const menuItems = [
   { id: 'dashboard', icon: LayoutDashboard, color: '#6366f1' },
@@ -121,7 +122,40 @@ export default function Layout({
     }).length;
   }, [products]);
 
-  const totalNotifications = (unsentCount > 0 ? 1 : 0) + (lowStockCount > 0 ? 1 : 0);
+  const [bootIso] = useState(() => new Date().toISOString());
+
+  const notifications = useMemo<AppNotification[]>(() => {
+    const list: AppNotification[] = [];
+    if (unsentCount > 0) {
+      list.push({
+        id: 'notif-outbox',
+        severity: 'warning',
+        category: 'sync',
+        title: 'صندوق الإرسال (Outbox)',
+        message: `توجد ${unsentCount} عمليات معلقة تنتظر المزامنة. انقر للمراجعة والإرسال الفوري.`,
+        meta: { count: unsentCount },
+        status: 'open',
+        dedupKey: 'outbox-pending',
+        createdAt: bootIso,
+      });
+    }
+    if (lowStockCount > 0) {
+      list.push({
+        id: 'notif-low-stock',
+        severity: 'error',
+        category: 'low_stock',
+        title: 'تنبيه نواقص المخزون',
+        message: `يوجد ${lowStockCount} منتج وصل إلى الحد الأدنى أو نفد. انقر للانتقال للمخزون.`,
+        meta: { count: lowStockCount },
+        status: 'open',
+        dedupKey: 'inventory-low-stock',
+        createdAt: bootIso,
+      });
+    }
+    return list;
+  }, [unsentCount, lowStockCount, bootIso]);
+
+  const totalNotifications = notifications.length;
 
   useEffect(() => {
     if (!showNotifications) return;
@@ -296,49 +330,54 @@ export default function Layout({
                           🎉 لا توجد تنبيهات جديدة، كل العمليات مستقرة!
                         </div>
                       ) : (
-                        <>
-                          {unsentCount > 0 && (
+                        notifications.map(notif => {
+                          const isSync = notif.category === 'sync';
+                          const count = Number(notif.meta?.count ?? 0);
+                          return (
                             <div
+                              key={notif.id}
                               onClick={() => {
-                                setShowOutboxModal(true);
+                                if (isSync) {
+                                  setShowOutboxModal(true);
+                                } else {
+                                  setActiveTab('inventory');
+                                }
                                 setShowNotifications(false);
                               }}
-                              className="p-3 bg-amber-50 hover:bg-amber-100/80 border border-amber-200/70 rounded-xl cursor-pointer transition-all"
+                              className={
+                                isSync
+                                  ? 'p-3 bg-amber-50 hover:bg-amber-100/80 border border-amber-200/70 rounded-xl cursor-pointer transition-all'
+                                  : 'p-3 bg-rose-50 hover:bg-rose-100/80 border border-rose-200/70 rounded-xl cursor-pointer transition-all'
+                              }
                             >
-                              <div className="flex items-center justify-between font-bold text-xs text-amber-900 mb-1">
-                                <span>صندوق الإرسال (Outbox)</span>
-                                <span className="bg-amber-200 text-amber-800 text-[10px] px-1.5 py-0.5 rounded-full font-mono">
-                                  {unsentCount}
-                                </span>
+                              <div
+                                className={`flex items-center justify-between font-bold text-xs mb-1 ${
+                                  isSync ? 'text-amber-900' : 'text-rose-900'
+                                }`}
+                              >
+                                <span>{notif.title}</span>
+                                {count > 0 && (
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
+                                      isSync
+                                        ? 'bg-amber-200 text-amber-800'
+                                        : 'bg-rose-200 text-rose-800'
+                                    }`}
+                                  >
+                                    {count}
+                                  </span>
+                                )}
                               </div>
-                              <p className="text-[11px] text-amber-700 leading-relaxed">
-                                توجد {unsentCount} عمليات معلقة تنتظر المزامنة. انقر للمراجعة
-                                والإرسال الفوري.
+                              <p
+                                className={`text-[11px] leading-relaxed ${
+                                  isSync ? 'text-amber-700' : 'text-rose-700'
+                                }`}
+                              >
+                                {notif.message}
                               </p>
                             </div>
-                          )}
-
-                          {lowStockCount > 0 && (
-                            <div
-                              onClick={() => {
-                                setActiveTab('inventory');
-                                setShowNotifications(false);
-                              }}
-                              className="p-3 bg-rose-50 hover:bg-rose-100/80 border border-rose-200/70 rounded-xl cursor-pointer transition-all"
-                            >
-                              <div className="flex items-center justify-between font-bold text-xs text-rose-900 mb-1">
-                                <span>تنبيه نواقص المخزون</span>
-                                <span className="bg-rose-200 text-rose-800 text-[10px] px-1.5 py-0.5 rounded-full font-mono">
-                                  {lowStockCount}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-rose-700 leading-relaxed">
-                                يوجد {lowStockCount} منتج وصل إلى الحد الأدنى أو نفد. انقر للانتقال
-                                للمخزون.
-                              </p>
-                            </div>
-                          )}
-                        </>
+                          );
+                        })
                       )}
                     </div>
                   </motion.div>

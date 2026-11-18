@@ -1,33 +1,45 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { createRequire } from 'module';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
 
+const { mockModel } = vi.hoisted(() => ({
+  mockModel: {
+    generateContent: vi.fn().mockResolvedValue({
+      response: {
+        text: () => '{"mocked": true}',
+      },
+    }),
+  },
+}));
+
+for (const basePath of [import.meta.url, path.resolve(process.cwd(), 'server/package.json')]) {
+  try {
+    const mod = createRequire(basePath)('@google/generative-ai');
+    if (mod?.GoogleGenerativeAI?.prototype) {
+      mod.GoogleGenerativeAI.prototype.getGenerativeModel = vi.fn(() => mockModel);
+    }
+  } catch {
+    // Package may only live in one node_modules tree depending on cwd
+  }
+}
+
 // 1. Mock aiService BEFORE importing server
 vi.mock('@google/generative-ai', () => {
   return {
-    GoogleGenerativeAI: vi.fn().mockImplementation(() => ({
-      getGenerativeModel: vi.fn().mockReturnValue({
-        generateContent: vi.fn().mockResolvedValue({
-          response: {
-            text: () => '{"mocked": true}',
-          },
-        }),
-      }),
-    })),
+    GoogleGenerativeAI: vi.fn().mockImplementation(function () {
+      return {
+        getGenerativeModel: vi.fn(() => mockModel),
+      };
+    }),
   };
 });
 
 vi.mock('../services/aiService.js', () => ({
   getGeminiModelName: vi.fn(() => 'gemini-1.5-flash'),
   genAI: {
-    getGenerativeModel: vi.fn(() => ({
-      generateContent: vi.fn().mockResolvedValue({
-        response: {
-          text: () => '{"mocked": true}',
-        },
-      }),
-    })),
+    getGenerativeModel: vi.fn(() => mockModel),
   },
 }));
 

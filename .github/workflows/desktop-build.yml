@@ -41,8 +41,15 @@ jobs:
       - name: Build frontend bundle
         run: npm run build
 
+      - name: Install server production dependencies only
+        working-directory: server
+        run: npm ci --omit=dev
+
       - name: Build Windows installer
         run: npm run dist:win
+
+      - name: Verify packaged desktop payload and runtime smoke check
+        run: node scripts/smoke-packaged-desktop.mjs release/win-unpacked/resources
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4

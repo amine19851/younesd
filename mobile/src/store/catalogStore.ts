@@ -74,11 +74,16 @@ export const useCatalogStore = create<CatalogState>()(
             };
           }
 
-          const data = (await res.json().catch(() => null)) as {
+          const body = (await res.json().catch(() => null)) as {
             products?: CatalogProduct[];
+            data?: { products?: CatalogProduct[] };
           } | null;
 
-          const products = Array.isArray(data?.products) ? data.products : [];
+          const products = Array.isArray(body?.data?.products)
+            ? body.data.products
+            : Array.isArray(body?.products)
+              ? body.products
+              : [];
           get().setProducts(products);
 
           set({ isLoading: false });

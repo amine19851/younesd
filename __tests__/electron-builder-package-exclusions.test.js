@@ -23,6 +23,15 @@ describe('electron-builder package payload exclusions', () => {
       '!server/**/*.sqlite*',
       '!server/*.bak-*',
       '!server/**/*.bak-*',
+      '!server/__tests__/**',
+      '!server/tests/**',
+      '!server/**/__tests__/**',
+      '!server/**/*.test.js',
+      '!server/**/*.spec.js',
+      '!server/vitest.config.js',
+      '!server/logs/**',
+      '!server/coverage/**',
+      '!server/.vitest-cache/**',
     ];
 
     for (const exclusion of exclusions) {

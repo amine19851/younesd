@@ -1,7 +1,41 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": ["src/main.tsx", "src/App.tsx", "server/index.js", "vite.config.ts", "eslint.config.js"],
-  "project": ["src/**/*.{ts,tsx}", "server/**/*.js"],
-  "ignore": ["dist/**", "node_modules/**"],
-  "ignoreBinaries": ["tsc", "eslint", "vite", "vitest"]
+  "workspaces": {
+    ".": {
+      "entry": [
+        "src/App.tsx",
+        "electron-db-helper.cjs",
+        "electron-secret-helper.cjs",
+        "preload.js",
+        "scripts/*.mjs"
+      ],
+      "project": ["src/**/*.{ts,tsx}", "scripts/**/*.{ts,mjs}", "e2e/**/*.ts", "__tests__/**/*.js"],
+      "ignore": ["src/types/better-sqlite3.d.ts"]
+    },
+    "server": {
+      "entry": ["seed.js", "scripts/*.js"],
+      "project": ["**/*.js"]
+    }
+  },
+  "ignoreDependencies": [
+    "electron-updater",
+    "lint-staged",
+    "@google/generative-ai",
+    "dotenv",
+    "supertest",
+    "@electron/asar",
+    "asar"
+  ],
+  "ignoreBinaries": ["gitleaks", "semgrep"],
+  "rules": {
+    "files": "error",
+    "dependencies": "error",
+    "devDependencies": "error",
+    "unlisted": "error",
+    "binaries": "error",
+    "exports": "off",
+    "types": "off",
+    "enumMembers": "off",
+    "duplicates": "off"
+  }
 }
