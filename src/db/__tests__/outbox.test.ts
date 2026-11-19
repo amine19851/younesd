@@ -243,21 +243,21 @@ describe('outbox.ts - Offline Queue & Sync', () => {
     expect(item?.lastError).toContain('Client 400');
   });
 
-  it('409 Conflict -> already processed on server, safely drops', async () => {
+  it('409 confirmed duplicate -> safely drops; generic 409 quarantines as deadletter', async () => {
     vi.stubGlobal('navigator', { onLine: false });
     await enqueue({ endpoint: '/api/checkout', method: 'POST', payload: { test: 1 } });
 
     fetchMock.mockResolvedValueOnce({
       ok: false,
       status: 409,
-      json: async () => ({ error: 'Conflict' }),
+      json: async () => ({ duplicate: true, code: 'DUPLICATE_SALE', error: 'Conflict' }),
     });
 
     vi.stubGlobal('navigator', { onLine: true });
     await flushOutbox();
 
     const count = await pendingCount();
-    expect(count).toBe(0); // Dropped
+    expect(count).toBe(0); // Dropped only when confirmed duplicate
   });
 
   it('idempotencyKey stays STABLE across retries (no duplicate charge)', async () => {

@@ -7,3 +7,5 @@ const dir = fs.mkdtempSync(
 );
 process.env.DATABASE_DIR = dir;
 process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
+delete process.env.BACKUP_COPY_DIR;
+delete process.env.GEMINI_API_KEY;

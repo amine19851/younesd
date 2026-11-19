@@ -167,6 +167,34 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(useInventoryStore.getState().scannedItems[0]?.isSynced).toBe(true);
     });
 
+    it('[F-02] preserves item.timestamp in created_at when pushing offline scans later', async () => {
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'mobile-secret-tok',
+        deviceId: 'scanner-1',
+      });
+      const oldScanIso = '2026-11-19T10:00:00.000Z';
+      useInventoryStore.setState({
+        scannedItems: [
+          {
+            id: 'scan-old-1',
+            barcode: '123456',
+            quantity: 3,
+            timestamp: oldScanIso,
+            isSynced: false,
+          },
+        ],
+      });
+
+      const mockFetch = vi.fn().mockResolvedValue({ ok: true });
+      vi.stubGlobal('fetch', mockFetch);
+
+      await pushUnsyncedItems();
+
+      const bodyArg = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body));
+      expect(bodyArg.events[0].created_at).toBe(Math.floor(Date.parse(oldScanIso) / 1000));
+    });
+
     it('sends live barcode scans and handles found, unknown, unconfigured and network error states', async () => {
       const emptyScan = await sendLiveBarcodeScan('   ');
       expect(emptyScan.ok).toBe(false);

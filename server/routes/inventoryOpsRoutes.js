@@ -10,7 +10,10 @@ const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
 const { requireCents, toCents, fromCents, mulCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
-const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
+const {
+  recordInventoryVarianceDocAndLedger,
+  hasTable,
+} = require('../services/inventoryAdjustmentLedger');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 
 function recordInventoryVarianceLedger(
@@ -122,18 +125,14 @@ router.post('/inventory/pack-unpack', requireRole('admin'), lockDateGuard, (req,
     let varianceDocId = null;
     db.transaction(() => {
       const packKey = idempotencyKey ? `PACK:${idempotencyKey}` : null;
-      if (packKey) {
-        try {
-          const existingPack = db
-            .prepare('SELECT document_id FROM idempotency_keys WHERE key = ?')
-            .get(packKey);
-          if (existingPack) {
-            isDuplicate = true;
-            updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
-            return;
-          }
-        } catch {
-          // ignore if minimal unit test DB lacks idempotency_keys
+      if (packKey && hasTable(db, 'idempotency_keys')) {
+        const existingPack = db
+          .prepare('SELECT document_id FROM idempotency_keys WHERE key = ?')
+          .get(packKey);
+        if (existingPack) {
+          isDuplicate = true;
+          updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+          return;
         }
       }
 
@@ -217,15 +216,11 @@ router.post('/inventory/pack-unpack', requireRole('admin'), lockDateGuard, (req,
         });
       }
 
-      if (packKey) {
-        try {
-          db.prepare('INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
-            packKey,
-            String(productId)
-          );
-        } catch {
-          // ignore if minimal unit test DB lacks idempotency_keys
-        }
+      if (packKey && hasTable(db, 'idempotency_keys')) {
+        db.prepare('INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
+          packKey,
+          String(productId)
+        );
       }
 
       logAudit(
@@ -545,18 +540,14 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
 
     db.transaction(() => {
       const recKey = idempotencyKey ? `REC:${idempotencyKey}` : null;
-      if (recKey) {
-        try {
-          const existingRec = db
-            .prepare('SELECT document_id FROM idempotency_keys WHERE key = ?')
-            .get(recKey);
-          if (existingRec) {
-            isDuplicate = true;
-            resolvedSessionId = existingRec.document_id || sessionId;
-            return;
-          }
-        } catch {
-          // ignore if idempotency_keys is absent in minimal test DB
+      if (recKey && hasTable(db, 'idempotency_keys')) {
+        const existingRec = db
+          .prepare('SELECT document_id FROM idempotency_keys WHERE key = ?')
+          .get(recKey);
+        if (existingRec) {
+          isDuplicate = true;
+          resolvedSessionId = existingRec.document_id || sessionId;
+          return;
         }
       }
 
@@ -670,15 +661,11 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
         }
       });
 
-      if (recKey) {
-        try {
-          db.prepare('INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
-            recKey,
-            sessionId
-          );
-        } catch {
-          // ignore if minimal unit test DB lacks idempotency_keys
-        }
+      if (recKey && hasTable(db, 'idempotency_keys')) {
+        db.prepare('INSERT OR IGNORE INTO idempotency_keys (key, document_id) VALUES (?, ?)').run(
+          recKey,
+          sessionId
+        );
       }
     })();
 

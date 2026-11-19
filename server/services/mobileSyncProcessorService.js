@@ -1,4 +1,6 @@
 const { db } = require('../db');
+const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
+const { findProductByBarcode } = require('./mobileCountService');
 
 let isWorking = false;
 let syncInterval = null;
@@ -41,18 +43,39 @@ function processSyncEvent(event) {
           throw new Error(`Invalid counted quantity: ${payload ? payload.counted : 'empty'}`);
         }
 
+        const eventCreatedAt =
+          event.created_at != null && Number.isFinite(Number(event.created_at))
+            ? Math.trunc(Number(event.created_at))
+            : Math.floor(Date.now() / 1000);
+
+        const matchedProduct = findProductByBarcode(db, event.entity_id);
+        const baselineStock = matchedProduct ? Number(matchedProduct.shopStock ?? 0) : null;
+        const baselineLedgerId = hasTable(db, 'stock_ledger')
+          ? (db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM stock_ledger').get()?.maxId ?? 0)
+          : 0;
+
         // Insert into pending_mobile_counts (idempotent on event_id)
-        const insertCount = db.prepare(`
-          INSERT OR IGNORE INTO pending_mobile_counts 
-            (event_id, device_id, barcode, counted_quantity, status, created_at)
-          VALUES (?, ?, ?, ?, 'pending', CAST(strftime('%s', 'now') AS INTEGER))
-        `);
-        insertCount.run(
-          event.event_id,
-          event.device_id,
-          event.entity_id, // This is the barcode
-          counted
-        );
+        if (hasColumn(db, 'pending_mobile_counts', 'baseline_stock')) {
+          db.prepare(
+            `INSERT OR IGNORE INTO pending_mobile_counts
+              (event_id, device_id, barcode, counted_quantity, status, created_at, baseline_stock, baseline_ledger_id)
+             VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`
+          ).run(
+            event.event_id,
+            event.device_id,
+            event.entity_id,
+            counted,
+            eventCreatedAt,
+            baselineStock,
+            baselineLedgerId
+          );
+        } else {
+          db.prepare(
+            `INSERT OR IGNORE INTO pending_mobile_counts
+              (event_id, device_id, barcode, counted_quantity, status, created_at)
+             VALUES (?, ?, ?, ?, 'pending', ?)`
+          ).run(event.event_id, event.device_id, event.entity_id, counted, eventCreatedAt);
+        }
       } else if (event.entity_type === 'receiving') {
         throw new Error('RECEIVING_NOT_SUPPORTED');
       } else {

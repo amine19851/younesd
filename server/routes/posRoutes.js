@@ -12,6 +12,10 @@ const {
 const { allocateDiscountCents } = require('../discountAllocation');
 const { assertValidQty } = require('../checkoutGuards');
 const { restoreBatchFEFO } = require('../services/fefoService');
+const {
+  resolveSaleCompositeComponents,
+  buildExpectedReturnStockByProduct,
+} = require('../services/compositeReturnService');
 const { getAlgiersDate, getTodayAlgiers } = require('../services/profitService');
 const { verifySupervisorPin } = require('../services/auth.service');
 const dbModule = require('../db');
@@ -478,6 +482,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       const getRetStockAllStmt = db.prepare(
         'SELECT product_id, location, qty_change FROM stock_ledger WHERE voucher_ref = ?'
       );
+      const getProdForStockCheckStmt = db.prepare('SELECT * FROM products WHERE id = ?');
 
       for (const r of priorReturnDocs) {
         let d;
@@ -619,10 +624,16 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
                 curS.netQty += q;
                 stockByProd.set(pk, curS);
               }
-              if (stockByProd.size !== docItemQtyByProduct.size) {
+              const expectedStockByProd = buildExpectedReturnStockByProduct(db, {
+                origDocId: originalDocId,
+                origItems,
+                returnItems: d.items,
+                getProductStmt: getProdForStockCheckStmt,
+              });
+              if (stockByProd.size !== expectedStockByProd.size) {
                 reversalProven = false;
               }
-              for (const [pk, expectedQty] of docItemQtyByProduct.entries()) {
+              for (const [pk, expectedQty] of expectedStockByProd.entries()) {
                 const st = stockByProd.get(pk);
                 if (!st || Math.abs(st.posQty - expectedQty) > EPS || Math.abs(st.netQty) > EPS) {
                   reversalProven = false;
@@ -666,6 +677,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           docRefundCents,
           docLineCogsCents,
           docItemQtyByProduct,
+          returnItems: d.items,
         });
       }
 
@@ -942,12 +954,18 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           const pk = String(sRow.product_id);
           prStockByProd.set(pk, (prStockByProd.get(pk) || 0) + q);
         }
-        if (prStockByProd.size !== pr.docItemQtyByProduct.size) {
+        const expectedPrStockByProd = buildExpectedReturnStockByProduct(db, {
+          origDocId: originalDocId,
+          origItems,
+          returnItems: pr.returnItems || [],
+          getProductStmt: getProdForStockCheckStmt,
+        });
+        if (prStockByProd.size !== expectedPrStockByProd.size) {
           const err = new Error('Incomplete prior return stock movement product entries');
           err.code = 'AMBIGUOUS_RETURN_COGS';
           throw err;
         }
-        for (const [pk, expectedQty] of pr.docItemQtyByProduct.entries()) {
+        for (const [pk, expectedQty] of expectedPrStockByProd.entries()) {
           const recordedStockQty = prStockByProd.get(pk) || 0;
           if (Math.abs(recordedStockQty - expectedQty) > EPS) {
             const err = new Error('Mismatched prior return stock movement quantity');
@@ -1090,6 +1108,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         stockUpdates.push({
           productId,
           returnQty,
+          priorReturnedQty,
+          saleLines,
           cost: fromCents(avgCostCents),
           costCents: avgCostCents,
           lineRefundCents,
@@ -1130,17 +1150,16 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           throw new Error(`Product ${update.productId} not found`);
         }
 
-        let meta = {};
-        try {
-          meta = prod.metadata ? JSON.parse(prod.metadata) : {};
-        } catch (e) {
-          void e;
-        }
-        const isComposite = meta.isComposite === true && Array.isArray(meta.components);
+        const { isComposite, components: resolvedComponents } = resolveSaleCompositeComponents(db, {
+          origDocId: originalDocId,
+          origItems,
+          saleLines: update.saleLines || [],
+          productRow: prod,
+        });
 
         if (isComposite) {
           upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
-          meta.components.forEach(comp => {
+          resolvedComponents.forEach(comp => {
             const subProd = getProductStmt.get(comp.productId);
             if (!subProd) {
               throw new Error(
@@ -1152,9 +1171,13 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
             const compAllocs = (update.componentAllocations || [])
               .filter(c => String(c.productId) === String(subProd.id))
               .flatMap(c => c.allocations || []);
-            restoreBatchFEFO(db, subProd.id, compReturnQty, compAllocs, { location: 'shop' });
+            restoreBatchFEFO(db, subProd.id, compReturnQty, compAllocs, {
+              location: 'shop',
+              priorRestoredQty: Number(comp.quantity) * Number(update.priorReturnedQty || 0),
+            });
 
-            const subBuyCents = subProd.buyPriceCents ?? Math.round((subProd.buyPrice || 0) * 100);
+            const subBuyCents =
+              comp.costCents ?? subProd.buyPriceCents ?? Math.round((subProd.buyPrice || 0) * 100);
 
             dbModule.recordStockLedgerEntry(db, {
               productId: subProd.id,
@@ -1174,6 +1197,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           updateStockStmt.run(update.returnQty, prod.id);
           restoreBatchFEFO(db, prod.id, update.returnQty, update.allocations || [], {
             location: 'shop',
+            priorRestoredQty: update.priorReturnedQty || 0,
           });
           upsertDailySalesReturn.run(prod.id, todayStr, -update.returnQty);
 

@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
+const { hasTable, hasColumn } = require('../services/inventoryAdjustmentLedger');
+const { findProductByBarcode, detectStaleMobileCount } = require('../services/mobileCountService');
 
 /**
  * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
@@ -135,7 +137,7 @@ router.post(['/push', '/sync/push'], (req, res) => {
 router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
   try {
     // Ensure any newly pushed sync_events are processed before reading pending_mobile_counts
-    try {
+    if (hasTable(db, 'sync_events')) {
       const {
         fetchAndLockPendingEvents,
         processSyncEvent,
@@ -144,17 +146,18 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
       for (const ev of pendingEvents) {
         processSyncEvent(ev);
       }
-    } catch {
-      // ignore if sync_events table not initialized in minimal test DB
     }
 
+    const selectBaseline = hasColumn(db, 'pending_mobile_counts', 'baseline_stock')
+      ? ', c.baseline_stock'
+      : '';
     const counts = db
       .prepare(
         `
       SELECT 
         c.id, c.event_id, c.device_id, d.device_name,
         c.barcode, p.id as product_id, p.name as product_name,
-        p.shopStock as current_stock, c.counted_quantity,
+        p.shopStock as current_stock, c.counted_quantity${selectBaseline},
         c.status, c.created_at
       FROM pending_mobile_counts c
       LEFT JOIN products p ON (p.barcode = c.barcode OR p.wholesaleBarcode = c.barcode)
@@ -168,27 +171,11 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
     // Enrich any counts unlinked by primary/wholesale barcode with additionalBarcodes metadata
     counts.forEach(c => {
       if (!c.product_id && c.barcode) {
-        const candidateProducts = db
-          .prepare(
-            'SELECT id, name, shopStock, metadata FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10'
-          )
-          .all(`%"${c.barcode}"%`);
-        for (const cand of candidateProducts) {
-          try {
-            const meta =
-              typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
-            if (
-              Array.isArray(meta?.additionalBarcodes) &&
-              meta.additionalBarcodes.includes(c.barcode)
-            ) {
-              c.product_id = cand.id;
-              c.product_name = cand.name;
-              c.current_stock = cand.shopStock;
-              break;
-            }
-          } catch {
-            // ignore JSON error
-          }
+        const matched = findProductByBarcode(db, c.barcode);
+        if (matched) {
+          c.product_id = matched.id;
+          c.product_name = matched.name;
+          c.current_stock = matched.shopStock;
         }
       }
     });
@@ -203,6 +190,7 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
 router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
+    const forceApprove = req.body?.force === true;
     let approvedProductId = null;
     let countedQuantity = 0;
 
@@ -219,36 +207,25 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
         throw err;
       }
 
-      let product = db
-        .prepare('SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1')
-        .get(countRow.barcode, countRow.barcode);
-
-      if (!product) {
-        // Check additionalBarcodes in metadata
-        const candidateProducts = db
-          .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10')
-          .all(`%"${countRow.barcode}"%`);
-        for (const cand of candidateProducts) {
-          try {
-            const meta =
-              typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
-            if (
-              Array.isArray(meta?.additionalBarcodes) &&
-              meta.additionalBarcodes.includes(countRow.barcode)
-            ) {
-              product = cand;
-              break;
-            }
-          } catch {
-            // ignore JSON error
-          }
-        }
-      }
+      const product = findProductByBarcode(db, countRow.barcode);
 
       if (!product) {
         const err = new Error(`Product with barcode ${countRow.barcode} not found`);
         err.statusCode = 404;
         throw err;
+      }
+
+      if (!forceApprove) {
+        const staleCheck = detectStaleMobileCount(db, countRow, product);
+        if (staleCheck.stale) {
+          const err = new Error(
+            `تعارض جرد الهاتف: تم تسجيل حركة مخزون (${staleCheck.latestMovement?.voucher_type || 'تغيير رصيد'}) بعد وقت العدّ؛ يرجى إعادة الجرد أو تأكيد التجاوز`
+          );
+          err.statusCode = 409;
+          err.code = 'STALE_MOBILE_COUNT';
+          err.details = staleCheck;
+          throw err;
+        }
       }
 
       const updateResult = db
@@ -290,7 +267,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
         const valueDiff = fromCents(wholeDinarValueDiffCents);
 
-        try {
+        if (hasTable(db, 'inventory_adjustments')) {
           db.prepare(
             `INSERT INTO inventory_adjustments
               (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, valueDiffCents, reason, created_by, sessionId, idempotencyKey)
@@ -310,8 +287,6 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             `MOB-SESSION-${countRow.device_id}`,
             `MOB-COUNT-${id}`
           );
-        } catch {
-          // ignore if inventory_adjustments table is absent in isolated unit test DB
         }
 
         if (typeof dbModule.recordStockLedgerEntry === 'function') {
@@ -406,7 +381,11 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       return res.status(404).json({ error: error.message });
     }
     if (error.statusCode === 409) {
-      return res.status(409).json({ error: error.message });
+      return res.status(409).json({
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+        ...(error.details ? { details: error.details } : {}),
+      });
     }
     res.status(500).json({ error: error.message });
   }

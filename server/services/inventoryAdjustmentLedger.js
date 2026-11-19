@@ -175,4 +175,4 @@ function recordInventoryVarianceDocAndLedger(
   };
 }
 
-module.exports = { recordInventoryVarianceDocAndLedger };
+module.exports = { recordInventoryVarianceDocAndLedger, hasTable, hasColumn };

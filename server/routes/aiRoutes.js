@@ -824,11 +824,40 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
   }
 });
 
+function cleanupUploadedFiles(files) {
+  if (!Array.isArray(files)) return;
+  for (const file of files) {
+    if (file?.path && fs.existsSync(file.path)) {
+      try {
+        fs.unlinkSync(file.path);
+      } catch {
+        /* ignore cleanup errors */
+      }
+    }
+  }
+}
+
+function handleBulkUploadMiddleware(req, res, next) {
+  upload.array('images', 50)(req, res, err => {
+    if (!err) return next();
+    cleanupUploadedFiles(req.files);
+    const statusCode =
+      err.statusCode ||
+      (err.code === 'LIMIT_FILE_SIZE' || err.code === 'LIMIT_FILE_COUNT' ? 400 : 400);
+    return res.status(statusCode).json({
+      success: false,
+      code: err.code || 'INVALID_UPLOAD',
+      error: err.message || 'فشل رفع الملفات.',
+    });
+  });
+}
+
 router.post(
   '/upload-bulk',
-  upload.array('images'),
   requireRole('admin', 'manager'),
+  handleBulkUploadMiddleware,
   async (req, res) => {
+    const processedFiles = new Set();
     try {
       const files = req.files;
       if (!files || files.length === 0) {
@@ -849,6 +878,7 @@ router.post(
 
           try {
             const finalPath = await processImage(file.path);
+            processedFiles.add(finalPath);
             const finalFileName = path.basename(finalPath);
             const imageUrl = `/uploads/${finalFileName}`;
 
@@ -866,6 +896,13 @@ router.post(
               imageUrl: imageUrl,
             });
           } catch (err) {
+            if (file?.path && fs.existsSync(file.path)) {
+              try {
+                fs.unlinkSync(file.path);
+              } catch {
+                /* ignore cleanup error */
+              }
+            }
             if (process.env.NODE_ENV !== 'test')
               console.error('Error processing bulk upload image:', err);
             results.push({
@@ -875,8 +912,7 @@ router.post(
             });
           }
         } else {
-          const fs = require('fs');
-          if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+          if (file?.path && fs.existsSync(file.path)) fs.unlinkSync(file.path);
 
           results.push({
             file: file.originalname,
@@ -899,6 +935,7 @@ router.post(
 
       res.json({ success: true, results });
     } catch (error) {
+      cleanupUploadedFiles((req.files || []).filter(f => !processedFiles.has(f.path)));
       if (process.env.NODE_ENV !== 'test') console.error('Bulk Upload Error:', error);
       res.status(500).json({ error: error.message });
     }

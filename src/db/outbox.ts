@@ -15,12 +15,12 @@ export type OutboxStatus =
 const MAX_CLIENT_RETRIES = 5; // 400 / 404 / 422 ...
 const MAX_SERVER_RETRIES = 20; // real 5xx responses only (network errors NOT counted)
 
-const ALWAYS_QUARANTINE_409_CODES = new Set([
-  'INSUFFICIENT_STOCK',
-  'UNDERPAID_ANONYMOUS',
-  'CREDIT_LIMIT_EXCEEDED',
-  'CUSTOMER_BLACKLISTED',
-]);
+function isConfirmedDuplicate409(body: { duplicate?: unknown; code?: unknown } | null): boolean {
+  if (!body) return false;
+  if (body.duplicate === true) return true;
+  if (typeof body.code === 'string' && body.code.startsWith('DUPLICATE_')) return true;
+  return false;
+}
 
 export interface OutboxItem {
   id?: number;
@@ -175,41 +175,34 @@ export async function flushOutbox(): Promise<void> {
             continue;
           }
 
-          // 409 — already processed (idempotent dedupe) or business conflict.
+          // 409 — only drop confirmed idempotent duplicate replays; quarantine all business rejections
           if (res.status === 409) {
             const body = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
-            const isCheckout = freshItem.method === 'POST' && finalEndpoint === '/api/checkout';
-            const isCheckoutBusinessRejection =
-              isCheckout &&
-              typeof body?.code === 'string' &&
-              ALWAYS_QUARANTINE_409_CODES.has(body.code);
 
-            if (
-              body?.code === 'INVOICE_ALREADY_CANCELLED' &&
-              freshItem.rollback?.type === 'cancel_invoice'
-            ) {
-              if (typeof syncEngine?.rollbackOutboxItem === 'function') {
-                await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
-              }
-              await db.outbox.update(freshItem.id!, {
-                status: 'deadletter',
-                retries: freshItem.retries + 1,
-                lastError:
-                  'Conflict 409 — Invoice already cancelled with different key. Rolled back.',
-                updatedAt: Date.now(),
-              });
-            } else if (isCheckoutBusinessRejection) {
-              const reason = body?.error || body?.message || 'Checkout business rejection';
-              await db.outbox.update(freshItem.id!, {
-                status: 'deadletter',
-                retries: freshItem.retries + 1,
-                lastError: `Business rejection 409 (${body.code}): ${reason}`,
-                updatedAt: Date.now(),
-              });
-            } else {
-              // Idempotent deduplicated replay or generic 409: safely drop
+            if (isConfirmedDuplicate409(body)) {
+              // Confirmed idempotent deduplicated replay: safely drop
               await db.outbox.delete(freshItem.id!);
+              continue;
             }
+
+            if (freshItem.rollback && typeof syncEngine?.rollbackOutboxItem === 'function') {
+              await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
+            }
+
+            const reason = body?.error || body?.message || 'Business conflict';
+            const conflictCode =
+              typeof body?.code === 'string' && body.code.length > 0 ? body.code : 'CONFLICT_409';
+            const lastError =
+              body?.code === 'INVOICE_ALREADY_CANCELLED'
+                ? 'Conflict 409 — Invoice already cancelled with different key. Rolled back.'
+                : `Business rejection 409 (${conflictCode}): ${reason}`;
+
+            await db.outbox.update(freshItem.id!, {
+              status: 'deadletter',
+              retries: freshItem.retries + 1,
+              lastError,
+              updatedAt: Date.now(),
+            });
             continue;
           }
 

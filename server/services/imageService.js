@@ -1,11 +1,16 @@
 const path = require('path');
+const fs = require('fs');
 const sharp = require('sharp');
 
 async function processImage(inputPath) {
-  try {
-    const parsedPath = path.parse(inputPath);
-    const outputPath = path.join(parsedPath.dir, parsedPath.name + '.webp');
+  const parsedPath = path.parse(inputPath);
+  const finalOutputPath = path.join(parsedPath.dir, parsedPath.name + '.webp');
+  const tempOutputPath =
+    inputPath === finalOutputPath
+      ? path.join(parsedPath.dir, parsedPath.name + '.tmp.webp')
+      : finalOutputPath;
 
+  try {
     await sharp(inputPath)
       .resize({
         width: 400,
@@ -14,17 +19,23 @@ async function processImage(inputPath) {
         background: { r: 255, g: 255, b: 255, alpha: 1 },
       })
       .webp({ quality: 90 })
-      .toFile(outputPath);
+      .toFile(tempOutputPath);
 
-    if (inputPath !== outputPath) {
-      const fs = require('fs');
-      if (fs.existsSync(inputPath)) {
-        fs.unlinkSync(inputPath);
+    if (tempOutputPath !== finalOutputPath) {
+      fs.renameSync(tempOutputPath, finalOutputPath);
+    } else if (inputPath !== finalOutputPath && fs.existsSync(inputPath)) {
+      fs.unlinkSync(inputPath);
+    }
+    return finalOutputPath;
+  } catch (err) {
+    if (tempOutputPath !== finalOutputPath && fs.existsSync(tempOutputPath)) {
+      try {
+        fs.unlinkSync(tempOutputPath);
+      } catch {
+        /* ignore cleanup error */
       }
     }
-    return outputPath;
-  } catch (err) {
-    console.error('Image Processing Error:', err);
+    if (process.env.NODE_ENV !== 'test') console.error('Image Processing Error:', err);
     throw err;
   }
 }

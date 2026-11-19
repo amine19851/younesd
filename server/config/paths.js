@@ -1,8 +1,9 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('node:os');
+const { isTestEnvironment } = require('../lib/isTestEnvironment');
 
-const isTest = process.env.NODE_ENV === 'test';
+const isTest = isTestEnvironment();
 const dataDir = process.env.DATABASE_DIR
   ? path.resolve(process.env.DATABASE_DIR)
   : path.resolve(__dirname, '..');

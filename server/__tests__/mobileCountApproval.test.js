@@ -18,6 +18,15 @@ describe('Mobile Count Desktop Approval Workflow', () => {
     db.prepare('DELETE FROM sync_events').run();
     db.prepare('DELETE FROM mobile_devices').run();
     db.prepare(
+      "DELETE FROM document_items WHERE product_id IN (SELECT id FROM products WHERE barcode IN ('MOB-PROD-1', 'MOB-PROD-2'))"
+    ).run();
+    db.prepare(
+      "DELETE FROM product_daily_sales WHERE productId IN (SELECT id FROM products WHERE barcode IN ('MOB-PROD-1', 'MOB-PROD-2'))"
+    ).run();
+    db.prepare(
+      "DELETE FROM inventory_adjustments WHERE productId IN (SELECT id FROM products WHERE barcode IN ('MOB-PROD-1', 'MOB-PROD-2'))"
+    ).run();
+    db.prepare(
       "DELETE FROM stock_ledger WHERE product_id IN (SELECT id FROM products WHERE barcode IN ('MOB-PROD-1', 'MOB-PROD-2'))"
     ).run();
     db.prepare("DELETE FROM products WHERE barcode IN ('MOB-PROD-1', 'MOB-PROD-2')").run();
@@ -124,5 +133,129 @@ describe('Mobile Count Desktop Approval Workflow', () => {
     // Verify count record status rejected
     const count = db.prepare('SELECT status FROM pending_mobile_counts WHERE id = ?').get(countId);
     expect(count.status).toBe('rejected');
+  });
+
+  test('[F-02] rejects approve with 409 STALE_MOBILE_COUNT when a POS sale occurred after count was recorded', async () => {
+    // Ensure product has integer cents pricing for checkout validation
+    db.prepare(
+      'UPDATE products SET buyPriceCents = 10000, sellPriceCents = 15000 WHERE barcode = ?'
+    ).run('MOB-PROD-1');
+    db.prepare(
+      "INSERT OR REPLACE INTO settings (key, value) VALUES ('enforceOpenShift', 'false')"
+    ).run();
+
+    const prod = db
+      .prepare('SELECT id, shopStock FROM products WHERE barcode = ?')
+      .get('MOB-PROD-1');
+    expect(prod.shopStock).toBe(10);
+
+    // 1. Mobile records blind count of 10 (before intervening sale)
+    const insert = seedCount('evt-stale-1', 'dev-scanner-1', 'MOB-PROD-1', 10);
+    const countId = insert.lastInsertRowid;
+
+    // 2. POS checkout sells 2 units -> shopStock becomes 8 + inserts stock_ledger row
+    const checkoutRes = await request(app)
+      .post('/api/checkout')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        cart: [{ id: prod.id, qty: 2 }],
+        paymentMethod: 'cash',
+        amountPaid: 300,
+        idempotencyKey: `mob-stale-sale-${Date.now()}`,
+      });
+    expect(checkoutRes.status).toBe(200);
+
+    const stockAfterSale = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(prod.id).shopStock;
+    expect(stockAfterSale).toBe(8);
+
+    // 3. Approving the older count MUST return 409 STALE_MOBILE_COUNT and preserve the sale (8 in stock)
+    const staleApproveRes = await request(app)
+      .post(`/api/mobile/counts/${countId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(staleApproveRes.status).toBe(409);
+    expect(staleApproveRes.body.code).toBe('STALE_MOBILE_COUNT');
+
+    const stockAfterRejectedApprove = db
+      .prepare('SELECT shopStock FROM products WHERE id = ?')
+      .get(prod.id).shopStock;
+    expect(stockAfterRejectedApprove).toBe(8);
+
+    const countRowAfter = db
+      .prepare('SELECT status FROM pending_mobile_counts WHERE id = ?')
+      .get(countId);
+    expect(countRowAfter.status).toBe('pending');
+
+    // 4. Explicit force=true overrides after manager verification
+    const forceRes = await request(app)
+      .post(`/api/mobile/counts/${countId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ force: true });
+    expect(forceRes.status).toBe(200);
+    expect(forceRes.body.approved).toBe(true);
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(prod.id).shopStock).toBe(
+      10
+    );
+  });
+
+  test('[F-02] detects offline scan timestamp gap when sale happened between mobile scan time and push', async () => {
+    const prod = db.prepare('SELECT id FROM products WHERE barcode = ?').get('MOB-PROD-1');
+    db.prepare(
+      `INSERT INTO stock_ledger (product_id, location, qty_change, valuation_rate, valuationRateCents, posting_date, voucher_type, voucher_ref, created_by)
+       VALUES (?, 'shop', -1, 100, 10000, datetime('now', 'localtime'), 'Sales Invoice', 'DOC-OFFLINE-GAP', 'cashier')`
+    ).run(prod.id);
+
+    // Count happened 10 minutes earlier offline, pushed AFTER the sale
+    const oldScanTs = Math.floor(Date.now() / 1000) - 600;
+    const eventId = 'evt-offline-gap-1';
+    db.prepare(
+      `INSERT INTO sync_events (event_id, device_id, entity_type, entity_id, action, payload, created_at, sync_status)
+       VALUES (?, 'dev-scanner-1', 'inventory_count', 'MOB-PROD-1', 'INSERT', ?, ?, 'processed')`
+    ).run(eventId, JSON.stringify({ counted: 10 }), oldScanTs);
+
+    const inserted = db
+      .prepare(
+        `INSERT INTO pending_mobile_counts (event_id, device_id, barcode, counted_quantity, status, created_at)
+         VALUES (?, 'dev-scanner-1', 'MOB-PROD-1', 10, 'pending', ?)`
+      )
+      .run(eventId, oldScanTs);
+
+    const res = await request(app)
+      .post(`/api/mobile/counts/${inserted.lastInsertRowid}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('STALE_MOBILE_COUNT');
+  });
+
+  test('[F-09] approve rolls back completely if inventory_adjustments insert fails instead of swallowing error', async () => {
+    const insert = seedCount('evt-f09-adj-fail', 'dev-scanner-1', 'MOB-PROD-1', 14);
+    const countId = insert.lastInsertRowid;
+
+    db.exec(`
+      CREATE TRIGGER trg_test_abort_inv_adj
+      BEFORE INSERT ON inventory_adjustments
+      BEGIN
+        SELECT RAISE(ABORT, 'SIMULATED_ADJ_INSERT_FAILURE');
+      END;
+    `);
+    try {
+      const res = await request(app)
+        .post(`/api/mobile/counts/${countId}/approve`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(500);
+
+      // Stock and count status must remain untouched by atomic rollback
+      const prodAfter = db
+        .prepare('SELECT shopStock FROM products WHERE barcode = ?')
+        .get('MOB-PROD-1');
+      expect(prodAfter.shopStock).toBe(10);
+      const countAfter = db
+        .prepare('SELECT status FROM pending_mobile_counts WHERE id = ?')
+        .get(countId);
+      expect(countAfter.status).toBe('pending');
+    } finally {
+      db.exec('DROP TRIGGER IF EXISTS trg_test_abort_inv_adj');
+    }
   });
 });

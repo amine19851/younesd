@@ -16,6 +16,12 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { MobileAPI, getApiBase, apiFetch, type PendingMobileCount } from '../../../api/client';
+
+function isStaleMobileCountError(err: unknown): err is { message?: string } {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { status?: unknown; payload?: { code?: unknown } | null };
+  return e.status === 409 && e.payload?.code === 'STALE_MOBILE_COUNT';
+}
 import { notify, notifyError } from '../../../shared/notify';
 import { useStore } from '../../../store/useStore';
 import { db } from '../../../db/database';
@@ -78,28 +84,52 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     };
   }, []);
 
+  const applyApprovedProduct = async (count: PendingMobileCount, res: { product?: Product }) => {
+    setCounts(prev => prev.filter(c => c.id !== count.id));
+    if (res.product) {
+      await db.products.put(res.product);
+      await useStore.getState().upsertProduct(res.product);
+    } else if (count.product_id) {
+      const numId = Number(count.product_id);
+      const existing = await db.products.get(numId);
+      if (existing) {
+        const updated: Product = { ...existing, shopStock: count.counted_quantity };
+        await db.products.update(numId, { shopStock: count.counted_quantity });
+        await useStore.getState().upsertProduct(updated);
+      }
+    }
+  };
+
   const handleApprove = async (count: PendingMobileCount) => {
     setProcessingId(count.id);
     try {
       const res = await MobileAPI.approveCount(count.id);
       if (res && res.success) {
         notify.success(`تم اعتماد جرد المنتج (${count.product_name || count.barcode}) بنجاح`);
-        setCounts(prev => prev.filter(c => c.id !== count.id));
-
-        if (res.product) {
-          await db.products.put(res.product);
-          await useStore.getState().upsertProduct(res.product);
-        } else if (count.product_id) {
-          const numId = Number(count.product_id);
-          const existing = await db.products.get(numId);
-          if (existing) {
-            const updated: Product = { ...existing, shopStock: count.counted_quantity };
-            await db.products.update(numId, { shopStock: count.counted_quantity });
-            await useStore.getState().upsertProduct(updated);
-          }
-        }
+        await applyApprovedProduct(count, res);
       }
     } catch (err) {
+      if (isStaleMobileCountError(err)) {
+        const forceApply = await notify.confirm(
+          `${err.message || 'تعارض جرد الهاتف'}\n\nالرصيد الحالي (${count.current_stock ?? 0}) قد يشمل عمليات بعد وقت الجرد. هل تريد تجاوز التحذير وفرض الرصيد (${count.counted_quantity})؟`
+        );
+        if (forceApply) {
+          try {
+            const forcedRes = await MobileAPI.approveCount(count.id, { force: true });
+            if (forcedRes && forcedRes.success) {
+              notify.success(
+                `تم اعتماد جرد المنتج (${count.product_name || count.barcode}) بالتجاوز`
+              );
+              await applyApprovedProduct(count, forcedRes);
+            }
+          } catch (forceErr) {
+            notifyError(forceErr, 'فشل اعتماد قراءة الجرد');
+          }
+          return;
+        }
+        await fetchPendingCounts();
+        return;
+      }
       notifyError(err, 'فشل اعتماد قراءة الجرد');
     } finally {
       setProcessingId(null);
@@ -141,6 +171,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
     setLoading(true);
     let successCount = 0;
+    let staleCount = 0;
     const approvedProducts: Product[] = [];
     for (const c of eligible) {
       try {
@@ -159,15 +190,23 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             }
           }
         }
-      } catch {
-        // continue best effort
+      } catch (err) {
+        if (isStaleMobileCountError(err)) {
+          staleCount++;
+        }
       }
     }
     if (approvedProducts.length > 0) {
       await db.products.bulkPut(approvedProducts);
       await useStore.getState().updateProductsDelta(approvedProducts);
     }
-    notify.success(`تم اعتماد ${successCount} من أصل ${eligible.length} قراءة بنجاح`);
+    if (staleCount > 0) {
+      (notify.warning ?? notify.info)(
+        `تم اعتماد ${successCount} من أصل ${eligible.length} قراءة؛ تعذّر اعتماد ${staleCount} قراءة لوجود حركات مخزون بعد وقت الجرد`
+      );
+    } else {
+      notify.success(`تم اعتماد ${successCount} من أصل ${eligible.length} قراءة بنجاح`);
+    }
     await fetchPendingCounts();
   };
 

@@ -11,7 +11,10 @@ const { idem } = require('../services/idempotencyService');
 const { extractIdempotencyKey } = require('../idempotency');
 const { io } = require('./ioShim');
 const { normalizeSalePriceDinars, validatePricing, toCents } = require('../money');
-const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
+const {
+  recordInventoryVarianceDocAndLedger,
+  hasTable,
+} = require('../services/inventoryAdjustmentLedger');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 
 function syncProductBatches(
@@ -24,76 +27,72 @@ function syncProductBatches(
   if (expiryBatches === undefined || expiryBatches === null) return;
   let list = [];
   if (typeof expiryBatches === 'string') {
-    try {
-      list = JSON.parse(expiryBatches);
-    } catch {
-      list = [];
-    }
+    list = expiryBatches.trim() ? JSON.parse(expiryBatches) : [];
   } else if (Array.isArray(expiryBatches)) {
     list = expiryBatches;
   }
 
-  try {
-    const existingBatches = dbInstance
-      .prepare(
-        "SELECT id, batchNumber, COALESCE(location, 'shop') as location, quantityCents, expiryDate FROM product_batches WHERE productId = ?"
-      )
-      .all(productId);
+  if (!hasTable(dbInstance, 'product_batches')) {
+    return;
+  }
 
-    const existingMap = new Map();
-    for (const eb of existingBatches) {
-      existingMap.set(`${eb.batchNumber}::${eb.location || 'shop'}`, eb);
+  const existingBatches = dbInstance
+    .prepare(
+      "SELECT id, batchNumber, COALESCE(location, 'shop') as location, quantityCents, expiryDate FROM product_batches WHERE productId = ?"
+    )
+    .all(productId);
+
+  const existingMap = new Map();
+  for (const eb of existingBatches) {
+    existingMap.set(`${eb.batchNumber}::${eb.location || 'shop'}`, eb);
+  }
+
+  const seenKeys = new Set();
+  const insertStmt = dbInstance.prepare(`
+    INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateStmt = dbInstance.prepare(`
+    UPDATE product_batches 
+    SET quantityCents = ?, expiryDate = ?
+    WHERE id = ?
+  `);
+  const deleteStmt = dbInstance.prepare(`
+    DELETE FROM product_batches WHERE id = ?
+  `);
+
+  for (const b of list) {
+    if (!b || !b.batchNo || !b.expiryDate) continue;
+    const loc = b.location === 'warehouse' ? 'warehouse' : defaultLocation;
+    const key = `${b.batchNo}::${loc}`;
+    seenKeys.add(key);
+    const qty = typeof b.qty === 'number' ? b.qty : parseFloat(b.qty) || 0;
+    const qtyCents = Math.round(qty * 100);
+    const costCents = Math.round((typeof b.cost === 'number' ? b.cost : defaultCost) * 100);
+
+    const existing = existingMap.get(key);
+    if (existing) {
+      updateStmt.run(qtyCents, b.expiryDate, existing.id);
+    } else {
+      const batchId = 'BATCH-' + crypto.randomUUID();
+      insertStmt.run(
+        batchId,
+        productId,
+        b.batchNo,
+        loc,
+        b.expiryDate,
+        qtyCents,
+        costCents,
+        new Date().toISOString()
+      );
     }
+  }
 
-    const seenKeys = new Set();
-    const insertStmt = dbInstance.prepare(`
-      INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const updateStmt = dbInstance.prepare(`
-      UPDATE product_batches 
-      SET quantityCents = ?, expiryDate = ?
-      WHERE id = ?
-    `);
-    const deleteStmt = dbInstance.prepare(`
-      DELETE FROM product_batches WHERE id = ?
-    `);
-
-    for (const b of list) {
-      if (!b || !b.batchNo || !b.expiryDate) continue;
-      const loc = b.location === 'warehouse' ? 'warehouse' : defaultLocation;
-      const key = `${b.batchNo}::${loc}`;
-      seenKeys.add(key);
-      const qty = typeof b.qty === 'number' ? b.qty : parseFloat(b.qty) || 0;
-      const qtyCents = Math.round(qty * 100);
-      const costCents = Math.round((typeof b.cost === 'number' ? b.cost : defaultCost) * 100);
-
-      const existing = existingMap.get(key);
-      if (existing) {
-        updateStmt.run(qtyCents, b.expiryDate, existing.id);
-      } else {
-        const batchId = 'BATCH-' + crypto.randomUUID();
-        insertStmt.run(
-          batchId,
-          productId,
-          b.batchNo,
-          loc,
-          b.expiryDate,
-          qtyCents,
-          costCents,
-          new Date().toISOString()
-        );
-      }
+  for (const eb of existingBatches) {
+    const key = `${eb.batchNumber}::${eb.location || 'shop'}`;
+    if (!seenKeys.has(key)) {
+      deleteStmt.run(eb.id);
     }
-
-    for (const eb of existingBatches) {
-      const key = `${eb.batchNumber}::${eb.location || 'shop'}`;
-      if (!seenKeys.has(key)) {
-        deleteStmt.run(eb.id);
-      }
-    }
-  } catch {
-    /* ignore if product_batches table not migrated */
   }
 }
 

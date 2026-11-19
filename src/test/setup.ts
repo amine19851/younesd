@@ -10,6 +10,8 @@ console.log(
   `[HARNESS] worker=${process.env.VITEST_WORKER_ID ?? '0'} env=${process.env.NODE_ENV} dbDir=${dir}`
 );
 process.env.JWT_SECRET = 'superpos_test_secret_must_be_24_chars_long';
+delete process.env.BACKUP_COPY_DIR;
+delete process.env.GEMINI_API_KEY;
 import { beforeEach, afterEach, afterAll } from 'vitest';
 
 let expectedErrorCount = 0;
