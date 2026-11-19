@@ -29,6 +29,59 @@ type TreasuryDeltaPayload =
 
 type DeltaPayload<T> = { upsert?: T[]; deletedIds?: Array<string | number> };
 type HasId = { id: string | number };
+type SyncCursor = { since?: string; lastId?: string | number };
+
+const MAX_SYNC_PAGES = 50;
+
+async function fetchSyncResourcePages<T>(
+  baseUrl: string,
+  path: string,
+  initialSince: string,
+  headers: HeadersInit,
+  dataKey: string
+): Promise<{ items: T[]; deletedIds: Array<string | number>; serverTime?: string }> {
+  const items: T[] = [];
+  const deletedIds: Array<string | number> = [];
+  let cursorSince = initialSince;
+  let cursorLastId: string | number | '' = '';
+  let latestServerTime: string | undefined;
+
+  for (let page = 0; page < MAX_SYNC_PAGES; page++) {
+    const params = new URLSearchParams({ since: cursorSince, limit: '500' });
+    if (cursorLastId !== '' && cursorLastId !== 0) {
+      params.set('last_id', String(cursorLastId));
+    }
+    const res = await fetch(`${baseUrl}${path}?${params.toString()}`, {
+      headers,
+      credentials: 'include',
+    });
+    if (!res?.ok) break;
+    const data = (await res.json()) as Record<string, unknown>;
+    if (typeof data.serverTime === 'string' && data.serverTime) {
+      latestServerTime = data.serverTime;
+    }
+    const pageItems = data[dataKey];
+    if (Array.isArray(pageItems)) {
+      items.push(...(pageItems as T[]));
+    }
+    if (Array.isArray(data.deletedIds)) {
+      deletedIds.push(...(data.deletedIds as Array<string | number>));
+    }
+    const nextCursor = data.nextCursor as SyncCursor | undefined;
+    if (
+      data.hasMore !== true ||
+      !nextCursor ||
+      typeof nextCursor.since !== 'string' ||
+      (nextCursor.since === cursorSince && String(nextCursor.lastId ?? '') === String(cursorLastId))
+    ) {
+      break;
+    }
+    cursorSince = nextCursor.since;
+    cursorLastId = nextCursor.lastId ?? '';
+  }
+
+  return { items, deletedIds, serverTime: latestServerTime };
+}
 
 export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
   const userRole = useStore((state: AppState) => state.currentUser?.role?.name || '');
@@ -86,19 +139,25 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
 
-        const [assetsRes, loansRes, expRes, tplRes, suppRes, poRes, invRes] = await Promise.all([
-          fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/expense-templates', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/purchase-orders', { headers, credentials: 'include' }).catch(
-            () => null
-          ),
-          fetch(getApiBase() + '/api/supplier-invoices', { headers, credentials: 'include' }).catch(
-            () => null
-          ),
-        ]);
+        const [assetsRes, loansRes, expRes, tplRes, suppRes, poRes, invRes, healthRes] =
+          await Promise.all([
+            fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }),
+            fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }),
+            fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }),
+            fetch(getApiBase() + '/api/expense-templates', { headers, credentials: 'include' }),
+            fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
+            fetch(getApiBase() + '/api/purchase-orders', {
+              headers,
+              credentials: 'include',
+            }).catch(() => null),
+            fetch(getApiBase() + '/api/supplier-invoices', {
+              headers,
+              credentials: 'include',
+            }).catch(() => null),
+            fetch(getApiBase() + '/api/health', { headers, credentials: 'include' }).catch(
+              () => null
+            ),
+          ]);
 
         if (assetsRes.ok) {
           const payload = (await assetsRes.json()) as TreasuryBootstrap;
@@ -134,7 +193,15 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             await setSupplierInvoices(data.supplierInvoices);
           }
         }
-        lastSyncCursor = new Date().toISOString().replace('T', ' ').substring(0, 19);
+        let healthServerTime: string | undefined;
+        if (healthRes && healthRes.ok) {
+          const hData = (await healthRes.json().catch(() => null)) as {
+            serverTime?: string;
+          } | null;
+          if (hData?.serverTime) healthServerTime = hData.serverTime;
+        }
+        lastSyncCursor =
+          healthServerTime || new Date().toISOString().replace('T', ' ').substring(0, 19);
       } catch (e: unknown) {
         logger.error('Failed to fetch initial treasury/suppliers data', e);
       }
@@ -148,52 +215,63 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
 
         if (lastSyncCursor) {
-          const qs = `?since=${encodeURIComponent(lastSyncCursor)}&limit=500`;
-          const requests: Promise<Response | null>[] = [
-            fetch(getApiBase() + `/api/sync/products${qs}`, { headers, credentials: 'include' }),
-            fetch(getApiBase() + `/api/sync/suppliers${qs}`, { headers, credentials: 'include' }),
-            fetch(getApiBase() + `/api/sync/customers${qs}`, { headers, credentials: 'include' }),
+          const baseUrl = getApiBase();
+          const [prodDelta, suppDelta, custDelta, docDelta, ledDelta] = await Promise.all([
+            fetchSyncResourcePages<Product>(
+              baseUrl,
+              '/api/sync/products',
+              lastSyncCursor,
+              headers,
+              'products'
+            ),
+            fetchSyncResourcePages<Supplier>(
+              baseUrl,
+              '/api/sync/suppliers',
+              lastSyncCursor,
+              headers,
+              'suppliers'
+            ),
+            fetchSyncResourcePages<Customer>(
+              baseUrl,
+              '/api/sync/customers',
+              lastSyncCursor,
+              headers,
+              'customers'
+            ),
             !isCashierOnly
-              ? fetch(getApiBase() + `/api/sync/documents${qs}`, {
+              ? fetchSyncResourcePages<ErpDocument>(
+                  baseUrl,
+                  '/api/sync/documents',
+                  lastSyncCursor,
                   headers,
-                  credentials: 'include',
-                })
+                  'documents'
+                )
               : Promise.resolve(null),
             isAdminOnly
-              ? fetch(getApiBase() + `/api/sync/ledger${qs}`, { headers, credentials: 'include' })
+              ? fetchSyncResourcePages<LedgerEntry>(
+                  baseUrl,
+                  '/api/sync/ledger',
+                  lastSyncCursor,
+                  headers,
+                  'ledger'
+                )
               : Promise.resolve(null),
-          ];
-          const [prodRes, suppRes, custRes, docRes, ledRes] = await Promise.all(requests);
-          if (prodRes?.ok) {
-            const d = (await prodRes.json()) as { products?: Product[]; serverTime?: string };
-            if (Array.isArray(d.products) && d.products.length > 0) {
-              await updateProductsDelta(d.products);
-            }
-            if (d.serverTime) lastSyncCursor = d.serverTime;
+          ]);
+          if (prodDelta.items.length > 0 || prodDelta.deletedIds.length > 0) {
+            await updateProductsDelta(prodDelta.items, prodDelta.deletedIds);
           }
-          if (suppRes?.ok) {
-            const d = (await suppRes.json()) as { suppliers?: Supplier[] };
-            if (Array.isArray(d.suppliers) && d.suppliers.length > 0) {
-              await mergeSuppliersDelta(d.suppliers);
-            }
+          if (prodDelta.serverTime) lastSyncCursor = prodDelta.serverTime;
+          if (suppDelta.items.length > 0 || suppDelta.deletedIds.length > 0) {
+            await mergeSuppliersDelta(suppDelta.items, suppDelta.deletedIds);
           }
-          if (custRes?.ok) {
-            const d = (await custRes.json()) as { customers?: Customer[] };
-            if (Array.isArray(d.customers) && d.customers.length > 0) {
-              await mergeCustomersDelta(d.customers);
-            }
+          if (custDelta.items.length > 0 || custDelta.deletedIds.length > 0) {
+            await mergeCustomersDelta(custDelta.items, custDelta.deletedIds);
           }
-          if (docRes?.ok) {
-            const d = (await docRes.json()) as { documents?: ErpDocument[] };
-            if (Array.isArray(d.documents) && d.documents.length > 0) {
-              await mergeDocumentsDelta(d.documents);
-            }
+          if (docDelta && docDelta.items.length > 0) {
+            await mergeDocumentsDelta(docDelta.items);
           }
-          if (ledRes?.ok) {
-            const d = (await ledRes.json()) as { ledger?: LedgerEntry[] };
-            if (Array.isArray(d.ledger) && d.ledger.length > 0) {
-              await mergeLedgerDelta(d.ledger);
-            }
+          if (ledDelta && ledDelta.items.length > 0) {
+            await mergeLedgerDelta(ledDelta.items);
           }
         } else {
           const [prodRes, suppRes] = await Promise.all([

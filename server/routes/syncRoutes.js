@@ -39,6 +39,9 @@ router.get('/sync/products', requireRole('admin', 'manager', 'cashier'), (req, r
         .all(limit);
     }
 
+    const activeProducts = rows.filter(r => r.status !== 'deleted');
+    const deletedIds = rows.filter(r => r.status === 'deleted').map(r => r.id);
+
     const lastItem = rows[rows.length - 1];
     const nextSince = lastItem ? lastItem.updated_at : since;
     const nextLastId = lastItem ? lastItem.id : lastId;
@@ -49,7 +52,8 @@ router.get('/sync/products', requireRole('admin', 'manager', 'cashier'), (req, r
       count: rows.length,
       hasMore,
       nextCursor: { since: nextSince, lastId: nextLastId },
-      products: rows,
+      products: activeProducts,
+      deletedIds,
     });
   } catch (e) {
     console.error('[sync/products]', e);
@@ -86,6 +90,11 @@ router.get('/sync/suppliers', requireRole('admin', 'manager', 'cashier'), (req, 
         .all(limit);
     }
 
+    const isDeletedSupplier = r =>
+      r.isArchived === 1 || r.status === 'archived' || r.status === 'deleted';
+    const activeSuppliers = rows.filter(r => !isDeletedSupplier(r));
+    const deletedIds = rows.filter(isDeletedSupplier).map(r => r.id);
+
     const lastItem = rows[rows.length - 1];
     const nextSince = lastItem ? lastItem.updated_at : since;
     const nextLastId = lastItem ? lastItem.id : lastId;
@@ -96,7 +105,8 @@ router.get('/sync/suppliers', requireRole('admin', 'manager', 'cashier'), (req, 
       count: rows.length,
       hasMore,
       nextCursor: { since: nextSince, lastId: nextLastId },
-      suppliers: rows,
+      suppliers: activeSuppliers,
+      deletedIds,
     });
   } catch (e) {
     console.error('[sync/suppliers]', e);
@@ -133,6 +143,10 @@ router.get('/sync/customers', requireRole('admin', 'manager', 'cashier'), (req, 
         .all(limit);
     }
 
+    const isDeletedCustomer = r => r.status === 'archived' || r.status === 'deleted';
+    const activeCustomers = rows.filter(r => !isDeletedCustomer(r)).map(formatCustomerForSync);
+    const deletedIds = rows.filter(isDeletedCustomer).map(r => r.id);
+
     const lastItem = rows[rows.length - 1];
     const nextSince = lastItem ? lastItem.updated_at : since;
     const nextLastId = lastItem ? lastItem.id : lastId;
@@ -143,7 +157,8 @@ router.get('/sync/customers', requireRole('admin', 'manager', 'cashier'), (req, 
       count: rows.length,
       hasMore,
       nextCursor: { since: nextSince, lastId: nextLastId },
-      customers: rows.map(formatCustomerForSync),
+      customers: activeCustomers,
+      deletedIds,
     });
   } catch (e) {
     console.error('[sync/customers]', e);

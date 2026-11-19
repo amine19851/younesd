@@ -54,40 +54,68 @@ export const useCatalogStore = create<CatalogState>()(
 
         set({ isLoading: true });
         try {
-          const endpoint = `${serverUrl.replace(/\/+$/, '')}/api/mobile/pull?limit=2000`;
-          const res = await fetch(endpoint, {
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${apiToken.trim()}`,
-              'x-device-id': deviceId || 'device-expo-mobile',
-              'x-device-token': apiToken.trim(),
-            },
-          });
+          const baseUrl = serverUrl.replace(/\/+$/, '');
+          const authHeaders = {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiToken.trim()}`,
+            'x-device-id': deviceId || 'device-expo-mobile',
+            'x-device-token': apiToken.trim(),
+          };
+          const allProducts: CatalogProduct[] = [];
+          let nextSince = '';
+          let nextLastId: string | number | undefined = undefined;
+          const MAX_PAGES = 100;
 
-          if (!res.ok) {
-            set({ isLoading: false });
-            return {
-              success: false,
-              count: 0,
-              error: `فشل السحب من الخادم (HTTP ${res.status})`,
-            };
+          for (let page = 0; page < MAX_PAGES; page++) {
+            const params = new URLSearchParams({ limit: '2000' });
+            if (page > 0 && nextSince) {
+              params.set('since', nextSince);
+              if (nextLastId !== undefined && nextLastId !== null && nextLastId !== 0) {
+                params.set('last_id', String(nextLastId));
+              }
+            }
+            const endpoint = `${baseUrl}/api/mobile/pull?${params.toString()}`;
+            const res = await fetch(endpoint, { method: 'GET', headers: authHeaders });
+
+            if (!res.ok) {
+              set({ isLoading: false });
+              return {
+                success: false,
+                count: 0,
+                error: `فشل السحب من الخادم (HTTP ${res.status})`,
+              };
+            }
+
+            const body = (await res.json().catch(() => null)) as {
+              hasMore?: boolean;
+              nextCursor?: { since?: string; lastId?: string | number };
+              products?: CatalogProduct[];
+              data?: { products?: CatalogProduct[] };
+            } | null;
+
+            const pageProducts = Array.isArray(body?.data?.products)
+              ? body.data.products
+              : Array.isArray(body?.products)
+                ? body.products
+                : [];
+            allProducts.push(...pageProducts);
+
+            const cursor = body?.nextCursor;
+            if (
+              body?.hasMore !== true ||
+              !cursor ||
+              typeof cursor.since !== 'string' ||
+              (cursor.since === nextSince && String(cursor.lastId ?? '') === String(nextLastId ?? ''))
+            ) {
+              break;
+            }
+            nextSince = cursor.since;
+            nextLastId = cursor.lastId;
           }
 
-          const body = (await res.json().catch(() => null)) as {
-            products?: CatalogProduct[];
-            data?: { products?: CatalogProduct[] };
-          } | null;
-
-          const products = Array.isArray(body?.data?.products)
-            ? body.data.products
-            : Array.isArray(body?.products)
-              ? body.products
-              : [];
-          get().setProducts(products);
-
+          get().setProducts(allProducts);
           set({ isLoading: false });
-          return { success: true, count: products.length };
+          return { success: true, count: allProducts.length };
         } catch (err: unknown) {
           set({ isLoading: false });
           const msg = err instanceof Error ? err.message : 'تعذر الاتصال بالخادم';

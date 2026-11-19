@@ -15,6 +15,10 @@ const {
   recordInventoryVarianceDocAndLedger,
   hasTable,
 } = require('../services/inventoryAdjustmentLedger');
+const {
+  upsertDirectProductBatch,
+  deleteDirectProductBatch,
+} = require('../services/batchStockService');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 
 function syncProductBatches(
@@ -607,64 +611,33 @@ router.post(
     if (!batchNo || !expiryDate) {
       return res.status(400).json({ error: 'batchNo and expiryDate are required' });
     }
-    const loc = location === 'warehouse' ? 'warehouse' : 'shop';
-    const qtyVal = parseFloat(qty) || 0;
-    const qtyCents = Math.round(qtyVal * 100);
-    const costCents = Math.round((parseFloat(cost) || 0) * 100);
+    const qtyVal = qty === undefined || qty === null || qty === '' ? 0 : Number(qty);
+    if (!Number.isFinite(qtyVal) || qtyVal < 0) {
+      return res.status(400).json({ error: 'qty must be a valid non-negative number' });
+    }
+    const costVal = Number(cost) || 0;
 
-    let batches = [];
-    let updatedProduct = null;
-    let notFound = false;
-    db.transaction(() => {
-      const product = db.prepare('SELECT id FROM products WHERE id = ?').get(id);
-      if (!product) {
-        notFound = true;
-        return;
-      }
-
-      const existing = db
-        .prepare(
-          "SELECT id FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
-        )
-        .get(id, batchNo, loc);
-
-      if (existing) {
-        db.prepare(
-          'UPDATE product_batches SET quantityCents = ?, expiryDate = ?, location = ? WHERE id = ?'
-        ).run(qtyCents, expiryDate, loc, existing.id);
-      } else {
-        const batchId = 'BATCH-' + crypto.randomUUID();
-        db.prepare(
-          `
-          INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `
-        ).run(batchId, id, batchNo, loc, expiryDate, qtyCents, costCents, new Date().toISOString());
-      }
-
-      batches = db
-        .prepare(
-          "SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC"
-        )
-        .all(id)
-        .map(b => ({
-          batchNo: b.batchNo,
-          qty: b.qtyCents / 100,
-          expiryDate: b.expiryDate,
-          ...(b.location !== 'shop' ? { location: b.location } : {}),
-        }));
-      db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
-        JSON.stringify(batches),
-        id
-      );
-      updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-    })();
+    const { notFound, batches, updatedProduct, varianceDoc } = upsertDirectProductBatch(db, {
+      productId: id,
+      batchNo,
+      expiryDate,
+      qtyVal,
+      costVal,
+      location,
+      actor: req.user?.username || 'system',
+      actorId: req.user?.id ?? null,
+    });
 
     if (notFound) {
       return res.status(404).json({ error: 'Product not found' });
     }
     if (updatedProduct) {
       io.emit('products_delta', [updatedProduct]);
+    }
+    io.emit('stock_ledger_updated', true);
+    if (varianceDoc?.docId) {
+      emitDocumentsDelta(io, db, [varianceDoc.docId]);
+      emitLedgerDelta(io, db, varianceDoc.docId);
     }
     res.json({ success: true, batches, product: updatedProduct });
   })
@@ -677,51 +650,25 @@ router.delete(
   asyncHandler(async (req, res) => {
     const { id, batchNo } = req.params;
     const targetLocation = req.query?.location;
-    let batches = [];
-    let updatedProduct = null;
-    let notFound = false;
 
-    db.transaction(() => {
-      const product = db.prepare('SELECT id FROM products WHERE id = ?').get(id);
-      if (!product) {
-        notFound = true;
-        return;
-      }
-
-      if (targetLocation === 'shop' || targetLocation === 'warehouse') {
-        db.prepare(
-          "DELETE FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
-        ).run(id, batchNo, targetLocation);
-      } else {
-        db.prepare('DELETE FROM product_batches WHERE productId = ? AND batchNumber = ?').run(
-          id,
-          batchNo
-        );
-      }
-
-      batches = db
-        .prepare(
-          "SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC"
-        )
-        .all(id)
-        .map(b => ({
-          batchNo: b.batchNo,
-          qty: b.qtyCents / 100,
-          expiryDate: b.expiryDate,
-          ...(b.location !== 'shop' ? { location: b.location } : {}),
-        }));
-      db.prepare('UPDATE products SET expiryBatches = ? WHERE id = ?').run(
-        JSON.stringify(batches),
-        id
-      );
-      updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-    })();
+    const { notFound, batches, updatedProduct, varianceDoc } = deleteDirectProductBatch(db, {
+      productId: id,
+      batchNo,
+      targetLocation,
+      actor: req.user?.username || 'system',
+      actorId: req.user?.id ?? null,
+    });
 
     if (notFound) {
       return res.status(404).json({ error: 'Product not found' });
     }
     if (updatedProduct) {
       io.emit('products_delta', [updatedProduct]);
+    }
+    io.emit('stock_ledger_updated', true);
+    if (varianceDoc?.docId) {
+      emitDocumentsDelta(io, db, [varianceDoc.docId]);
+      emitLedgerDelta(io, db, varianceDoc.docId);
     }
     res.json({ success: true, batches, product: updatedProduct });
   })

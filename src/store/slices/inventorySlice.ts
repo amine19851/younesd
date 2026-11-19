@@ -70,13 +70,18 @@ export const createInventorySlice: StateCreator<
     await db.products.delete(id as never);
   },
 
-  updateProductsDelta: async (changedProducts: Partial<Product>[]) => {
-    const newProducts = [...get().products];
+  updateProductsDelta: async (
+    changedProducts: Partial<Product>[],
+    deletedIds: Array<string | number> = []
+  ) => {
+    const delSet = new Set(deletedIds.map(String));
+    const newProducts = get().products.filter(p => !delSet.has(String(p.id)));
     const dbUpdates: Product[] = [];
 
     changedProducts.forEach((changed: Partial<Product>) => {
       if (!changed) return;
       const parsedProduct = parseProduct(changed) as Product;
+      if (delSet.has(String(parsedProduct.id))) return;
 
       const index = newProducts.findIndex((p: Product) => p.id === parsedProduct.id);
       if (index !== -1) {
@@ -91,6 +96,14 @@ export const createInventorySlice: StateCreator<
 
     if (dbUpdates.length > 0) {
       await safeBulkPut(db.products, dbUpdates, 'updating delta to Dexie');
+    }
+    if (deletedIds.length > 0 && typeof db.products.delete === 'function') {
+      await Promise.all(
+        deletedIds.map(id => {
+          const numId = Number(id);
+          return db.products.delete((Number.isInteger(numId) ? numId : id) as never);
+        })
+      );
     }
   },
 

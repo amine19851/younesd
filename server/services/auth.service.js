@@ -2,6 +2,7 @@ const argon2 = require('argon2');
 const crypto = require('crypto');
 const { revokeUserSessions } = require('./session.service');
 const { validateNewPin, isWeakPin } = require('./pinPolicy');
+const { hasColumn } = require('./inventoryAdjustmentLedger');
 
 /**
  * @contract Verifies a cashier PIN against the stored argon2 hash.
@@ -38,6 +39,22 @@ function loadUserById(db, userId) {
       permissions,
     },
   };
+}
+
+function isActiveOwnerById(db, userId) {
+  if (userId === undefined || userId === null) return { ok: false, code: 'OWNER_INELIGIBLE' };
+  const row = db
+    .prepare(
+      `SELECT u.id, u.full_name, u.is_active, r.name as role_name
+       FROM users u
+       JOIN roles r ON u.role_id = r.id
+       WHERE u.id = ? AND r.name = 'admin' AND u.is_active = 1`
+    )
+    .get(userId);
+  if (!row) {
+    return { ok: false, code: 'OWNER_INELIGIBLE' };
+  }
+  return { ok: true, owner: { id: row.id, fullName: row.full_name, isActive: true } };
 }
 
 function getActiveOwner(db) {
@@ -130,11 +147,10 @@ async function changePin(
       throw new Error('STALE_CREDENTIALS');
     }
 
-    const updateRes = db
-      .prepare(
-        'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1'
-      )
-      .run(newHash, userId);
+    const updateSql = hasColumn(db, 'users', 'token_version')
+      ? 'UPDATE users SET pin_hash = ?, must_change_credentials = 0, token_version = COALESCE(token_version, 1) + 1 WHERE id = ? AND is_active = 1'
+      : 'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1';
+    const updateRes = db.prepare(updateSql).run(newHash, userId);
 
     if (updateRes.changes !== 1) {
       throw new Error('STALE_CREDENTIALS');
@@ -196,9 +212,9 @@ async function enrollRecoveryCode(db, userId, currentPin, ip = null) {
   // Snapshot of credentials actually verified by Argon2
   const verifiedPinHash = pinCheck.verifiedPinHash;
 
-  // Pre-check owner eligibility before hashing
-  const ownerCheck = getActiveOwner(db);
-  if (!ownerCheck.ok || ownerCheck.owner.id !== userId) {
+  // Pre-check owner eligibility (supports multi-owner shops by targeting explicit active admin userId)
+  const ownerCheck = isActiveOwnerById(db, userId);
+  if (!ownerCheck.ok) {
     return { ok: false, code: 'OWNER_INELIGIBLE' };
   }
 
@@ -226,8 +242,8 @@ async function enrollRecoveryCode(db, userId, currentPin, ip = null) {
       }
 
       // 2. Re-check active owner eligibility inside the write transaction
-      const liveOwner = getActiveOwner(db);
-      if (!liveOwner.ok || liveOwner.owner.id !== userId) {
+      const liveOwner = isActiveOwnerById(db, userId);
+      if (!liveOwner.ok) {
         throw new Error('OWNER_INELIGIBLE');
       }
 
@@ -291,7 +307,10 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
     // Legacy plain string hash
   }
 
-  const ownerResult = getActiveOwner(db);
+  const resolveRecoveryTargetOwner = () =>
+    boundOwnerId != null ? isActiveOwnerById(db, boundOwnerId) : getActiveOwner(db);
+
+  const ownerResult = resolveRecoveryTargetOwner();
   if (!ownerResult.ok) {
     return ownerResult;
   }
@@ -328,7 +347,7 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
       }
 
       // 2. Verify owner eligibility again inside transaction
-      const ownerNow = getActiveOwner(db);
+      const ownerNow = resolveRecoveryTargetOwner();
       if (!ownerNow.ok || ownerNow.owner.id !== owner.id) {
         throw new Error('OWNER_INELIGIBLE');
       }
@@ -345,12 +364,11 @@ async function recoverOwnerPin(db, recoveryCode, newPin, ip = null) {
         throw new Error('STALE_CREDENTIALS');
       }
 
-      // 4. Atomically update owner's PIN
-      const userUpdate = db
-        .prepare(
-          'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1'
-        )
-        .run(newHash, owner.id);
+      // 4. Atomically update owner's PIN and invalidate both sessions & JWT token_version
+      const recoverSql = hasColumn(db, 'users', 'token_version')
+        ? 'UPDATE users SET pin_hash = ?, must_change_credentials = 0, token_version = COALESCE(token_version, 1) + 1 WHERE id = ? AND is_active = 1'
+        : 'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1';
+      const userUpdate = db.prepare(recoverSql).run(newHash, owner.id);
 
       if (userUpdate.changes !== 1) {
         throw new Error('OWNER_INELIGIBLE');

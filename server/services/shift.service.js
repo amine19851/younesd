@@ -4,6 +4,7 @@ const { ShiftsRepository, ShiftAlreadyOpenError } = require('../repositories/shi
 const { postLedgerEntry } = require('./ledger.service');
 const { hasPermission } = require('./auth.service');
 const { parseCents, MAX_CENTS } = require('../lib/parseCents');
+const { hasTable } = require('./inventoryAdjustmentLedger');
 
 class InvalidAmountError extends Error {
   constructor(field, message = `Invalid amount for ${field}`) {
@@ -111,8 +112,41 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
 
   const clock = opts.clock ?? (() => new Date());
   const idGenerator = opts.idGenerator ?? randomUUID;
-  repo.recordCashEvent(idGenerator(), shiftId, type, parsed.value, reason, clock().toISOString());
-  return { ok: true };
+  const eventId = idGenerator();
+  const createdAt = clock().toISOString();
+  const docRef = `SHIFT-EVENT-${eventId}`;
+
+  db.transaction(() => {
+    repo.recordCashEvent(eventId, shiftId, type, parsed.value, reason, createdAt);
+
+    if (hasTable(db, 'ledger')) {
+      const isCashIn = type === 'cash_in';
+      const descPrefix = isCashIn ? 'إيداع نقدي بالوردية' : 'سحب نقدي من الوردية';
+      const description = reason ? `${descPrefix}: ${reason}` : descPrefix;
+      postLedgerEntry(
+        db,
+        [
+          {
+            account: 'Cash',
+            debitCents: isCashIn ? parsed.value : 0,
+            creditCents: isCashIn ? 0 : parsed.value,
+            documentRef: docRef,
+            description,
+          },
+          {
+            account: 'ShiftCashAdjustment',
+            debitCents: isCashIn ? 0 : parsed.value,
+            creditCents: isCashIn ? parsed.value : 0,
+            documentRef: docRef,
+            description,
+          },
+        ],
+        createdAt
+      );
+    }
+  })();
+
+  return { ok: true, eventId, documentRef: docRef };
 }
 
 /**

@@ -185,7 +185,7 @@ describe('Users API (usersRoutes)', () => {
       // In auth test middleware, uid = 999
       const setup = await request(app).post('/api/users').send({
         username: 'selfuser',
-        password: '123',
+        password: 'selfuser-pass-123',
       });
 
       // Temporary inject UID 999 for test logic matching
@@ -196,6 +196,27 @@ describe('Users API (usersRoutes)', () => {
       expect(res.body.error).toBe('Cannot delete your own account');
 
       db.prepare('DELETE FROM users WHERE id = 999').run();
+    });
+
+    it('[F-13] POST /api/users and PUT /api/users/:id reject passwords shorter than 8 characters', async () => {
+      const shortCreate = await request(app).post('/api/users').send({
+        username: 'shortpw_u',
+        password: '123',
+      });
+      expect(shortCreate.status).toBe(400);
+      expect(shortCreate.body.code).toBe('PASSWORD_TOO_SHORT');
+
+      const validCreate = await request(app).post('/api/users').send({
+        username: 'validpw_u',
+        password: 'validPassword123',
+      });
+      expect(validCreate.status).toBe(200);
+
+      const shortUpdate = await request(app)
+        .put(`/api/users/${validCreate.body.id}`)
+        .send({ new_password: 'short' });
+      expect(shortUpdate.status).toBe(400);
+      expect(shortUpdate.body.code).toBe('PASSWORD_TOO_SHORT');
     });
   });
 });

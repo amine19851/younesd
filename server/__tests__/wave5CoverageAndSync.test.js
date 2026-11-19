@@ -412,5 +412,49 @@ describe('Wave 5 Backend Sync, Mobile Routes & Suspended Carts Coverage', () => 
       const txFlat = await request(app).get('/api/transactions').set('x-test-role', 'manager');
       expect(txFlat.status).toBe(200);
     });
+
+    it('[F-10] separates soft-deleted/archived products, customers, and suppliers into deletedIds on /api/sync/*', async () => {
+      const uniqueTs = Date.now();
+      const delProdId = db
+        .prepare(
+          `INSERT INTO products (name, barcode, buyPrice, sellPrice, buyPriceCents, sellPriceCents, shopStock, status, updated_at)
+           VALUES (?, ?, 10, 20, 1000, 2000, 0, 'deleted', datetime('now'))`
+        )
+        .run(`Deleted Sync Item ${uniqueTs}`, `BAR-DEL-${uniqueTs}`).lastInsertRowid;
+
+      const archCustId = db
+        .prepare(
+          `INSERT INTO customers (name, phone, status, updated_at)
+           VALUES (?, ?, 'archived', datetime('now'))`
+        )
+        .run(`Archived Client ${uniqueTs}`, `0555${String(uniqueTs).slice(-6)}`).lastInsertRowid;
+
+      const archSupId = `sup-arch-${uniqueTs}`;
+      db.prepare(
+        `INSERT INTO suppliers (id, name, isArchived, updated_at)
+         VALUES (?, ?, 1, datetime('now'))`
+      ).run(archSupId, `Archived Supplier ${uniqueTs}`);
+
+      const prodRes = await request(app)
+        .get('/api/sync/products?since=2020-01-01&limit=500')
+        .set('x-test-role', 'cashier');
+      expect(prodRes.status).toBe(200);
+      expect(prodRes.body.deletedIds).toContain(Number(delProdId));
+      expect(prodRes.body.products.some(p => Number(p.id) === Number(delProdId))).toBe(false);
+
+      const custRes = await request(app)
+        .get('/api/sync/customers?since=2020-01-01&limit=500')
+        .set('x-test-role', 'cashier');
+      expect(custRes.status).toBe(200);
+      expect(custRes.body.deletedIds).toContain(Number(archCustId));
+      expect(custRes.body.customers.some(c => Number(c.id) === Number(archCustId))).toBe(false);
+
+      const supRes = await request(app)
+        .get('/api/sync/suppliers?since=2020-01-01&limit=500')
+        .set('x-test-role', 'cashier');
+      expect(supRes.status).toBe(200);
+      expect(supRes.body.deletedIds).toContain(archSupId);
+      expect(supRes.body.suppliers.some(s => s.id === archSupId)).toBe(false);
+    });
   });
 });
