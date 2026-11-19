@@ -40,7 +40,10 @@ export const pushUnsyncedItems = async () => {
           entity_id: item.barcode,
           action: 'INSERT',
           payload: { counted: item.quantity },
-          created_at: Math.floor(Date.now() / 1000),
+          created_at:
+            item.timestamp && Number.isFinite(Date.parse(item.timestamp))
+              ? Math.floor(Date.parse(item.timestamp) / 1000)
+              : Math.floor(Date.now() / 1000),
         })),
       }),
     });

@@ -487,6 +487,7 @@ export type PendingMobileCount = {
   product_name?: string;
   current_stock?: number;
   counted_quantity: number;
+  baseline_stock?: number | null;
   status: 'pending' | 'approved' | 'rejected';
   created_at: number;
 };
@@ -494,10 +495,10 @@ export type PendingMobileCount = {
 export const MobileAPI = {
   getPendingCounts: () =>
     apiFetch<{ success: boolean; counts: PendingMobileCount[] }>('/api/mobile/counts/pending'),
-  approveCount: (id: number | string) =>
+  approveCount: (id: number | string, opts?: { force?: boolean }) =>
     apiFetch<{ success: boolean; approved: boolean; newStock: number; product?: Product }>(
       `/api/mobile/counts/${id}/approve`,
-      { method: 'POST' }
+      opts?.force ? { method: 'POST', body: JSON.stringify({ force: true }) } : { method: 'POST' }
     ),
   rejectCount: (id: number | string) =>
     apiFetch<{ success: boolean; rejected: boolean }>(`/api/mobile/counts/${id}/reject`, {

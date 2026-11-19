@@ -100,3 +100,4 @@ run_retool_architect.bat
 !scripts/prepare-desktop-bin.mjs
 !electron-secret-helper.cjs
 !scripts/smoke-packaged-desktop.mjs
+!scripts/check-security.mjs

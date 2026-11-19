@@ -264,4 +264,117 @@ describe('Characterization: Composite Product Sales and Returns', () => {
     expect(ctrlLedgerRows[0].product_id).toBe(controlProdId);
     expect(ctrlLedgerRows[0].qty_change).toBe(1);
   });
+
+  it('[F-04] composite product partial returns after recipe & price mutation restore sale-time components cleanly', async () => {
+    // Seed a third component C that will replace the recipe AFTER the sale
+    const compCId = db
+      .prepare(
+        `INSERT INTO products (name, barcode, buyPrice, sellPrice, buyPriceCents, sellPriceCents, shopStock, warehouseStock)
+         VALUES ('Component C', 'BAR-CC-NEW', 40, 60, 4000, 6000, 30, 0)`
+      )
+      .run().lastInsertRowid;
+
+    // 1. Sell 2 units of Bundle Pack (at sale time: 2 x Comp A @10 + 3 x Comp B @15)
+    // Current stock: compA=10 -> 6, compB=20 -> 14, compC=30
+    const saleRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        cart: [{ id: bundleId, qty: 2 }],
+        paymentMethod: 'cash',
+        amountPaid: 240,
+        idempotencyKey: 'comp-snap-sale-1',
+      }),
+    });
+    expect(saleRes.status).toBe(200);
+    const saleDocId = (await saleRes.json()).document.id;
+
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compAId).shopStock).toBe(
+      6
+    );
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compBId).shopStock).toBe(
+      14
+    );
+
+    // 2. Mutate Bundle Pack recipe -> completely different recipe using Comp C (10 x Comp C) + mutate Comp A buyPrice
+    const putBundleRes = await fetch(`${baseUrl}/api/products/${bundleId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        name: 'Bundle Pack Rebuilt',
+        barcode: 'BAR-BNDL-1',
+        buyPrice: 400,
+        sellPrice: 600,
+        shopStock: 0,
+        metadata: {
+          isComposite: true,
+          components: [{ productId: compCId, quantity: 10 }],
+        },
+      }),
+    });
+    expect(putBundleRes.status).toBe(200);
+
+    db.prepare('UPDATE products SET buyPrice = 50, buyPriceCents = 5000 WHERE id = ?').run(compAId);
+
+    // 3. Partial return #1 (1 bundle) -> MUST restore sale-time 2 x Comp A + 3 x Comp B, NEVER Comp C!
+    const ret1Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleDocId,
+        items: [{ productId: bundleId, returnQty: 1 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'comp-snap-ret-1',
+      }),
+    });
+    expect(ret1Res.status).toBe(200);
+    const ret1Body = await ret1Res.json();
+
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compAId).shopStock).toBe(
+      8
+    );
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compBId).shopStock).toBe(
+      17
+    );
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compCId).shopStock).toBe(
+      30
+    );
+
+    // stock_ledger records historical valuationRateCents (1000 for Comp A, 1500 for Comp B)
+    const r1Ledger = db
+      .prepare(
+        'SELECT product_id, qty_change, valuationRateCents FROM stock_ledger WHERE voucher_ref = ?'
+      )
+      .all(ret1Body.document.id);
+    expect(r1Ledger.find(r => r.product_id === compAId)).toMatchObject({
+      qty_change: 2,
+      valuationRateCents: 1000,
+    });
+    expect(r1Ledger.find(r => r.product_id === compBId)).toMatchObject({
+      qty_change: 3,
+      valuationRateCents: 1500,
+    });
+
+    // 4. Partial return #2 (remaining 1 bundle) -> verifies consecutive partial composite returns pass validation
+    const ret2Res = await fetch(`${baseUrl}/api/returns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        originalDocId: saleDocId,
+        items: [{ productId: bundleId, returnQty: 1 }],
+        refundMethod: 'cash',
+        idempotencyKey: 'comp-snap-ret-2',
+      }),
+    });
+    expect(ret2Res.status).toBe(200);
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compAId).shopStock).toBe(
+      10
+    );
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compBId).shopStock).toBe(
+      20
+    );
+    expect(db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compCId).shopStock).toBe(
+      30
+    );
+  });
 });

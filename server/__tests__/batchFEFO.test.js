@@ -199,4 +199,101 @@ describe('Product Batches & FEFO', () => {
     expect(validBatch.quantityCents).toBe(200); // 500 - 300 = 200 deducted from valid batch
     expect(expiredBatch.quantityCents).toBe(500); // Expired batch was NOT deducted!
   });
+
+  it('[F-03] restoreBatchFEFO tracks priorRestoredQty across consecutive partial returns without over-restoring Batch 1', () => {
+    const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService');
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, location, createdAt)
+       VALUES ('B-EARLY', 1, 'LOT-EARLY', '2027-01-01', 400, 1000, 'shop', datetime('now'))`
+    ).run();
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, location, createdAt)
+       VALUES ('B-LATE', 1, 'LOT-LATE', '2027-06-01', 300, 1200, 'shop', datetime('now'))`
+    ).run();
+
+    // Deduct 5 units -> takes 4 from B-EARLY (400c) and 1 from B-LATE (100c)
+    const allocs = deductBatchFEFO(db, 1, 5, { location: 'shop' });
+    expect(allocs.map(a => ({ id: a.batchId, qtyCents: a.qtyCents }))).toEqual([
+      { id: 'B-EARLY', qtyCents: 400 },
+      { id: 'B-LATE', qtyCents: 100 },
+    ]);
+    expect(
+      db.prepare('SELECT quantityCents FROM product_batches WHERE id = ?').get('B-EARLY')
+        .quantityCents
+    ).toBe(0);
+    expect(
+      db.prepare('SELECT quantityCents FROM product_batches WHERE id = ?').get('B-LATE')
+        .quantityCents
+    ).toBe(200);
+
+    // Partial return #1: 2 units (priorRestoredQty = 0) -> B-EARLY: +2 (200c), B-LATE: 200c
+    restoreBatchFEFO(db, 1, 2, allocs, { location: 'shop', priorRestoredQty: 0 });
+    expect(
+      db.prepare('SELECT quantityCents FROM product_batches WHERE id = ?').get('B-EARLY')
+        .quantityCents
+    ).toBe(200);
+    expect(
+      db.prepare('SELECT quantityCents FROM product_batches WHERE id = ?').get('B-LATE')
+        .quantityCents
+    ).toBe(200);
+
+    // Partial return #2: 2 units (priorRestoredQty = 2) -> B-EARLY reaches cap 4 (400c), NEVER 5
+    restoreBatchFEFO(db, 1, 2, allocs, { location: 'shop', priorRestoredQty: 2 });
+    expect(
+      db.prepare('SELECT quantityCents FROM product_batches WHERE id = ?').get('B-EARLY')
+        .quantityCents
+    ).toBe(400);
+    expect(
+      db.prepare('SELECT quantityCents FROM product_batches WHERE id = ?').get('B-LATE')
+        .quantityCents
+    ).toBe(200);
+
+    // Partial return #3: 1 unit (priorRestoredQty = 4) -> skips filled B-EARLY, restores 1 to B-LATE (300c)
+    restoreBatchFEFO(db, 1, 1, allocs, { location: 'shop', priorRestoredQty: 4 });
+    expect(
+      db.prepare('SELECT quantityCents FROM product_batches WHERE id = ?').get('B-EARLY')
+        .quantityCents
+    ).toBe(400);
+    expect(
+      db.prepare('SELECT quantityCents FROM product_batches WHERE id = ?').get('B-LATE')
+        .quantityCents
+    ).toBe(300);
+  });
+
+  it('[F-09] restoreBatchFEFO does not swallow real SQL constraint errors when product_batches exists', () => {
+    const { restoreBatchFEFO } = require('../services/fefoService');
+    db.exec(`
+      CREATE TRIGGER trg_test_abort_batch_update
+      BEFORE UPDATE ON product_batches
+      BEGIN
+        SELECT RAISE(ABORT, 'SIMULATED_BATCH_WRITE_ERROR');
+      END;
+    `);
+    try {
+      db.prepare(
+        `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, location, createdAt)
+         VALUES ('B-ERR', 1, 'LOT-ERR', '2028-01-01', 200, 1000, 'shop', datetime('now'))`
+      ).run();
+
+      expect(() =>
+        restoreBatchFEFO(
+          db,
+          1,
+          1,
+          [
+            {
+              batchId: 'B-ERR',
+              batchNumber: 'LOT-ERR',
+              expiryDate: '2028-01-01',
+              location: 'shop',
+              qtyCents: 200,
+            },
+          ],
+          { location: 'shop' }
+        )
+      ).toThrow(/SIMULATED_BATCH_WRITE_ERROR/);
+    } finally {
+      db.exec('DROP TRIGGER IF EXISTS trg_test_abort_batch_update');
+    }
+  });
 });

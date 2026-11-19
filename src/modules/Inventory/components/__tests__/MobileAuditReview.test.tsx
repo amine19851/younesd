@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
@@ -19,6 +20,7 @@ vi.mock('../../../../shared/notify', () => ({
     success: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
+    warning: vi.fn(),
     confirm: vi.fn().mockResolvedValue(true),
   },
   notifyError: vi.fn(),
@@ -199,6 +201,29 @@ describe('MobileAuditReview UI Component', () => {
       expect(MobileAPI.approveCount).toHaveBeenCalledWith(101);
       expect(MobileAPI.approveCount).toHaveBeenCalledWith(102);
       expect(MobileAPI.approveCount).toHaveBeenCalledWith(103);
+    });
+  });
+
+  it('[F-02] handles 409 STALE_MOBILE_COUNT by prompting confirmation before force approve', async () => {
+    const staleErr = Object.assign(new Error('تعارض جرد الهاتف'), {
+      status: 409,
+      payload: { code: 'STALE_MOBILE_COUNT' },
+    });
+    vi.mocked(MobileAPI.approveCount)
+      .mockRejectedValueOnce(staleErr)
+      .mockResolvedValueOnce({ success: true, approved: true, newStock: 15 });
+
+    render(<MobileAuditReview lang="ar" />);
+    await waitFor(() => {
+      expect(screen.getByText('حليب معقم 1 لتر')).toBeDefined();
+    });
+
+    const approveButtons = screen.getAllByTitle('اعتماد القراءة وتحديث المخزون');
+    fireEvent.click(approveButtons[0]!);
+
+    await waitFor(() => {
+      expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(1, 101);
+      expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(2, 101, { force: true });
     });
   });
 });

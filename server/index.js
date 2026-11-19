@@ -1,4 +1,7 @@
-require('dotenv').config({ path: __dirname + '/.env' }); // 🔒 حماية المفاتيح السرية
+const { isTestEnvironment } = require('./lib/isTestEnvironment');
+if (!isTestEnvironment()) {
+  require('dotenv').config({ path: __dirname + '/.env' }); // 🔒 حماية المفاتيح السرية
+}
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -17,7 +20,7 @@ const io = socketService.getScopedIo();
 
 const { runBackup, startBackupSchedule } = require('./services/backupService');
 let backupScheduleTimer = null;
-if (process.env.NODE_ENV !== 'test') {
+if (!isTestEnvironment()) {
   backupScheduleTimer = startBackupSchedule();
 }
 

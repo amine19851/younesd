@@ -1,31 +1,34 @@
 const crypto = require('crypto');
+const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
 
 /**
  * Rebuild products.expiryBatches JSON mirror from live product_batches rows.
  */
 function syncProductExpiryBatchesMirror(dbInstance, productId) {
-  try {
-    const remainingBatches = dbInstance
-      .prepare(
-        `SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location
-         FROM product_batches
-         WHERE productId = ? AND quantityCents > 0
-         ORDER BY expiryDate ASC`
-      )
-      .all(productId)
-      .map(b => ({
-        batchNo: b.batchNo,
-        qty: b.qtyCents / 100,
-        expiryDate: b.expiryDate,
-        location: b.location,
-      }));
-    dbInstance
-      .prepare('UPDATE products SET expiryBatches = ? WHERE id = ?')
-      .run(JSON.stringify(remainingBatches), productId);
-    return remainingBatches;
-  } catch {
+  if (
+    !hasTable(dbInstance, 'product_batches') ||
+    !hasColumn(dbInstance, 'products', 'expiryBatches')
+  ) {
     return [];
   }
+  const remainingBatches = dbInstance
+    .prepare(
+      `SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location
+       FROM product_batches
+       WHERE productId = ? AND quantityCents > 0
+       ORDER BY expiryDate ASC`
+    )
+    .all(productId)
+    .map(b => ({
+      batchNo: b.batchNo,
+      qty: b.qtyCents / 100,
+      expiryDate: b.expiryDate,
+      location: b.location,
+    }));
+  dbInstance
+    .prepare('UPDATE products SET expiryBatches = ? WHERE id = ?')
+    .run(JSON.stringify(remainingBatches), productId);
+  return remainingBatches;
 }
 
 /**
@@ -37,6 +40,7 @@ function deductBatchFEFO(dbInstance, productId, qtyToDeduct, opts = {}) {
   const { allowExpired = false, location = null, batchNumber = null } = opts || {};
   const qtyStored = Math.round(Number(qtyToDeduct || 0) * 100);
   if (qtyStored <= 0) return [];
+  if (!hasTable(dbInstance, 'product_batches')) return [];
 
   let remaining = qtyStored;
   const conditions = ['productId = ?', 'quantityCents > 0'];
@@ -91,80 +95,86 @@ function deductBatchFEFO(dbInstance, productId, qtyToDeduct, opts = {}) {
 
 /**
  * Restore batch quantities on customer return or invoice cancellation.
- * Replays exact prior allocations first, then falls back to earliest active batch if legacy.
+ * Tracks priorRestoredQty across consecutive partial returns so earlier batches
+ * are skipped once already filled, preventing over-restoration beyond original deductions.
  */
 function restoreBatchFEFO(dbInstance, productId, qtyToRestore, allocations = [], opts = {}) {
-  const { location = 'shop' } = opts || {};
+  const { location = 'shop', priorRestoredQty = 0 } = opts || {};
   let remaining = Math.round(Number(qtyToRestore || 0) * 100);
   if (remaining <= 0) return;
+  if (!hasTable(dbInstance, 'product_batches')) return;
 
-  try {
-    const getById = dbInstance.prepare(
-      'SELECT id, batchNumber, expiryDate, location FROM product_batches WHERE id = ? AND productId = ?'
-    );
-    const getByNum = dbInstance.prepare(
-      `SELECT id FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?`
-    );
-    const addQtyById = dbInstance.prepare(
-      'UPDATE product_batches SET quantityCents = quantityCents + ? WHERE id = ?'
-    );
-    const insertBatch = dbInstance.prepare(
-      `INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt, location)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(productId, batchNumber, location) DO UPDATE SET quantityCents = quantityCents + excluded.quantityCents`
-    );
+  let skipRemaining = Math.max(0, Math.round(Number(priorRestoredQty || 0) * 100));
 
-    if (Array.isArray(allocations) && allocations.length > 0) {
-      for (const alloc of allocations) {
-        if (remaining <= 0) break;
-        const allocQtyCents = Math.round(Number(alloc?.qtyCents || 0));
-        if (allocQtyCents <= 0) continue;
-        const restoreCents = Math.min(remaining, allocQtyCents);
-        const loc = alloc.location || location || 'shop';
+  const getById = dbInstance.prepare(
+    'SELECT id FROM product_batches WHERE id = ? AND productId = ?'
+  );
+  const getByNum = dbInstance.prepare(
+    "SELECT id FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
+  );
+  const addQtyById = dbInstance.prepare(
+    'UPDATE product_batches SET quantityCents = quantityCents + ? WHERE id = ?'
+  );
+  const insertBatch = dbInstance.prepare(
+    'INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt, location) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  );
 
-        const existing =
-          (alloc.batchId && getById.get(alloc.batchId, productId)) ||
-          (alloc.batchNumber && getByNum.get(productId, alloc.batchNumber, loc));
+  const hasAllocations = Array.isArray(allocations) && allocations.length > 0;
+  if (hasAllocations) {
+    for (const alloc of allocations) {
+      if (remaining <= 0) break;
+      const allocQtyCents = Math.round(Number(alloc?.qtyCents || 0));
+      if (allocQtyCents <= 0) continue;
 
-        if (existing) {
-          addQtyById.run(restoreCents, existing.id);
-        } else if (alloc.batchNumber && alloc.expiryDate) {
-          insertBatch.run(
-            alloc.batchId || 'BATCH-' + crypto.randomUUID(),
-            productId,
-            alloc.batchNumber,
-            alloc.expiryDate,
-            restoreCents,
-            Math.round(Number(alloc.costCents || 0)),
-            new Date().toISOString(),
-            loc
-          );
-        } else {
-          continue;
-        }
-        remaining -= restoreCents;
+      let sliceAvailableCents = allocQtyCents;
+      if (skipRemaining > 0) {
+        const skipped = Math.min(skipRemaining, sliceAvailableCents);
+        skipRemaining -= skipped;
+        sliceAvailableCents -= skipped;
       }
-    }
+      if (sliceAvailableCents <= 0) continue;
 
-    if (remaining > 0) {
-      // Fallback for legacy sales that predated batchAllocations tracking
-      const targetBatch = dbInstance
-        .prepare(
-          `SELECT id FROM product_batches
-           WHERE productId = ? AND COALESCE(location, 'shop') = ?
-           ORDER BY CASE WHEN expiryDate >= date('now', 'localtime') THEN 0 ELSE 1 END ASC, expiryDate ASC
-           LIMIT 1`
-        )
-        .get(productId, location);
-      if (targetBatch) {
-        addQtyById.run(remaining, targetBatch.id);
+      const restoreCents = Math.min(remaining, sliceAvailableCents);
+      const loc = alloc.location || location || 'shop';
+
+      const existing =
+        (alloc.batchId && getById.get(alloc.batchId, productId)) ||
+        (alloc.batchNumber && getByNum.get(productId, alloc.batchNumber, loc));
+
+      if (existing) {
+        addQtyById.run(restoreCents, existing.id);
+      } else if (alloc.batchNumber && alloc.expiryDate) {
+        insertBatch.run(
+          alloc.batchId || 'BATCH-' + crypto.randomUUID(),
+          productId,
+          alloc.batchNumber,
+          alloc.expiryDate,
+          restoreCents,
+          Math.round(Number(alloc.costCents || 0)),
+          new Date().toISOString(),
+          loc
+        );
+      } else {
+        continue;
       }
+      remaining -= restoreCents;
     }
-
-    syncProductExpiryBatchesMirror(dbInstance, productId);
-  } catch {
-    /* ignore if schema not ready */
+  } else if (remaining > 0) {
+    // Fallback only for legacy sales that predated batchAllocations tracking
+    const targetBatch = dbInstance
+      .prepare(
+        `SELECT id FROM product_batches
+         WHERE productId = ? AND COALESCE(location, 'shop') = ?
+         ORDER BY CASE WHEN expiryDate >= date('now', 'localtime') THEN 0 ELSE 1 END ASC, expiryDate ASC
+         LIMIT 1`
+      )
+      .get(productId, location);
+    if (targetBatch) {
+      addQtyById.run(remaining, targetBatch.id);
+    }
   }
+
+  syncProductExpiryBatchesMirror(dbInstance, productId);
 }
 
 module.exports = {

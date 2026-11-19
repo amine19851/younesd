@@ -1,13 +1,13 @@
-require('dotenv').config();
+const { isTestEnvironment } = require('../lib/isTestEnvironment');
+if (!isTestEnvironment()) {
+  require('dotenv').config();
+}
 const crypto = require('crypto');
 
 function required(name) {
   const val = process.env[name];
   if (!val || String(val).trim() === '') {
-    if (
-      name === 'JWT_SECRET' &&
-      (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test')
-    ) {
+    if (name === 'JWT_SECRET' && (process.env.NODE_ENV === 'development' || isTestEnvironment())) {
       const generated = crypto.randomBytes(32).toString('hex');
       if (process.env.NODE_ENV !== 'test') {
         console.warn(

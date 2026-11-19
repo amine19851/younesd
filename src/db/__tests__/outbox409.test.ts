@@ -362,5 +362,109 @@ describe('OUTBOX-409-1: Checkout Business Rejection Preservation & Quarantine', 
       // Dropped as already processed idempotent duplicate
       expect(await db.outbox.count()).toBe(0);
     });
+
+    it('[F-01] quarantines 409 SHIFT_REQUIRED on /api/checkout instead of dropping offline sale', async () => {
+      vi.stubGlobal('navigator', { onLine: false });
+      await enqueue({
+        endpoint: '/api/checkout',
+        method: 'POST',
+        payload: samplePayload1,
+        idempotencyKey: 'idem-shift-required',
+      });
+
+      fetchMock.mockResolvedValueOnce({
+        status: 409,
+        ok: false,
+        json: async () => ({
+          code: 'SHIFT_REQUIRED',
+          error: 'يجب فتح وردية قبل إتمام عملية البيع',
+        }),
+      });
+
+      vi.stubGlobal('navigator', { onLine: true });
+      await flushOutbox();
+
+      const rows = await db.outbox.toArray();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.status).toBe('deadletter');
+      expect(rows[0]?.lastError).toContain('SHIFT_REQUIRED');
+      expect(rows[0]?.payload).toEqual(samplePayload1);
+    });
+
+    it('[F-01] rolls back optimistic cancel_invoice and quarantines on INVOICE_SHIFT_CLOSED / INVOICE_HAS_RETURNS', async () => {
+      vi.stubGlobal('navigator', { onLine: false });
+      await enqueue({
+        endpoint: '/api/invoices/inv-2/cancel',
+        method: 'POST',
+        payload: {},
+        idempotencyKey: 'idem-cancel-shift-closed',
+        rollback: {
+          type: 'cancel_invoice',
+          invoiceId: 'inv-2',
+          previousDocument: { status: 'posted' },
+        },
+      });
+      await enqueue({
+        endpoint: '/api/invoices/inv-3/cancel',
+        method: 'POST',
+        payload: {},
+        idempotencyKey: 'idem-cancel-has-returns',
+        rollback: {
+          type: 'cancel_invoice',
+          invoiceId: 'inv-3',
+          previousDocument: { status: 'posted' },
+        },
+      });
+
+      fetchMock
+        .mockResolvedValueOnce({
+          status: 409,
+          ok: false,
+          json: async () => ({ code: 'INVOICE_SHIFT_CLOSED', error: 'الوردية مغلقة' }),
+        })
+        .mockResolvedValueOnce({
+          status: 409,
+          ok: false,
+          json: async () => ({ code: 'INVOICE_HAS_RETURNS', error: 'الفاتورة بها مرتجعات' }),
+        });
+
+      vi.stubGlobal('navigator', { onLine: true });
+      await flushOutbox();
+
+      const rows = await db.outbox.toArray();
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.status).toBe('deadletter');
+      expect(rows[0]?.lastError).toContain('INVOICE_SHIFT_CLOSED');
+      expect(rows[1]?.status).toBe('deadletter');
+      expect(rows[1]?.lastError).toContain('INVOICE_HAS_RETURNS');
+      expect(mockRollbackOutboxItem).toHaveBeenCalledTimes(2);
+    });
+
+    it('[F-01] quarantines 409 INSUFFICIENT_STOCK on /api/suppliers/:id/return instead of dropping', async () => {
+      vi.stubGlobal('navigator', { onLine: false });
+      await enqueue({
+        endpoint: '/api/suppliers/5/return',
+        method: 'POST',
+        payload: { items: [{ productId: 1, qty: 3 }] },
+        idempotencyKey: 'idem-supplier-ret-409',
+      });
+
+      fetchMock.mockResolvedValueOnce({
+        status: 409,
+        ok: false,
+        json: async () => ({
+          code: 'INSUFFICIENT_STOCK',
+          error: 'المخزون المتوفر لا يكفي لإرجاع الكمية المطلوبة',
+        }),
+      });
+
+      vi.stubGlobal('navigator', { onLine: true });
+      await flushOutbox();
+
+      const rows = await db.outbox.toArray();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.status).toBe('deadletter');
+      expect(rows[0]?.lastError).toContain('INSUFFICIENT_STOCK');
+    });
   });
 });

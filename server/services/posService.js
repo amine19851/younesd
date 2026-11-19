@@ -341,7 +341,12 @@ function createSale(payload, ctx) {
               });
             }
             lineBuyCents += Math.round(subBuyCents * comp.quantity);
-            compositeComponents.push({ subProd, reqQty, subBuyCents });
+            compositeComponents.push({
+              subProd,
+              reqQty,
+              subBuyCents,
+              unitQty: Number(comp.quantity),
+            });
           });
         } else {
           const { before, isOversold } = evaluateLineStock(prod, qty);
@@ -389,18 +394,12 @@ function createSale(payload, ctx) {
 
         const componentBatchAllocations = [];
         let lineBatchAllocations = [];
+        const { deductBatchFEFO } = require('../services/fefoService');
 
         if (isComposite) {
           compositeComponents.forEach(({ subProd, reqQty, subBuyCents }) => {
             updateStock.run(reqQty, subProd.id);
-            let subAllocs = [];
-            try {
-              const { deductBatchFEFO } = require('../services/fefoService');
-              subAllocs = deductBatchFEFO(db, subProd.id, reqQty, { location: 'shop' }) || [];
-            } catch (e) {
-              void e;
-              /* ignore */
-            }
+            const subAllocs = deductBatchFEFO(db, subProd.id, reqQty, { location: 'shop' }) || [];
             if (subAllocs.length > 0) {
               componentBatchAllocations.push({ productId: subProd.id, allocations: subAllocs });
             }
@@ -423,13 +422,7 @@ function createSale(payload, ctx) {
           upsertDailySales.run(item.id, todayStr, qty);
 
           // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
-          try {
-            const { deductBatchFEFO } = require('../services/fefoService');
-            lineBatchAllocations = deductBatchFEFO(db, item.id, qty, { location: 'shop' }) || [];
-          } catch (e) {
-            void e;
-            // FEFO خطأ غير مميت — المخزون الرئيسي هو المرجع
-          }
+          lineBatchAllocations = deductBatchFEFO(db, item.id, qty, { location: 'shop' }) || [];
         }
 
         const updated = getProduct.get(item.id);
@@ -443,6 +436,17 @@ function createSale(payload, ctx) {
           priceCents: lineSellCents,
           costCents: lineBuyCents,
           name: prod.name,
+          ...(isComposite
+            ? {
+                isComposite: true,
+                components: compositeComponents.map(({ subProd, unitQty, subBuyCents }) => ({
+                  productId: subProd.id,
+                  name: subProd.name,
+                  quantity: unitQty,
+                  costCents: subBuyCents,
+                })),
+              }
+            : {}),
           ...(lineBatchAllocations.length > 0 ? { batchAllocations: lineBatchAllocations } : {}),
           ...(componentBatchAllocations.length > 0 ? { componentBatchAllocations } : {}),
         });

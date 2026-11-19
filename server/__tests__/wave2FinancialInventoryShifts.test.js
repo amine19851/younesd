@@ -822,4 +822,98 @@ describe('Wave 2: Financial, Inventory, Procurement & Shifts Integrity Suite', (
     ).toBe('pass');
     expect(integrityReport.checks.find(c => c.id === 'return_missing_ledger')?.status).toBe('pass');
   });
+
+  it('[F-03] consecutive partial returns over HTTP restore exact per-batch FEFO quantities without exceeding batch 1', async () => {
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      'enforceOpenShift',
+      'false'
+    );
+    const barcode = 'W2-FEFO-MULTI-RET-01';
+    const prodRes = await asAdmin(request(app).post('/api/products')).send({
+      name: 'Multi-Batch Return Oil',
+      barcode,
+      category: 'مواد غذائية',
+      buyPrice: 100,
+      sellPrice: 200,
+      wholesalePrice: 180,
+      shopStock: 0,
+      warehouseStock: 0,
+      minStock: 1,
+    });
+    expect(prodRes.status).toBe(200);
+    const pid = prodRes.body.product.id;
+
+    // Purchase 4 units in early batch (B1) and 3 units in later batch (B2)
+    const p1 = await asAdmin(request(app).post('/api/purchase')).send({
+      idempotencyKey: 'w2-multi-ret-pur-1',
+      products: [
+        { id: pid, qtyAdded: 4, buyPrice: 100, batchNumber: 'LOT-MR-1', expiryDate: '2028-02-01' },
+      ],
+    });
+    expect(p1.status).toBe(200);
+
+    const p2 = await asAdmin(request(app).post('/api/purchase')).send({
+      idempotencyKey: 'w2-multi-ret-pur-2',
+      products: [
+        { id: pid, qtyAdded: 3, buyPrice: 100, batchNumber: 'LOT-MR-2', expiryDate: '2028-09-01' },
+      ],
+    });
+    expect(p2.status).toBe(200);
+
+    // Sell 5 units -> takes 4 from LOT-MR-1 (leaving 0) and 1 from LOT-MR-2 (leaving 200c)
+    const saleRes = await asAdmin(request(app).post('/api/checkout')).send({
+      cart: [{ id: pid, qty: 5 }],
+      paymentMethod: 'cash',
+      amountPaid: 1000,
+      idempotencyKey: 'w2-multi-ret-sale-1',
+    });
+    expect(saleRes.status).toBe(200);
+    const saleDocId = saleRes.body.document.id;
+
+    const getBatchCents = batchNo =>
+      db
+        .prepare(
+          'SELECT quantityCents FROM product_batches WHERE productId = ? AND batchNumber = ?'
+        )
+        .get(pid, batchNo)?.quantityCents;
+
+    expect(getBatchCents('LOT-MR-1')).toBe(0);
+    expect(getBatchCents('LOT-MR-2')).toBe(200);
+
+    // Partial return #1 (2 units) -> LOT-MR-1 becomes 200c, LOT-MR-2 remains 200c
+    const r1 = await asAdmin(request(app).post('/api/returns')).send({
+      originalDocId: saleDocId,
+      items: [{ productId: pid, returnQty: 2 }],
+      refundMethod: 'cash',
+      reason: 'partial 1',
+      idempotencyKey: 'w2-multi-ret-r1',
+    });
+    expect(r1.status).toBe(200);
+    expect(getBatchCents('LOT-MR-1')).toBe(200);
+    expect(getBatchCents('LOT-MR-2')).toBe(200);
+
+    // Partial return #2 (2 units) -> LOT-MR-1 reaches exact 400c (NEVER 500c!), LOT-MR-2 stays 200c
+    const r2 = await asAdmin(request(app).post('/api/returns')).send({
+      originalDocId: saleDocId,
+      items: [{ productId: pid, returnQty: 2 }],
+      refundMethod: 'cash',
+      reason: 'partial 2',
+      idempotencyKey: 'w2-multi-ret-r2',
+    });
+    expect(r2.status).toBe(200);
+    expect(getBatchCents('LOT-MR-1')).toBe(400);
+    expect(getBatchCents('LOT-MR-2')).toBe(200);
+
+    // Partial return #3 (1 unit) -> overflow skips filled LOT-MR-1 and restores 100c to LOT-MR-2 (300c)
+    const r3 = await asAdmin(request(app).post('/api/returns')).send({
+      originalDocId: saleDocId,
+      items: [{ productId: pid, returnQty: 1 }],
+      refundMethod: 'cash',
+      reason: 'partial 3',
+      idempotencyKey: 'w2-multi-ret-r3',
+    });
+    expect(r3.status).toBe(200);
+    expect(getBatchCents('LOT-MR-1')).toBe(400);
+    expect(getBatchCents('LOT-MR-2')).toBe(300);
+  });
 });

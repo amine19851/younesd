@@ -34,6 +34,9 @@ export default defineConfig({
         E2E_TEST: '1',
         PORT: String(E2E_API_PORT),
         DATABASE_DIR: process.env.E2E_DB_DIR,
+        BACKUP_COPY_DIR: '',
+        GEMINI_API_KEY: '',
+        JWT_SECRET: process.env.JWT_SECRET,
       },
     },
     {
