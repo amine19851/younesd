@@ -43,7 +43,9 @@ app.use(
   })
 );
 
+const { gzipMiddleware } = require('./middleware/gzipMiddleware');
 app.use(corsMiddleware);
+app.use(gzipMiddleware({ threshold: 1024 }));
 
 // Rate limiting
 const globalLimiter = rateLimit({
@@ -210,6 +212,12 @@ console.log('✅ Database Engine & Backup System Ready.');
 // 🚀 رابط تحميل التطبيق للأندرويد بالصيغة الصحيحة والمسمى الصحيح
 app.get('/download-app', (req, res) => {
   const apkPath = path.join(__dirname, '..', 'public', 'app.apk');
+  if (!fs.existsSync(apkPath)) {
+    return res.status(404).json({
+      error:
+        'حزمة تطبيق الأندرويد (APK) غير متوفرة حالياً في مجلد public/app.apk. يرجى بناء التطبيق أو تنصيب حزمة Expo.',
+    });
+  }
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
   res.download(apkPath, 'YounesPOS.apk');
 });

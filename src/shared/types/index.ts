@@ -75,6 +75,9 @@ export interface HeldCart {
   cart: CartItem[];
   customer: Customer | null;
   paymentMethod?: 'cash' | 'credit' | 'split';
+  globalDiscount?: number;
+  isReturnMode?: boolean;
+  note?: string;
 }
 
 export interface LedgerEntry {

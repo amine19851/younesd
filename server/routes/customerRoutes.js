@@ -4,12 +4,20 @@ const { validateCustomer } = require('../middleware/validate');
 const router = express.Router();
 const { db } = require('../db');
 const { idem } = require('../services/idempotencyService');
+const { extractIdempotencyKey } = require('../idempotency');
 const { io } = require('./ioShim');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
 const { requireCents, fromCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
+const {
+  formatCustomerForSync,
+  emitCustomersDelta,
+  emitCustomerDeleted,
+  emitDocumentsDelta,
+  emitLedgerDelta,
+} = require('../services/realtimeDelta');
 
 // ==========================================
 // GET /api/customers
@@ -19,20 +27,51 @@ router.get('/customers', requireRole('admin', 'manager', 'cashier'), (req, res) 
     const tableExists = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='customers'")
       .get();
-    if (tableExists) {
-      const rows = db
-        .prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'")
-        .all();
-      res.json(
-        rows.map(c => {
-          const out = { ...c, debt: c.currentDebt, blacklist: !!c.blacklist };
-          delete out.currentDebt;
-          return out;
-        })
+    if (!tableExists) {
+      return res.json(
+        req.query.paginated === '1' ? { items: [], hasMore: false, nextCursor: null } : []
       );
-    } else {
-      res.json([]);
     }
+
+    const paginated = req.query.paginated === '1' || req.query.paginated === 'true';
+    const rawLimit = Number(req.query.limit);
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(Math.floor(rawLimit), 5000)
+        : paginated
+          ? 200
+          : 5000;
+    const lastId = Number(req.query.last_id || req.query.lastId || req.query.cursor) || 0;
+    const search = (req.query.search || '').toString().trim();
+
+    const clauses = ["(status IS NULL OR status != 'archived')"];
+    const params = [];
+    if (search) {
+      clauses.push('(name LIKE ? OR phone LIKE ?)');
+      params.push(`%${search}%`, `%${search}%`);
+    }
+    if (lastId > 0) {
+      clauses.push('id > ?');
+      params.push(lastId);
+    }
+
+    const whereSql = clauses.join(' AND ');
+    const fetchLimit = paginated ? limit + 1 : limit;
+    const rows = db
+      .prepare(`SELECT * FROM customers WHERE ${whereSql} ORDER BY id ASC LIMIT ?`)
+      .all(...params, fetchLimit);
+
+    if (!paginated) {
+      return res.json(rows.map(formatCustomerForSync));
+    }
+    const hasMore = rows.length > limit;
+    const items = (hasMore ? rows.slice(0, limit) : rows).map(formatCustomerForSync);
+    const last = items[items.length - 1];
+    return res.json({
+      items,
+      hasMore,
+      nextCursor: last ? { lastId: last.id } : null,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -42,6 +81,7 @@ router.get('/customers', requireRole('admin', 'manager', 'cashier'), (req, res) 
 // POST /api/customers
 // ==========================================
 router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (req, res) => {
+  const idempotencyKey = extractIdempotencyKey(req);
   try {
     const c = req.body;
     const rejected = rejectNonWholeDinars(res, {
@@ -50,8 +90,8 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
       lifetimeValue: c.lifetimeValue,
     });
     if (rejected) return;
-    if (c.idempotencyKey) {
-      const seen = idem.findOp(c.idempotencyKey);
+    if (idempotencyKey) {
+      const seen = idem.findOp(idempotencyKey);
       if (seen)
         return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
     }
@@ -86,35 +126,29 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
 
       const newCustId = info.lastInsertRowid;
       const newCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(newCustId);
-      formattedCust = { ...newCust, debt: newCust.currentDebt, blacklist: !!newCust.blacklist };
-      delete formattedCust.currentDebt;
+      formattedCust = formatCustomerForSync(newCust);
 
       if (
         c.id &&
         typeof c.id === 'string' &&
-        (c.id.startsWith('tmp_') || c.id.startsWith('TMP-') || c.id.includes('tmp_'))
+        (c.id.startsWith('tmp_') ||
+          c.id.startsWith('TMP-') ||
+          c.id.startsWith('cust-offline-') ||
+          c.id.includes('tmp_'))
       ) {
         idMap[c.id] = newCustId;
       }
-      if (c.idempotencyKey) {
-        idem.recordOp(c.idempotencyKey, JSON.stringify({ customer: formattedCust, idMap }));
+      if (idempotencyKey) {
+        idem.recordOp(idempotencyKey, JSON.stringify({ customer: formattedCust, idMap }));
       }
     })();
 
-    const allCustomers = db
-      .prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'")
-      .all()
-      .map(c => {
-        const out = { ...c, debt: c.currentDebt, blacklist: !!c.blacklist };
-        delete out.currentDebt;
-        return out;
-      });
-    io.emit('customers_updated', allCustomers);
+    emitCustomersDelta(io, [formattedCust]);
     res.json({ success: true, customer: formattedCust, idMap });
   } catch (error) {
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      if (req.body.idempotencyKey) {
-        const again = idem.findOp(req.body.idempotencyKey);
+      if (idempotencyKey) {
+        const again = idem.findOp(idempotencyKey);
         if (again)
           return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
       }
@@ -179,22 +213,13 @@ router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
       c.art !== undefined ? c.art : existing.art,
       id
     );
-    const allCustomers = db
-      .prepare('SELECT * FROM customers')
-      .all()
-      .map(cust => {
-        const out = { ...cust, debt: cust.currentDebt, blacklist: !!cust.blacklist };
-        delete out.currentDebt;
-        return out;
-      });
-    io.emit('customers_updated', allCustomers);
     const updatedCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
-    const formattedCust = {
-      ...updatedCust,
-      debt: updatedCust.currentDebt,
-      blacklist: !!updatedCust.blacklist,
-    };
-    delete formattedCust.currentDebt;
+    const formattedCust = formatCustomerForSync(updatedCust);
+    if (updatedCust?.status === 'archived') {
+      emitCustomerDeleted(io, id);
+    } else {
+      emitCustomersDelta(io, [formattedCust]);
+    }
     res.json({ success: true, customer: formattedCust });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -236,10 +261,7 @@ router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
       db.prepare('DELETE FROM customers WHERE id = ?').run(id);
     }
 
-    const allCustomers = db
-      .prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'")
-      .all();
-    io.emit('customers_updated', allCustomers);
+    emitCustomerDeleted(io, id);
     res.json({ success: true, archived: !!hasHistory });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -255,7 +277,8 @@ router.post(
   lockDateGuard,
   (req, res) => {
     const { id } = req.params;
-    const { amount, idempotencyKey, amountCents } = req.body;
+    const { amount, amountCents } = req.body;
+    const idempotencyKey = extractIdempotencyKey(req);
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
 
     let paymentAmountCents = amountCents;
@@ -379,19 +402,15 @@ router.post(
 
         idem.record(idempotencyKey, docId);
       })();
-      io.emit(
-        'customers_updated',
-        db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
-      );
-      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-      io.emit(
-        'ledger_updated',
-        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-      );
+      const updatedCustomerRow = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+      const savedDocRow = db.prepare('SELECT * FROM documents WHERE id = ?').get(resultDoc.id);
+      if (updatedCustomerRow) emitCustomersDelta(io, [updatedCustomerRow]);
+      if (savedDocRow) emitDocumentsDelta(io, [savedDocRow]);
+      emitLedgerDelta(io, db, resultDoc.id);
       res.json({ success: true, document: resultDoc });
     } catch (error) {
       if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-        const again = idem.findOp(idempotencyKey);
+        const again = idem.find(idempotencyKey);
         if (again) return respondDuplicate(again.document_id);
       }
       if (['Customer not found'].includes(error.message))

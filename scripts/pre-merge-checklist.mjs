@@ -1,5 +1,4 @@
 import { execSync } from 'child_process';
-import readline from 'readline';
 
 function run(command, ignoreError = false) {
   try {
@@ -68,7 +67,7 @@ try {
   const mergeResult = run('gh pr merge --merge --delete-branch');
   console.log('🎉 تم دمج الـ Pull Request بنجاح!');
   console.log(mergeResult);
-} catch (e) {
+} catch {
   console.error('💥 فشل الدمج الفعلي. يرجى التحقق من الرسالة أعلاه.');
   process.exit(1);
 }

@@ -11,6 +11,7 @@ const { assertValidQuantityValue } = require('../checkoutGuards');
 const { requireCents, toCents, fromCents, mulCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
+const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 
 function recordInventoryVarianceLedger(
   dbInstance,
@@ -118,6 +119,7 @@ router.post('/inventory/pack-unpack', requireRole('admin'), lockDateGuard, (req,
 
     let updatedProduct;
     let isDuplicate = false;
+    let varianceDocId = null;
     db.transaction(() => {
       const packKey = idempotencyKey ? `PACK:${idempotencyKey}` : null;
       if (packKey) {
@@ -190,6 +192,7 @@ router.post('/inventory/pack-unpack', requireRole('admin'), lockDateGuard, (req,
             })
           : null;
       const effectiveVoucherRef = varianceDoc?.docId || docRef;
+      if (varianceDoc?.docId) varianceDocId = varianceDoc.docId;
 
       if (shopDiff !== 0) {
         dbModule.recordStockLedgerEntry(db, {
@@ -246,14 +249,13 @@ router.post('/inventory/pack-unpack', requireRole('admin'), lockDateGuard, (req,
     if (!isDuplicate && updatedProduct) {
       io.emit('products_delta', [updatedProduct]);
       io.emit('stock_ledger_updated', true);
-      try {
-        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-        io.emit(
-          'ledger_updated',
-          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-        );
-      } catch {
-        // ignore in minimal DB schemas
+      if (varianceDocId) {
+        try {
+          emitDocumentsDelta(io, db, [varianceDocId]);
+          emitLedgerDelta(io, db, varianceDocId);
+        } catch {
+          // ignore in minimal DB schemas
+        }
       }
     }
     res.json({ success: true, duplicate: isDuplicate, product: updatedProduct });
@@ -436,7 +438,7 @@ router.post('/inventory/adjust', requireRole('admin'), lockDateGuard, (req, res)
         req.ip
       );
 
-      return { duplicate: false, adjId };
+      return { duplicate: false, adjId, docRef };
     });
 
     const txResult = tx();
@@ -450,10 +452,7 @@ router.post('/inventory/adjust', requireRole('admin'), lockDateGuard, (req, res)
 
     io.emit('products_delta', updatedProduct ? [updatedProduct] : []);
     io.emit('stock_ledger_updated', true);
-    io.emit(
-      'ledger_updated',
-      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-    );
+    if (txResult.docRef) emitLedgerDelta(io, db, txResult.docRef);
 
     res.json({ ok: true, success: true, duplicate: false, adjustment, product: updatedProduct });
   } catch (e) {
@@ -686,10 +685,12 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
     if (!isDuplicate) {
       io.emit('products_delta', updatedProducts);
       io.emit('stock_ledger_updated', true);
-      io.emit(
-        'ledger_updated',
-        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-      );
+      if (resolvedSessionId) {
+        const recRows = db
+          .prepare('SELECT * FROM ledger WHERE documentRef LIKE ? ORDER BY date DESC LIMIT 200')
+          .all(`REC-${resolvedSessionId}-%`);
+        if (recRows.length > 0) emitLedgerDelta(io, recRows);
+      }
     }
     res.json({
       success: true,

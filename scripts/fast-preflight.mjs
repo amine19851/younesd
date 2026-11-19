@@ -23,7 +23,7 @@ let changedFiles = [];
 try {
   const stdout = run('git diff --name-only HEAD');
   changedFiles = stdout.split('\n').filter(Boolean);
-} catch (e) {
+} catch {
   console.log('⚠️ لا يوجد مستودع Git أو لا توجد ملفات معدلة. سيتم تجاوز الفحص السريع.');
   process.exit(0);
 }
@@ -73,7 +73,7 @@ console.log('\n💅 2. فحص التنسيق (Prettier)...');
 try {
   run(`npx prettier --check ${allTrackedFiles.join(' ')}`, { stdio: 'inherit' });
   console.log('✅ فحص التنسيق ناجح.');
-} catch (e) {
+} catch {
   console.error('💥 فشل التنسيق. استخدم `npx prettier --write <ملفات>` لإصلاحها.');
   process.exit(1);
 }
@@ -89,7 +89,7 @@ if (jsTsFiles.length > 0) {
       run(`npx eslint --max-warnings=0 ${existingJsTsFiles.join(' ')}`, { stdio: 'inherit' });
       console.log('✅ فحص ESLint ناجح.');
     }
-  } catch (e) {
+  } catch {
     console.error('💥 فشل ESLint. يرجى إصلاح الأخطاء أعلاه.');
     process.exit(1);
   }
@@ -100,7 +100,7 @@ console.log('\n🛡️ 4. فحص TypeScript (Ratchet)...');
 try {
   run('npm run typecheck:ratchet', { stdio: 'inherit' });
   console.log('✅ فحص TypeScript ناجح.');
-} catch (e) {
+} catch {
   console.error('💥 فشل Typecheck Ratchet. لا يسمح بالتراجعات في الأخطاء.');
   process.exit(1);
 }
@@ -118,7 +118,7 @@ if (jsTsFiles.length > 0) {
       });
       console.log('✅ فحص الاختبارات المرتبطة ناجح.');
     }
-  } catch (e) {
+  } catch {
     console.error('💥 فشلت بعض الاختبارات المرتبطة. يرجى إصلاحها قبل تشغيل الفحص الكامل.');
     process.exit(1);
   }

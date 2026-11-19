@@ -8,9 +8,11 @@ const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { idem } = require('../services/idempotencyService');
+const { extractIdempotencyKey } = require('../idempotency');
 const { io } = require('./ioShim');
 const { normalizeSalePriceDinars, validatePricing, toCents } = require('../money');
 const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
+const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 
 function syncProductBatches(
   dbInstance,
@@ -154,10 +156,12 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
       p.wholesalePrice = normalizeSalePriceDinars(p.wholesalePrice);
     if (p.semiWholesalePrice !== undefined)
       p.semiWholesalePrice = normalizeSalePriceDinars(p.semiWholesalePrice);
-    if (p.idempotencyKey) {
+    const opIdemKey = extractIdempotencyKey(req) || p.idempotencyKey;
+    if (opIdemKey) {
+      p.idempotencyKey = opIdemKey;
       const existIdem = db
         .prepare('SELECT * FROM products WHERE idempotencyKey = ?')
-        .get(p.idempotencyKey);
+        .get(opIdemKey);
       if (existIdem)
         return res.json({
           success: true,
@@ -358,11 +362,8 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
     io.emit('products_delta', [newProduct]);
     if (initDoc) {
       try {
-        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-        io.emit(
-          'ledger_updated',
-          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-        );
+        emitDocumentsDelta(io, db, [initDoc.docId]);
+        emitLedgerDelta(io, db, initDoc.docId);
       } catch {
         // ignore in minimal DB schemas
       }
@@ -532,11 +533,8 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
     io.emit('products_delta', [updatedProduct]);
     if (adjDoc) {
       try {
-        io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-        io.emit(
-          'ledger_updated',
-          db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-        );
+        emitDocumentsDelta(io, db, [adjDoc.docId]);
+        emitLedgerDelta(io, db, adjDoc.docId);
       } catch {
         // ignore in minimal DB schemas
       }

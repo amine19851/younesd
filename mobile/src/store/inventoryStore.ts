@@ -13,6 +13,8 @@ interface ScannedItem {
 interface InventoryState {
   scannedItems: ScannedItem[];
   addItem: (barcode: string, quantity: number) => void;
+  updateQuantity: (id: string, newQuantity: number) => void;
+  removeItem: (id: string) => void;
   markAsSynced: (ids: string[]) => void;
   clearSyncedItems: () => void;
 }
@@ -47,6 +49,21 @@ export const useInventoryStore = create<InventoryState>()(
           };
           return { scannedItems: [...state.scannedItems, newItem] };
         }),
+      updateQuantity: (id, newQuantity) =>
+        set(state => {
+          if (newQuantity <= 0) {
+            return { scannedItems: state.scannedItems.filter(item => item.id !== id) };
+          }
+          return {
+            scannedItems: state.scannedItems.map(item =>
+              item.id === id ? { ...item, quantity: newQuantity } : item
+            ),
+          };
+        }),
+      removeItem: id =>
+        set(state => ({
+          scannedItems: state.scannedItems.filter(item => item.id !== id),
+        })),
       markAsSynced: ids =>
         set(state => ({
           scannedItems: state.scannedItems.map(item =>

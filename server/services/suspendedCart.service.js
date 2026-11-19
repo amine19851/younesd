@@ -20,7 +20,12 @@ function suspendCart(db, actor, items, opts = {}) {
     opts.customerId ?? null,
     actor.id,
     opts.note ?? '',
-    clock().toISOString()
+    clock().toISOString(),
+    {
+      globalDiscount: opts.globalDiscount,
+      paymentMethod: opts.paymentMethod,
+      isReturnMode: opts.isReturnMode,
+    }
   );
   return { ok: true, suspendedCartId: id };
 }

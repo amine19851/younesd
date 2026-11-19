@@ -83,6 +83,7 @@ global.fetch = fetchMock;
 vi.mock('../../api/client', () => ({
   getApiBase: () => 'http://test.api',
   getApiToken: () => 'fake-token',
+  clearApiToken: vi.fn(),
   apiFetch: vi.fn(),
 }));
 

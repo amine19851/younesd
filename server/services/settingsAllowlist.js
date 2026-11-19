@@ -22,6 +22,7 @@ const PUBLIC_SETTING_KEYS = new Set([
   'printerPort',
   'autoOpenDrawer',
   'autoPrintInvoice',
+  'arabicRasterMode',
 ]);
 
 const SETTINGS_KEY_ALLOWLIST = new Set([

@@ -33,6 +33,12 @@ const {
   readJsonMoneyCents,
 } = require('../money');
 const { asyncHandler } = require('../middleware/asyncHandler');
+const { extractIdempotencyKey } = require('../idempotency');
+const {
+  emitDocumentsDelta,
+  emitLedgerDelta,
+  emitCustomersDelta,
+} = require('../services/realtimeDelta');
 const socketService = require('../services/socketService');
 const { activeClients } = socketService;
 const { getLiveTickerData } = require('../services/statsService');
@@ -218,7 +224,8 @@ router.post(
   lockDateGuard,
   asyncHandler(async (req, res) => {
     const { invoiceId } = req.params;
-    const { idempotencyKey, reason, supervisorPin, pin } = req.body || {};
+    const { reason, supervisorPin, pin } = req.body || {};
+    const idempotencyKey = extractIdempotencyKey(req);
 
     if (!idempotencyKey || typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
       return res.status(400).json({
@@ -309,21 +316,17 @@ router.post(
       if (cancelResult.restockedProducts && cancelResult.restockedProducts.length > 0) {
         io.emit('products_delta', cancelResult.restockedProducts);
       }
-      io.emit(
-        'ledger_updated',
-        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-      );
-      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
+      if (cancelResult.invoice?.id) {
+        emitDocumentsDelta(io, [cancelResult.invoice]);
+        emitLedgerDelta(io, db, cancelResult.invoice.id);
+      }
       io.emit('invoice_cancelled', {
         invoiceId,
         cancellation: cancelResult.cancellation,
         document: cancelResult.invoice,
       });
       if (cancelResult.customerUpdated) {
-        io.emit(
-          'customers_updated',
-          db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
-        );
+        emitCustomersDelta(io, [cancelResult.customerUpdated]);
       }
       if (broadcastLiveTicker) broadcastLiveTicker();
 
@@ -1383,16 +1386,15 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       io.emit('products_delta', updatedProducts);
     }
     if (resultDoc?.metadata?.customerId) {
-      io.emit(
-        'customers_updated',
-        db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
-      );
+      const custRow = db
+        .prepare('SELECT * FROM customers WHERE id = ?')
+        .get(resultDoc.metadata.customerId);
+      if (custRow) emitCustomersDelta(io, [custRow]);
     }
-    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-    io.emit(
-      'ledger_updated',
-      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-    );
+    if (resultDoc?.id) {
+      emitDocumentsDelta(io, [resultDoc]);
+      emitLedgerDelta(io, db, resultDoc.id);
+    }
     if (typeof broadcastLiveTicker === 'function') {
       broadcastLiveTicker();
     }
@@ -1778,16 +1780,15 @@ router.post(
 
       if (updatedProducts.length > 0) io.emit('products_delta', updatedProducts);
       if (resultDoc?.metadata?.customerId) {
-        io.emit(
-          'customers_updated',
-          db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
-        );
+        const custRow = db
+          .prepare('SELECT * FROM customers WHERE id = ?')
+          .get(resultDoc.metadata.customerId);
+        if (custRow) emitCustomersDelta(io, [custRow]);
       }
-      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-      io.emit(
-        'ledger_updated',
-        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-      );
+      if (resultDoc?.id) {
+        emitDocumentsDelta(io, [resultDoc]);
+        emitLedgerDelta(io, db, resultDoc.id);
+      }
       broadcastLiveTicker();
 
       return res.json({ success: true, document: resultDoc, products: updatedProducts });

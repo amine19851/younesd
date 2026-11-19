@@ -100,7 +100,7 @@ if (mode === 'full') {
   let vitestReport;
   try {
     vitestReport = JSON.parse(readFileSync('coverage/vitest-report.json', 'utf-8'));
-  } catch (e) {
+  } catch {
     unmeasurable('cannot parse coverage/vitest-report.json');
   }
 
@@ -125,7 +125,7 @@ if (mode === 'full') {
   let covSummary;
   try {
     covSummary = JSON.parse(readFileSync('coverage/coverage-summary.json', 'utf-8'));
-  } catch (e) {
+  } catch {
     unmeasurable('cannot parse coverage/coverage-summary.json');
   }
 

@@ -72,7 +72,7 @@ export const ExpenseVoucherModal: React.FC<ExpenseVoucherModalProps> = ({
         {/* منطقة السند القابلة للطباعة */}
         <div
           id="expense-voucher-print"
-          className="bg-white border-2 border-dashed border-slate-200 rounded-2xl p-5 space-y-4 text-slate-800"
+          className="print-area printable-area bg-white border-2 border-dashed border-slate-200 rounded-2xl p-5 space-y-4 text-slate-800"
         >
           {/* ترويسة السند */}
           <div className="flex justify-between items-start border-b border-slate-100 pb-3">
@@ -156,7 +156,7 @@ export const ExpenseVoucherModal: React.FC<ExpenseVoucherModalProps> = ({
         </div>
 
         {/* أزرار الإجراءات */}
-        <div className="flex gap-2 pt-2 border-t border-slate-100">
+        <div className="flex gap-2 pt-2 border-t border-slate-100 no-print">
           <button
             type="button"
             onClick={onClose}

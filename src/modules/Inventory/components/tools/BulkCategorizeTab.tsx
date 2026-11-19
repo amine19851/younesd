@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Sparkles, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
-import { io } from 'socket.io-client';
-import { ProductsAPI, getApiBase, getApiToken } from '../../../../api/client';
+import { ProductsAPI } from '../../../../api/client';
 import { useStore } from '../../../../store/useStore';
 import type { Product } from '../../../../shared/types';
 
@@ -28,37 +27,38 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const socket = io(getApiBase(), { auth: { token: getApiToken() } });
+    const handleProgress = (event: Event) => {
+      const data = (
+        event as CustomEvent<{
+          current: number;
+          total: number;
+          productId?: number;
+          productName: string;
+          status: 'success' | 'failed';
+          category?: string;
+        }>
+      ).detail;
+      if (!data) return;
 
-    socket.on(
-      'bulk_categorize_progress',
-      (data: {
-        current: number;
-        total: number;
-        productId?: number;
-        productName: string;
-        status: 'success' | 'failed';
-        category?: string;
-      }) => {
-        setIsStarted(true);
-        setProgress({ current: data.current, total: data.total });
-        setLogs((prev: BulkCategorizeLog[]) => [
-          { name: data.productName, status: data.status, category: data.category },
-          ...prev.slice(0, 19),
-        ]);
+      setIsStarted(true);
+      setProgress({ current: data.current, total: data.total });
+      setLogs((prev: BulkCategorizeLog[]) => [
+        { name: data.productName, status: data.status, category: data.category },
+        ...prev.slice(0, 19),
+      ]);
 
-        if (data.status === 'success' && data.productId && data.category) {
-          const state = useStore.getState();
-          const existingProduct = state.products.find((p: Product) => p.id === data.productId);
-          if (existingProduct) {
-            state.updateProductsDelta([{ ...existingProduct, category: data.category }]);
-          }
+      if (data.status === 'success' && data.productId && data.category) {
+        const state = useStore.getState();
+        const existingProduct = state.products.find((p: Product) => p.id === data.productId);
+        if (existingProduct) {
+          state.updateProductsDelta([{ ...existingProduct, category: data.category }]);
         }
       }
-    );
+    };
 
+    window.addEventListener('bulk-categorize-progress', handleProgress);
     return () => {
-      socket.disconnect();
+      window.removeEventListener('bulk-categorize-progress', handleProgress);
     };
   }, []);
 

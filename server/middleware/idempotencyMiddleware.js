@@ -1,9 +1,10 @@
 const { db } = require('../db');
+const { extractIdempotencyKey } = require('../idempotency');
 
 function requireIdempotency(req, res, next) {
-  const key = req.headers['idempotency-key'];
+  const key = extractIdempotencyKey(req);
 
-  if (!key || key.trim() === '') {
+  if (!key) {
     return res.status(400).json({
       error: 'VIOLATION Rule#5: Missing required Idempotency-Key header.',
     });

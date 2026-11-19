@@ -17,7 +17,7 @@ export default defineConfig({
         theme_color: '#0f172a',
         background_color: '#f8fafc',
         display: 'standalone',
-        start_url: '/mobile',
+        start_url: '/',
         icons: [
           {
             src: '/icons/icon-192.png',
@@ -71,9 +71,12 @@ export default defineConfig({
               return 'vendor';
             }
             if (id.includes('dexie')) return 'db';
-            if (id.includes('pdf')) return 'pdf';
-            if (id.includes('zod') || id.includes('recharts') || id.includes('qrcode'))
-              return 'utils';
+            if (id.includes('jspdf') || id.includes('pdfmake') || id.includes('html2pdf'))
+              return 'pdf';
+            if (id.includes('@e965/xlsx') || id.includes('xlsx')) return 'excel';
+            if (id.includes('html5-qrcode') || id.includes('zxing')) return 'scanner';
+            if (id.includes('recharts') || id.includes('d3-')) return 'charts';
+            if (id.includes('zod')) return 'utils';
           }
         },
       },

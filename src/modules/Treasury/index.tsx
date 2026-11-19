@@ -243,7 +243,10 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+    <div
+      className="print-area printable-area space-y-6 max-w-7xl mx-auto"
+      dir={lang === 'ar' ? 'rtl' : 'ltr'}
+    >
       {/* الترويسة الرئيسية */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
@@ -255,7 +258,7 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             متابعة أرصدة صناديق الورديات، الخزينة المركزية، والحسابات البنكية والتحويلات الداخلية
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 no-print">
           <button
             onClick={() => window.print()}
             className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors shadow-sm"
@@ -340,7 +343,7 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 no-print">
             {/* فلتر الفترة */}
             <div className="flex bg-slate-200/50 p-1 rounded-xl text-xs font-bold">
               <button

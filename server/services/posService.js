@@ -15,6 +15,11 @@ const {
   validateFinancials,
 } = require('../routes/treasuryRoutes');
 const { logAudit } = require('../services/auditService');
+const {
+  emitDocumentsDelta,
+  emitLedgerDelta,
+  emitCustomersDelta,
+} = require('../services/realtimeDelta');
 const dbModule = require('../db');
 
 function createSale(payload, ctx) {
@@ -241,11 +246,8 @@ function createSale(payload, ctx) {
         }
       })();
 
-      io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-      io.emit(
-        'ledger_updated',
-        db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-      );
+      emitDocumentsDelta(io, [newDoc]);
+      emitLedgerDelta(io, db, newDoc.id);
 
       return { success: true, document: newDoc };
     } catch (err) {
@@ -828,17 +830,12 @@ function createSale(payload, ctx) {
     );
     io.emit('products_delta', uniqueChangedProducts);
     if (customerId) {
-      io.emit(
-        'customers_updated',
-        db.prepare("SELECT * FROM customers WHERE status IS NULL OR status != 'archived'").all()
-      );
+      const updatedCustomer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+      if (updatedCustomer) emitCustomersDelta(io, [updatedCustomer]);
     }
     if (broadcastLiveTicker) broadcastLiveTicker();
-    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-    io.emit(
-      'ledger_updated',
-      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-    );
+    emitDocumentsDelta(io, [resultDoc]);
+    emitLedgerDelta(io, db, resultDoc.id);
     return { success: true, document: resultDoc };
   } catch (error) {
     if (error && error.code === 'INSUFFICIENT_STOCK') {

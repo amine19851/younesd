@@ -22,10 +22,13 @@ vi.mock('../../../../shared/utils/audioUtils', () => ({
 vi.mock('../../../../db/outbox', () => ({
   enqueue: vi.fn(),
   useUnsentCount: vi.fn(() => 0),
+  usePendingOpsCount: vi.fn(() => 0),
   getUnsentCount: vi.fn().mockResolvedValue(0),
 }));
 vi.mock('../../../../api/client', () => ({
   apiFetch: vi.fn(),
+  getApiBase: vi.fn(() => 'http://localhost:3000'),
+  getApiToken: vi.fn(() => 'test-token'),
   CustomersAPI: { fetchAll: vi.fn().mockResolvedValue([]) },
   ShiftsAPI: {
     getCurrent: vi.fn().mockResolvedValue({}),

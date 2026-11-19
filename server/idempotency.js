@@ -1,4 +1,12 @@
-// server/idempotency.js  (the idempotency_keys table from Step 2 is reused as-is)
+// server/idempotency.js  (the idempotency_keys & processed_ops tables)
+function extractIdempotencyKey(req) {
+  const headerKey = req?.headers?.['idempotency-key'] || req?.headers?.['x-idempotency-key'];
+  if (typeof headerKey === 'string' && headerKey.trim()) return headerKey.trim();
+  const bodyKey = req?.body?.idempotencyKey;
+  if (typeof bodyKey === 'string' && bodyKey.trim()) return bodyKey.trim();
+  return null;
+}
+
 function makeIdempotency(db) {
   const getKey = db.prepare('SELECT document_id FROM idempotency_keys WHERE key = ?');
   const putKey = db.prepare('INSERT INTO idempotency_keys(key, document_id) VALUES (?,?)');
@@ -14,4 +22,5 @@ function makeIdempotency(db) {
     recordOp: (key, payload) => putOp.run(key, payload),
   };
 }
-module.exports = { makeIdempotency };
+
+module.exports = { makeIdempotency, extractIdempotencyKey };

@@ -7,7 +7,7 @@ import {
   SupplierInvoice,
   PurchaseOrderItem,
 } from '../../data/procurementTypes';
-import { parseProduct } from '../../shared/utils/parseProduct';
+import { parseProduct, parseDocument } from '../../shared/utils/parseProduct';
 import { safeBulkPut } from '../../db/repositories/repository';
 import { db } from '../../db/database';
 import { uuid } from '../../lib/uuid';
@@ -30,6 +30,7 @@ export const createInventorySlice: StateCreator<
         | 'removeProduct'
         | 'updateProductsDelta'
         | 'setDocuments'
+        | 'mergeDocumentsDelta'
         | 'setDraftInvoices'
         | 'ingestOcrInvoice'
         | 'cancelInvoice'
@@ -40,11 +41,13 @@ export const createInventorySlice: StateCreator<
   documents: [],
   draftInvoices: [],
 
-  setProducts: async (updater: ArrayUpdater<Product>) => {
+  setProducts: async (updater: ArrayUpdater<Product>, opts?: { persist?: boolean }) => {
     const nextProducts = typeof updater === 'function' ? updater(get().products) : updater;
     const parsedProducts = nextProducts.map(parseProduct);
     set({ products: parsedProducts });
-    await safeBulkPut(db.products, parsedProducts, 'writing products to Dexie');
+    if (opts?.persist !== false) {
+      await safeBulkPut(db.products, parsedProducts, 'writing products to Dexie');
+    }
   },
 
   upsertProduct: async (product: Product) => {
@@ -92,9 +95,25 @@ export const createInventorySlice: StateCreator<
   },
 
   setDocuments: async (updater: ArrayUpdater<ErpDocument>) => {
-    const nextDocs = typeof updater === 'function' ? updater(get().documents) : updater;
+    const rawDocs = typeof updater === 'function' ? updater(get().documents) : updater;
+    const nextDocs = Array.isArray(rawDocs) ? rawDocs : [];
     set({ documents: nextDocs });
     await safeBulkPut(db.documents, nextDocs, 'writing documents to Dexie');
+  },
+
+  mergeDocumentsDelta: async (changedDocs: Partial<ErpDocument>[]) => {
+    const parsed = changedDocs.filter(Boolean).map(d => parseDocument(d));
+    if (parsed.length === 0) return;
+    set((state: AppState) => {
+      const next = [...state.documents];
+      for (const doc of parsed) {
+        const idx = next.findIndex(d => String(d.id) === String(doc.id));
+        if (idx !== -1) next[idx] = doc;
+        else next.unshift(doc);
+      }
+      return { documents: next };
+    });
+    await safeBulkPut(db.documents, parsed, 'merging documents delta to Dexie');
   },
 
   setDraftInvoices: async (updater: ArrayUpdater<ErpDocument>) => {

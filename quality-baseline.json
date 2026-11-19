@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
   "tscErrors": 0,
-  "testFiles": 314,
-  "tests": 1956,
+  "testFiles": 319,
+  "tests": 1990,
   "coverage": {
     "lines": 75.69,
     "statements": 74.67,
-    "functions": 67.88,
+    "functions": 68.8,
     "branches": 63.71
   },
   "coverageTolerance": 0.85,
-  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests) ; tightened after Q-31-1 (PIN policy tests) ; tightened after Q-30 (integrity check tests); tightened after Q-68 (CartPanel price units tests); tightened after Q-41 (invoice cancel reversal tests); tightened after Wave 5 T2 (checkout coverage, CustomerSelectModal, ProductGrid, ErrorBoundary, Assets, Loans, Expenses, CustomersList pagination); tightened after UX-01 (PR #251, owner approved); tightened after POS review fixes wave 2b (owner approved); tightened after Wave 10 optional Algerian denomination counter (owner approved); tightened after Wave 13A admin/finance/reports UI fixes; tightened after Wave 23 reports, hardware, and admin guards (owner approved); tightened after Wave 0 emergency P0 fixes and regression tests; tightened after Wave 2 financial, inventory, procurement and shifts integrity suite"
+  "note": "tests use numTotalTests; tolerance 0.85 accommodates cross-machine drift up to 0.78 between Windows dev and Ubuntu CI runners; tightened after session idle timeout (migration 0028 + sessionService.test.js) ; tightened after Q-32 part 2A (BackupStatusBanner tests) ; tightened after Q-31-1 (PIN policy tests) ; tightened after Q-30 (integrity check tests); tightened after Q-68 (CartPanel price units tests); tightened after Q-41 (invoice cancel reversal tests); tightened after Wave 5 T2 (checkout coverage, CustomerSelectModal, ProductGrid, ErrorBoundary, Assets, Loans, Expenses, CustomersList pagination); tightened after UX-01 (PR #251, owner approved); tightened after POS review fixes wave 2b (owner approved); tightened after Wave 10 optional Algerian denomination counter (owner approved); tightened after Wave 13A admin/finance/reports UI fixes; tightened after Wave 23 reports, hardware, and admin guards (owner approved); tightened after Wave 0 emergency P0 fixes and regression tests; tightened after Wave 2 financial, inventory, procurement and shifts integrity suite; tightened after Wave 5 cleanup, mobile CI & realtime sync coverage suite"
 }

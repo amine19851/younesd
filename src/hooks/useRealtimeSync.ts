@@ -4,10 +4,12 @@ import { io } from 'socket.io-client';
 import { useStore, type AppState } from '../store/useStore';
 import type { Customer, ErpDocument, LedgerEntry, Product } from '../shared/types';
 import type { Expense, ExpenseTemplate, FixedAsset, Loan } from '../shared/types/treasury';
-import type { Supplier } from '../data/procurementTypes';
+import type { PurchaseOrder, Supplier, SupplierInvoice } from '../data/procurementTypes';
 import { parseProduct, parseCustomer } from '../shared/utils/parseProduct';
+import { parseSettings } from '../modules/Settings/parseSettings';
 import { reconcileProducts, reconcileCustomers } from '../db/reconcile';
 import { db } from '../db/database';
+import { flushOutbox } from '../db/outbox';
 import { getApiBase, getApiToken } from '../api/client';
 import toast from 'react-hot-toast';
 
@@ -25,26 +27,51 @@ type TreasuryDeltaPayload =
     }
   | { type: 'expense_template_deleted'; data: { id: string } };
 
+type DeltaPayload<T> = { upsert?: T[]; deletedIds?: Array<string | number> };
 type HasId = { id: string | number };
 
 export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
+  const userRole = useStore((state: AppState) => state.currentUser?.role?.name || '');
   const updateProductsDelta = useStore((state: AppState) => state.updateProductsDelta);
   const setLedger = useStore((state: AppState) => state.setLedger);
+  const mergeLedgerDelta = useStore((state: AppState) => state.mergeLedgerDelta);
   const setProducts = useStore((state: AppState) => state.setProducts);
   const removeProduct = useStore((state: AppState) => state.removeProduct);
   const setCustomers = useStore((state: AppState) => state.setCustomers);
+  const mergeCustomersDelta = useStore((state: AppState) => state.mergeCustomersDelta);
   const setSuppliers = useStore((state: AppState) => state.setSuppliers);
+  const mergeSuppliersDelta = useStore((state: AppState) => state.mergeSuppliersDelta);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
+  const mergeDocumentsDelta = useStore((state: AppState) => state.mergeDocumentsDelta);
+  const setPurchaseOrders = useStore((state: AppState) => state.setPurchaseOrders);
+  const upsertPurchaseOrder = useStore((state: AppState) => state.upsertPurchaseOrder);
+  const setSupplierInvoices = useStore((state: AppState) => state.setSupplierInvoices);
+  const upsertSupplierInvoice = useStore((state: AppState) => state.upsertSupplierInvoice);
   const setFixedAssets = useStore((state: AppState) => state.setFixedAssets);
   const setLoans = useStore((state: AppState) => state.setLoans);
   const setExpenses = useStore((state: AppState) => state.setExpenses);
   const setExpenseTemplates = useStore((state: AppState) => state.setExpenseTemplates);
+  const updateSettings = useStore((state: AppState) => state.updateSettings);
   const triggerSyncUpdate = useStore((state: AppState) => state.triggerSyncUpdate);
 
   useEffect(() => {
     if (!serverIp || !isAuthenticated) return;
 
+    const isCashierOnly = userRole === 'cashier';
+    const isAdminOnly = userRole === 'admin';
+    let lastSyncCursor = '';
+    let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleSyncTrigger = () => {
+      if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = setTimeout(() => {
+        syncDebounceTimer = null;
+        triggerSyncUpdate();
+      }, 250);
+    };
+
     const socket = io(getApiBase(), {
+      withCredentials: true,
       reconnectionAttempts: 10,
       reconnectionDelay: 2000,
       reconnectionDelayMax: 10000,
@@ -53,18 +80,24 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     socket.on('connect', async () => {
       logger.debug('⚡ متصل بمحرك المزامنة اللحظية (Delta Sync Active)');
+      if (isCashierOnly) return;
 
-      // Fetch initial treasury and suppliers data
       try {
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
 
-        const [assetsRes, loansRes, expRes, tplRes, suppRes] = await Promise.all([
+        const [assetsRes, loansRes, expRes, tplRes, suppRes, poRes, invRes] = await Promise.all([
           fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }),
           fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }),
           fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }),
           fetch(getApiBase() + '/api/expense-templates', { headers, credentials: 'include' }),
           fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/purchase-orders', { headers, credentials: 'include' }).catch(
+            () => null
+          ),
+          fetch(getApiBase() + '/api/supplier-invoices', { headers, credentials: 'include' }).catch(
+            () => null
+          ),
         ]);
 
         if (assetsRes.ok) {
@@ -89,35 +122,100 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             setSuppliers(data.suppliers);
           }
         }
+        if (poRes && poRes.ok) {
+          const data = (await poRes.json()) as { purchaseOrders?: PurchaseOrder[] };
+          if (data && Array.isArray(data.purchaseOrders)) {
+            await setPurchaseOrders(data.purchaseOrders);
+          }
+        }
+        if (invRes && invRes.ok) {
+          const data = (await invRes.json()) as { supplierInvoices?: SupplierInvoice[] };
+          if (data && Array.isArray(data.supplierInvoices)) {
+            await setSupplierInvoices(data.supplierInvoices);
+          }
+        }
+        lastSyncCursor = new Date().toISOString().replace('T', ' ').substring(0, 19);
       } catch (e: unknown) {
         logger.error('Failed to fetch initial treasury/suppliers data', e);
       }
     });
 
-    // 🚀 Reconnection Self-Healing
+    // Reconnection Self-Healing + Outbox Flush
     socket.io.on('reconnect', async () => {
       try {
+        void flushOutbox();
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
-        const [prodRes, suppRes] = await Promise.all([
-          fetch(getApiBase() + '/api/products', { headers, credentials: 'include' }),
-          fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
-        ]);
-        if (prodRes.ok) {
-          const products = (await prodRes.json()) as Product[];
-          const rec = await reconcileProducts(products);
-          if (rec.success) {
-            setProducts(rec.items ?? products.map(parseProduct));
+
+        if (lastSyncCursor) {
+          const qs = `?since=${encodeURIComponent(lastSyncCursor)}&limit=500`;
+          const requests: Promise<Response | null>[] = [
+            fetch(getApiBase() + `/api/sync/products${qs}`, { headers, credentials: 'include' }),
+            fetch(getApiBase() + `/api/sync/suppliers${qs}`, { headers, credentials: 'include' }),
+            fetch(getApiBase() + `/api/sync/customers${qs}`, { headers, credentials: 'include' }),
+            !isCashierOnly
+              ? fetch(getApiBase() + `/api/sync/documents${qs}`, {
+                  headers,
+                  credentials: 'include',
+                })
+              : Promise.resolve(null),
+            isAdminOnly
+              ? fetch(getApiBase() + `/api/sync/ledger${qs}`, { headers, credentials: 'include' })
+              : Promise.resolve(null),
+          ];
+          const [prodRes, suppRes, custRes, docRes, ledRes] = await Promise.all(requests);
+          if (prodRes?.ok) {
+            const d = (await prodRes.json()) as { products?: Product[]; serverTime?: string };
+            if (Array.isArray(d.products) && d.products.length > 0) {
+              await updateProductsDelta(d.products);
+            }
+            if (d.serverTime) lastSyncCursor = d.serverTime;
           }
-        }
-        if (suppRes.ok) {
-          const data = (await suppRes.json()) as { suppliers?: Supplier[] };
-          if (data && Array.isArray(data.suppliers)) {
-            setSuppliers(data.suppliers);
+          if (suppRes?.ok) {
+            const d = (await suppRes.json()) as { suppliers?: Supplier[] };
+            if (Array.isArray(d.suppliers) && d.suppliers.length > 0) {
+              await mergeSuppliersDelta(d.suppliers);
+            }
+          }
+          if (custRes?.ok) {
+            const d = (await custRes.json()) as { customers?: Customer[] };
+            if (Array.isArray(d.customers) && d.customers.length > 0) {
+              await mergeCustomersDelta(d.customers);
+            }
+          }
+          if (docRes?.ok) {
+            const d = (await docRes.json()) as { documents?: ErpDocument[] };
+            if (Array.isArray(d.documents) && d.documents.length > 0) {
+              await mergeDocumentsDelta(d.documents);
+            }
+          }
+          if (ledRes?.ok) {
+            const d = (await ledRes.json()) as { ledger?: LedgerEntry[] };
+            if (Array.isArray(d.ledger) && d.ledger.length > 0) {
+              await mergeLedgerDelta(d.ledger);
+            }
+          }
+        } else {
+          const [prodRes, suppRes] = await Promise.all([
+            fetch(getApiBase() + '/api/products', { headers, credentials: 'include' }),
+            fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
+          ]);
+          if (prodRes.ok) {
+            const products = (await prodRes.json()) as Product[];
+            const rec = await reconcileProducts(products);
+            if (rec.success) {
+              await setProducts(rec.items ?? products.map(parseProduct), { persist: false });
+            }
+          }
+          if (suppRes.ok) {
+            const data = (await suppRes.json()) as { suppliers?: Supplier[] };
+            if (data && Array.isArray(data.suppliers)) {
+              await setSuppliers(data.suppliers);
+            }
           }
         }
       } catch (err) {
-        logger.error('Failed to heal products and suppliers on reconnect', err);
+        logger.error('Failed to heal state on reconnect', err);
       }
     });
 
@@ -126,18 +224,58 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
     });
 
     socket.on('products_delta', (changedProducts: Partial<Product>[]) => {
-      updateProductsDelta(changedProducts);
+      if (Array.isArray(changedProducts) && changedProducts.length > 0) {
+        void updateProductsDelta(changedProducts);
+        scheduleSyncTrigger();
+      }
     });
 
-    socket.on('products_updated', async (allProducts: Product[]) => {
-      const rec = await reconcileProducts(allProducts);
-      if (rec.success) {
-        setProducts(rec.items ?? (Array.isArray(allProducts) ? allProducts.map(parseProduct) : []));
+    socket.on('products_updated', async (payload: Product[] | { refresh?: boolean }) => {
+      if (Array.isArray(payload)) {
+        const rec = await reconcileProducts(payload);
+        if (rec.success) {
+          await setProducts(rec.items ?? payload.map(parseProduct), { persist: false });
+        }
+        return;
+      }
+      if (payload && typeof payload === 'object' && payload.refresh) {
+        try {
+          const token = getApiToken();
+          const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+          const res = await fetch(getApiBase() + '/api/products', {
+            headers,
+            credentials: 'include',
+          });
+          if (res.ok) {
+            const products = (await res.json()) as Product[];
+            const rec = await reconcileProducts(products);
+            if (rec.success) {
+              await setProducts(rec.items ?? products.map(parseProduct), { persist: false });
+            }
+          }
+        } catch (err) {
+          logger.error('Failed to refresh products after products_updated signal', err);
+        }
       }
     });
 
     socket.on('products_deleted', (deletedId: string | number) => {
-      removeProduct(deletedId);
+      void removeProduct(deletedId);
+    });
+
+    socket.on('customers_delta', (payload: DeltaPayload<Customer>) => {
+      if (payload && (Array.isArray(payload.upsert) || Array.isArray(payload.deletedIds))) {
+        void mergeCustomersDelta(payload.upsert || [], payload.deletedIds || []);
+        scheduleSyncTrigger();
+      }
+    });
+
+    socket.on('customers_deleted', (payload: { id?: string | number } | string | number) => {
+      const id = typeof payload === 'object' && payload !== null ? payload.id : payload;
+      if (id !== undefined && id !== null) {
+        void mergeCustomersDelta([], [id]);
+        scheduleSyncTrigger();
+      }
     });
 
     socket.on('customers_updated', async (allCustomers?: Customer[]) => {
@@ -157,7 +295,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         if (Array.isArray(list)) {
           const rec = await reconcileCustomers(list);
           if (rec.success) {
-            setCustomers(rec.items ?? list.map(parseCustomer));
+            await setCustomers(rec.items ?? list.map(parseCustomer), { persist: false });
           }
         }
       } catch (err) {
@@ -165,24 +303,38 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       }
     });
 
+    socket.on('suppliers_delta', (payload: DeltaPayload<Supplier>) => {
+      if (payload && (Array.isArray(payload.upsert) || Array.isArray(payload.deletedIds))) {
+        void mergeSuppliersDelta(payload.upsert || [], payload.deletedIds || []);
+        scheduleSyncTrigger();
+      }
+    });
+
     socket.on('suppliers_updated', (payload: unknown) => {
       if (Array.isArray(payload)) {
-        setSuppliers(payload as Supplier[]);
+        void setSuppliers(payload as Supplier[]);
       } else if (
         payload &&
         typeof payload === 'object' &&
         Array.isArray((payload as { suppliers?: Supplier[] }).suppliers)
       ) {
-        setSuppliers((payload as { suppliers: Supplier[] }).suppliers);
+        void setSuppliers((payload as { suppliers: Supplier[] }).suppliers);
       }
-      triggerSyncUpdate();
+      scheduleSyncTrigger();
+    });
+
+    socket.on('documents_delta', (payload: DeltaPayload<ErpDocument>) => {
+      if (payload && Array.isArray(payload.upsert) && payload.upsert.length > 0) {
+        void mergeDocumentsDelta(payload.upsert);
+        scheduleSyncTrigger();
+      }
     });
 
     socket.on('documents_updated', async (allDocs?: ErpDocument[]) => {
       if (Array.isArray(allDocs)) {
-        setDocuments(allDocs);
-        triggerSyncUpdate();
-      } else {
+        await setDocuments(allDocs);
+        scheduleSyncTrigger();
+      } else if (!isCashierOnly) {
         try {
           const token = getApiToken();
           const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
@@ -192,16 +344,42 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           });
           if (res.ok) {
             const docs = (await res.json()) as ErpDocument[];
-            if (Array.isArray(docs)) setDocuments(docs);
+            if (Array.isArray(docs)) await setDocuments(docs);
           }
         } catch {
           /* ignore */
         }
-        triggerSyncUpdate();
+        scheduleSyncTrigger();
       }
     });
 
-    // 🚀 الهاتف المرافق (Flutter)
+    socket.on('invoice_cancelled', (payload: { invoiceId?: string; document?: ErpDocument }) => {
+      if (payload?.document) {
+        void mergeDocumentsDelta([payload.document]);
+      } else if (payload?.invoiceId) {
+        void setDocuments((prev: ErpDocument[]) =>
+          prev.map(d => (d.id === payload.invoiceId ? { ...d, status: 'cancelled' } : d))
+        );
+      }
+      window.dispatchEvent(new CustomEvent('invoice-cancelled', { detail: payload }));
+      scheduleSyncTrigger();
+    });
+
+    socket.on('purchase_orders_updated', (payload: { purchaseOrder?: PurchaseOrder }) => {
+      if (payload?.purchaseOrder) {
+        void upsertPurchaseOrder(payload.purchaseOrder);
+        scheduleSyncTrigger();
+      }
+    });
+
+    socket.on('supplier_invoices_updated', (payload: { invoice?: SupplierInvoice }) => {
+      if (payload?.invoice) {
+        void upsertSupplierInvoice(payload.invoice);
+        scheduleSyncTrigger();
+      }
+    });
+
+    // Companion Mobile & Remote events
     socket.on('phone_scan_barcode', (product: Product) => {
       window.dispatchEvent(new CustomEvent('phone_scan_barcode', { detail: product }));
     });
@@ -210,11 +388,58 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       window.dispatchEvent(new CustomEvent('phone_scan_ocr_invoice', { detail: invoiceDraft }));
     });
 
+    socket.on('mobile_counts_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('mobile-counts-updated', { detail: payload }));
+      scheduleSyncTrigger();
+    });
+
+    socket.on('stock_ledger_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('stock-ledger-updated', { detail: payload }));
+      scheduleSyncTrigger();
+    });
+
+    socket.on('settings_updated', (payload: Partial<AppState['settings']>) => {
+      if (payload && typeof payload === 'object') {
+        updateSettings(parseSettings(payload));
+      }
+    });
+
+    socket.on('shifts_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('shifts-updated', { detail: payload }));
+    });
+
+    socket.on('suspended_carts_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('suspended-carts-updated', { detail: payload }));
+    });
+
+    socket.on('parked_sale:created', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('suspended-carts-updated', { detail: payload }));
+    });
+
+    socket.on('parked_sale:removed', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('suspended-carts-updated', { detail: payload }));
+    });
+
+    socket.on('mobile_orders_updated', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('mobile-orders-updated', { detail: payload }));
+    });
+
+    socket.on('bulk_categorize_progress', (payload: unknown) => {
+      window.dispatchEvent(new CustomEvent('bulk-categorize-progress', { detail: payload }));
+    });
+
+    socket.on('ledger_delta', (payload: DeltaPayload<LedgerEntry>) => {
+      if (payload && Array.isArray(payload.upsert) && payload.upsert.length > 0) {
+        void mergeLedgerDelta(payload.upsert);
+        scheduleSyncTrigger();
+      }
+    });
+
     socket.on('ledger_updated', async (updatedLedger?: LedgerEntry[]) => {
       if (Array.isArray(updatedLedger)) {
-        setLedger(updatedLedger);
-        triggerSyncUpdate();
-      } else {
+        await setLedger(updatedLedger);
+        scheduleSyncTrigger();
+      } else if (userRole !== 'cashier' && userRole !== 'manager') {
         try {
           const token = getApiToken();
           const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
@@ -224,12 +449,12 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           });
           if (res.ok) {
             const ledgerRows = (await res.json()) as LedgerEntry[];
-            if (Array.isArray(ledgerRows)) setLedger(ledgerRows);
+            if (Array.isArray(ledgerRows)) await setLedger(ledgerRows);
           }
         } catch {
           /* ignore */
         }
-        triggerSyncUpdate();
+        scheduleSyncTrigger();
       }
     });
 
@@ -283,22 +508,33 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
     });
 
     return () => {
+      if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
       socket.disconnect();
     };
   }, [
     serverIp,
     isAuthenticated,
+    userRole,
     triggerSyncUpdate,
     updateProductsDelta,
     setLedger,
+    mergeLedgerDelta,
     setProducts,
     removeProduct,
     setCustomers,
+    mergeCustomersDelta,
     setSuppliers,
+    mergeSuppliersDelta,
     setDocuments,
+    mergeDocumentsDelta,
+    setPurchaseOrders,
+    upsertPurchaseOrder,
+    setSupplierInvoices,
+    upsertSupplierInvoice,
     setFixedAssets,
     setLoans,
     setExpenses,
     setExpenseTemplates,
+    updateSettings,
   ]);
 };

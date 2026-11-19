@@ -4,9 +4,21 @@ const router = express.Router();
 const { db } = require('../db');
 const { io } = require('./ioShim');
 const { idem } = require('../services/idempotencyService');
+const { extractIdempotencyKey } = require('../idempotency');
 const { toCents, addCents } = require('../money');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
+const {
+  emitDocumentsDelta,
+  emitLedgerDelta,
+  formatDocumentForSync,
+} = require('../services/realtimeDelta');
+
+function resolveSafeLimit(raw, defaultLimit, maxLimit = 5000) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return defaultLimit;
+  return Math.min(Math.floor(n), maxLimit);
+}
 
 // ==========================================
 // GET /api/ledger
@@ -16,14 +28,77 @@ router.get('/ledger', requireRole('admin'), (req, res) => {
     const tableExists = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ledger'")
       .get();
-    if (tableExists) {
-      const ledger = db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all();
-      res.json(ledger);
-    } else {
-      res.json([]);
+    if (!tableExists) {
+      return res.json(
+        req.query.paginated === '1' ? { items: [], hasMore: false, nextCursor: null } : []
+      );
     }
+
+    const paginated = req.query.paginated === '1' || req.query.paginated === 'true';
+    const limit = resolveSafeLimit(req.query.limit, paginated ? 200 : 500, 2000);
+    const cursorDate = req.query.before || req.query.cursor || '';
+    const cursorId = req.query.last_id || req.query.lastId || '';
+    const account = (req.query.account || '').toString().trim();
+    const from = (req.query.from || '').toString().trim();
+    const to = (req.query.to || '').toString().trim();
+
+    const clauses = [];
+    const params = [];
+    if (account) {
+      clauses.push('account = ?');
+      params.push(account);
+    }
+    if (from) {
+      clauses.push('date >= ?');
+      params.push(from);
+    }
+    if (to) {
+      clauses.push('date <= ?');
+      params.push(to.length === 10 ? `${to} 23:59:59` : to);
+    }
+    if (cursorDate) {
+      if (cursorId) {
+        clauses.push('(date < ? OR (date = ? AND id < ?))');
+        params.push(cursorDate, cursorDate, cursorId);
+      } else {
+        clauses.push('date < ?');
+        params.push(cursorDate);
+      }
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const fetchLimit = paginated ? limit + 1 : limit;
+    const rows = db
+      .prepare(`SELECT * FROM ledger ${whereSql} ORDER BY date DESC, id DESC LIMIT ?`)
+      .all(...params, fetchLimit);
+
+    if (!paginated) {
+      return res.json(rows);
+    }
+
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    const last = items[items.length - 1];
+    return res.json({
+      items,
+      hasMore,
+      nextCursor: last ? { before: last.date, lastId: last.id } : null,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// GET /api/documents/:id
+// ==========================================
+router.get('/documents/:id', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(String(req.params.id));
+    if (!doc) return res.status(404).json({ success: false, error: 'المستند غير موجود' });
+    return res.json(formatDocumentForSync(doc));
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -35,11 +110,77 @@ router.get('/documents', requireRole('admin', 'manager'), (req, res) => {
     const tableExists = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='documents'")
       .get();
-    if (tableExists) {
-      res.json(db.prepare('SELECT * FROM documents').all());
-    } else {
-      res.json([]);
+    if (!tableExists) {
+      return res.json(
+        req.query.paginated === '1' ? { items: [], hasMore: false, nextCursor: null } : []
+      );
     }
+
+    const paginated = req.query.paginated === '1' || req.query.paginated === 'true';
+    const limit = resolveSafeLimit(req.query.limit, paginated ? 100 : 2000, 5000);
+    const cursorDate = req.query.before || req.query.cursor || '';
+    const cursorId = req.query.last_id || req.query.lastId || '';
+    const type = (req.query.type || '').toString().trim();
+    const status = (req.query.status || '').toString().trim();
+    const from = (req.query.from || '').toString().trim();
+    const to = (req.query.to || '').toString().trim();
+    const search = (req.query.search || '').toString().trim();
+
+    const clauses = [];
+    const params = [];
+
+    if (req.query.excludeCarts === '1') {
+      clauses.push("(type IS NULL OR type NOT IN ('parked_sale', 'suspended_sale'))");
+    }
+    if (type && type !== 'all') {
+      clauses.push('type = ?');
+      params.push(type);
+    }
+    if (status && status !== 'all') {
+      clauses.push('status = ?');
+      params.push(status);
+    }
+    if (from) {
+      clauses.push('date >= ?');
+      params.push(from);
+    }
+    if (to) {
+      clauses.push('date <= ?');
+      params.push(to.length === 10 ? `${to} 23:59:59` : to);
+    }
+    if (search) {
+      clauses.push('(id LIKE ? OR details LIKE ? OR metadata LIKE ?)');
+      const like = `%${search}%`;
+      params.push(like, like, like);
+    }
+    if (cursorDate) {
+      if (cursorId) {
+        clauses.push('(date < ? OR (date = ? AND id < ?))');
+        params.push(cursorDate, cursorDate, cursorId);
+      } else {
+        clauses.push('date < ?');
+        params.push(cursorDate);
+      }
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const fetchLimit = paginated ? limit + 1 : limit;
+    const rows = db
+      .prepare(`SELECT * FROM documents ${whereSql} ORDER BY date DESC, id DESC LIMIT ?`)
+      .all(...params, fetchLimit);
+
+    if (!paginated) {
+      return res.json(rows);
+    }
+
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    const last = items[items.length - 1];
+    return res.json({
+      items,
+      hasMore,
+      nextCursor: last ? { before: last.date, lastId: last.id } : null,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -53,11 +194,35 @@ router.get('/transactions', requireRole('admin', 'manager'), (req, res) => {
     const tableExists = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='transactions'")
       .get();
-    if (tableExists) {
-      res.json(db.prepare('SELECT * FROM transactions').all());
-    } else {
-      res.json([]);
+    if (!tableExists) {
+      return res.json(
+        req.query.paginated === '1' ? { items: [], hasMore: false, nextCursor: null } : []
+      );
     }
+
+    const paginated = req.query.paginated === '1' || req.query.paginated === 'true';
+    const limit = resolveSafeLimit(req.query.limit, paginated ? 200 : 2000, 5000);
+    const cursorDate = req.query.before || req.query.cursor || '';
+    const clauses = cursorDate ? ['date < ?'] : [];
+    const params = cursorDate ? [cursorDate] : [];
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const fetchLimit = paginated ? limit + 1 : limit;
+
+    const rows = db
+      .prepare(`SELECT * FROM transactions ${whereSql} ORDER BY date DESC, id DESC LIMIT ?`)
+      .all(...params, fetchLimit);
+
+    if (!paginated) {
+      return res.json(rows);
+    }
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    const last = items[items.length - 1];
+    return res.json({
+      items,
+      hasMore,
+      nextCursor: last ? { before: last.date, lastId: last.id } : null,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -67,7 +232,8 @@ router.get('/transactions', requireRole('admin', 'manager'), (req, res) => {
 // POST /api/documents/deposit
 // ==========================================
 router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
-  const { newDoc, entries, idempotencyKey } = req.body;
+  const { newDoc, entries } = req.body || {};
+  const idempotencyKey = extractIdempotencyKey(req);
   if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
   if (!newDoc || !entries || !Array.isArray(entries) || entries.length === 0) {
     return res.status(400).json({ error: 'newDoc and entries array required' });
@@ -110,6 +276,7 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard
   }
 
   try {
+    let savedDoc = null;
     db.transaction(() => {
       const docAmountCents =
         typeof newDoc.amountCents === 'number'
@@ -171,13 +338,11 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard
 
       idem.record(idempotencyKey, newDoc.id);
       idem.recordOp(idempotencyKey, JSON.stringify({ success: true, documentId: newDoc.id }));
+      savedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(newDoc.id);
     })();
 
-    io.emit('documents_updated', db.prepare('SELECT * FROM documents').all());
-    io.emit(
-      'ledger_updated',
-      db.prepare('SELECT * FROM ledger ORDER BY date DESC LIMIT 200').all()
-    );
+    emitDocumentsDelta(io, savedDoc ? [savedDoc] : []);
+    emitLedgerDelta(io, db, newDoc.id);
 
     res.json({ success: true, documentId: newDoc.id });
   } catch (err) {

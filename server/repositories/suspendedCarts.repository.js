@@ -5,7 +5,12 @@ class SuspendedCartsRepository {
     this.db = db;
   }
 
-  create(id, cart, customerId, cashierUserId, note, createdAt) {
+  create(id, cart, customerId, cashierUserId, note, createdAt, extras = {}) {
+    const detailsPayload = { cart, note };
+    if (extras.globalDiscount !== undefined) detailsPayload.globalDiscount = extras.globalDiscount;
+    if (extras.paymentMethod !== undefined) detailsPayload.paymentMethod = extras.paymentMethod;
+    if (extras.isReturnMode !== undefined)
+      detailsPayload.isReturnMode = Boolean(extras.isReturnMode);
     this.db
       .prepare(
         `
@@ -16,7 +21,7 @@ class SuspendedCartsRepository {
       .run(
         id,
         createdAt,
-        JSON.stringify({ cart, note }),
+        JSON.stringify(detailsPayload),
         JSON.stringify({ customerId }),
         cashierUserId
       );

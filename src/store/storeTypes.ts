@@ -35,16 +35,19 @@ export type OcrInvoiceProduct = {
 
 export type ArrayUpdater<T> = T[] | ((prev: T[]) => T[]);
 
+export type PersistOptions = { persist?: boolean };
+
 export interface InventorySlice {
   products: Product[];
   documents: ErpDocument[];
   draftInvoices: ErpDocument[];
 
-  setProducts: (updater: ArrayUpdater<Product>) => Promise<void>;
+  setProducts: (updater: ArrayUpdater<Product>, opts?: PersistOptions) => Promise<void>;
   upsertProduct: (product: Product) => Promise<void>;
   removeProduct: (id: string | number) => Promise<void>;
   updateProductsDelta: (changedProducts: Partial<Product>[]) => Promise<void>;
   setDocuments: (updater: ArrayUpdater<ErpDocument>) => Promise<void>;
+  mergeDocumentsDelta: (docs: Partial<ErpDocument>[]) => Promise<void>;
   setDraftInvoices: (updater: ArrayUpdater<ErpDocument>) => Promise<void>;
   ingestOcrInvoice: (
     ocrProducts: OcrInvoiceProduct[],
@@ -63,7 +66,11 @@ export interface SalesSlice {
   transactions: Transaction[];
   heldCarts: HeldCart[];
 
-  setCustomers: (updater: ArrayUpdater<Customer>) => Promise<void>;
+  setCustomers: (updater: ArrayUpdater<Customer>, opts?: PersistOptions) => Promise<void>;
+  mergeCustomersDelta: (
+    customers: Partial<Customer>[],
+    deletedIds?: Array<string | number>
+  ) => Promise<void>;
   setTransactions: (updater: ArrayUpdater<Transaction>) => Promise<void>;
   setHeldCarts: (updater: ArrayUpdater<HeldCart>) => void;
 }
@@ -75,8 +82,14 @@ export interface ProcurementSlice {
   supplierReturns: ErpDocument[];
 
   setSuppliers: (updater: ArrayUpdater<Supplier>) => Promise<void>;
+  mergeSuppliersDelta: (
+    suppliers: Partial<Supplier>[],
+    deletedIds?: Array<string | number>
+  ) => Promise<void>;
   setPurchaseOrders: (updater: ArrayUpdater<PurchaseOrder>) => Promise<void>;
+  upsertPurchaseOrder: (po: PurchaseOrder) => Promise<void>;
   setSupplierInvoices: (updater: ArrayUpdater<SupplierInvoice>) => Promise<void>;
+  upsertSupplierInvoice: (inv: SupplierInvoice) => Promise<void>;
   setSupplierReturns: (updater: ArrayUpdater<ErpDocument>) => void;
 }
 
@@ -88,6 +101,7 @@ export interface TreasurySlice {
   expenseTemplates: ExpenseTemplate[];
 
   setLedger: (updater: ArrayUpdater<LedgerEntry>) => Promise<void>;
+  mergeLedgerDelta: (entries: Partial<LedgerEntry>[]) => Promise<void>;
   setFixedAssets: (updater: ArrayUpdater<FixedAsset>) => void;
   setLoans: (updater: ArrayUpdater<Loan>) => void;
   setExpenses: (updater: ArrayUpdater<Expense>) => void;

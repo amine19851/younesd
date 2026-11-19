@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { getMobileAppUrl } from '../config/mobileUrl';
-import { getApiBase } from '../api/client';
+import { getApiBase, apiFetch } from '../api/client';
 import type { ReactNode } from 'react';
 import {
   LayoutDashboard,
@@ -33,6 +33,7 @@ import { UnsentSalesBadge } from './UnsentSalesBadge';
 import { LogoutWarningModal } from './LogoutWarningModal';
 import { OutboxManagerModal } from './OutboxManagerModal';
 import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard';
+import type { AppNotification } from '../shared/types/notifications';
 
 const menuItems = [
   { id: 'dashboard', icon: LayoutDashboard, color: '#6366f1' },
@@ -90,6 +91,82 @@ export default function Layout({
 
   const [time, setTime] = useState(now);
   const [showQRModal, setShowQRModal] = useState(false);
+  const [lanIp, setLanIp] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showQRModal) return;
+    let isMounted = true;
+    apiFetch<{ ip: string }>('/api/system/network')
+      .then(res => {
+        if (isMounted && res?.ip && res.ip !== 'localhost' && res.ip !== '127.0.0.1') {
+          setLanIp(res.ip);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [showQRModal]);
+
+  const resolvedMobileAppUrl = lanIp ? `http://${lanIp}:5174/` : mobileAppUrl;
+  const resolvedApiBase = lanIp ? `http://${lanIp}:3000` : getApiBase();
+
+  const products = useStore(state => state.products);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  const lowStockCount = useMemo(() => {
+    return products.filter(p => {
+      const total = Number(p.shopStock || 0) + Number(p.warehouseStock || 0);
+      return total <= (p.minStock ?? 5);
+    }).length;
+  }, [products]);
+
+  const [bootIso] = useState(() => new Date().toISOString());
+
+  const notifications = useMemo<AppNotification[]>(() => {
+    const list: AppNotification[] = [];
+    if (unsentCount > 0) {
+      list.push({
+        id: 'notif-outbox',
+        severity: 'warning',
+        category: 'sync',
+        title: 'صندوق الإرسال (Outbox)',
+        message: `توجد ${unsentCount} عمليات معلقة تنتظر المزامنة. انقر للمراجعة والإرسال الفوري.`,
+        meta: { count: unsentCount },
+        status: 'open',
+        dedupKey: 'outbox-pending',
+        createdAt: bootIso,
+      });
+    }
+    if (lowStockCount > 0) {
+      list.push({
+        id: 'notif-low-stock',
+        severity: 'error',
+        category: 'low_stock',
+        title: 'تنبيه نواقص المخزون',
+        message: `يوجد ${lowStockCount} منتج وصل إلى الحد الأدنى أو نفد. انقر للانتقال للمخزون.`,
+        meta: { count: lowStockCount },
+        status: 'open',
+        dedupKey: 'inventory-low-stock',
+        createdAt: bootIso,
+      });
+    }
+    return list;
+  }, [unsentCount, lowStockCount, bootIso]);
+
+  const totalNotifications = notifications.length;
+
+  useEffect(() => {
+    if (!showNotifications) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setShowNotifications(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showNotifications]);
 
   useEffect(() => {
     const id = setInterval(() => setTime(new Date()), 1000);
@@ -215,14 +292,98 @@ export default function Layout({
             </button>
 
             {/* Notifications */}
-            <button
-              type="button"
-              aria-label={t.notifications}
-              className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center relative transition-all shadow-sm"
-            >
-              <Bell size={16} className="text-slate-500" />
-              <span className="absolute top-2 right-2 w-2 h-2 bg-rose-500 rounded-full border border-white"></span>
-            </button>
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                aria-label={t.notifications}
+                onClick={() => setShowNotifications(prev => !prev)}
+                className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center relative transition-all shadow-sm"
+              >
+                <Bell size={16} className="text-slate-500" />
+                {totalNotifications > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-rose-500 text-white rounded-full text-[10px] font-black flex items-center justify-center border-2 border-white shadow-xs">
+                    {totalNotifications}
+                  </span>
+                )}
+              </button>
+
+              <AnimatePresence>
+                {showNotifications && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                    className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-150 p-4 z-50 text-right"
+                  >
+                    <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
+                      <span className="font-black text-slate-800 text-sm">
+                        التنبيهات والإشعارات
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
+                        {totalNotifications} جديد
+                      </span>
+                    </div>
+
+                    <div className="space-y-2.5 max-h-72 overflow-y-auto">
+                      {totalNotifications === 0 ? (
+                        <div className="py-6 text-center text-slate-400 text-xs font-bold">
+                          🎉 لا توجد تنبيهات جديدة، كل العمليات مستقرة!
+                        </div>
+                      ) : (
+                        notifications.map(notif => {
+                          const isSync = notif.category === 'sync';
+                          const count = Number(notif.meta?.count ?? 0);
+                          return (
+                            <div
+                              key={notif.id}
+                              onClick={() => {
+                                if (isSync) {
+                                  setShowOutboxModal(true);
+                                } else {
+                                  setActiveTab('inventory');
+                                }
+                                setShowNotifications(false);
+                              }}
+                              className={
+                                isSync
+                                  ? 'p-3 bg-amber-50 hover:bg-amber-100/80 border border-amber-200/70 rounded-xl cursor-pointer transition-all'
+                                  : 'p-3 bg-rose-50 hover:bg-rose-100/80 border border-rose-200/70 rounded-xl cursor-pointer transition-all'
+                              }
+                            >
+                              <div
+                                className={`flex items-center justify-between font-bold text-xs mb-1 ${
+                                  isSync ? 'text-amber-900' : 'text-rose-900'
+                                }`}
+                              >
+                                <span>{notif.title}</span>
+                                {count > 0 && (
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
+                                      isSync
+                                        ? 'bg-amber-200 text-amber-800'
+                                        : 'bg-rose-200 text-rose-800'
+                                    }`}
+                                  >
+                                    {count}
+                                  </span>
+                                )}
+                              </div>
+                              <p
+                                className={`text-[11px] leading-relaxed ${
+                                  isSync ? 'text-amber-700' : 'text-rose-700'
+                                }`}
+                              >
+                                {notif.message}
+                              </p>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
             {/* Divider */}
             <div className="w-px h-6 bg-slate-200/60 mx-1"></div>
@@ -310,7 +471,12 @@ export default function Layout({
               </p>
 
               <div className="bg-white p-4 rounded-2xl border-2 border-slate-100 shadow-sm">
-                <QRCodeSVG value={mobileAppUrl} size={200} level="H" includeMargin={false} />
+                <QRCodeSVG
+                  value={resolvedMobileAppUrl}
+                  size={200}
+                  level="H"
+                  includeMargin={false}
+                />
               </div>
 
               <div className="mt-4 w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-center space-y-1">
@@ -318,7 +484,7 @@ export default function Layout({
                   رابط خادم الـ API للربط المباشر:
                 </p>
                 <p className="text-xs font-mono font-bold text-indigo-700 break-all" dir="ltr">
-                  {getApiBase()}
+                  {resolvedApiBase}
                 </p>
                 <p className="text-[11px] text-slate-400">
                   لاستخراج رمز المصادقة (Token): المخزون ← مراجعة جرد الهاتف ← ربط جهاز

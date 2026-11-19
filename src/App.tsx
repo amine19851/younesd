@@ -44,7 +44,7 @@ import { migrateTreasuryFromLocalStorage } from './core/sync/treasuryMigration';
 
 import { db } from './db/database';
 import { syncEngine } from './core/sync/syncEngine';
-import { migrateLegacyQueue } from './db/outbox';
+import { migrateLegacyQueue, resumeBlockedItems } from './db/outbox';
 
 // Suppress Recharts ResizeObserver / dimension warnings that spam the console
 const originalWarn = console.warn;
@@ -304,7 +304,10 @@ function App() {
   const [hasSystemError] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
 
-  const { setProducts, setCustomers, setLedger, setDocuments } = useStore();
+  const setProducts = useStore((state: AppState) => state.setProducts);
+  const setCustomers = useStore((state: AppState) => state.setCustomers);
+  const setLedger = useStore((state: AppState) => state.setLedger);
+  const setDocuments = useStore((state: AppState) => state.setDocuments);
   const updateSettings = useStore((state: AppState) => state.updateSettings);
   const loadData = useStore((state: AppState) => state.loadData);
 
@@ -315,9 +318,7 @@ function App() {
   useEffect(() => {
     if (!user || user.mustChangeCredentials) return;
 
-    import('./db/outbox').then(({ resumeBlockedItems }) => {
-      void resumeBlockedItems();
-    });
+    void resumeBlockedItems();
     syncEngine.start(10000); // كل 10 ثواني
     return () => syncEngine.stop();
   }, [user]);
@@ -393,11 +394,19 @@ function App() {
       setIsLoading(true);
       setConnectionError(false);
 
+      const roleName = user.role?.name || '';
+      const canReadDocuments = roleName === 'admin' || roleName === 'manager';
+      const canReadLedger = roleName === 'admin';
+
       try {
         const [custRes, ledgerData, docData, settingsRes, prodRes] = await Promise.all([
           CustomersAPI.getAll().catch(() => null),
-          apiFetch<LedgerEntry[]>('/api/ledger').catch(() => null),
-          apiFetch<ErpDocument[]>('/api/documents').catch(() => null),
+          canReadLedger
+            ? apiFetch<LedgerEntry[]>('/api/ledger').catch(() => null)
+            : Promise.resolve(null),
+          canReadDocuments
+            ? apiFetch<ErpDocument[]>('/api/documents?excludeCarts=1').catch(() => null)
+            : Promise.resolve(null),
           apiFetch<{ success: boolean; settings: Partial<AppState['settings']> }>(
             '/api/settings'
           ).catch(() => null),
@@ -407,7 +416,7 @@ function App() {
         if (prodRes) {
           const prodReconcile = await reconcileProducts(prodRes);
           if (prodReconcile.success && Array.isArray(prodRes)) {
-            setProducts(prodReconcile.items ?? prodRes.map(parseProduct));
+            await setProducts(prodReconcile.items ?? prodRes.map(parseProduct), { persist: false });
           }
         } else {
           await reconcileProducts(null);
@@ -416,13 +425,15 @@ function App() {
         if (custRes) {
           const custReconcile = await reconcileCustomers(custRes);
           if (custReconcile.success && Array.isArray(custRes)) {
-            setCustomers(custReconcile.items ?? custRes.map(parseCustomer));
+            await setCustomers(custReconcile.items ?? custRes.map(parseCustomer), {
+              persist: false,
+            });
           }
         } else {
           await reconcileCustomers(null);
         }
-        if (ledgerData) setLedger(ledgerData);
-        if (docData) setDocuments(docData);
+        if (Array.isArray(ledgerData)) setLedger(ledgerData);
+        if (Array.isArray(docData)) setDocuments(docData);
 
         if (settingsRes?.success && settingsRes?.settings) {
           const parsed = parseSettings(settingsRes.settings);
@@ -601,9 +612,7 @@ function App() {
         initialCurrentPin={effectivePin}
         onSuccess={() => {
           setLastEnteredPin('');
-          import('./db/outbox').then(({ resumeBlockedItems }) => {
-            void resumeBlockedItems();
-          });
+          void resumeBlockedItems();
         }}
       />
     );
@@ -611,7 +620,7 @@ function App() {
 
   return (
     <ErrorBoundary>
-      <DataDoctor />
+      {(user.role?.name === 'admin' || user.role?.name === 'manager') && <DataDoctor />}
       <CommandPalette />
       <div className="relative min-h-screen bg-slate-50 text-slate-800">
         <Layout

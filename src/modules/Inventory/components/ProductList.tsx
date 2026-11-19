@@ -957,7 +957,7 @@ export function ProductList({
               <option value={50}>50</option>
               <option value={100}>100</option>
               <option value={200}>200</option>
-              <option value={100000}>الكل</option>
+              <option value={500}>500</option>
             </select>
             <span className="text-xs text-slate-400">
               (إجمالي الأصناف: {filteredProducts.length})

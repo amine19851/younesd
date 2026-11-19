@@ -85,6 +85,7 @@ export const QuickAddProductModal = ({
     setIsSubmitting(true);
     setError(null);
 
+    const opIdempotencyKey = uuid();
     const newProduct: Product = {
       id: `tmp_${uuid()}`,
       name: trimmedName,
@@ -101,8 +102,13 @@ export const QuickAddProductModal = ({
       metadata: {},
     };
 
+    const productPayload = {
+      ...newProduct,
+      idempotencyKey: opIdempotencyKey,
+    };
+
     try {
-      const res = await ProductsAPI.create(newProduct);
+      const res = await ProductsAPI.create(productPayload);
       const createdProduct =
         res && res.success && res.product ? { ...newProduct, ...res.product } : newProduct;
 
@@ -122,8 +128,8 @@ export const QuickAddProductModal = ({
       await enqueue({
         endpoint: '/api/products',
         method: 'POST',
-        payload: newProduct,
-        idempotencyKey: uuid(),
+        payload: productPayload,
+        idempotencyKey: opIdempotencyKey,
       });
       // Fallback local persistence
       const upsert = useStore.getState().upsertProduct;

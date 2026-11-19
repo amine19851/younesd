@@ -14,6 +14,7 @@ import {
 import toast from 'react-hot-toast';
 import { apiFetch } from '../../../api/client';
 import { EscposBuilder } from '../../../core/hardware/escpos';
+import { printerService, type ReceiptData } from '../../../core/hardware/printerService';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { CustomerDisplayPairModal } from '../../Sales/POS/components/CustomerDisplayPairModal';
 
@@ -105,10 +106,27 @@ export default function HardwareSettings() {
           toast.error(res?.error || res?.message || 'فشلت الطباعة التجريبية');
         }
       } else if (form.printMode === 'browser') {
+        const testReceipt: ReceiptData = {
+          invoiceNumber: 'TEST-001',
+          date: new Date().toISOString(),
+          items: [
+            { name: 'منتج تجريبي 1', quantity: 1, unitPriceCents: 15000, totalCents: 15000 },
+            { name: 'منتج تجريبي 2', quantity: 2, unitPriceCents: 5000, totalCents: 10000 },
+          ],
+          subtotalCents: 25000,
+          discountCents: 0,
+          totalCents: 25000,
+          cashierName: 'المدير',
+        };
         toast('تم فتح معاينة طباعة المتصفح');
-        if (typeof window !== 'undefined' && typeof window.print === 'function') {
-          window.print();
-        }
+        printerService.printBrowser(testReceipt, {
+          paperSize: form.paperSize,
+          storeName: (settings.storeName as string) || 'سوبر بوس',
+          storeAddress: settings.storeAddress as string,
+          storePhone: settings.storePhone as string,
+          currency: (settings.currency as string) || 'د.ج',
+          invoiceFooter: settings.invoiceFooter as string,
+        });
       } else {
         toast.error('الطباعة عبر هذا الوضع غير مدعومة مباشرة من المتصفح');
       }

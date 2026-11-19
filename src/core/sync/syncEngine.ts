@@ -1,6 +1,14 @@
 import { db } from '../../db/database';
 import { logger } from '../../shared/utils/logger';
-import { flushOutbox } from '../../db/outbox';
+import { useStore } from '../../store/useStore';
+import { parseCustomer, parseDocument, parseSupplier } from '../../shared/utils/parseProduct';
+import type { Customer, ErpDocument, Product } from '../../shared/types';
+import type { Supplier } from '../../data/procurementTypes';
+
+function resolveEntityId(val: string | number): string | number {
+  if (typeof val === 'number') return val;
+  return /^\d+$/.test(String(val)) ? Number(val) : val;
+}
 
 class SyncEngine {
   private isRunning = false;
@@ -35,6 +43,7 @@ class SyncEngine {
     if (this.isSyncing) return;
     this.isSyncing = true;
     try {
+      const { flushOutbox } = await import('../../db/outbox');
       await flushOutbox();
     } catch (err) {
       logger.error('❌ SyncEngine critical error during flushOutbox:', err);
@@ -43,7 +52,7 @@ class SyncEngine {
     }
   }
 
-  // 🔄 Reconcile Offline IDs with Server IDs
+  // Reconcile Offline IDs with Server IDs
   async reconcileIds(idMap: Record<string, string | number>) {
     if (!idMap || Object.keys(idMap).length === 0) return;
     const tmpIds = Object.keys(idMap);
@@ -80,6 +89,17 @@ class SyncEngine {
     };
 
     try {
+      const optionalTables = [
+        db.transactions,
+        db.ledger,
+        db.heldCarts,
+        db.fixedAssets,
+        db.loans,
+        db.expenses,
+        db.expenseTemplates,
+        db.outbox,
+      ].filter(t => Boolean(t));
+
       const txTables = [
         db.products,
         db.customers,
@@ -87,37 +107,37 @@ class SyncEngine {
         db.documents,
         db.purchase_orders,
         db.supplier_invoices,
-        ...(db.outbox ? [db.outbox] : []),
+        ...optionalTables,
       ];
 
       await db.transaction('rw', txTables, async () => {
-        for (const [tmpId, finalId] of Object.entries(idMap)) {
+        for (const [tmpId, rawFinalId] of Object.entries(idMap)) {
           const numericTmpId = Number(tmpId);
-          const productKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
-          const customerKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
+          const lookupKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
+          const resolvedId = resolveEntityId(rawFinalId);
 
-          const p = await db.products.get(productKey);
+          const p = await db.products.get(lookupKey);
           if (p) {
-            await db.products.delete(productKey);
-            p.id = Number(finalId);
+            await db.products.delete(lookupKey);
+            (p as { id?: string | number }).id = resolvedId;
             await db.products.put(p);
           }
-          const c = await db.customers.get(customerKey);
+
+          const c = await db.customers.get(lookupKey);
           if (c) {
-            await db.customers.delete(customerKey);
-            c.id = Number(finalId);
+            await db.customers.delete(lookupKey);
+            (c as { id?: string | number }).id = resolvedId;
             await db.customers.put(c);
           }
 
-          // Suppliers could be string or number IDs depending on generation
-          const supplierKey = (Number.isInteger(numericTmpId) ? numericTmpId : tmpId) as number;
-          const s = await db.suppliers.get(supplierKey);
+          const s = await db.suppliers.get(lookupKey);
           if (s) {
-            await db.suppliers.delete(supplierKey);
-            (s as { id?: string | number }).id = finalId;
+            await db.suppliers.delete(lookupKey);
+            (s as { id?: string | number }).id = resolvedId;
             await db.suppliers.put(s);
           }
         }
+
         const [docs, pos, invs, sups] = await Promise.all([
           db.documents.toArray(),
           db.purchase_orders.toArray(),
@@ -131,6 +151,41 @@ class SyncEngine {
           if (touches(i)) await db.supplier_invoices.put(deepRewrite(i) as typeof i);
         for (const s of sups) if (touches(s)) await db.suppliers.put(deepRewrite(s) as typeof s);
 
+        if (db.transactions && typeof db.transactions.toArray === 'function') {
+          const txs = await db.transactions.toArray();
+          for (const tx of txs)
+            if (touches(tx)) await db.transactions.put(deepRewrite(tx) as typeof tx);
+        }
+        if (db.ledger && typeof db.ledger.toArray === 'function') {
+          const led = await db.ledger.toArray();
+          for (const row of led)
+            if (touches(row)) await db.ledger.put(deepRewrite(row) as typeof row);
+        }
+        if (db.heldCarts && typeof db.heldCarts.toArray === 'function') {
+          const carts = await db.heldCarts.toArray();
+          for (const hc of carts)
+            if (touches(hc)) await db.heldCarts.put(deepRewrite(hc) as typeof hc);
+        }
+        if (db.fixedAssets && typeof db.fixedAssets.toArray === 'function') {
+          const assets = await db.fixedAssets.toArray();
+          for (const a of assets)
+            if (touches(a)) await db.fixedAssets.put(deepRewrite(a) as typeof a);
+        }
+        if (db.loans && typeof db.loans.toArray === 'function') {
+          const loans = await db.loans.toArray();
+          for (const l of loans) if (touches(l)) await db.loans.put(deepRewrite(l) as typeof l);
+        }
+        if (db.expenses && typeof db.expenses.toArray === 'function') {
+          const exps = await db.expenses.toArray();
+          for (const ex of exps)
+            if (touches(ex)) await db.expenses.put(deepRewrite(ex) as typeof ex);
+        }
+        if (db.expenseTemplates && typeof db.expenseTemplates.toArray === 'function') {
+          const tpls = await db.expenseTemplates.toArray();
+          for (const tp of tpls)
+            if (touches(tp)) await db.expenseTemplates.put(deepRewrite(tp) as typeof tp);
+        }
+
         if (db.outbox && typeof db.outbox.toArray === 'function') {
           const queued = await db.outbox.toArray();
           for (const ob of queued) {
@@ -143,7 +198,6 @@ class SyncEngine {
 
       // Keep in-memory Zustand state aligned with rewritten IDs
       try {
-        const { useStore } = await import('../../store/useStore');
         const state = useStore.getState();
         if (state && typeof useStore.setState === 'function') {
           const rewriteList = <T>(list: T[] | undefined): T[] => {
@@ -179,6 +233,19 @@ class SyncEngine {
             supplierInvoices: touches(state.supplierInvoices)
               ? rewriteList(state.supplierInvoices)
               : state.supplierInvoices,
+            transactions: touches(state.transactions)
+              ? rewriteList(state.transactions)
+              : state.transactions,
+            ledger: touches(state.ledger) ? rewriteList(state.ledger) : state.ledger,
+            heldCarts: touches(state.heldCarts) ? rewriteList(state.heldCarts) : state.heldCarts,
+            fixedAssets: touches(state.fixedAssets)
+              ? rewriteList(state.fixedAssets)
+              : state.fixedAssets,
+            loans: touches(state.loans) ? rewriteList(state.loans) : state.loans,
+            expenses: touches(state.expenses) ? rewriteList(state.expenses) : state.expenses,
+            expenseTemplates: touches(state.expenseTemplates)
+              ? rewriteList(state.expenseTemplates)
+              : state.expenseTemplates,
           });
         }
       } catch {
@@ -207,30 +274,61 @@ class SyncEngine {
     if (rawList.length === 0) return;
 
     try {
-      const { useStore } = await import('../../store/useStore');
-      await useStore.getState().updateProductsDelta(rawList as never);
+      await useStore.getState().updateProductsDelta(rawList as Partial<Product>[]);
     } catch {
       // Ignore in isolated unit test environments without store initialization
     }
   }
 
-  async reconcileDocument(authoritativeDoc: unknown): Promise<void> {
-    const { db: database } = await import('../../db/database');
-    const { useStore } = await import('../../store/useStore');
-    const { parseDocument } = await import('../../shared/utils/parseProduct');
-
-    if (!authoritativeDoc || typeof authoritativeDoc !== 'object') return;
-    const doc = parseDocument(authoritativeDoc as never);
-    await database.documents.put(doc);
+  async reconcileCustomer(rawCustomer: unknown): Promise<void> {
+    if (!rawCustomer || typeof rawCustomer !== 'object') return;
+    const customer = parseCustomer(rawCustomer);
+    if (!customer.id) return;
+    if (db.customers && typeof db.customers.put === 'function') {
+      await db.customers.put(customer as never);
+    }
     const state = useStore.getState();
-    await state.setDocuments(prev => {
-      type ErpDocument = import('../../shared/types').ErpDocument;
-      const docs = prev as ErpDocument[];
-      const idx = docs.findIndex(d => String(d.id) === String(doc.id));
-      if (idx === -1) return [doc, ...docs] as never[];
-      const next = [...docs];
-      next[idx] = doc as never;
-      return next as never[];
+    if (typeof state.setCustomers === 'function') {
+      await state.setCustomers((prev: Customer[]) => {
+        const idx = prev.findIndex(c => String(c.id) === String(customer.id));
+        if (idx === -1) return [...prev, customer];
+        const next = [...prev];
+        next[idx] = customer;
+        return next;
+      });
+    }
+  }
+
+  async reconcileSupplier(rawSupplier: unknown): Promise<void> {
+    if (!rawSupplier || typeof rawSupplier !== 'object') return;
+    const sup = parseSupplier(rawSupplier);
+    if (!sup.id) return;
+    if (db.suppliers && typeof db.suppliers.put === 'function') {
+      await db.suppliers.put(sup as never);
+    }
+    const state = useStore.getState();
+    if (typeof state.setSuppliers === 'function') {
+      await state.setSuppliers((prev: Supplier[]) => {
+        const idx = prev.findIndex(s => String(s.id) === String(sup.id));
+        if (idx === -1) return [...prev, sup];
+        const next = [...prev];
+        next[idx] = sup;
+        return next;
+      });
+    }
+  }
+
+  async reconcileDocument(authoritativeDoc: unknown): Promise<void> {
+    if (!authoritativeDoc || typeof authoritativeDoc !== 'object') return;
+    const doc = parseDocument(authoritativeDoc);
+    await db.documents.put(doc as never);
+    const state = useStore.getState();
+    await state.setDocuments((prev: ErpDocument[]) => {
+      const idx = prev.findIndex(d => String(d.id) === String(doc.id));
+      if (idx === -1) return [doc, ...prev];
+      const next = [...prev];
+      next[idx] = doc;
+      return next;
     });
   }
 
@@ -239,16 +337,10 @@ class SyncEngine {
       { type?: string; invoiceId?: string; previousDocument?: unknown } | undefined;
     if (!rollback || rollback.type !== 'cancel_invoice' || !rollback.previousDocument) return;
 
-    const { db: database } = await import('../../db/database');
-    const { useStore } = await import('../../store/useStore');
-    const { parseDocument } = await import('../../shared/utils/parseProduct');
-
-    const previous = parseDocument(rollback.previousDocument as never);
-    await database.documents.put(previous);
-    await useStore.getState().setDocuments(prev => {
-      type ErpDocument = import('../../shared/types').ErpDocument;
-      const docs = prev as ErpDocument[];
-      return docs.map(d => (String(d.id) === String(previous.id) ? previous : d)) as never[];
+    const previous = parseDocument(rollback.previousDocument);
+    await db.documents.put(previous as never);
+    await useStore.getState().setDocuments((prev: ErpDocument[]) => {
+      return prev.map(d => (String(d.id) === String(previous.id) ? previous : d));
     });
   }
 }

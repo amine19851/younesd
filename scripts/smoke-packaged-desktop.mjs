@@ -684,6 +684,9 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
   let managedChild = null;
   let secretKey = '';
   let runSuccess = false;
+  let smokeResult = null;
+  let mainError = null;
+  let finallyError = null;
 
   try {
     const helper = loadSecretHelperFn(resolvedResourcesDir, tempRunDir);
@@ -845,7 +848,7 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
 
     runSuccess = true;
 
-    return {
+    smokeResult = {
       success: true,
       nodeVersion,
       nativeBinding: nativeCheck.nativeBinding,
@@ -854,6 +857,8 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
       forcedTermination: shutdownResult.forcedTermination,
       keyDisclosed,
     };
+  } catch (err) {
+    mainError = err;
   } finally {
     // 10. Clean up only test-owned resources, safely awaiting process termination
     if (managedChild && !managedChild.closed) {
@@ -873,38 +878,45 @@ export async function runPackagedSmoke(resourcesDir, options = {}) {
       console.error(
         `[smoke-desktop CRITICAL]: Process closure could not be confirmed! Preserving temporary directories:\n  - tempRunDir: ${tempRunDir}\n  - tempUserData: ${tempUserData}`
       );
-      throw new Error(
+      finallyError = new Error(
         `Process closure could not be confirmed within deadline. Preserved temporary directories to prevent deletion beneath live process.`
       );
-    }
-
-    let cleanupError = null;
-    try {
-      if (tempRunDir && fs.existsSync(tempRunDir)) {
-        fs.rmSync(tempRunDir, { recursive: true, force: true });
+    } else {
+      let cleanupError = null;
+      try {
+        if (tempRunDir && fs.existsSync(tempRunDir)) {
+          fs.rmSync(tempRunDir, { recursive: true, force: true });
+        }
+      } catch (e) {
+        cleanupError = e;
+        console.warn(`[smoke-desktop] Warning: failed to clean tempRunDir: ${e.message}`);
       }
-    } catch (e) {
-      cleanupError = e;
-      console.warn(`[smoke-desktop] Warning: failed to clean tempRunDir: ${e.message}`);
-    }
-    try {
-      if (tempUserData && fs.existsSync(tempUserData)) {
-        fs.rmSync(tempUserData, { recursive: true, force: true });
+      try {
+        if (tempUserData && fs.existsSync(tempUserData)) {
+          fs.rmSync(tempUserData, { recursive: true, force: true });
+        }
+      } catch (e) {
+        if (!cleanupError) cleanupError = e;
+        console.warn(`[smoke-desktop] Warning: failed to clean tempUserData: ${e.message}`);
       }
-    } catch (e) {
-      if (!cleanupError) cleanupError = e;
-      console.warn(`[smoke-desktop] Warning: failed to clean tempUserData: ${e.message}`);
-    }
 
-    if (cleanupError) {
-      throw new Error(`Smoke test temporary resource cleanup failed: ${cleanupError.message}`);
-    }
-
-    if (runSuccess) {
-      const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
-      console.log(`[smoke-desktop] ALL PACKAGED DESKTOP SMOKE CHECKS PASSED in ${elapsedSec}s.`);
+      if (cleanupError) {
+        finallyError = new Error(
+          `Smoke test temporary resource cleanup failed: ${cleanupError.message}`
+        );
+      } else if (runSuccess) {
+        const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
+        console.log(`[smoke-desktop] ALL PACKAGED DESKTOP SMOKE CHECKS PASSED in ${elapsedSec}s.`);
+      }
     }
   }
+  if (finallyError) {
+    throw finallyError;
+  }
+  if (mainError) {
+    throw mainError;
+  }
+  return smokeResult;
 }
 
 // CLI entry point

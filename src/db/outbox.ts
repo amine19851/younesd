@@ -1,5 +1,6 @@
 import { db } from './database';
-import { getApiBase, getApiToken } from '../api/client';
+import { getApiBase, getApiToken, clearApiToken } from '../api/client';
+import { syncEngine } from '../core/sync/syncEngine';
 import toast from 'react-hot-toast';
 import { uuid } from '../lib/uuid';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -9,10 +10,17 @@ export type OutboxStatus =
   | 'inflight'
   | 'failed'
   | 'blocked' // 401: whole queue paused, waiting for a successful re-login
-  | 'deadletter'; // permanently quarantined (403 / repeated 4xx / repeated 5xx)
+  | 'deadletter'; // permanently quarantined (403 / business 409 / repeated 4xx / repeated 5xx)
 
 const MAX_CLIENT_RETRIES = 5; // 400 / 404 / 422 ...
 const MAX_SERVER_RETRIES = 20; // real 5xx responses only (network errors NOT counted)
+
+const ALWAYS_QUARANTINE_409_CODES = new Set([
+  'INSUFFICIENT_STOCK',
+  'UNDERPAID_ANONYMOUS',
+  'CREDIT_LIMIT_EXCEEDED',
+  'CUSTOMER_BLACKLISTED',
+]);
 
 export interface OutboxItem {
   id?: number;
@@ -39,6 +47,21 @@ function normalizeEndpoint(ep: string): string {
   if (!e.startsWith('/')) e = '/' + e;
   if (e !== '/api' && !e.startsWith('/api/')) e = '/api' + e;
   return e;
+}
+
+function serializePayloadWithIdempotency(payload: unknown, idempotencyKey: string): string {
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    !('idempotencyKey' in payload && (payload as { idempotencyKey?: unknown }).idempotencyKey)
+  ) {
+    return JSON.stringify({
+      ...(payload as Record<string, unknown>),
+      idempotencyKey,
+    });
+  }
+  return JSON.stringify(payload);
 }
 
 export async function enqueue(op: {
@@ -76,6 +99,7 @@ export function __resetForTests() {
 }
 
 export async function flushOutbox(): Promise<void> {
+  if (!db?.outbox?.where) return;
   if (activeFlushPromise) return activeFlushPromise;
   if (flushing || queuePaused) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -115,14 +139,14 @@ export async function flushOutbox(): Promise<void> {
               ...(token ? { Authorization: 'Bearer ' + token } : {}),
             },
             credentials: 'include',
-            body: JSON.stringify(freshItem.payload),
+            body: serializePayloadWithIdempotency(freshItem.payload, freshItem.idempotencyKey),
             signal:
               typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
                 ? AbortSignal.timeout(15000)
                 : undefined,
           });
 
-          // 401 — expired token affects EVERY request → pause whole queue, stop pass.
+          // 401 — expired token affects EVERY request -> pause whole queue, stop pass.
           if (res.status === 401) {
             await db.outbox.update(freshItem.id!, {
               status: 'blocked',
@@ -130,11 +154,17 @@ export async function flushOutbox(): Promise<void> {
               updatedAt: Date.now(),
             });
             queuePaused = true;
+            if (typeof clearApiToken === 'function') {
+              clearApiToken();
+            }
+            if (typeof window !== 'undefined' && token) {
+              window.dispatchEvent(new CustomEvent('force-logout', { detail: { reason: 'auth' } }));
+            }
             toast.error('انتهت الجلسة — سجّل الدخول لاستئناف المزامنة', { id: 'outbox-auth' });
             break; // do NOT process the rest of this pass
           }
 
-          // 403 — forbidden for THIS item only → quarantine it, keep flushing rest.
+          // 403 — forbidden for THIS item only -> quarantine it, keep flushing rest.
           if (res.status === 403) {
             await db.outbox.update(freshItem.id!, {
               status: 'deadletter',
@@ -147,20 +177,17 @@ export async function flushOutbox(): Promise<void> {
 
           // 409 — already processed (idempotent dedupe) or business conflict.
           if (res.status === 409) {
-            const body = await res.json().catch(() => null);
+            const body = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
             const isCheckout = freshItem.method === 'POST' && finalEndpoint === '/api/checkout';
             const isCheckoutBusinessRejection =
               isCheckout &&
-              (body?.code === 'INSUFFICIENT_STOCK' ||
-                body?.code === 'UNDERPAID_ANONYMOUS' ||
-                body?.code === 'CREDIT_LIMIT_EXCEEDED' ||
-                body?.code === 'CUSTOMER_BLACKLISTED');
+              typeof body?.code === 'string' &&
+              ALWAYS_QUARANTINE_409_CODES.has(body.code);
 
             if (
               body?.code === 'INVOICE_ALREADY_CANCELLED' &&
               freshItem.rollback?.type === 'cancel_invoice'
             ) {
-              const { syncEngine } = await import('../core/sync/syncEngine');
               if (typeof syncEngine?.rollbackOutboxItem === 'function') {
                 await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
               }
@@ -180,13 +207,13 @@ export async function flushOutbox(): Promise<void> {
                 updatedAt: Date.now(),
               });
             } else {
-              // Generic 409 on non-checkout or deduplicated replay: safely drop as already processed per control contract
+              // Idempotent deduplicated replay or generic 409: safely drop
               await db.outbox.delete(freshItem.id!);
             }
             continue;
           }
 
-          // 429 — rate limited → transient retry, never deadletter.
+          // 429 — rate limited -> pause pass in FIFO, transient retry, never deadletter.
           if (res.status === 429) {
             await db.outbox.update(freshItem.id!, {
               status: 'failed',
@@ -194,10 +221,10 @@ export async function flushOutbox(): Promise<void> {
               lastError: 'Rate limited 429 — will retry',
               updatedAt: Date.now(),
             });
-            continue;
+            break;
           }
 
-          // other 4xx (400/404/422...) → retry a few times, then quarantine.
+          // other 4xx (400/404/422...) -> halt pass in FIFO while retrying; quarantine on permanent failure.
           if (res.status >= 400 && res.status < 500) {
             const body = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
             const serverReason = body?.error || body?.message || body?.code || '';
@@ -206,7 +233,6 @@ export async function flushOutbox(): Promise<void> {
             const nextRetries = freshItem.retries + 1;
             const permanent = nextRetries >= MAX_CLIENT_RETRIES;
             if (permanent && freshItem.rollback?.type === 'cancel_invoice') {
-              const { syncEngine } = await import('../core/sync/syncEngine');
               if (typeof syncEngine?.rollbackOutboxItem === 'function') {
                 await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
               }
@@ -217,24 +243,27 @@ export async function flushOutbox(): Promise<void> {
               lastError: `Client ${res.status}${detail}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
               updatedAt: Date.now(),
             });
+            if (!permanent) {
+              break;
+            }
             continue;
           }
 
-          if (!res.ok) throw new Error(`Server ${res.status}`); // 5xx → retry later
+          if (!res.ok) throw new Error(`Server ${res.status}`); // 5xx -> retry later
 
           const responseData =
             typeof res.json === 'function' ? await res.json().catch(() => null) : null;
           if (responseData) {
-            const { syncEngine } = await import('../core/sync/syncEngine');
             if (responseData.idMap && typeof syncEngine?.reconcileIds === 'function') {
               await syncEngine.reconcileIds(responseData.idMap).catch(console.error);
             }
+            const authoritativeDoc = responseData.invoice ?? responseData.document;
             if (
-              responseData.invoice &&
-              finalEndpoint.match(/\/api\/invoices\/[^/]+\/cancel/) &&
+              authoritativeDoc &&
+              typeof authoritativeDoc === 'object' &&
               typeof syncEngine?.reconcileDocument === 'function'
             ) {
-              await syncEngine.reconcileDocument(responseData.invoice).catch(console.error);
+              await syncEngine.reconcileDocument(authoritativeDoc).catch(console.error);
             }
             if (
               (responseData.product ||
@@ -243,6 +272,12 @@ export async function flushOutbox(): Promise<void> {
               typeof syncEngine?.reconcileProductsFromResponse === 'function'
             ) {
               await syncEngine.reconcileProductsFromResponse(responseData).catch(console.error);
+            }
+            if (responseData.customer && typeof syncEngine?.reconcileCustomer === 'function') {
+              await syncEngine.reconcileCustomer(responseData.customer).catch(console.error);
+            }
+            if (responseData.supplier && typeof syncEngine?.reconcileSupplier === 'function') {
+              await syncEngine.reconcileSupplier(responseData.supplier).catch(console.error);
             }
           }
           await db.outbox.delete(freshItem.id!); // success
@@ -374,6 +409,14 @@ export async function pendingCount(): Promise<number> {
   return db.outbox.where('status').anyOf('pending', 'failed', 'inflight').count();
 }
 
+export function usePendingOpsCount(): number {
+  return useLiveQuery(
+    () => db.outbox.where('status').anyOf('pending', 'failed', 'inflight').count(),
+    [],
+    0
+  );
+}
+
 /**
  * Returns the total count of unsent items in the outbox (all items currently in the queue,
  * including pending, inflight, failed, blocked, and deadletter items).
@@ -391,6 +434,7 @@ export function useUnsentCount(): number {
 
 if (typeof window !== 'undefined') {
   void recoverStaleInflightItems();
-  window.addEventListener('online', () => void flushOutbox());
-  setInterval(() => void flushOutbox(), 15000);
+  window.addEventListener('online', () => {
+    void flushOutbox();
+  });
 }
