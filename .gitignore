@@ -24,8 +24,6 @@ server/database.sqlite-wal
 *.bak-*
 server/python_ocr/.venv/
 .venv/
-android/app/build/
-android/.gradle/
 *.keystore
 .DS_Store
 *.log

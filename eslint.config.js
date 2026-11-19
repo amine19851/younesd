@@ -20,7 +20,6 @@ export default tseslint.config(
       'release/**',
       'coverage/**',
       'scratch/**',
-      'android/**',
       'playwright-report/**',
       'test-results/**',
       'mobile/node_modules/**',
