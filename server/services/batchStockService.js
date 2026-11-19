@@ -1,0 +1,267 @@
+const crypto = require('crypto');
+const dbModule = require('../db');
+const { toCents } = require('../money');
+const { syncProductExpiryBatchesMirror } = require('./fefoService');
+const { recordInventoryVarianceDocAndLedger, hasTable } = require('./inventoryAdjustmentLedger');
+
+/**
+ * Rebuilds products.expiryBatches JSON mirror payload directly from active product_batches rows.
+ */
+function formatProductBatchesMirror(dbInstance, productId) {
+  if (!hasTable(dbInstance, 'product_batches')) return [];
+  return dbInstance
+    .prepare(
+      "SELECT batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location FROM product_batches WHERE productId = ? AND quantityCents > 0 ORDER BY expiryDate ASC"
+    )
+    .all(productId)
+    .map(b => ({
+      batchNo: b.batchNo,
+      qty: b.qtyCents / 100,
+      expiryDate: b.expiryDate,
+      ...(b.location !== 'shop' ? { location: b.location } : {}),
+    }));
+}
+
+function applyBatchStockAndLedgerVariance(
+  dbInstance,
+  {
+    product,
+    deltaShop = 0,
+    deltaWarehouse = 0,
+    valuationRateCents = 0,
+    batchRef,
+    actor = 'system',
+    actorId = null,
+  }
+) {
+  if (deltaShop !== 0 || deltaWarehouse !== 0) {
+    dbInstance
+      .prepare(
+        'UPDATE products SET shopStock = shopStock + ?, warehouseStock = warehouseStock + ? WHERE id = ?'
+      )
+      .run(deltaShop, deltaWarehouse, product.id);
+  }
+
+  let varianceDoc = null;
+  if (deltaShop !== 0 && hasTable(dbInstance, 'stock_ledger')) {
+    dbModule.recordStockLedgerEntry(dbInstance, {
+      productId: product.id,
+      location: 'shop',
+      qtyChange: deltaShop,
+      valuationRateCents,
+      voucherType: 'Manual Adjustment',
+      voucherRef: batchRef,
+      createdBy: actor,
+    });
+  }
+  if (deltaWarehouse !== 0 && hasTable(dbInstance, 'stock_ledger')) {
+    dbModule.recordStockLedgerEntry(dbInstance, {
+      productId: product.id,
+      location: 'warehouse',
+      qtyChange: deltaWarehouse,
+      valuationRateCents,
+      voucherType: 'Manual Adjustment',
+      voucherRef: batchRef,
+      createdBy: actor,
+    });
+  }
+
+  const netQtyDelta = deltaShop + deltaWarehouse;
+  if (netQtyDelta !== 0) {
+    varianceDoc = recordInventoryVarianceDocAndLedger(dbInstance, {
+      qtyDelta: netQtyDelta,
+      unitCostCents: valuationRateCents,
+      docPrefix: 'DOC-BATCH',
+      voucherType: 'Batch Adjustment',
+      reference: batchRef,
+      description: `تعديل دفعة (${batchRef}) للمنتج: ${product.name}`,
+      metadata: { productId: product.id, batchNumber: batchRef, deltaShop, deltaWarehouse },
+      actorId,
+    });
+  }
+
+  return varianceDoc;
+}
+
+/**
+ * Adds or updates a batch directly while reconciling product stock, stock_ledger, and Inventory GL.
+ */
+function upsertDirectProductBatch(
+  dbInstance,
+  {
+    productId,
+    batchNo,
+    expiryDate,
+    qtyVal,
+    costVal = 0,
+    location = 'shop',
+    actor = 'system',
+    actorId = null,
+  }
+) {
+  const loc = location === 'warehouse' ? 'warehouse' : 'shop';
+  const qtyCents = Math.round(qtyVal * 100);
+  const inputCostCents = Math.round((Number.isFinite(costVal) ? costVal : 0) * 100);
+
+  let batches = [];
+  let updatedProduct = null;
+  let notFound = false;
+  let varianceDoc = null;
+
+  dbInstance.transaction(() => {
+    const product = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+    if (!product) {
+      notFound = true;
+      return;
+    }
+
+    const existing = dbInstance
+      .prepare(
+        "SELECT id, quantityCents, costCents FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
+      )
+      .get(productId, batchNo, loc);
+
+    const prevQtyCents = existing ? Number(existing.quantityCents || 0) : 0;
+    const productCostCents =
+      product.buyPriceCents != null
+        ? Number(product.buyPriceCents)
+        : toCents(product.buyPrice || 0);
+    const effectiveCostCents =
+      inputCostCents > 0
+        ? inputCostCents
+        : existing?.costCents > 0
+          ? Number(existing.costCents)
+          : productCostCents;
+
+    if (existing) {
+      dbInstance
+        .prepare(
+          'UPDATE product_batches SET quantityCents = ?, expiryDate = ?, location = ? WHERE id = ?'
+        )
+        .run(qtyCents, expiryDate, loc, existing.id);
+    } else {
+      const batchId = 'BATCH-' + crypto.randomUUID();
+      dbInstance
+        .prepare(
+          `INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          batchId,
+          productId,
+          batchNo,
+          loc,
+          expiryDate,
+          qtyCents,
+          effectiveCostCents,
+          new Date().toISOString()
+        );
+    }
+
+    const deltaQty = (qtyCents - prevQtyCents) / 100;
+    const deltaShop = loc === 'shop' ? deltaQty : 0;
+    const deltaWarehouse = loc === 'warehouse' ? deltaQty : 0;
+
+    varianceDoc = applyBatchStockAndLedgerVariance(dbInstance, {
+      product,
+      deltaShop,
+      deltaWarehouse,
+      valuationRateCents: effectiveCostCents,
+      batchRef: batchNo,
+      actor,
+      actorId,
+    });
+
+    batches = formatProductBatchesMirror(dbInstance, productId);
+    syncProductExpiryBatchesMirror(dbInstance, productId);
+    updatedProduct = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+  })();
+
+  return { notFound, batches, updatedProduct, varianceDoc };
+}
+
+/**
+ * Deletes a batch directly while deducting its remaining quantity from product stock, stock_ledger, and Inventory GL.
+ */
+function deleteDirectProductBatch(
+  dbInstance,
+  { productId, batchNo, targetLocation = null, actor = 'system', actorId = null }
+) {
+  let batches = [];
+  let updatedProduct = null;
+  let notFound = false;
+  let varianceDoc = null;
+
+  dbInstance.transaction(() => {
+    const product = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+    if (!product) {
+      notFound = true;
+      return;
+    }
+
+    const scopedLoc =
+      targetLocation === 'shop' || targetLocation === 'warehouse' ? targetLocation : null;
+    const rowsToDelete = scopedLoc
+      ? dbInstance
+          .prepare(
+            "SELECT id, quantityCents, costCents, COALESCE(location, 'shop') as location FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
+          )
+          .all(productId, batchNo, scopedLoc)
+      : dbInstance
+          .prepare(
+            "SELECT id, quantityCents, costCents, COALESCE(location, 'shop') as location FROM product_batches WHERE productId = ? AND batchNumber = ?"
+          )
+          .all(productId, batchNo);
+
+    let removedShopCents = 0;
+    let removedWhCents = 0;
+    let batchCostCents = 0;
+    for (const row of rowsToDelete) {
+      const qCents = Number(row.quantityCents || 0);
+      if (row.location === 'warehouse') removedWhCents += qCents;
+      else removedShopCents += qCents;
+      if (batchCostCents <= 0 && Number(row.costCents || 0) > 0) {
+        batchCostCents = Number(row.costCents);
+      }
+    }
+
+    if (scopedLoc) {
+      dbInstance
+        .prepare(
+          "DELETE FROM product_batches WHERE productId = ? AND batchNumber = ? AND COALESCE(location, 'shop') = ?"
+        )
+        .run(productId, batchNo, scopedLoc);
+    } else {
+      dbInstance
+        .prepare('DELETE FROM product_batches WHERE productId = ? AND batchNumber = ?')
+        .run(productId, batchNo);
+    }
+
+    const productCostCents =
+      product.buyPriceCents != null
+        ? Number(product.buyPriceCents)
+        : toCents(product.buyPrice || 0);
+    const valuationRateCents = batchCostCents > 0 ? batchCostCents : productCostCents;
+
+    varianceDoc = applyBatchStockAndLedgerVariance(dbInstance, {
+      product,
+      deltaShop: -(removedShopCents / 100),
+      deltaWarehouse: -(removedWhCents / 100),
+      valuationRateCents,
+      batchRef: batchNo,
+      actor,
+      actorId,
+    });
+
+    batches = formatProductBatchesMirror(dbInstance, productId);
+    syncProductExpiryBatchesMirror(dbInstance, productId);
+    updatedProduct = dbInstance.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+  })();
+
+  return { notFound, batches, updatedProduct, varianceDoc };
+}
+
+module.exports = {
+  upsertDirectProductBatch,
+  deleteDirectProductBatch,
+};

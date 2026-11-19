@@ -7,11 +7,15 @@ const {
   normalizeSalePriceDinars,
   validatePricing,
   toCents,
+  fromCents,
   addCents,
   mulCents,
 } = require('../money');
+const { ceilToDinarCents } = require('../settlementRounding');
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
+const { recordCustomerOpeningBalance } = require('../services/customerOpeningBalanceService');
+const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 const { io } = require('./ioShim');
 const crypto = require('crypto');
 
@@ -187,6 +191,7 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
     let imported = 0;
     let skipped = 0;
     let errors = [];
+    const openingDocIds = [];
 
     const insertStmt = db.prepare(`
       INSERT INTO customers (
@@ -217,18 +222,33 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
 
         const creditLimit = Number(c.creditLimit) || 10000;
         const creditLimitCents = Math.round(creditLimit * 100);
-        const currentDebt = Number(c.debt || c.balance) || 0;
-        const currentDebtCents = Math.round(currentDebt * 100);
+        const rawDebt = Number(c.debt || c.balance) || 0;
+        const rawDebtCents = toCents(rawDebt);
+        const wholeDebtCents = rawDebtCents > 0 ? ceilToDinarCents(rawDebtCents) : 0;
+        const currentDebt = fromCents(wholeDebtCents);
 
-        insertStmt.run(
+        const info = insertStmt.run(
           String(c.name).trim(),
           phone,
           c.address || '',
           creditLimit,
           creditLimitCents,
           currentDebt,
-          currentDebtCents
+          wholeDebtCents
         );
+
+        if (wholeDebtCents > 0) {
+          const openingDoc = recordCustomerOpeningBalance(db, {
+            customerId: info.lastInsertRowid,
+            customerName: String(c.name).trim(),
+            openingDebtCents: wholeDebtCents,
+            actorId: req.user?.id ?? null,
+            source: 'Customer CSV Opening Balance',
+          });
+          if (openingDoc?.docId) {
+            openingDocIds.push(openingDoc.docId);
+          }
+        }
 
         imported++;
       } catch (err) {
@@ -245,10 +265,22 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
       { imported, skipped },
       req.ip
     );
-    return { imported, skipped, errors };
+    return { imported, skipped, errors, openingDocIds };
   })(customers);
 
-  res.json({ success: true, ...result });
+  if (result.openingDocIds.length > 0) {
+    emitDocumentsDelta(io, db, result.openingDocIds);
+    for (const docId of result.openingDocIds) {
+      emitLedgerDelta(io, db, docId);
+    }
+  }
+
+  res.json({
+    success: true,
+    imported: result.imported,
+    skipped: result.skipped,
+    errors: result.errors,
+  });
 });
 
 router.setIo = require('./ioShim').setIo;

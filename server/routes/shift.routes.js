@@ -77,6 +77,9 @@ shiftRouter.post('/:id/cash-event', requirePermission('shift:cash_event'), (req,
       return res.status(status).json(result);
     }
     socketService.emit('shifts_updated', { action: 'cash_event', shiftId: req.params.id });
+    if (result.documentRef) {
+      require('../services/realtimeDelta').emitLedgerDelta(socketService, db, result.documentRef);
+    }
     res.status(201).json(result);
   } catch (err) {
     if (err instanceof InvalidInputError) {

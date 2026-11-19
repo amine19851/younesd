@@ -1300,6 +1300,29 @@ ${JSON.stringify(chunk)}
   }
 });
 
+function summarizeRecentStockActivity(ledgerRows) {
+  const salesRefs = new Set();
+  const returnsRefs = new Set();
+  let unrefSalesCount = 0;
+  let unrefReturnsCount = 0;
+
+  for (const l of ledgerRows || []) {
+    const vt = String(l?.voucher_type || '');
+    if (vt === 'Sales Invoice' || vt === 'Sales Invoice - Composite Component') {
+      if (l.voucher_ref) salesRefs.add(String(l.voucher_ref));
+      else unrefSalesCount++;
+    } else if (vt === 'Sales Return' || vt === 'Sales Return - Composite Component') {
+      if (l.voucher_ref) returnsRefs.add(String(l.voucher_ref));
+      else unrefReturnsCount++;
+    }
+  }
+
+  return {
+    salesCount: salesRefs.size + unrefSalesCount,
+    returnsCount: returnsRefs.size + unrefReturnsCount,
+  };
+}
+
 // --- AI FINANCIAL INSIGHTS ---
 router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req, res) => {
   try {
@@ -1320,15 +1343,10 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     const thirtyStr = thirtyDaysAgo.toISOString().substring(0, 10);
 
-    const ledger = db.prepare('SELECT * FROM stock_ledger WHERE posting_date >= ?').all(thirtyStr);
-
-    let salesCount = 0;
-    let returnsCount = 0;
-
-    for (const l of ledger) {
-      if (l.type === 'sale') salesCount++;
-      if (l.type === 'return') returnsCount++;
-    }
+    const ledger = db
+      .prepare('SELECT voucher_type, voucher_ref FROM stock_ledger WHERE posting_date >= ?')
+      .all(thirtyStr);
+    const { salesCount, returnsCount } = summarizeRecentStockActivity(ledger);
 
     const topStock = db
       .prepare('SELECT name, shopStock FROM products ORDER BY shopStock DESC LIMIT 5')
@@ -1409,4 +1427,11 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
   }
 });
 
-module.exports = { router, setIo, isSafeExternalUrl, downloadFile, ssrfSafeLookup };
+module.exports = {
+  router,
+  setIo,
+  isSafeExternalUrl,
+  downloadFile,
+  ssrfSafeLookup,
+  summarizeRecentStockActivity,
+};

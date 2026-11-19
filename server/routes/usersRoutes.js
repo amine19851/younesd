@@ -62,6 +62,19 @@ router.post('/users', async (req, res) => {
       return res.status(400).json({ error: 'Username and password are required' });
     }
 
+    if (
+      password !== undefined &&
+      password !== null &&
+      password !== '' &&
+      String(password).length < 8
+    ) {
+      return res.status(400).json({
+        error:
+          'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل (Password must be at least 8 characters)',
+        code: 'PASSWORD_TOO_SHORT',
+      });
+    }
+
     const targetRole = role || 'cashier';
     if (!ALLOWED_ROLES.has(targetRole)) {
       return res.status(400).json({ error: 'Invalid role specified', code: 'INVALID_ROLE' });
@@ -144,6 +157,18 @@ router.put('/users/:id', async (req, res) => {
     }
     if (status && !ALLOWED_STATUSES.has(status)) {
       return res.status(400).json({ error: 'Invalid status specified', code: 'INVALID_STATUS' });
+    }
+    if (
+      new_password !== undefined &&
+      new_password !== null &&
+      new_password !== '' &&
+      String(new_password).length < 8
+    ) {
+      return res.status(400).json({
+        error:
+          'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل (Password must be at least 8 characters)',
+        code: 'PASSWORD_TOO_SHORT',
+      });
     }
     if (new_pin !== undefined && new_pin !== null && new_pin !== '') {
       const pinCheck = validateNewPin(String(new_pin));

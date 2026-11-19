@@ -21,6 +21,7 @@ import { useInventoryStore } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
+import { registerSecureStoreDriver } from '../services/secureTokenStorage';
 
 describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
   beforeEach(() => {
@@ -137,6 +138,43 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(failRes.success).toBe(false);
       expect(failRes.error).toContain('401');
     });
+
+    it('[F-14] paginates across multiple /api/mobile/pull pages when hasMore is true', async () => {
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            hasMore: true,
+            nextCursor: { since: '2026-11-19 10:00:00', lastId: 2 },
+            data: {
+              products: [{ id: 1, barcode: 'PAGE1-01', name: 'منتج صفحة 1', sellPriceCents: 1000 }],
+            },
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            hasMore: false,
+            nextCursor: { since: '2026-11-19 10:01:00', lastId: 3 },
+            data: {
+              products: [{ id: 2, barcode: 'PAGE2-01', name: 'منتج صفحة 2', sellPriceCents: 2000 }],
+            },
+          }),
+        });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const res = await useCatalogStore
+        .getState()
+        .pullCatalog('http://192.168.1.5:3000', 'tok-abc', 'dev-mobile-1');
+
+      expect(res).toEqual({ success: true, count: 2 });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(useCatalogStore.getState().findProduct('PAGE1-01')?.name).toBe('منتج صفحة 1');
+      expect(useCatalogStore.getState().findProduct('PAGE2-01')?.name).toBe('منتج صفحة 2');
+    });
   });
 
   describe('syncService (pushUnsyncedItems & sendLiveBarcodeScan)', () => {
@@ -243,6 +281,44 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(useSettingsStore.getState().isConfigured()).toBe(true);
       useSettingsStore.getState().clearSettings();
       expect(useSettingsStore.getState().isConfigured()).toBe(false);
+    });
+
+    it('[F-14] never writes apiToken into plaintext AsyncStorage and hydrates from SecureStoreDriver', async () => {
+      const vault = new Map<string, string>();
+      registerSecureStoreDriver({
+        getItemAsync: async k => vault.get(k) ?? null,
+        setItemAsync: async (k, v) => {
+          vault.set(k, v);
+        },
+        deleteItemAsync: async k => {
+          vault.delete(k);
+        },
+      });
+
+      try {
+        useSettingsStore.getState().setSettings({
+          serverUrl: 'http://192.168.1.99:3000',
+          apiToken: 'super-secret-device-tok',
+          deviceId: 'scanner-sec-1',
+        });
+        await Promise.resolve();
+
+        const rawAsync = memStorage.get('pos-settings-storage') || '';
+        expect(rawAsync).not.toContain('super-secret-device-tok');
+        expect(rawAsync).toContain('http://192.168.1.99:3000');
+
+        // Simulate app restart with cleared Zustand token memory
+        useSettingsStore.setState({ apiToken: null });
+        const hydrated = await useSettingsStore.getState().hydrateSecureToken();
+        expect(hydrated).toBe('super-secret-device-tok');
+        expect(useSettingsStore.getState().apiToken).toBe('super-secret-device-tok');
+
+        useSettingsStore.getState().clearSettings();
+        await Promise.resolve();
+        expect(vault.size).toBe(0);
+      } finally {
+        registerSecureStoreDriver(null);
+      }
     });
   });
 });

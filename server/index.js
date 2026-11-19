@@ -74,7 +74,18 @@ if (legacyUploadsDir !== uploadsDir && fs.existsSync(legacyUploadsDir)) {
 }
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', time: Date.now(), version: process.env.APP_VERSION || 'dev' });
+  let serverTime = null;
+  try {
+    serverTime = db.prepare("SELECT datetime('now') AS t").get()?.t || null;
+  } catch {
+    serverTime = null;
+  }
+  res.json({
+    status: 'ok',
+    time: Date.now(),
+    ...(serverTime ? { serverTime } : {}),
+    version: process.env.APP_VERSION || 'dev',
+  });
 });
 
 const { attachSession } = require('./middleware/attachSession');

@@ -45,7 +45,10 @@ export interface InventorySlice {
   setProducts: (updater: ArrayUpdater<Product>, opts?: PersistOptions) => Promise<void>;
   upsertProduct: (product: Product) => Promise<void>;
   removeProduct: (id: string | number) => Promise<void>;
-  updateProductsDelta: (changedProducts: Partial<Product>[]) => Promise<void>;
+  updateProductsDelta: (
+    changedProducts: Partial<Product>[],
+    deletedIds?: Array<string | number>
+  ) => Promise<void>;
   setDocuments: (updater: ArrayUpdater<ErpDocument>) => Promise<void>;
   mergeDocumentsDelta: (docs: Partial<ErpDocument>[]) => Promise<void>;
   setDraftInvoices: (updater: ArrayUpdater<ErpDocument>) => Promise<void>;

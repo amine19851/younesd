@@ -296,4 +296,63 @@ describe('Product Batches & FEFO', () => {
       db.exec('DROP TRIGGER IF EXISTS trg_test_abort_batch_update');
     }
   });
+
+  it('[F-08] direct batch POST and DELETE reconcile products stock, stock_ledger, and Inventory GL', async () => {
+    const addRes = await request(app)
+      .post('/api/products/1/batches')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        batchNo: 'LOT-SYNC-01',
+        expiryDate: '2028-05-01',
+        qty: 7,
+        cost: 10,
+        location: 'shop',
+      });
+    expect(addRes.status).toBe(200);
+    expect(addRes.body.product.shopStock).toBe(7);
+
+    const addSl = db
+      .prepare(
+        'SELECT qty_change, voucher_type FROM stock_ledger WHERE product_id = 1 AND voucher_ref = ?'
+      )
+      .get('LOT-SYNC-01');
+    expect(addSl).toMatchObject({ qty_change: 7, voucher_type: 'Manual Adjustment' });
+
+    const batchDocs = db
+      .prepare("SELECT id, amountCents FROM documents WHERE id LIKE 'DOC-BATCH-%'")
+      .all();
+    expect(batchDocs.length).toBeGreaterThanOrEqual(1);
+    const ledgerAdd = db
+      .prepare('SELECT account, debitCents, creditCents FROM ledger WHERE documentRef = ?')
+      .all(batchDocs[0].id);
+    expect(ledgerAdd.find(r => r.account === 'Inventory')?.debitCents).toBe(7000);
+
+    // Update quantity up from 7 -> 10 (+3)
+    const updRes = await request(app)
+      .post('/api/products/1/batches')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        batchNo: 'LOT-SYNC-01',
+        expiryDate: '2028-05-01',
+        qty: 10,
+        cost: 10,
+        location: 'shop',
+      });
+    expect(updRes.status).toBe(200);
+    expect(updRes.body.product.shopStock).toBe(10);
+
+    // Delete batch -> deducts remaining 10 from shopStock, stock_ledger, and Inventory GL
+    const delRes = await request(app)
+      .delete('/api/products/1/batches/LOT-SYNC-01')
+      .set('Authorization', `Bearer ${token}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.product.shopStock).toBe(0);
+
+    const netStockLedger = db
+      .prepare(
+        'SELECT SUM(qty_change) as net FROM stock_ledger WHERE product_id = 1 AND voucher_ref = ?'
+      )
+      .get('LOT-SYNC-01').net;
+    expect(netStockLedger).toBe(0);
+  });
 });

@@ -9,8 +9,9 @@ const { io } = require('./ioShim');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { AR_ACCOUNT, AR_ACCOUNT_LEGACY } = require('../constants');
 const checkoutLogic = require('../checkoutLogic');
-const { requireCents, fromCents } = require('../money');
+const { requireCents, fromCents, toCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { recordCustomerOpeningBalance } = require('../services/customerOpeningBalanceService');
 const {
   formatCustomerForSync,
   emitCustomersDelta,
@@ -98,13 +99,16 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
 
     let formattedCust;
     let idMap = {};
+    let openingDoc = null;
     db.transaction(() => {
+      const openingDebtDzd = Number(c.debt) || 0;
+      const openingDebtCents = toCents(openingDebtDzd);
       const info = db
         .prepare(
           `
         INSERT INTO customers (
-          name, phone, category, creditLimit, currentDebt, loyaltyPoints, lifetimeValue, blacklist, address, note, nif, nis, rc, art
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          name, phone, category, creditLimit, currentDebt, currentDebtCents, loyaltyPoints, lifetimeValue, blacklist, address, note, nif, nis, rc, art
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
         )
         .run(
@@ -112,7 +116,8 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
           c.phone || '',
           c.category || 'عادي',
           c.creditLimit || 10000,
-          c.debt || 0,
+          openingDebtDzd,
+          openingDebtCents,
           c.loyaltyPoints || 0,
           c.lifetimeValue || 0,
           c.blacklist ? 1 : 0,
@@ -125,6 +130,14 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
         );
 
       const newCustId = info.lastInsertRowid;
+      if (openingDebtCents > 0) {
+        openingDoc = recordCustomerOpeningBalance(db, {
+          customerId: newCustId,
+          customerName: c.name,
+          openingDebtCents,
+          actorId: req.user?.id ?? null,
+        });
+      }
       const newCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(newCustId);
       formattedCust = formatCustomerForSync(newCust);
 
@@ -144,6 +157,10 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
     })();
 
     emitCustomersDelta(io, [formattedCust]);
+    if (openingDoc?.docId) {
+      emitDocumentsDelta(io, db, [openingDoc.docId]);
+      emitLedgerDelta(io, db, openingDoc.docId);
+    }
     res.json({ success: true, customer: formattedCust, idMap });
   } catch (error) {
     if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {

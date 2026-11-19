@@ -37,6 +37,7 @@ vi.mock('../../db/database', () => ({
       clear: vi.fn().mockResolvedValue(undefined),
       bulkAdd: vi.fn().mockResolvedValue(undefined),
       bulkPut: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
     },
     customers: {
       count: vi.fn().mockResolvedValue(0),
@@ -44,10 +45,12 @@ vi.mock('../../db/database', () => ({
       clear: vi.fn().mockResolvedValue(undefined),
       bulkAdd: vi.fn().mockResolvedValue(undefined),
       bulkPut: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
     },
     suppliers: {
       toArray: vi.fn().mockResolvedValue([]),
       bulkPut: vi.fn().mockResolvedValue(true),
+      delete: vi.fn().mockResolvedValue(undefined),
     },
     errorLog: {
       put: vi.fn().mockResolvedValue(true),
@@ -283,5 +286,77 @@ describe('useRealtimeSync - Suppliers Realtime Sync', () => {
 
     window.removeEventListener('remote_lock', lockListener);
     window.removeEventListener('phone_scan_barcode', barcodeListener);
+  });
+
+  it('[F-10] paginates multi-page deltas and removes deletedIds on reconnect', async () => {
+    useStore.setState({
+      products: [{ id: 1, name: 'صنف محذوف' } as never, { id: 2, name: 'صنف قديم' } as never],
+      customers: [{ id: 10, name: 'عميل مؤرشف' } as never],
+      suppliers: [{ id: 'sup-del', name: 'مورد مؤرشف' } as never],
+    });
+
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/health')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ status: 'ok', serverTime: '2026-11-19 10:00:00' }),
+        });
+      }
+      if (url.includes('/api/sync/products') && !url.includes('last_id=')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              serverTime: '2026-11-19 10:05:00',
+              hasMore: true,
+              nextCursor: { since: '2026-11-19 10:01:00', lastId: 2 },
+              products: [{ id: 2, name: 'صنف محدّث 1', barcode: '2', buyPrice: 10, sellPrice: 20 }],
+              deletedIds: [1],
+            }),
+        });
+      }
+      if (url.includes('/api/sync/products') && url.includes('last_id=2')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              serverTime: '2026-11-19 10:06:00',
+              hasMore: false,
+              nextCursor: { since: '2026-11-19 10:06:00', lastId: 3 },
+              products: [{ id: 3, name: 'صنف صفحة 2', barcode: '3', buyPrice: 5, sellPrice: 10 }],
+              deletedIds: [],
+            }),
+        });
+      }
+      if (url.includes('/api/sync/customers')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ hasMore: false, customers: [], deletedIds: [10] }),
+        });
+      }
+      if (url.includes('/api/sync/suppliers')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ hasMore: false, suppliers: [], deletedIds: ['sup-del'] }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+
+    renderHook(() => useRealtimeSync('192.168.1.50', true));
+
+    await act(async () => {
+      await socketHandlers['connect']!();
+    });
+    await act(async () => {
+      await socketIoHandlers['reconnect']!();
+    });
+
+    const prods = useStore.getState().products;
+    expect(prods.some(p => Number(p.id) === 1)).toBe(false);
+    expect(prods.find(p => Number(p.id) === 2)?.name).toBe('صنف محدّث 1');
+    expect(prods.find(p => Number(p.id) === 3)?.name).toBe('صنف صفحة 2');
+    expect(useStore.getState().customers).toHaveLength(0);
+    expect(useStore.getState().suppliers).toHaveLength(0);
   });
 });
