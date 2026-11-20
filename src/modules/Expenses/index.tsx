@@ -338,39 +338,39 @@ export default function Expenses() {
       {/* بطاقات الإحصاءات الثلاثية */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {/* إجمالي المصاريف الكلية */}
-        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm flex items-center gap-3">
           <div className="w-12 h-12 bg-rose-50 text-rose-500 rounded-xl flex items-center justify-center shrink-0">
             <Wallet size={24} />
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-400">إجمالي المصاريف</p>
-            <h3 className="text-lg font-black text-slate-800 font-mono truncate">
+            <h3 className="text-lg font-black text-slate-800 font-mono tabular-nums truncate">
               {formatDZD(totalExpenses)}
             </h3>
           </div>
         </div>
 
         {/* مصاريف الشهر الحالي */}
-        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm flex items-center gap-3">
           <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
             <Tag size={24} />
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-400">مصاريف هذا الشهر</p>
-            <h3 className="text-lg font-black text-amber-700 font-mono truncate">
+            <h3 className="text-lg font-black text-amber-700 font-mono tabular-nums truncate">
               {formatDZD(monthExpenses)}
             </h3>
           </div>
         </div>
 
         {/* مصاريف اليوم */}
-        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm flex items-center gap-3">
           <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
             <Receipt size={24} />
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-400">مصاريف اليوم</p>
-            <h3 className="text-lg font-black text-indigo-900 font-mono truncate">
+            <h3 className="text-lg font-black text-indigo-900 font-mono tabular-nums truncate">
               {formatDZD(todayExpenses)}
             </h3>
           </div>

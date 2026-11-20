@@ -65,16 +65,16 @@ const CartItemRow = React.memo(
         onClick={() => setActiveCartItemId(item.cartItemId)}
         className={`group flex items-center px-3 py-2 sm:py-2.5 text-xs border-b transition-all cursor-pointer select-none ${
           isActive
-            ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950 font-medium ring-2 ring-emerald-500/30 shadow-xs'
+            ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 font-medium ring-2 ring-emerald-500/30 shadow-xs'
             : isNegative
-              ? 'bg-rose-50/70 border-rose-200 text-rose-900'
+              ? 'bg-rose-50/70 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-100'
               : index % 2 === 0
-                ? 'bg-white border-slate-100 hover:bg-slate-50'
-                : 'bg-slate-50/60 border-slate-100 hover:bg-slate-100/70'
+                ? 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                : 'bg-slate-50/60 dark:bg-slate-900/60 border-slate-100 dark:border-slate-800/80 hover:bg-slate-100/70 dark:hover:bg-slate-800/80'
         }`}
       >
         {/* Col 1: Index */}
-        <div className="w-6 shrink-0 text-center font-mono font-bold text-slate-400 text-xs">
+        <div className="w-6 shrink-0 text-center font-mono tabular-nums font-bold text-slate-400 text-xs">
           {index + 1}
         </div>
 
@@ -82,7 +82,7 @@ const CartItemRow = React.memo(
         <div className="flex-1 min-w-0 pr-2">
           <div className="flex items-center gap-1.5">
             <span
-              className="font-black text-slate-900 text-[14px] sm:text-[15px] truncate leading-tight tracking-tight"
+              className="font-black text-slate-900 dark:text-slate-100 text-[14px] sm:text-[15px] truncate leading-tight tracking-tight"
               title={item.name}
             >
               {item.name}
@@ -390,11 +390,11 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           document.getElementById('pos-product-search')?.focus();
         }
       }}
-      className="flex flex-col h-full bg-slate-50 border-l border-slate-200 focus:outline-none"
+      className="flex flex-col h-full bg-slate-50 dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 focus:outline-none"
       dir="rtl"
     >
       {/* ── ZONE 1: Top Compact Customer & Mode Bar (38px) ─────────── */}
-      <div className="bg-white border-b border-slate-200 px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 py-1.5 shrink-0 flex items-center justify-between gap-2 shadow-xs">
         {isReturnMode ? (
           <div className="flex-1 flex items-center justify-between px-2.5 py-1 bg-red-600 text-white rounded-lg font-black text-xs shadow-xs">
             <div className="flex items-center gap-1.5">
@@ -533,7 +533,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       )}
 
       {/* ── ZONE 2: High-Density Table Header (Sticky) ─────────────── */}
-      <div className="bg-slate-100/95 border-b border-slate-200 px-3 py-1.5 flex items-center text-xs font-black text-slate-500 shrink-0 select-none">
+      <div className="bg-slate-100/95 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-3 py-1.5 flex items-center text-xs font-black text-slate-500 dark:text-slate-400 shrink-0 select-none">
         <div className="w-6 shrink-0 text-center">#</div>
         <div className="flex-1 min-w-0 pr-2">السلعة</div>
         <div className="w-28 sm:w-32 shrink-0 text-center">الكمية</div>
@@ -542,7 +542,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       </div>
 
       {/* ── ZONE 3: High-Density Items Ledger (15+ Visible Rows) ───── */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar bg-white">
+      <div className="flex-1 overflow-y-auto custom-scrollbar bg-white dark:bg-slate-900">
         <AnimatePresence initial={false}>
           {cart.map((item, index) => {
             const itemQty = toInt(item.qty);
@@ -583,7 +583,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       </div>
 
       {/* ── ZONE 4: Secondary Quick-Actions Toolbar ─────────────────── */}
-      <div className="bg-slate-100 border-t border-slate-200 px-2 py-1 flex items-center gap-1.5 shrink-0 select-none">
+      <div className="bg-slate-100 dark:bg-slate-800/90 border-t border-slate-200 dark:border-slate-800 px-2 py-1 flex items-center gap-1.5 shrink-0 select-none">
         <button
           onClick={onOpenHold}
           disabled={isEmpty}
@@ -672,7 +672,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
       </div>
 
       {/* ── ZONE 6: QUICK PAYMENT TOGGLE + DOMINANT CHECKOUT BUTTON ── */}
-      <div className="bg-white p-2.5 sm:p-3 shrink-0 border-t border-slate-200 space-y-2">
+      <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 shrink-0 border-t border-slate-200 dark:border-slate-800 space-y-2">
         {!isReturnMode && (
           <div
             role="group"

@@ -720,7 +720,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                               </td>
 
                               <td
-                                className={`p-4 font-mono font-bold ${
+                                className={`p-4 font-mono tabular-nums font-bold ${
                                   balance > 0 ? 'text-rose-600' : 'text-emerald-600'
                                 }`}
                               >

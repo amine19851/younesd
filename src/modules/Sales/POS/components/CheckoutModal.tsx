@@ -362,14 +362,14 @@ export const CheckoutModal = ({
               transition: { type: 'spring', damping: 28, stiffness: 350 },
             }}
             exit={{ opacity: 0, scale: 0.95, y: 15 }}
-            className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[90vh] border border-slate-200/90 pos-modal-container"
+            className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[90vh] border border-slate-200/90 dark:border-slate-800 pos-modal-container"
           >
             {/* RIGHT COLUMN (INPUT & SETTINGS) */}
-            <div className="md:w-[54%] p-5 sm:p-6 flex flex-col overflow-y-auto custom-scrollbar bg-white border-b md:border-b-0 md:border-l border-slate-100">
+            <div className="md:w-[54%] p-5 sm:p-6 flex flex-col overflow-y-auto custom-scrollbar bg-white dark:bg-slate-900 border-b md:border-b-0 md:border-l border-slate-100 dark:border-slate-800">
               {/* Header */}
               <div className="flex justify-between items-start mb-4">
                 <div>
-                  <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 tracking-tight">
                     {total === 0 ? 'تسديد ديون الزبون' : 'إتمام الدفع'}
                   </h2>
                   <p className="text-slate-500 font-semibold text-xs mt-1 flex items-center gap-1.5">

@@ -279,39 +279,39 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       {/* بطاقات الأرصدة الثلاثية + إجمالي السيولة */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* 1. رصيد الصندوق */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
             <Wallet size={24} />
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-400">صندوق الوردية (Cash)</p>
-            <h3 className="text-xl font-black text-slate-800 tracking-tight font-mono mt-0.5 truncate">
+            <h3 className="text-xl font-black text-slate-800 tracking-tight font-mono tabular-nums mt-0.5 truncate">
               {formatDZD(cashBalance)}
             </h3>
           </div>
         </div>
 
         {/* 2. رصيد الخزينة المركزية */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
             <Landmark size={24} />
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-400">الخزينة المركزية (Safe)</p>
-            <h3 className="text-xl font-black text-indigo-900 tracking-tight font-mono mt-0.5 truncate">
+            <h3 className="text-xl font-black text-indigo-900 tracking-tight font-mono tabular-nums mt-0.5 truncate">
               {formatDZD(safeBalance)}
             </h3>
           </div>
         </div>
 
         {/* 3. الرصيد البنكي */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
             <Building2 size={24} />
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-400">الحساب البنكي (Bank)</p>
-            <h3 className="text-xl font-black text-slate-800 tracking-tight font-mono mt-0.5 truncate">
+            <h3 className="text-xl font-black text-slate-800 tracking-tight font-mono tabular-nums mt-0.5 truncate">
               {formatDZD(bankBalance)}
             </h3>
           </div>
@@ -324,7 +324,7 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-300">إجمالي السيولة المتاحة</p>
-            <h3 className="text-xl font-black text-emerald-400 tracking-tight font-mono mt-0.5 truncate">
+            <h3 className="text-xl font-black text-emerald-400 tracking-tight font-mono tabular-nums mt-0.5 truncate">
               {formatDZD(totalLiquidity)}
             </h3>
           </div>

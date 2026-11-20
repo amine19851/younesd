@@ -417,7 +417,7 @@ export default function CustomersModule({
   );
 
   return (
-    <div className="flex flex-col gap-5 p-1 pb-12" dir="rtl">
+    <div className="flex flex-col gap-6 max-w-7xl mx-auto p-1 pb-12" dir="rtl">
       {!selectedCustomer ? (
         <motion.div
           initial={{ opacity: 0, scale: 0.98 }}

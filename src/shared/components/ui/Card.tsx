@@ -8,7 +8,7 @@ interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 export const Card = ({ children, className = '', ...props }: CardProps) => {
   return (
     <div
-      className={`bg-white text-slate-900 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-200/80 overflow-hidden transition-all duration-300 ${className}`}
+      className={`bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-3xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.3)] border border-slate-200/80 dark:border-slate-800 overflow-hidden transition-all duration-300 ${className}`}
       {...props}
     >
       {children}
@@ -24,7 +24,7 @@ interface CardHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
 export const CardHeader = ({ children, className = '', ...props }: CardHeaderProps) => {
   return (
     <div
-      className={`px-6 py-5 border-b border-slate-200/80 bg-slate-50/80 text-slate-900 ${className}`}
+      className={`px-6 py-5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 text-slate-900 dark:text-slate-100 ${className}`}
       {...props}
     >
       {children}

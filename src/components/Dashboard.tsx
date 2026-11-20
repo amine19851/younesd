@@ -354,7 +354,7 @@ export default function Dashboard({
               <p className="text-[11px] font-bold text-slate-400">
                 {lang === 'ar' ? 'إجمالي المبيعات الصافية' : 'Total Ventes Nettes'}
               </p>
-              <h3 className="text-4xl font-black text-slate-800 tracking-tight font-mono">
+              <h3 className="text-4xl font-black text-slate-800 tracking-tight font-mono tabular-nums">
                 {formatDZD(displaySales)}
               </h3>
             </div>
@@ -364,7 +364,7 @@ export default function Dashboard({
                 <p className="text-[10px] font-bold text-emerald-700 mb-0.5">
                   {lang === 'ar' ? 'مجمل الربح (Gross)' : 'Marge Brute'}
                 </p>
-                <p className="text-lg font-black text-emerald-600 font-mono">
+                <p className="text-lg font-black text-emerald-600 font-mono tabular-nums">
                   {formatDZD(displayGrossProfit)}
                 </p>
                 <p className="text-[10px] font-bold text-emerald-600/80 mt-0.5 font-mono">

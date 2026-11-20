@@ -65,9 +65,17 @@ html.dark body {
     box-shadow 0.25s ease,
     transform 0.2s ease;
 }
+html.dark .card-premium {
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(51, 65, 85, 0.75);
+}
 .card-premium:hover {
   box-shadow: 0 4px 32px rgba(99, 102, 241, 0.2);
   transform: translateY(-2px);
+}
+
+.num-tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── Premium scrollbar ──────────────────────────────────────────────────────── */
@@ -236,29 +244,35 @@ aside {
 }
 
 body.pos-modal-compact .fixed > div,
-body.pos-modal-compact .pos-modal-container {
+body.pos-modal-compact .pos-modal-container,
+body.pos-modal-compact [role='dialog'] {
   max-height: 94vh !important;
 }
-body.pos-modal-compact .fixed .p-6,
-body.pos-modal-compact .p-6 {
+body.pos-modal-compact .pos-modal-container .p-6,
+body.pos-modal-compact [role='dialog'] .p-6,
+body.pos-modal-compact .fixed .p-6 {
   padding: 1rem !important;
 }
-body.pos-modal-compact .fixed .p-8,
-body.pos-modal-compact .p-8 {
+body.pos-modal-compact .pos-modal-container .p-8,
+body.pos-modal-compact [role='dialog'] .p-8,
+body.pos-modal-compact .fixed .p-8 {
   padding: 1.25rem !important;
 }
-body.pos-modal-compact .fixed .gap-6,
-body.pos-modal-compact .gap-6 {
+body.pos-modal-compact .pos-modal-container .gap-6,
+body.pos-modal-compact [role='dialog'] .gap-6,
+body.pos-modal-compact .fixed .gap-6 {
   gap: 0.75rem !important;
 }
-body.pos-modal-compact .fixed .space-y-6 > :not([hidden]) ~ :not([hidden]),
-body.pos-modal-compact .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+body.pos-modal-compact .pos-modal-container .space-y-6 > :not([hidden]) ~ :not([hidden]),
+body.pos-modal-compact [role='dialog'] .space-y-6 > :not([hidden]) ~ :not([hidden]),
+body.pos-modal-compact .fixed .space-y-6 > :not([hidden]) ~ :not([hidden]) {
   --tw-space-y-reverse: 0;
   margin-top: calc(0.75rem * calc(1 - var(--tw-space-y-reverse))) !important;
   margin-bottom: calc(0.75rem * var(--tw-space-y-reverse)) !important;
 }
-body.pos-modal-compact .fixed .space-y-5 > :not([hidden]) ~ :not([hidden]),
-body.pos-modal-compact .space-y-5 > :not([hidden]) ~ :not([hidden]) {
+body.pos-modal-compact .pos-modal-container .space-y-5 > :not([hidden]) ~ :not([hidden]),
+body.pos-modal-compact [role='dialog'] .space-y-5 > :not([hidden]) ~ :not([hidden]),
+body.pos-modal-compact .fixed .space-y-5 > :not([hidden]) ~ :not([hidden]) {
   --tw-space-y-reverse: 0;
   margin-top: calc(0.625rem * calc(1 - var(--tw-space-y-reverse))) !important;
   margin-bottom: calc(0.625rem * var(--tw-space-y-reverse)) !important;
