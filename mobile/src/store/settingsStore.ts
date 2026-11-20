@@ -17,6 +17,47 @@ interface SettingsState {
   isConfigured: () => boolean;
 }
 
+const SETTINGS_STORAGE_KEY = 'pos-settings-storage';
+
+interface LegacyMigrationResult {
+  token: string | null;
+  serverUrl: string | null;
+  deviceId: string | null;
+}
+
+async function migrateLegacyPlaintextToken(): Promise<LegacyMigrationResult> {
+  try {
+    const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { token: null, serverUrl: null, deviceId: null };
+    const parsed = JSON.parse(raw) as { state?: Record<string, unknown> } | null;
+    if (!parsed?.state) return { token: null, serverUrl: null, deviceId: null };
+
+    const serverUrl =
+      typeof parsed.state.serverUrl === 'string' && parsed.state.serverUrl.trim()
+        ? parsed.state.serverUrl.trim()
+        : null;
+    const deviceId =
+      typeof parsed.state.deviceId === 'string' && parsed.state.deviceId.trim()
+        ? parsed.state.deviceId.trim()
+        : null;
+
+    if (!('apiToken' in parsed.state)) {
+      return { token: null, serverUrl, deviceId };
+    }
+
+    const legacyRaw = parsed.state.apiToken;
+    const legacyToken = typeof legacyRaw === 'string' && legacyRaw.trim() ? legacyRaw.trim() : null;
+    if (legacyToken) {
+      await saveSecureToken(legacyToken);
+    }
+    delete parsed.state.apiToken;
+    await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(parsed));
+    return { token: legacyToken, serverUrl, deviceId };
+  } catch {
+    return { token: null, serverUrl: null, deviceId: null };
+  }
+}
+
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set, get) => ({
@@ -37,11 +78,20 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       hydrateSecureToken: async () => {
-        const token = await loadSecureToken();
-        if (token) {
-          set({ apiToken: token });
+        if (!useSettingsStore.persist.hasHydrated()) {
+          await useSettingsStore.persist.rehydrate();
         }
-        return token;
+        const existingToken = await loadSecureToken();
+        const legacy = await migrateLegacyPlaintextToken();
+        const finalToken = existingToken || legacy.token;
+        const patch: Partial<SettingsState> = {};
+        if (finalToken) patch.apiToken = finalToken;
+        if (!get().serverUrl && legacy.serverUrl) patch.serverUrl = legacy.serverUrl;
+        if (!get().deviceId && legacy.deviceId) patch.deviceId = legacy.deviceId;
+        if (Object.keys(patch).length > 0) {
+          set(patch);
+        }
+        return finalToken;
       },
 
       isConfigured: () => {
@@ -50,7 +100,7 @@ export const useSettingsStore = create<SettingsState>()(
       },
     }),
     {
-      name: 'pos-settings-storage',
+      name: SETTINGS_STORAGE_KEY,
       storage: createJSONStorage(() => AsyncStorage),
       // Persist only non-secret endpoint metadata; apiToken never lands in plaintext AsyncStorage
       partialize: state => ({

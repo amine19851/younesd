@@ -16,9 +16,12 @@ import { ThemedView } from '@/components/themed-view';
 
 export default function SettingsScreen() {
   const { serverUrl, apiToken, deviceId, setSettings, clearSettings } = useSettingsStore();
-  const [url, setUrl] = useState(serverUrl || '');
-  const [token, setToken] = useState(apiToken || '');
-  const [devId, setDevId] = useState(deviceId || 'device-expo-mobile');
+  const [draftUrl, setUrl] = useState<string | null>(null);
+  const [draftToken, setToken] = useState<string | null>(null);
+  const [draftDevId, setDevId] = useState<string | null>(null);
+  const url = draftUrl ?? serverUrl ?? '';
+  const token = draftToken ?? apiToken ?? '';
+  const devId = draftDevId ?? deviceId ?? 'device-expo-mobile';
   const [status, setStatus] = useState<string | null>(null);
 
   // QR Pairing Scanner Modal
@@ -38,14 +41,17 @@ export default function SettingsScreen() {
       apiToken: finalToken,
       deviceId: finalDevId,
     });
+    setUrl(null);
+    setToken(null);
+    setDevId(null);
     setStatus('✅ تم حفظ الإعدادات بنجاح');
   };
 
   const handleClear = () => {
     clearSettings();
-    setUrl('');
-    setToken('');
-    setDevId('');
+    setUrl(null);
+    setToken(null);
+    setDevId(null);
     setStatus('تم مسح الإعدادات');
   };
 
