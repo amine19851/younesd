@@ -109,9 +109,19 @@ const MemoizedProductCard = React.memo(
       <div
         ref={cardRef}
         data-testid="product-tile"
+        role="button"
+        tabIndex={0}
+        aria-label={`${product.name} - ${formatDZD(product.sellPrice || product.price)}`}
         onClick={() => {
           if (!isDisabled) onAdd(product, 1, false);
           else posSounds.playError();
+        }}
+        onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (!isDisabled) onAdd(product, 1, false);
+            else posSounds.playError();
+          }
         }}
         onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => e.preventDefault()}
         className={`rounded-2xl border flex flex-col ${cardHeight} cursor-pointer select-none relative group transition-all duration-200 active:scale-[0.97]
