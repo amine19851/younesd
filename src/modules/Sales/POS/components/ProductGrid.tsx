@@ -268,6 +268,8 @@ export interface ProductGridProps {
   isAnyModalOpen?: boolean;
 }
 
+export type ProductSortOption = 'default' | 'name-asc' | 'price-asc' | 'price-desc' | 'stock-desc';
+
 export const ProductGrid = ({
   products,
   categories,
@@ -286,7 +288,13 @@ export const ProductGrid = ({
   // searchQuery state removed for performance. using input ref instead.
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('الكل');
-  const [displayLimit, setDisplayLimit] = useState(25);
+  const [sortBy, setSortBy] = useState<ProductSortOption>('default');
+  const [displayLimit, setDisplayLimit] = useState(() => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 1400) {
+      return 36;
+    }
+    return 25;
+  });
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
@@ -432,6 +440,7 @@ export const ProductGrid = ({
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setDebouncedQuery('');
       setSelectedCategory('الكل');
+      setSortBy('default');
     }
   }, [resetSignal]);
 
@@ -614,7 +623,7 @@ export const ProductGrid = ({
   // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const filteredProducts = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
-    return products.filter((p: Product) => {
+    const list = products.filter((p: Product) => {
       const matchesCategory = selectedCategory === 'الكل' || p.category === selectedCategory;
       if (!matchesCategory) return false;
       if (!q) return true;
@@ -629,7 +638,25 @@ export const ProductGrid = ({
       const additionalBarcodes = getAdditionalBarcodes(p);
       return additionalBarcodes.some((b: string) => b.includes(debouncedQuery));
     });
-  }, [products, selectedCategory, debouncedQuery]);
+
+    if (sortBy === 'default') {
+      return list;
+    }
+
+    const sorted = [...list];
+    switch (sortBy) {
+      case 'name-asc':
+        return sorted.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
+      case 'price-asc':
+        return sorted.sort((a, b) => (a.sellPrice ?? a.price ?? 0) - (b.sellPrice ?? b.price ?? 0));
+      case 'price-desc':
+        return sorted.sort((a, b) => (b.sellPrice ?? b.price ?? 0) - (a.sellPrice ?? a.price ?? 0));
+      case 'stock-desc':
+        return sorted.sort((a, b) => (b.shopStock ?? 0) - (a.shopStock ?? 0));
+      default:
+        return sorted;
+    }
+  }, [products, selectedCategory, debouncedQuery, sortBy]);
 
   // Intentional: Manual memoization prevents expensive re-renders of the grid
   /* eslint-disable react-hooks/preserve-manual-memoization */
@@ -756,6 +783,21 @@ export const ProductGrid = ({
                 مسح
               </button>
             )}
+          </div>
+          <div className="relative shrink-0">
+            <select
+              aria-label="ترتيب المنتجات"
+              data-testid="product-sort-select"
+              value={sortBy}
+              onChange={e => setSortBy(e.target.value as ProductSortOption)}
+              className="h-11 px-3 rounded-2xl bg-slate-50 hover:bg-slate-100 text-slate-700 dark:bg-slate-800/80 dark:hover:bg-slate-800 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold transition-all outline-none cursor-pointer"
+            >
+              <option value="default">الترتيب الافتراضي</option>
+              <option value="name-asc">أبجدياً (أ - ي)</option>
+              <option value="price-asc">السعر (الأقل أولاً)</option>
+              <option value="price-desc">السعر (الأعلى أولاً)</option>
+              <option value="stock-desc">المتوفر في المخزن</option>
+            </select>
           </div>
           <button
             type="button"

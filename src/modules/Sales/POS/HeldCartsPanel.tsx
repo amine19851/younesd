@@ -25,6 +25,14 @@ export default function HeldCartsPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedCartId, setExpandedCartId] = useState<HeldCart['id'] | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (isOpen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setNow(Date.now());
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -179,11 +187,17 @@ export default function HeldCartsPanel({
               cart.customer?.name ||
               (cart.customer?.id ? customers.find(c => c.id === cart.customer?.id)?.name : null);
             const isExpanded = expandedCartId === cart.id;
+            const elapsedHours = Math.max(0, (now - cart.timestamp) / (1000 * 60 * 60));
+            const isStale = elapsedHours >= 4;
 
             return (
               <div
                 key={cart.id}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 p-3.5 transition-all hover:border-indigo-300 dark:hover:border-indigo-700"
+                className={`rounded-2xl border p-3.5 transition-all ${
+                  isStale
+                    ? 'border-amber-300 dark:border-amber-700/80 bg-amber-50/40 dark:bg-amber-950/20'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 hover:border-indigo-300 dark:hover:border-indigo-700'
+                }`}
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="space-y-1 flex-1 min-w-0">
@@ -204,6 +218,14 @@ export default function HeldCartsPanel({
                       {String(cart.id).startsWith('local_') && (
                         <span className="rounded-lg bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
                           محلي (Offline)
+                        </span>
+                      )}
+                      {isStale && (
+                        <span
+                          data-testid="stale-cart-badge"
+                          className="rounded-lg bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 px-2 py-0.5 text-[10px] font-black inline-flex items-center gap-1"
+                        >
+                          <span>⚠️ معلقة منذ {Math.floor(elapsedHours)} س</span>
                         </span>
                       )}
                     </div>
