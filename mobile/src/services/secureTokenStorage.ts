@@ -33,15 +33,32 @@ async function isNativeSecureStoreReady(): Promise<boolean> {
 const expoSecureStoreDriver: SecureStoreDriver = {
   getItemAsync: async key => {
     if (!(await isNativeSecureStoreReady())) return memoryToken;
-    return SecureStore.getItemAsync(key, SECURE_STORE_OPTIONS);
+    try {
+      return await SecureStore.getItemAsync(key, SECURE_STORE_OPTIONS);
+    } catch {
+      try {
+        await SecureStore.deleteItemAsync(key, SECURE_STORE_OPTIONS);
+      } catch {
+        // ignore secondary keystore cleanup error
+      }
+      return memoryToken;
+    }
   },
   setItemAsync: async (key, value) => {
     if (!(await isNativeSecureStoreReady())) return;
-    await SecureStore.setItemAsync(key, value, SECURE_STORE_OPTIONS);
+    try {
+      await SecureStore.setItemAsync(key, value, SECURE_STORE_OPTIONS);
+    } catch {
+      // keep memoryToken active without crashing caller
+    }
   },
   deleteItemAsync: async key => {
     if (!(await isNativeSecureStoreReady())) return;
-    await SecureStore.deleteItemAsync(key, SECURE_STORE_OPTIONS);
+    try {
+      await SecureStore.deleteItemAsync(key, SECURE_STORE_OPTIONS);
+    } catch {
+      // ignore native keystore deletion error
+    }
   },
 };
 

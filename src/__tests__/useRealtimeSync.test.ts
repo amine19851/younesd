@@ -495,7 +495,9 @@ describe('useRealtimeSync & useServerConnection Coverage Suite', () => {
         role: { id: 2, name: 'cashier', permissions: ['pos.sell'] },
       },
     });
-    const fetchMock = vi.fn(async () => jsonResponse({ products: [] }));
+    const fetchMock = vi.fn(async (_url?: string) =>
+      jsonResponse({ status: 'ok', serverTime: '2026-11-20 10:00:00' })
+    );
     vi.stubGlobal('fetch', fetchMock);
 
     const { unmount } = renderHook(() => useRealtimeSync('127.0.0.1', true));
@@ -504,8 +506,11 @@ describe('useRealtimeSync & useServerConnection Coverage Suite', () => {
       await socketHandlers.get('documents_updated')?.();
       await socketHandlers.get('ledger_updated')?.();
     });
-    // Cashier skips connect bootstrap fetch and documents/ledger full fetches
-    expect(fetchMock).not.toHaveBeenCalled();
+    // Cashier only calls public /api/health to seed serverTime sync cursor,
+    // skipping admin/manager bootstrap and documents/ledger full fetches
+    const calledUrls = fetchMock.mock.calls.map(c => String(c[0] ?? ''));
+    expect(calledUrls.length).toBe(1);
+    expect(calledUrls[0]).toContain('/api/health');
     unmount();
   });
 

@@ -133,31 +133,42 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     socket.on('connect', async () => {
       logger.debug('⚡ متصل بمحرك المزامنة اللحظية (Delta Sync Active)');
-      if (isCashierOnly) return;
 
       try {
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
 
-        const [assetsRes, loansRes, expRes, tplRes, suppRes, poRes, invRes, healthRes] =
-          await Promise.all([
-            fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }),
-            fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }),
-            fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }),
-            fetch(getApiBase() + '/api/expense-templates', { headers, credentials: 'include' }),
-            fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
-            fetch(getApiBase() + '/api/purchase-orders', {
-              headers,
-              credentials: 'include',
-            }).catch(() => null),
-            fetch(getApiBase() + '/api/supplier-invoices', {
-              headers,
-              credentials: 'include',
-            }).catch(() => null),
-            fetch(getApiBase() + '/api/health', { headers, credentials: 'include' }).catch(
-              () => null
-            ),
-          ]);
+        let healthServerTime: string | undefined;
+        const healthRes = await fetch(getApiBase() + '/api/health', {
+          headers,
+          credentials: 'include',
+        }).catch(() => null);
+        if (healthRes && healthRes.ok) {
+          const hData = (await healthRes.json().catch(() => null)) as {
+            serverTime?: string;
+          } | null;
+          if (hData?.serverTime) healthServerTime = hData.serverTime;
+        }
+        lastSyncCursor =
+          healthServerTime || new Date().toISOString().replace('T', ' ').substring(0, 19);
+
+        if (isCashierOnly) return;
+
+        const [assetsRes, loansRes, expRes, tplRes, suppRes, poRes, invRes] = await Promise.all([
+          fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/expense-templates', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
+          fetch(getApiBase() + '/api/purchase-orders', {
+            headers,
+            credentials: 'include',
+          }).catch(() => null),
+          fetch(getApiBase() + '/api/supplier-invoices', {
+            headers,
+            credentials: 'include',
+          }).catch(() => null),
+        ]);
 
         if (assetsRes.ok) {
           const payload = (await assetsRes.json()) as TreasuryBootstrap;
@@ -193,15 +204,6 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             await setSupplierInvoices(data.supplierInvoices);
           }
         }
-        let healthServerTime: string | undefined;
-        if (healthRes && healthRes.ok) {
-          const hData = (await healthRes.json().catch(() => null)) as {
-            serverTime?: string;
-          } | null;
-          if (hData?.serverTime) healthServerTime = hData.serverTime;
-        }
-        lastSyncCursor =
-          healthServerTime || new Date().toISOString().replace('T', ' ').substring(0, 19);
       } catch (e: unknown) {
         logger.error('Failed to fetch initial treasury/suppliers data', e);
       }
@@ -224,13 +226,15 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
               headers,
               'products'
             ),
-            fetchSyncResourcePages<Supplier>(
-              baseUrl,
-              '/api/sync/suppliers',
-              lastSyncCursor,
-              headers,
-              'suppliers'
-            ),
+            !isCashierOnly
+              ? fetchSyncResourcePages<Supplier>(
+                  baseUrl,
+                  '/api/sync/suppliers',
+                  lastSyncCursor,
+                  headers,
+                  'suppliers'
+                )
+              : Promise.resolve(null),
             fetchSyncResourcePages<Customer>(
               baseUrl,
               '/api/sync/customers',
@@ -261,7 +265,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             await updateProductsDelta(prodDelta.items, prodDelta.deletedIds);
           }
           if (prodDelta.serverTime) lastSyncCursor = prodDelta.serverTime;
-          if (suppDelta.items.length > 0 || suppDelta.deletedIds.length > 0) {
+          if (suppDelta && (suppDelta.items.length > 0 || suppDelta.deletedIds.length > 0)) {
             await mergeSuppliersDelta(suppDelta.items, suppDelta.deletedIds);
           }
           if (custDelta.items.length > 0 || custDelta.deletedIds.length > 0) {
@@ -276,7 +280,9 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         } else {
           const [prodRes, suppRes] = await Promise.all([
             fetch(getApiBase() + '/api/products', { headers, credentials: 'include' }),
-            fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' }),
+            !isCashierOnly
+              ? fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' })
+              : Promise.resolve(null),
           ]);
           if (prodRes.ok) {
             const products = (await prodRes.json()) as Product[];
@@ -285,7 +291,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
               await setProducts(rec.items ?? products.map(parseProduct), { persist: false });
             }
           }
-          if (suppRes.ok) {
+          if (suppRes && suppRes.ok) {
             const data = (await suppRes.json()) as { suppliers?: Supplier[] };
             if (data && Array.isArray(data.suppliers)) {
               await setSuppliers(data.suppliers);

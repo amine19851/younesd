@@ -4,6 +4,12 @@ const memStorage = new Map<string, string>();
 const secureStoreVault = new Map<string, string>();
 let secureStoreAvailable = true;
 
+const { mockSecureGetItem, mockSecureSetItem, mockSecureDeleteItem } = vi.hoisted(() => ({
+  mockSecureGetItem: vi.fn<(key: string) => Promise<string | null>>(),
+  mockSecureSetItem: vi.fn<(key: string, val: string) => Promise<void>>(),
+  mockSecureDeleteItem: vi.fn<(key: string) => Promise<void>>(),
+}));
+
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
     getItem: vi.fn(async (key: string) => memStorage.get(key) ?? null),
@@ -22,13 +28,9 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
   isAvailableAsync: vi.fn(async () => secureStoreAvailable),
-  getItemAsync: vi.fn(async (key: string) => secureStoreVault.get(key) ?? null),
-  setItemAsync: vi.fn(async (key: string, val: string) => {
-    secureStoreVault.set(key, val);
-  }),
-  deleteItemAsync: vi.fn(async (key: string) => {
-    secureStoreVault.delete(key);
-  }),
+  getItemAsync: mockSecureGetItem,
+  setItemAsync: mockSecureSetItem,
+  deleteItemAsync: mockSecureDeleteItem,
 }));
 
 import { useInventoryStore } from '../store/inventoryStore';
@@ -37,19 +39,30 @@ import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
 import {
   registerSecureStoreDriver,
+  saveSecureToken,
+  loadSecureToken,
+  clearSecureToken,
   SECURE_TOKEN_KEY,
 } from '../services/secureTokenStorage';
 
 describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     memStorage.clear();
     secureStoreVault.clear();
     secureStoreAvailable = true;
     registerSecureStoreDriver(null);
+    vi.restoreAllMocks();
+    mockSecureGetItem.mockImplementation(async (key: string) => secureStoreVault.get(key) ?? null);
+    mockSecureSetItem.mockImplementation(async (key: string, val: string) => {
+      secureStoreVault.set(key, val);
+    });
+    mockSecureDeleteItem.mockImplementation(async (key: string) => {
+      secureStoreVault.delete(key);
+    });
+    await clearSecureToken();
     useInventoryStore.setState({ scannedItems: [] });
     useCatalogStore.setState({ productsByBarcode: {}, lastUpdated: null, isLoading: false });
     useSettingsStore.setState({ serverUrl: null, apiToken: null, deviceId: null });
-    vi.restoreAllMocks();
   });
 
   afterEach(() => {
@@ -384,6 +397,20 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       const cleanedAsync = JSON.parse(memStorage.get('pos-settings-storage') || '{}');
       expect(cleanedAsync.state.apiToken).toBeUndefined();
       expect(cleanedAsync.state.serverUrl).toBe('http://192.168.1.55:3000');
+    });
+
+    it('[R-04] handles native expo-secure-store Keystore errors gracefully without throwing', async () => {
+      mockSecureGetItem.mockRejectedValueOnce(new Error('Keystore invalidated'));
+      const hydratedOnError = await useSettingsStore.getState().hydrateSecureToken();
+      expect(hydratedOnError).toBeNull();
+      expect(mockSecureDeleteItem).toHaveBeenCalled();
+
+      mockSecureSetItem.mockRejectedValueOnce(new Error('Keystore locked'));
+      await expect(saveSecureToken('mem-fallback-tok')).resolves.toBeUndefined();
+
+      mockSecureGetItem.mockRejectedValueOnce(new Error('Keystore locked'));
+      const loadedFallback = await loadSecureToken();
+      expect(loadedFallback).toBe('mem-fallback-tok');
     });
   });
 });

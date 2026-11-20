@@ -65,7 +65,7 @@ describe('useRealtimeSync - Suppliers Realtime Sync', () => {
     vi.clearAllMocks();
     for (const key of Object.keys(socketHandlers)) delete socketHandlers[key];
     for (const key of Object.keys(socketIoHandlers)) delete socketIoHandlers[key];
-    useStore.setState({ suppliers: [] });
+    useStore.setState({ suppliers: [], currentUser: null });
   });
 
   afterEach(() => {
@@ -358,5 +358,73 @@ describe('useRealtimeSync - Suppliers Realtime Sync', () => {
     expect(prods.find(p => Number(p.id) === 3)?.name).toBe('صنف صفحة 2');
     expect(useStore.getState().customers).toHaveLength(0);
     expect(useStore.getState().suppliers).toHaveLength(0);
+  });
+
+  it('[R-01] initializes lastSyncCursor for cashier on connect and syncs paginated product/customer deltas on reconnect without admin endpoints', async () => {
+    useStore.setState({
+      currentUser: { role: { name: 'cashier' } } as never,
+      products: [{ id: 1, name: 'صنف محذوف' } as never],
+      customers: [{ id: 10, name: 'عميل مؤرشف' } as never],
+    });
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/health')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ status: 'ok', serverTime: '2026-11-20 10:00:00' }),
+        });
+      }
+      if (url.includes('/api/sync/products')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              serverTime: '2026-11-20 10:02:00',
+              hasMore: false,
+              nextCursor: { since: '2026-11-20 10:02:00', lastId: 2 },
+              products: [
+                { id: 2, name: 'صنف كاشير محدّث', barcode: '2', buyPrice: 10, sellPrice: 20 },
+              ],
+              deletedIds: [1],
+            }),
+        });
+      }
+      if (url.includes('/api/sync/customers')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ hasMore: false, customers: [], deletedIds: [10] }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    global.fetch = fetchMock;
+
+    let hookResult: { unmount: () => void } | undefined;
+    try {
+      hookResult = renderHook(() => useRealtimeSync('192.168.1.50', true));
+
+      await act(async () => {
+        await socketHandlers['connect']!();
+      });
+      await act(async () => {
+        await socketIoHandlers['reconnect']!();
+      });
+
+      const calledUrls = fetchMock.mock.calls.map(c => String(c[0]));
+      expect(calledUrls.some(u => u.includes('/api/health'))).toBe(true);
+      expect(calledUrls.some(u => u.includes('/api/sync/products'))).toBe(true);
+      expect(calledUrls.some(u => u.includes('/api/sync/customers'))).toBe(true);
+      expect(calledUrls.some(u => u.includes('/api/assets'))).toBe(false);
+      expect(calledUrls.some(u => u.includes('/api/suppliers'))).toBe(false);
+      expect(calledUrls.some(u => u.includes('/api/sync/suppliers'))).toBe(false);
+
+      const prods = useStore.getState().products;
+      expect(prods.some(p => Number(p.id) === 1)).toBe(false);
+      expect(prods.find(p => Number(p.id) === 2)?.name).toBe('صنف كاشير محدّث');
+      expect(useStore.getState().customers).toHaveLength(0);
+    } finally {
+      hookResult?.unmount();
+      useStore.setState({ currentUser: null });
+    }
   });
 });
