@@ -260,9 +260,18 @@ export function usePOSKeyboardShortcuts({
         }
         if (currentCart.length > 0) {
           e.preventDefault();
-          cartLogicRef.current?.clearCart();
-          posSounds.playRemove();
-          notify.info('تم إفراغ السلة');
+          if (currentCart.length > 1) {
+            void notify.confirm('هل أنت متأكد من رغبتك في إفراغ السلة بالكامل؟').then(confirmed => {
+              if (!confirmed) return;
+              cartLogicRef.current?.clearCart();
+              posSounds.playRemove();
+              notify.info('تم إفراغ السلة');
+            });
+          } else {
+            cartLogicRef.current?.clearCart();
+            posSounds.playRemove();
+            notify.info('تم إفراغ السلة');
+          }
         }
         return;
       }

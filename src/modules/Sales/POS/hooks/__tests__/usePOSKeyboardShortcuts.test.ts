@@ -1,5 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { notify } from '../../../../../shared/notify';
 import { usePOSKeyboardShortcuts } from '../usePOSKeyboardShortcuts';
 
 vi.mock('../../../../../shared/notify', () => ({
@@ -333,6 +334,66 @@ describe('usePOSKeyboardShortcuts hook', () => {
       // F1 increments qty
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1' }));
       expect(handleUpdateQty).toHaveBeenCalledWith('item-1', 2);
+    });
+
+    it('5. cart with multiple items (length > 1) asks for confirmation before clearing on Escape', async () => {
+      const clearCart = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem, { id: 2, cartItemId: 'item-2', name: 'منتج ثان', price: 200, qty: 1 }],
+        clearCart,
+      };
+
+      vi.mocked(notify.confirm).mockResolvedValueOnce(true);
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: null },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(notify.confirm).toHaveBeenCalledWith('هل أنت متأكد من رغبتك في إفراغ السلة بالكامل؟');
+
+      await Promise.resolve();
+      expect(clearCart).toHaveBeenCalledTimes(1);
+    });
+
+    it('6. cart with multiple items cancels clear when cashier rejects confirmation', async () => {
+      const clearCart = vi.fn();
+      const cartLogic = {
+        cart: [mockCartItem, { id: 2, cartItemId: 'item-2', name: 'منتج ثان', price: 200, qty: 1 }],
+        clearCart,
+      };
+
+      vi.mocked(notify.confirm).mockResolvedValueOnce(false);
+
+      renderHook(() =>
+        usePOSKeyboardShortcuts({
+          cartLogicRef: { current: cartLogic as never },
+          activeCartItemIdRef: { current: null },
+          isSubmittingRef: { current: false },
+          setIsCheckoutOpen: vi.fn(),
+          setIsHoldOpen: vi.fn(),
+          setIsCashflowOpen: vi.fn(),
+          handleConfirmSaleRef: { current: vi.fn() },
+          handleHoldSaleRef: { current: vi.fn() },
+          isAnyModalOpen: false,
+        })
+      );
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(notify.confirm).toHaveBeenCalledWith('هل أنت متأكد من رغبتك في إفراغ السلة بالكامل؟');
+
+      await Promise.resolve();
+      expect(clearCart).not.toHaveBeenCalled();
     });
   });
 
