@@ -97,4 +97,27 @@ describe('Modular Settings API', () => {
     expect(getBody.success).toBe(true);
     expect(getBody.data).toBe('some raw string');
   });
+
+  it('GET /api/health returns semantic app version 1.1.0', async () => {
+    const res = await fetch(`${baseUrl}/api/health`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe('ok');
+    expect(body.version).toBe('1.1.0');
+  });
+
+  it('GET /api/system/pre-update-check returns version, schemaVersion, shift & integrity readiness', async () => {
+    const res = await fetch(`${baseUrl}/api/system/pre-update-check`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.appVersion).toBe('1.1.0');
+    expect(body.schemaVersion).toBeGreaterThanOrEqual(37);
+    expect(body.appliedMigrationsCount).toBeGreaterThanOrEqual(37);
+    expect(body.checks.integrityOk).toBe(true);
+    expect(typeof body.checks.openShiftsCount).toBe('number');
+    expect(typeof body.serverReadyForUpdate).toBe('boolean');
+  });
 });

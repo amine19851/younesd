@@ -10,6 +10,7 @@ vi.mock('../../../api/client', () => ({
   SystemAPI: {
     createBackup: vi.fn(),
     getBackupStatus: vi.fn(),
+    getPreUpdateCheck: vi.fn(),
   },
 }));
 
@@ -206,5 +207,41 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
     const checkboxes = screen.getAllByRole('checkbox');
     const cloudCheckbox = checkboxes[1];
     expect(cloudCheckbox).toBeDisabled();
+  });
+
+  it('Pre-Update Readiness Check: fetches and displays readiness checklist and version', async () => {
+    vi.mocked(SystemAPI.getPreUpdateCheck).mockResolvedValue({
+      success: true,
+      appVersion: '1.1.0',
+      schemaVersion: 37,
+      appliedMigrationsCount: 37,
+      checks: {
+        openShiftsCount: 0,
+        openShifts: [],
+        integrityOk: true,
+        journalMode: 'wal',
+        hasRecentBackup: true,
+        lastBackupFile: 'superpos-2026-11-20.db',
+        lastBackupAt: '2026-11-20T12:00:00.000Z',
+        localAgeHours: 0.2,
+      },
+      serverReadyForUpdate: true,
+    });
+
+    render(<BackupSettings />);
+
+    expect(screen.getByTestId('pre-update-readiness-card')).toBeInTheDocument();
+    expect(screen.getByTestId('system-version-badge')).toHaveTextContent('v1.1.0');
+
+    const checkBtn = screen.getByTestId('run-pre-update-check-btn');
+    fireEvent.click(checkBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pre-update-results')).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('pre-update-verdict')).toHaveTextContent(
+      'النظام جاهز تماماً للتحديث الآمن'
+    );
   });
 });

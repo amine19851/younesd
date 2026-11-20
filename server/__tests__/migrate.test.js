@@ -124,4 +124,62 @@ describe('SQLite Migration Runner', () => {
     const integrity = integrityRes?.integrity_check ?? integrityRes;
     expect(integrity).toBe('ok');
   });
+
+  it('T5: pre-migration backup snapshot is created via VACUUM INTO before applying pending migrations on an existing DB (maxVersion > 0)', () => {
+    const dbPath = path.join(tempDir, 't5-pre-mig.sqlite');
+    const backupsDir = path.join(tempDir, 't5-backups');
+    const migDir = path.join(tempDir, 't5-migrations');
+    fs.mkdirSync(migDir, { recursive: true });
+    fs.mkdirSync(backupsDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(migDir, '0001_init.sql'),
+      "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('item-before-v2');"
+    );
+
+    const db5 = new Database(dbPath);
+    // First boot (maxAppliedVersion === 0): should NOT create a pre-migration snapshot even with preMigrationBackup: true
+    const firstRun = runMigrations(db5, {
+      migrationsDir: migDir,
+      preMigrationBackup: true,
+      backupsDir,
+    });
+    expect(firstRun.appliedCount).toBe(1);
+    expect(firstRun.preMigrationBackupPath).toBeNull();
+    expect(fs.readdirSync(backupsDir).length).toBe(0);
+
+    // Add migration 0002 (simulating an app update on an existing store database)
+    fs.writeFileSync(
+      path.join(migDir, '0002_add_col.sql'),
+      "ALTER TABLE items ADD COLUMN note TEXT DEFAULT 'v2';"
+    );
+
+    const secondRun = runMigrations(db5, {
+      migrationsDir: migDir,
+      preMigrationBackup: true,
+      backupsDir,
+    });
+    expect(secondRun.appliedCount).toBe(1);
+    expect(secondRun.maxAppliedVersion).toBe(2);
+    expect(secondRun.preMigrationBackupPath).toBeTruthy();
+    expect(fs.existsSync(secondRun.preMigrationBackupPath)).toBe(true);
+    expect(path.basename(secondRun.preMigrationBackupPath)).toMatch(
+      /^pre-migration-v1-to-v2-.*\.db$/
+    );
+
+    // Verify snapshot integrity and that it captured the pre-v2 schema & data
+    const snapDb = new Database(secondRun.preMigrationBackupPath, { readonly: true });
+    const snapIntegrityRes = snapDb.pragma('integrity_check', { simple: true });
+    const snapIntegrity = snapIntegrityRes?.integrity_check ?? snapIntegrityRes;
+    expect(snapIntegrity).toBe('ok');
+    const snapVersionRes = snapDb.pragma('user_version', { simple: true });
+    const snapVersion = snapVersionRes?.user_version ?? snapVersionRes;
+    expect(snapVersion).toBe(1);
+    const snapRow = snapDb.prepare('SELECT * FROM items WHERE name = ?').get('item-before-v2');
+    expect(snapRow).toBeDefined();
+    expect(snapRow.note).toBeUndefined();
+    snapDb.close();
+
+    db5.close();
+  });
 });

@@ -2,6 +2,49 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+function isTestEnvironment() {
+  return process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+}
+
+function createPreMigrationSnapshot(db, fromVersion, toVersion, backupsDirOption) {
+  const targetBackupsDir = backupsDirOption || require('./config/paths').backupsDir;
+  if (!fs.existsSync(targetBackupsDir)) {
+    fs.mkdirSync(targetBackupsDir, { recursive: true });
+  }
+
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  const destPath = path.join(
+    targetBackupsDir,
+    `pre-migration-v${fromVersion}-to-v${toVersion}-${ts}.db`
+  );
+  const partialPath = `${destPath}.partial`;
+
+  if (fs.existsSync(partialPath)) {
+    try {
+      fs.unlinkSync(partialPath);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  db.prepare('VACUUM INTO ?').run(partialPath);
+
+  const Database = require('better-sqlite3');
+  const checkDb = new Database(partialPath, { readonly: true });
+  try {
+    const res = checkDb.pragma('integrity_check', { simple: true });
+    const integrity = res?.integrity_check ?? res;
+    if (integrity !== 'ok') {
+      throw new Error(`PRE_MIGRATION_BACKUP_CORRUPT: ${integrity}`);
+    }
+  } finally {
+    checkDb.close();
+  }
+
+  fs.renameSync(partialPath, destPath);
+  return destPath;
+}
+
 function runMigrations(db, opts = {}) {
   const migrationsDir = opts.migrationsDir || path.join(__dirname, 'migrations');
 
@@ -15,7 +58,9 @@ function runMigrations(db, opts = {}) {
     );
   `);
 
-  if (!fs.existsSync(migrationsDir)) return;
+  if (!fs.existsSync(migrationsDir)) {
+    return { appliedCount: 0, maxAppliedVersion: 0, preMigrationBackupPath: null };
+  }
 
   // 2. Read *.sql files from migrationsDir, sort lexicographically
   const files = fs
@@ -24,6 +69,7 @@ function runMigrations(db, opts = {}) {
     .sort();
 
   let maxAppliedVersion = 0;
+  const pendingMigrations = [];
 
   for (const file of files) {
     const filePath = path.join(migrationsDir, file);
@@ -47,10 +93,37 @@ function runMigrations(db, opts = {}) {
         throw err;
       }
       maxAppliedVersion = Math.max(maxAppliedVersion, version);
-      continue; // skip if already applied
+      continue;
     }
 
-    // Apply migration
+    pendingMigrations.push({ file, version, content, sha });
+  }
+
+  // 3. Pre-Migration Snapshot before applying new migrations to an already-populated DB
+  let preMigrationBackupPath = null;
+  if (pendingMigrations.length > 0 && maxAppliedVersion > 0) {
+    const shouldBackup =
+      opts.preMigrationBackup === true ||
+      (opts.preMigrationBackup !== false &&
+        !isTestEnvironment() &&
+        !opts.isRemote &&
+        !process.env.TURSO_DATABASE_URL &&
+        Boolean(db && db.name && db.name !== ':memory:'));
+
+    if (shouldBackup) {
+      const targetVersion = Math.max(...pendingMigrations.map(m => m.version));
+      preMigrationBackupPath = createPreMigrationSnapshot(
+        db,
+        maxAppliedVersion,
+        targetVersion,
+        opts.backupsDir
+      );
+      db._lastPreMigrationBackup = preMigrationBackupPath;
+    }
+  }
+
+  // 4. Apply pending migrations
+  for (const { file, version, content, sha } of pendingMigrations) {
     db.exec('PRAGMA foreign_keys = OFF; BEGIN;');
     try {
       db.exec(content);
@@ -70,7 +143,7 @@ function runMigrations(db, opts = {}) {
     }
   }
 
-  // 4. Verification
+  // 5. Verification
   if (!opts.isRemote && !process.env.TURSO_DATABASE_URL) {
     let dbVersionRes = db.pragma('user_version', { simple: true });
     let dbVersion = dbVersionRes?.user_version ?? dbVersionRes;
@@ -86,6 +159,12 @@ function runMigrations(db, opts = {}) {
       }
     }
   }
+
+  return {
+    appliedCount: pendingMigrations.length,
+    maxAppliedVersion,
+    preMigrationBackupPath,
+  };
 }
 
-module.exports = { runMigrations };
+module.exports = { runMigrations, createPreMigrationSnapshot };

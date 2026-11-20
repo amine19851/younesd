@@ -73,6 +73,14 @@ if (legacyUploadsDir !== uploadsDir && fs.existsSync(legacyUploadsDir)) {
   app.use('/uploads', express.static(legacyUploadsDir));
 }
 
+const rootPkg = (() => {
+  try {
+    return require('../package.json');
+  } catch {
+    return { version: '1.1.0' };
+  }
+})();
+
 app.get('/api/health', (req, res) => {
   let serverTime = null;
   try {
@@ -84,7 +92,7 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     time: Date.now(),
     ...(serverTime ? { serverTime } : {}),
-    version: process.env.APP_VERSION || 'dev',
+    version: process.env.APP_VERSION || rootPkg.version || '1.1.0',
   });
 });
 

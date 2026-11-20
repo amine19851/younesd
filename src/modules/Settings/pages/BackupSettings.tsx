@@ -10,13 +10,17 @@ import {
   Copy,
   Check,
   ShieldCheck,
+  Activity,
+  Info,
 } from 'lucide-react';
-import { SystemAPI } from '../../../api/client';
+import { SystemAPI, type PreUpdateCheckResponse } from '../../../api/client';
+import { useUnsentCount } from '../../../db/outbox';
 import toast from 'react-hot-toast';
 
 export default function BackupSettings() {
   const settings = useStore(state => state.settings);
   const saveSettings = useStore(state => state.saveSettings);
+  const unsentCount = useUnsentCount();
 
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -26,6 +30,33 @@ export default function BackupSettings() {
     createdAt: string;
   } | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [preUpdateReport, setPreUpdateReport] = useState<PreUpdateCheckResponse | null>(null);
+  const [preUpdateError, setPreUpdateError] = useState<string | null>(null);
+
+  const handleRunPreUpdateCheck = async () => {
+    if (isCheckingUpdate) return;
+    if (typeof SystemAPI.getPreUpdateCheck !== 'function') return;
+    setIsCheckingUpdate(true);
+    setPreUpdateError(null);
+    try {
+      const report = await SystemAPI.getPreUpdateCheck();
+      if (report && report.success) {
+        setPreUpdateReport(report);
+      } else {
+        throw new Error('تعذر جلب تقرير الجاهزية من الخادم');
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر الاتصال بالخادم لفحص جاهزية التحديث.';
+      setPreUpdateError(msg);
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  };
 
   const handleAutoBackupToggle = async (checked: boolean) => {
     await saveSettings({ autoBackupLocal: checked });
@@ -198,6 +229,129 @@ export default function BackupSettings() {
               )}
             </div>
           </div>
+        </div>
+
+        {/* Pre-Update Readiness & System Version Card */}
+        <div
+          data-testid="pre-update-readiness-card"
+          className="p-4 border border-slate-200 rounded-xl space-y-4 bg-slate-50/40"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <Activity className="w-4 h-4 text-indigo-600" />
+                حول النظام وفحص الجاهزية للتحديث
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                تحقق من إغلاق الورديات، خلو صندوق الإرسال المحلي، وسلامة قاعدة البيانات قبل تثبيت أي
+                تحديث جديد.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                data-testid="system-version-badge"
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono text-xs font-bold"
+              >
+                v{preUpdateReport?.appVersion || '1.1.0'}
+              </span>
+              <button
+                type="button"
+                data-testid="run-pre-update-check-btn"
+                onClick={handleRunPreUpdateCheck}
+                disabled={isCheckingUpdate}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                <span>{isCheckingUpdate ? 'جاري الفحص...' : 'فحص الجاهزية للتحديث'}</span>
+              </button>
+            </div>
+          </div>
+
+          {preUpdateError && (
+            <div
+              data-testid="pre-update-error"
+              className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-800"
+            >
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{preUpdateError}</span>
+            </div>
+          )}
+
+          {preUpdateReport && (
+            <div
+              data-testid="pre-update-results"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/80 text-xs"
+            >
+              <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
+                <span className="font-bold text-slate-700">1. الورديات المفتوحة:</span>
+                {preUpdateReport.checks.openShiftsCount === 0 ? (
+                  <span className="text-emerald-700 font-bold flex items-center gap-1">
+                    <CheckCircle className="w-3.5 h-3.5" /> مغلقة بالكامل (جاهز)
+                  </span>
+                ) : (
+                  <span className="text-amber-700 font-bold flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5" /> {preUpdateReport.checks.openShiftsCount}{' '}
+                    وردية مفتوحة
+                  </span>
+                )}
+              </div>
+
+              <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
+                <span className="font-bold text-slate-700">2. صندوق الإرسال المحلي:</span>
+                {unsentCount === 0 ? (
+                  <span className="text-emerald-700 font-bold flex items-center gap-1">
+                    <CheckCircle className="w-3.5 h-3.5" /> متزامن (0 معلّق)
+                  </span>
+                ) : (
+                  <span className="text-amber-700 font-bold flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5" /> {unsentCount} عملية معلقة
+                  </span>
+                )}
+              </div>
+
+              <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
+                <span className="font-bold text-slate-700">3. سلامة قاعدة البيانات:</span>
+                {preUpdateReport.checks.integrityOk ? (
+                  <span className="text-emerald-700 font-bold flex items-center gap-1 font-mono">
+                    <CheckCircle className="w-3.5 h-3.5" /> OK (Schema v
+                    {preUpdateReport.schemaVersion})
+                  </span>
+                ) : (
+                  <span className="text-red-700 font-bold flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5" /> تحتاج فحصاً
+                  </span>
+                )}
+              </div>
+
+              <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
+                <span className="font-bold text-slate-700">4. النسخة الاحتياطية:</span>
+                {preUpdateReport.checks.hasRecentBackup || lastBackupInfo ? (
+                  <span className="text-emerald-700 font-bold flex items-center gap-1">
+                    <CheckCircle className="w-3.5 h-3.5" /> متوفرة ومؤكدة
+                  </span>
+                ) : (
+                  <span className="text-amber-700 font-bold flex items-center gap-1">
+                    <Info className="w-3.5 h-3.5" /> يُنصح بأخذ نسخة الآن
+                  </span>
+                )}
+              </div>
+
+              <div
+                data-testid="pre-update-verdict"
+                className={`sm:col-span-2 p-3 rounded-xl border font-bold flex items-center justify-between ${
+                  preUpdateReport.serverReadyForUpdate && unsentCount === 0
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <span>
+                  {preUpdateReport.serverReadyForUpdate && unsentCount === 0
+                    ? '✅ النظام جاهز تماماً للتحديث الآمن (كما سيتم أخذ لقطة تلقائية قبل أي ترحيل جديد).'
+                    : '⚠️ يرجى إغلاق الوردية المفتوحة ومزامنة العمليات وأخذ نسخة احتياطية قبل التحديث.'}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Security Best Practices Card */}

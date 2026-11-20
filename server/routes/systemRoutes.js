@@ -699,4 +699,100 @@ router.get('/system/backup-status', requireRole('manager', 'admin'), (req, res) 
   }
 });
 
+router.get('/system/pre-update-check', requireRole('manager', 'admin'), (req, res) => {
+  try {
+    let appVersion = process.env.APP_VERSION || '1.1.0';
+    if (!process.env.APP_VERSION) {
+      try {
+        const rootPkg = require('../../package.json');
+        if (rootPkg?.version) appVersion = rootPkg.version;
+      } catch {
+        /* ignore */
+      }
+    }
+
+    let openShifts = [];
+    try {
+      openShifts = db
+        .prepare("SELECT id, user_id, opened_at FROM shifts WHERE status = 'open'")
+        .all();
+    } catch {
+      openShifts = [];
+    }
+
+    const integrityRes = db.pragma('integrity_check', { simple: true });
+    const integrity = integrityRes?.integrity_check ?? integrityRes;
+    const journalRes = db.pragma('journal_mode', { simple: true });
+    const journalMode = String(journalRes?.journal_mode ?? journalRes ?? '').toLowerCase();
+    const versionRes = db.pragma('user_version', { simple: true });
+    const schemaVersion = Number(versionRes?.user_version ?? versionRes ?? 0);
+
+    let appliedMigrationsCount = 0;
+    try {
+      appliedMigrationsCount =
+        Number(db.prepare('SELECT COUNT(*) as c FROM _migrations').get()?.c) || 0;
+    } catch {
+      appliedMigrationsCount = 0;
+    }
+
+    let backupStatus = null;
+    try {
+      backupStatus = getBackupStatus();
+    } catch {
+      backupStatus = null;
+    }
+
+    let lastBackupFile = null;
+    try {
+      if (fs.existsSync(backupsDir)) {
+        const files = fs
+          .readdirSync(backupsDir)
+          .filter(
+            f =>
+              (f.startsWith('backup-') && f.endsWith('.sqlite')) ||
+              (f.startsWith('superpos-') && f.endsWith('.db')) ||
+              (f.startsWith('pre-migration-') && f.endsWith('.db'))
+          );
+        if (files.length > 0) {
+          files.sort(
+            (a, b) =>
+              fs.statSync(path.join(backupsDir, b)).mtimeMs -
+              fs.statSync(path.join(backupsDir, a)).mtimeMs
+          );
+          lastBackupFile = files[0];
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+
+    const hasOpenShift = openShifts.length > 0;
+    const integrityOk = integrity === 'ok';
+    const hasRecentBackup = Boolean(
+      (backupStatus && backupStatus.lastBackupAt && !backupStatus.localStale) || lastBackupFile
+    );
+    const serverReadyForUpdate = !hasOpenShift && integrityOk && hasRecentBackup;
+
+    res.json({
+      success: true,
+      appVersion,
+      schemaVersion,
+      appliedMigrationsCount,
+      checks: {
+        openShiftsCount: openShifts.length,
+        openShifts,
+        integrityOk,
+        journalMode,
+        hasRecentBackup,
+        lastBackupFile,
+        lastBackupAt: backupStatus?.lastBackupAt || null,
+        localAgeHours: backupStatus?.localAgeHours ?? null,
+      },
+      serverReadyForUpdate,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 module.exports = { router, setIo };
