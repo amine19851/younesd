@@ -143,28 +143,32 @@ const DenominationCard = ({
   const subtotal = denom * count;
 
   const activeTheme = isCoin
-    ? 'border-amber-300 bg-amber-50/70'
-    : 'border-indigo-300 bg-indigo-50/60';
+    ? 'border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/40'
+    : 'border-indigo-300 dark:border-indigo-700 bg-indigo-50/60 dark:bg-indigo-950/40';
   const badgeTheme = isCoin
-    ? 'bg-amber-100 text-amber-800 border-amber-200'
-    : 'bg-indigo-100 text-indigo-800 border-indigo-200';
+    ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-700'
+    : 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-700';
 
   return (
     <div
       className={`rounded-xl border px-2.5 py-2 transition-colors ${
-        isActive ? activeTheme : 'bg-white border-slate-200'
+        isActive
+          ? activeTheme
+          : 'bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700'
       }`}
     >
       <div className="flex items-center justify-between gap-1.5 mb-1.5">
         <span
           className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-black border ${
-            isActive ? badgeTheme : 'bg-slate-100 text-slate-700 border-slate-200'
+            isActive
+              ? badgeTheme
+              : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600'
           }`}
         >
           {denom} دج
         </span>
         {isActive && (
-          <span className="text-[11px] font-bold text-slate-600" dir="ltr">
+          <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300" dir="ltr">
             = {subtotal} دج
           </span>
         )}
@@ -176,7 +180,7 @@ const DenominationCard = ({
           onClick={() => onStep(denom, -1)}
           disabled={count <= 0}
           aria-label={`إنقاص فئة ${denom} دج`}
-          className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center text-slate-600 transition-colors"
+          className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center text-slate-600 dark:text-slate-300 transition-colors"
         >
           <Minus size={14} />
         </button>
@@ -190,14 +194,14 @@ const DenominationCard = ({
           value={count > 0 ? String(count) : ''}
           onFocus={e => e.target.select()}
           onChange={e => onChangeCount(denom, parseCountInput(e.target.value))}
-          className="w-full min-w-0 h-8 text-center font-bold text-sm bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500 text-slate-800"
+          className="w-full min-w-0 h-8 text-center font-bold text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
         />
 
         <button
           type="button"
           onClick={() => onStep(denom, 1)}
           aria-label={`زيادة فئة ${denom} دج`}
-          className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 flex items-center justify-center text-slate-700 transition-colors"
+          className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 hover:border-indigo-300 dark:hover:border-indigo-600 flex items-center justify-center text-slate-700 dark:text-slate-200 transition-colors"
         >
           <Plus size={14} />
         </button>
@@ -423,32 +427,34 @@ const ShiftCloseModalBody = ({
       className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[9999] flex items-center justify-center p-4"
       dir="rtl"
     >
-      <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl max-h-[90vh] flex flex-col overflow-hidden pos-modal-container">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-lg shadow-2xl max-h-[90vh] flex flex-col overflow-hidden pos-modal-container border border-transparent dark:border-slate-800">
         <div className="p-6 pb-3 shrink-0">
-          <h2 className="text-2xl font-black text-rose-600 mb-2">إغلاق الوردية (Z-Report)</h2>
-          <p className="text-slate-500 text-sm">
+          <h2 className="text-2xl font-black text-rose-600 dark:text-rose-500 mb-2">
+            إغلاق الوردية (Z-Report)
+          </h2>
+          <p className="text-slate-500 dark:text-slate-400 text-sm">
             أدخل النقد الفعلي مباشرة للإغلاق السريع، أو استعن بحاسبة الفئات اختيارياً عند الجرد
             المفصّل.
           </p>
 
           {(validationError || serverError) && (
-            <div className="mt-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-sm font-bold rounded-xl text-center">
+            <div className="mt-4 p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-sm font-bold rounded-xl text-center">
               {validationError || serverError}
             </div>
           )}
         </div>
 
         <div className="px-6 py-2 overflow-y-auto flex-1">
-          <div className="bg-slate-50 p-4 rounded-xl mb-4">
+          <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl mb-4 border border-slate-100 dark:border-slate-800">
             <div className="flex justify-between text-sm mb-2">
-              <span className="text-slate-500">تاريخ الفتح:</span>
-              <span className="font-bold">
+              <span className="text-slate-500 dark:text-slate-400">تاريخ الفتح:</span>
+              <span className="font-bold text-slate-800 dark:text-slate-200">
                 {new Date(shiftData.openedAt).toLocaleString('ar-DZ')}
               </span>
             </div>
             <div className="flex justify-between text-sm">
-              <span className="text-slate-500">المبلغ الافتتاحي:</span>
-              <span className="font-bold">
+              <span className="text-slate-500 dark:text-slate-400">المبلغ الافتتاحي:</span>
+              <span className="font-bold text-slate-800 dark:text-slate-200">
                 {formatDZDPlain(
                   Math.round((shiftData.openingCashCents ?? shiftData.openingCash ?? 0) / 100)
                 )}{' '}
@@ -461,7 +467,7 @@ const ShiftCloseModalBody = ({
             <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
               <label
                 htmlFor="shift-closing-cash-input"
-                className="block text-sm font-bold text-slate-700"
+                className="block text-sm font-bold text-slate-700 dark:text-slate-200"
               >
                 النقد الفعلي في الدرج (دج)
               </label>
@@ -471,8 +477,8 @@ const ShiftCloseModalBody = ({
                 onClick={handleToggleDenomCounter}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
                   showDenomCounter
-                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
-                    : 'bg-slate-50 text-indigo-600 border-slate-200 hover:bg-indigo-50 hover:border-indigo-200'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60'
+                    : 'bg-slate-50 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 border-slate-200 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 hover:border-indigo-200 dark:hover:border-indigo-700'
                 }`}
               >
                 <Calculator size={14} />
@@ -488,7 +494,7 @@ const ShiftCloseModalBody = ({
             <button
               type="button"
               onClick={() => setNumpadOpen(true)}
-              className="w-full h-16 bg-slate-50 border-2 border-slate-200 rounded-xl text-3xl font-black text-slate-800 hover:border-indigo-400 hover:bg-indigo-50 transition-colors flex items-center justify-center mb-2.5"
+              className="w-full h-16 bg-slate-50 dark:bg-slate-800/80 border-2 border-slate-200 dark:border-slate-700 rounded-xl text-3xl font-black text-slate-800 dark:text-slate-100 hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition-colors flex items-center justify-center mb-2.5"
             >
               {displayClosingCash} دج
             </button>
@@ -503,17 +509,17 @@ const ShiftCloseModalBody = ({
               placeholder="0"
               onFocus={e => e.target.select()}
               onChange={e => handleManualCashChange(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-base font-bold text-slate-800 focus:border-indigo-500 outline-none"
+              className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-bold text-slate-800 dark:text-slate-100 focus:border-indigo-500 outline-none"
             />
           </div>
 
           {showDenomCounter && (
             <div
               data-testid="denomination-counter"
-              className="mb-5 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-3"
+              className="mb-5 p-3.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-600">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
                   عدّ الفئات النقدية الجزائرية (اختياري)
                 </span>
                 <button
@@ -521,7 +527,7 @@ const ShiftCloseModalBody = ({
                   aria-label="تصفير العدّاد"
                   disabled={!hasCounterActivity}
                   onClick={handleResetCounter}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-600 bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-200 dark:hover:border-rose-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
                   <RotateCcw size={12} />
                   <span>تصفير العدّاد</span>
@@ -531,10 +537,13 @@ const ShiftCloseModalBody = ({
               {showMismatchBanner && (
                 <div
                   data-testid="counter-mismatch-banner"
-                  className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 flex-wrap"
+                  className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2 flex-wrap"
                 >
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800">
-                    <AlertTriangle size={14} className="shrink-0 text-amber-600" />
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                    <AlertTriangle
+                      size={14}
+                      className="shrink-0 text-amber-600 dark:text-amber-400"
+                    />
                     <span>
                       {`مجموع العدّاد (${counterTotalDzd} دج) يختلف عن المبلغ المدخل (${displayClosingCash} دج)`}
                     </span>
@@ -552,7 +561,7 @@ const ShiftCloseModalBody = ({
 
               {/* الأوراق النقدية */}
               <div>
-                <div className="flex items-center gap-1.5 text-xs font-black text-indigo-800 mb-2">
+                <div className="flex items-center gap-1.5 text-xs font-black text-indigo-800 dark:text-indigo-300 mb-2">
                   <Banknote size={14} />
                   <span>الأوراق النقدية</span>
                 </div>
@@ -571,7 +580,7 @@ const ShiftCloseModalBody = ({
 
               {/* القطع المعدنية والفكة */}
               <div>
-                <div className="flex items-center gap-1.5 text-xs font-black text-amber-800 mb-2">
+                <div className="flex items-center gap-1.5 text-xs font-black text-amber-800 dark:text-amber-300 mb-2">
                   <Coins size={14} />
                   <span>القطع المعدنية والفكة</span>
                 </div>
@@ -587,10 +596,10 @@ const ShiftCloseModalBody = ({
                     />
                   ))}
 
-                  <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 flex flex-col justify-between">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 px-2.5 py-2 flex flex-col justify-between">
                     <label
                       htmlFor="loose-coins-input"
-                      className="text-[11px] font-bold text-slate-600 mb-1 block"
+                      className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 block"
                     >
                       فكة إضافية (دج)
                     </label>
@@ -604,20 +613,20 @@ const ShiftCloseModalBody = ({
                       value={looseCoinsStr}
                       onFocus={e => e.target.select()}
                       onChange={e => handleLooseCoinsChange(e.target.value)}
-                      className="w-full h-8 px-2 text-center font-bold text-sm bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-amber-500 text-slate-800"
+                      className="w-full h-8 px-2 text-center font-bold text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg outline-none focus:border-amber-500 text-slate-800 dark:text-slate-100"
                     />
                   </div>
                 </div>
               </div>
 
               {/* ملخص مجموع العدّاد */}
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2 text-xs flex-wrap">
-                <div className="flex items-center gap-3 text-slate-600 font-bold">
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs flex-wrap">
+                <div className="flex items-center gap-3 text-slate-600 dark:text-slate-300 font-bold">
                   <span>الأوراق: {banknotesDzd} دج</span>
                   <span>القطع: {coinsAndLooseDzd} دج</span>
                 </div>
                 <div
-                  className="font-black text-indigo-700"
+                  className="font-black text-indigo-700 dark:text-indigo-300"
                   data-testid="denomination-counter-total"
                 >
                   مجموع العدّاد: {counterTotalDzd} دج
@@ -627,12 +636,12 @@ const ShiftCloseModalBody = ({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex gap-3 shrink-0">
+        <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 flex gap-3 shrink-0">
           <button
             type="button"
             onClick={onClose}
             disabled={effectiveSubmitting}
-            className="flex-1 h-12 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 font-bold rounded-xl"
+            className="flex-1 h-12 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 font-bold rounded-xl"
           >
             إلغاء
           </button>

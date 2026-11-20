@@ -49,6 +49,24 @@ import { OutboxManagerModal } from '../../../components/OutboxManagerModal';
 import { uuid } from '../../../lib/uuid';
 import type { Supplier } from '../../../data/procurementTypes';
 
+const ClockDisplay = React.memo(function ClockDisplay() {
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <span
+      className="shrink-0 whitespace-nowrap text-slate-600 dark:text-slate-300 font-bold font-mono tabular-nums text-[13px] tracking-tight px-1"
+      dir="ltr"
+    >
+      {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
+    </span>
+  );
+});
+
 export default function POSModule({
   allowNegativeStock = false,
   lang: _lang = 'ar',
@@ -85,12 +103,6 @@ export default function POSModule({
   const [isDebtPaymentModalOpen, setIsDebtPaymentModalOpen] = useState(false);
 
   const [isHeldCartsOpen, setIsHeldCartsOpen] = useState(false);
-  const [currentTime, setCurrentTime] = useState(new Date());
-
-  useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   const handleHoldSale = useCallback(async () => {
     if (cartLogic.cart.length === 0) {
@@ -194,7 +206,11 @@ export default function POSModule({
       if (saved) {
         const parsed = Number(saved);
         if (!isNaN(parsed) && parsed >= 340 && parsed <= 900) {
-          return parsed;
+          const maxWidth =
+            typeof window !== 'undefined' && window.innerWidth > 0
+              ? Math.min(900, Math.floor(window.innerWidth * 0.62))
+              : 900;
+          return Math.min(parsed, maxWidth);
         }
       }
     } catch {
@@ -215,6 +231,20 @@ export default function POSModule({
       // ignore
     }
   }, [cartWidth]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setCartWidth(prev => {
+        const maxWidth = Math.min(900, Math.floor(window.innerWidth * 0.62));
+        if (prev > maxWidth) {
+          return Math.max(340, maxWidth);
+        }
+        return prev;
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
   const [currentShift, setCurrentShift] = useState<{
     id: string;
     openedAt: string;
@@ -267,8 +297,12 @@ export default function POSModule({
       // في وضع RTL السلة الآن على اليمين. تحريك المؤشر لليسار (movementX سالب) يزيد من عرض السلة.
       setCartWidth((prev: number) => {
         const newWidth = prev - e.movementX;
+        const maxWidth =
+          typeof window !== 'undefined' && window.innerWidth > 0
+            ? Math.min(900, Math.floor(window.innerWidth * 0.62))
+            : 900;
         if (newWidth < 340) return 340; // الحد الأدنى
-        if (newWidth > 900) return 900; // الحد الأقصى
+        if (newWidth > maxWidth) return maxWidth; // الحد الأقصى المتكيف
         return newWidth;
       });
     };
@@ -861,6 +895,7 @@ export default function POSModule({
             reorderCart={cartLogic.reorderCart}
             isDiscountOpen={isDiscountOpen}
             setIsDiscountOpen={setIsDiscountOpen}
+            isSubmitting={isSubmitting}
           />
         </div>
 
@@ -1038,12 +1073,7 @@ export default function POSModule({
                 )}
                 <span>{isAudioMuted ? 'صامت' : 'صوت'}</span>
               </button>
-              <span
-                className="shrink-0 whitespace-nowrap text-slate-600 dark:text-slate-300 font-bold font-mono tabular-nums text-[13px] tracking-tight px-1"
-                dir="ltr"
-              >
-                {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
-              </span>
+              <ClockDisplay />
               {currentShift && (
                 <button
                   onClick={() => setIsShiftCloseModalOpen(true)}

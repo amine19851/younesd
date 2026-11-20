@@ -18,6 +18,7 @@ import {
   Wallet,
   Tag,
   Scale,
+  Loader2,
 } from 'lucide-react';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { formatDZDPlain } from '../../../../shared/utils/format';
@@ -293,6 +294,7 @@ interface CartPanelProps {
   activePriceTier?: 'retail' | 'semi_wholesale' | 'wholesale';
   onApplyPriceTier?: (tier: 'retail' | 'semi_wholesale' | 'wholesale') => void;
   onOpenDebtPayment?: () => void;
+  isSubmitting?: boolean;
 }
 
 export const CartPanel: React.FC<CartPanelProps> = ({
@@ -322,6 +324,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   activePriceTier,
   onApplyPriceTier,
   onOpenDebtPayment,
+  isSubmitting = false,
 }) => {
   const [localDiscountOpen, setLocalDiscountOpen] = useState(false);
   const discountNumpadOpen = isDiscountOpen !== undefined ? isDiscountOpen : localDiscountOpen;
@@ -335,6 +338,17 @@ export const CartPanel: React.FC<CartPanelProps> = ({
   const custName = selectedCustomer?.name ?? '';
   const custPhone = selectedCustomer?.phone ?? '';
   const totalPieces = cart.reduce((s, it) => s + (it.isScale ? 1 : Math.abs(toInt(it.qty))), 0);
+
+  const handleClearWithConfirm = async () => {
+    if (isEmpty) return;
+    if (cart.length > 1) {
+      const confirmed = await notify.confirm('هل أنت متأكد من رغبتك في إفراغ السلة بالكامل؟');
+      if (!confirmed) return;
+    }
+    posSounds.playRemove();
+    clearCart();
+    notify.info('تم إفراغ السلة');
+  };
 
   // Single dominant action label aligned identically with Enter shortcut behavior
   const primaryAction = (() => {
@@ -418,11 +432,11 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               <button
                 onClick={onOpenCustomerSelect}
                 aria-label="اختيار زبون عادي (F5)"
-                className="flex-1 min-w-0 whitespace-nowrap flex items-center justify-center gap-1.5 border border-dashed border-slate-300 hover:border-indigo-400 hover:text-indigo-600 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 transition-colors"
+                className="flex-1 min-w-0 whitespace-nowrap flex items-center justify-center gap-1.5 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg py-1 px-2 text-xs font-bold text-slate-600 dark:text-slate-300 transition-colors"
               >
                 <UserPlus size={13} className="shrink-0" />
                 <span>زبون عادي</span>
-                <kbd className="text-[10px] font-mono bg-slate-100 text-slate-400 px-1 rounded shrink-0">
+                <kbd className="text-[10px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-400 px-1 rounded shrink-0">
                   F5
                 </kbd>
               </button>
@@ -480,11 +494,13 @@ export const CartPanel: React.FC<CartPanelProps> = ({
             <button
               onClick={onToggleReturnMode || onOpenCheckout}
               aria-label="تفعيل وضع الإرجاع (F3)"
-              className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors border border-slate-200 shrink-0 whitespace-nowrap"
+              className="flex items-center justify-center gap-1 rounded-lg py-1 px-2.5 text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-400 transition-colors border border-slate-200 dark:border-slate-700 shrink-0 whitespace-nowrap"
             >
               <RotateCcw size={13} />
               <span>إرجاع</span>
-              <kbd className="text-[10px] font-mono bg-white text-slate-400 px-1 rounded">F3</kbd>
+              <kbd className="text-[10px] font-mono bg-white dark:bg-slate-900 text-slate-400 px-1 rounded">
+                F3
+              </kbd>
             </button>
           </div>
         )}
@@ -492,8 +508,10 @@ export const CartPanel: React.FC<CartPanelProps> = ({
 
       {/* ── ZONE 1.5: Price Tier Quick Switcher ─────────────────────── */}
       {onApplyPriceTier && (
-        <div className="bg-slate-100/90 border-b border-slate-200 px-3 py-1 flex items-center justify-between text-xs select-none">
-          <span className="text-[11px] font-bold text-slate-500">مستوى التسعير:</span>
+        <div className="bg-slate-100/90 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 px-3 py-1 flex items-center justify-between text-xs select-none">
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+            مستوى التسعير:
+          </span>
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -501,7 +519,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
                 activePriceTier === 'retail' || !activePriceTier
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               تجزئة
@@ -512,7 +530,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
                 activePriceTier === 'semi_wholesale'
                   ? 'bg-purple-600 text-white shadow-xs'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               نصف جملة
@@ -523,7 +541,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
                 activePriceTier === 'wholesale'
                   ? 'bg-amber-600 text-white shadow-xs'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
             >
               جملة
@@ -597,18 +615,17 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         </button>
 
         <button
-          onClick={() => {
-            posSounds.playRemove();
-            clearCart();
-          }}
-          disabled={isEmpty}
+          onClick={handleClearWithConfirm}
+          disabled={isEmpty || isSubmitting}
           title="إفراغ السلة (Esc)"
           aria-label="إفراغ السلة (Esc)"
-          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 py-1 rounded border border-rose-200/70 disabled:opacity-40 transition-colors"
+          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-900/50 py-1 rounded border border-rose-200/70 disabled:opacity-40 transition-colors"
         >
           <Trash2 size={12} />
           <span>إفراغ</span>
-          <kbd className="text-[9px] font-mono bg-white/80 px-1 rounded text-rose-800">Esc</kbd>
+          <kbd className="text-[9px] font-mono bg-white/80 dark:bg-slate-800 px-1 rounded text-rose-800 dark:text-rose-300">
+            Esc
+          </kbd>
         </button>
 
         {globalDiscount > 0 ? (
@@ -687,7 +704,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               className={`h-9 rounded-xl text-xs font-black border transition-colors flex items-center justify-center gap-1.5 ${
                 paymentMethod === 'cash'
                   ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:text-emerald-700'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-400'
               }`}
             >
               <Banknote size={14} />
@@ -701,7 +718,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               className={`h-9 rounded-xl text-xs font-black border transition-colors flex items-center justify-center gap-1.5 ${
                 paymentMethod === 'credit'
                   ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50 hover:text-amber-700'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-400'
               }`}
             >
               <Wallet size={14} />
@@ -716,11 +733,11 @@ export const CartPanel: React.FC<CartPanelProps> = ({
               className={`h-9 rounded-xl text-xs font-black border transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${
                 paymentMethod === 'split'
                   ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-violet-50 hover:text-violet-700'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-violet-50 dark:hover:bg-violet-950/40 hover:text-violet-700 dark:hover:text-violet-400'
               }`}
             >
               <span>دفع مفصّل</span>
-              <kbd className="text-[10px] font-mono bg-white/80 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200 font-bold">
+              <kbd className="text-[10px] font-mono bg-white/80 dark:bg-slate-900 text-slate-600 dark:text-slate-400 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 font-bold">
                 F4
               </kbd>
             </button>
@@ -728,18 +745,33 @@ export const CartPanel: React.FC<CartPanelProps> = ({
         )}
         <button
           data-testid="checkout-btn"
-          disabled={isEmpty}
+          disabled={isEmpty || isSubmitting}
           onClick={primaryAction.onClick}
-          aria-label={`${primaryAction.label} (${primaryAction.shortcutHint})`}
+          aria-label={
+            isSubmitting
+              ? 'جاري معالجة البيع...'
+              : `${primaryAction.label} (${primaryAction.shortcutHint})`
+          }
           className={`w-full h-12 sm:h-14 flex items-center justify-between px-5 rounded-xl font-black text-base sm:text-lg text-white bg-gradient-to-l shadow-md disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.99] transition-all ${primaryAction.color}`}
         >
           <div className="flex items-center gap-2.5">
-            <primaryAction.icon size={24} className="shrink-0" />
-            <span className="tracking-wide">{primaryAction.label}</span>
+            {isSubmitting ? (
+              <>
+                <Loader2 size={24} className="shrink-0 animate-spin" />
+                <span className="tracking-wide">جاري معالجة البيع...</span>
+              </>
+            ) : (
+              <>
+                <primaryAction.icon size={24} className="shrink-0" />
+                <span className="tracking-wide">{primaryAction.label}</span>
+              </>
+            )}
           </div>
-          <kbd className="font-mono text-xs sm:text-sm bg-black/30 px-2.5 py-1 rounded-lg text-white font-bold border border-white/20 shadow-inner">
-            {primaryAction.shortcutHint}
-          </kbd>
+          {!isSubmitting && (
+            <kbd className="font-mono text-xs sm:text-sm bg-black/30 px-2.5 py-1 rounded-lg text-white font-bold border border-white/20 shadow-inner">
+              {primaryAction.shortcutHint}
+            </kbd>
+          )}
         </button>
       </div>
 
