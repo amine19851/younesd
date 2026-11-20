@@ -233,4 +233,39 @@ describe('POS Modernization Wave 11 (Visual & Responsive Layout Polish)', () => 
     expect(badge.className).toContain('shrink-0');
     rerender(<UnsentSalesBadge count={0} isOnline={true} lang="ar" />);
   });
+
+  it('scopes pos-modal-compact strictly to modal containers and adapts default POS cart width to screen resolution', () => {
+    const cssPath = path.resolve(process.cwd(), 'src/index.css');
+    const cssContent = fs.readFileSync(cssPath, 'utf-8');
+    expect(cssContent).toContain('body.pos-modal-compact .pos-modal-container .p-6');
+    expect(cssContent).not.toMatch(/body\.pos-modal-compact\s+\.p-6\s*\{/);
+
+    const origWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 1024,
+      });
+      localStorage.removeItem('pos_cart_width');
+      const { unmount } = render(<POSModule />);
+      expect(screen.getByTestId('pos-cart-pane')).toHaveStyle({ width: '380px' });
+      unmount();
+
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 1920,
+      });
+      localStorage.removeItem('pos_cart_width');
+      render(<POSModule />);
+      expect(screen.getByTestId('pos-cart-pane')).toHaveStyle({ width: '480px' });
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: origWidth,
+      });
+    }
+  });
 });

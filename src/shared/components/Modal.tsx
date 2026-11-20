@@ -59,13 +59,13 @@ export const Modal = ({
             }}
             exit={{ opacity: 0, scale: 0.95, y: 16 }}
             onClick={(e: React.MouseEvent<HTMLDivElement>) => e.stopPropagation()}
-            className={`relative w-full ${maxWidth} bg-white text-slate-900 rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] border border-slate-200/80 flex flex-col overflow-hidden max-h-[90vh] pos-modal-container`}
+            className={`relative w-full ${maxWidth} bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-[2rem] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.25)] border border-slate-200/80 dark:border-slate-800 flex flex-col overflow-hidden max-h-[90vh] pos-modal-container`}
           >
             {/* Header */}
-            <div className="flex justify-between items-center px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-200/80 bg-slate-50/80 shrink-0">
+            <div className="flex justify-between items-center px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 shrink-0">
               <h3
                 id={titleId}
-                className="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2"
+                className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2"
               >
                 {title}
               </h3>
@@ -73,7 +73,7 @@ export const Modal = ({
                 type="button"
                 onClick={onClose}
                 aria-label="إغلاق"
-                className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors shrink-0 ml-[-8px]"
+                className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-full transition-colors shrink-0 ml-[-8px]"
               >
                 <X size={20} />
               </button>

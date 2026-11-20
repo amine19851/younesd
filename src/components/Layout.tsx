@@ -190,45 +190,43 @@ export default function Layout({
   });
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden bg-slate-50" dir={t.dir}>
+    <div
+      className="flex flex-col h-screen overflow-hidden bg-slate-50 dark:bg-slate-950"
+      dir={t.dir}
+    >
       {/* ── UNIFIED TOP NAVIGATION BAR ──────────────────────────────────────── */}
       {!isPos && (
-        <header
-          className="no-print flex items-center justify-between px-4 shrink-0 shadow-sm z-50 border-b border-white/40"
-          style={{
-            height: 64,
-            background: 'rgba(255, 255, 255, 0.75)',
-            backdropFilter: 'blur(16px)',
-          }}
-        >
+        <header className="no-print h-16 flex items-center justify-between px-3 xl:px-4 shrink-0 shadow-sm z-50 bg-white/80 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800">
           {/* Left Side: Logo & Navigation */}
-          <div className="flex items-center gap-3 lg:gap-5 h-full min-w-0 flex-1">
+          <div className="flex items-center gap-2 xl:gap-4 h-full min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setIsDrawerOpen(true)}
               aria-label="فتح القائمة"
-              className="md:hidden w-10 h-10 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center shrink-0 transition-all shadow-sm text-slate-700"
+              className="md:hidden w-10 h-10 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center shrink-0 transition-all shadow-sm text-slate-700 dark:text-slate-200"
             >
               <Menu size={20} />
             </button>
             {/* Logo */}
-            <div className="flex items-center gap-3 shrink-0">
-              <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
-                <Zap size={20} className="text-white fill-white" />
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="w-9 h-9 xl:w-10 xl:h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
+                <Zap size={18} className="text-white fill-white" />
               </div>
               <div className="flex flex-col">
-                <span className="text-[15px] font-black text-slate-800 leading-none">يونس POS</span>
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
-                  ERP v2.0
+                <span className="text-sm xl:text-[15px] font-black text-slate-800 dark:text-slate-100 leading-none">
+                  يونس POS
+                </span>
+                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mt-1 font-mono">
+                  ERP v1.1.0
                 </span>
               </div>
             </div>
 
             {/* Divider */}
-            <div className="w-px h-8 bg-slate-200/60 hidden md:block"></div>
+            <div className="w-px h-7 bg-slate-200/60 dark:bg-slate-800 hidden md:block"></div>
 
             {/* Navigation Links */}
-            <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 h-full overflow-x-auto">
+            <nav className="hidden md:flex items-center gap-0.5 xl:gap-1 h-full overflow-x-auto custom-scrollbar">
               {allowedMenuItems.map(item => {
                 const isActive = activeTab === item.id;
                 const label = t.menu[item.id as keyof typeof t.menu];
@@ -237,26 +235,26 @@ export default function Layout({
                     key={item.id}
                     href={`#/${item.id}`}
                     onClick={() => setActiveTab(item.id)}
-                    className={`relative flex items-center gap-2 px-2 lg:px-2.5 py-2 rounded-xl whitespace-nowrap shrink-0 transition-all duration-200 group ${
+                    className={`relative flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-xl whitespace-nowrap shrink-0 transition-all duration-200 group ${
                       isActive
-                        ? 'text-slate-900 font-bold'
-                        : 'text-slate-500 font-semibold hover:text-slate-800 hover:bg-slate-100/80'
+                        ? 'text-slate-900 dark:text-white font-bold'
+                        : 'text-slate-500 dark:text-slate-400 font-semibold hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800/60'
                     }`}
                   >
                     {isActive && (
                       <motion.div
                         layoutId="active-nav-bg"
                         className="absolute inset-0 rounded-xl"
-                        style={{ backgroundColor: `${item.color}15` }}
+                        style={{ backgroundColor: `${item.color}18` }}
                         transition={{ type: 'spring', bounce: 0.2, duration: 0.6 }}
                       />
                     )}
                     <item.icon
-                      size={18}
-                      className="relative z-10 transition-transform duration-200 group-hover:scale-110"
+                      size={16}
+                      className="relative z-10 transition-transform duration-200 group-hover:scale-110 shrink-0"
                       color={isActive ? item.color : 'currentColor'}
                     />
-                    <span className="relative z-10 text-[13px]">{label}</span>
+                    <span className="relative z-10 text-xs xl:text-[13px]">{label}</span>
                   </a>
                 );
               })}
@@ -264,12 +262,15 @@ export default function Layout({
           </div>
 
           {/* Right Side: Controls */}
-          <div className="flex items-center gap-3 h-full">
+          <div className="flex items-center gap-2 xl:gap-2.5 h-full shrink-0">
             {/* Unsent Sales Badge (ARCH-1 PR1) */}
             <UnsentSalesBadge lang={lang} onClick={() => setShowOutboxModal(true)} />
 
             {/* Live Clock */}
-            <div className="hidden lg:flex items-center px-3 py-1.5 bg-white rounded-lg border border-slate-200/60 shadow-sm font-mono text-[11px] font-bold text-slate-500">
+            <div
+              className="hidden xl:flex items-center px-2.5 py-1.5 bg-white dark:bg-slate-800 rounded-lg border border-slate-200/60 dark:border-slate-700 shadow-sm font-mono tabular-nums text-[11px] font-bold text-slate-500 dark:text-slate-300"
+              dir="ltr"
+            >
               {time.toLocaleTimeString('fr-DZ')}
             </div>
 
@@ -277,16 +278,16 @@ export default function Layout({
             <button
               onClick={() => setShowQRModal(true)}
               title="توصيل الهاتف"
-              className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 flex items-center justify-center transition-all shadow-sm"
+              className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-800/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 flex items-center justify-center transition-all shadow-sm"
             >
-              <Smartphone size={16} className="text-indigo-600" />
+              <Smartphone size={16} className="text-indigo-600 dark:text-indigo-400" />
             </button>
 
             {/* Language Switcher */}
             <button
               onClick={() => setLang(lang === 'ar' ? 'fr' : 'ar')}
               title="تغيير اللغة"
-              className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center transition-all shadow-sm font-bold text-[11px] text-slate-500"
+              className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center transition-all shadow-sm font-bold text-[11px] text-slate-500 dark:text-slate-300"
             >
               {lang === 'ar' ? 'FR' : 'ع'}
             </button>
@@ -297,9 +298,9 @@ export default function Layout({
                 type="button"
                 aria-label={t.notifications}
                 onClick={() => setShowNotifications(prev => !prev)}
-                className="w-9 h-9 rounded-xl bg-white border border-slate-200/60 hover:bg-slate-50 flex items-center justify-center relative transition-all shadow-sm"
+                className="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center relative transition-all shadow-sm"
               >
-                <Bell size={16} className="text-slate-500" />
+                <Bell size={16} className="text-slate-500 dark:text-slate-300" />
                 {totalNotifications > 0 && (
                   <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-rose-500 text-white rounded-full text-[10px] font-black flex items-center justify-center border-2 border-white shadow-xs">
                     {totalNotifications}
@@ -386,26 +387,26 @@ export default function Layout({
             </div>
 
             {/* Divider */}
-            <div className="w-px h-6 bg-slate-200/60 mx-1"></div>
+            <div className="w-px h-6 bg-slate-200/60 dark:bg-slate-800 mx-0.5"></div>
 
             {/* User Profile & Logout */}
-            <div className="flex items-center gap-2 pl-2">
-              <div className="hidden sm:flex flex-col items-end">
-                <span className="text-xs font-bold text-slate-800 leading-tight">
+            <div className="flex items-center gap-1.5 pl-1">
+              <div className="hidden xl:flex flex-col items-end">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                   {currentUser?.fullName || currentUser?.fullName || t.admin}
                 </span>
                 <span className="text-[10px] font-bold text-slate-400 capitalize">
                   {currentUser?.role?.name || t.adminRole}
                 </span>
               </div>
-              <div className="w-9 h-9 bg-slate-100 rounded-xl border border-slate-200/60 flex items-center justify-center text-slate-600 font-black text-sm uppercase shadow-sm">
+              <div className="w-9 h-9 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200/60 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 font-black text-sm uppercase shadow-sm">
                 {(currentUser?.fullName || currentUser?.fullName || 'A').charAt(0)}
               </div>
               <button
                 data-testid="logout-button"
                 onClick={handleLogoutClick}
                 title={t.logout}
-                className="w-9 h-9 ml-1 rounded-xl bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center justify-center transition-all shadow-sm group"
+                className="w-9 h-9 ml-1 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-100 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 flex items-center justify-center transition-all shadow-sm group"
               >
                 <LogOut
                   size={16}
@@ -523,11 +524,11 @@ export default function Layout({
                     <Zap size={20} className="text-white fill-white" />
                   </div>
                   <div className="flex flex-col">
-                    <span className="text-[15px] font-black text-slate-800 leading-none">
+                    <span className="text-[15px] font-black text-slate-800 dark:text-slate-100 leading-none">
                       يونس POS
                     </span>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
-                      ERP v2.0
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1 font-mono">
+                      ERP v1.1.0
                     </span>
                   </div>
                 </div>

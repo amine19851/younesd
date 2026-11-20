@@ -189,7 +189,11 @@ export default function POSModule({
     } catch {
       // ignore
     }
-    return 480; // العرض الافتراضي المريح لتكبير الخطوط والمنتجات
+    if (typeof window !== 'undefined' && window.innerWidth > 0) {
+      if (window.innerWidth <= 1150) return 380;
+      if (window.innerWidth <= 1400) return 430;
+    }
+    return 480; // العرض الافتراضي المريح للشاشات الكبيرة
   });
   const [isDragging, setIsDragging] = useState(false);
 
@@ -795,11 +799,11 @@ export default function POSModule({
       dir="rtl"
     >
       {/* ── الجسم الرئيسي: عمود السلة بكامل الارتفاع (100vh) على اليمين + عمود المنتجات والأدوات على اليسار ── */}
-      <div className="flex flex-1 min-h-0 overflow-hidden bg-slate-50">
+      <div className="flex flex-1 min-h-0 overflow-hidden bg-slate-50 dark:bg-slate-950">
         {/* ── لوحة السلة (عرض قابل للتعديل وكاملة الطول 100%) - على اليمين ── */}
         <div
           data-testid="pos-cart-pane"
-          className="flex-shrink-0 min-w-[340px] max-w-[62vw] h-full bg-white border-l border-slate-200 shadow-[5px_0_30px_rgba(0,0,0,0.04)] flex flex-col z-20 overflow-hidden"
+          className="flex-shrink-0 min-w-[340px] max-w-[62vw] h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-[5px_0_30px_rgba(0,0,0,0.04)] flex flex-col z-20 overflow-hidden"
           style={{ width: `${cartWidth}px` }}
         >
           <CartPanel
@@ -853,11 +857,11 @@ export default function POSModule({
         />
 
         {/* ── الجانب الأيسر: شريط أدوات الكاشير بالأعلى + شبكة المنتجات (تأخذ المساحة المتبقية) ── */}
-        <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-slate-50">
+        <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-slate-50 dark:bg-slate-950">
           {/* ── UNIFIED CASHIER MICRO-BAR (44px) يعلو المنتجات فقط ── */}
           <div
             data-testid="pos-top-bar"
-            className="w-full min-h-[44px] h-[44px] shrink-0 bg-white border-b border-slate-200 flex items-center justify-between gap-2 px-2.5 shadow-xs z-10 overflow-x-auto overflow-y-hidden whitespace-nowrap custom-scrollbar"
+            className="w-full min-h-[44px] h-[44px] shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 px-2.5 shadow-xs z-10 overflow-x-auto overflow-y-hidden whitespace-nowrap custom-scrollbar"
           >
             {/* Right: Menu + Shift + Held Carts */}
             <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
@@ -1011,7 +1015,10 @@ export default function POSModule({
                 )}
                 <span>{isAudioMuted ? 'صامت' : 'صوت'}</span>
               </button>
-              <span className="shrink-0 whitespace-nowrap text-slate-600 font-bold font-mono text-[13px] tracking-tight px-1">
+              <span
+                className="shrink-0 whitespace-nowrap text-slate-600 dark:text-slate-300 font-bold font-mono tabular-nums text-[13px] tracking-tight px-1"
+                dir="ltr"
+              >
                 {currentTime.toLocaleTimeString('fr-DZ', { hour: '2-digit', minute: '2-digit' })}
               </span>
               {currentShift && (

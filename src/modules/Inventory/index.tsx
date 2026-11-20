@@ -93,12 +93,16 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 max-w-7xl mx-auto">
       {/* Header & KPIs */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-800">إدارة المخزون المتقدمة</h1>
-          <p className="text-slate-500 mt-1">نظام متكامل لإدارة ومراقبة المخزون</p>
+          <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100">
+            إدارة المخزون المتقدمة
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            نظام متكامل لإدارة ومراقبة المخزون
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <button
@@ -143,7 +147,9 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           </div>
           <div>
             <p className="text-sm font-medium text-slate-500">إجمالي الأصناف</p>
-            <p className="text-2xl font-bold text-slate-800">{stats.totalItems}</p>
+            <p className="text-2xl font-bold text-slate-800 font-mono tabular-nums">
+              {stats.totalItems}
+            </p>
           </div>
         </div>
 
@@ -160,7 +166,9 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           </div>
           <div>
             <p className="text-sm font-medium text-slate-500">القيمة الإجمالية للمخزون</p>
-            <p className="text-xl font-bold text-slate-800">{formatDZD(stats.totalValuation)}</p>
+            <p className="text-xl font-bold text-slate-800 font-mono tabular-nums">
+              {formatDZD(stats.totalValuation)}
+            </p>
           </div>
         </div>
 
@@ -181,7 +189,9 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           </div>
           <div>
             <p className="text-sm font-medium text-slate-500">منعدم الرصيد (0)</p>
-            <p className="text-2xl font-bold text-slate-800">{stats.outOfStockCount}</p>
+            <p className="text-2xl font-bold text-slate-800 font-mono tabular-nums">
+              {stats.outOfStockCount}
+            </p>
           </div>
         </div>
 
@@ -202,7 +212,9 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           </div>
           <div>
             <p className="text-sm font-medium text-slate-500">نواقص المخزون</p>
-            <p className="text-2xl font-bold text-rose-600">{stats.lowStockCount}</p>
+            <p className="text-2xl font-bold text-rose-600 font-mono tabular-nums">
+              {stats.lowStockCount}
+            </p>
           </div>
         </div>
 
@@ -220,7 +232,9 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
           </div>
           <div>
             <p className="text-sm font-medium text-slate-500">دفعات حرجة (صلاحية)</p>
-            <p className="text-2xl font-bold text-amber-600">{stats.nearExpiryCount}</p>
+            <p className="text-2xl font-bold text-amber-600 font-mono tabular-nums">
+              {stats.nearExpiryCount}
+            </p>
           </div>
         </div>
       </div>
