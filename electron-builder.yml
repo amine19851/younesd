@@ -39,7 +39,7 @@ extraResources:
 win:
   target:
     - nsis
-  icon: public/icons/icon-512.png
+  icon: public/icons/icon.ico
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
