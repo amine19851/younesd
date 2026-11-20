@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const memStorage = new Map<string, string>();
+const secureStoreVault = new Map<string, string>();
+let secureStoreAvailable = true;
 
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
@@ -17,15 +19,33 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+vi.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 2,
+  isAvailableAsync: vi.fn(async () => secureStoreAvailable),
+  getItemAsync: vi.fn(async (key: string) => secureStoreVault.get(key) ?? null),
+  setItemAsync: vi.fn(async (key: string, val: string) => {
+    secureStoreVault.set(key, val);
+  }),
+  deleteItemAsync: vi.fn(async (key: string) => {
+    secureStoreVault.delete(key);
+  }),
+}));
+
 import { useInventoryStore } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
-import { registerSecureStoreDriver } from '../services/secureTokenStorage';
+import {
+  registerSecureStoreDriver,
+  SECURE_TOKEN_KEY,
+} from '../services/secureTokenStorage';
 
 describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
   beforeEach(() => {
     memStorage.clear();
+    secureStoreVault.clear();
+    secureStoreAvailable = true;
+    registerSecureStoreDriver(null);
     useInventoryStore.setState({ scannedItems: [] });
     useCatalogStore.setState({ productsByBarcode: {}, lastUpdated: null, isLoading: false });
     useSettingsStore.setState({ serverUrl: null, apiToken: null, deviceId: null });
@@ -319,6 +339,51 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       } finally {
         registerSecureStoreDriver(null);
       }
+    });
+
+    it('[Wave 8] persists and hydrates apiToken natively via expo-secure-store and migrates legacy AsyncStorage token', async () => {
+      // 1. Direct persistence via expo-secure-store without custom test driver
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.50:3000',
+        apiToken: 'expo-keystore-token-123',
+        deviceId: 'scanner-native-1',
+      });
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      expect(secureStoreVault.get(SECURE_TOKEN_KEY)).toBe('expo-keystore-token-123');
+      const storedSettings = memStorage.get('pos-settings-storage') || '';
+      expect(storedSettings).not.toContain('expo-keystore-token-123');
+
+      // Simulate cold app restart
+      useSettingsStore.setState({ apiToken: null });
+      const loaded = await useSettingsStore.getState().hydrateSecureToken();
+      expect(loaded).toBe('expo-keystore-token-123');
+      expect(useSettingsStore.getState().apiToken).toBe('expo-keystore-token-123');
+
+      useSettingsStore.getState().clearSettings();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(secureStoreVault.has(SECURE_TOKEN_KEY)).toBe(false);
+
+      // 2. Legacy upgrade migration: scrub old plaintext apiToken out of AsyncStorage into SecureStore
+      useSettingsStore.setState({ apiToken: null });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      memStorage.set(
+        'pos-settings-storage',
+        JSON.stringify({
+          state: {
+            serverUrl: 'http://192.168.1.55:3000',
+            apiToken: 'legacy-plaintext-tok',
+            deviceId: 'scanner-legacy',
+          },
+          version: 0,
+        })
+      );
+      const migrated = await useSettingsStore.getState().hydrateSecureToken();
+      expect(migrated).toBe('legacy-plaintext-tok');
+      expect(secureStoreVault.get(SECURE_TOKEN_KEY)).toBe('legacy-plaintext-tok');
+      const cleanedAsync = JSON.parse(memStorage.get('pos-settings-storage') || '{}');
+      expect(cleanedAsync.state.apiToken).toBeUndefined();
+      expect(cleanedAsync.state.serverUrl).toBe('http://192.168.1.55:3000');
     });
   });
 });
