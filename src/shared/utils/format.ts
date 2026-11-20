@@ -14,6 +14,9 @@ export const formatDZD = (n: number | string | undefined | null): string => {
 export const formatDZDPlain = (n: number | string | undefined | null): string =>
   formatDZD(n).replace(/\s*دج$/, '');
 
+export const formatDZDCents = (cents: number | null | undefined): string =>
+  formatDZD((cents || 0) / 100);
+
 export const money = (c: number, currency = 'DZD', locale = 'ar-DZ') =>
   new Intl.NumberFormat(locale, { style: 'currency', currency }).format((c || 0) / 100);
 export const num = (n: number, locale = 'ar-DZ') => new Intl.NumberFormat(locale).format(n || 0);

@@ -67,6 +67,10 @@ const ClockDisplay = React.memo(function ClockDisplay() {
   );
 });
 
+const isCustomer = (value: unknown): value is Customer => {
+  return !!value && typeof value === 'object' && 'id' in value && 'name' in value;
+};
+
 export default function POSModule({
   allowNegativeStock = false,
   lang: _lang = 'ar',
@@ -74,10 +78,6 @@ export default function POSModule({
   allowNegativeStock?: boolean;
   lang?: 'ar' | 'fr';
 }) {
-  const isCustomer = (value: unknown): value is Customer => {
-    return !!value && typeof value === 'object' && 'id' in value && 'name' in value;
-  };
-
   const customers = useStore((state: AppState) => state.customers);
   const setCustomers = useStore((state: AppState) => state.setCustomers);
   const [showOutboxModal, setShowOutboxModal] = useState(false);
