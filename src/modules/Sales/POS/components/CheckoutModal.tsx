@@ -153,6 +153,14 @@ export const CheckoutModal = ({
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [addChangeToCredit, setAddChangeToCredit] = useState(false);
 
+  const matchedCustomers = useMemo(() => {
+    const q = customerSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return (customers || []).filter(
+      (c: Customer) => c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q))
+    );
+  }, [customers, customerSearchQuery]);
+
   const isNetReturn = total < 0;
   const isCredit = paymentMethod === 'credit';
   const isSplit = paymentMethod === 'split';
@@ -281,57 +289,91 @@ export const CheckoutModal = ({
     }
   }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit]);
 
+  const keyStateRef = useRef({
+    isConfirmDisabled,
+    isSubmitting,
+    onClose,
+    handleConfirm,
+    setPaymentMethod,
+    matchedCustomers,
+    setSelectedCustomerId,
+  });
+  useEffect(() => {
+    keyStateRef.current = {
+      isConfirmDisabled,
+      isSubmitting,
+      onClose,
+      handleConfirm,
+      setPaymentMethod,
+      matchedCustomers,
+      setSelectedCustomerId,
+    };
+  });
+
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => {
       // Allow Escape always
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        e.stopPropagation();
+        keyStateRef.current.onClose();
         return;
       }
 
       // F1, F2, F3 functional payment shortcuts (always active even when cash/search input is focused)
       if (e.key === 'F1') {
         e.preventDefault();
-        setPaymentMethod?.('cash');
+        e.stopPropagation();
+        keyStateRef.current.setPaymentMethod?.('cash');
         return;
       }
       if (e.key === 'F2') {
         e.preventDefault();
-        setPaymentMethod?.('credit');
+        e.stopPropagation();
+        keyStateRef.current.setPaymentMethod?.('credit');
         return;
       }
       if (e.key === 'F3') {
         e.preventDefault();
-        setPaymentMethod?.('split');
+        e.stopPropagation();
+        keyStateRef.current.setPaymentMethod?.('split');
         return;
       }
 
-      // If user is typing in a search or text input, handle Enter for confirmation
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-        if (e.key === 'Escape') {
+      // If user is typing in customer search input, Enter selects first matched customer
+      if (
+        e.target instanceof HTMLInputElement &&
+        e.target.getAttribute('data-field') === 'customer-search'
+      ) {
+        if (e.key === 'Enter') {
           e.preventDefault();
-          onClose();
-        } else if (e.key === 'Enter') {
-          if (!isConfirmDisabled && !isSubmitting && !confirmingRef.current) {
-            e.preventDefault();
-            handleConfirm();
+          e.stopPropagation();
+          const first = keyStateRef.current.matchedCustomers[0];
+          if (first) {
+            keyStateRef.current.setSelectedCustomerId?.(first.id);
+            setCustomerSearchQuery('');
           }
         }
         return;
       }
 
       if (e.key === 'Enter') {
-        if (!isConfirmDisabled && !isSubmitting && !confirmingRef.current) {
+        const {
+          isConfirmDisabled: disabled,
+          isSubmitting: submitting,
+          handleConfirm: confirmAction,
+        } = keyStateRef.current;
+        if (!disabled && !submitting && !confirmingRef.current) {
           e.preventDefault();
-          handleConfirm();
+          e.stopPropagation();
+          confirmAction();
         }
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [isOpen, isConfirmDisabled, handleConfirm, onClose, isSubmitting, setPaymentMethod]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -425,7 +467,9 @@ export const CheckoutModal = ({
                     </div>
                     <input
                       type="text"
-                      placeholder="ابحث لتحديد زبون (اختياري)..."
+                      data-field="customer-search"
+                      aria-label="ابحث لتحديد زبون"
+                      placeholder="ابحث بالاسم أو الهاتف لتحديد زبون (اضغط Enter للاختيار)..."
                       value={customerSearchQuery}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCustomerSearchQuery(e.target.value)
@@ -440,31 +484,28 @@ export const CheckoutModal = ({
                           exit={{ opacity: 0, y: 5 }}
                           className="absolute top-full mt-2 w-full bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-56 overflow-y-auto p-1.5"
                         >
-                          {customers
-                            ?.filter((c: Customer) => c.name.includes(customerSearchQuery))
-                            .map((c: Customer) => (
-                              <button
-                                key={c.id}
-                                onClick={() => {
-                                  setSelectedCustomerId?.(c.id);
-                                  setCustomerSearchQuery('');
-                                }}
-                                className="w-full text-right px-3 py-2.5 hover:bg-indigo-50 rounded-lg transition-colors flex justify-between items-center group/item"
-                              >
-                                <span className="font-bold text-xs sm:text-sm text-slate-700 group-hover/item:text-indigo-700 transition-colors">
-                                  {c.name}
-                                </span>
-                                <span className="text-rose-500 font-black text-xs bg-rose-50 px-2 py-1 rounded-md">
-                                  {(c.debt || 0) > 0
-                                    ? `مدين: ${formatDZD(c.debt || 0)}`
-                                    : 'بدون ديون'}
-                                </span>
-                              </button>
-                            ))}
-                          {customers?.filter((c: Customer) => c.name.includes(customerSearchQuery))
-                            .length === 0 && (
+                          {matchedCustomers.map((c: Customer) => (
+                            <button
+                              key={c.id}
+                              onClick={() => {
+                                setSelectedCustomerId?.(c.id);
+                                setCustomerSearchQuery('');
+                              }}
+                              className="w-full text-right px-3 py-2.5 hover:bg-indigo-50 rounded-lg transition-colors flex justify-between items-center group/item"
+                            >
+                              <span className="font-bold text-xs sm:text-sm text-slate-700 group-hover/item:text-indigo-700 transition-colors">
+                                {c.name}
+                              </span>
+                              <span className="text-rose-500 font-black text-xs bg-rose-50 px-2 py-1 rounded-md">
+                                {(c.debt || 0) > 0
+                                  ? `مدين: ${formatDZD(c.debt || 0)}`
+                                  : 'بدون ديون'}
+                              </span>
+                            </button>
+                          ))}
+                          {matchedCustomers.length === 0 && (
                             <div className="px-4 py-8 text-center text-slate-400 font-bold text-sm">
-                              لا يوجد زبون بهذا الاسم
+                              لا يوجد زبون بهذا الاسم أو الهاتف
                             </div>
                           )}
                         </motion.div>

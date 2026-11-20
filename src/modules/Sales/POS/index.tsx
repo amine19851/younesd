@@ -101,7 +101,12 @@ export default function POSModule({
       const res = await CartsAPI.suspend(
         cartLogic.cart,
         selectedCustomer?.id as number | undefined,
-        undefined
+        undefined,
+        {
+          isReturnMode: cartLogic.isReturnMode,
+          paymentMethod: cartLogic.paymentMethod,
+          globalDiscount: cartLogic.globalDiscount,
+        }
       );
       if (res?.ok && res.suspendedCartId) {
         setHeldCarts((prev: HeldCart[]) => [
@@ -111,6 +116,9 @@ export default function POSModule({
             timestamp: Date.now(),
             cart: cartLogic.cart,
             customer: selectedCustomer ?? null,
+            isReturnMode: cartLogic.isReturnMode,
+            paymentMethod: cartLogic.paymentMethod,
+            globalDiscount: cartLogic.globalDiscount,
           },
         ]);
         cartLogic.clearCart();
@@ -127,6 +135,9 @@ export default function POSModule({
           timestamp: Date.now(),
           cart: cartLogic.cart,
           customer: selectedCustomer ?? null,
+          isReturnMode: cartLogic.isReturnMode,
+          paymentMethod: cartLogic.paymentMethod,
+          globalDiscount: cartLogic.globalDiscount,
         },
       ]);
       cartLogic.clearCart();
@@ -207,7 +218,9 @@ export default function POSModule({
   const [currentShift, setCurrentShift] = useState<{
     id: string;
     openedAt: string;
+    /** المبلغ الافتتاحي بالسنتيمات (Opening float in cents) */
     openingCash: number;
+    openingCashCents?: number;
     cashier: string;
     [key: string]: unknown;
   } | null>(null);
@@ -232,8 +245,18 @@ export default function POSModule({
   useEffect(() => {
     ShiftsAPI.getCurrent()
       .then(res => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        if (res?.shift) setCurrentShift(res.shift as any);
+        if (res?.shift) {
+          const s = res.shift as Record<string, unknown>;
+          const cents = Number(s.openingCash ?? s.openingFloatCents ?? 0);
+          setCurrentShift({
+            ...s,
+            id: String(s.id),
+            openedAt: String(s.openedAt),
+            openingCash: cents,
+            openingCashCents: cents,
+            cashier: String(s.cashier || 'System'),
+          });
+        }
       })
       .catch(() => {});
   }, []);
@@ -1205,6 +1228,8 @@ export default function POSModule({
             const currentCartSnapshot = [...cartLogic.cart];
             const currentCustomerSnapshot = selectedCustomer;
             const currentMethod = cartLogic.paymentMethod;
+            const currentReturnMode = cartLogic.isReturnMode;
+            const currentDiscount = cartLogic.globalDiscount;
             const localId = `local_${uuid()}`;
 
             setHeldCarts((prev: HeldCart[]) => [
@@ -1215,13 +1240,21 @@ export default function POSModule({
                 cart: currentCartSnapshot,
                 customer: currentCustomerSnapshot,
                 paymentMethod: currentMethod,
+                isReturnMode: currentReturnMode,
+                globalDiscount: currentDiscount,
               },
             ]);
 
             // Background sync with server if available
             CartsAPI.suspend(
               currentCartSnapshot,
-              currentCustomerSnapshot?.id as number | undefined
+              currentCustomerSnapshot?.id as number | undefined,
+              undefined,
+              {
+                isReturnMode: currentReturnMode,
+                paymentMethod: currentMethod,
+                globalDiscount: currentDiscount,
+              }
             ).catch(() => {});
             notify.info('تم حفظ السلة الحالية في السلات المعلقة');
           }
@@ -1257,7 +1290,11 @@ export default function POSModule({
                 }
               }
             }
-            cartLogic.restoreCart(merged);
+            cartLogic.restoreCart(
+              merged,
+              resumedCart.paymentMethod || cartLogic.paymentMethod,
+              false
+            );
           } else {
             if (!allowNegativeStock) {
               for (const row of resumedCart.cart) {
@@ -1271,7 +1308,14 @@ export default function POSModule({
                 }
               }
             }
-            cartLogic.restoreCart(resumedCart.cart);
+            cartLogic.restoreCart(
+              resumedCart.cart,
+              resumedCart.paymentMethod,
+              Boolean(resumedCart.isReturnMode)
+            );
+            if (typeof resumedCart.globalDiscount === 'number') {
+              cartLogic.setGlobalDiscount(resumedCart.globalDiscount);
+            }
           }
 
           if (resumedCart.customer) {
@@ -1295,15 +1339,17 @@ export default function POSModule({
         onOpenShift={cash => {
           ShiftsAPI.openShift(currentUser?.fullName || 'admin', cash).then(res => {
             if (res?.ok) {
+              const openingCents = Math.round(cash * 100);
               setCurrentShift({
                 id: res.shiftId as string,
                 cashier: currentUser?.fullName || 'admin',
                 openedAt: new Date().toISOString(),
-                openingCash: Math.round(cash * 100),
+                openingCash: openingCents,
+                openingCashCents: openingCents,
               });
               setIsShiftOpenModalOpen(false);
             } else {
-              notify.error('Failed to open shift: ' + (res?.error || res?.code));
+              notify.error('فشل فتح الوردية: ' + (res?.error || res?.code || 'خطأ غير معروف'));
             }
           });
         }}
@@ -1332,16 +1378,16 @@ export default function POSModule({
                 setShiftCloseError(null);
               } else {
                 posSounds.playError();
-                const errMsg = String(res?.error || res?.code || 'Failed to close shift');
+                const errMsg = String(res?.error || res?.code || 'فشل إغلاق الوردية');
                 setShiftCloseError(errMsg);
-                notify.error('Failed to close shift: ' + errMsg);
+                notify.error('فشل إغلاق الوردية: ' + errMsg);
               }
             })
             .catch(err => {
               posSounds.playError();
-              const errMsg = String(err?.payload?.code || err?.message || 'Failed to close shift');
+              const errMsg = String(err?.payload?.code || err?.message || 'فشل إغلاق الوردية');
               setShiftCloseError(errMsg);
-              notify.error('Failed to close shift: ' + errMsg);
+              notify.error('فشل إغلاق الوردية: ' + errMsg);
             })
             .finally(() => {
               setIsShiftClosing(false);

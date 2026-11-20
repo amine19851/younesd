@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../../../store/useStore';
 import { escapeHtml } from '../../../../shared/utils/escapeHtml';
+import { notify } from '../../../../shared/notify';
 
 export interface ZReportBreakdown {
   openingCashCents: number;
@@ -117,23 +118,8 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
     expectedCashCents: zReport.expectedCashCents,
   };
 
-  // استخراج أو تجهيز بيانات الربحية
-  const p: ZReportProfitability = zReport.profitability || {
-    revenueCents: zReport.totalSalesCents,
-    cogsCents: Math.round(zReport.totalSalesCents * 0.75), // تقديري احتياطي إذا لم يتوفر
-    grossProfitCents: Math.round(zReport.totalSalesCents * 0.25),
-    expensesCents: b.expensesCents,
-    netProfitCents: Math.round(zReport.totalSalesCents * 0.25) - b.expensesCents,
-    grossMarginPercent: 25.0,
-    netMarginPercent:
-      zReport.totalSalesCents > 0
-        ? Math.round(
-            ((Math.round(zReport.totalSalesCents * 0.25) - b.expensesCents) /
-              zReport.totalSalesCents) *
-              1000
-          ) / 10
-        : 0,
-  };
+  // استخراج بيانات الربحية الحقيقية إن توفرت من الخادم
+  const p: ZReportProfitability | null = zReport.profitability || null;
 
   const handlePrint = () => {
     if (printRef.current) {
@@ -198,6 +184,8 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
         }
         printWin.print();
         setTimeout(closePrintWin, 2000);
+      } else {
+        notify.error('تعذر فتح نافذة الطباعة — يرجى السماح بالنوافذ المنبثقة من إعدادات المتصفح');
       }
     }
   };
@@ -417,62 +405,78 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
             </div>
 
             {/* بطاقة 2: الفائدة الصافية لليوم (Bénéfice Net du Jour) */}
-            <div className="bg-gradient-to-br from-indigo-50/80 to-slate-50 p-4 rounded-2xl border border-indigo-100 space-y-3">
-              <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
-                <h3 className="font-black text-sm text-indigo-950 flex items-center gap-1.5">
-                  <TrendingUp size={16} className="text-indigo-600" />
-                  <span>بطاقة الفائدة الصافية (Bénéfice Net)</span>
-                </h3>
-                <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black">
-                  هامش صافي: {p.netMarginPercent}%
+            {p ? (
+              <div className="bg-gradient-to-br from-indigo-50/80 to-slate-50 p-4 rounded-2xl border border-indigo-100 space-y-3">
+                <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
+                  <h3 className="font-black text-sm text-indigo-950 flex items-center gap-1.5">
+                    <TrendingUp size={16} className="text-indigo-600" />
+                    <span>بطاقة الفائدة الصافية (Bénéfice Net)</span>
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black">
+                    هامش صافي: {p.netMarginPercent}%
+                  </span>
+                </div>
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex justify-between items-center py-1">
+                    <span className="text-slate-600">إجمالي المبيعات الصافية (رقم الأعمال):</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {formatDZD(p.revenueCents)}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-center py-1">
+                    <span className="text-slate-600">
+                      تكلفة البضاعة المباعة (سعر الشراء / COGS):
+                    </span>
+                    <span className="font-mono font-bold text-slate-600">
+                      -{formatDZD(p.cogsCents)}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-center py-1 border-t border-indigo-100/70 pt-1.5">
+                    <span className="text-indigo-900 font-bold">
+                      مجمل الربح الخام (Marge Brute):
+                    </span>
+                    <span className="font-mono font-black text-indigo-700">
+                      +{formatDZD(p.grossProfitCents)}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-center py-1">
+                    <span className="text-slate-600">مصاريف ونثريات الوردية المدفوعة:</span>
+                    <span className="font-mono font-bold text-rose-600">
+                      -{formatDZD(p.expensesCents)}
+                    </span>
+                  </div>
+
+                  {/* صافي الفائدة النهائي */}
+                  <div className="mt-2 p-3 bg-emerald-500 text-white rounded-xl flex justify-between items-center shadow-md shadow-emerald-500/20">
+                    <div>
+                      <div className="text-[11px] font-bold text-emerald-100">
+                        صافي الفائدة النهائي للوردية (Bénéfice Net)
+                      </div>
+                      <div className="text-xs text-emerald-100">
+                        بعد خصم تكلفة السلعة وكافة المصاريف
+                      </div>
+                    </div>
+                    <div className="font-mono font-black text-lg text-white" dir="ltr">
+                      {formatDZD(p.netProfitCents)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <TrendingUp size={16} className="text-slate-400" />
+                  <span>بيانات الربحية وتكلفة البضاعة غير متوفرة لهذه الوردية</span>
+                </div>
+                <span className="text-[11px] font-bold text-slate-400">
+                  سعر الشراء غير مسجل لبعض السلع
                 </span>
               </div>
-
-              <div className="space-y-1.5 text-xs">
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-600">إجمالي المبيعات الصافية (رقم الأعمال):</span>
-                  <span className="font-mono font-bold text-slate-900">
-                    {formatDZD(p.revenueCents)}
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-600">تكلفة البضاعة المباعة (سعر الشراء / COGS):</span>
-                  <span className="font-mono font-bold text-slate-600">
-                    -{formatDZD(p.cogsCents)}
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center py-1 border-t border-indigo-100/70 pt-1.5">
-                  <span className="text-indigo-900 font-bold">مجمل الربح الخام (Marge Brute):</span>
-                  <span className="font-mono font-black text-indigo-700">
-                    +{formatDZD(p.grossProfitCents)}
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-600">مصاريف ونثريات الوردية المدفوعة:</span>
-                  <span className="font-mono font-bold text-rose-600">
-                    -{formatDZD(p.expensesCents)}
-                  </span>
-                </div>
-
-                {/* صافي الفائدة النهائي */}
-                <div className="mt-2 p-3 bg-emerald-500 text-white rounded-xl flex justify-between items-center shadow-md shadow-emerald-500/20">
-                  <div>
-                    <div className="text-[11px] font-bold text-emerald-100">
-                      صافي الفائدة النهائي للوردية (Bénéfice Net)
-                    </div>
-                    <div className="text-xs text-emerald-100">
-                      بعد خصم تكلفة السلعة وكافة المصاريف
-                    </div>
-                  </div>
-                  <div className="font-mono font-black text-lg text-white" dir="ltr">
-                    {formatDZD(p.netProfitCents)}
-                  </div>
-                </div>
-              </div>
-            </div>
+            )}
 
             <div className="text-center text-[11px] text-slate-400 pt-3 border-t border-slate-100">
               <p>تم إغلاق الوردية واعتماد التسوية المحاسبية بنجاح - SuperPOS</p>
