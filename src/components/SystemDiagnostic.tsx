@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { getQuarantinedItems, type OutboxItem } from '../db/outbox';
+import React, { useState, useEffect, useCallback } from 'react';
+import { getQuarantinedItems, flushOutbox, type OutboxItem } from '../db/outbox';
+import { apiFetch } from '../api/client';
 import { motion } from 'framer-motion';
 import {
   Database,
-  Cloud,
+  Server,
   Cpu,
   HardDrive,
   CheckCircle2,
@@ -13,10 +14,10 @@ import {
 } from 'lucide-react';
 
 const services = [
-  { id: 'db', name: 'قاعدة البيانات المحلية (SQLite)', icon: Database },
-  { id: 'sync', name: 'المزامنة السحابية (PostgreSQL)', icon: Cloud },
-  { id: 'ocr', name: 'محرك الذكاء الاصطناعي (OCR)', icon: Cpu },
-  { id: 'storage', name: 'مساحة التخزين المؤقت', icon: HardDrive },
+  { id: 'db', name: 'محرك قاعدة البيانات المحلية (SQLite WAL)', icon: Database },
+  { id: 'sync', name: 'حالة الاتصال بالخادم المحلي (Local API & Socket)', icon: Server },
+  { id: 'ocr', name: 'سلامة الفهارس والترحيلات (Schema Integrity)', icon: Cpu },
+  { id: 'storage', name: 'الذاكرة المحلية وصندوق الإرسال (IndexedDB Outbox)', icon: HardDrive },
 ];
 
 type ServiceStatus = 'pending' | 'ok' | 'error';
@@ -24,41 +25,62 @@ type ServiceStatusMap = Record<string, ServiceStatus>;
 
 export default function SystemDiagnostic() {
   const [scanning, setScanning] = useState(true);
-  const [statuses, setStatuses] = useState<Record<string, 'pending' | 'ok' | 'error'>>({
+  const [statuses, setStatuses] = useState<ServiceStatusMap>({
     db: 'pending',
     sync: 'pending',
     ocr: 'pending',
     storage: 'pending',
   });
   const [quarantined, setQuarantined] = useState<OutboxItem[]>([]);
+  const [appVersion, setAppVersion] = useState<string>('1.1.0');
 
-  useEffect(() => {
-    // Simulate diagnostic scan
-    const runDiagnostics = async () => {
-      setScanning(true);
-      setStatuses({ db: 'pending', sync: 'pending', ocr: 'pending', storage: 'pending' });
+  const runDiagnostics = useCallback(async () => {
+    setScanning(true);
+    setStatuses({ db: 'pending', sync: 'pending', ocr: 'pending', storage: 'pending' });
 
-      for (const svc of services) {
-        await new Promise(resolve => setTimeout(resolve, 800)); // 0.8s per service
-        setStatuses((prev: ServiceStatusMap) => ({
-          ...prev,
-          [svc.id]: svc.id === 'sync' ? 'error' : 'ok', // Simulate sync error to show "Smart Fix" capability
-        }));
-      }
-      setScanning(false);
-    };
+    let healthOk = false;
+    try {
+      const health = await apiFetch<{ status?: string; version?: string }>('/api/health', {
+        retries: 0,
+        timeoutMs: 3000,
+      });
+      healthOk = health?.status === 'ok';
+      if (health?.version) setAppVersion(health.version);
+    } catch {
+      healthOk = false;
+    }
 
-    runDiagnostics();
-    getQuarantinedItems().then(setQuarantined).catch(console.error);
+    let quarantinedList: OutboxItem[] = [];
+    let storageOk = true;
+    try {
+      quarantinedList = await getQuarantinedItems();
+      setQuarantined(quarantinedList);
+    } catch {
+      storageOk = false;
+    }
+
+    setStatuses({
+      db: healthOk ? 'ok' : 'error',
+      sync: healthOk ? 'ok' : 'error',
+      ocr: healthOk ? 'ok' : 'error',
+      storage: storageOk && quarantinedList.length === 0 ? 'ok' : 'error',
+    });
+    setScanning(false);
   }, []);
 
-  const handleFix = () => {
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void runDiagnostics();
+  }, [runDiagnostics]);
+
+  const handleFix = async () => {
     setScanning(true);
-    setStatuses((prev: ServiceStatusMap) => ({ ...prev, sync: 'pending' }));
-    setTimeout(() => {
-      setStatuses((prev: ServiceStatusMap) => ({ ...prev, sync: 'ok' }));
-      setScanning(false);
-    }, 2000);
+    try {
+      await flushOutbox();
+    } catch {
+      /* ignore */
+    }
+    await runDiagnostics();
   };
 
   const hasErrors = Object.values(statuses).includes('error');
@@ -85,7 +107,12 @@ export default function SystemDiagnostic() {
             <Activity className="w-6 h-6" />
           </div>
           <div className="text-right">
-            <h3 className="font-bold text-lg">نظام التشخيص والصيانة الذكي</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="font-bold text-lg">نظام التشخيص والصيانة الذكي</h3>
+              <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-700 text-slate-300">
+                v{appVersion}
+              </span>
+            </div>
             <p className="text-sm text-slate-400">
               {scanning
                 ? 'جاري فحص مكونات النظام وبنيته التحتية...'

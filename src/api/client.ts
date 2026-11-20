@@ -451,9 +451,32 @@ export type ManualBackupResponse = {
   file: string;
 };
 
+export type PreUpdateCheckResponse = {
+  success: boolean;
+  appVersion: string;
+  schemaVersion: number;
+  appliedMigrationsCount: number;
+  checks: {
+    openShiftsCount: number;
+    openShifts: Array<{ id: string | number; user_id?: number; opened_at?: string }>;
+    integrityOk: boolean;
+    journalMode: string;
+    hasRecentBackup: boolean;
+    lastBackupFile: string | null;
+    lastBackupAt: string | null;
+    localAgeHours: number | null;
+  };
+  serverReadyForUpdate: boolean;
+};
+
 export const SystemAPI = {
   getBackupStatus: () =>
     apiFetch<BackupStatus>('/api/system/backup-status', { retries: 0, timeoutMs: 5000 }),
+  getPreUpdateCheck: () =>
+    apiFetch<PreUpdateCheckResponse>('/api/system/pre-update-check', {
+      retries: 0,
+      timeoutMs: 10000,
+    }),
   createBackup: () =>
     apiFetch<ManualBackupResponse>('/api/backup', {
       method: 'POST',
