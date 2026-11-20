@@ -7,13 +7,17 @@ import {
   TouchableOpacity,
   TextInput,
   Modal,
+  useColorScheme,
 } from 'react-native';
 import { CameraView, Camera } from 'expo-camera';
+import { getMobilePalette } from '@/constants/theme';
 import { useInventoryStore } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
 
 export default function ScannerScreen() {
+  const scheme = useColorScheme();
+  const palette = getMobilePalette(scheme);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [scanMode, setScanMode] = useState<'audit' | 'live'>('audit');
   const [lastScanMessage, setLastScanMessage] = useState<string | null>(null);
@@ -111,18 +115,30 @@ export default function ScannerScreen() {
     setShowManualModal(false);
   };
 
-  if (hasPermission === null) return <Text style={styles.centerText}>جاري طلب إذن استخدام الكاميرا...</Text>;
-  if (hasPermission === false) return <Text style={styles.centerText}>تعذر الوصول إلى الكاميرا</Text>;
+  if (hasPermission === null)
+    return (
+      <View style={[styles.container, { backgroundColor: palette.bg }]}>
+        <Text style={[styles.centerText, { color: palette.text }]}>
+          جاري طلب إذن استخدام الكاميرا...
+        </Text>
+      </View>
+    );
+  if (hasPermission === false)
+    return (
+      <View style={[styles.container, { backgroundColor: palette.bg }]}>
+        <Text style={[styles.centerText, { color: palette.text }]}>تعذر الوصول إلى الكاميرا</Text>
+      </View>
+    );
 
   const pendingCount = scannedItems.filter(i => !i.isSynced).length;
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.header}>
+    <View style={[styles.container, { backgroundColor: palette.bg }]}>
+      <Text style={[styles.header, { color: palette.text }]}>
         {scanMode === 'live' ? 'ماسح الكاشير المباشر (Live)' : 'ماسح الجرد المستمر (Audit)'}
       </Text>
 
-      <View style={styles.modeSwitchContainer}>
+      <View style={[styles.modeSwitchContainer, { backgroundColor: palette.surfaceMuted }]}>
         <TouchableOpacity
           style={[styles.modeButton, scanMode === 'audit' && styles.modeButtonActive]}
           onPress={() => {
@@ -130,7 +146,13 @@ export default function ScannerScreen() {
             setLastScanMessage(null);
           }}
         >
-          <Text style={[styles.modeButtonText, scanMode === 'audit' && styles.modeButtonTextActive]}>
+          <Text
+            style={[
+              styles.modeButtonText,
+              { color: palette.textSecondary },
+              scanMode === 'audit' && styles.modeButtonTextActive,
+            ]}
+          >
             جرد مستمر (تخزين)
           </Text>
         </TouchableOpacity>
@@ -141,7 +163,13 @@ export default function ScannerScreen() {
             setLastScanMessage(null);
           }}
         >
-          <Text style={[styles.modeButtonText, scanMode === 'live' && styles.modeButtonTextActive]}>
+          <Text
+            style={[
+              styles.modeButtonText,
+              { color: palette.textSecondary },
+              scanMode === 'live' && styles.modeButtonTextActive,
+            ]}
+          >
             كاشير فوري (Live)
           </Text>
         </TouchableOpacity>
@@ -149,22 +177,41 @@ export default function ScannerScreen() {
 
       {/* Product HUD Info Banner */}
       {lastScannedProduct && (
-        <View style={styles.hudCard}>
-          <Text style={styles.hudTitle} numberOfLines={1}>
+        <View
+          style={[
+            styles.hudCard,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <Text style={[styles.hudTitle, { color: palette.text }]} numberOfLines={1}>
             {lastScannedProduct.name}
           </Text>
           <View style={styles.hudDetailsRow}>
-            <Text style={styles.hudBarcode}>{lastScannedProduct.barcode}</Text>
+            <Text style={[styles.hudBarcode, { color: palette.textMuted }]}>
+              {lastScannedProduct.barcode}
+            </Text>
             {lastScannedProduct.price && (
-              <Text style={styles.hudPrice}>{lastScannedProduct.price}</Text>
+              <Text style={[styles.hudPrice, { color: palette.emerald }]}>
+                {lastScannedProduct.price}
+              </Text>
             )}
           </View>
         </View>
       )}
 
       {lastScanMessage && (
-        <View style={styles.banner}>
-          <Text style={styles.bannerText}>{lastScanMessage}</Text>
+        <View
+          style={[
+            styles.banner,
+            {
+              backgroundColor: palette.emeraldSoftBg,
+              borderColor: palette.emeraldSoftBorder,
+            },
+          ]}
+        >
+          <Text style={[styles.bannerText, { color: palette.emeraldSoftText }]}>
+            {lastScanMessage}
+          </Text>
         </View>
       )}
 
@@ -206,11 +253,19 @@ export default function ScannerScreen() {
         onRequestClose={() => setShowManualModal(false)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>إدخال الباركود يدوياً</Text>
+          <View style={[styles.modalContent, { backgroundColor: palette.surface }]}>
+            <Text style={[styles.modalTitle, { color: palette.text }]}>إدخال الباركود يدوياً</Text>
             <TextInput
-              style={styles.modalInput}
+              style={[
+                styles.modalInput,
+                {
+                  borderColor: palette.inputBorder,
+                  backgroundColor: palette.inputBg,
+                  color: palette.text,
+                },
+              ]}
               placeholder="اكتب الباركود هنا..."
+              placeholderTextColor="#94a3b8"
               value={manualBarcode}
               onChangeText={setManualBarcode}
               keyboardType="number-pad"
@@ -218,9 +273,17 @@ export default function ScannerScreen() {
             />
             {scanMode === 'audit' && (
               <View style={styles.qtyRow}>
-                <Text style={styles.qtyLabel}>الكمية:</Text>
+                <Text style={[styles.qtyLabel, { color: palette.text }]}>الكمية:</Text>
                 <TextInput
-                  style={[styles.modalInput, styles.qtyInput]}
+                  style={[
+                    styles.modalInput,
+                    styles.qtyInput,
+                    {
+                      borderColor: palette.inputBorder,
+                      backgroundColor: palette.inputBg,
+                      color: palette.text,
+                    },
+                  ]}
                   value={manualQty}
                   onChangeText={setManualQty}
                   keyboardType="number-pad"
@@ -235,20 +298,26 @@ export default function ScannerScreen() {
                 <Text style={styles.modalBtnText}>إضافة</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalBtn, styles.modalCancelBtn]}
+                style={[
+                  styles.modalBtn,
+                  styles.modalCancelBtn,
+                  { backgroundColor: palette.surfaceMuted },
+                ]}
                 onPress={() => setShowManualModal(false)}
               >
-                <Text style={[styles.modalBtnText, styles.modalCancelText]}>إلغاء</Text>
+                <Text style={[styles.modalBtnText, { color: palette.textSecondary }]}>إلغاء</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { backgroundColor: palette.surface, borderTopWidth: 1, borderTopColor: palette.border }]}>
         {scanMode === 'audit' ? (
           <>
-            <Text style={styles.status}>بانتظار المزامنة: {pendingCount}</Text>
+            <Text style={[styles.status, { color: palette.textSecondary }]}>
+              بانتظار المزامنة: {pendingCount}
+            </Text>
             <Button
               title={'مزامنة الآن'}
               onPress={pushUnsyncedItems}
@@ -256,7 +325,9 @@ export default function ScannerScreen() {
             />
           </>
         ) : (
-          <Text style={styles.status}>الوضع الفوري: يرسل المسح مباشرةً لشاشة الحاسوب</Text>
+          <Text style={[styles.status, { color: palette.textSecondary }]}>
+            الوضع الفوري: يرسل المسح مباشرةً لشاشة الحاسوب
+          </Text>
         )}
       </View>
     </View>
@@ -264,29 +335,29 @@ export default function ScannerScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff' },
+  container: { flex: 1, backgroundColor: '#f8fafc' },
   centerText: { textAlign: 'center', marginTop: 40, fontSize: 16 },
   header: {
     fontSize: 20,
     fontWeight: 'bold',
     textAlign: 'center',
-    paddingTop: 16,
-    paddingBottom: 8,
+    paddingTop: 20,
+    paddingBottom: 10,
     color: '#0f172a',
   },
   modeSwitchContainer: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     marginHorizontal: 16,
     marginBottom: 8,
     backgroundColor: '#f1f5f9',
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 4,
     gap: 6,
   },
   modeButton: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
+    paddingVertical: 10,
+    borderRadius: 9,
     alignItems: 'center',
   },
   modeButtonActive: { backgroundColor: '#4f46e5' },
@@ -296,7 +367,7 @@ const styles = StyleSheet.create({
   hudCard: {
     marginHorizontal: 16,
     marginBottom: 6,
-    padding: 10,
+    padding: 12,
     backgroundColor: '#f8fafc',
     borderRadius: 12,
     borderWidth: 1,
@@ -337,15 +408,15 @@ const styles = StyleSheet.create({
   manualEntryBtn: {
     position: 'absolute',
     bottom: 24,
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
-    paddingHorizontal: 18,
-    paddingVertical: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    paddingHorizontal: 20,
+    paddingVertical: 11,
     borderRadius: 24,
   },
   manualEntryText: { color: '#fff', fontSize: 13, fontWeight: 'bold' },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(0,0,0,0.55)',
     justifyContent: 'center',
     padding: 20,
   },
@@ -365,20 +436,25 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     textAlign: 'center',
   },
-  qtyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginBottom: 12 },
+  qtyRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginBottom: 12,
+  },
   qtyLabel: { fontSize: 14, fontWeight: 'bold' },
-  qtyInput: { width: 80, marginBottom: 0 },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  qtyInput: { width: 88, marginBottom: 0 },
+  modalActions: { flexDirection: 'row-reverse', gap: 10, marginTop: 8 },
   modalBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
   modalSubmitBtn: { backgroundColor: '#4f46e5' },
   modalCancelBtn: { backgroundColor: '#f1f5f9' },
   modalBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
-  modalCancelText: { color: '#475569' },
   footer: {
     padding: 16,
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  status: { fontSize: 14, color: '#334155' },
+  status: { fontSize: 14, color: '#334155', fontWeight: '600' },
 });

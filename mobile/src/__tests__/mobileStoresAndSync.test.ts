@@ -44,6 +44,7 @@ import {
   clearSecureToken,
   SECURE_TOKEN_KEY,
 } from '../services/secureTokenStorage';
+import { getMobilePalette } from '../constants/palette';
 
 describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
   beforeEach(async () => {
@@ -411,6 +412,27 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       mockSecureGetItem.mockRejectedValueOnce(new Error('Keystore locked'));
       const loadedFallback = await loadSecureToken();
       expect(loadedFallback).toBe('mem-fallback-tok');
+    });
+  });
+
+  describe('Mobile Theme Palette & Dark Mode Harmony (Wave 12)', () => {
+    it('provides high-contrast semantic tokens for both light and dark modes', () => {
+      const light = getMobilePalette('light');
+      const dark = getMobilePalette('dark');
+      const fallback = getMobilePalette('unspecified');
+
+      expect(light.isDark).toBe(false);
+      expect(light.bg).toBe('#f8fafc');
+      expect(light.surface).toBe('#ffffff');
+      expect(light.text).toBe('#0f172a');
+
+      expect(dark.isDark).toBe(true);
+      expect(dark.bg).toBe('#09090b');
+      expect(dark.surface).toBe('#18181b');
+      expect(dark.text).toBe('#f4f4f5');
+      expect(dark.bg).not.toBe(dark.text);
+
+      expect(fallback.isDark).toBe(false);
     });
   });
 });

@@ -8,13 +8,17 @@ import {
   TouchableOpacity,
   Modal,
   Alert,
+  useColorScheme,
 } from 'react-native';
 import { CameraView, Camera } from 'expo-camera';
+import { getMobilePalette } from '@/constants/theme';
 import { useSettingsStore } from '../store/settingsStore';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 
 export default function SettingsScreen() {
+  const scheme = useColorScheme();
+  const palette = getMobilePalette(scheme);
   const { serverUrl, apiToken, deviceId, setSettings, clearSettings } = useSettingsStore();
   const [draftUrl, setUrl] = useState<string | null>(null);
   const [draftToken, setToken] = useState<string | null>(null);
@@ -145,8 +149,8 @@ export default function SettingsScreen() {
   };
 
   return (
-    <ThemedView style={styles.container}>
-      <ThemedText type="title" style={styles.title}>
+    <ThemedView style={[styles.container, { backgroundColor: palette.bg }]}>
+      <ThemedText type="title" style={[styles.title, { color: palette.text }]}>
         إعدادات الربط بالخادم
       </ThemedText>
 
@@ -155,10 +159,27 @@ export default function SettingsScreen() {
         <Text style={styles.qrScanBtnText}>📷 مسح رمز الاقتران السريع (QR Code)</Text>
       </TouchableOpacity>
 
-      <View style={styles.form}>
-        <ThemedText style={styles.label}>رابط الخادم (Server URL):</ThemedText>
+      <View
+        style={[
+          styles.form,
+          {
+            backgroundColor: palette.surface,
+            borderColor: palette.border,
+          },
+        ]}
+      >
+        <ThemedText style={[styles.label, { color: palette.textSecondary }]}>
+          رابط الخادم (Server URL):
+        </ThemedText>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            {
+              borderColor: palette.inputBorder,
+              backgroundColor: palette.inputBg,
+              color: palette.text,
+            },
+          ]}
           value={url}
           onChangeText={setUrl}
           placeholder="http://192.168.1.X:3000"
@@ -167,9 +188,18 @@ export default function SettingsScreen() {
           keyboardType="url"
         />
 
-        <ThemedText style={styles.label}>معرف الجهاز (Device ID):</ThemedText>
+        <ThemedText style={[styles.label, { color: palette.textSecondary }]}>
+          معرف الجهاز (Device ID):
+        </ThemedText>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            {
+              borderColor: palette.inputBorder,
+              backgroundColor: palette.inputBg,
+              color: palette.text,
+            },
+          ]}
           value={devId}
           onChangeText={setDevId}
           placeholder="device-expo-mobile"
@@ -177,9 +207,18 @@ export default function SettingsScreen() {
           autoCapitalize="none"
         />
 
-        <ThemedText style={styles.label}>رمز المصادقة (API Token):</ThemedText>
+        <ThemedText style={[styles.label, { color: palette.textSecondary }]}>
+          رمز المصادقة (API Token):
+        </ThemedText>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            {
+              borderColor: palette.inputBorder,
+              backgroundColor: palette.inputBg,
+              color: palette.text,
+            },
+          ]}
           value={token}
           onChangeText={setToken}
           placeholder="أدخل رمز المصادقة هنا"
@@ -193,7 +232,7 @@ export default function SettingsScreen() {
           <Button title="مسح" onPress={handleClear} color="red" />
         </View>
 
-        {status && <Text style={styles.status}>{status}</Text>}
+        {status && <Text style={[styles.status, { color: palette.text }]}>{status}</Text>}
       </View>
 
       {/* QR Scanner Camera Modal */}
@@ -255,6 +294,11 @@ const styles = StyleSheet.create({
   },
   form: {
     gap: 8,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#fff',
   },
   label: {
     fontSize: 13,
@@ -266,14 +310,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#cbd5e1',
     borderRadius: 10,
-    padding: 10,
+    padding: 11,
     fontSize: 14,
     marginBottom: 8,
     backgroundColor: '#f8fafc',
     color: '#0f172a',
   },
   buttons: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     justifyContent: 'space-between',
     marginTop: 12,
     gap: 8,

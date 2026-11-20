@@ -7,7 +7,9 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
+  useColorScheme,
 } from 'react-native';
+import { getMobilePalette } from '@/constants/theme';
 import { useInventoryStore } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useSettingsStore } from '../store/settingsStore';
@@ -16,6 +18,8 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 
 export default function ReviewScreen() {
+  const scheme = useColorScheme();
+  const palette = getMobilePalette(scheme);
   const { scannedItems, clearSyncedItems, updateQuantity, removeItem } =
     useInventoryStore();
   const { isConfigured, serverUrl, apiToken, deviceId } = useSettingsStore();
@@ -66,15 +70,29 @@ export default function ReviewScreen() {
       : null;
 
     return (
-      <View style={styles.itemRow}>
+      <View
+        style={[
+          styles.itemRow,
+          { backgroundColor: palette.surface, borderColor: palette.border },
+        ]}
+      >
         <View style={styles.itemDetails}>
-          <Text style={styles.itemName} numberOfLines={1}>
+          <Text style={[styles.itemName, { color: palette.text }]} numberOfLines={1}>
             {prodName}
           </Text>
           <View style={styles.metaRow}>
-            <Text style={styles.barcodeText}>{item.barcode}</Text>
-            {priceText && <Text style={styles.priceText}>{priceText}</Text>}
-            <Text style={[styles.itemStatus, item.isSynced ? styles.synced : styles.pending]}>
+            <Text style={[styles.barcodeText, { color: palette.textMuted }]}>{item.barcode}</Text>
+            {priceText && (
+              <Text style={[styles.priceText, { color: palette.emerald }]}>{priceText}</Text>
+            )}
+            <Text
+              style={[
+                styles.itemStatus,
+                item.isSynced
+                  ? { backgroundColor: palette.emeraldSoftBg, color: palette.emeraldSoftText }
+                  : { backgroundColor: palette.amberSoftBg, color: palette.amberSoftText },
+              ]}
+            >
               {item.isSynced ? 'متزامن' : 'معلق'}
             </Text>
           </View>
@@ -83,22 +101,25 @@ export default function ReviewScreen() {
         {/* Quantity Controls & Delete */}
         <View style={styles.controlsRow}>
           <TouchableOpacity
-            style={styles.qtyBtn}
+            style={[
+              styles.qtyBtn,
+              { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
+            ]}
             onPress={() => updateQuantity(item.id, item.quantity + 1)}
           >
-            <Text style={styles.qtyBtnText}>+</Text>
+            <Text style={[styles.qtyBtnText, { color: palette.text }]}>+</Text>
           </TouchableOpacity>
-          <Text style={styles.qtyValue}>{item.quantity}</Text>
+          <Text style={[styles.qtyValue, { color: palette.text }]}>{item.quantity}</Text>
           <TouchableOpacity
-            style={styles.qtyBtn}
+            style={[
+              styles.qtyBtn,
+              { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
+            ]}
             onPress={() => updateQuantity(item.id, item.quantity - 1)}
           >
-            <Text style={styles.qtyBtnText}>-</Text>
+            <Text style={[styles.qtyBtnText, { color: palette.text }]}>-</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.deleteBtn}
-            onPress={() => removeItem(item.id)}
-          >
+          <TouchableOpacity style={styles.deleteBtn} onPress={() => removeItem(item.id)}>
             <Text style={styles.deleteBtnText}>🗑️</Text>
           </TouchableOpacity>
         </View>
@@ -107,49 +128,93 @@ export default function ReviewScreen() {
   };
 
   return (
-    <ThemedView style={styles.container}>
-      <ThemedText type="title" style={styles.title}>
+    <ThemedView style={[styles.container, { backgroundColor: palette.bg }]}>
+      <ThemedText type="title" style={[styles.title, { color: palette.text }]}>
         مراجعة قراءات الجرد
       </ThemedText>
 
       {/* Top Action Bar */}
       <View style={styles.topBar}>
         <TouchableOpacity
-          style={styles.pullBtn}
+          style={[
+            styles.pullBtn,
+            {
+              backgroundColor: palette.primarySoftBg,
+              borderColor: palette.primarySoftBorder,
+            },
+          ]}
           onPress={handlePullCatalog}
           disabled={isCatalogLoading}
         >
           {isCatalogLoading ? (
-            <ActivityIndicator size="small" color="#4f46e5" />
+            <ActivityIndicator size="small" color={palette.primary} />
           ) : (
-            <Text style={styles.pullBtnText}>🔄 سحب الكتالوج من الخادم</Text>
+            <Text style={[styles.pullBtnText, { color: palette.primarySoftText }]}>
+              🔄 سحب الكتالوج من الخادم
+            </Text>
           )}
         </TouchableOpacity>
       </View>
 
       {/* Stats and Filter Tabs */}
-      <View style={styles.stats}>
+      <View style={[styles.stats, { backgroundColor: palette.surfaceMuted }]}>
         <TouchableOpacity
-          style={[styles.filterTab, activeFilter === 'all' && styles.filterTabActive]}
+          style={[
+            styles.filterTab,
+            activeFilter === 'all' && [
+              styles.filterTabActive,
+              { backgroundColor: palette.surface },
+            ],
+          ]}
           onPress={() => setActiveFilter('all')}
         >
-          <Text style={[styles.filterText, activeFilter === 'all' && styles.filterTextActive]}>
+          <Text
+            style={[
+              styles.filterText,
+              { color: palette.textMuted },
+              activeFilter === 'all' && [styles.filterTextActive, { color: palette.text }],
+            ]}
+          >
             الكل ({scannedItems.length})
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.filterTab, activeFilter === 'unsynced' && styles.filterTabActive]}
+          style={[
+            styles.filterTab,
+            activeFilter === 'unsynced' && [
+              styles.filterTabActive,
+              { backgroundColor: palette.surface },
+            ],
+          ]}
           onPress={() => setActiveFilter('unsynced')}
         >
-          <Text style={[styles.filterText, activeFilter === 'unsynced' && styles.filterTextActive]}>
+          <Text
+            style={[
+              styles.filterText,
+              { color: palette.textMuted },
+              activeFilter === 'unsynced' && [styles.filterTextActive, { color: palette.text }],
+            ]}
+          >
             معلق ({unsyncedItems.length})
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.filterTab, activeFilter === 'synced' && styles.filterTabActive]}
+          style={[
+            styles.filterTab,
+            activeFilter === 'synced' && [
+              styles.filterTabActive,
+              { backgroundColor: palette.surface },
+            ],
+          ]}
           onPress={() => setActiveFilter('synced')}
         >
-          <Text style={[styles.filterText, activeFilter === 'synced' && styles.filterTextActive]}>
+          <Text
+            style={[
+              styles.filterText,
+              { color: palette.textMuted },
+              activeFilter === 'synced' && [styles.filterTextActive, { color: palette.text }],
+            ]}
+          >
             متزامن ({syncedItems.length})
           </Text>
         </TouchableOpacity>
@@ -160,7 +225,9 @@ export default function ReviewScreen() {
         keyExtractor={item => item.id}
         renderItem={renderItem}
         ListEmptyComponent={
-          <Text style={styles.empty}>لا توجد عناصر مسجلة في هذا القسم</Text>
+          <Text style={[styles.empty, { color: palette.textMuted }]}>
+            لا توجد عناصر مسجلة في هذا القسم
+          </Text>
         }
       />
 
@@ -223,15 +290,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   stats: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     backgroundColor: '#e2e8f0',
     borderRadius: 12,
-    padding: 3,
+    padding: 4,
     marginBottom: 12,
   },
   filterTab: {
     flex: 1,
-    paddingVertical: 6,
+    paddingVertical: 8,
     alignItems: 'center',
     borderRadius: 9,
   },
@@ -304,34 +371,39 @@ const styles = StyleSheet.create({
   controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   qtyBtn: {
-    width: 28,
-    height: 28,
+    width: 38,
+    height: 38,
     backgroundColor: '#f1f5f9',
-    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   qtyBtnText: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: 'bold',
     color: '#334155',
   },
   qtyValue: {
     fontSize: 15,
     fontWeight: 'bold',
-    minWidth: 24,
+    minWidth: 28,
     textAlign: 'center',
     color: '#0f172a',
   },
   deleteBtn: {
-    padding: 6,
-    marginLeft: 4,
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 2,
   },
   deleteBtnText: {
-    fontSize: 14,
+    fontSize: 15,
   },
   empty: {
     textAlign: 'center',
@@ -340,7 +412,7 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
   },
   actions: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     gap: 10,
     paddingTop: 12,
   },
