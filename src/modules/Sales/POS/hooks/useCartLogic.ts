@@ -523,10 +523,14 @@ export const useCartLogic = (customerCategory?: string | null) => {
       // ignore
     }
   }, []);
-  const restoreCart = useCallback((restoredCart: CartItem[], method?: PaymentMethod) => {
-    setCart(restoredCart);
-    if (method) setPaymentMethod(method);
-  }, []);
+  const restoreCart = useCallback(
+    (restoredCart: CartItem[], method?: PaymentMethod, returnMode?: boolean) => {
+      setCart(restoredCart);
+      if (method) setPaymentMethod(method);
+      setIsReturnMode(Boolean(returnMode));
+    },
+    []
+  );
   const reorderCart = useCallback((newCart: CartItem[]) => {
     setCart(newCart);
   }, []);

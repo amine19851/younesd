@@ -6,6 +6,7 @@ import { parseSettings } from './modules/Settings/parseSettings';
 import { reconcileProducts, reconcileCustomers } from './db/reconcile';
 import { Wifi, RefreshCw, Lock, ShoppingCart } from 'lucide-react';
 import { ErrorBoundary } from './core/errors/ErrorBoundary';
+import { POSErrorBoundary } from './modules/Sales/POS/components/POSErrorBoundary';
 import toast from 'react-hot-toast';
 import { CustomersAPI, ProductsAPI, getApiBase, apiFetch } from './api/client';
 
@@ -646,7 +647,11 @@ function App() {
                 case 'dashboard':
                   return <Dashboard lang={lang} setActiveTab={handleNavigate} />;
                 case 'pos':
-                  return <POSModule lang={lang} allowNegativeStock={allowNegativeStock} />;
+                  return (
+                    <POSErrorBoundary>
+                      <POSModule lang={lang} allowNegativeStock={allowNegativeStock} />
+                    </POSErrorBoundary>
+                  );
                 case 'treasury':
                   return <Treasury lang={lang} />;
                 case 'expenses':
@@ -666,7 +671,11 @@ function App() {
                 case 'settings':
                   return <Settings />;
                 default:
-                  return <POSModule lang={lang} allowNegativeStock={allowNegativeStock} />;
+                  return (
+                    <POSErrorBoundary>
+                      <POSModule lang={lang} allowNegativeStock={allowNegativeStock} />
+                    </POSErrorBoundary>
+                  );
               }
             })()}
           </Suspense>

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 import { normalizeArabicNumerals } from '../../../../shared/utils/normalizeArabic';
+import { formatDZDPlain } from '../../../../shared/utils/format';
 
 export const MAX_CLOSING_CASH_DZD = 10_000_000; // 1,000,000,000 cents ceiling
 const MAX_DENOM_COUNT = 1_000_000;
@@ -30,7 +31,9 @@ export interface ShiftCloseModalProps {
   shiftData: {
     id?: string;
     openedAt: string;
-    openingCash: number;
+    /** المبلغ الافتتاحي بالسنتيمات (Opening float in cents) */
+    openingCash?: number;
+    openingCashCents?: number;
     cashier?: string;
     [key: string]: unknown;
   } | null;
@@ -445,7 +448,12 @@ const ShiftCloseModalBody = ({
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-slate-500">المبلغ الافتتاحي:</span>
-              <span className="font-bold">{(shiftData.openingCash / 100).toFixed(2)} دج</span>
+              <span className="font-bold">
+                {formatDZDPlain(
+                  Math.round((shiftData.openingCashCents ?? shiftData.openingCash ?? 0) / 100)
+                )}{' '}
+                دج
+              </span>
             </div>
           </div>
 
