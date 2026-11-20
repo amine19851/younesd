@@ -355,4 +355,54 @@ describe('Product Batches & FEFO', () => {
       .get('LOT-SYNC-01').net;
     expect(netStockLedger).toBe(0);
   });
+
+  it('[R-03] deleting or reducing a batch larger than current shopStock clamps deduction to 0 and keeps stock_ledger & GL aligned', async () => {
+    const addRes = await request(app)
+      .post('/api/products/1/batches')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        batchNo: 'LOT-OVER',
+        expiryDate: '2028-06-01',
+        qty: 10,
+        cost: 10,
+        location: 'shop',
+      });
+    expect(addRes.status).toBe(200);
+    expect(addRes.body.product.shopStock).toBe(10);
+
+    // Simulate unbatched prior reduction leaving only 4 units in shopStock
+    db.prepare('UPDATE products SET shopStock = 4 WHERE id = 1').run();
+
+    const delRes = await request(app)
+      .delete('/api/products/1/batches/LOT-OVER')
+      .set('Authorization', `Bearer ${token}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.product.shopStock).toBe(0);
+
+    const remainingBatch = db
+      .prepare('SELECT * FROM product_batches WHERE productId = 1 AND batchNumber = ?')
+      .get('LOT-OVER');
+    expect(remainingBatch).toBeUndefined();
+
+    const latestStockLedger = db
+      .prepare(
+        'SELECT qty_change, voucher_type FROM stock_ledger WHERE product_id = 1 AND voucher_ref = ? ORDER BY id DESC LIMIT 1'
+      )
+      .get('LOT-OVER');
+    expect(latestStockLedger).toMatchObject({
+      qty_change: -4,
+      voucher_type: 'Manual Adjustment',
+    });
+
+    const latestVarianceDoc = db
+      .prepare("SELECT id FROM documents WHERE id LIKE 'DOC-BATCH-%' ORDER BY rowid DESC LIMIT 1")
+      .get();
+    expect(latestVarianceDoc).toBeDefined();
+    const invCreditRow = db
+      .prepare(
+        "SELECT creditCents FROM ledger WHERE documentRef = ? AND account = 'Inventory' AND creditCents > 0"
+      )
+      .get(latestVarianceDoc.id);
+    expect(invCreditRow?.creditCents).toBe(4000);
+  });
 });

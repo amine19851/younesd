@@ -7,6 +7,13 @@ const { recordInventoryVarianceDocAndLedger, hasTable } = require('./inventoryAd
 /**
  * Rebuilds products.expiryBatches JSON mirror payload directly from active product_batches rows.
  */
+function clampNonNegativeDelta(currentStock, requestedDelta) {
+  if (requestedDelta >= 0) return requestedDelta;
+  const available = Math.max(0, Number(currentStock || 0));
+  if (available <= 0) return 0;
+  return -Math.min(available, Math.abs(requestedDelta));
+}
+
 function formatProductBatchesMirror(dbInstance, productId) {
   if (!hasTable(dbInstance, 'product_batches')) return [];
   return dbInstance
@@ -159,8 +166,10 @@ function upsertDirectProductBatch(
     }
 
     const deltaQty = (qtyCents - prevQtyCents) / 100;
-    const deltaShop = loc === 'shop' ? deltaQty : 0;
-    const deltaWarehouse = loc === 'warehouse' ? deltaQty : 0;
+    const rawDeltaShop = loc === 'shop' ? deltaQty : 0;
+    const rawDeltaWarehouse = loc === 'warehouse' ? deltaQty : 0;
+    const deltaShop = clampNonNegativeDelta(product.shopStock, rawDeltaShop);
+    const deltaWarehouse = clampNonNegativeDelta(product.warehouseStock, rawDeltaWarehouse);
 
     varianceDoc = applyBatchStockAndLedgerVariance(dbInstance, {
       product,
@@ -243,10 +252,13 @@ function deleteDirectProductBatch(
         : toCents(product.buyPrice || 0);
     const valuationRateCents = batchCostCents > 0 ? batchCostCents : productCostCents;
 
+    const clampedShopDelta = clampNonNegativeDelta(product.shopStock, -(removedShopCents / 100));
+    const clampedWhDelta = clampNonNegativeDelta(product.warehouseStock, -(removedWhCents / 100));
+
     varianceDoc = applyBatchStockAndLedgerVariance(dbInstance, {
       product,
-      deltaShop: -(removedShopCents / 100),
-      deltaWarehouse: -(removedWhCents / 100),
+      deltaShop: clampedShopDelta,
+      deltaWarehouse: clampedWhDelta,
       valuationRateCents,
       batchRef: batchNo,
       actor,

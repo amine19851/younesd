@@ -1023,4 +1023,99 @@ describe('Task Q-41: Invoice Cancellation Full Atomic Reversal', () => {
     }
     expect(sumDebit).toBe(sumCredit);
   });
+
+  test('T18 [R-02] cancelSaleInvoice writes explicit debitCents/creditCents and restores FEFO batches accurately when two composite lines share one component', async () => {
+    openTestShift();
+    const compCRes = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, shopStock) VALUES (?, 20, 30, 2000, 3000, 8)'
+      )
+      .run('Shared Component C');
+    const compCId = Number(compCRes.lastInsertRowid);
+
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
+       VALUES (?, ?, ?, 'shop', ?, ?, 2000, datetime('now'))`
+    ).run(`BATCH-T18-1-${compCId}`, compCId, 'LOT-C1', '2027-01-01', 300);
+    db.prepare(
+      `INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
+       VALUES (?, ?, ?, 'shop', ?, ?, 2000, datetime('now'))`
+    ).run(`BATCH-T18-2-${compCId}`, compCId, 'LOT-C2', '2028-01-01', 500);
+
+    const compARes = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, shopStock, metadata) VALUES (?, 40, 60, 4000, 6000, 0, ?)'
+      )
+      .run(
+        'Composite A',
+        JSON.stringify({ isComposite: true, components: [{ productId: compCId, quantity: 2 }] })
+      );
+    const compBRes = db
+      .prepare(
+        'INSERT INTO products (name, buyPrice, sellPrice, buyPriceCents, sellPriceCents, shopStock, metadata) VALUES (?, 60, 90, 6000, 9000, 0, ?)'
+      )
+      .run(
+        'Composite B',
+        JSON.stringify({ isComposite: true, components: [{ productId: compCId, quantity: 3 }] })
+      );
+
+    const saleRes = await request(app)
+      .post('/api/checkout')
+      .set('x-test-role', 'admin')
+      .set('x-test-uid', String(cashierUser.id))
+      .send({
+        idempotencyKey: nextKey('sale-t18'),
+        cart: [
+          { id: Number(compARes.lastInsertRowid), qty: 1, price: 60 },
+          { id: Number(compBRes.lastInsertRowid), qty: 1, price: 90 },
+        ],
+        paymentMethod: 'cash',
+        amountPaid: 150,
+      });
+    expect(saleRes.status).toBe(200);
+    const invoiceId = saleRes.body.document.id;
+
+    const batchC1AfterSale = db
+      .prepare('SELECT quantityCents FROM product_batches WHERE id = ?')
+      .get(`BATCH-T18-1-${compCId}`);
+    const batchC2AfterSale = db
+      .prepare('SELECT quantityCents FROM product_batches WHERE id = ?')
+      .get(`BATCH-T18-2-${compCId}`);
+    expect(batchC1AfterSale.quantityCents).toBe(0);
+    expect(batchC2AfterSale.quantityCents).toBe(300);
+
+    const cancelRes = await request(app)
+      .post(`/api/invoices/${invoiceId}/cancel`)
+      .set('x-test-role', 'admin')
+      .send({ idempotencyKey: nextKey('cancel-t18') });
+    expect(cancelRes.status).toBe(200);
+
+    const batchC1AfterCancel = db
+      .prepare('SELECT quantityCents FROM product_batches WHERE id = ?')
+      .get(`BATCH-T18-1-${compCId}`);
+    const batchC2AfterCancel = db
+      .prepare('SELECT quantityCents FROM product_batches WHERE id = ?')
+      .get(`BATCH-T18-2-${compCId}`);
+    const compCAfterCancel = db.prepare('SELECT shopStock FROM products WHERE id = ?').get(compCId);
+
+    expect(batchC1AfterCancel.quantityCents).toBe(300);
+    expect(batchC2AfterCancel.quantityCents).toBe(500);
+    expect(compCAfterCancel.shopStock).toBe(8);
+
+    const reversalRows = db
+      .prepare("SELECT * FROM ledger WHERE documentRef = ? AND id LIKE 'LED-CANCEL-%'")
+      .all(invoiceId);
+    expect(reversalRows.length).toBeGreaterThan(0);
+
+    let sumDebitCents = 0;
+    let sumCreditCents = 0;
+    for (const row of reversalRows) {
+      expect(Number.isInteger(row.debitCents)).toBe(true);
+      expect(Number.isInteger(row.creditCents)).toBe(true);
+      sumDebitCents += row.debitCents;
+      sumCreditCents += row.creditCents;
+    }
+    expect(sumDebitCents).toBeGreaterThan(0);
+    expect(sumDebitCents).toBe(sumCreditCents);
+  });
 });

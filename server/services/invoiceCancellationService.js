@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { fromCents, readMoneyCents } = require('../money');
 const { restoreBatchFEFO } = require('./fefoService');
+const { hasColumn } = require('./inventoryAdjustmentLedger');
 const dbModule = require('../db');
 
 function safeJsonParse(value, fallback) {
@@ -205,9 +206,15 @@ function cancelSaleInvoice(
   const cancellationId = 'CANCEL-' + crypto.randomUUID();
   const cancellationTime = new Date().toISOString();
 
-  const insertLedger = db.prepare(
-    'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  );
+  const hasLedgerCents =
+    hasColumn(db, 'ledger', 'debitCents') && hasColumn(db, 'ledger', 'creditCents');
+  const insertLedger = hasLedgerCents
+    ? db.prepare(
+        'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+    : db.prepare(
+        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
 
   let reversalCashCents = 0;
   let reversalBankCents = 0;
@@ -216,31 +223,50 @@ function cancelSaleInvoice(
   for (const orig of originalLedgerRows) {
     if (orig.id && orig.id.startsWith('LED-CANCEL-')) continue;
 
-    const swappedDebit = orig.credit;
-    const swappedCredit = orig.debit;
+    const origDebitCents = readMoneyCents(orig, 'debitCents', 'debit');
+    const origCreditCents = readMoneyCents(orig, 'creditCents', 'credit');
+    const swappedDebitCents = origCreditCents;
+    const swappedCreditCents = origDebitCents;
 
     // Skip rows where debit and credit are both zero
-    if (swappedDebit === 0 && swappedCredit === 0) continue;
+    if (swappedDebitCents === 0 && swappedCreditCents === 0) continue;
+
+    const swappedDebit = fromCents(swappedDebitCents);
+    const swappedCredit = fromCents(swappedCreditCents);
 
     n++;
     const reversalLedgerId = `LED-CANCEL-${cancellationId}-${n}`;
     const reversalDescription = 'عكس إلغاء: ' + (orig.description || '');
 
-    insertLedger.run(
-      reversalLedgerId,
-      cancellationTime,
-      orig.account,
-      swappedDebit,
-      swappedCredit,
-      reversalDescription,
-      invoiceId
-    );
+    if (hasLedgerCents) {
+      insertLedger.run(
+        reversalLedgerId,
+        cancellationTime,
+        orig.account,
+        swappedDebit,
+        swappedCredit,
+        swappedDebitCents,
+        swappedCreditCents,
+        reversalDescription,
+        invoiceId
+      );
+    } else {
+      insertLedger.run(
+        reversalLedgerId,
+        cancellationTime,
+        orig.account,
+        swappedDebit,
+        swappedCredit,
+        reversalDescription,
+        invoiceId
+      );
+    }
 
     const accLower = String(orig.account || '').toLowerCase();
-    if (accLower === 'cash' && swappedCredit > 0) {
-      reversalCashCents += orig.debitCents ?? Math.round(swappedCredit * 100);
-    } else if (accLower === 'bank' && swappedCredit > 0) {
-      reversalBankCents += orig.debitCents ?? Math.round(swappedCredit * 100);
+    if (accLower === 'cash' && swappedCreditCents > 0) {
+      reversalCashCents += swappedCreditCents;
+    } else if (accLower === 'bank' && swappedCreditCents > 0) {
+      reversalBankCents += swappedCreditCents;
     }
   }
 
@@ -274,18 +300,21 @@ function cancelSaleInvoice(
     }
   }
 
+  const restoredQtyByProduct = new Map();
+
   for (const sRow of stockRows) {
     const absQty = Math.abs(sRow.qty_change);
     if (absQty <= 0) continue;
 
+    const prodKey = String(sRow.product_id);
+    const priorRestoredQty = restoredQtyByProduct.get(prodKey) || 0;
+
     updateStockStmt.run(absQty, sRow.product_id);
-    restoreBatchFEFO(
-      db,
-      sRow.product_id,
-      absQty,
-      allocByProduct.get(String(sRow.product_id)) || [],
-      { location: sRow.location || 'shop' }
-    );
+    restoreBatchFEFO(db, sRow.product_id, absQty, allocByProduct.get(prodKey) || [], {
+      location: sRow.location || 'shop',
+      priorRestoredQty,
+    });
+    restoredQtyByProduct.set(prodKey, priorRestoredQty + absQty);
 
     dbModule.recordStockLedgerEntry(db, {
       productId: sRow.product_id,
