@@ -118,4 +118,11 @@ describe('HeldCartsPanel Component', () => {
       expect(CartsAPI.cancel).toHaveBeenCalledWith('cart-1');
     });
   });
+
+  it('displays stale badge on carts held for more than 4 hours', () => {
+    render(<HeldCartsPanel isOpen={true} onClose={() => {}} onResume={() => {}} />);
+    const badges = screen.getAllByTestId('stale-cart-badge');
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges[0]?.textContent).toContain('معلقة منذ');
+  });
 });

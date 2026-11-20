@@ -479,4 +479,38 @@ describe('ProductGrid', () => {
       false
     );
   });
+
+  /* ─── 21. فرز المنتجات (Sort Selector) ─── */
+  it('يدعم فرز المنتجات أبجدياً وحسب السعر والمخزون', async () => {
+    const sortProducts: Product[] = [
+      makeProduct({ id: 1, name: 'موز', sellPrice: 300, shopStock: 5 }),
+      makeProduct({ id: 2, name: 'تفاح', sellPrice: 150, shopStock: 20 }),
+      makeProduct({ id: 3, name: 'برتقال', sellPrice: 200, shopStock: 12 }),
+    ];
+    renderProductGrid({ products: sortProducts, categories: ['فواكه'] });
+
+    const sortSelect = screen.getByTestId('product-sort-select') as HTMLSelectElement;
+    expect(sortSelect).toBeInTheDocument();
+
+    // الفرز حسب السعر تصاعدياً
+    fireEvent.change(sortSelect, { target: { value: 'price-asc' } });
+    let cards = screen.getAllByTestId('product-tile');
+    expect(cards[0]).toHaveTextContent('تفاح'); // 150
+    expect(cards[1]).toHaveTextContent('برتقال'); // 200
+    expect(cards[2]).toHaveTextContent('موز'); // 300
+
+    // الفرز حسب السعر تنازلياً
+    fireEvent.change(sortSelect, { target: { value: 'price-desc' } });
+    cards = screen.getAllByTestId('product-tile');
+    expect(cards[0]).toHaveTextContent('موز'); // 300
+    expect(cards[1]).toHaveTextContent('برتقال'); // 200
+    expect(cards[2]).toHaveTextContent('تفاح'); // 150
+
+    // الفرز حسب المخزون
+    fireEvent.change(sortSelect, { target: { value: 'stock-desc' } });
+    cards = screen.getAllByTestId('product-tile');
+    expect(cards[0]).toHaveTextContent('تفاح'); // stock 20
+    expect(cards[1]).toHaveTextContent('برتقال'); // stock 12
+    expect(cards[2]).toHaveTextContent('موز'); // stock 5
+  });
 });
