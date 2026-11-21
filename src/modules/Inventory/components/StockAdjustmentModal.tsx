@@ -61,8 +61,10 @@ export function StockAdjustmentModal({
       return;
     }
 
-    const newShop = Number(countedShop);
-    const newWarehouse = warehouseEnabled ? Number(countedWarehouse) : currentWarehouse;
+    const newShop = Math.round(Number(countedShop) * 1000) / 1000;
+    const newWarehouse = warehouseEnabled
+      ? Math.round(Number(countedWarehouse) * 1000) / 1000
+      : currentWarehouse;
 
     if (isNaN(newShop) || isNaN(newWarehouse)) {
       setError('الكميات يجب أن تكون أرقاماً صحيحة');
@@ -142,15 +144,17 @@ export function StockAdjustmentModal({
       onClose={onClose}
       title={
         <div>
-          <h2 className="text-lg font-bold text-slate-800">تسوية المخزون</h2>
-          <p className="text-sm font-normal text-slate-500 line-clamp-1">{product.name}</p>
+          <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100">تسوية المخزون</h2>
+          <p className="text-sm font-normal text-slate-500 dark:text-slate-400 line-clamp-1">
+            {product.name}
+          </p>
         </div>
       }
       maxWidth="max-w-md"
     >
       <div className="space-y-6">
         {error && (
-          <div className="flex items-center gap-2 p-3 text-rose-700 bg-rose-50 border border-rose-100 rounded-xl text-sm font-medium">
+          <div className="flex items-center gap-2 p-3 text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900/50 rounded-xl text-sm font-medium">
             <AlertCircle className="w-5 h-5 flex-shrink-0" />
             <span>{error}</span>
           </div>
@@ -159,24 +163,32 @@ export function StockAdjustmentModal({
         <form id="adjust-form" onSubmit={handleSubmit} className="space-y-6">
           {/* Shop Stock */}
           <div className="space-y-2">
-            <label className="text-sm font-bold text-slate-700 flex justify-between">
+            <label className="text-sm font-bold text-slate-700 dark:text-slate-200 flex justify-between">
               <span>مخزون المحل الفعلي</span>
-              <span className="text-slate-500 font-normal">الدفتري: {currentShop}</span>
+              <span className="text-slate-500 dark:text-slate-400 font-normal">
+                الدفتري: {currentShop}
+              </span>
             </label>
             <div className="relative">
               <input
                 type="number"
                 required
                 min="0"
-                step="0.01"
+                step="any"
                 value={countedShop}
                 onChange={e => setCountedShop(e.target.value)}
                 onFocus={e => e.target.select()}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
+                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800 dark:text-slate-100"
               />
               <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
                 {shopDiff !== 0 && (
-                  <span className={shopDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                  <span
+                    className={
+                      shopDiff > 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }
+                  >
                     {shopDiff > 0 ? '+' : ''}
                     {shopDiff}
                   </span>
@@ -188,24 +200,32 @@ export function StockAdjustmentModal({
           {/* Warehouse Stock */}
           {warehouseEnabled && (
             <div className="space-y-2">
-              <label className="text-sm font-bold text-slate-700 flex justify-between">
+              <label className="text-sm font-bold text-slate-700 dark:text-slate-200 flex justify-between">
                 <span>مخزون المستودع الفعلي</span>
-                <span className="text-slate-500 font-normal">الدفتري: {currentWarehouse}</span>
+                <span className="text-slate-500 dark:text-slate-400 font-normal">
+                  الدفتري: {currentWarehouse}
+                </span>
               </label>
               <div className="relative">
                 <input
                   type="number"
                   required
                   min="0"
-                  step="0.01"
+                  step="any"
                   value={countedWarehouse}
                   onChange={e => setCountedWarehouse(e.target.value)}
                   onFocus={e => e.target.select()}
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800"
+                  className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-lg font-bold text-slate-800 dark:text-slate-100"
                 />
                 <div className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold">
                   {warehouseDiff !== 0 && (
-                    <span className={warehouseDiff > 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                    <span
+                      className={
+                        warehouseDiff > 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }
+                    >
                       {warehouseDiff > 0 ? '+' : ''}
                       {warehouseDiff}
                     </span>
@@ -217,11 +237,13 @@ export function StockAdjustmentModal({
 
           {/* Reason */}
           <div className="space-y-2">
-            <label className="text-sm font-bold text-slate-700">سبب التسوية</label>
+            <label className="text-sm font-bold text-slate-700 dark:text-slate-200">
+              سبب التسوية
+            </label>
             <select
               value={reason}
               onChange={e => setReason(e.target.value)}
-              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-100"
             >
               <option value="تسوية دورية">تسوية دورية (جرد)</option>
               <option value="خطأ إدخال">تصحيح خطأ إدخال</option>
@@ -233,11 +255,11 @@ export function StockAdjustmentModal({
         </form>
 
         {/* Footer */}
-        <div className="pt-4 border-t border-slate-100 flex gap-3">
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="flex-1 px-4 py-2.5 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold transition-colors"
+            className="flex-1 px-4 py-2.5 text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl font-bold transition-colors"
           >
             إلغاء
           </button>

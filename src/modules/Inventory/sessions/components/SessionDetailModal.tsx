@@ -21,8 +21,10 @@ export const SessionDetailModal = ({ detail, onClose, loading, error }: Props) =
       onClose={onClose}
       title={
         <div>
-          <h3 className="text-xl font-black text-slate-800">تفاصيل جلسة الجرد</h3>
-          <p className="text-xs font-mono text-slate-500 mt-1">
+          <h3 className="text-xl font-black text-slate-800 dark:text-slate-100">
+            تفاصيل جلسة الجرد
+          </h3>
+          <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1">
             {detail?.sessionId || 'جاري التحميل...'}
           </p>
         </div>
@@ -33,12 +35,14 @@ export const SessionDetailModal = ({ detail, onClose, loading, error }: Props) =
         {loading && (
           <div className="flex flex-col items-center justify-center py-12">
             <div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4" />
-            <p className="text-sm font-bold text-slate-500">جاري جلب التفاصيل...</p>
+            <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
+              جاري جلب التفاصيل...
+            </p>
           </div>
         )}
 
         {error && (
-          <div className="p-4 bg-rose-50 text-rose-600 rounded-xl border border-rose-200 flex items-center gap-3">
+          <div className="p-4 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-xl border border-rose-200 dark:border-rose-900/50 flex items-center gap-3">
             <AlertTriangle size={20} />
             <p className="font-medium text-sm">{error}</p>
           </div>
@@ -47,23 +51,29 @@ export const SessionDetailModal = ({ detail, onClose, loading, error }: Props) =
         {detail && !loading && !error && (
           <div className="space-y-6">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-                <p className="text-xs font-bold text-slate-500 mb-1">عدد التعديلات</p>
-                <p className="text-xl font-black text-slate-800">{detail.count}</p>
+              <div className="p-4 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  عدد التعديلات
+                </p>
+                <p className="text-xl font-black text-slate-800 dark:text-slate-100">
+                  {detail.count}
+                </p>
               </div>
-              <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-                <p className="text-xs font-bold text-slate-500 mb-1">الفرق الإجمالي</p>
+              <div className="p-4 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  الفرق الإجمالي
+                </p>
                 <p
-                  className={`text-xl font-black ${detail.totalValueDiff < 0 ? 'text-rose-600' : detail.totalValueDiff > 0 ? 'text-emerald-600' : 'text-slate-800'}`}
+                  className={`text-xl font-black ${detail.totalValueDiff < 0 ? 'text-rose-600 dark:text-rose-400' : detail.totalValueDiff > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-100'}`}
                 >
                   {formatDZD(detail.totalValueDiff)}
                 </p>
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+            <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-x-auto">
               <table className="w-full text-sm text-right">
-                <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                <thead className="bg-slate-50 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700">
                   <tr>
                     <th className="p-4">المنتج</th>
                     <th className="p-4">الكمية السابقة (محل/مخزن)</th>
@@ -73,26 +83,32 @@ export const SessionDetailModal = ({ detail, onClose, loading, error }: Props) =
                     <th className="p-4">السبب</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
                   {detail.adjustments.map(adj => (
-                    <tr key={adj.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="p-4 font-bold text-slate-800">
+                    <tr
+                      key={adj.id}
+                      className="hover:bg-slate-50/50 dark:hover:bg-slate-700/50 transition-colors"
+                    >
+                      <td className="p-4 font-bold text-slate-800 dark:text-slate-100">
                         {adj.productName || `ID: ${adj.productId}`}
                       </td>
-                      <td className="p-4 text-slate-500" dir="ltr">
+                      <td className="p-4 text-slate-500 dark:text-slate-400" dir="ltr">
                         {adj.oldShop} / {adj.oldWarehouse}
                       </td>
-                      <td className="p-4 font-semibold" dir="ltr">
+                      <td
+                        className="p-4 font-semibold text-slate-800 dark:text-slate-100"
+                        dir="ltr"
+                      >
                         {adj.countedShop} / {adj.countedWarehouse}
                       </td>
                       <td className="p-4" dir="ltr">
                         <span
                           className={
                             adj.diffShop < 0
-                              ? 'text-rose-600'
+                              ? 'text-rose-600 dark:text-rose-400'
                               : adj.diffShop > 0
-                                ? 'text-emerald-600'
-                                : 'text-slate-400'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-slate-400 dark:text-slate-500'
                           }
                         >
                           {adj.diffShop > 0 ? '+' : ''}
@@ -102,10 +118,10 @@ export const SessionDetailModal = ({ detail, onClose, loading, error }: Props) =
                         <span
                           className={
                             adj.diffWarehouse < 0
-                              ? 'text-rose-600'
+                              ? 'text-rose-600 dark:text-rose-400'
                               : adj.diffWarehouse > 0
-                                ? 'text-emerald-600'
-                                : 'text-slate-400'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-slate-400 dark:text-slate-500'
                           }
                         >
                           {adj.diffWarehouse > 0 ? '+' : ''}
@@ -121,12 +137,17 @@ export const SessionDetailModal = ({ detail, onClose, loading, error }: Props) =
                           {formatDZD(adj.valueDiff)}
                         </Badge>
                       </td>
-                      <td className="p-4 text-xs text-slate-500">{adj.reason || '-'}</td>
+                      <td className="p-4 text-xs text-slate-500 dark:text-slate-400">
+                        {adj.reason || '-'}
+                      </td>
                     </tr>
                   ))}
                   {detail.adjustments.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="p-8 text-center text-slate-500">
+                      <td
+                        colSpan={6}
+                        className="p-8 text-center text-slate-500 dark:text-slate-400"
+                      >
                         لا توجد تعديلات مسجلة في هذه الجلسة
                       </td>
                     </tr>

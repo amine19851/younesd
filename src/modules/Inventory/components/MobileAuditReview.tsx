@@ -27,6 +27,11 @@ import { useStore } from '../../../store/useStore';
 import { db } from '../../../db/database';
 import type { Product } from '../../../shared/types';
 
+function computeProductStatus(totalStock: number, minStock?: number): string {
+  const threshold = minStock != null ? minStock : 5;
+  return totalStock === 0 ? 'out' : totalStock <= threshold ? 'low' : 'good';
+}
+
 export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [counts, setCounts] = useState<PendingMobileCount[]>([]);
   const [loading, setLoading] = useState(true);
@@ -93,8 +98,14 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       const numId = Number(count.product_id);
       const existing = await db.products.get(numId);
       if (existing) {
-        const updated: Product = { ...existing, shopStock: count.counted_quantity };
-        await db.products.update(numId, { shopStock: count.counted_quantity });
+        const nextTotal = (count.counted_quantity || 0) + (existing.warehouseStock || 0);
+        const nextStatus = computeProductStatus(nextTotal, existing.minStock);
+        const updated: Product = {
+          ...existing,
+          shopStock: count.counted_quantity,
+          status: nextStatus,
+        };
+        await db.products.update(numId, { shopStock: count.counted_quantity, status: nextStatus });
         await useStore.getState().upsertProduct(updated);
       }
     }
@@ -170,6 +181,33 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     if (!confirmAll) return;
 
     setLoading(true);
+
+    // Fast-path: atomic bulk approval via backend endpoint if available
+    if (typeof MobileAPI.bulkApproveCounts === 'function') {
+      try {
+        const bulkRes = await MobileAPI.bulkApproveCounts({ ids: eligible.map(c => c.id) });
+        if (bulkRes && bulkRes.success) {
+          if (bulkRes.approvedProducts && bulkRes.approvedProducts.length > 0) {
+            await db.products.bulkPut(bulkRes.approvedProducts);
+            await useStore.getState().updateProductsDelta(bulkRes.approvedProducts);
+          }
+          if ((bulkRes.staleCount ?? 0) > 0) {
+            (notify.warning ?? notify.info)(
+              `تم اعتماد ${bulkRes.approvedCount} من أصل ${eligible.length} قراءة؛ تعذّر اعتماد ${bulkRes.staleCount} قراءة لوجود حركات مخزون بعد وقت الجرد`
+            );
+          } else {
+            notify.success(
+              `تم اعتماد ${bulkRes.approvedCount} من أصل ${eligible.length} قراءة بنجاح`
+            );
+          }
+          await fetchPendingCounts();
+          return;
+        }
+      } catch {
+        // Fallback to loop if bulk endpoint fails
+      }
+    }
+
     let successCount = 0;
     let staleCount = 0;
     const approvedProducts: Product[] = [];
@@ -184,8 +222,17 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             const numId = Number(c.product_id);
             const existing = await db.products.get(numId);
             if (existing) {
-              const updated: Product = { ...existing, shopStock: c.counted_quantity };
-              await db.products.update(numId, { shopStock: c.counted_quantity });
+              const nextTotal = (c.counted_quantity || 0) + (existing.warehouseStock || 0);
+              const nextStatus = computeProductStatus(nextTotal, existing.minStock);
+              const updated: Product = {
+                ...existing,
+                shopStock: c.counted_quantity,
+                status: nextStatus,
+              };
+              await db.products.update(numId, {
+                shopStock: c.counted_quantity,
+                status: nextStatus,
+              });
               approvedProducts.push(updated);
             }
           }
@@ -281,16 +328,16 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   return (
     <div className="space-y-6" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
       {/* Top Banner & Refresh */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
             <Smartphone className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-xl font-black text-slate-800">
+            <h2 className="text-xl font-black text-slate-800 dark:text-slate-100">
               قراءات جرد الهاتف المعلقة (Mobile Blind Audit)
             </h2>
-            <p className="text-slate-500 text-sm mt-0.5">
+            <p className="text-slate-500 dark:text-slate-400 text-sm mt-0.5">
               مراجعة واعتماد قراءات الجرد الأعمى الواردة من تطبيق الموبايل الكفي وتحديث أرصدة المخزن
             </p>
           </div>
@@ -300,7 +347,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           <button
             type="button"
             onClick={() => setShowPairingPanel(prev => !prev)}
-            className="px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 text-sm"
+            className="px-4 py-2.5 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 text-sm"
           >
             <KeyRound className="w-4 h-4" />
             ربط جهاز جوال
@@ -308,7 +355,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           <button
             onClick={handleRefresh}
             disabled={loading}
-            className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 disabled:opacity-50 text-sm"
+            className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 disabled:opacity-50 text-sm"
           >
             <RefreshCcw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             تحديث
@@ -327,13 +374,13 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       </div>
 
       {showPairingPanel && (
-        <div className="bg-white p-6 rounded-2xl border border-indigo-200 shadow-sm space-y-4">
+        <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-indigo-200 dark:border-indigo-900/50 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-base font-black text-slate-800">
+              <h3 className="text-base font-black text-slate-800 dark:text-slate-100">
                 توليد رمز ربط لتطبيق الهاتف (Live POS & الجرد الأعمى)
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 أدخل معرف الجهاز واسمه ثم انسخ رابط الخادم ورمز المصادقة إلى شاشة الإعدادات في تطبيق
                 الهاتف.
               </p>
@@ -345,7 +392,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end"
           >
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 معرف الجهاز (Device ID)
               </label>
               <input
@@ -353,12 +400,12 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 value={pairingDeviceId}
                 onChange={e => setPairingDeviceId(e.target.value)}
                 placeholder="device-expo-1"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                 dir="ltr"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 اسم الجهاز (للعرض)
               </label>
               <input
@@ -366,7 +413,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                 value={pairingDeviceName}
                 onChange={e => setPairingDeviceName(e.target.value)}
                 placeholder="جهاز الجرد المحمول"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
               />
             </div>
             <button
@@ -379,9 +426,9 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           </form>
 
           {pairedCredentials && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-4 text-xs">
+            <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-xl p-4 space-y-4 text-xs">
               <div className="flex flex-col md:flex-row items-center gap-4">
-                <div className="bg-white p-2.5 rounded-xl border border-emerald-200 shadow-sm shrink-0">
+                <div className="bg-white p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800 shadow-sm shrink-0">
                   <QRCodeSVG
                     value={JSON.stringify({
                       serverUrl: pairedCredentials.serverUrl,
@@ -394,33 +441,45 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   />
                 </div>
                 <div className="space-y-1 text-right">
-                  <div className="font-bold text-emerald-800 text-sm flex items-center gap-1.5">
-                    <QrCode className="w-4 h-4 text-emerald-600" />
+                  <div className="font-bold text-emerald-800 dark:text-emerald-300 text-sm flex items-center gap-1.5">
+                    <QrCode className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     <span>رمز الاقتران السريع (امسحه من شاشة إعدادات التطبيق):</span>
                   </div>
-                  <p className="text-[11px] text-emerald-700 leading-relaxed">
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400 leading-relaxed">
                     افتح تطبيق الهاتف ← شاشة الإعدادات ← اضغط زر &quot;مسح رمز QR للربط
                     التلقائي&quot; لملء بيانات الخادم والمصادقة وفحص الاتصال آلياً في ثانية واحدة.
                   </p>
                 </div>
               </div>
 
-              <div className="font-bold text-slate-700 pt-2 border-t border-emerald-200/60">
+              <div className="font-bold text-slate-700 dark:text-slate-300 pt-2 border-t border-emerald-200/60 dark:border-emerald-800/40">
                 أو يمكنك نسخ البيانات يدوياً:
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2 font-mono" dir="ltr">
-                <div className="bg-white p-2 rounded-lg border border-emerald-100">
-                  <span className="text-slate-400 block text-[10px]">Server URL</span>
-                  <span className="text-slate-800 break-all">{pairedCredentials.serverUrl}</span>
+                <div className="bg-white dark:bg-slate-800 p-2 rounded-lg border border-emerald-100 dark:border-emerald-900/40">
+                  <span className="text-slate-400 dark:text-slate-500 block text-[10px]">
+                    Server URL
+                  </span>
+                  <span className="text-slate-800 dark:text-slate-200 break-all">
+                    {pairedCredentials.serverUrl}
+                  </span>
                 </div>
-                <div className="bg-white p-2 rounded-lg border border-emerald-100">
-                  <span className="text-slate-400 block text-[10px]">Device ID</span>
-                  <span className="text-slate-800 break-all">{pairedCredentials.device_id}</span>
+                <div className="bg-white dark:bg-slate-800 p-2 rounded-lg border border-emerald-100 dark:border-emerald-900/40">
+                  <span className="text-slate-400 dark:text-slate-500 block text-[10px]">
+                    Device ID
+                  </span>
+                  <span className="text-slate-800 dark:text-slate-200 break-all">
+                    {pairedCredentials.device_id}
+                  </span>
                 </div>
-                <div className="bg-white p-2 rounded-lg border border-emerald-100 flex items-center justify-between gap-2">
+                <div className="bg-white dark:bg-slate-800 p-2 rounded-lg border border-emerald-100 dark:border-emerald-900/40 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <span className="text-slate-400 block text-[10px]">API Token</span>
-                    <span className="text-slate-800 break-all">{pairedCredentials.token}</span>
+                    <span className="text-slate-400 dark:text-slate-500 block text-[10px]">
+                      API Token
+                    </span>
+                    <span className="text-slate-800 dark:text-slate-200 break-all">
+                      {pairedCredentials.token}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -428,7 +487,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                       void navigator.clipboard?.writeText(pairedCredentials.token);
                       notify.success('تم نسخ رمز المصادقة');
                     }}
-                    className="p-1.5 bg-emerald-100 text-emerald-700 rounded-lg hover:bg-emerald-200 shrink-0"
+                    className="p-1.5 bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 rounded-lg hover:bg-emerald-200 dark:hover:bg-emerald-800 shrink-0"
                     title="نسخ التوكن"
                   >
                     <Copy className="w-3.5 h-3.5" />
@@ -442,43 +501,59 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
       {/* Metrics Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
             {metrics.total}
           </div>
           <div>
-            <p className="text-xs text-slate-500 font-medium">إجمالي القراءات المعلقة</p>
-            <p className="text-lg font-black text-slate-800">{metrics.total} صنف</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+              إجمالي القراءات المعلقة
+            </p>
+            <p className="text-lg font-black text-slate-800 dark:text-slate-100">
+              {metrics.total} صنف
+            </p>
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-rose-100 bg-rose-50/20 shadow-sm flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center font-bold">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-rose-100 dark:border-rose-900/40 bg-rose-50/20 dark:bg-rose-950/20 shadow-sm flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center font-bold">
             {metrics.shortage}
           </div>
           <div>
-            <p className="text-xs text-rose-700 font-medium">أصناف بها عجز (نقص)</p>
-            <p className="text-lg font-black text-rose-700">{metrics.shortage} صنف</p>
+            <p className="text-xs text-rose-700 dark:text-rose-400 font-medium">
+              أصناف بها عجز (نقص)
+            </p>
+            <p className="text-lg font-black text-rose-700 dark:text-rose-400">
+              {metrics.shortage} صنف
+            </p>
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-emerald-100 bg-emerald-50/20 shadow-sm flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-emerald-100 dark:border-emerald-900/40 bg-emerald-50/20 dark:bg-emerald-950/20 shadow-sm flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
             {metrics.surplus}
           </div>
           <div>
-            <p className="text-xs text-emerald-700 font-medium">أصناف بها زيادة</p>
-            <p className="text-lg font-black text-emerald-700">{metrics.surplus} صنف</p>
+            <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+              أصناف بها زيادة
+            </p>
+            <p className="text-lg font-black text-emerald-700 dark:text-emerald-400">
+              {metrics.surplus} صنف
+            </p>
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center font-bold">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 flex items-center justify-center font-bold">
             {metrics.matching}
           </div>
           <div>
-            <p className="text-xs text-slate-500 font-medium">أصناف مطابقة تماماً</p>
-            <p className="text-lg font-black text-slate-800">{metrics.matching} صنف</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+              أصناف مطابقة تماماً
+            </p>
+            <p className="text-lg font-black text-slate-800 dark:text-slate-100">
+              {metrics.matching} صنف
+            </p>
           </div>
         </div>
       </div>
@@ -486,33 +561,33 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       {/* Search Input */}
       {counts.length > 0 && (
         <div className="relative">
-          <Search className="w-5 h-5 absolute right-4 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-5 h-5 absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
           <input
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="البحث باسم المنتج، الباركود، أو اسم الجهاز..."
-            className="w-full pl-4 pr-12 py-3 bg-white border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm"
+            className="w-full pl-4 pr-12 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-medium focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
           />
         </div>
       )}
 
       {/* Main Table or Empty State */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
         {loading && counts.length === 0 ? (
-          <div className="p-12 text-center text-slate-400">
+          <div className="p-12 text-center text-slate-400 dark:text-slate-500">
             <RefreshCcw className="w-8 h-8 animate-spin mx-auto mb-3 text-indigo-500" />
             <p className="font-bold">جاري تحميل قراءات الجرد من الخادم...</p>
           </div>
         ) : filteredCounts.length === 0 ? (
           <div className="p-16 text-center">
-            <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-4">
+            <div className="w-16 h-16 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-4">
               <CheckCircle2 className="w-8 h-8" />
             </div>
-            <h3 className="text-lg font-black text-slate-800 mb-1">
+            <h3 className="text-lg font-black text-slate-800 dark:text-slate-100 mb-1">
               لا توجد قراءات جرد معلقة بالانتظار
             </h3>
-            <p className="text-slate-500 text-sm max-w-md mx-auto">
+            <p className="text-slate-500 dark:text-slate-400 text-sm max-w-md mx-auto">
               جميع عمليات الجرد الممسوحة عبر تطبيق الهاتف الكفي تم اعتمادها بنجاح أو لم يتم إرسال أي
               مسح جديد بعد.
             </p>
@@ -521,7 +596,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           <div className="overflow-x-auto">
             <table className="w-full text-right text-sm">
               <thead>
-                <tr className="bg-slate-50 text-slate-500 border-b border-slate-200 text-xs font-black">
+                <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700 text-xs font-black">
                   <th className="p-4">الجهاز / الوقت</th>
                   <th className="p-4">الباركود</th>
                   <th className="p-4">اسم المنتج</th>
@@ -531,7 +606,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                   <th className="p-4 text-center">الإجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                 {filteredCounts.map(count => {
                   const current = count.current_stock ?? 0;
                   const diff = count.counted_quantity - current;
@@ -544,46 +619,57 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                     : '-';
 
                   return (
-                    <tr key={count.id} className="hover:bg-slate-50/60 transition-colors">
+                    <tr
+                      key={count.id}
+                      className="hover:bg-slate-50/60 dark:hover:bg-slate-800/50 transition-colors"
+                    >
                       <td className="p-4">
-                        <div className="font-bold text-slate-800">
+                        <div className="font-bold text-slate-800 dark:text-slate-100">
                           {count.device_name || count.device_id}
                         </div>
-                        <div className="text-[11px] text-slate-400 font-mono mt-0.5" dir="ltr">
+                        <div
+                          className="text-[11px] text-slate-400 dark:text-slate-500 font-mono mt-0.5"
+                          dir="ltr"
+                        >
                           {dateStr}
                         </div>
                       </td>
-                      <td className="p-4 font-mono font-bold text-slate-700 text-xs" dir="ltr">
+                      <td
+                        className="p-4 font-mono font-bold text-slate-700 dark:text-slate-300 text-xs"
+                        dir="ltr"
+                      >
                         {count.barcode}
                       </td>
                       <td className="p-4">
                         {count.product_name ? (
-                          <span className="font-bold text-slate-900">{count.product_name}</span>
+                          <span className="font-bold text-slate-900 dark:text-slate-100">
+                            {count.product_name}
+                          </span>
                         ) : (
-                          <span className="text-amber-600 font-bold flex items-center gap-1 text-xs">
+                          <span className="text-amber-600 dark:text-amber-400 font-bold flex items-center gap-1 text-xs">
                             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                             منتج غير مسجل بالنظام
                           </span>
                         )}
                       </td>
-                      <td className="p-4 text-center font-bold text-slate-700">
+                      <td className="p-4 text-center font-bold text-slate-700 dark:text-slate-300">
                         {count.current_stock !== undefined ? count.current_stock : '-'}
                       </td>
-                      <td className="p-4 text-center font-black text-indigo-700 bg-indigo-50/40 rounded-lg">
+                      <td className="p-4 text-center font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50/40 dark:bg-indigo-950/40 rounded-lg">
                         {count.counted_quantity}
                       </td>
                       <td className="p-4 text-center">
                         {diff < 0 ? (
-                          <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700">
+                          <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400">
                             <ArrowDownRight className="w-3.5 h-3.5" />
                             {diff} (عجز)
                           </span>
                         ) : diff > 0 ? (
-                          <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">
+                          <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400">
                             <ArrowUpRight className="w-3.5 h-3.5" />+{diff} (زيادة)
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600">
+                          <span className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
                             <Minus className="w-3.5 h-3.5" />
                             مطابق
                           </span>
@@ -608,7 +694,7 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
                             onClick={() => handleReject(count)}
                             disabled={isProcessing || loading}
                             title="رفض القراءة"
-                            className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg font-bold text-xs flex items-center gap-1 transition-colors active:scale-95 disabled:opacity-50"
+                            className="px-2.5 py-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/60 rounded-lg font-bold text-xs flex items-center gap-1 transition-colors active:scale-95 disabled:opacity-50"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             رفض

@@ -549,6 +549,17 @@ export const MobileAPI = {
     apiFetch<{ success: boolean; rejected: boolean }>(`/api/mobile/counts/${id}/reject`, {
       method: 'POST',
     }),
+  bulkApproveCounts: (body: { ids?: (number | string)[]; force?: boolean }) =>
+    apiFetch<{
+      success: boolean;
+      approvedCount: number;
+      approvedProducts: Product[];
+      staleCount?: number;
+      staleIds?: (number | string)[];
+    }>('/api/mobile/counts/bulk-approve', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   registerDevice: (device_id: string, device_name: string) =>
     apiFetch<{
       success: boolean;

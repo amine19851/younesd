@@ -52,20 +52,24 @@ export const NewSessionHeader = ({ onSessionComplete }: Props) => {
   };
 
   return (
-    <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
+    <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
       <div className="flex items-center gap-4 w-full md:w-auto">
-        <div className="w-12 h-12 bg-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
+        <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl flex items-center justify-center shrink-0">
           <Play size={24} />
         </div>
         <div className="flex-1">
-          <h2 className="text-xl font-black text-slate-800">جلسة جرد جديدة</h2>
-          <div className="text-sm text-slate-500 font-mono mt-1">ID: {draft.sessionId}</div>
+          <h2 className="text-xl font-black text-slate-800 dark:text-slate-100">جلسة جرد جديدة</h2>
+          <div className="text-sm text-slate-500 dark:text-slate-400 font-mono mt-1">
+            ID: {draft.sessionId}
+          </div>
         </div>
       </div>
 
       <div className="flex items-center gap-4 w-full md:w-auto flex-col sm:flex-row">
         <div className="w-full sm:w-64">
-          <label className="block text-xs font-bold text-slate-500 mb-1">سبب الجرد / ملاحظات</label>
+          <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+            سبب الجرد / ملاحظات
+          </label>
           <input
             type="text"
             value={inputReason}
@@ -73,14 +77,14 @@ export const NewSessionHeader = ({ onSessionComplete }: Props) => {
             onBlur={handleReasonBlur}
             disabled={isSubmitting}
             placeholder="مثال: جرد نهاية الشهر..."
-            className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none disabled:opacity-50"
+            className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-50"
           />
         </div>
 
         <button
           onClick={handleSubmit}
           disabled={!canSubmit}
-          className="w-full sm:w-auto px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 mt-4 sm:mt-0"
+          className="w-full sm:w-auto px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 mt-4 sm:mt-0"
         >
           {isSubmitting ? (
             <>

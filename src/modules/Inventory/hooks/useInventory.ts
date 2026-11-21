@@ -376,19 +376,25 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     ).length;
 
     const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const thirtyDaysFromNow = new Date();
-    thirtyDaysFromNow.setHours(23, 59, 59, 999);
-    thirtyDaysFromNow.setDate(today.getDate() + 30);
+    const todayMidnight = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate()
+    ).getTime();
 
     let nearExpiryCount = 0;
     products.forEach((p: Product) => {
       p.expiryBatches?.forEach(b => {
         if (!b.expiryDate) return;
         const [y, m, d] = b.expiryDate.split('-').map(Number);
-        const expDate =
-          y && m && d ? new Date(y, m - 1, d, 23, 59, 59, 999) : new Date(b.expiryDate);
-        if (expDate <= thirtyDaysFromNow && b.qty > 0) {
+        const expDateObj = y && m && d ? new Date(y, m - 1, d) : new Date(b.expiryDate);
+        const expMidnight = new Date(
+          expDateObj.getFullYear(),
+          expDateObj.getMonth(),
+          expDateObj.getDate()
+        ).getTime();
+        const daysLeft = Math.round((expMidnight - todayMidnight) / 86400000);
+        if (daysLeft >= 0 && daysLeft <= 30 && b.qty > 0) {
           nearExpiryCount++;
         }
       });
@@ -410,19 +416,29 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       status: 'expired' | 'critical' | 'warning' | 'safe';
     }> = [];
 
+    const today = new Date();
+    const todayMidnight = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate()
+    ).getTime();
+
     products.forEach((p: Product) => {
       if (p.expiryBatches) {
         p.expiryBatches.forEach(b => {
           if (!b.expiryDate) return;
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
           const [y, m, d] = b.expiryDate.split('-').map(Number);
-          const exp = y && m && d ? new Date(y, m - 1, d, 0, 0, 0, 0) : new Date(b.expiryDate);
-          const diffTime = exp.getTime() - today.getTime();
+          const expDateObj = y && m && d ? new Date(y, m - 1, d) : new Date(b.expiryDate);
+          const expMidnight = new Date(
+            expDateObj.getFullYear(),
+            expDateObj.getMonth(),
+            expDateObj.getDate()
+          ).getTime();
+          const diffTime = expMidnight - todayMidnight;
           const daysLeft = Math.round(diffTime / 86400000);
 
           let status: 'expired' | 'critical' | 'warning' | 'safe' = 'safe';
-          if (daysLeft <= 0) status = 'expired';
+          if (daysLeft < 0) status = 'expired';
           else if (daysLeft <= 30) status = 'critical';
           else if (daysLeft <= 90) status = 'warning';
 
