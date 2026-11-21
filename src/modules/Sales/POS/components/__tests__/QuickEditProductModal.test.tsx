@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { QuickEditProductModal } from '../QuickEditProductModal';
 import type { Product } from '../../../../../shared/types';
 
@@ -125,5 +125,38 @@ describe('QuickEditProductModal Smoke Test', () => {
     render(<QuickEditProductModal product={mockProduct} onClose={onClose} onSave={vi.fn()} />);
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Phase 1: disables submit and displays warning if current user is cashier', async () => {
+    const { useStore } = await import('../../../../../store/useStore');
+    act(() => {
+      useStore.setState({
+        currentUser: {
+          id: 99,
+          fullName: 'Cashier User',
+          role: { id: 2, name: 'cashier', permissions: ['sales'] },
+        },
+      });
+    });
+
+    const onSave = vi.fn();
+    const { unmount } = render(
+      <QuickEditProductModal product={mockProduct} onClose={vi.fn()} onSave={onSave} />
+    );
+
+    expect(screen.getByText(/تعديل بيانات وأسعار المنتجات يتطلب صلاحية المدير/i)).toBeDefined();
+
+    const saveBtn = screen.getByRole('button', { name: /حفظ التعديلات/i });
+    expect(saveBtn.hasAttribute('disabled')).toBe(true);
+
+    const form = document.getElementById('quick-edit-form');
+    if (form) fireEvent.submit(form as HTMLFormElement);
+
+    expect(onSave).not.toHaveBeenCalled();
+
+    unmount();
+    act(() => {
+      useStore.setState({ currentUser: null });
+    });
   });
 });

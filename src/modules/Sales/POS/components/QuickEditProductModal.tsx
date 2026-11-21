@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Save, Package, DollarSign, Plus, Trash2, Wand2, Edit3 } from 'lucide-react';
+import { Save, Package, DollarSign, Plus, Trash2, Wand2, Edit3, AlertCircle } from 'lucide-react';
 import { Modal } from '../../../../shared/components/Modal';
 import { Product } from '../../../../shared/types';
+import { useStore, type AppState } from '../../../../store/useStore';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
@@ -85,6 +86,9 @@ const PriceInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
 // ─── Main Component ────────────────────────────────────────────────────────────
 
 export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditProductModalProps) => {
+  const currentUser = useStore((state: AppState) => state.currentUser);
+  const canEdit =
+    !currentUser || currentUser.role?.name === 'admin' || currentUser.role?.name === 'manager';
   const [newBarcode, setNewBarcode] = useState('');
   const [formData, setFormData] = useState<QuickEditFormData>({
     name: product.name,
@@ -122,6 +126,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) return;
     const finalBarcode = formData.barcode.trim() || generateBarcode();
 
     const updatedMetadata = {
@@ -166,6 +171,13 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
       {/* Form */}
       <div className="flex-1 overflow-y-auto p-5">
         <form id="quick-edit-form" onSubmit={handleSubmit} className="space-y-5">
+          {!canEdit && (
+            <div className="flex items-center gap-2.5 p-3 bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold rounded-xl">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+              <span>تنبيه: تعديل بيانات وأسعار المنتجات يتطلب صلاحية المدير أو المشرف.</span>
+            </div>
+          )}
+
           {/* Section 1: Info */}
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-indigo-600 font-bold border-b border-slate-100 pb-2">
@@ -307,7 +319,8 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
         <button
           type="submit"
           form="quick-edit-form"
-          className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 rounded-xl font-bold shadow-md shadow-indigo-200 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+          disabled={!canEdit}
+          className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 rounded-xl font-bold shadow-md shadow-indigo-200 transition-all active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Save className="w-4 h-4" /> حفظ التعديلات
         </button>

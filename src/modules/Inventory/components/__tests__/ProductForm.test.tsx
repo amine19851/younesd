@@ -180,4 +180,65 @@ describe('ProductForm Smoke Test', () => {
     });
     mockProducts.length = 0;
   });
+
+  it('Phase 1: allows editing expiry batch and triggers stock operations callback on edit', async () => {
+    const { ProductsAPI } = await import('../../../../api/client');
+    const onOpenStockOperations = vi.fn();
+    mockProducts.length = 0;
+    mockProducts.push({
+      id: 'prod-batch-1',
+      barcode: '999888',
+      name: 'منتج بالدفعة',
+      category: 'مواد أساسية',
+      shopStock: 15,
+      warehouseStock: 5,
+      minStock: 3,
+      buyPrice: 50,
+      sellPrice: 70,
+      expiryBatches: [{ batchNo: 'B-OLD', qty: 20, expiryDate: '2026-12-31' }],
+    });
+
+    render(
+      <ProductForm
+        isOpen={true}
+        productId="prod-batch-1"
+        onClose={() => {}}
+        onOpenStockOperations={onOpenStockOperations}
+      />
+    );
+
+    // Verify stock adjustment button exists and calls onOpenStockOperations
+    const adjustButton = screen.getByRole('button', { name: /تسوية الرصيد/i });
+    expect(adjustButton).toBeDefined();
+    fireEvent.click(adjustButton);
+    expect(onOpenStockOperations).toHaveBeenCalledWith('prod-batch-1');
+
+    // Verify expiry date section is visible and editable
+    const expiryInput = document.querySelector('input[type="date"]') as HTMLInputElement;
+    expect(expiryInput).toBeDefined();
+    expect(expiryInput.value).toBe('2026-12-31');
+
+    fireEvent.change(expiryInput, { target: { value: '2027-06-30' } });
+
+    // Submit form and verify updated expiryBatches is sent to ProductsAPI.update
+    const form = document.querySelector('form')!;
+    await act(async () => {
+      fireEvent.submit(form);
+    });
+
+    await vi.waitFor(() => {
+      expect(ProductsAPI.update).toHaveBeenCalledWith(
+        'prod-batch-1',
+        expect.objectContaining({
+          expiryBatches: [
+            expect.objectContaining({
+              expiryDate: '2027-06-30',
+              batchNo: 'B-OLD',
+            }),
+          ],
+        })
+      );
+    });
+    mockProducts.length = 0;
+  });
 });

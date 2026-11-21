@@ -293,6 +293,9 @@ export const ProductGrid = ({
   const allowNegativeStock =
     propAllowNegativeStock !== undefined ? propAllowNegativeStock : storeAllowNegativeStock;
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+  const currentUser = useStore((state: AppState) => state.currentUser);
+  const canQuickEdit =
+    !currentUser || currentUser.role?.name === 'admin' || currentUser.role?.name === 'manager';
   const { config: displayConfig } = useDisplaySettings();
 
   // searchQuery state removed for performance. using input ref instead.
@@ -719,8 +722,16 @@ export const ProductGrid = ({
           }
         }
       } else {
-        console.error('Error updating product:', err);
-        notify.error('حدث خطأ أثناء التحديث.');
+        const isForbidden =
+          (err as { status?: number })?.status === 403 ||
+          (err instanceof Error && err.message?.includes('403')) ||
+          (err as { payload?: { error?: string } })?.payload?.error?.includes('permission');
+        if (isForbidden) {
+          notify.error('ليس لديك صلاحية لتعديل بيانات المنتج (مطلوب حساب مدير).');
+        } else {
+          console.error('Error updating product:', err);
+          notify.error('حدث خطأ أثناء التحديث.');
+        }
       }
     }
   };
@@ -928,7 +939,7 @@ export const ProductGrid = ({
                 price={product.sellPrice}
                 inCartQty={qtyInCart}
                 onAdd={onProductSelect}
-                onEdit={setEditingProduct}
+                onEdit={canQuickEdit ? setEditingProduct : undefined}
                 isFocused={index === focusedIndex}
                 allowNegativeStock={allowNegativeStock}
                 showImage={displayConfig.showProductImages}
