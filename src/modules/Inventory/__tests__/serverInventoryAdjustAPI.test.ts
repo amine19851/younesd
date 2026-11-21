@@ -113,4 +113,24 @@ describe('Inventory Adjust API (Phase 7)', () => {
     const prod = db.prepare('SELECT shopStock FROM products WHERE id = 8080').get();
     expect(prod.shopStock).toBe(999);
   });
+
+  it('3. GET /api/inventory/sessions/:id should calculate totalValueDiff correctly without throwing 500', async () => {
+    db.prepare(
+      `INSERT INTO inventory_adjustments (
+        idempotencyKey, productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse,
+        reason, created_by, created_at, sessionId, valueDiff, valueDiffCents
+      ) VALUES (
+        'LEGACY-KEY-1', 8080, 10, 5, 12, 5, 2, 0,
+        'Legacy Adjustment', 'admin', datetime('now'), 'sess-legacy-detail', 200, 20000
+      )`
+    ).run();
+
+    const res = await fetch(`${baseUrl}/api/inventory/sessions/sess-legacy-detail`);
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.sessionId).toBe('sess-legacy-detail');
+    expect(data.count).toBe(1);
+    expect(data.totalValueDiff).toBe(200);
+  });
 });

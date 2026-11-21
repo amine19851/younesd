@@ -49,8 +49,10 @@ export function StockAdjustmentModal({
   const currentShop = product.shopStock || 0;
   const currentWarehouse = product.warehouseStock || 0;
 
-  const shopDiff = Number(countedShop) - currentShop;
-  const warehouseDiff = warehouseEnabled ? Number(countedWarehouse) - currentWarehouse : 0;
+  const shopDiff = Number((Number(countedShop) - currentShop).toFixed(3));
+  const warehouseDiff = warehouseEnabled
+    ? Number((Number(countedWarehouse) - currentWarehouse).toFixed(3))
+    : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -15,8 +15,9 @@ export interface NewSessionState {
   // Actions
   setSearchTerm: (term: string) => void;
   startSession: (createdBy: string, reason?: string) => void;
+  initDraft: (createdBy: string, defaultReason?: string) => Promise<void>;
   loadDraft: (sessionId: string) => Promise<void>;
-  addProduct: (product: Product) => void;
+  addProduct: (product: Product, options?: { isScan?: boolean }) => void;
   updateCount: (
     productId: number,
     field: 'countedShop' | 'countedWarehouse',
@@ -48,6 +49,30 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
     await db.inventorySessionDrafts.put(newDraft);
   },
 
+  initDraft: async (createdBy: string, defaultReason = 'جرد دوري') => {
+    try {
+      const rawDrafts = (await db.inventorySessionDrafts.toArray()) as NewSessionDraft[];
+      const activeDrafts = rawDrafts.filter(d => d.status === 'draft');
+      if (activeDrafts.length > 0) {
+        // Prioritize drafts with existing count rows, otherwise the latest draft
+        const draftsWithRows = activeDrafts.filter(d => Array.isArray(d.rows) && d.rows.length > 0);
+        const draftToLoad =
+          draftsWithRows.length > 0
+            ? draftsWithRows[draftsWithRows.length - 1]
+            : activeDrafts[activeDrafts.length - 1];
+
+        if (draftToLoad) {
+          set({ draft: draftToLoad });
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('[useNewSessionStore] failed to load existing draft:', err);
+    }
+
+    await get().startSession(createdBy, defaultReason);
+  },
+
   loadDraft: async (sessionId: string) => {
     const draft = await db.inventorySessionDrafts.get(sessionId);
     if (draft) {
@@ -63,7 +88,7 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
     await db.inventorySessionDrafts.put(newDraft);
   },
 
-  addProduct: async (product: Product) => {
+  addProduct: async (product: Product, options?: { isScan?: boolean }) => {
     const draft = get().draft;
     if (!draft) return;
 
@@ -71,9 +96,13 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
     const existingIndex = draft.rows.findIndex((r: CountRow) => r.productId === prodId);
     const existingRow = existingIndex !== -1 ? draft.rows[existingIndex] : undefined;
 
-    // If product is already in the count list, increment countedShop by 1 (e.g. repeated barcode scan)
+    const isScan = options?.isScan ?? false;
+
+    // If product is already in the count list:
     if (existingRow) {
-      const newCountedShop = (existingRow.countedShop || 0) + 1;
+      // If scanned via barcode, increment count by 1; if picked from search, keep existing count
+      const newCountedShop = isScan ? (existingRow.countedShop || 0) + 1 : existingRow.countedShop;
+
       const { diffShop, diffWarehouse, valueDiff } = computeAdjustment({
         oldShop: existingRow.oldShop,
         oldWarehouse: existingRow.oldWarehouse,
@@ -102,17 +131,28 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
     const oldShop = product.shopStock || 0;
     const oldWarehouse = product.warehouseStock || 0;
 
+    // Initial count: 1 if scanned for the first time by barcode scanner, oldShop if picked from list
+    const initialCountedShop = isScan ? 1 : oldShop;
+
+    const { diffShop, diffWarehouse, valueDiff } = computeAdjustment({
+      oldShop,
+      oldWarehouse,
+      countedShop: initialCountedShop,
+      countedWarehouse: oldWarehouse,
+      unitCost,
+    });
+
     const newRow: CountRow = {
       productId: prodId,
       productName: product.name,
       barcode: product.barcode || '',
       oldShop,
       oldWarehouse,
-      countedShop: oldShop,
+      countedShop: initialCountedShop,
       countedWarehouse: oldWarehouse,
-      diffShop: 0,
-      diffWarehouse: 0,
-      valueDiff: 0,
+      diffShop,
+      diffWarehouse,
+      valueDiff,
       unitCost,
     };
 
