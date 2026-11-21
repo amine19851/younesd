@@ -148,43 +148,46 @@ export function ProductList({
     }
   };
 
-  const filteredProducts = useMemo(() => {
-    const q = normalizeArabic(search);
-
-    const results = products.filter((item: Product) => {
-      if (statusFilter === 'low') {
-        if (!isLowStock(item)) return false;
-      }
-      if (statusFilter === 'out') {
-        const total = (Number(item.shopStock) || 0) + (Number(item.warehouseStock) || 0);
-        if (total > 0) return false;
-      }
-      const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
-      if (!matchesCategory) return false;
-      if (!q) return true;
-
+  // Pre-index normalized search strings for products when products array updates
+  const searchIndexedProducts = useMemo(() => {
+    return products.map(item => {
       const normName = normalizeArabic(item.name);
       const normBarcode = normalizeArabic(item.barcode);
       const normWholesale = normalizeArabic(item.wholesaleBarcode);
       const normCat = normalizeArabic(item.category);
-
       const meta =
         item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata)
           ? (item.metadata as Record<string, unknown>)
           : {};
-
       const addBarcodes = Array.isArray(meta.additionalBarcodes)
-        ? meta.additionalBarcodes.map(normalizeArabic)
-        : [];
+        ? meta.additionalBarcodes.map(normalizeArabic).join(' ')
+        : '';
 
-      return (
-        normName.includes(q) ||
-        normBarcode.includes(q) ||
-        normWholesale.includes(q) ||
-        addBarcodes.some(b => b.includes(q)) ||
-        normCat.includes(q)
-      );
+      return {
+        item,
+        searchKey: `${normName} ${normBarcode} ${normWholesale} ${normCat} ${addBarcodes}`,
+      };
     });
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const q = normalizeArabic(search);
+
+    const results: Product[] = [];
+    for (const { item, searchKey } of searchIndexedProducts) {
+      if (statusFilter === 'low') {
+        if (!isLowStock(item)) continue;
+      }
+      if (statusFilter === 'out') {
+        const total = (Number(item.shopStock) || 0) + (Number(item.warehouseStock) || 0);
+        if (total > 0) continue;
+      }
+      const matchesCategory = filterCategory === 'الكل' || item.category === filterCategory;
+      if (!matchesCategory) continue;
+      if (q && !searchKey.includes(q)) continue;
+
+      results.push(item);
+    }
 
     if (sortField) {
       return [...results].sort((a, b) => {
@@ -247,7 +250,7 @@ export function ProductList({
     }
 
     return results;
-  }, [products, search, filterCategory, sortField, sortOrder, statusFilter]);
+  }, [searchIndexedProducts, search, filterCategory, sortField, sortOrder, statusFilter]);
 
   const confirm = useConfirmDialog();
 
@@ -646,7 +649,7 @@ export function ProductList({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 <AnimatePresence>
-                  {paginatedProducts.map((p: Product) => (
+                  {paginatedProducts.map((p: Product, rowIdx: number) => (
                     <motion.tr
                       key={p.id}
                       initial={{ opacity: 0 }}
@@ -728,7 +731,13 @@ export function ProductList({
                               <MoreVertical className="w-4 h-4" />
                             </button>
                             {openMenuId === p.id && (
-                              <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
+                              <div
+                                className={`absolute w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999] ${
+                                  rowIdx >= paginatedProducts.length - 2
+                                    ? 'bottom-full mb-1 left-1/2 -translate-x-1/2'
+                                    : 'top-full mt-1 left-1/2 -translate-x-1/2'
+                                }`}
+                              >
                                 {onPrintLabel && (
                                   <button
                                     onClick={e => {

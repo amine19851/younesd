@@ -3,6 +3,8 @@ import {
   generateProductsCsv,
   generateLowStockCsv,
   generateBatchesCsv,
+  sanitizeCsvText,
+  formatBarcodeForCsv,
   type ExpirationBatchExportItem,
 } from '../exportProductsCsv';
 import type { Product } from '../../../../shared/types';
@@ -112,5 +114,24 @@ describe('exportProductsCsv utility', () => {
     expect(csv).toContain('حرجة (30 يوماً)');
     expect(csv).toContain('منتهية الصلاحية (تالفة)');
     expect(csv).toContain('B-2026-01');
+  });
+
+  it('neutralizes formula injection characters (=, +, -, @) with single quote prefix', () => {
+    expect(sanitizeCsvText('=cmd|calc')).toBe('"\'=cmd|calc"');
+    expect(sanitizeCsvText('+12345')).toBe('"\'+12345"');
+    expect(sanitizeCsvText('-99.9')).toBe('"\'-99.9"');
+    expect(sanitizeCsvText('@SUM(A1:A10)')).toBe('"\'@SUM(A1:A10)"');
+    expect(sanitizeCsvText('منتج عادي')).toBe('"منتج عادي"');
+  });
+
+  it('formats barcodes with ="..." formula to prevent Excel scientific notation', () => {
+    expect(formatBarcodeForCsv('6131234567890')).toBe('"=""6131234567890"""');
+    expect(formatBarcodeForCsv('')).toBe('""');
+    expect(formatBarcodeForCsv(null)).toBe('""');
+    // If barcode begins with formula trigger, it sanitizes safely
+    expect(formatBarcodeForCsv('=12345')).toBe('"\'=12345"');
+
+    const csv = generateProductsCsv(mockProducts);
+    expect(csv).toContain('"=""6131234567890"""');
   });
 });

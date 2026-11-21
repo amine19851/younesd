@@ -2,6 +2,37 @@ import type { Product } from '../../../shared/types';
 import type { LowStockProduct } from '../sessions/types';
 
 /**
+ * Sanitizes a string for CSV to prevent CSV Formula Injection (DDE).
+ * If the value starts with =, +, -, @, \t, or \r, it is prefixed with a single quote.
+ * Quotes within the string are doubled.
+ */
+export function sanitizeCsvText(val: unknown): string {
+  if (val === null || val === undefined) return '""';
+  let str = String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = "'" + str;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Formats a barcode for CSV export.
+ * Formats the barcode as a string formula `="<barcode>"` so that Excel, LibreOffice,
+ * and other spreadsheet tools render long 13-digit EAN-13 barcodes as text without
+ * converting them into scientific notation (e.g. 6.13E+12).
+ * Also guards against formula injection if the barcode starts with formula characters.
+ */
+export function formatBarcodeForCsv(barcode?: string | null): string {
+  if (!barcode) return '""';
+  const cleaned = String(barcode).trim();
+  if (!cleaned) return '""';
+  if (/^[=+\-@\t\r]/.test(cleaned)) {
+    return sanitizeCsvText(cleaned);
+  }
+  return `"=""${cleaned.replace(/"/g, '""')}"""`;
+}
+
+/**
  * Generates CSV string from products with UTF-8 BOM for proper Arabic display in Excel.
  */
 export function generateProductsCsv(products: Product[]): string {
@@ -20,9 +51,9 @@ export function generateProductsCsv(products: Product[]): string {
 
   const rows = products.map((p, idx) => [
     idx + 1,
-    `"${(p.name || '').replace(/"/g, '""')}"`,
-    `"${p.barcode || ''}"`,
-    `"${p.category || ''}"`,
+    sanitizeCsvText(p.name),
+    formatBarcodeForCsv(p.barcode),
+    sanitizeCsvText(p.category),
     p.buyPrice || 0,
     p.sellPrice || 0,
     p.wholesalePrice || 0,
@@ -52,9 +83,9 @@ export function generateLowStockCsv(products: LowStockProduct[]): string {
 
   const rows = products.map((p, idx) => [
     idx + 1,
-    `"${(p.name || '').replace(/"/g, '""')}"`,
-    `"${(p.category || '').replace(/"/g, '""')}"`,
-    `"${p.barcode || ''}"`,
+    sanitizeCsvText(p.name),
+    sanitizeCsvText(p.category),
+    formatBarcodeForCsv(p.barcode),
     p.totalStock,
     p.shopStock,
     p.warehouseStock,
@@ -142,13 +173,13 @@ export function generateBatchesCsv(batches: ExpirationBatchExportItem[]): string
 
   const rows = batches.map((b, idx) => [
     idx + 1,
-    `"${(b.productName || '').replace(/"/g, '""')}"`,
-    `"${(b.category || '').replace(/"/g, '""')}"`,
-    `"${b.batchNo || ''}"`,
+    sanitizeCsvText(b.productName),
+    sanitizeCsvText(b.category),
+    sanitizeCsvText(b.batchNo),
     b.qty,
-    `"${b.expiryDate || ''}"`,
+    sanitizeCsvText(b.expiryDate),
     b.daysLeft <= 0 ? 'منتهية' : b.daysLeft,
-    `"${statusLabel(b.status)}"`,
+    sanitizeCsvText(statusLabel(b.status)),
   ]);
 
   return '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
