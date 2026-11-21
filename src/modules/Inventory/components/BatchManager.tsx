@@ -18,20 +18,26 @@ export function BatchManager() {
     (b: ExpirationBatch) => b.status === 'warning' || b.status === 'safe'
   );
 
+  // Pre-index normalized search string per batch
+  const indexedBatches = useMemo(() => {
+    return expirationBatches.map((b: ExpirationBatch) => ({
+      batch: b,
+      searchIndex: `${normalizeArabic(b.productName)} ${normalizeArabic(b.batchNo)} ${normalizeArabic(b.category || '')}`,
+    }));
+  }, [expirationBatches]);
+
   const filteredBatches = useMemo(() => {
     const q = normalizeArabic(search);
-    return expirationBatches.filter((b: ExpirationBatch) => {
-      if (statusFilter === 'expired' && b.status !== 'expired') return false;
-      if (statusFilter === 'critical' && b.status !== 'critical') return false;
-      if (statusFilter === 'safe' && b.status !== 'warning' && b.status !== 'safe') return false;
-      if (!q) return true;
-      return (
-        normalizeArabic(b.productName).includes(q) ||
-        normalizeArabic(b.batchNo).includes(q) ||
-        normalizeArabic(b.category || '').includes(q)
-      );
-    });
-  }, [expirationBatches, search, statusFilter]);
+    return indexedBatches
+      .filter(({ batch: b, searchIndex }) => {
+        if (statusFilter === 'expired' && b.status !== 'expired') return false;
+        if (statusFilter === 'critical' && b.status !== 'critical') return false;
+        if (statusFilter === 'safe' && b.status !== 'warning' && b.status !== 'safe') return false;
+        if (!q) return true;
+        return searchIndex.includes(q);
+      })
+      .map(({ batch }) => batch);
+  }, [indexedBatches, search, statusFilter]);
 
   return (
     <div className="space-y-6">

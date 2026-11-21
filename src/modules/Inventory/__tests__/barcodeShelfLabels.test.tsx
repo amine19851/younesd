@@ -79,6 +79,7 @@ describe('Barcode & Shelf Labels Module (P3)', () => {
       const { container } = render(<Barcode128 value="6130123456789" height={30} />);
       const svg = container.querySelector('svg');
       expect(svg).toBeDefined();
+      expect(svg?.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
       expect(svg?.querySelectorAll('rect').length).toBeGreaterThan(10);
       expect(screen.getByText('6130123456789')).toBeDefined();
     });
@@ -172,6 +173,32 @@ describe('Barcode & Shelf Labels Module (P3)', () => {
 
       expect(printSpy).toHaveBeenCalledTimes(1);
       printSpy.mockRestore();
+    });
+
+    it('splits A4 label sheets into separate page containers when exceeding page limit', () => {
+      // 25 products with a4_24 template should produce 2 pages (24 on page 1, 1 on page 2)
+      const mockManyProducts: Product[] = [];
+      for (let i = 0; i < 25; i++) {
+        mockManyProducts.push({ ...mockProductA, id: 200 + i, name: `منتج ${i + 1}` });
+      }
+      useStore.setState({ products: mockManyProducts });
+
+      const { container } = render(
+        <BarcodeLabelsModal
+          isOpen={true}
+          onClose={vi.fn()}
+          initialSelectedProducts={mockManyProducts}
+        />
+      );
+
+      // Select A4 (24) template via the template select dropdown
+      const templateSelect = container.querySelector('select')!;
+      fireEvent.change(templateSelect, { target: { value: 'a4_24' } });
+
+      const a4Pages = container.querySelectorAll('.a4-print-page');
+      expect(a4Pages.length).toBe(2);
+      expect(a4Pages[0]!.querySelectorAll('.shelf-label').length).toBe(24);
+      expect(a4Pages[1]!.querySelectorAll('.shelf-label').length).toBe(1);
     });
   });
 });

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useDeferredValue } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -16,6 +16,7 @@ import {
 import { useStore } from '../../../../store/useStore';
 import type { Product } from '../../../../shared/types';
 import { formatDZDPlain } from '../../../../shared/utils/format';
+import { normalizeArabic } from '../../../../shared/utils/normalizeArabic';
 import { ShelfLabel, type LabelTemplate } from './ShelfLabel';
 import { notify } from '../../../../shared/notify';
 
@@ -73,17 +74,19 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
     return Array.from(set);
   }, [products]);
 
-  // Filtered product candidates
+  const deferredSearch = useDeferredValue(search);
+
+  // Filtered product candidates with Arabic normalization
   const filteredProducts = useMemo(() => {
+    const q = normalizeArabic(deferredSearch);
     return products.filter(p => {
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
-      if (!search.trim()) return true;
-      const q = search.trim().toLowerCase();
-      const matchName = p.name?.toLowerCase().includes(q);
-      const matchBarcode = p.barcode?.toLowerCase().includes(q);
+      if (!q) return true;
+      const matchName = normalizeArabic(p.name).includes(q);
+      const matchBarcode = (p.barcode || '').toLowerCase().includes(q);
       return matchName || matchBarcode;
     });
-  }, [products, categoryFilter, search]);
+  }, [products, categoryFilter, deferredSearch]);
 
   // Selected products with their copy counts expanded
   const labelQueue = useMemo(() => {
@@ -98,6 +101,17 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
     });
     return list;
   }, [products, selectedMap]);
+
+  // Chunk label queue into separate pages for A4 templates (24 for a4_24, 40 for a4_40)
+  const a4Pages = useMemo(() => {
+    if (!template.startsWith('a4')) return [];
+    const pageSize = template === 'a4_24' ? 24 : 40;
+    const pages: Product[][] = [];
+    for (let i = 0; i < labelQueue.length; i += pageSize) {
+      pages.push(labelQueue.slice(i, i + pageSize));
+    }
+    return pages;
+  }, [labelQueue, template]);
 
   const totalLabelsCount = labelQueue.length;
   const selectedDistinctCount = Object.values(selectedMap).filter(c => c > 0).length;
@@ -516,53 +530,96 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
                         ? '60mm 40mm'
                         : 'A4 portrait'
                 };
-                margin: ${template.startsWith('thermal') ? '0' : '5mm'};
+                margin: 0 !important;
               }
               .shelf-label {
                 page-break-inside: avoid !important;
                 break-inside: avoid !important;
               }
+              .a4-print-page {
+                page-break-after: always !important;
+                break-after: page !important;
+              }
+              .a4-print-page:last-child {
+                page-break-after: auto !important;
+                break-after: auto !important;
+              }
             }
           `}</style>
 
-          <div
-            style={
-              template === 'a4_24' || template === 'a4_40'
-                ? {
+          {template === 'a4_24' || template === 'a4_40' ? (
+            <div className="a4-print-pages-container">
+              {a4Pages.map((pageGroup, pageIdx) => (
+                <div
+                  key={`a4-page-${pageIdx}`}
+                  className="a4-print-page"
+                  style={{
                     display: 'grid',
                     gridTemplateColumns:
                       template === 'a4_24' ? 'repeat(3, 70mm)' : 'repeat(4, 52.5mm)',
+                    gridAutoRows: template === 'a4_24' ? '37mm' : '29.7mm',
                     gap: template === 'a4_24' ? '1.5mm' : '1mm',
+                    width: '210mm',
+                    minHeight: '297mm',
+                    maxHeight: '297mm',
                     margin: '0 auto',
-                  }
-                : {
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    margin: 0,
-                    padding: 0,
-                  }
-            }
-          >
-            {labelQueue.map((product, idx) => (
-              <div
-                key={`print-${product.id}-${idx}`}
-                style={{
-                  pageBreakAfter: template.startsWith('thermal') ? 'always' : 'auto',
-                  breakAfter: template.startsWith('thermal') ? 'page' : 'auto',
-                }}
-              >
-                <ShelfLabel
-                  product={product}
-                  template={template}
-                  storeName={storeName}
-                  includeStoreName={includeStoreName}
-                  includeWholesalePrice={includeWholesale}
-                  includeDate={includeDate}
-                />
-              </div>
-            ))}
-          </div>
+                    boxSizing: 'border-box',
+                    pageBreakAfter: pageIdx < a4Pages.length - 1 ? 'always' : 'auto',
+                    breakAfter: pageIdx < a4Pages.length - 1 ? 'page' : 'auto',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {pageGroup.map((product, idx) => (
+                    <div
+                      key={`print-${product.id}-${pageIdx}-${idx}`}
+                      style={{
+                        pageBreakInside: 'avoid',
+                        breakInside: 'avoid',
+                      }}
+                    >
+                      <ShelfLabel
+                        product={product}
+                        template={template}
+                        storeName={storeName}
+                        includeStoreName={includeStoreName}
+                        includeWholesalePrice={includeWholesale}
+                        includeDate={includeDate}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                margin: 0,
+                padding: 0,
+              }}
+            >
+              {labelQueue.map((product, idx) => (
+                <div
+                  key={`print-${product.id}-${idx}`}
+                  style={{
+                    pageBreakAfter: 'always',
+                    breakAfter: 'page',
+                  }}
+                >
+                  <ShelfLabel
+                    product={product}
+                    template={template}
+                    storeName={storeName}
+                    includeStoreName={includeStoreName}
+                    includeWholesalePrice={includeWholesale}
+                    includeDate={includeDate}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </AnimatePresence>

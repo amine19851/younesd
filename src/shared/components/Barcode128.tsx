@@ -10,6 +10,7 @@ interface Barcode128Props {
   barColor?: string;
   bgColor?: string;
   textClassName?: string;
+  preserveAspectRatio?: string;
 }
 
 export const Barcode128: React.FC<Barcode128Props> = ({
@@ -21,6 +22,7 @@ export const Barcode128: React.FC<Barcode128Props> = ({
   barColor = '#000000',
   bgColor = 'transparent',
   textClassName = 'text-[10px] font-mono tracking-wider text-slate-900 text-center font-bold mt-0.5',
+  preserveAspectRatio = 'xMidYMid meet',
 }) => {
   const { totalModules, bars, text } = useMemo(() => encodeCode128(value), [value]);
 
@@ -29,7 +31,7 @@ export const Barcode128: React.FC<Barcode128Props> = ({
       <svg
         viewBox={`0 0 ${totalModules} ${height}`}
         style={{ width, height: `${height}px`, backgroundColor: bgColor }}
-        preserveAspectRatio="none"
+        preserveAspectRatio={preserveAspectRatio}
         className="overflow-visible"
       >
         {bars.map((bar, idx) => (
