@@ -250,18 +250,40 @@ export function ProductForm({
     setFormData(prev => ({ ...prev, imageUrl: '' }));
   };
 
+  const findConflictingProduct = (
+    barcodeToCheck: string,
+    currentId?: string | number | null
+  ): Product | undefined => {
+    if (!barcodeToCheck || !barcodeToCheck.trim()) return undefined;
+    const clean = barcodeToCheck.trim();
+    return products.find(p => {
+      if (currentId && String(p.id) === String(currentId)) return false;
+      if (p.barcode && p.barcode.trim() === clean) return true;
+      if (p.wholesaleBarcode && p.wholesaleBarcode.trim() === clean) return true;
+      const addl = getAdditionalBarcodes(p.metadata);
+      return addl.some(b => b.trim() === clean);
+    });
+  };
+
   const addBarcode = () => {
     const trimmedBarcode = newBarcode.trim();
     if (!trimmedBarcode) return;
     if (
-      !formData.additionalBarcodes.includes(trimmedBarcode) &&
-      formData.barcode !== trimmedBarcode
+      formData.additionalBarcodes.includes(trimmedBarcode) ||
+      formData.barcode === trimmedBarcode
     ) {
-      setFormData((prev: ProductFormData) => ({
-        ...prev,
-        additionalBarcodes: [...prev.additionalBarcodes, trimmedBarcode],
-      }));
+      notify.warning('هذا الباركود مضاف بالفعل لهذا المنتج.');
+      return;
     }
+    const conflict = findConflictingProduct(trimmedBarcode, productId);
+    if (conflict) {
+      notify.error(`الباركود "${trimmedBarcode}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+      return;
+    }
+    setFormData((prev: ProductFormData) => ({
+      ...prev,
+      additionalBarcodes: [...prev.additionalBarcodes, trimmedBarcode],
+    }));
     setNewBarcode('');
   };
 
@@ -465,6 +487,38 @@ export function ProductForm({
       notify.warning('يجب أن يكون سعر الشراء أكبر من أو يساوي الصفر');
       setIsSubmitting(false);
       return;
+    }
+
+    // Validate barcode uniqueness before submit
+    if (formData.barcode && formData.barcode.trim()) {
+      const conflict = findConflictingProduct(formData.barcode, productId);
+      if (conflict) {
+        notify.error(
+          `الباركود الرئيسي "${formData.barcode.trim()}" مستخدم بالفعل للمنتج: "${conflict.name}"`
+        );
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
+    if (formData.wholesaleBarcode && formData.wholesaleBarcode.trim()) {
+      const conflict = findConflictingProduct(formData.wholesaleBarcode, productId);
+      if (conflict) {
+        notify.error(
+          `باركود الكرتون "${formData.wholesaleBarcode.trim()}" مستخدم بالفعل للمنتج: "${conflict.name}"`
+        );
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
+    for (const b of formData.additionalBarcodes) {
+      const conflict = findConflictingProduct(b, productId);
+      if (conflict) {
+        notify.error(`الباركود الإضافي "${b}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+        setIsSubmitting(false);
+        return;
+      }
     }
 
     // The frontend block for selling below buy price was removed
@@ -916,11 +970,13 @@ export function ProductForm({
                           className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-fuchsia-400"
                         >
                           <option value="">-- اختر مكوناً --</option>
-                          {products.map(p => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
+                          {products
+                            .filter(p => !productId || String(p.id) !== String(productId))
+                            .map(p => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
                         </select>
                         <input
                           id="comp-qty"
@@ -933,24 +989,52 @@ export function ProductForm({
                         <button
                           type="button"
                           onClick={() => {
-                            const pId = (
-                              document.getElementById('comp-select') as HTMLSelectElement
-                            ).value;
-                            const pQty = parseFloat(
-                              (document.getElementById('comp-qty') as HTMLInputElement).value
-                            );
-                            if (pId && pQty > 0) {
-                              setFormData({
-                                ...formData,
-                                components: [
-                                  ...formData.components,
-                                  { productId: pId, quantity: pQty },
-                                ],
-                              });
-                              (document.getElementById('comp-select') as HTMLSelectElement).value =
-                                '';
-                              (document.getElementById('comp-qty') as HTMLInputElement).value = '';
+                            const selectEl = document.getElementById(
+                              'comp-select'
+                            ) as HTMLSelectElement | null;
+                            const qtyEl = document.getElementById(
+                              'comp-qty'
+                            ) as HTMLInputElement | null;
+                            const pId = selectEl?.value;
+                            const pQty = parseFloat(qtyEl?.value || '0');
+
+                            if (!pId) {
+                              notify.warning('يرجى اختيار مكون أولاً');
+                              return;
                             }
+                            if (productId && String(pId) === String(productId)) {
+                              notify.error('لا يمكن إضافة المنتج كمكون لنفسه!');
+                              return;
+                            }
+                            if (pQty <= 0 || isNaN(pQty)) {
+                              notify.warning('يرجى تحديد كمية صالحة أكبر من الصفر');
+                              return;
+                            }
+
+                            const existingIdx = formData.components.findIndex(
+                              c => String(c.productId) === String(pId)
+                            );
+                            let updatedComponents;
+                            if (existingIdx >= 0) {
+                              updatedComponents = [...formData.components];
+                              const prevQty = updatedComponents[existingIdx]?.quantity || 0;
+                              updatedComponents[existingIdx] = {
+                                productId: pId,
+                                quantity: parseFloat((prevQty + pQty).toFixed(3)),
+                              };
+                            } else {
+                              updatedComponents = [
+                                ...formData.components,
+                                { productId: pId, quantity: pQty },
+                              ];
+                            }
+
+                            setFormData({
+                              ...formData,
+                              components: updatedComponents,
+                            });
+                            if (selectEl) selectEl.value = '';
+                            if (qtyEl) qtyEl.value = '';
                           }}
                           className="bg-fuchsia-100 text-fuchsia-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-fuchsia-200 transition-colors"
                         >
@@ -1125,21 +1209,12 @@ export function ProductForm({
                       onBlur={() => {
                         try {
                           const val = Number(formData.sellPrice || 0);
-                          if (val > 0) {
-                            // Only auto-fill wholesale if they are empty
-                            const newWholesale = !formData.wholesalePrice
-                              ? Math.round((val * 0.95) / 5) * 5
-                              : formData.wholesalePrice;
-
-                            const newSemi = !formData.semiWholesalePrice
-                              ? Math.round((val * 0.97) / 5) * 5
-                              : formData.semiWholesalePrice;
-
-                            setFormData({
-                              ...formData,
-                              wholesalePrice: newWholesale,
-                              semiWholesalePrice: newSemi,
-                            });
+                          if (val > 0 && !formData.wholesalePrice && !formData.semiWholesalePrice) {
+                            setFormData(prev => ({
+                              ...prev,
+                              wholesalePrice: Math.round((val * 0.95) / 5) * 5,
+                              semiWholesalePrice: Math.round((val * 0.97) / 5) * 5,
+                            }));
                           }
                         } catch {
                           // ignore invalid format on blur
@@ -1160,9 +1235,29 @@ export function ProductForm({
                     </div>
                   )}
 
-                  <p className="text-[11px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2">
-                    💡 بمجرد مغادرة حقل سعر البيع، سيتم حساب أسعار الجملة تلقائياً
-                  </p>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-xs font-bold text-slate-700">أسعار اختيارية</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = Number(formData.sellPrice || 0);
+                        if (val > 0) {
+                          setFormData(prev => ({
+                            ...prev,
+                            wholesalePrice: Math.round((val * 0.95) / 5) * 5,
+                            semiWholesalePrice: Math.round((val * 0.97) / 5) * 5,
+                          }));
+                          notify.success('تم احتساب أسعار الجملة ونصف الجملة تلقائياً بنجاح.');
+                        } else {
+                          notify.warning('يرجى إدخال سعر البيع أولاً.');
+                        }
+                      }}
+                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                      title="احتساب أسعار الجملة ونصف الجملة تلقائياً"
+                    >
+                      ⚡ احتساب أسعار الجملة تلقائياً
+                    </button>
+                  </div>
 
                   {/* أسعار اختيارية */}
                   <div className="grid grid-cols-3 gap-3">

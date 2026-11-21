@@ -241,4 +241,105 @@ describe('ProductForm Smoke Test', () => {
     });
     mockProducts.length = 0;
   });
+
+  it('Phase 2: excludes self from composite products options and prevents circular component reference', () => {
+    mockProducts.length = 0;
+    mockProducts.push(
+      {
+        id: 'comp-prod-1',
+        barcode: 'comp-bc-1',
+        name: 'وجبة عائلية',
+        category: 'وجبات',
+        shopStock: 10,
+        warehouseStock: 0,
+        minStock: 2,
+        buyPrice: 100,
+        sellPrice: 150,
+      },
+      {
+        id: 'comp-prod-2',
+        barcode: 'comp-bc-2',
+        name: 'عصير برتقال',
+        category: 'مشروبات',
+        shopStock: 50,
+        warehouseStock: 0,
+        minStock: 5,
+        buyPrice: 20,
+        sellPrice: 30,
+      }
+    );
+
+    render(<ProductForm isOpen={true} productId="comp-prod-1" onClose={() => {}} />);
+
+    // Enable composite toggle
+    const compositeCheckbox = document.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(compositeCheckbox).toBeDefined();
+    fireEvent.click(compositeCheckbox);
+
+    // Check options in comp-select: comp-prod-1 must NOT be in options, comp-prod-2 must be
+    const select = document.getElementById('comp-select') as HTMLSelectElement;
+    expect(select).toBeDefined();
+    const optionValues = Array.from(select.options).map(o => o.value);
+    expect(optionValues).not.toContain('comp-prod-1');
+    expect(optionValues).toContain('comp-prod-2');
+
+    mockProducts.length = 0;
+  });
+
+  it('Phase 2: validates barcode uniqueness and warns on duplicate barcode', async () => {
+    const { ProductsAPI } = await import('../../../../api/client');
+    mockProducts.length = 0;
+    mockProducts.push({
+      id: 'existing-prod',
+      name: 'منتج موجود مسبقاً',
+      barcode: 'DUPLICATE_BC_123',
+      category: 'مواد أساسية',
+      shopStock: 10,
+      warehouseStock: 0,
+      minStock: 2,
+      buyPrice: 10,
+      sellPrice: 20,
+    });
+
+    render(<ProductForm isOpen={true} productId={null} onClose={() => {}} />);
+
+    const barcodeInput = screen.getAllByPlaceholderText(/مسح الباركود.../i)[0]!;
+    fireEvent.change(barcodeInput, { target: { value: 'DUPLICATE_BC_123' } });
+
+    const nameInput = screen.getByPlaceholderText(/عصير برتقال/i);
+    fireEvent.change(nameInput, { target: { value: 'منتج جديد مكرر' } });
+
+    const form = document.querySelector('form')!;
+    await act(async () => {
+      fireEvent.submit(form);
+    });
+
+    // ProductsAPI.create must NOT have been called due to duplicate barcode
+    expect(ProductsAPI.create).not.toHaveBeenCalled();
+    mockProducts.length = 0;
+  });
+
+  it('Phase 2: allows auto calculating wholesale prices with dedicated button', () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    const sellLabel = screen.getByText(/سعر البيع \(تجزئة\)/i);
+    const sellInput = sellLabel.nextElementSibling?.querySelector('input');
+    if (sellInput) {
+      fireEvent.change(sellInput, { target: { value: '200' } });
+    }
+
+    const calcBtn = screen.getByRole('button', { name: /احتساب أسعار الجملة تلقائياً/i });
+    expect(calcBtn).toBeDefined();
+    fireEvent.click(calcBtn);
+
+    const wholesaleLabel = screen.getByText(/^جملة$/i);
+    const wholesaleInput = wholesaleLabel.nextElementSibling?.querySelector(
+      'input'
+    ) as HTMLInputElement;
+    expect(wholesaleInput.value).toBe('190'); // 200 * 0.95 = 190
+
+    const semiLabel = screen.getByText(/^نصف جملة$/i);
+    const semiInput = semiLabel.nextElementSibling?.querySelector('input') as HTMLInputElement;
+    expect(semiInput.value).toBe('195'); // 200 * 0.97 = 194 -> rounded to 5 = 195
+  });
 });

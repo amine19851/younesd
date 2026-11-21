@@ -159,4 +159,45 @@ describe('QuickEditProductModal Smoke Test', () => {
       useStore.setState({ currentUser: null });
     });
   });
+
+  it('Phase 2: validates barcode uniqueness and prevents duplicate barcode on submit', async () => {
+    const { useStore } = await import('../../../../../store/useStore');
+    act(() => {
+      useStore.setState({
+        currentUser: null,
+        products: [
+          mockProduct,
+          {
+            id: 'other-prod',
+            name: 'سلعة أخرى',
+            barcode: 'OTHER_BARCODE_777',
+            category: 'عام',
+            shopStock: 10,
+            warehouseStock: 0,
+            minStock: 2,
+            buyPrice: 10,
+            sellPrice: 20,
+          },
+        ],
+      });
+    });
+
+    const onSave = vi.fn();
+    const { unmount } = render(
+      <QuickEditProductModal product={mockProduct} onClose={vi.fn()} onSave={onSave} />
+    );
+
+    const barcodeInput = screen.getByDisplayValue('123456789');
+    fireEvent.change(barcodeInput, { target: { value: 'OTHER_BARCODE_777', name: 'barcode' } });
+
+    const form = document.getElementById('quick-edit-form');
+    if (form) fireEvent.submit(form as HTMLFormElement);
+
+    expect(onSave).not.toHaveBeenCalled();
+
+    unmount();
+    act(() => {
+      useStore.setState({ products: [] });
+    });
+  });
 });
