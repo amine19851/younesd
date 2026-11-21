@@ -11,6 +11,7 @@ vi.mock('../../../../api/client', () => ({
     getPendingCounts: vi.fn(),
     approveCount: vi.fn(),
     rejectCount: vi.fn(),
+    bulkApproveCounts: vi.fn(),
     registerDevice: vi.fn(),
   },
 }));
@@ -224,6 +225,25 @@ describe('MobileAuditReview UI Component', () => {
     await waitFor(() => {
       expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(1, 101);
       expect(MobileAPI.approveCount).toHaveBeenNthCalledWith(2, 101, { force: true });
+    });
+  });
+
+  it('[Phase 4] calls MobileAPI.bulkApproveCounts when available to atomically approve all counts in one transaction', async () => {
+    vi.mocked(MobileAPI.bulkApproveCounts).mockResolvedValueOnce({
+      success: true,
+      approvedCount: 3,
+      approvedProducts: [],
+      staleCount: 0,
+    });
+
+    render(<MobileAuditReview lang="ar" />);
+    await waitFor(() => {
+      expect(screen.getByText('حليب معقم 1 لتر')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /اعتماد الكل/i }));
+    await waitFor(() => {
+      expect(MobileAPI.bulkApproveCounts).toHaveBeenCalledWith({ ids: [101, 102, 103] });
     });
   });
 });

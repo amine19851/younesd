@@ -186,6 +186,227 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
   }
 });
 
+// POST /api/mobile/counts/bulk-approve — approve multiple pending counts in one atomic transaction
+router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const forceApprove = req.body?.force === true;
+    const requestedIds = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : null;
+
+    let pendingRows = [];
+    if (requestedIds && requestedIds.length > 0) {
+      const placeholders = requestedIds.map(() => '?').join(',');
+      pendingRows = db
+        .prepare(
+          `SELECT * FROM pending_mobile_counts WHERE id IN (${placeholders}) AND status = 'pending'`
+        )
+        .all(...requestedIds);
+    } else {
+      pendingRows = db
+        .prepare("SELECT * FROM pending_mobile_counts WHERE status = 'pending'")
+        .all();
+    }
+
+    if (pendingRows.length === 0) {
+      return res.json({
+        success: true,
+        approvedCount: 0,
+        approvedProducts: [],
+        staleCount: 0,
+        staleIds: [],
+      });
+    }
+
+    const approvedProductIds = [];
+    const staleIds = [];
+    const approvedCountIds = [];
+
+    db.transaction(() => {
+      const dbModule = require('../db');
+      const { toCents, fromCents, mulCents } = require('../money');
+      const { ceilToDinarCents } = require('../settlementRounding');
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+      const txTime = Date.now();
+
+      const updateCountStmt = db.prepare(
+        `UPDATE pending_mobile_counts 
+         SET status = 'approved', processed_at = CAST(strftime('%s', 'now') AS INTEGER)
+         WHERE id = ? AND status = 'pending'`
+      );
+
+      const updateProductStmt = db.prepare(
+        'UPDATE products SET shopStock = ?, status = ? WHERE id = ?'
+      );
+
+      const insertAdjustmentStmt = hasTable(db, 'inventory_adjustments')
+        ? db.prepare(
+            `INSERT INTO inventory_adjustments
+              (productId, oldShop, oldWarehouse, countedShop, countedWarehouse, diffShop, diffWarehouse, valueDiff, valueDiffCents, reason, created_by, sessionId, idempotencyKey)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+          )
+        : null;
+
+      const insertLedgerStmt = db.prepare(
+        'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+
+      for (const countRow of pendingRows) {
+        const product = findProductByBarcode(db, countRow.barcode);
+        if (!product) {
+          continue;
+        }
+
+        if (!forceApprove) {
+          const staleCheck = detectStaleMobileCount(db, countRow, product);
+          if (staleCheck.stale) {
+            staleIds.push(countRow.id);
+            continue;
+          }
+        }
+
+        const updateRes = updateCountStmt.run(countRow.id);
+        if (updateRes.changes === 0) {
+          continue;
+        }
+
+        approvedCountIds.push(countRow.id);
+        approvedProductIds.push(product.id);
+
+        const oldShop = product.shopStock || 0;
+        const oldWarehouse = product.warehouseStock || 0;
+        const diff = countRow.counted_quantity - oldShop;
+        const nextTotal = countRow.counted_quantity + oldWarehouse;
+        const minThreshold = product.minStock != null ? product.minStock : 5;
+        const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
+
+        updateProductStmt.run(countRow.counted_quantity, newStatus, product.id);
+
+        if (diff !== 0) {
+          const valuationRateCents =
+            product.buyPriceCents != null ? product.buyPriceCents : toCents(product.buyPrice || 0);
+          const rawValueDiffCents = mulCents(valuationRateCents, diff);
+          const wholeDinarValueDiffCents =
+            rawValueDiffCents === 0
+              ? 0
+              : Math.sign(rawValueDiffCents) * ceilToDinarCents(Math.abs(rawValueDiffCents));
+          const valueDiff = fromCents(wholeDinarValueDiffCents);
+
+          if (insertAdjustmentStmt) {
+            insertAdjustmentStmt.run(
+              product.id,
+              oldShop,
+              oldWarehouse,
+              countRow.counted_quantity,
+              oldWarehouse,
+              diff,
+              0,
+              valueDiff,
+              wholeDinarValueDiffCents,
+              `جرد هاتف جماعي (${countRow.device_id})`,
+              req.user?.username || 'admin',
+              `MOB-SESSION-${countRow.device_id}`,
+              `MOB-COUNT-${countRow.id}`
+            );
+          }
+
+          if (typeof dbModule.recordStockLedgerEntry === 'function') {
+            dbModule.recordStockLedgerEntry(db, {
+              productId: product.id,
+              location: 'shop',
+              qtyChange: diff,
+              valuationRateCents,
+              voucherType: 'Stock Reconciliation',
+              voucherRef: `MOB-COUNT-${countRow.id}`,
+              createdBy: req.user?.username || 'admin',
+            });
+          }
+
+          if (valueDiff !== 0) {
+            const docRef = `MOB-COUNT-${countRow.id}`;
+            const absValue = Math.abs(valueDiff);
+            const absValueCents = Math.abs(wholeDinarValueDiffCents);
+
+            if (valueDiff < 0) {
+              insertLedgerStmt.run(
+                `LED-${txTime}-${countRow.id}-SHR`,
+                nowStr,
+                'Inventory Shrinkage',
+                absValue,
+                0,
+                absValueCents,
+                0,
+                'تسوية نقص جرد موبايل',
+                docRef
+              );
+              insertLedgerStmt.run(
+                `LED-${txTime}-${countRow.id}-INV`,
+                nowStr,
+                'Inventory',
+                0,
+                absValue,
+                0,
+                absValueCents,
+                'تسوية نقص جرد موبايل',
+                docRef
+              );
+            } else {
+              insertLedgerStmt.run(
+                `LED-${txTime}-${countRow.id}-INV`,
+                nowStr,
+                'Inventory',
+                absValue,
+                0,
+                absValueCents,
+                0,
+                'تسوية زيادة جرد موبايل',
+                docRef
+              );
+              insertLedgerStmt.run(
+                `LED-${txTime}-${countRow.id}-GAIN`,
+                nowStr,
+                'Inventory Gain',
+                0,
+                absValue,
+                0,
+                absValueCents,
+                'تسوية زيادة جرد موبايل',
+                docRef
+              );
+            }
+          }
+        }
+      }
+    })();
+
+    let updatedProducts = [];
+    if (approvedProductIds.length > 0) {
+      const uniqueIds = Array.from(new Set(approvedProductIds));
+      const placeholders = uniqueIds.map(() => '?').join(',');
+      updatedProducts = db
+        .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+        .all(...uniqueIds);
+    }
+
+    const ioModule = require('./ioShim');
+    if (updatedProducts.length > 0) {
+      ioModule.io.emit('products_delta', updatedProducts);
+      ioModule.io.emit('stock_ledger_updated', true);
+    }
+    for (const cId of approvedCountIds) {
+      ioModule.io.emit('mobile_counts_updated', { action: 'approved', id: cId });
+    }
+
+    res.json({
+      success: true,
+      approvedCount: approvedCountIds.length,
+      approvedProducts: updatedProducts,
+      staleCount: staleIds.length,
+      staleIds,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // POST /api/mobile/counts/:id/approve — approve pending count and apply inventory adjustment
 router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) => {
   try {
@@ -248,8 +469,12 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       const oldShop = product.shopStock || 0;
       const oldWarehouse = product.warehouseStock || 0;
       const diff = countRow.counted_quantity - oldShop;
-      db.prepare('UPDATE products SET shopStock = ? WHERE id = ?').run(
+      const nextTotal = countRow.counted_quantity + oldWarehouse;
+      const minThreshold = product.minStock != null ? product.minStock : 5;
+      const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
+      db.prepare('UPDATE products SET shopStock = ?, status = ? WHERE id = ?').run(
         countRow.counted_quantity,
+        newStatus,
         product.id
       );
 

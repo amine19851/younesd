@@ -258,4 +258,49 @@ describe('Mobile Count Desktop Approval Workflow', () => {
       db.exec('DROP TRIGGER IF EXISTS trg_test_abort_inv_adj');
     }
   });
+
+  test('[Phase 4] POST /api/mobile/counts/bulk-approve atomically approves multiple counts and updates product status', async () => {
+    // Seed second test product
+    db.prepare(
+      `INSERT OR IGNORE INTO products (barcode, name, category, shopStock, warehouseStock, minStock, buyPrice, sellPrice, status)
+       VALUES ('MOB-PROD-2', 'Mobile Audited Bread', 'Bakery', 5, 0, 10, 50, 80, 'low')`
+    ).run();
+
+    const insert1 = seedCount('evt-bulk-1', 'dev-scanner-1', 'MOB-PROD-1', 20);
+    const insert2 = seedCount('evt-bulk-2', 'dev-scanner-1', 'MOB-PROD-2', 0);
+
+    const res = await request(app)
+      .post('/api/mobile/counts/bulk-approve')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ ids: [insert1.lastInsertRowid, insert2.lastInsertRowid] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.approvedCount).toBe(2);
+    expect(res.body.approvedProducts).toHaveLength(2);
+
+    // Verify prod 1 updated: shopStock 20, minStock 5 -> status 'good'
+    const prod1 = db
+      .prepare('SELECT shopStock, status FROM products WHERE barcode = ?')
+      .get('MOB-PROD-1');
+    expect(prod1.shopStock).toBe(20);
+    expect(prod1.status).toBe('good');
+
+    // Verify prod 2 updated: shopStock 0 -> status 'out'
+    const prod2 = db
+      .prepare('SELECT shopStock, status FROM products WHERE barcode = ?')
+      .get('MOB-PROD-2');
+    expect(prod2.shopStock).toBe(0);
+    expect(prod2.status).toBe('out');
+
+    // Verify count records are approved
+    const c1 = db
+      .prepare('SELECT status FROM pending_mobile_counts WHERE id = ?')
+      .get(insert1.lastInsertRowid);
+    const c2 = db
+      .prepare('SELECT status FROM pending_mobile_counts WHERE id = ?')
+      .get(insert2.lastInsertRowid);
+    expect(c1.status).toBe('approved');
+    expect(c2.status).toBe('approved');
+  });
 });

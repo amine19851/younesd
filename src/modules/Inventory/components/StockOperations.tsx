@@ -525,13 +525,13 @@ export function StockOperations() {
   return (
     <div className="space-y-6">
       {/* Tabs Header */}
-      <div className="flex bg-slate-100 p-1.5 rounded-2xl max-w-4xl mx-auto border border-slate-200">
+      <div className="flex bg-slate-100 dark:bg-slate-800 p-1.5 rounded-2xl max-w-4xl mx-auto border border-slate-200 dark:border-slate-700">
         <button
           onClick={() => setActiveTab('single')}
           className={`flex-1 py-3 text-center text-sm font-bold rounded-xl transition-all flex items-center justify-center gap-2 ${
             activeTab === 'single'
-              ? 'bg-white text-indigo-600 shadow-sm'
-              : 'text-slate-600 hover:text-slate-800'
+              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
           }`}
         >
           <Save className="w-4 h-4" />
@@ -541,8 +541,8 @@ export function StockOperations() {
           onClick={() => setActiveTab('bulk')}
           className={`flex-1 py-3 text-center text-sm font-bold rounded-xl transition-all flex items-center justify-center gap-2 ${
             activeTab === 'bulk'
-              ? 'bg-white text-indigo-600 shadow-sm'
-              : 'text-slate-600 hover:text-slate-800'
+              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
           }`}
         >
           <Check className="w-4 h-4" />
@@ -552,8 +552,8 @@ export function StockOperations() {
           onClick={() => setActiveTab('ledger')}
           className={`flex-1 py-3 text-center text-sm font-bold rounded-xl transition-all flex items-center justify-center gap-2 ${
             activeTab === 'ledger'
-              ? 'bg-white text-indigo-600 shadow-sm'
-              : 'text-slate-600 hover:text-slate-800'
+              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
           }`}
         >
           <FileText className="w-4 h-4" />
@@ -563,8 +563,8 @@ export function StockOperations() {
           onClick={() => setActiveTab('valuation')}
           className={`flex-1 py-3 text-center text-sm font-bold rounded-xl transition-all flex items-center justify-center gap-2 ${
             activeTab === 'valuation'
-              ? 'bg-white text-indigo-600 shadow-sm'
-              : 'text-slate-600 hover:text-slate-800'
+              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
           }`}
         >
           <BarChart2 className="w-4 h-4" />
@@ -575,20 +575,22 @@ export function StockOperations() {
       {/* Tab 1: Single Reconciliation */}
       {activeTab === 'single' && (
         <div className="space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-3xl mx-auto">
-            <h2 className="text-xl font-bold text-slate-800 mb-6">تسوية جرد صنف منفرد</h2>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-3xl mx-auto">
+            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 mb-6">
+              تسوية جرد صنف منفرد
+            </h2>
 
             <div className="mb-6 relative">
-              <label className="block text-sm font-semibold text-slate-700 mb-2">
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
                 البحث عن المنتج لتسويته
               </label>
               <div className="relative flex gap-2">
                 <div className="relative flex-1">
-                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
+                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 w-5 h-5" />
                   <input
                     type="text"
                     placeholder="اكتب اسم المنتج أو الباركود..."
-                    className="w-full pl-4 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                    className="w-full pl-4 pr-10 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     value={search}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                       setSearch(e.target.value);
@@ -600,22 +602,22 @@ export function StockOperations() {
                   type="button"
                   onClick={() => setIsCameraScannerOpen(true)}
                   title="مسح الباركود بالكاميرا"
-                  className="px-4 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl flex items-center justify-center transition-colors shrink-0"
+                  className="px-4 py-3 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl flex items-center justify-center transition-colors shrink-0"
                 >
                   <Camera className="w-5 h-5" />
                 </button>
               </div>
 
               {search && !selectedProduct && (
-                <div className="absolute z-10 top-full mt-2 w-full bg-white border border-slate-200 shadow-xl rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+                <div className="absolute z-10 top-full mt-2 w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl rounded-xl overflow-hidden max-h-60 overflow-y-auto">
                   {filteredProducts.map((p: Product) => (
                     <div
                       key={p.id}
                       onClick={() => handleSelect(p.id)}
-                      className="p-3 hover:bg-indigo-50 cursor-pointer flex items-center justify-between border-b border-slate-50 last:border-0"
+                      className="p-3 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer flex items-center justify-between border-b border-slate-50 dark:border-slate-800 last:border-0"
                     >
-                      <span className="font-bold text-slate-800">{p.name}</span>
-                      <span className="text-sm font-mono text-slate-500">
+                      <span className="font-bold text-slate-800 dark:text-slate-100">{p.name}</span>
+                      <span className="text-sm font-mono text-slate-500 dark:text-slate-400">
                         محل: {p.shopStock} | مخزن: {p.warehouseStock}
                       </span>
                     </div>
@@ -629,40 +631,42 @@ export function StockOperations() {
                 onSubmit={handleAuditSubmit}
                 className="space-y-6 animate-in fade-in slide-in-from-top-4"
               >
-                <div className="grid grid-cols-2 gap-6 bg-slate-50 p-4 rounded-xl border border-slate-100">
+                <div className="grid grid-cols-2 gap-6 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-100 dark:border-slate-800">
                   <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                       الجرد الفعلي للمحل
                     </label>
                     <input
                       type="number"
+                      step="any"
                       required
                       value={auditForm.actualShopStock}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setAuditForm({ ...auditForm, actualShopStock: Number(e.target.value) })
                       }
-                      className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold"
+                      className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800 dark:text-slate-100"
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                       الجرد الفعلي للمستودع
                     </label>
                     <input
                       type="number"
+                      step="any"
                       required
                       value={auditForm.actualWarehouseStock}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setAuditForm({ ...auditForm, actualWarehouseStock: Number(e.target.value) })
                       }
-                      className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold"
+                      className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800 dark:text-slate-100"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-6">
                   <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                       سبب التسوية / الفارق
                     </label>
                     <select
@@ -670,7 +674,7 @@ export function StockOperations() {
                       onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
                         setAuditForm({ ...auditForm, reason: e.target.value })
                       }
-                      className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                      className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-slate-800 dark:text-slate-100"
                     >
                       <option value="عجز جرد">عجز جرد (نقص غير مبرر)</option>
                       <option value="تلف">تلف / انتهاء صلاحية</option>
@@ -680,17 +684,17 @@ export function StockOperations() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                       القيمة المالية المحسوبة للتسوية (دج)
                     </label>
                     <div
                       dir="ltr"
-                      className={`w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono font-bold text-right ${
+                      className={`w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold text-right ${
                         estimatedAdjustmentValue < 0
-                          ? 'text-rose-600'
+                          ? 'text-rose-600 dark:text-rose-400'
                           : estimatedAdjustmentValue > 0
-                            ? 'text-emerald-600'
-                            : 'text-slate-600'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
                       {formatDZD(estimatedAdjustmentValue)}
@@ -718,17 +722,19 @@ export function StockOperations() {
           </div>
 
           {/* History */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-3xl mx-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-3xl mx-auto">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-3">
-                <History className="w-6 h-6 text-slate-400" />
-                <h3 className="text-lg font-bold text-slate-800">سجل التسويات الأخيرة</h3>
+                <History className="w-6 h-6 text-slate-400 dark:text-slate-500" />
+                <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100">
+                  سجل التسويات الأخيرة
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => void fetchAdjustmentsHistory()}
                 disabled={isHistoryLoading}
-                className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-600 disabled:opacity-50 transition-all"
+                className="p-2 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-50 transition-all"
                 title="تحديث السجل"
               >
                 <RefreshCw className={`w-4 h-4 ${isHistoryLoading ? 'animate-spin' : ''}`} />
@@ -744,25 +750,25 @@ export function StockOperations() {
                     return (
                       <div
                         key={adj.id}
-                        className="p-4 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between"
+                        className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-xl flex items-center justify-between"
                       >
                         <div>
-                          <p className="font-bold text-slate-800">
+                          <p className="font-bold text-slate-800 dark:text-slate-100">
                             {matchedProd?.name || `منتج #${adj.productId}`}
                           </p>
-                          <p className="text-xs text-slate-500 mt-1">
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                             السبب: {adj.reason || 'تسوية'} | التاريخ:{' '}
                             {new Date(adj.created_at).toLocaleString('ar-DZ')}
                           </p>
                         </div>
                         <div className="text-left">
                           <p
-                            className={`font-bold ${totalDiff < 0 ? 'text-rose-600' : 'text-emerald-600'}`}
+                            className={`font-bold ${totalDiff < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}
                           >
                             {totalDiff > 0 ? '+' : ''}
                             {totalDiff} حبة
                           </p>
-                          <p className="text-xs text-slate-500 mt-0.5">
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                             {formatDZD(Number(adj.valueDiff || 0))}
                           </p>
                         </div>
@@ -778,25 +784,25 @@ export function StockOperations() {
                       return (
                         <div
                           key={doc.id}
-                          className="p-4 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between"
+                          className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-xl flex items-center justify-between"
                         >
                           <div>
-                            <p className="font-bold text-slate-800">
+                            <p className="font-bold text-slate-800 dark:text-slate-100">
                               {parsedDetails.productName || 'تسوية مخزون'}
                             </p>
-                            <p className="text-xs text-slate-500 mt-1">
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                               السبب: {parsedDetails.reason || 'تحديث'} | التاريخ:{' '}
                               {new Date(doc.date).toLocaleString('ar-DZ')}
                             </p>
                           </div>
                           <div className="text-left">
                             <p
-                              className={`font-bold ${diff < 0 ? 'text-rose-600' : 'text-emerald-600'}`}
+                              className={`font-bold ${diff < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}
                             >
                               {diff > 0 ? '+' : ''}
                               {diff} حبة
                             </p>
-                            <p className="text-xs text-slate-500 mt-0.5">
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                               {doc.amount.toLocaleString()} دج
                             </p>
                           </div>
@@ -810,23 +816,23 @@ export function StockOperations() {
 
       {/* Tab 2: Bulk Reconciliation */}
       {activeTab === 'bulk' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-4xl mx-auto space-y-6">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-4xl mx-auto space-y-6">
           <div>
-            <h2 className="text-xl font-bold text-slate-800">
+            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
               تسوية المخزون الجماعية (جرد المخازن)
             </h2>
-            <p className="text-slate-500 text-sm mt-1">
+            <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
               امسح الباركود أو ابحث عن المنتجات وأدخل كمياتها الفعلية لحساب الفروقات بشكل جماعي.
             </p>
           </div>
 
           <div className="relative flex gap-2">
             <div className="relative flex-1">
-              <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
+              <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 w-5 h-5" />
               <input
                 type="text"
                 placeholder="ابحث بالاسم أو الباركود لإضافة صنف للجرد..."
-                className="w-full pl-4 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                className="w-full pl-4 pr-10 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                 value={bulkSearch}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) => setBulkSearch(e.target.value)}
               />
@@ -835,23 +841,27 @@ export function StockOperations() {
               type="button"
               onClick={() => setIsCameraScannerOpen(true)}
               title="مسح الباركود بالكاميرا"
-              className="px-4 py-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl flex items-center justify-center transition-colors shrink-0"
+              className="px-4 py-3 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl flex items-center justify-center transition-colors shrink-0"
             >
               <Camera className="w-5 h-5" />
             </button>
             {bulkSearch && (
-              <div className="absolute z-10 top-full mt-2 w-full bg-white border border-slate-200 shadow-xl rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+              <div className="absolute z-10 top-full mt-2 w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl rounded-xl overflow-hidden max-h-60 overflow-y-auto">
                 {filteredBulkProducts.map((p: Product) => (
                   <div
                     key={p.id}
                     onClick={() => addBulkItem(p)}
-                    className="p-3 hover:bg-indigo-50 cursor-pointer flex items-center justify-between border-b border-slate-50 last:border-0"
+                    className="p-3 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer flex items-center justify-between border-b border-slate-50 dark:border-slate-800 last:border-0"
                   >
                     <div>
-                      <span className="font-bold text-slate-800 block">{p.name}</span>
-                      <span className="text-xs text-slate-400 font-mono">{p.barcode}</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                        {p.name}
+                      </span>
+                      <span className="text-xs text-slate-400 dark:text-slate-500 font-mono">
+                        {p.barcode}
+                      </span>
                     </div>
-                    <span className="text-sm font-semibold text-indigo-600 bg-indigo-50 px-2 py-1 rounded-lg">
+                    <span className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-1 rounded-lg">
                       إضافة للجرد
                     </span>
                   </div>
@@ -861,10 +871,10 @@ export function StockOperations() {
           </div>
 
           {bulkItems.length > 0 ? (
-            <div className="border border-slate-200 rounded-xl overflow-x-auto">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 text-slate-700 text-sm border-b border-slate-200">
+                  <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 text-sm border-b border-slate-200 dark:border-slate-700">
                     <th className="p-3 font-semibold">المنتج</th>
                     <th className="p-3 font-semibold text-center">النظام (محل / مخزن)</th>
                     <th className="p-3 font-semibold text-center">الفعلي (المحل)</th>
@@ -874,7 +884,7 @@ export function StockOperations() {
                     <th className="p-3 font-semibold text-center">إجراء</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                   {bulkItems.map((item: BulkItem) => {
                     const systemTotal = item.product.shopStock + item.product.warehouseStock;
                     const actualTotal = item.shopStock + item.warehouseStock;
@@ -882,21 +892,25 @@ export function StockOperations() {
                     const varianceValue = variance * item.buyPrice;
 
                     return (
-                      <tr key={item.productId} className="hover:bg-slate-50">
+                      <tr
+                        key={item.productId}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                      >
                         <td className="p-3">
-                          <span className="font-bold text-slate-800 block">
+                          <span className="font-bold text-slate-800 dark:text-slate-100 block">
                             {item.product.name}
                           </span>
-                          <span className="text-xs text-slate-400 font-mono">
+                          <span className="text-xs text-slate-400 dark:text-slate-500 font-mono">
                             {item.product.barcode}
                           </span>
                         </td>
-                        <td className="p-3 text-center font-mono">
+                        <td className="p-3 text-center font-mono text-slate-700 dark:text-slate-300">
                           {item.product.shopStock} / {item.product.warehouseStock}
                         </td>
                         <td className="p-3 text-center">
                           <input
                             type="number"
+                            step="any"
                             value={item.shopStock}
                             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                               updateBulkItemStock(
@@ -905,12 +919,13 @@ export function StockOperations() {
                                 Number(e.target.value)
                               )
                             }
-                            className="w-20 px-2 py-1 border border-slate-200 rounded-lg text-center font-bold outline-none focus:ring-1 focus:ring-indigo-500"
+                            className="w-20 px-2 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-center font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-indigo-500"
                           />
                         </td>
                         <td className="p-3 text-center">
                           <input
                             type="number"
+                            step="any"
                             value={item.warehouseStock}
                             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                               updateBulkItemStock(
@@ -919,23 +934,23 @@ export function StockOperations() {
                                 Number(e.target.value)
                               )
                             }
-                            className="w-20 px-2 py-1 border border-slate-200 rounded-lg text-center font-bold outline-none focus:ring-1 focus:ring-indigo-500"
+                            className="w-20 px-2 py-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-center font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-indigo-500"
                           />
                         </td>
                         <td
-                          className={`p-3 text-center font-bold ${variance < 0 ? 'text-rose-600' : variance > 0 ? 'text-emerald-600' : 'text-slate-400'}`}
+                          className={`p-3 text-center font-bold ${variance < 0 ? 'text-rose-600 dark:text-rose-400' : variance > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}`}
                         >
                           {variance > 0 ? `+${variance}` : variance}
                         </td>
                         <td
-                          className={`p-3 text-center font-bold ${varianceValue < 0 ? 'text-rose-600' : varianceValue > 0 ? 'text-emerald-600' : 'text-slate-400'}`}
+                          className={`p-3 text-center font-bold ${varianceValue < 0 ? 'text-rose-600 dark:text-rose-400' : varianceValue > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}`}
                         >
                           {varianceValue.toLocaleString()} دج
                         </td>
                         <td className="p-3 text-center">
                           <button
                             onClick={() => removeBulkItem(item.productId)}
-                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition-all"
+                            className="p-1.5 text-rose-500 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-all"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -947,17 +962,19 @@ export function StockOperations() {
               </table>
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center p-12 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-slate-400">
+            <div className="flex flex-col items-center justify-center p-12 bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl text-slate-400 dark:text-slate-500">
               <AlertCircle className="w-12 h-12 mb-3" />
-              <p className="font-semibold">قائمة الجرد فارغة حالياً.</p>
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="font-semibold text-slate-700 dark:text-slate-300">
+                قائمة الجرد فارغة حالياً.
+              </p>
+              <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">
                 ابحث عن أصناف وقم بإضافتها للبدء بالجرد.
               </p>
             </div>
           )}
 
           {bulkItems.length > 0 && (
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
               <button
                 onClick={() => setShowBulkConfirmModal(true)}
                 disabled={isBulkSubmitting}
@@ -982,14 +999,14 @@ export function StockOperations() {
             onClose={() => setShowBulkConfirmModal(false)}
             title={
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
                   <AlertCircle className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-black text-slate-800">
+                  <h3 className="text-lg font-black text-slate-800 dark:text-slate-100">
                     مراجعة واعتماد التسوية الجماعية
                   </h3>
-                  <p className="text-xs text-slate-500 font-normal">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-normal">
                     يرجى التحقق من ملخص الفروقات قبل تحديث المخزون
                   </p>
                 </div>
@@ -999,32 +1016,42 @@ export function StockOperations() {
           >
             <div className="space-y-6">
               <div className="grid grid-cols-2 gap-3 text-center">
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                  <p className="text-xs text-slate-500 font-semibold mb-1">الأصناف المعدلة</p>
-                  <p className="text-lg font-black text-slate-800">
+                <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                    الأصناف المعدلة
+                  </p>
+                  <p className="text-lg font-black text-slate-800 dark:text-slate-100">
                     {bulkSummary.changedItemsCount} من أصل {bulkSummary.totalItems}
                   </p>
                 </div>
 
-                <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-100">
-                  <p className="text-xs text-emerald-700 font-semibold mb-1">إجمالي الفائض (+)</p>
-                  <p className="text-lg font-black text-emerald-600">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl border border-emerald-100 dark:border-emerald-900/40">
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold mb-1">
+                    إجمالي الفائض (+)
+                  </p>
+                  <p className="text-lg font-black text-emerald-600 dark:text-emerald-400">
                     +{bulkSummary.totalSurplusQty} حبة
                   </p>
                 </div>
 
-                <div className="p-3 bg-rose-50 rounded-xl border border-rose-100">
-                  <p className="text-xs text-rose-700 font-semibold mb-1">إجمالي العجز (-)</p>
-                  <p className="text-lg font-black text-rose-600">
+                <div className="p-3 bg-rose-50 dark:bg-rose-950/30 rounded-xl border border-rose-100 dark:border-rose-900/40">
+                  <p className="text-xs text-rose-700 dark:text-rose-400 font-semibold mb-1">
+                    إجمالي العجز (-)
+                  </p>
+                  <p className="text-lg font-black text-rose-600 dark:text-rose-400">
                     -{bulkSummary.totalDeficitQty} حبة
                   </p>
                 </div>
 
-                <div className="p-3 bg-indigo-50 rounded-xl border border-indigo-100">
-                  <p className="text-xs text-indigo-700 font-semibold mb-1">صافي الأثر المالي</p>
+                <div className="p-3 bg-indigo-50 dark:bg-indigo-950/30 rounded-xl border border-indigo-100 dark:border-indigo-900/40">
+                  <p className="text-xs text-indigo-700 dark:text-indigo-400 font-semibold mb-1">
+                    صافي الأثر المالي
+                  </p>
                   <p
                     className={`text-lg font-black ${
-                      bulkSummary.netVarianceValue >= 0 ? 'text-indigo-700' : 'text-rose-600'
+                      bulkSummary.netVarianceValue >= 0
+                        ? 'text-indigo-700 dark:text-indigo-300'
+                        : 'text-rose-600 dark:text-rose-400'
                     }`}
                   >
                     {formatDZD(bulkSummary.netVarianceValue)}
@@ -1032,7 +1059,7 @@ export function StockOperations() {
                 </div>
               </div>
 
-              <p className="text-xs bg-amber-50 p-3 rounded-xl border border-amber-200/60 text-amber-800">
+              <p className="text-xs bg-amber-50 dark:bg-amber-950/40 p-3 rounded-xl border border-amber-200/60 dark:border-amber-900/40 text-amber-800 dark:text-amber-300">
                 تنبيه: سيتم تسجيل هذه التسوية في دفتر قيود المخزن وتحديث أرصدة المحل والمستودع
                 فورياً لكافة الأصناف المدرجة.
               </p>
@@ -1041,7 +1068,7 @@ export function StockOperations() {
                 <button
                   type="button"
                   onClick={() => setShowBulkConfirmModal(false)}
-                  className="px-5 py-2.5 text-slate-600 hover:bg-slate-100 font-bold rounded-xl transition-colors"
+                  className="px-5 py-2.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold rounded-xl transition-colors"
                 >
                   إلغاء ومراجعة
                 </button>
@@ -1061,18 +1088,20 @@ export function StockOperations() {
 
       {/* Tab 3: Stock Ledger Log */}
       {activeTab === 'ledger' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-5xl mx-auto space-y-6">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-5xl mx-auto space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-bold text-slate-800">دفتر قيود المخزن (Stock Ledger)</h2>
-              <p className="text-slate-500 text-sm mt-1">
+              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+                دفتر قيود المخزن (Stock Ledger)
+              </h2>
+              <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
                 سجل تفصيلي تاريخي لجميع حركات المنتجات (المبيعات، الشراء، والتسويات).
               </p>
             </div>
             <button
               onClick={fetchLedger}
               disabled={isLedgerLoading}
-              className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-600 disabled:opacity-50 transition-all"
+              className="p-2 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-50 transition-all"
               title="تحديث البيانات"
             >
               <RefreshCw className={`w-5 h-5 ${isLedgerLoading ? 'animate-spin' : ''}`} />
@@ -1080,23 +1109,25 @@ export function StockOperations() {
           </div>
 
           <div className="relative">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
+            <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 w-5 h-5" />
             <input
               type="text"
               placeholder="تصفية الجدول باسم المنتج أو الباركود..."
-              className="w-full pl-4 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+              className="w-full pl-4 pr-10 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
               value={ledgerFilter}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLedgerFilter(e.target.value)}
             />
           </div>
 
           {isLedgerLoading ? (
-            <div className="py-20 text-center text-slate-400">جاري تحميل سجل الحركة...</div>
+            <div className="py-20 text-center text-slate-400 dark:text-slate-500">
+              جاري تحميل سجل الحركة...
+            </div>
           ) : ledgerEntries.length > 0 ? (
-            <div className="border border-slate-200 rounded-xl overflow-x-auto">
+            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 text-slate-700 text-xs border-b border-slate-200 font-bold uppercase tracking-wider">
+                  <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 text-xs border-b border-slate-200 dark:border-slate-700 font-bold uppercase tracking-wider">
                     <th className="p-3">التاريخ والوقت</th>
                     <th className="p-3">المنتج</th>
                     <th className="p-3 text-center">الموقع</th>
@@ -1106,7 +1137,7 @@ export function StockOperations() {
                     <th className="p-3 text-center">المرجع</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                   {ledgerEntries
                     .filter(
                       (row: LedgerRow) =>
@@ -1115,15 +1146,15 @@ export function StockOperations() {
                         row.voucher_type?.includes(ledgerFilter)
                     )
                     .map((entry: LedgerRow) => (
-                      <tr key={entry.id} className="hover:bg-slate-50">
-                        <td className="p-3 text-xs text-slate-500 font-mono">
+                      <tr key={entry.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                        <td className="p-3 text-xs text-slate-500 dark:text-slate-400 font-mono">
                           {new Date(entry.posting_date).toLocaleString('ar-DZ')}
                         </td>
                         <td className="p-3">
-                          <span className="font-bold text-slate-800 block">
+                          <span className="font-bold text-slate-800 dark:text-slate-100 block">
                             {entry.productName}
                           </span>
-                          <span className="text-xs text-slate-400 font-mono">
+                          <span className="text-xs text-slate-400 dark:text-slate-500 font-mono">
                             {entry.productBarcode}
                           </span>
                         </td>
@@ -1131,8 +1162,8 @@ export function StockOperations() {
                           <span
                             className={`px-2 py-0.5 rounded-lg text-xs font-bold ${
                               entry.location === 'shop'
-                                ? 'bg-amber-50 text-amber-700'
-                                : 'bg-blue-50 text-blue-700'
+                                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                             }`}
                           >
                             {entry.location === 'shop' ? 'محل' : 'مخزن'}
@@ -1140,20 +1171,22 @@ export function StockOperations() {
                         </td>
                         <td
                           className={`p-3 text-center font-bold font-mono ${
-                            entry.qty_change > 0 ? 'text-emerald-600' : 'text-rose-600'
+                            entry.qty_change > 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {entry.qty_change > 0 ? `+${entry.qty_change}` : entry.qty_change}
                         </td>
-                        <td className="p-3 text-center font-mono">
+                        <td className="p-3 text-center font-mono text-slate-700 dark:text-slate-300">
                           {entry.valuation_rate.toLocaleString()} دج
                         </td>
                         <td className="p-3 text-center">
-                          <span className="text-xs font-semibold text-slate-600">
+                          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                             {entry.voucher_type}
                           </span>
                         </td>
-                        <td className="p-3 text-center font-mono text-xs text-slate-400">
+                        <td className="p-3 text-center font-mono text-xs text-slate-400 dark:text-slate-500">
                           {entry.voucher_ref || '-'}
                         </td>
                       </tr>
@@ -1162,7 +1195,7 @@ export function StockOperations() {
               </table>
             </div>
           ) : (
-            <div className="text-center py-20 text-slate-400">
+            <div className="text-center py-20 text-slate-400 dark:text-slate-500">
               لا توجد حركات مسجلة في المخزن حالياً.
             </div>
           )}
@@ -1171,70 +1204,78 @@ export function StockOperations() {
 
       {/* Tab 4: Inventory Valuation Report */}
       {activeTab === 'valuation' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-4xl mx-auto space-y-6">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm max-w-4xl mx-auto space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-bold text-slate-800">تقرير تقييم المخزون المالي</h2>
-              <p className="text-slate-500 text-sm mt-1">
+              <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+                تقرير تقييم المخزون المالي
+              </h2>
+              <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">
                 تقرير فوري يوضح إجمالي حجم المخزون وقيمته المالية على مستوى الفئات والمحل.
               </p>
             </div>
             <button
               onClick={fetchValuation}
               disabled={isValuationLoading}
-              className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-600 disabled:opacity-50 transition-all"
+              className="p-2 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-50 transition-all"
             >
               <RefreshCw className={`w-5 h-5 ${isValuationLoading ? 'animate-spin' : ''}`} />
             </button>
           </div>
 
           {isValuationLoading ? (
-            <div className="py-20 text-center text-slate-400">
+            <div className="py-20 text-center text-slate-400 dark:text-slate-500">
               جاري احتساب قيم المخازن والمنتجات...
             </div>
           ) : valuationData ? (
             <div className="space-y-6">
               {/* Summary Cards */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-2xl">
-                  <span className="text-xs font-semibold text-slate-500 block">
+                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700 p-5 rounded-2xl">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
                     إجمالي كمية المخزون
                   </span>
-                  <span className="text-2xl font-extrabold text-slate-800 mt-2 block font-mono">
+                  <span className="text-2xl font-extrabold text-slate-800 dark:text-slate-100 mt-2 block font-mono">
                     {Number(valuationData.totalQty ?? 0).toLocaleString()}{' '}
-                    <span className="text-sm font-bold text-slate-500">حبة</span>
+                    <span className="text-sm font-bold text-slate-500 dark:text-slate-400">
+                      حبة
+                    </span>
                   </span>
                 </div>
-                <div className="bg-indigo-50/50 border border-indigo-100 p-5 rounded-2xl">
-                  <span className="text-xs font-semibold text-indigo-500 block">
+                <div className="bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 p-5 rounded-2xl">
+                  <span className="text-xs font-semibold text-indigo-500 dark:text-indigo-400 block">
                     رأس المال المجمد (التكلفة)
                   </span>
-                  <span className="text-2xl font-extrabold text-indigo-700 mt-2 block font-mono">
+                  <span className="text-2xl font-extrabold text-indigo-700 dark:text-indigo-300 mt-2 block font-mono">
                     {Number(valuationData.totalValue ?? 0).toLocaleString()}{' '}
-                    <span className="text-sm font-bold text-indigo-500">دج</span>
+                    <span className="text-sm font-bold text-indigo-500 dark:text-indigo-400">
+                      دج
+                    </span>
                   </span>
                 </div>
-                <div className="bg-emerald-50/50 border border-emerald-100 p-5 rounded-2xl">
-                  <span className="text-xs font-semibold text-emerald-600 block">
+                <div className="bg-emerald-50/50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/40 p-5 rounded-2xl">
+                  <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 block">
                     القيمة البيعية المتوقعة
                   </span>
-                  <span className="text-2xl font-extrabold text-emerald-700 mt-2 block font-mono">
+                  <span className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-300 mt-2 block font-mono">
                     {Number(
                       valuationData.totalRetailValue ?? valuationData.totalValue ?? 0
                     ).toLocaleString()}{' '}
-                    <span className="text-sm font-bold text-emerald-600">دج</span>
+                    <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                      دج
+                    </span>
                   </span>
                 </div>
-                <div className="bg-amber-50/50 border border-amber-100 p-5 rounded-2xl">
-                  <span className="text-xs font-semibold text-amber-600 block">
+                <div className="bg-amber-50/50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-900/40 p-5 rounded-2xl">
+                  <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 block">
                     الربح الإجمالي المتوقع
                   </span>
-                  <span className="text-2xl font-extrabold text-amber-700 mt-2 block font-mono">
+                  <span className="text-2xl font-extrabold text-amber-700 dark:text-amber-300 mt-2 block font-mono">
                     {Number(valuationData.expectedProfit ?? 0).toLocaleString()}{' '}
-                    <span className="text-sm font-bold text-amber-600">دج</span>
+                    <span className="text-sm font-bold text-amber-600 dark:text-amber-400">دج</span>
                   </span>
                   {valuationData.marginPercent !== undefined && (
-                    <span className="text-xs font-bold text-amber-600 mt-1 block">
+                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400 mt-1 block">
                       الهامش: {valuationData.marginPercent}%
                     </span>
                   )}
@@ -1242,8 +1283,10 @@ export function StockOperations() {
               </div>
 
               {/* Category breakdown */}
-              <div className="border border-slate-100 rounded-2xl p-6 bg-slate-50/30">
-                <h3 className="font-bold text-slate-800 mb-4">توزيع قيمة المخزون حسب الفئات</h3>
+              <div className="border border-slate-100 dark:border-slate-800 rounded-2xl p-6 bg-slate-50/30 dark:bg-slate-800/30">
+                <h3 className="font-bold text-slate-800 dark:text-slate-100 mb-4">
+                  توزيع قيمة المخزون حسب الفئات
+                </h3>
                 <div className="space-y-4">
                   {(
                     Object.entries(valuationData.categoryBreakdown || {}) as Array<
@@ -1260,15 +1303,17 @@ export function StockOperations() {
                     return (
                       <div key={category} className="space-y-1.5">
                         <div className="flex justify-between text-sm">
-                          <span className="font-bold text-slate-700">{category}</span>
-                          <span className="text-slate-500 font-mono">
+                          <span className="font-bold text-slate-700 dark:text-slate-300">
+                            {category}
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400 font-mono">
                             {statsQty} حبة | تكلفة: {statsValue.toLocaleString()} دج
                             {stats.retailValue !== undefined &&
                               ` | بيع: ${stats.retailValue.toLocaleString()} دج`}{' '}
                             ({pct.toFixed(1)}%)
                           </span>
                         </div>
-                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                        <div className="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
                           <div
                             className="bg-indigo-600 h-full rounded-full transition-all duration-500"
                             style={{ width: `${pct}%` }}
@@ -1281,7 +1326,7 @@ export function StockOperations() {
               </div>
             </div>
           ) : (
-            <div className="text-center py-20 text-slate-400">
+            <div className="text-center py-20 text-slate-400 dark:text-slate-500">
               لا تتوفر بيانات حالياً. اضغط تحديث للبدء.
             </div>
           )}

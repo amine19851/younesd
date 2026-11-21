@@ -20,19 +20,19 @@ export const SubmitProgress: React.FC = () => {
   const percent = progress?.total ? Math.round((progress.completed / progress.total) * 100) : 0;
 
   return (
-    <div className="mb-6 bg-white rounded-2xl border border-indigo-100 shadow-sm overflow-hidden">
+    <div className="mb-6 bg-white dark:bg-slate-900 rounded-2xl border border-indigo-100 dark:border-indigo-900/50 shadow-sm overflow-hidden">
       {draft?.status === 'submitting' && progress && (
         <div className="p-5">
           <div className="flex items-center justify-between mb-2">
-            <h3 className="font-bold text-indigo-900 flex items-center gap-2">
+            <h3 className="font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-2">
               <div className="w-5 h-5 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
               جاري حفظ الجلسة وتحديث المخزون...
             </h3>
-            <span className="font-bold text-indigo-600">
+            <span className="font-bold text-indigo-600 dark:text-indigo-400">
               {progress.completed} / {progress.total}
             </span>
           </div>
-          <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+          <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-3 overflow-hidden">
             <div
               className="bg-indigo-600 h-full rounded-full transition-all duration-300 ease-out"
               style={{ width: `${percent}%` }}
@@ -42,31 +42,36 @@ export const SubmitProgress: React.FC = () => {
       )}
 
       {errors.length > 0 && draft?.status === 'draft' && (
-        <div className="p-5 bg-rose-50 border-t border-rose-100">
+        <div className="p-5 bg-rose-50 dark:bg-rose-950/40 border-t border-rose-100 dark:border-rose-900/50">
           <div className="flex items-start gap-3">
-            <div className="p-2 bg-rose-100 text-rose-600 rounded-lg shrink-0">
+            <div className="p-2 bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-lg shrink-0">
               <AlertTriangle size={20} />
             </div>
             <div className="flex-1">
-              <h3 className="font-black text-rose-900">
+              <h3 className="font-black text-rose-900 dark:text-rose-200">
                 فشل في إرسال بعض المنتجات ({errors.length})
               </h3>
-              <p className="text-sm text-rose-700 mt-1 mb-3">
+              <p className="text-sm text-rose-700 dark:text-rose-300 mt-1 mb-3">
                 حدث خطأ في الاتصال أو الخادم لبعض العناصر. التعديلات محفوظة محلياً. يرجى التحقق من
                 الشبكة والمحاولة مجدداً.
               </p>
 
-              <div className="bg-white rounded-lg border border-rose-100 overflow-hidden text-sm max-h-40 overflow-y-auto mb-4">
+              <div className="bg-white dark:bg-slate-800 rounded-lg border border-rose-100 dark:border-rose-900/40 overflow-hidden text-sm max-h-40 overflow-y-auto mb-4">
                 {errors.slice(0, 5).map((err: SubmitSessionError, i: number) => (
-                  <div key={i} className="p-3 border-b border-rose-50 flex justify-between">
-                    <span className="font-bold text-slate-700">{err.row.productName}</span>
-                    <span className="text-rose-500 text-xs" dir="ltr">
+                  <div
+                    key={i}
+                    className="p-3 border-b border-rose-50 dark:border-rose-900/30 flex justify-between"
+                  >
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      {err.row.productName}
+                    </span>
+                    <span className="text-rose-500 dark:text-rose-400 text-xs" dir="ltr">
                       {getErrorMessage(err.error)}
                     </span>
                   </div>
                 ))}
                 {errors.length > 5 && (
-                  <div className="p-3 text-center text-slate-500 font-bold bg-slate-50">
+                  <div className="p-3 text-center text-slate-500 dark:text-slate-400 font-bold bg-slate-50 dark:bg-slate-800/80">
                     + {errors.length - 5} أخطاء أخرى
                   </div>
                 )}
