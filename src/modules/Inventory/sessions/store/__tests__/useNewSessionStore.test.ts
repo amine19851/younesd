@@ -61,7 +61,7 @@ describe('useNewSessionStore (Phase 1 Integrity)', () => {
       expect(currentDraft?.createdBy).toBe('أمين المخزن');
       expect(currentDraft?.reason).toBe('جرد نهاية الشهر');
       expect(currentDraft?.rows).toHaveLength(1);
-      expect(currentDraft?.rows[0].countedShop).toBe(48);
+      expect(currentDraft!.rows[0]!.countedShop).toBe(48);
     });
 
     it('creates a fresh session if no draft exists in IndexedDB', async () => {
@@ -87,24 +87,24 @@ describe('useNewSessionStore (Phase 1 Integrity)', () => {
 
       let draft = useNewSessionStore.getState().draft;
       expect(draft?.rows).toHaveLength(1);
-      expect(draft?.rows[0].productId).toBe(101);
-      expect(draft?.rows[0].oldShop).toBe(50);
-      expect(draft?.rows[0].countedShop).toBe(1); // Crucial fix: countedShop must be 1, NOT 50!
-      expect(draft?.rows[0].diffShop).toBe(-49); // 1 - 50 = -49
+      expect(draft!.rows[0]!.productId).toBe(101);
+      expect(draft!.rows[0]!.oldShop).toBe(50);
+      expect(draft!.rows[0]!.countedShop).toBe(1); // Crucial fix: countedShop must be 1, NOT 50!
+      expect(draft!.rows[0]!.diffShop).toBe(-49); // 1 - 50 = -49
 
       // Second barcode scan of the same product
       await useNewSessionStore.getState().addProduct(sampleProduct, { isScan: true });
 
       draft = useNewSessionStore.getState().draft;
       expect(draft?.rows).toHaveLength(1); // Stays 1 row, incremented
-      expect(draft?.rows[0].countedShop).toBe(2); // Increments to 2
-      expect(draft?.rows[0].diffShop).toBe(-48); // 2 - 50 = -48
+      expect(draft!.rows[0]!.countedShop).toBe(2); // Increments to 2
+      expect(draft!.rows[0]!.diffShop).toBe(-48); // 2 - 50 = -48
 
       // Third barcode scan
       await useNewSessionStore.getState().addProduct(sampleProduct, { isScan: true });
 
       draft = useNewSessionStore.getState().draft;
-      expect(draft?.rows[0].countedShop).toBe(3);
+      expect(draft!.rows[0]!.countedShop).toBe(3);
     });
 
     it('defaults to oldShop (diff = 0) when picked manually from search list (isScan: false)', async () => {
@@ -113,11 +113,11 @@ describe('useNewSessionStore (Phase 1 Integrity)', () => {
 
       const draft = useNewSessionStore.getState().draft;
       expect(draft?.rows).toHaveLength(1);
-      expect(draft?.rows[0].productId).toBe(101);
-      expect(draft?.rows[0].oldShop).toBe(50);
-      expect(draft?.rows[0].countedShop).toBe(50);
-      expect(draft?.rows[0].diffShop).toBe(0);
-      expect(draft?.rows[0].valueDiff).toBe(0);
+      expect(draft!.rows[0]!.productId).toBe(101);
+      expect(draft!.rows[0]!.oldShop).toBe(50);
+      expect(draft!.rows[0]!.countedShop).toBe(50);
+      expect(draft!.rows[0]!.diffShop).toBe(0);
+      expect(draft!.rows[0]!.valueDiff).toBe(0);
     });
   });
 
@@ -131,9 +131,9 @@ describe('useNewSessionStore (Phase 1 Integrity)', () => {
       await useNewSessionStore.getState().updateCount(101, 'countedShop', 45);
 
       const draft = useNewSessionStore.getState().draft;
-      expect(draft?.rows[0].countedShop).toBe(45);
-      expect(draft?.rows[0].diffShop).toBe(-5); // 45 - 50 = -5
-      expect(draft?.rows[0].valueDiff).toBe(-475); // -5 * 95 = -475
+      expect(draft!.rows[0]!.countedShop).toBe(45);
+      expect(draft!.rows[0]!.diffShop).toBe(-5); // 45 - 50 = -5
+      expect(draft!.rows[0]!.valueDiff).toBe(-475); // -5 * 95 = -475
     });
 
     it('removes row and persists update', async () => {
