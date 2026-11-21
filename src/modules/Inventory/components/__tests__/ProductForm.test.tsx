@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { ProductForm } from '../ProductForm';
 import type { Product } from '../../../../shared/types';
 import { notify } from '../../../../shared/notify';
@@ -398,5 +398,57 @@ describe('ProductForm Smoke Test', () => {
     // Check dark class on inputs
     const inputs = container.querySelectorAll('input.dark\\:bg-slate-800');
     expect(inputs.length).toBeGreaterThan(0);
+  });
+
+  it('Phase 4: compresses uploaded product image and allows clearing image', async () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    const fileInput = screen.getByTestId('product-image-upload') as HTMLInputElement;
+    expect(fileInput).not.toBeNull();
+
+    const file = new File(['fake-image-bits-for-upload'], 'product.png', {
+      type: 'image/png',
+    });
+
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [file] } });
+    });
+
+    // Check that preview is shown after compression completes
+    await waitFor(() => {
+      expect(screen.getByAltText(/معاينة صورة المنتج/i)).not.toBeNull();
+    });
+
+    // Check clear image button
+    const clearBtn = screen.getByRole('button', { name: /حذف الصورة/i });
+    expect(clearBtn).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.click(clearBtn);
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByAltText(/معاينة صورة المنتج/i)).toBeNull();
+    });
+  });
+
+  it('Phase 4: rejects non-image files and oversized files (> 5MB)', async () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+    const fileInput = screen.getByTestId('product-image-upload') as HTMLInputElement;
+
+    // 1. Non-image file
+    const txtFile = new File(['hello'], 'info.txt', { type: 'text/plain' });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [txtFile] } });
+    });
+    expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('يرجى اختيار ملف صورة صالح'));
+
+    // 2. Oversized file (> 5MB)
+    const bigFile = new File(['x'], 'huge.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(bigFile, 'size', { value: 6 * 1024 * 1024 });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [bigFile] } });
+    });
+    expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('5 ميجابايت'));
   });
 });

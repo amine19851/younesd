@@ -9,6 +9,11 @@ import { ProductsAPI } from '../../../api/client';
 import { uuid } from '../../../lib/uuid';
 import { toCents } from '../../../core/financial/money';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import {
+  compressImageFile,
+  getBase64SizeInBytes,
+  formatBytesArabic,
+} from '../../../utils/imageCompression';
 
 type ProductMetadata = Record<string, unknown> & {
   additionalBarcodes?: string[];
@@ -223,9 +228,15 @@ export function ProductForm({
   const [newBarcode, setNewBarcode] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState('');
+  const [isCompressingImage, setIsCompressingImage] = useState(false);
+  const [compressionStats, setCompressionStats] = useState<{
+    originalSize: number;
+    compressedSize: number;
+    savingsPercentage: number;
+  } | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -234,24 +245,55 @@ export function ProductForm({
       return;
     }
 
-    if (file.size > 2 * 1024 * 1024) {
-      notify.error('حجم الصورة يجب ألا يتجاوز 2 ميجابايت');
+    if (file.size > 5 * 1024 * 1024) {
+      notify.error('حجم الصورة يجب ألا يتجاوز 5 ميجابايت');
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = event => {
-      const dataUrl = event.target?.result as string;
-      if (dataUrl) {
-        setFormData(prev => ({ ...prev, imageUrl: dataUrl }));
+    try {
+      setIsCompressingImage(true);
+      const result = await compressImageFile(file, {
+        maxWidth: 800,
+        maxHeight: 800,
+        quality: 0.82,
+        mimeType: 'image/jpeg',
+      });
+
+      if (result.dataUrl) {
+        setFormData(prev => ({ ...prev, imageUrl: result.dataUrl }));
+        if (result.savingsPercentage > 0) {
+          setCompressionStats({
+            originalSize: result.originalSize,
+            compressedSize: result.compressedSize,
+            savingsPercentage: result.savingsPercentage,
+          });
+          notify.success(
+            `تم ضغط وتحسين الصورة بنجاح (وفر ${result.savingsPercentage}% من المساحة)`
+          );
+        } else {
+          setCompressionStats(null);
+        }
       }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    } catch (err) {
+      logger.error('Failed to compress image:', err);
+      // Fallback: direct FileReader in case of unexpected rejection
+      const reader = new FileReader();
+      reader.onload = event => {
+        const dataUrl = event.target?.result as string;
+        if (dataUrl) {
+          setFormData(prev => ({ ...prev, imageUrl: dataUrl }));
+        }
+      };
+      reader.readAsDataURL(file);
+    } finally {
+      setIsCompressingImage(false);
+      e.target.value = '';
+    }
   };
 
   const handleClearImage = () => {
     setFormData(prev => ({ ...prev, imageUrl: '' }));
+    setCompressionStats(null);
   };
 
   const findConflictingProduct = (
@@ -1499,17 +1541,27 @@ export function ProductForm({
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="px-3 py-2.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/50 rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/80 transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0"
+                          disabled={isCompressingImage}
+                          className="px-3 py-2.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/50 rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/80 transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0 disabled:opacity-50"
                           title="رفع صورة من الجهاز"
                           aria-label="رفع صورة من الجهاز"
                         >
-                          <Upload className="w-4 h-4" />
-                          <span>رفع</span>
+                          {isCompressingImage ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
+                              <span>جاري الضغط...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Upload className="w-4 h-4" />
+                              <span>رفع</span>
+                            </>
+                          )}
                         </button>
                       </div>
 
                       {formData.imageUrl && (
-                        <div className="flex items-center gap-3 p-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
+                        <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
                           <img
                             src={formData.imageUrl}
                             alt="معاينة صورة المنتج"
@@ -1519,14 +1571,31 @@ export function ProductForm({
                             }}
                           />
                           <div className="flex-1 min-w-0">
-                            <p
-                              className="text-xs text-slate-500 dark:text-slate-400 truncate"
-                              dir="ltr"
-                            >
-                              {formData.imageUrl.startsWith('data:')
-                                ? 'صورة محلية مرفوعة'
-                                : formData.imageUrl}
-                            </p>
+                            {formData.imageUrl.startsWith('data:') ? (
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                    صورة محلية مضغوطة
+                                  </span>
+                                  {compressionStats && compressionStats.savingsPercentage > 0 && (
+                                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 rounded">
+                                      وفر {compressionStats.savingsPercentage}%
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  الحجم المخزن:{' '}
+                                  {formatBytesArabic(getBase64SizeInBytes(formData.imageUrl))}
+                                </p>
+                              </div>
+                            ) : (
+                              <p
+                                className="text-xs text-slate-500 dark:text-slate-400 truncate"
+                                dir="ltr"
+                              >
+                                {formData.imageUrl}
+                              </p>
+                            )}
                           </div>
                           <button
                             type="button"
