@@ -218,6 +218,31 @@ function mergeProducts(db, params = {}) {
     safeReassign('supplier_invoice_items', 'productId');
     safeReassign('stock_ledger', 'product_id');
 
+    // Record merge redirects so offline or in-flight references resolve seamlessly to the target
+    try {
+      db.prepare(
+        `
+        CREATE TABLE IF NOT EXISTS product_merge_redirects (
+          source_id INTEGER PRIMARY KEY,
+          target_id INTEGER NOT NULL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+      `
+      ).run();
+
+      const insertRedirect = db.prepare(
+        'INSERT OR REPLACE INTO product_merge_redirects (source_id, target_id) VALUES (?, ?)'
+      );
+      for (const s of sources) {
+        insertRedirect.run(s, target);
+      }
+      db.prepare(
+        `UPDATE product_merge_redirects SET target_id = ? WHERE target_id IN (${placeholders})`
+      ).run(target, ...sources);
+    } catch {
+      /* ignore redirect recording errors */
+    }
+
     // Delete sources safely after all relations and stocks have been reassigned
     db.prepare(`DELETE FROM products WHERE id IN (${placeholders})`).run(...sources);
 

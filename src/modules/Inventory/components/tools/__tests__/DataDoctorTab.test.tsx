@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -11,6 +12,7 @@ vi.mock('../../../../../api/client', () => ({
     merge: vi.fn(),
   },
   ProductsAPI: {
+    getAll: vi.fn().mockResolvedValue([]),
     update: vi.fn(),
   },
   getApiBase: () => 'http://localhost:3001',
@@ -84,5 +86,43 @@ describe('INV-CLEAN-1: DataDoctorTab diagnose response envelope unwrapping', () 
     // 1 negative stock and 1 loss -> each should display '1 أخطاء'
     const errorBadges = screen.getAllByText('1 أخطاء');
     expect(errorBadges.length).toBe(2);
+  });
+
+  it('triggers barcode auto-fix with type: barcode when clicked in drill-down view', async () => {
+    const { fireEvent } = await import('@testing-library/react');
+    vi.mocked(InventoryAPI.diagnose).mockResolvedValue({
+      success: true,
+      data: {
+        negativeStock: [],
+        barcode: [{ id: 99, name: 'منتج يحتاج باركود', barcode: '' }],
+        loss: [],
+        zeroPrice: [],
+        zeroCost: [],
+        uncategorized: [],
+        missingImages: [],
+        duplicateNames: [],
+      },
+    });
+    vi.mocked(InventoryAPI.fix).mockResolvedValueOnce({ success: true });
+
+    render(<DataDoctorTab />);
+
+    await waitFor(() => {
+      expect(screen.getByText('مشاكل الباركود')).toBeDefined();
+    });
+
+    // Click on the barcode card to drill down
+    fireEvent.click(screen.getByText('مشاكل الباركود'));
+
+    // Check button exists
+    const fixButton = await screen.findByText('إصلاح وتوليد الباركودات آلياً');
+    expect(fixButton).toBeDefined();
+
+    // Click fix
+    fireEvent.click(fixButton);
+
+    await waitFor(() => {
+      expect(InventoryAPI.fix).toHaveBeenCalledWith({ type: 'barcode' });
+    });
   });
 });

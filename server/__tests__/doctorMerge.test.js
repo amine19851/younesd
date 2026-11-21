@@ -332,4 +332,65 @@ describe('POST /api/system/doctor/merge (F-10)', () => {
     // Source product deleted without foreign key failure
     expect(exists(a)).toBe(false);
   });
+
+  it('creates product_merge_redirects entry and logs audit entry on merge', async () => {
+    const target = addProduct('target_redirect', 10, 5);
+    const a = addProduct('src_redirect', 4, 2);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [a] });
+
+    expect(res.status).toBe(200);
+
+    // Verify redirect entry
+    const redirect = db.prepare('SELECT * FROM product_merge_redirects WHERE source_id = ?').get(a);
+    expect(redirect).toBeDefined();
+    expect(redirect.target_id).toBe(target);
+
+    // Verify audit log
+    const audit = db
+      .prepare("SELECT * FROM audit_logs WHERE action = 'PRODUCT_MERGE' AND entity_id = ?")
+      .get(String(target));
+    expect(audit).toBeDefined();
+  });
+
+  it('POST /api/system/doctor/fix barcode generates unique barcodes for missing and duplicate barcodes and logs audit', async () => {
+    // Drop the partial unique index to simulate legacy or corrupt duplicate barcode state
+    db.prepare('DROP INDEX IF EXISTS idx_products_unique_barcode').run();
+
+    const pMissing = addProduct('no_barcode', 1, 1);
+    db.prepare("UPDATE products SET barcode = '' WHERE id = ?").run(pMissing);
+
+    const pDup1 = addProduct('dup_barcode_1', 1, 1);
+    const pDup2 = addProduct('dup_barcode_2', 1, 1);
+    db.prepare("UPDATE products SET barcode = 'SHARED-BC-99' WHERE id = ?").run(pDup1);
+    db.prepare("UPDATE products SET barcode = 'SHARED-BC-99' WHERE id = ?").run(pDup2);
+
+    const res = await request(app)
+      .post('/api/system/doctor/fix')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Idempotency-Key', 'fix-barcode-test-1')
+      .send({ type: 'barcode' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+
+    const fixedMissing = productRow(pMissing);
+    expect(fixedMissing.barcode).toMatch(/^GEN-/);
+
+    const fixedDup1 = productRow(pDup1);
+    const fixedDup2 = productRow(pDup2);
+    expect(fixedDup1.barcode).toBe('SHARED-BC-99');
+    expect(fixedDup2.barcode).toMatch(/^GEN-/);
+
+    // Verify audit log
+    const audit = db
+      .prepare(
+        "SELECT * FROM audit_logs WHERE action = 'DATA_DOCTOR_FIX' AND entity_id = 'barcode'"
+      )
+      .get();
+    expect(audit).toBeDefined();
+  });
 });

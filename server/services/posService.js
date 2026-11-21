@@ -307,7 +307,22 @@ function createSale(payload, ctx) {
       const realCart = [];
 
       cart.forEach(item => {
-        const prod = getProduct.get(item.id);
+        let prod = getProduct.get(item.id);
+        if (!prod) {
+          try {
+            const redirect = db
+              .prepare('SELECT target_id FROM product_merge_redirects WHERE source_id = ?')
+              .get(item.id);
+            if (redirect) {
+              prod = getProduct.get(redirect.target_id);
+            }
+          } catch {
+            /* ignore redirect lookup error */
+          }
+        }
+        if (!prod && item.barcode) {
+          prod = db.prepare('SELECT * FROM products WHERE barcode = ? LIMIT 1').get(item.barcode);
+        }
         if (!prod) throw new Error(`Product ${item.id} not found`);
 
         const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
@@ -327,7 +342,19 @@ function createSale(payload, ctx) {
         if (isComposite) {
           lineBuyCents = 0; // Calculate dynamically from components
           meta.components.forEach(comp => {
-            const subProd = getProduct.get(comp.productId);
+            let subProd = getProduct.get(comp.productId);
+            if (!subProd) {
+              try {
+                const redirect = db
+                  .prepare('SELECT target_id FROM product_merge_redirects WHERE source_id = ?')
+                  .get(comp.productId);
+                if (redirect) {
+                  subProd = getProduct.get(redirect.target_id);
+                }
+              } catch {
+                /* ignore */
+              }
+            }
             if (!subProd) throw new Error(`Component ${comp.productId} not found`);
             const reqQty = comp.quantity * qty;
             const subBuyCents = requireCents(subProd, 'buyPriceCents', `مكوّن ${subProd.name}`);
