@@ -215,7 +215,12 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
   // 3. Batches (FEFO) Add/Edit/Delete
   const handleAddBatch = async (
     productId: string | number,
-    newBatchForm: { batchNo: string; expiryDate: string; qty: number }
+    newBatchForm: {
+      batchNo: string;
+      expiryDate: string;
+      qty: number;
+      location?: 'shop' | 'warehouse';
+    }
   ) => {
     if (!newBatchForm.expiryDate || newBatchForm.qty <= 0) {
       notify.warning('الرجاء إدخال تاريخ انتهاء وكمية صحيحة!');
@@ -233,15 +238,39 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       return false;
     }
 
+    const loc = newBatchForm.location || (warehouseEnabled ? 'warehouse' : 'shop');
+
+    try {
+      // 1. Try atomic direct batch upsert via backend (creates stock_ledger DOC-BATCH entry)
+      const res = await ProductsAPI.addBatch(productId, {
+        batchNo,
+        expiryDate: newBatchForm.expiryDate,
+        qty: newBatchForm.qty,
+        cost: p.buyPrice || 0,
+        location: loc,
+      });
+
+      if (res && res.product) {
+        await upsertProduct(res.product);
+        return true;
+      }
+    } catch (apiErr) {
+      logger.warn(
+        'Direct batch API failed or offline, falling back to local/optimistic update:',
+        apiErr
+      );
+    }
+
     updatedBatches.push({
       batchNo,
       expiryDate: newBatchForm.expiryDate,
       qty: newBatchForm.qty,
+      location: loc,
     });
 
     const updated = {
       ...p,
-      ...(warehouseEnabled
+      ...(loc === 'warehouse'
         ? { warehouseStock: p.warehouseStock + newBatchForm.qty }
         : { shopStock: p.shopStock + newBatchForm.qty }),
       expiryBatches: updatedBatches,
@@ -249,12 +278,14 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 
     const total = updated.warehouseStock + updated.shopStock;
     const threshold = getProductThreshold(p);
-    updated.status = total === 0 ? 'out' : total <= threshold ? 'low' : 'good';
+    updated.status = total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
 
     try {
       const res = await ProductsAPI.update(productId, updated);
       if (res && res.product) {
         await upsertProduct(res.product);
+      } else {
+        await upsertProduct(updated);
       }
       return true;
     } catch (err) {
@@ -282,28 +313,31 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     const targetBatch = updatedBatches[index];
     if (!targetBatch) return false;
 
+    try {
+      // 1. Try atomic direct batch deletion via backend
+      const res = await ProductsAPI.deleteBatch(
+        productId,
+        targetBatch.batchNo,
+        targetBatch.location as 'shop' | 'warehouse' | undefined
+      );
+      if (res && res.product) {
+        await upsertProduct(res.product);
+        return true;
+      }
+    } catch (apiErr) {
+      logger.warn('Direct delete batch API failed or offline, falling back:', apiErr);
+    }
+
     const deletedQty = targetBatch.qty;
     updatedBatches.splice(index, 1);
 
     let newWarehouseStock = p.warehouseStock;
     let newShopStock = p.shopStock;
 
-    if (warehouseEnabled) {
-      if (newWarehouseStock >= deletedQty) {
-        newWarehouseStock -= deletedQty;
-      } else {
-        const remainder = deletedQty - newWarehouseStock;
-        newWarehouseStock = 0;
-        newShopStock = Math.max(0, newShopStock - remainder);
-      }
+    if (targetBatch.location === 'warehouse' || (warehouseEnabled && !targetBatch.location)) {
+      newWarehouseStock = Math.max(0, newWarehouseStock - deletedQty);
     } else {
-      if (newShopStock >= deletedQty) {
-        newShopStock -= deletedQty;
-      } else {
-        const remainder = deletedQty - newShopStock;
-        newShopStock = 0;
-        newWarehouseStock = Math.max(0, newWarehouseStock - remainder);
-      }
+      newShopStock = Math.max(0, newShopStock - deletedQty);
     }
 
     const updated = {
@@ -315,12 +349,14 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 
     const total = updated.warehouseStock + updated.shopStock;
     const threshold = getProductThreshold(p);
-    updated.status = total === 0 ? 'out' : total <= threshold ? 'low' : 'good';
+    updated.status = total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
 
     try {
       const res = await ProductsAPI.update(productId, updated);
       if (res && res.product) {
         await upsertProduct(res.product);
+      } else {
+        await upsertProduct(updated);
       }
       return true;
     } catch (err) {
@@ -340,13 +376,18 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     ).length;
 
     const today = new Date();
+    today.setHours(0, 0, 0, 0);
     const thirtyDaysFromNow = new Date();
+    thirtyDaysFromNow.setHours(23, 59, 59, 999);
     thirtyDaysFromNow.setDate(today.getDate() + 30);
 
     let nearExpiryCount = 0;
     products.forEach((p: Product) => {
       p.expiryBatches?.forEach(b => {
-        const expDate = new Date(b.expiryDate);
+        if (!b.expiryDate) return;
+        const [y, m, d] = b.expiryDate.split('-').map(Number);
+        const expDate =
+          y && m && d ? new Date(y, m - 1, d, 23, 59, 59, 999) : new Date(b.expiryDate);
         if (expDate <= thirtyDaysFromNow && b.qty > 0) {
           nearExpiryCount++;
         }
@@ -372,10 +413,13 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     products.forEach((p: Product) => {
       if (p.expiryBatches) {
         p.expiryBatches.forEach(b => {
+          if (!b.expiryDate) return;
           const today = new Date();
-          const exp = new Date(b.expiryDate);
+          today.setHours(0, 0, 0, 0);
+          const [y, m, d] = b.expiryDate.split('-').map(Number);
+          const exp = y && m && d ? new Date(y, m - 1, d, 0, 0, 0, 0) : new Date(b.expiryDate);
           const diffTime = exp.getTime() - today.getTime();
-          const daysLeft = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          const daysLeft = Math.round(diffTime / 86400000);
 
           let status: 'expired' | 'critical' | 'warning' | 'safe' = 'safe';
           if (daysLeft <= 0) status = 'expired';
@@ -396,7 +440,9 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       }
     });
 
-    return list.sort((a, b) => new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime());
+    return list.sort(
+      (a, b) => (Date.parse(a.expiryDate) || Infinity) - (Date.parse(b.expiryDate) || Infinity)
+    );
   }, [products]);
 
   return {

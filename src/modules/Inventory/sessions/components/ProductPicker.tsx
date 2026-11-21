@@ -50,7 +50,7 @@ export const ProductPicker: React.FC = () => {
       const matched = findProductByBarcode(scannedCode);
       if (matched) {
         posSounds.playAdd();
-        addProduct(matched);
+        addProduct(matched, { isScan: true });
         setSearchTerm('');
       } else {
         posSounds.playError();
@@ -85,7 +85,7 @@ export const ProductPicker: React.FC = () => {
         const localMatch =
           products.find(p => String(p.id) === String(detail.id)) || (detail as Product);
         posSounds.playAdd();
-        addProduct(localMatch);
+        addProduct(localMatch, { isScan: true });
         setSearchTerm('');
         return;
       }
@@ -102,7 +102,7 @@ export const ProductPicker: React.FC = () => {
     if (searchTerm && products.length > 0) {
       const exactMatch = findProductByBarcode(searchTerm);
       if (exactMatch) {
-        addProduct(exactMatch);
+        addProduct(exactMatch, { isScan: true });
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setSearchTerm('');
       }
@@ -178,7 +178,7 @@ export const ProductPicker: React.FC = () => {
             <button
               key={product.id}
               onClick={() => {
-                addProduct(product);
+                addProduct(product, { isScan: false });
                 setSearchTerm('');
                 inputRef.current?.focus();
               }}

@@ -98,6 +98,11 @@ describe('POST /api/system/doctor/merge (F-10)', () => {
   });
 
   beforeEach(() => {
+    try {
+      db.prepare('DELETE FROM product_batches').run();
+    } catch {
+      /* ignore */
+    }
     db.prepare('DELETE FROM products').run();
   });
 
@@ -290,5 +295,41 @@ describe('POST /api/system/doctor/merge (F-10)', () => {
       .all(target);
     expect(reassignedBatches.length).toBe(1);
     expect(reassignedBatches[0].batchNumber).toBe('BATCH-DUP-1');
+  });
+
+  it('consolidates conflicting batches sharing the same batchNumber and location without foreign key error', async () => {
+    const target = addProduct('target_conflict', 5, 5);
+    const a = addProduct('dup_conflict', 2, 2);
+
+    // Target batch with BATCH-SHARED in shop
+    db.prepare(
+      `INSERT INTO product_batches (productId, batchNumber, expiryDate, location, quantityCents, costCents, createdAt)
+       VALUES (?, 'BATCH-SHARED', '2028-12-31', 'shop', 500, 10000, datetime('now'))`
+    ).run(target);
+
+    // Source batch with SAME BATCH-SHARED in shop
+    db.prepare(
+      `INSERT INTO product_batches (productId, batchNumber, expiryDate, location, quantityCents, costCents, createdAt)
+       VALUES (?, 'BATCH-SHARED', '2028-12-31', 'shop', 300, 10000, datetime('now'))`
+    ).run(a);
+
+    const res = await request(app)
+      .post(MERGE_URL)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ targetProductId: target, sourceProductIds: [a] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+
+    // Batch quantity should be consolidated: 500 + 300 = 800
+    const targetBatches = db
+      .prepare('SELECT * FROM product_batches WHERE productId = ?')
+      .all(target);
+    expect(targetBatches.length).toBe(1);
+    expect(targetBatches[0].batchNumber).toBe('BATCH-SHARED');
+    expect(targetBatches[0].quantityCents).toBe(800);
+
+    // Source product deleted without foreign key failure
+    expect(exists(a)).toBe(false);
   });
 });

@@ -19,9 +19,10 @@ export function computeAdjustment({
   countedWarehouse,
   unitCost,
 }: AdjustmentInput): AdjustmentResult {
-  const diffShop = countedShop - oldShop;
-  const diffWarehouse = countedWarehouse - oldWarehouse;
-  const valueDiff = (diffShop + diffWarehouse) * unitCost;
+  const diffShop = Number((countedShop - oldShop).toFixed(3));
+  const diffWarehouse = Number((countedWarehouse - oldWarehouse).toFixed(3));
+  const totalDiff = Number((diffShop + diffWarehouse).toFixed(3));
+  const valueDiff = Math.round(totalDiff * unitCost);
 
   return {
     diffShop,

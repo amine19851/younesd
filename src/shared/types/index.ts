@@ -22,7 +22,13 @@ export interface Product {
   wholesalePriceCents?: number;
   semiWholesalePrice?: number;
   semiWholesalePriceCents?: number;
-  expiryBatches?: { batchNo: string; qty: number; expiryDate: string }[];
+  expiryBatches?: {
+    batchNo: string;
+    qty: number;
+    expiryDate: string;
+    location?: 'shop' | 'warehouse' | string;
+    cost?: number;
+  }[];
   metadata?: unknown;
   status?: string;
   imageUrl?: string;

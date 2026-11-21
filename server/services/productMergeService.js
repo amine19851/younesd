@@ -178,7 +178,41 @@ function mergeProducts(db, params = {}) {
       /* ignore */
     }
 
-    safeReassign('product_batches', 'productId');
+    try {
+      const batchesTable = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = 'product_batches'")
+        .get();
+      if (batchesTable) {
+        for (const srcId of sources) {
+          const srcBatches = db
+            .prepare('SELECT rowid, * FROM product_batches WHERE productId = ?')
+            .all(srcId);
+          for (const b of srcBatches) {
+            const loc = b.location || 'shop';
+            const existingTargetBatch = db
+              .prepare(
+                'SELECT rowid, * FROM product_batches WHERE productId = ? AND batchNumber = ? AND location = ?'
+              )
+              .get(target, b.batchNumber, loc);
+
+            if (existingTargetBatch) {
+              db.prepare(
+                'UPDATE product_batches SET quantityCents = quantityCents + ? WHERE rowid = ?'
+              ).run(b.quantityCents || 0, existingTargetBatch.rowid);
+              db.prepare('DELETE FROM product_batches WHERE rowid = ?').run(b.rowid);
+            } else {
+              db.prepare('UPDATE product_batches SET productId = ? WHERE rowid = ?').run(
+                target,
+                b.rowid
+              );
+            }
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+
     safeReassign('document_items', 'product_id');
     safeReassign('inventory_adjustments', 'productId');
     safeReassign('supplier_invoice_items', 'productId');

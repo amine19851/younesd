@@ -10,22 +10,22 @@ interface Props {
 
 export const NewSessionHeader = ({ onSessionComplete }: Props) => {
   const draft = useNewSessionStore((state: NewSessionState) => state.draft);
-  const startSession = useNewSessionStore((state: NewSessionState) => state.startSession);
+  const initDraft = useNewSessionStore((state: NewSessionState) => state.initDraft);
   const setReason = useNewSessionStore((state: NewSessionState) => state.setReason);
   const submitSession = useNewSessionStore((state: NewSessionState) => state.submitSession);
   const user = useStore(state => state.currentUser);
 
   const [inputReason, setInputReason] = useState('');
 
-  // Auto-start session if none exists
+  // Auto-init session draft if none in memory (restores active unfinished draft or starts fresh)
   useEffect(() => {
     if (!draft) {
-      startSession(user?.fullName || 'unknown', 'جرد دوري');
+      initDraft(user?.fullName || 'unknown', 'جرد دوري');
     } else {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setInputReason(draft.reason);
     }
-  }, [draft, startSession, user]);
+  }, [draft, initDraft, user]);
 
   const handleReasonBlur = () => {
     if (inputReason !== draft?.reason) {

@@ -144,6 +144,28 @@ export const ProductsAPI = {
     apiFetch<unknown>('/api/products/bulk-auto-categorize', { method: 'POST' }),
   getImage: (id: string | number) =>
     apiFetch<{ success: boolean; imageUrl: string }>(`/api/products/${id}/image`),
+  addBatch: (
+    id: string | number,
+    batchData: {
+      batchNo: string;
+      expiryDate: string;
+      qty: number;
+      cost?: number;
+      location?: 'shop' | 'warehouse';
+    }
+  ) =>
+    apiFetch<{ success: boolean; batches: unknown[]; product: Product }>(
+      `/api/products/${id}/batches`,
+      {
+        method: 'POST',
+        body: JSON.stringify(batchData),
+      }
+    ),
+  deleteBatch: (id: string | number, batchNo: string, location?: 'shop' | 'warehouse') =>
+    apiFetch<{ success: boolean; batches: unknown[]; product: Product }>(
+      `/api/products/${id}/batches/${encodeURIComponent(batchNo)}${location ? `?location=${encodeURIComponent(location)}` : ''}`,
+      { method: 'DELETE' }
+    ),
 };
 
 export const InventoryAPI = {
