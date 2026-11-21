@@ -161,9 +161,16 @@ interface ProductFormProps {
   onClose: () => void;
   productId?: string | number | null;
   lang?: 'ar' | 'fr';
+  onOpenStockOperations?: (productId?: string | number | null) => void;
 }
 
-export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: ProductFormProps) {
+export function ProductForm({
+  isOpen,
+  onClose,
+  productId,
+  lang: _lang = 'ar',
+  onOpenStockOperations,
+}: ProductFormProps) {
   const products = useStore((state: AppState) => state.products);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
 
@@ -488,11 +495,26 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
         return;
       }
 
+      const updatedExpiryBatches = normalizedFormData.expiryDate
+        ? [
+            {
+              batchNo:
+                normalizedFormData.batchNo ||
+                existing.expiryBatches?.[0]?.batchNo ||
+                `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+              qty: totalStock,
+              expiryDate: normalizedFormData.expiryDate,
+            },
+            ...(existing.expiryBatches?.slice(1) || []),
+          ]
+        : existing.expiryBatches || [];
+
       const updated = {
         ...existing,
         ...normalizedFormData,
         creditPrice: normalizedFormData.creditPrice,
         creditPriceCents: normalizedFormData.creditPriceCents,
+        expiryBatches: updatedExpiryBatches,
         metadata: {
           ...toProductMetadata(existing.metadata),
           additionalBarcodes: normalizedFormData.additionalBarcodes,
@@ -975,37 +997,43 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
                   )}
                 </div>
 
-                {/* ── Section: تواريخ وصلاحية (منتج جديد فقط) ── */}
-                {!productId && (
-                  <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-                    <div className="flex items-center gap-3 pb-3 border-b border-slate-50">
-                      <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-sm font-black">
-                        📅
-                      </div>
-                      <h3 className="font-bold text-slate-800">تواريخ وصلاحية</h3>
+                {/* ── Section: تواريخ وصلاحية ── */}
+                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50">
+                    <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-sm font-black">
+                      📅
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <FieldLabel optional>تاريخ الصلاحية</FieldLabel>
-                        <input
-                          type="date"
-                          value={formData.expiryDate}
-                          onChange={e => setFormData({ ...formData, expiryDate: e.target.value })}
-                          className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all text-sm"
-                        />
-                      </div>
-                      <div>
-                        <FieldLabel>رقم الدفعة</FieldLabel>
-                        <input
-                          type="text"
-                          disabled
-                          value={formData.batchNo}
-                          className="w-full px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-slate-400 font-mono text-sm cursor-not-allowed"
-                        />
-                      </div>
+                    <div>
+                      <h3 className="font-bold text-slate-800">تواريخ وصلاحية</h3>
+                      {productId && (
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          تعديل تاريخ الانتهاء ورقم الدفعة
+                        </p>
+                      )}
                     </div>
                   </div>
-                )}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <FieldLabel optional>تاريخ الصلاحية</FieldLabel>
+                      <input
+                        type="date"
+                        value={formData.expiryDate}
+                        onChange={e => setFormData({ ...formData, expiryDate: e.target.value })}
+                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all text-sm"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel optional>رقم الدفعة</FieldLabel>
+                      <input
+                        type="text"
+                        value={formData.batchNo}
+                        onChange={e => setFormData({ ...formData, batchNo: e.target.value })}
+                        placeholder="رقم الدفعة..."
+                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-slate-800 font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* ═══════════ العمود الأيسر ═══════════ */}
@@ -1252,6 +1280,23 @@ export function ProductForm({ isOpen, onClose, productId, lang: _lang = 'ar' }: 
                       />
                     </div>
                   </div>
+
+                  {productId && (
+                    <div className="flex items-center justify-between p-3 rounded-xl bg-amber-50/70 border border-amber-200/60 text-xs">
+                      <span className="text-amber-800 font-medium">
+                        تعديل أرصدة المخزون يتم رسمياً عبر عمليات الجرد والتسوية لضمان دقة الدفاتر.
+                      </span>
+                      {onOpenStockOperations && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenStockOperations(productId)}
+                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-bold rounded-lg transition-all flex items-center gap-1 shrink-0 shadow-sm"
+                        >
+                          تسوية الرصيد ↗
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   <div>
                     <FieldLabel>حد التنبيه (أدنى مستوى)</FieldLabel>

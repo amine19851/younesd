@@ -319,6 +319,10 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         isOpen={isProductFormOpen}
         onClose={() => setIsProductFormOpen(false)}
         productId={editingProductId}
+        onOpenStockOperations={() => {
+          setIsProductFormOpen(false);
+          setActiveTab('operations');
+        }}
       />
 
       {/* Add Batch Mini Modal */}
