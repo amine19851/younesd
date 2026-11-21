@@ -1,8 +1,18 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { QuickEditProductModal } from '../QuickEditProductModal';
 import type { Product } from '../../../../../shared/types';
+import { notify } from '../../../../../shared/notify';
+
+vi.mock('../../../../../shared/notify', () => ({
+  notify: {
+    warning: vi.fn(),
+    error: vi.fn(),
+    success: vi.fn(),
+    confirm: vi.fn().mockResolvedValue(true),
+  },
+}));
 
 const mockProduct: Product = {
   id: 'prod-1',
@@ -21,6 +31,9 @@ const mockProduct: Product = {
 };
 
 describe('QuickEditProductModal Smoke Test', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
   it('renders correctly and handles all inputs and branches', async () => {
     const onClose = vi.fn();
     const onSave = vi.fn();
@@ -199,5 +212,45 @@ describe('QuickEditProductModal Smoke Test', () => {
     act(() => {
       useStore.setState({ products: [] });
     });
+  });
+
+  it('Phase 3: closes without confirmation when untouched', () => {
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <QuickEditProductModal product={mockProduct} onClose={onClose} onSave={vi.fn()} />
+    );
+
+    const cancelBtn = screen.getByRole('button', { name: 'إلغاء' });
+    fireEvent.click(cancelBtn);
+
+    expect(onClose).toHaveBeenCalled();
+    expect(notify.confirm).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('Phase 3: warns before closing when dirty and confirms cancellation', async () => {
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <QuickEditProductModal product={mockProduct} onClose={onClose} onSave={vi.fn()} />
+    );
+
+    const nameInput = screen.getByDisplayValue('Test Product');
+    fireEvent.change(nameInput, { target: { value: 'Modified Name', name: 'name' } });
+
+    vi.mocked(notify.confirm).mockResolvedValueOnce(false);
+    const cancelBtn = screen.getByRole('button', { name: 'إلغاء' });
+    await act(async () => {
+      fireEvent.click(cancelBtn);
+    });
+
+    expect(notify.confirm).toHaveBeenCalledWith(expect.stringContaining('توجد تعديلات غير محفوظة'));
+    expect(onClose).not.toHaveBeenCalled();
+
+    vi.mocked(notify.confirm).mockResolvedValueOnce(true);
+    await act(async () => {
+      fireEvent.click(cancelBtn);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
   });
 });

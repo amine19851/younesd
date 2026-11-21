@@ -3,6 +3,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { ProductForm } from '../ProductForm';
 import type { Product } from '../../../../shared/types';
+import { notify } from '../../../../shared/notify';
+
+vi.mock('../../../../shared/notify', () => ({
+  notify: {
+    warning: vi.fn(),
+    error: vi.fn(),
+    success: vi.fn(),
+    confirm: vi.fn().mockResolvedValue(true),
+  },
+}));
 
 const mockProducts: Product[] = [];
 const mockUpsert = vi.fn();
@@ -97,7 +107,9 @@ describe('ProductForm Smoke Test', () => {
     const closeButton =
       document.querySelector('button.lucide-x') || document.querySelector('button[type="button"]');
     if (closeButton) {
-      fireEvent.click(closeButton);
+      await act(async () => {
+        fireEvent.click(closeButton);
+      });
       expect(onClose).toHaveBeenCalled();
     }
   });
@@ -341,5 +353,50 @@ describe('ProductForm Smoke Test', () => {
     const semiLabel = screen.getByText(/^نصف جملة$/i);
     const semiInput = semiLabel.nextElementSibling?.querySelector('input') as HTMLInputElement;
     expect(semiInput.value).toBe('195'); // 200 * 0.97 = 194 -> rounded to 5 = 195
+  });
+
+  it('Phase 3: closes immediately on Escape when form has no changes', () => {
+    const onClose = vi.fn();
+    render(<ProductForm isOpen={true} onClose={onClose} />);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalled();
+    expect(notify.confirm).not.toHaveBeenCalled();
+  });
+
+  it('Phase 3: warns on Escape or backdrop click when form is dirty and respects confirmation', async () => {
+    const onClose = vi.fn();
+    render(<ProductForm isOpen={true} onClose={onClose} />);
+
+    // Make dirty by typing in name input
+    const nameInput = screen.getByPlaceholderText(/عصير برتقال/i);
+    fireEvent.change(nameInput, { target: { value: 'منتج معدل' } });
+
+    // When confirm resolves false (user cancels exit)
+    vi.mocked(notify.confirm).mockResolvedValueOnce(false);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(notify.confirm).toHaveBeenCalledWith(expect.stringContaining('توجد تعديلات غير محفوظة'));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // When confirm resolves true (user agrees to discard)
+    vi.mocked(notify.confirm).mockResolvedValueOnce(true);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Phase 3: includes dark mode classes on container, inputs and sections', () => {
+    const { container } = render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    // Check dark class presence on modal container
+    const modalContainer = container.querySelector('.dark\\:bg-slate-900');
+    expect(modalContainer).not.toBeNull();
+
+    // Check dark class on inputs
+    const inputs = container.querySelectorAll('input.dark\\:bg-slate-800');
+    expect(inputs.length).toBeGreaterThan(0);
   });
 });

@@ -48,9 +48,11 @@ interface QuickEditProductModalProps {
 // ─── Components ────────────────────────────────────────────────────────────
 
 const FieldLabel = ({ children, optional }: { children: React.ReactNode; optional?: boolean }) => (
-  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">
     {children}
-    {optional && <span className="font-normal text-slate-400 normal-case">(اختياري)</span>}
+    {optional && (
+      <span className="font-normal text-slate-400 dark:text-slate-500 normal-case">(اختياري)</span>
+    )}
   </label>
 );
 
@@ -61,7 +63,7 @@ const TextInput = ({
   <input
     {...props}
     className={[
-      'w-full bg-slate-50/50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-800 focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 outline-none transition-all',
+      'w-full bg-slate-50/50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-400 dark:focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 outline-none transition-all',
       monospace && 'font-mono',
     ]
       .filter(Boolean)
@@ -76,9 +78,9 @@ const PriceInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
       min="0"
       step="0.01"
       {...props}
-      className="w-full bg-slate-50/50 border border-slate-200 rounded-xl px-3.5 py-2.5 pe-12 text-sm text-slate-800 focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 outline-none transition-all"
+      className="w-full bg-slate-50/50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 pe-12 text-sm text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-400 dark:focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 outline-none transition-all"
     />
-    <span className="absolute end-0 top-0 bottom-0 flex items-center px-3 text-xs font-bold text-slate-400 border-s border-slate-200 bg-slate-100/50 rounded-e-xl pointer-events-none">
+    <span className="absolute end-0 top-0 bottom-0 flex items-center px-3 text-xs font-bold text-slate-400 dark:text-slate-400 border-s border-slate-200 dark:border-slate-700 bg-slate-100/50 dark:bg-slate-750 rounded-e-xl pointer-events-none">
       دج
     </span>
   </div>
@@ -92,7 +94,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
   const canEdit =
     !currentUser || currentUser.role?.name === 'admin' || currentUser.role?.name === 'manager';
   const [newBarcode, setNewBarcode] = useState('');
-  const [formData, setFormData] = useState<QuickEditFormData>({
+  const [initialData] = useState<QuickEditFormData>(() => ({
     name: product.name,
     category: product.category || '',
     barcode: product.barcode || '',
@@ -102,7 +104,24 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
     semiWholesalePrice: product.semiWholesalePrice || '',
     creditPrice: product.creditPrice || '',
     additionalBarcodes: getAdditionalBarcodes(product.metadata),
-  });
+  }));
+  const [formData, setFormData] = useState<QuickEditFormData>(initialData);
+
+  const isDirty = React.useMemo(() => {
+    return JSON.stringify(formData) !== JSON.stringify(initialData);
+  }, [formData, initialData]);
+
+  const handleSafeClose = () => {
+    if (isDirty) {
+      void notify
+        .confirm('هل أنت متأكد من الإغلاق؟ توجد تعديلات غير محفوظة ستفقد.')
+        .then(confirmed => {
+          if (confirmed) onClose();
+        });
+      return;
+    }
+    onClose();
+  };
 
   const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
@@ -179,16 +198,18 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
   return (
     <Modal
       isOpen={true}
-      onClose={onClose}
+      onClose={handleSafeClose}
       maxWidth="max-w-md"
       title={
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100/80">
+          <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-100/80 dark:border-indigo-900/50">
             <Edit3 className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-black leading-tight text-slate-800">تعديل سريع</h2>
-            <p className="text-xs text-slate-400 font-bold mt-0.5 truncate max-w-[250px]">
+            <h2 className="text-lg font-black leading-tight text-slate-800 dark:text-slate-100">
+              تعديل سريع
+            </h2>
+            <p className="text-xs text-slate-400 dark:text-slate-400 font-bold mt-0.5 truncate max-w-[250px]">
               {product.name}
             </p>
           </div>
@@ -199,15 +220,15 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
       <div className="flex-1 overflow-y-auto p-5">
         <form id="quick-edit-form" onSubmit={handleSubmit} className="space-y-5">
           {!canEdit && (
-            <div className="flex items-center gap-2.5 p-3 bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold rounded-xl">
-              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+            <div className="flex items-center gap-2.5 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs font-bold rounded-xl">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <span>تنبيه: تعديل بيانات وأسعار المنتجات يتطلب صلاحية المدير أو المشرف.</span>
             </div>
           )}
 
           {/* Section 1: Info */}
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-indigo-600 font-bold border-b border-slate-100 pb-2">
+            <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-bold border-b border-slate-100 dark:border-slate-800 pb-2">
               <Package className="w-4 h-4" /> <span>المعلومات الأساسية</span>
             </div>
             <div>
@@ -228,7 +249,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
                   <button
                     type="button"
                     onClick={handleAutoBarcode}
-                    className="px-3 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100 hover:bg-indigo-100 transition-colors shrink-0"
+                    className="px-3 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-100 dark:border-indigo-900/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/80 transition-colors shrink-0"
                     title="توليد باركود تلقائي"
                   >
                     <Wand2 className="w-4 h-4" />
@@ -240,7 +261,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
 
           {/* Section 2: Prices */}
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-emerald-600 font-bold border-b border-slate-100 pb-2 pt-2">
+            <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold border-b border-slate-100 dark:border-slate-800 pb-2 pt-2">
               <DollarSign className="w-4 h-4" /> <span>الأسعار</span>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -251,7 +272,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
                   value={formData.sellPrice}
                   onChange={handlePriceChange}
                   required
-                  className="!border-emerald-200 !bg-emerald-50 focus:!ring-emerald-100 font-bold text-emerald-700"
+                  className="!border-emerald-200 dark:!border-emerald-800/80 !bg-emerald-50 dark:!bg-emerald-950/30 focus:!ring-emerald-100 dark:focus:!ring-emerald-900/40 font-bold text-emerald-700 dark:text-emerald-400"
                 />
               </div>
               <div>
@@ -261,7 +282,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
                   value={formData.buyPrice}
                   onChange={handlePriceChange}
                   required
-                  className="!border-rose-200 !bg-rose-50 text-rose-700"
+                  className="!border-rose-200 dark:!border-rose-800/80 !bg-rose-50 dark:!bg-rose-950/30 text-rose-700 dark:text-rose-400"
                 />
               </div>
             </div>
@@ -308,7 +329,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
               <button
                 type="button"
                 onClick={addBarcode}
-                className="px-3 bg-slate-100 text-slate-600 rounded-xl hover:bg-slate-200 transition-colors"
+                className="px-3 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -318,7 +339,7 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
                 {formData.additionalBarcodes.map(b => (
                   <div
                     key={b}
-                    className="flex items-center gap-1.5 bg-slate-100 px-2 py-1 rounded-lg text-xs font-mono"
+                    className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 px-2 py-1 rounded-lg text-xs font-mono"
                   >
                     {b}{' '}
                     <button
@@ -342,19 +363,19 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
       </div>
 
       {/* Footer */}
-      <div className="p-4 border-t border-slate-100 bg-slate-50 flex gap-3">
+      <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex gap-3">
         <button
           type="submit"
           form="quick-edit-form"
           disabled={!canEdit}
-          className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 rounded-xl font-bold shadow-md shadow-indigo-200 transition-all active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 rounded-xl font-bold shadow-md shadow-indigo-200 dark:shadow-none transition-all active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Save className="w-4 h-4" /> حفظ التعديلات
         </button>
         <button
           type="button"
-          onClick={onClose}
-          className="px-5 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-xl font-bold hover:bg-slate-50 active:scale-[0.98] transition-all"
+          onClick={handleSafeClose}
+          className="px-5 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl font-bold hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-[0.98] transition-all"
         >
           إلغاء
         </button>
