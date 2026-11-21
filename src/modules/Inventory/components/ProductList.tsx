@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Search,
   Filter,
@@ -15,6 +15,7 @@ import {
   ArrowUpDown,
   Camera,
   Tag,
+  Loader2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventory } from '../hooks/useInventory';
@@ -57,6 +58,7 @@ export function ProductList({
   const [editingCell, setEditingCell] = useState<{ id: string | number; field: string } | null>(
     null
   );
+  const [savingCell, setSavingCell] = useState<{ id: string | number; field: string } | null>(null);
   const [editValue, setEditValue] = useState<string>('');
 
   const [adjustingProduct, setAdjustingProduct] = useState<Product | null>(null);
@@ -279,10 +281,30 @@ export function ProductList({
     currentPage * itemsPerPage
   );
 
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const commitCellEdit = (id: string | number, field: string, val: string) => {
+    setEditingCell(null);
+    const result = saveCellEdit(id, field, val);
+    if (result && typeof (result as Promise<unknown>)?.then === 'function') {
+      setSavingCell({ id, field });
+      (result as Promise<unknown>).finally(() => {
+        if (isMountedRef.current) {
+          setSavingCell(null);
+        }
+      });
+    }
+  };
+
   const handleSpreadsheetKeyDown = (e: React.KeyboardEvent, id: string | number, field: string) => {
     if (e.key === 'Enter') {
-      saveCellEdit(id, field, editValue);
-      setEditingCell(null);
+      commitCellEdit(id, field, editValue);
     } else if (e.key === 'Escape') {
       setEditingCell(null);
     }
@@ -293,7 +315,11 @@ export function ProductList({
     return (
       <div
         onClick={() => setAdjustingProduct(p)}
-        className={`cursor-pointer px-2 py-1 rounded font-bold hover:bg-slate-100 ${p[field] <= threshold ? 'text-rose-600' : 'text-slate-800'}`}
+        className={`cursor-pointer px-2 py-1 rounded font-bold hover:bg-slate-100 dark:hover:bg-slate-800 ${
+          p[field] <= threshold
+            ? 'text-rose-600 dark:text-rose-400'
+            : 'text-slate-800 dark:text-slate-200'
+        }`}
         title="تسوية الجرد"
       >
         {p[field]}
@@ -304,6 +330,19 @@ export function ProductList({
   const renderPriceCell = (p: Product, field: 'buyPrice' | 'sellPrice' | 'wholesalePrice') => {
     const isPriceField = ['buyPrice', 'sellPrice', 'wholesalePrice'].includes(field);
     const isEditing = editingCell?.id === p.id && editingCell?.field === field;
+    const isSaving = savingCell?.id === p.id && savingCell?.field === field;
+
+    if (isSaving) {
+      return (
+        <div
+          data-testid="cell-saving-indicator"
+          className="inline-flex items-center justify-center gap-1.5 px-2 py-1 text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 rounded border border-indigo-200 dark:border-indigo-800"
+        >
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>جاري الحفظ...</span>
+        </div>
+      );
+    }
 
     if (isEditing) {
       return (
@@ -315,11 +354,10 @@ export function ProductList({
             handleSpreadsheetKeyDown(e, p.id, field)
           }
           onBlur={() => {
-            saveCellEdit(p.id, field, editValue);
-            setEditingCell(null);
+            commitCellEdit(p.id, field, editValue);
           }}
           autoFocus
-          className="w-24 px-2 py-1 border-2 border-emerald-500 rounded text-center outline-none"
+          className="w-24 px-2 py-1 border-2 border-emerald-500 rounded text-center outline-none bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
         />
       );
     }
@@ -332,7 +370,7 @@ export function ProductList({
           setEditingCell({ id: p.id, field });
           setEditValue(String(displayValue ?? ''));
         }}
-        className="cursor-text px-2 py-1 rounded font-bold hover:bg-slate-100 text-slate-700"
+        className="cursor-text px-2 py-1 rounded font-bold hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
       >
         {displayValue.toLocaleString('en-US')}
         {isPriceField ? 'دج' : ''}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { ProductList } from '../ProductList';
 import type { Product } from '../../../../shared/types';
 import * as exportUtils from '../../utils/exportProductsCsv';
@@ -381,5 +381,45 @@ describe('ProductList Component', () => {
       const idx = mockProducts.findIndex(p => p.id === 'prod-out-1');
       if (idx !== -1) mockProducts.splice(idx, 1);
     }
+  });
+
+  it('Phase 3: displays saving indicator while cell edit is in-flight', async () => {
+    let resolveSave: (val: boolean) => void = () => {};
+    mockSaveCellEdit.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolveSave = resolve;
+        })
+    );
+
+    render(
+      <ProductList
+        onEditProduct={mockOnEditProduct}
+        onDeleteProduct={mockOnDeleteProduct}
+        onAddBatch={mockOnAddBatch}
+      />
+    );
+
+    const priceCell = screen.getByText('100دج');
+    fireEvent.click(priceCell);
+
+    const input = screen.getByDisplayValue('100');
+    fireEvent.change(input, { target: { value: '120' } });
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+
+    // While saving is in progress, indicator should be rendered
+    expect(screen.getByTestId('cell-saving-indicator')).toBeDefined();
+    expect(screen.getByText('جاري الحفظ...')).toBeDefined();
+
+    // Now resolve saveCellEdit
+    await act(async () => {
+      resolveSave(true);
+    });
+
+    // Indicator should be gone
+    expect(screen.queryByTestId('cell-saving-indicator')).toBeNull();
   });
 });

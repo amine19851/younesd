@@ -1,5 +1,5 @@
 import { logger } from '../../../shared/utils/logger';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { X, Sparkles, Plus, Trash2, Loader2, Upload, AlertTriangle } from 'lucide-react';
 import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -104,10 +104,14 @@ const FieldLabel = ({
   required?: boolean;
   optional?: boolean;
 }) => (
-  <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+  <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
     {children}
     {required && <span className="text-rose-500 mr-1">*</span>}
-    {optional && <span className="text-[10px] font-normal text-slate-400 mr-1">(اختياري)</span>}
+    {optional && (
+      <span className="text-[10px] font-normal text-slate-400 dark:text-slate-500 mr-1">
+        (اختياري)
+      </span>
+    )}
   </label>
 );
 
@@ -139,16 +143,16 @@ const PriceField = ({
       onMouseUp={onMouseUp}
       onBlur={onBlur}
       className={[
-        'w-full px-4 py-2.5 pe-14 bg-white border border-slate-200 rounded-xl text-sm',
+        'w-full px-4 py-2.5 pe-14 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-sm',
         'outline-none transition-all duration-200',
-        'focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 focus:shadow-sm',
+        'focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:shadow-sm',
         'font-semibold',
         className,
       ]
         .filter(Boolean)
         .join(' ')}
     />
-    <span className="absolute end-0 top-0 bottom-0 flex items-center px-3 text-xs font-bold text-slate-400 border-s border-slate-200 rounded-e-xl bg-slate-50 pointer-events-none">
+    <span className="absolute end-0 top-0 bottom-0 flex items-center px-3 text-xs font-bold text-slate-400 dark:text-slate-400 border-s border-slate-200 dark:border-slate-700 rounded-e-xl bg-slate-50 dark:bg-slate-800 pointer-events-none">
       دج
     </span>
   </div>
@@ -318,10 +322,13 @@ export function ProductForm({
         : 'good';
 
   const lastInitKeyRef = useRef<string | null>(null);
+  const [initialData, setInitialData] = useState<ProductFormData | null>(null);
 
   useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect */
     if (!isOpen) {
       lastInitKeyRef.current = null;
+      setInitialData(null);
       return;
     }
 
@@ -331,13 +338,13 @@ export function ProductForm({
     }
     lastInitKeyRef.current = initKey;
 
-    /* eslint-disable react-hooks/set-state-in-effect */
     setIdempotencyKey(`prod-submit-${uuid()}`);
 
+    let loadedInitialData: ProductFormData;
     if (productId) {
       const p = products.find((prod: Product) => prod.id === productId);
       if (p) {
-        setFormData({
+        loadedInitialData = {
           name: p.name,
           barcode: p.barcode || '',
           additionalBarcodes: getAdditionalBarcodes(p.metadata),
@@ -361,10 +368,34 @@ export function ProductForm({
             p.expiryBatches?.[0]?.batchNo ||
             `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
           imageUrl: p.imageUrl || '',
-        });
+        };
+      } else {
+        loadedInitialData = {
+          name: '',
+          barcode: '',
+          additionalBarcodes: [],
+          isComposite: false,
+          components: [],
+          category: 'مواد أساسية',
+          unitType: 'piece',
+          unitsPerPack: 1,
+          wholesaleBarcode: '',
+          buyPrice: 0,
+          buyPriceCarton: 0,
+          sellPrice: 0,
+          creditPrice: 0,
+          wholesalePrice: 0,
+          semiWholesalePrice: 0,
+          shopStock: 0,
+          warehouseStock: 0,
+          minStock: DEFAULT_LOW_STOCK_THRESHOLD,
+          expiryDate: '',
+          batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+          imageUrl: '',
+        };
       }
     } else {
-      setFormData({
+      loadedInitialData = {
         name: '',
         barcode: '',
         additionalBarcodes: [],
@@ -386,10 +417,39 @@ export function ProductForm({
         expiryDate: '',
         batchNo: `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
         imageUrl: '',
-      });
+      };
     }
+    setFormData(loadedInitialData);
+    setInitialData(loadedInitialData);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [isOpen, productId, products]);
+
+  const isDirty = useMemo(() => {
+    if (!initialData) return false;
+    return JSON.stringify(formData) !== JSON.stringify(initialData);
+  }, [formData, initialData]);
+
+  const handleSafeClose = React.useCallback(async () => {
+    if (isDirty) {
+      const confirmed = await notify.confirm(
+        'هل أنت متأكد من الإغلاق؟ توجد تعديلات غير محفوظة ستفقد.'
+      );
+      if (!confirmed) return;
+    }
+    onClose();
+  }, [isDirty, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleSafeClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, handleSafeClose]);
 
   const handleAIFill = () => {
     if (!formData.name) return;
@@ -722,7 +782,7 @@ export function ProductForm({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-          onClick={onClose}
+          onClick={handleSafeClose}
         />
 
         {/* Modal */}
@@ -731,7 +791,7 @@ export function ProductForm({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 16 }}
           transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-          className="relative w-full max-w-4xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+          className="relative w-full max-w-4xl bg-white dark:bg-slate-900 border border-transparent dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col"
           style={{ maxHeight: '92vh' }}
         >
           {/* ── Header ── */}
@@ -756,7 +816,7 @@ export function ProductForm({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleSafeClose}
               className="p-2 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-all"
             >
               <X className="w-5 h-5" />
@@ -767,18 +827,20 @@ export function ProductForm({
           <form
             id="product-form"
             onSubmit={handleSubmit}
-            className="flex-1 overflow-y-auto p-6 bg-slate-50/40"
+            className="flex-1 overflow-y-auto p-6 bg-slate-50/40 dark:bg-slate-950/50"
           >
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* ═══════════ العمود الأيمن ═══════════ */}
               <div className="space-y-5">
                 {/* ── Section 1: المعلومات الأساسية ── */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50">
-                    <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-sm font-black">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
+                    <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center text-sm font-black">
                       1
                     </div>
-                    <h3 className="font-bold text-slate-800">المعلومات الأساسية</h3>
+                    <h3 className="font-bold text-slate-800 dark:text-slate-100">
+                      المعلومات الأساسية
+                    </h3>
                   </div>
 
                   {/* اسم المنتج */}
@@ -792,12 +854,12 @@ export function ProductForm({
                         value={formData.name}
                         onChange={e => setFormData({ ...formData, name: e.target.value })}
                         placeholder="مثال: عصير برتقال 1 لتر"
-                        className="flex-1 px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all text-slate-800 font-medium text-sm"
+                        className="flex-1 px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 font-medium text-sm"
                       />
                       <button
                         type="button"
                         onClick={handleAIFill}
-                        className="px-3 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl hover:bg-indigo-100 transition-colors"
+                        className="px-3 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/50 rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/80 transition-colors"
                         title="إكمال تلقائي ذكي للتصنيف"
                       >
                         <Sparkles className="w-5 h-5" />
@@ -817,8 +879,8 @@ export function ProductForm({
                           className={[
                             'flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-semibold border transition-all duration-200',
                             formData.category === cat.label
-                              ? 'bg-indigo-50 border-indigo-300 text-indigo-700 ring-2 ring-indigo-100 shadow-sm'
-                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:border-slate-300',
+                              ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 ring-2 ring-indigo-100 dark:ring-indigo-900/40 shadow-sm'
+                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600',
                           ].join(' ')}
                         >
                           <span>{cat.emoji}</span>
@@ -842,7 +904,7 @@ export function ProductForm({
                               'flex-1 py-2 rounded-lg text-xs font-bold border transition-all duration-200',
                               formData.unitType === u.value
                                 ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50',
+                                : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700',
                             ].join(' ')}
                           >
                             {u.label}
@@ -854,14 +916,14 @@ export function ProductForm({
                 </div>
 
                 {/* ── Section 2: الباركودات ── */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50">
-                    <div className="w-8 h-8 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center text-sm font-black">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
+                    <div className="w-8 h-8 rounded-lg bg-violet-50 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400 flex items-center justify-center text-sm font-black">
                       2
                     </div>
                     <div>
-                      <h3 className="font-bold text-slate-800">الباركودات</h3>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
+                      <h3 className="font-bold text-slate-800 dark:text-slate-100">الباركودات</h3>
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
                         يمكنك تمرير الماسح الضوئي وسيتم التقاط الباركود تلقائياً
                       </p>
                     </div>
@@ -875,7 +937,7 @@ export function ProductForm({
                         value={formData.barcode}
                         onChange={e => setFormData({ ...formData, barcode: e.target.value })}
                         placeholder="مسح الباركود..."
-                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                        className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all"
                       />
                     </div>
                     <div>
@@ -887,7 +949,7 @@ export function ProductForm({
                           setFormData({ ...formData, wholesaleBarcode: e.target.value })
                         }
                         placeholder="مسح الباركود..."
-                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                        className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all"
                       />
                     </div>
                   </div>
@@ -902,7 +964,7 @@ export function ProductForm({
                         onChange={e => setNewBarcode(e.target.value)}
                         onKeyDown={handleAddBarcode}
                         placeholder="اضغط Enter لإضافة باركود..."
-                        className="flex-1 px-4 py-2.5 bg-white border border-slate-200 rounded-xl font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                        className="flex-1 px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all"
                       />
                       <button
                         type="button"
@@ -918,7 +980,7 @@ export function ProductForm({
                         {formData.additionalBarcodes.map((b, idx) => (
                           <div
                             key={idx}
-                            className="flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-100 px-3 py-1.5 rounded-lg text-xs font-mono shadow-sm"
+                            className="flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800 px-3 py-1.5 rounded-lg text-xs font-mono shadow-sm"
                           >
                             <span className="font-bold">{b}</span>
                             <button
@@ -936,14 +998,16 @@ export function ProductForm({
                 </div>
 
                 {/* ── Section: المنتج المركب ── */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50">
-                    <div className="w-8 h-8 rounded-lg bg-fuchsia-50 text-fuchsia-600 flex items-center justify-center text-sm font-black">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
+                    <div className="w-8 h-8 rounded-lg bg-fuchsia-50 dark:bg-fuchsia-950/60 text-fuchsia-600 dark:text-fuchsia-400 flex items-center justify-center text-sm font-black">
                       🍔
                     </div>
                     <div>
-                      <h3 className="font-bold text-slate-800">المنتج المركب (وجبات / تجميعات)</h3>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
+                      <h3 className="font-bold text-slate-800 dark:text-slate-100">
+                        المنتج المركب (وجبات / تجميعات)
+                      </h3>
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
                         هل هذا المنتج يتكون من منتجات أخرى؟
                       </p>
                     </div>
@@ -957,7 +1021,7 @@ export function ProductForm({
                             setFormData({ ...formData, isComposite: e.target.checked })
                           }
                         />
-                        <div className="w-11 h-6 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-fuchsia-500"></div>
+                        <div className="w-11 h-6 bg-slate-200 dark:bg-slate-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-fuchsia-500"></div>
                       </label>
                     </div>
                   </div>
@@ -967,7 +1031,7 @@ export function ProductForm({
                       <div className="flex gap-2">
                         <select
                           id="comp-select"
-                          className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-fuchsia-400"
+                          className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-sm outline-none focus:border-fuchsia-400"
                         >
                           <option value="">-- اختر مكوناً --</option>
                           {products
@@ -984,7 +1048,7 @@ export function ProductForm({
                           min="0.1"
                           step="any"
                           placeholder="الكمية"
-                          className="w-24 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:border-fuchsia-400"
+                          className="w-24 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-sm outline-none focus:border-fuchsia-400"
                         />
                         <button
                           type="button"
@@ -1036,14 +1100,14 @@ export function ProductForm({
                             if (selectEl) selectEl.value = '';
                             if (qtyEl) qtyEl.value = '';
                           }}
-                          className="bg-fuchsia-100 text-fuchsia-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-fuchsia-200 transition-colors"
+                          className="bg-fuchsia-100 dark:bg-fuchsia-950/60 text-fuchsia-700 dark:text-fuchsia-300 px-4 py-2 rounded-xl text-sm font-bold hover:bg-fuchsia-200 dark:hover:bg-fuchsia-900/60 transition-colors"
                         >
                           إضافة
                         </button>
                       </div>
 
                       {formData.components.length > 0 && (
-                        <div className="bg-slate-50 rounded-xl border border-slate-100 overflow-hidden mt-3">
+                        <div className="bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700 overflow-hidden mt-3">
                           {formData.components.map((c, i) => {
                             const p = products.find(
                               prod => String(prod.id) === String(c.productId)
@@ -1051,13 +1115,13 @@ export function ProductForm({
                             return (
                               <div
                                 key={i}
-                                className="flex items-center justify-between p-3 border-b border-slate-100 last:border-0"
+                                className="flex items-center justify-between p-3 border-b border-slate-100 dark:border-slate-700 last:border-0"
                               >
                                 <div className="flex items-center gap-2">
-                                  <span className="text-xs font-bold text-slate-700">
+                                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                                     {p ? p.name : 'Unknown'}
                                   </span>
-                                  <span className="text-[10px] bg-slate-200 px-2 py-0.5 rounded-full text-slate-600">
+                                  <span className="text-[10px] bg-slate-200 dark:bg-slate-700 px-2 py-0.5 rounded-full text-slate-600 dark:text-slate-300">
                                     × {c.quantity}
                                   </span>
                                 </div>
@@ -1082,15 +1146,17 @@ export function ProductForm({
                 </div>
 
                 {/* ── Section: تواريخ وصلاحية ── */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50">
-                    <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-sm font-black">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
+                    <div className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center text-sm font-black">
                       📅
                     </div>
                     <div>
-                      <h3 className="font-bold text-slate-800">تواريخ وصلاحية</h3>
+                      <h3 className="font-bold text-slate-800 dark:text-slate-100">
+                        تواريخ وصلاحية
+                      </h3>
                       {productId && (
-                        <p className="text-[11px] text-slate-400 mt-0.5">
+                        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
                           تعديل تاريخ الانتهاء ورقم الدفعة
                         </p>
                       )}
@@ -1103,7 +1169,7 @@ export function ProductForm({
                         type="date"
                         value={formData.expiryDate}
                         onChange={e => setFormData({ ...formData, expiryDate: e.target.value })}
-                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all text-sm"
+                        className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all text-sm"
                       />
                     </div>
                     <div>
@@ -1113,7 +1179,7 @@ export function ProductForm({
                         value={formData.batchNo}
                         onChange={e => setFormData({ ...formData, batchNo: e.target.value })}
                         placeholder="رقم الدفعة..."
-                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-slate-800 font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
+                        className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 font-mono text-sm focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all"
                       />
                     </div>
                   </div>
@@ -1123,13 +1189,13 @@ export function ProductForm({
               {/* ═══════════ العمود الأيسر ═══════════ */}
               <div className="space-y-5">
                 {/* ── Section 3: التسعير ── */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-50">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-50 dark:border-slate-800/80">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-sm font-black">
+                      <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center text-sm font-black">
                         3
                       </div>
-                      <h3 className="font-bold text-slate-800">التسعير</h3>
+                      <h3 className="font-bold text-slate-800 dark:text-slate-100">التسعير</h3>
                     </div>
                     <MarginBadge buyPrice={buyNum} sellPrice={sellNum} />
                   </div>
@@ -1154,7 +1220,7 @@ export function ProductForm({
                             ),
                           });
                         }}
-                        className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all font-medium text-sm"
+                        className="w-full px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all font-medium text-sm"
                       />
                     </div>
                     <div>
@@ -1174,7 +1240,7 @@ export function ProductForm({
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
                         required
-                        className="text-rose-700 bg-rose-50/50 border-rose-100 focus:border-rose-400 focus:ring-rose-100"
+                        className="text-rose-700 dark:text-rose-400 bg-rose-50/50 dark:bg-rose-950/30 border-rose-100 dark:border-rose-900/40 focus:border-rose-400 focus:ring-rose-100"
                       />
                     </div>
                     <div>
@@ -1195,7 +1261,7 @@ export function ProductForm({
                         }}
                         onFocus={selectNumericInputOnFocus}
                         onMouseUp={keepNumericSelectionOnMouseUp}
-                        className="text-rose-800 bg-rose-50/50 border-rose-100 focus:border-rose-400 focus:ring-rose-100"
+                        className="text-rose-800 dark:text-rose-300 bg-rose-50/50 dark:bg-rose-950/30 border-rose-100 dark:border-rose-900/40 focus:border-rose-400 focus:ring-rose-100"
                       />
                     </div>
                   </div>
@@ -1221,13 +1287,13 @@ export function ProductForm({
                         }
                       }}
                       required
-                      className="text-emerald-700 bg-emerald-50 border-emerald-200 focus:border-emerald-400 focus:ring-emerald-100 font-bold"
+                      className="text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 focus:border-emerald-400 focus:ring-emerald-100 font-bold"
                     />
                   </div>
 
                   {buyNum > 0 && sellNum > 0 && sellNum < buyNum && (
-                    <div className="flex items-center gap-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
-                      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                    <div className="flex items-center gap-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
                       <span>
                         تنبيه: سعر البيع أقل من سعر التكلفة (خسارة {(buyNum - sellNum).toFixed(0)}{' '}
                         د.ج لكل قطعة)! سيُطلب تأكيد الحفظ.
@@ -1236,7 +1302,9 @@ export function ProductForm({
                   )}
 
                   <div className="flex items-center justify-between pt-1">
-                    <span className="text-xs font-bold text-slate-700">أسعار اختيارية</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      أسعار اختيارية
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1252,7 +1320,7 @@ export function ProductForm({
                           notify.warning('يرجى إدخال سعر البيع أولاً.');
                         }
                       }}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                      className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-100 dark:border-indigo-800 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
                       title="احتساب أسعار الجملة ونصف الجملة تلقائياً"
                     >
                       ⚡ احتساب أسعار الجملة تلقائياً
@@ -1294,38 +1362,40 @@ export function ProductForm({
                 </div>
 
                 {/* ── Section 4: المخزون ── */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50">
-                    <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center text-sm font-black">
+                <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
+                    <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center text-sm font-black">
                       4
                     </div>
-                    <h3 className="font-bold text-slate-800">المخزون</h3>
+                    <h3 className="font-bold text-slate-800 dark:text-slate-100">المخزون</h3>
                   </div>
 
                   {/* مؤشر المخزون */}
-                  <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-sm font-medium text-slate-600">إجمالي المخزون</span>
+                  <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700">
+                    <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                      إجمالي المخزون
+                    </span>
                     <div className="flex items-center gap-3">
                       <motion.span
                         key={computedTotalStock}
                         initial={{ scale: 0.8, opacity: 0 }}
                         animate={{ scale: 1, opacity: 1 }}
-                        className="font-bold text-lg text-slate-800"
+                        className="font-bold text-lg text-slate-800 dark:text-slate-100"
                       >
                         {computedTotalStock.toLocaleString('en-US')}
                       </motion.span>
                       {stockStatusPreview === 'out' && (
-                        <span className="px-2 py-1 bg-rose-100 text-rose-700 text-xs font-bold rounded-lg">
+                        <span className="px-2 py-1 bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-bold rounded-lg">
                           نفد
                         </span>
                       )}
                       {stockStatusPreview === 'low' && (
-                        <span className="px-2 py-1 bg-amber-100 text-amber-700 text-xs font-bold rounded-lg">
+                        <span className="px-2 py-1 bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-xs font-bold rounded-lg">
                           منخفض
                         </span>
                       )}
                       {stockStatusPreview === 'good' && (
-                        <span className="px-2 py-1 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-lg">
+                        <span className="px-2 py-1 bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold rounded-lg">
                           متوفر
                         </span>
                       )}
@@ -1346,10 +1416,10 @@ export function ProductForm({
                           setFormData({ ...formData, shopStock: Number(e.target.value) })
                         }
                         className={[
-                          'w-full px-4 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-sm',
+                          'w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-sm',
                           productId
-                            ? 'bg-slate-100 text-slate-500 cursor-not-allowed'
-                            : 'bg-white text-slate-800',
+                            ? 'bg-slate-100 dark:bg-slate-850 text-slate-500 dark:text-slate-500 border-slate-200 dark:border-slate-700 cursor-not-allowed'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100',
                         ].join(' ')}
                         title={productId ? 'استخدم تسوية الجرد لتعديل المخزون' : ''}
                       />
@@ -1366,10 +1436,10 @@ export function ProductForm({
                           setFormData({ ...formData, warehouseStock: Number(e.target.value) })
                         }
                         className={[
-                          'w-full px-4 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-sm',
+                          'w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-sm',
                           productId
-                            ? 'bg-slate-100 text-slate-500 cursor-not-allowed'
-                            : 'bg-white text-slate-800',
+                            ? 'bg-slate-100 dark:bg-slate-850 text-slate-500 dark:text-slate-500 border-slate-200 dark:border-slate-700 cursor-not-allowed'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100',
                         ].join(' ')}
                         title={productId ? 'استخدم تسوية الجرد لتعديل المخزون' : ''}
                       />
@@ -1377,8 +1447,8 @@ export function ProductForm({
                   </div>
 
                   {productId && (
-                    <div className="flex items-center justify-between p-3 rounded-xl bg-amber-50/70 border border-amber-200/60 text-xs">
-                      <span className="text-amber-800 font-medium">
+                    <div className="flex items-center justify-between p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 text-xs">
+                      <span className="text-amber-800 dark:text-amber-300 font-medium">
                         تعديل أرصدة المخزون يتم رسمياً عبر عمليات الجرد والتسوية لضمان دقة الدفاتر.
                       </span>
                       {onOpenStockOperations && (
@@ -1401,7 +1471,7 @@ export function ProductForm({
                       onFocus={selectNumericInputOnFocus}
                       onMouseUp={keepNumericSelectionOnMouseUp}
                       onChange={e => setFormData({ ...formData, minStock: Number(e.target.value) })}
-                      className="w-full px-4 py-2.5 bg-amber-50/50 border border-amber-100 rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-amber-800 text-sm"
+                      className="w-full px-4 py-2.5 bg-amber-50/50 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/40 rounded-xl focus:ring-2 focus:ring-amber-100 focus:border-amber-400 outline-none transition-all font-medium text-amber-800 dark:text-amber-300 text-sm"
                     />
                   </div>
 
@@ -1415,7 +1485,7 @@ export function ProductForm({
                           value={formData.imageUrl}
                           onChange={e => setFormData({ ...formData, imageUrl: e.target.value })}
                           placeholder="رابط الصورة (URL) أو ارفع ملف..."
-                          className="flex-1 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all font-mono"
+                          className="flex-1 px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 focus:border-indigo-400 outline-none transition-all font-mono"
                         />
                         <input
                           ref={fileInputRef}
@@ -1429,7 +1499,7 @@ export function ProductForm({
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="px-3 py-2.5 bg-indigo-50 text-indigo-600 border border-indigo-100 rounded-xl hover:bg-indigo-100 transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0"
+                          className="px-3 py-2.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/50 rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/80 transition-colors flex items-center gap-1.5 text-xs font-bold shrink-0"
                           title="رفع صورة من الجهاز"
                           aria-label="رفع صورة من الجهاز"
                         >
@@ -1439,17 +1509,20 @@ export function ProductForm({
                       </div>
 
                       {formData.imageUrl && (
-                        <div className="flex items-center gap-3 p-2 bg-slate-50 border border-slate-200 rounded-xl">
+                        <div className="flex items-center gap-3 p-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
                           <img
                             src={formData.imageUrl}
                             alt="معاينة صورة المنتج"
-                            className="w-14 h-14 rounded-lg object-cover border border-slate-200 bg-white flex-shrink-0"
+                            className="w-14 h-14 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex-shrink-0"
                             onError={e => {
                               (e.target as HTMLImageElement).style.display = 'none';
                             }}
                           />
                           <div className="flex-1 min-w-0">
-                            <p className="text-xs text-slate-500 truncate" dir="ltr">
+                            <p
+                              className="text-xs text-slate-500 dark:text-slate-400 truncate"
+                              dir="ltr"
+                            >
                               {formData.imageUrl.startsWith('data:')
                                 ? 'صورة محلية مرفوعة'
                                 : formData.imageUrl}
@@ -1458,7 +1531,7 @@ export function ProductForm({
                           <button
                             type="button"
                             onClick={handleClearImage}
-                            className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors shrink-0"
+                            className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors shrink-0"
                             title="حذف الصورة"
                             aria-label="حذف الصورة"
                           >
@@ -1474,12 +1547,12 @@ export function ProductForm({
           </form>
 
           {/* ── Footer ── */}
-          <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/80 flex justify-end gap-3 flex-shrink-0">
+          <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 flex justify-end gap-3 flex-shrink-0">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleSafeClose}
               disabled={isSubmitting}
-              className="px-6 py-2.5 rounded-xl text-sm font-bold text-slate-600 border border-slate-200 bg-white hover:bg-slate-50 active:scale-[0.97] transition-all duration-200 disabled:opacity-50"
+              className="px-6 py-2.5 rounded-xl text-sm font-bold text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 active:scale-[0.97] transition-all duration-200 disabled:opacity-50"
             >
               إلغاء
             </button>
@@ -1487,7 +1560,7 @@ export function ProductForm({
               type="submit"
               form="product-form"
               disabled={isSubmitting}
-              className="px-8 py-2.5 rounded-xl text-sm font-black text-white shadow-md shadow-indigo-200 transition-all duration-200 hover:shadow-lg hover:shadow-indigo-300 active:scale-[0.97] disabled:opacity-50 flex items-center gap-2"
+              className="px-8 py-2.5 rounded-xl text-sm font-black text-white shadow-md shadow-indigo-200 dark:shadow-none transition-all duration-200 hover:shadow-lg hover:shadow-indigo-300 active:scale-[0.97] disabled:opacity-50 flex items-center gap-2"
               style={{
                 background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
               }}
