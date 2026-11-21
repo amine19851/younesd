@@ -3,6 +3,7 @@ import { Save, Package, DollarSign, Plus, Trash2, Wand2, Edit3, AlertCircle } fr
 import { Modal } from '../../../../shared/components/Modal';
 import { Product } from '../../../../shared/types';
 import { useStore, type AppState } from '../../../../store/useStore';
+import { notify } from '../../../../shared/notify';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
@@ -87,6 +88,7 @@ const PriceInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
 
 export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditProductModalProps) => {
   const currentUser = useStore((state: AppState) => state.currentUser);
+  const products = useStore((state: AppState) => state.products);
   const canEdit =
     !currentUser || currentUser.role?.name === 'admin' || currentUser.role?.name === 'manager';
   const [newBarcode, setNewBarcode] = useState('');
@@ -118,9 +120,22 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
   const addBarcode = () => {
     const trimmed = newBarcode.trim();
     if (!trimmed) return;
-    if (!formData.additionalBarcodes.includes(trimmed) && formData.barcode !== trimmed) {
-      setFormData(prev => ({ ...prev, additionalBarcodes: [...prev.additionalBarcodes, trimmed] }));
+    if (formData.additionalBarcodes.includes(trimmed) || formData.barcode === trimmed) {
+      notify.warning('هذا الباركود مضاف بالفعل لهذا المنتج.');
+      return;
     }
+    const conflict = products.find(
+      p =>
+        String(p.id) !== String(product.id) &&
+        ((p.barcode && p.barcode.trim() === trimmed) ||
+          (p.wholesaleBarcode && p.wholesaleBarcode.trim() === trimmed) ||
+          getAdditionalBarcodes(p.metadata).some(b => b.trim() === trimmed))
+    );
+    if (conflict) {
+      notify.error(`الباركود "${trimmed}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+      return;
+    }
+    setFormData(prev => ({ ...prev, additionalBarcodes: [...prev.additionalBarcodes, trimmed] }));
     setNewBarcode('');
   };
 
@@ -128,6 +143,18 @@ export const QuickEditProductModal = ({ product, onClose, onSave }: QuickEditPro
     e.preventDefault();
     if (!canEdit) return;
     const finalBarcode = formData.barcode.trim() || generateBarcode();
+
+    const conflict = products.find(
+      p =>
+        String(p.id) !== String(product.id) &&
+        ((p.barcode && p.barcode.trim() === finalBarcode) ||
+          (p.wholesaleBarcode && p.wholesaleBarcode.trim() === finalBarcode) ||
+          getAdditionalBarcodes(p.metadata).some(b => b.trim() === finalBarcode))
+    );
+    if (conflict) {
+      notify.error(`الباركود "${finalBarcode}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+      return;
+    }
 
     const updatedMetadata = {
       ...toProductMetadata(product.metadata),
