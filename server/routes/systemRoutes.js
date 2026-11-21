@@ -549,13 +549,44 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
             updateShop.run(prod.id);
           }
         }
-      } else if (type === 'missingBarcode') {
+      } else if (type === 'missingBarcode' || type === 'barcode') {
         const missing = db
           .prepare("SELECT id FROM products WHERE barcode IS NULL OR barcode = ''")
           .all();
         for (const prod of missing) {
           const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
           updateBarcodeStmt.run(genBarcode, prod.id);
+        }
+        if (type === 'barcode') {
+          const duplicateBarcodesList = db
+            .prepare(
+              "SELECT barcode FROM products WHERE barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1"
+            )
+            .all();
+          for (const row of duplicateBarcodesList) {
+            const duplicates = db
+              .prepare('SELECT id FROM products WHERE barcode = ? ORDER BY id ASC')
+              .all(row.barcode);
+            for (let i = 1; i < duplicates.length; i++) {
+              const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+              updateBarcodeStmt.run(genBarcode, duplicates[i].id);
+            }
+          }
+        }
+      } else if (type === 'duplicateBarcode') {
+        const duplicateBarcodesList = db
+          .prepare(
+            "SELECT barcode FROM products WHERE barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1"
+          )
+          .all();
+        for (const row of duplicateBarcodesList) {
+          const duplicates = db
+            .prepare('SELECT id FROM products WHERE barcode = ? ORDER BY id ASC')
+            .all(row.barcode);
+          for (let i = 1; i < duplicates.length; i++) {
+            const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+            updateBarcodeStmt.run(genBarcode, duplicates[i].id);
+          }
         }
       } else if (type === 'zeroPrice') {
         // requires manual value from frontend for each, or a flat default
@@ -564,6 +595,19 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
 
     io.emit('products_updated', { refresh: true });
     io.emit('stock_ledger_updated', true);
+
+    try {
+      logAudit(
+        req.user?.username || 'system',
+        'DATA_DOCTOR_FIX',
+        'inventory',
+        String(type),
+        { type },
+        req.ip
+      );
+    } catch {
+      /* ignore audit logging failure */
+    }
 
     const responseData = { success: true };
     sealIdempotencyKey(res, req.user?.id || 1, responseData);
@@ -593,6 +637,18 @@ router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
           io.emit('products_deleted', sid);
         }
       }
+    }
+    try {
+      logAudit(
+        req.user?.username || 'system',
+        'PRODUCT_MERGE',
+        'product',
+        String(targetProductId),
+        { targetProductId, sourceProductIds, merged },
+        req.ip
+      );
+    } catch {
+      /* ignore audit logging failure */
     }
     res.json({ success: true, merged });
   } catch (err) {

@@ -16,6 +16,7 @@ export interface NewSessionState {
   setSearchTerm: (term: string) => void;
   startSession: (createdBy: string, reason?: string) => void;
   initDraft: (createdBy: string, defaultReason?: string) => Promise<void>;
+  cleanupStaleDrafts: () => Promise<void>;
   loadDraft: (sessionId: string) => Promise<void>;
   addProduct: (product: Product, options?: { isScan?: boolean }) => void;
   updateCount: (
@@ -38,19 +39,44 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
   setSearchTerm: (term: string) => set({ searchTerm: term }),
 
   startSession: async (createdBy: string, reason = '') => {
+    const now = new Date().toISOString();
     const newDraft: NewSessionDraft = {
       sessionId: `sess-${uuid()}`,
       reason,
       createdBy,
       rows: [],
       status: 'draft',
+      createdAt: now,
+      updatedAt: now,
     };
     set({ draft: newDraft, submitProgress: null, submitErrors: [] });
     await db.inventorySessionDrafts.put(newDraft);
   },
 
+  cleanupStaleDrafts: async () => {
+    try {
+      const rawDrafts = (await db.inventorySessionDrafts.toArray()) as NewSessionDraft[];
+      const now = Date.now();
+      const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+      const currentSessionId = get().draft?.sessionId;
+      for (const d of rawDrafts) {
+        if (!d || !d.sessionId || d.sessionId === currentSessionId) continue;
+        const createdTime = d.createdAt ? new Date(d.createdAt).getTime() : 0;
+        const isStale = createdTime > 0 && now - createdTime > SEVEN_DAYS_MS;
+        const isCompleted = d.status === 'submitting' || d.status === 'done';
+        const isEmpty = !Array.isArray(d.rows) || d.rows.length === 0;
+        if (isCompleted || (isEmpty && isStale)) {
+          await db.inventorySessionDrafts.delete(d.sessionId);
+        }
+      }
+    } catch (e) {
+      console.warn('[useNewSessionStore] cleanupStaleDrafts failed:', e);
+    }
+  },
+
   initDraft: async (createdBy: string, defaultReason = 'جرد دوري') => {
     try {
+      await get().cleanupStaleDrafts();
       const rawDrafts = (await db.inventorySessionDrafts.toArray()) as NewSessionDraft[];
       const activeDrafts = rawDrafts.filter(d => d.status === 'draft');
       if (activeDrafts.length > 0) {
@@ -83,7 +109,8 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
   setReason: async (reason: string) => {
     const draft = get().draft;
     if (!draft) return;
-    const newDraft = { ...draft, reason };
+    const now = new Date().toISOString();
+    const newDraft = { ...draft, reason, updatedAt: now };
     set({ draft: newDraft });
     await db.inventorySessionDrafts.put(newDraft);
   },
@@ -121,7 +148,7 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
 
       const newRows = [...draft.rows];
       newRows[existingIndex] = updatedRow;
-      const newDraft = { ...draft, rows: newRows };
+      const newDraft = { ...draft, rows: newRows, updatedAt: new Date().toISOString() };
       set({ draft: newDraft, searchTerm: '' });
       await db.inventorySessionDrafts.put(newDraft);
       return;
@@ -156,7 +183,11 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
       unitCost,
     };
 
-    const newDraft = { ...draft, rows: [newRow, ...draft.rows] };
+    const newDraft = {
+      ...draft,
+      rows: [newRow, ...draft.rows],
+      updatedAt: new Date().toISOString(),
+    };
     set({ draft: newDraft, searchTerm: '' });
     await db.inventorySessionDrafts.put(newDraft);
   },
@@ -191,7 +222,7 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
       return row;
     });
 
-    const newDraft = { ...draft, rows: newRows };
+    const newDraft = { ...draft, rows: newRows, updatedAt: new Date().toISOString() };
     set({ draft: newDraft });
     await db.inventorySessionDrafts.put(newDraft);
   },
@@ -203,6 +234,7 @@ const createNewSessionState: StateCreator<NewSessionState> = (set, get) => ({
     const newDraft = {
       ...draft,
       rows: draft.rows.filter((r: CountRow) => r.productId !== productId),
+      updatedAt: new Date().toISOString(),
     };
     set({ draft: newDraft });
     await db.inventorySessionDrafts.put(newDraft);

@@ -1530,7 +1530,22 @@ router.post(
         const parsedLines = [];
 
         for (const item of cart) {
-          const prod = getProduct.get(item.id);
+          let prod = getProduct.get(item.id);
+          if (!prod) {
+            try {
+              const redirect = db
+                .prepare('SELECT target_id FROM product_merge_redirects WHERE source_id = ?')
+                .get(item.id);
+              if (redirect) {
+                prod = getProduct.get(redirect.target_id);
+              }
+            } catch {
+              /* ignore redirect lookup error */
+            }
+          }
+          if (!prod && item.barcode) {
+            prod = db.prepare('SELECT * FROM products WHERE barcode = ? LIMIT 1').get(item.barcode);
+          }
           if (!prod) throw new AppError(`Product ${item.id} not found`, 404, 'PRODUCT_NOT_FOUND');
 
           const qty = assertValidQty({ ...item, productBarcode: prod.barcode });

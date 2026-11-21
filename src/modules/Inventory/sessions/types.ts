@@ -63,6 +63,8 @@ export interface NewSessionDraft {
   createdBy: string;
   rows: CountRow[];
   status: 'draft' | 'submitting' | 'done';
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface SubmitSessionError {

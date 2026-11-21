@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { Sparkles, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import { ProductsAPI } from '../../../../api/client';
@@ -26,6 +26,25 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
   const [isStarted, setIsStarted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const pendingUpdatesRef = useRef<Map<number, string>>(new Map());
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushUpdates = () => {
+    if (pendingUpdatesRef.current.size === 0) return;
+    const state = useStore.getState();
+    const updates: Partial<Product>[] = [];
+    for (const [productId, category] of pendingUpdatesRef.current.entries()) {
+      const existingProduct = state.products.find((p: Product) => p.id === productId);
+      if (existingProduct) {
+        updates.push({ ...existingProduct, category });
+      }
+    }
+    pendingUpdatesRef.current.clear();
+    if (updates.length > 0) {
+      state.updateProductsDelta(updates);
+    }
+  };
+
   useEffect(() => {
     const handleProgress = (event: Event) => {
       const data = (
@@ -48,17 +67,32 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
       ]);
 
       if (data.status === 'success' && data.productId && data.category) {
-        const state = useStore.getState();
-        const existingProduct = state.products.find((p: Product) => p.id === data.productId);
-        if (existingProduct) {
-          state.updateProductsDelta([{ ...existingProduct, category: data.category }]);
+        pendingUpdatesRef.current.set(data.productId, data.category);
+        if (!flushTimerRef.current) {
+          flushTimerRef.current = setTimeout(() => {
+            flushTimerRef.current = null;
+            flushUpdates();
+          }, 800);
         }
+      }
+
+      if (data.current >= data.total && data.total > 0) {
+        if (flushTimerRef.current) {
+          clearTimeout(flushTimerRef.current);
+          flushTimerRef.current = null;
+        }
+        flushUpdates();
       }
     };
 
     window.addEventListener('bulk-categorize-progress', handleProgress);
     return () => {
       window.removeEventListener('bulk-categorize-progress', handleProgress);
+      if (flushTimerRef.current) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      flushUpdates();
     };
   }, []);
 

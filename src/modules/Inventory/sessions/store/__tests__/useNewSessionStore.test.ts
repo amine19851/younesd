@@ -143,4 +143,61 @@ describe('useNewSessionStore (Phase 1 Integrity)', () => {
       expect(draft?.rows).toHaveLength(0);
     });
   });
+
+  describe('cleanupStaleDrafts (Draft Retention)', () => {
+    it('deletes empty drafts older than 7 days and completed drafts while retaining recent active drafts', async () => {
+      const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+      const oneDayAgo = new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString();
+
+      // 1. Stale empty draft (> 7 days) -> should be deleted
+      await db.inventorySessionDrafts.put({
+        sessionId: 'sess-stale-empty',
+        createdBy: 'test',
+        reason: 'old',
+        status: 'draft',
+        rows: [],
+        createdAt: eightDaysAgo,
+      });
+
+      // 2. Completed / submitted draft -> should be deleted
+      await db.inventorySessionDrafts.put({
+        sessionId: 'sess-completed',
+        createdBy: 'test',
+        reason: 'done',
+        status: 'submitting',
+        rows: [],
+        createdAt: oneDayAgo,
+      });
+
+      // 3. Recent draft with rows -> should be preserved
+      await db.inventorySessionDrafts.put({
+        sessionId: 'sess-active-recent',
+        createdBy: 'test',
+        reason: 'active',
+        status: 'draft',
+        rows: [
+          {
+            productId: 101,
+            productName: 'حليب',
+            barcode: '613',
+            oldShop: 10,
+            oldWarehouse: 0,
+            countedShop: 10,
+            countedWarehouse: 0,
+            diffShop: 0,
+            diffWarehouse: 0,
+            valueDiff: 0,
+            unitCost: 100,
+          },
+        ],
+        createdAt: oneDayAgo,
+      });
+
+      await useNewSessionStore.getState().cleanupStaleDrafts();
+
+      const remainingDrafts = (await db.inventorySessionDrafts.toArray()) as NewSessionDraft[];
+      expect(remainingDrafts).toHaveLength(1);
+      expect(remainingDrafts[0]?.sessionId).toBe('sess-active-recent');
+    });
+  });
 });

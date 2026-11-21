@@ -87,6 +87,22 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
     fetchDiagnosis();
   }, []);
 
+  const refreshLocalProducts = async () => {
+    try {
+      const prodRes = await ProductsAPI.getAll();
+      if (Array.isArray(prodRes)) {
+        const { reconcileProducts } = await import('../../../../db/reconcile');
+        const { parseProduct } = await import('../../../../shared/utils/parseProduct');
+        const reconciled = await reconcileProducts(prodRes);
+        const items =
+          reconciled.success && reconciled.items ? reconciled.items : prodRes.map(parseProduct);
+        await useStore.getState().setProducts(items);
+      }
+    } catch (syncErr) {
+      logger.error('Failed to refresh products after DataDoctor action:', syncErr);
+    }
+  };
+
   const handleFix = async (type: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setFixing(type);
@@ -94,21 +110,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
       const res = (await InventoryAPI.fix({ type })) as FixResponse;
       if (res.success) {
         await fetchDiagnosis();
-        try {
-          const prodRes = await ProductsAPI.getAll();
-          if (Array.isArray(prodRes)) {
-            const { reconcileProducts } = await import('../../../../db/reconcile');
-            const { parseProduct } = await import('../../../../shared/utils/parseProduct');
-            const reconciled = await reconcileProducts(prodRes);
-            if (reconciled.success) {
-              await useStore
-                .getState()
-                .setProducts(reconciled.items ?? prodRes.map(parseProduct), { persist: false });
-            }
-          }
-        } catch (syncErr) {
-          logger.error('Failed to refresh products after DataDoctor fix:', syncErr);
-        }
+        await refreshLocalProducts();
       }
     } catch (err) {
       logger.error(err);
@@ -212,16 +214,16 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           )}
           {selectedIssue === 'barcode' && (
             <button
-              onClick={(e: React.MouseEvent<HTMLButtonElement>) => handleFix('missingBarcode', e)}
-              disabled={fixing === 'missingBarcode'}
+              onClick={(e: React.MouseEvent<HTMLButtonElement>) => handleFix('barcode', e)}
+              disabled={fixing === 'barcode'}
               className="bg-orange-600 hover:bg-orange-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all active:scale-95 shadow-sm shadow-orange-600/20"
             >
-              {fixing === 'missingBarcode' ? (
+              {fixing === 'barcode' ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Sparkles className="w-4 h-4" />
               )}
-              توليد باركود جماعي آلياً
+              إصلاح وتوليد الباركودات آلياً
             </button>
           )}
         </div>
@@ -244,18 +246,18 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                   <td className="p-4 font-mono text-slate-500">{item.barcode || 'بدون'}</td>
                   <td className="p-4 font-bold text-slate-800">{item.name}</td>
                   <td
-                    className={`p-4 font-black ${item.buyPrice <= 0 ? 'text-red-500' : 'text-slate-700'}`}
+                    className={`p-4 font-black ${(item.buyPrice || 0) <= 0 ? 'text-red-500' : 'text-slate-700'}`}
                   >
-                    {item.buyPrice.toLocaleString('en-US', {
+                    {(item.buyPrice ?? 0).toLocaleString('en-US', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })}{' '}
                     دج
                   </td>
                   <td
-                    className={`p-4 font-black ${item.sellPrice <= 0 || item.sellPrice < item.buyPrice ? 'text-red-500' : 'text-emerald-600'}`}
+                    className={`p-4 font-black ${(item.sellPrice || 0) <= 0 || (item.sellPrice || 0) < (item.buyPrice || 0) ? 'text-red-500' : 'text-emerald-600'}`}
                   >
-                    {item.sellPrice.toLocaleString('en-US', {
+                    {(item.sellPrice ?? 0).toLocaleString('en-US', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })}{' '}
@@ -263,9 +265,9 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                   </td>
                   <td className="p-4">
                     <span
-                      className={`px-2.5 py-1 rounded-lg font-bold text-xs ${item.shopStock < 0 ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-700'}`}
+                      className={`px-2.5 py-1 rounded-lg font-bold text-xs ${(item.shopStock ?? 0) < 0 ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-700'}`}
                     >
-                      {item.shopStock} حبة
+                      {item.shopStock ?? 0} حبة
                     </span>
                   </td>
                   <td className="p-4 text-center">
@@ -730,9 +732,10 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
         <SmartMergeModal
           products={mergingProductGroup}
           onClose={() => setMergingProductGroup(null)}
-          onMergeComplete={() => {
+          onMergeComplete={async () => {
             setMergingProductGroup(null);
-            fetchDiagnosis(); // Refresh after merge
+            await fetchDiagnosis();
+            await refreshLocalProducts();
           }}
         />
       )}
