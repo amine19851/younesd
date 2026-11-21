@@ -490,12 +490,13 @@ router.get('/inventory/adjustments', requireRole('admin', 'manager'), (req, res)
           )
           .all(since)
       : db.prepare('SELECT * FROM inventory_adjustments ORDER BY created_at DESC LIMIT 200').all();
+    rows.forEach(r => {
+      if (r.valueDiffCents == null) {
+        r.valueDiffCents = r.valueDiff != null ? toCents(r.valueDiff) : 0;
+      }
+    });
     const totalValueDiff = rows.reduce(
-      (s, r) =>
-        s +
-        fromCents(
-          r.valueDiffCents != null ? r.valueDiffCents : r.valueDiff ? toCents(r.valueDiff) : 0
-        ),
+      (s, r) => s + fromCents(requireCents(r, 'valueDiffCents', 'فارق القيمة')),
       0
     );
     res.json({ count: rows.length, totalValueDiff, adjustments: rows });
@@ -817,12 +818,13 @@ router.get('/inventory/sessions/:id', requireRole('admin', 'manager'), (req, res
         WHERE a.sessionId = ? ORDER BY a.created_at ASC`
       )
       .all(req.params.id);
+    rows.forEach(r => {
+      if (r.valueDiffCents == null) {
+        r.valueDiffCents = r.valueDiff != null ? toCents(r.valueDiff) : 0;
+      }
+    });
     const totalValueDiff = rows.reduce(
-      (s, r) =>
-        s +
-        fromCents(
-          r.valueDiffCents != null ? r.valueDiffCents : r.valueDiff ? toCents(r.valueDiff) : 0
-        ),
+      (s, r) => s + fromCents(requireCents(r, 'valueDiffCents', 'فارق القيمة')),
       0
     );
     res.json({ sessionId: req.params.id, count: rows.length, totalValueDiff, adjustments: rows });
