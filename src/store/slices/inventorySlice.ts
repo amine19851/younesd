@@ -353,6 +353,7 @@ export const createInventorySlice: StateCreator<
 
     await state.setPurchaseOrders([newPO, ...state.purchaseOrders]);
     await state.setSupplierInvoices([newInvoice, ...state.supplierInvoices]);
+    return { newPO, newInvoice };
   },
 
   cancelInvoice: async (invoiceId: string, body: import('../../api/client').CancelInvoiceBody) => {

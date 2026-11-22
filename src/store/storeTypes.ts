@@ -57,7 +57,7 @@ export interface InventorySlice {
     supplierId: string | number,
     totalAmount: number,
     invoiceNumber?: string
-  ) => Promise<void>;
+  ) => Promise<{ newPO: PurchaseOrder; newInvoice: SupplierInvoice }>;
   cancelInvoice: (
     invoiceId: string,
     body: import('../api/client').CancelInvoiceBody

@@ -92,7 +92,6 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
   onOrderCreated,
 }) => {
   const ingestOcrInvoice = useStore(state => state.ingestOcrInvoice);
-  const purchaseOrders = useStore(state => state.purchaseOrders) as PurchaseOrder[];
 
   const [step, setStep] = useState<'upload' | 'scanning' | 'review'>('upload');
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | number>(
@@ -441,7 +440,7 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         };
       });
 
-      await ingestOcrInvoice(
+      const ocrResult = await ingestOcrInvoice(
         ocrProductsPayload,
         selectedSupplierId,
         calculatedGrandTotal,
@@ -450,9 +449,9 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
 
       notify.success('تم استلام وصل الشراء وتحديث أرصدة المخزون والأسعار بنجاح!');
 
-      // إشعار المكون الأب بأمر الشراء الجديد
-      if (onOrderCreated && purchaseOrders.length > 0) {
-        const latestPo = purchaseOrders[0];
+      // إشعار المكون الأب بأمر الشراء الجديد باستخدام الطلبية المستلمة مباشرة لتفادي الإغلاق المتقادم (Stale Closure)
+      if (onOrderCreated) {
+        const latestPo = ocrResult?.newPO ?? useStore.getState().purchaseOrders[0];
         if (latestPo) {
           onOrderCreated(latestPo);
         }
