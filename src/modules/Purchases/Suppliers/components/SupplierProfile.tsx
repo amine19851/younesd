@@ -43,10 +43,10 @@ interface Props {
 }
 
 const Field = ({ label, value }: { label: string; value?: string }) => (
-  <div className="flex flex-col bg-slate-50/70 p-2.5 rounded-xl border border-slate-100">
-    <span className="text-slate-400 text-xs font-bold">{label}</span>
+  <div className="flex flex-col bg-slate-50/70 dark:bg-slate-800/80 p-2.5 rounded-xl border border-slate-100 dark:border-slate-700">
+    <span className="text-slate-400 dark:text-slate-400 text-xs font-bold">{label}</span>
     <span
-      className="font-mono font-bold text-slate-800 text-xs sm:text-sm mt-0.5 truncate"
+      className="font-mono font-bold text-slate-800 dark:text-slate-200 text-xs sm:text-sm mt-0.5 truncate"
       dir="ltr"
     >
       {value || '—'}
@@ -92,32 +92,32 @@ export default function SupplierProfile({
   return (
     <div dir="rtl" className="space-y-4">
       {/* رأس الصفحة وبيانات المورد الأساسية */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm border border-slate-100">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-2xl bg-white dark:bg-slate-800 p-5 shadow-sm border border-slate-100 dark:border-slate-700">
         <div className="flex items-center gap-4">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="p-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors flex items-center gap-1.5 text-xs font-bold active:scale-95"
+              className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white transition-colors flex items-center gap-1.5 text-xs font-bold active:scale-95"
               title="الرجوع لقائمة الموردين"
             >
               <ArrowRight size={16} />
               <span className="hidden sm:inline">قائمة الموردين</span>
             </button>
           )}
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-xl font-black text-indigo-600 shadow-sm border border-indigo-100/50">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-xl font-black text-indigo-600 dark:text-indigo-400 shadow-sm border border-indigo-100/50 dark:border-indigo-900/50">
             {supplier.name.charAt(0)}
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-black text-slate-900">{supplier.name}</h2>
+              <h2 className="text-lg font-black text-slate-900 dark:text-white">{supplier.name}</h2>
               {supplier.company && (
-                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
                   {supplier.company}
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 font-medium mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
               التصنيف: {supplier.category || 'مواد عامة'} | شروط الدفع:{' '}
               {supplier.paymentTerms || 'نقدي'}
             </p>
@@ -129,10 +129,10 @@ export default function SupplierProfile({
           {phoneToCall && (
             <a
               href={`tel:${phoneToCall}`}
-              className="flex items-center gap-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 text-xs font-bold transition-colors"
+              className="flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 px-3 py-2 text-xs font-bold transition-colors"
               title="اتصال هاتفي بالمورد"
             >
-              <Phone size={14} className="text-emerald-600" />
+              <Phone size={14} className="text-emerald-600 dark:text-emerald-400" />
               <span>اتصال</span>
             </a>
           )}
@@ -142,10 +142,10 @@ export default function SupplierProfile({
               href={whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-2 text-xs font-bold transition-colors"
+              className="flex items-center gap-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-xs font-bold transition-colors"
               title="مراسلة عبر واتساب"
             >
-              <MessageCircle size={14} className="text-emerald-600" />
+              <MessageCircle size={14} className="text-emerald-600 dark:text-emerald-400" />
               <span>واتساب</span>
             </a>
           )}
@@ -154,7 +154,7 @@ export default function SupplierProfile({
             <button
               type="button"
               onClick={onReturnGoods}
-              className="flex items-center gap-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3.5 py-2 text-xs sm:text-sm font-bold transition-all active:scale-95"
+              className="flex items-center gap-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800 px-3.5 py-2 text-xs sm:text-sm font-bold transition-all active:scale-95"
               title="إرجاع بضاعة لهذا المورد وخصمها من حسابه والمخزون"
             >
               <Undo2 size={16} />
@@ -165,7 +165,7 @@ export default function SupplierProfile({
           <button
             type="button"
             onClick={onMakePayment}
-            className="flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs sm:text-sm font-bold shadow-md shadow-emerald-100 transition-all active:scale-95"
+            className="flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs sm:text-sm font-bold shadow-md shadow-emerald-100 dark:shadow-none transition-all active:scale-95"
           >
             <DollarSign size={16} />
             <span>تسجيل دفعة</span>
@@ -174,7 +174,7 @@ export default function SupplierProfile({
           <button
             type="button"
             onClick={onViewStatement}
-            className="flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 text-xs sm:text-sm font-bold shadow-md shadow-indigo-100 transition-all active:scale-95"
+            className="flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 text-xs sm:text-sm font-bold shadow-md shadow-indigo-100 dark:shadow-none transition-all active:scale-95"
           >
             <FileText size={16} />
             <span>كشف الحساب</span>
@@ -183,7 +183,7 @@ export default function SupplierProfile({
           <button
             type="button"
             onClick={onEdit}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors"
+            className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
           >
             <Edit size={16} />
             <span>تعديل</span>
@@ -196,20 +196,24 @@ export default function SupplierProfile({
         <div
           className={`rounded-2xl p-5 shadow-sm border ${
             overdue || invoicesSummary.overdueInvoices > 0
-              ? 'bg-rose-50/80 border-rose-200'
-              : 'bg-white border-slate-100'
+              ? 'bg-rose-50/80 border-rose-200 dark:bg-rose-950/40 dark:border-rose-900'
+              : 'bg-white border-slate-100 dark:bg-slate-800 dark:border-slate-700'
           }`}
         >
-          <p className="text-xs font-bold text-slate-500">الرصيد المستحق في الدفتر</p>
+          <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+            الرصيد المستحق في الدفتر
+          </p>
           <p
             className={`mt-1.5 text-2xl font-black font-mono ${
-              balance > 0 ? 'text-rose-600' : 'text-emerald-600'
+              balance > 0
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-emerald-600 dark:text-emerald-400'
             }`}
           >
             {formatDZD(balance)}
           </p>
           {invoicesSummary.overdueInvoices > 0 ? (
-            <p className="mt-1 text-xs font-bold text-rose-600 flex items-center gap-1">
+            <p className="mt-1 text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
               <AlertCircle size={13} className="shrink-0" />
               <span>
                 توجد {invoicesSummary.overdueInvoices} فواتير متأخرة عن الاستحقاق (
@@ -217,7 +221,7 @@ export default function SupplierProfile({
               </span>
             </p>
           ) : overdue ? (
-            <p className="mt-1 text-xs font-bold text-rose-600 animate-pulse">
+            <p className="mt-1 text-xs font-bold text-rose-600 dark:text-rose-400 animate-pulse">
               ⚠️ تنبيه: توجد ديون متأخرة لأكثر من 90 يوماً
             </p>
           ) : (
@@ -227,14 +231,16 @@ export default function SupplierProfile({
           )}
         </div>
 
-        <div className="col-span-2 rounded-2xl bg-white p-5 shadow-sm border border-slate-100 flex flex-col justify-center">
+        <div className="col-span-2 rounded-2xl bg-white dark:bg-slate-800 p-5 shadow-sm border border-slate-100 dark:border-slate-700 flex flex-col justify-center">
           <div className="mb-2 flex justify-between text-xs sm:text-sm">
-            <span className="text-slate-600 font-bold">استهلاك سقف الائتمان (Crédit Max)</span>
-            <span className="font-mono text-slate-800 font-bold">
+            <span className="text-slate-600 dark:text-slate-300 font-bold">
+              استهلاك سقف الائتمان (Crédit Max)
+            </span>
+            <span className="font-mono text-slate-800 dark:text-slate-200 font-bold">
               {limit > 0 ? `${formatDZD(balance)} / ${formatDZD(limit)} (${usage}%)` : 'غير محدد'}
             </span>
           </div>
-          <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100 mt-2">
+          <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700 mt-2">
             <div
               className={`h-full rounded-full transition-all duration-500 ${
                 usage >= 90 ? 'bg-rose-500' : usage >= 70 ? 'bg-amber-500' : 'bg-emerald-500'
@@ -246,14 +252,14 @@ export default function SupplierProfile({
       </div>
 
       {/* قسم فواتير المشتريات وآجال الاستحقاق (المرحلة 4) */}
-      <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100 space-y-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      <div className="rounded-2xl bg-white dark:bg-slate-800 p-5 shadow-sm border border-slate-100 dark:border-slate-700 space-y-4">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
           <div className="flex items-center gap-2">
-            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+            <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
               <Receipt size={18} />
             </div>
             <div>
-              <h3 className="text-xs sm:text-sm font-bold text-slate-800">
+              <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white">
                 فواتير الشراء وآجال الاستحقاق (Échéances & Factures)
               </h3>
               <p className="text-[11px] text-slate-400">
@@ -263,14 +269,14 @@ export default function SupplierProfile({
           </div>
 
           <div className="flex items-center gap-2 text-xs font-bold">
-            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-mono">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-mono">
               إجمالي: {supplierInvoices.length}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200/60 font-mono">
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/60 font-mono">
               مفتوحة: {invoicesSummary.unpaidInvoices}
             </span>
             {invoicesSummary.overdueInvoices > 0 && (
-              <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-mono">
+              <span className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800 font-mono">
                 متأخرة: {invoicesSummary.overdueInvoices}
               </span>
             )}
@@ -285,7 +291,7 @@ export default function SupplierProfile({
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-right">
               <thead>
-                <tr className="bg-slate-50/70 text-slate-600 font-bold border-b border-slate-200">
+                <tr className="bg-slate-50/70 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 font-bold border-b border-slate-200 dark:border-slate-700">
                   <th className="p-3">رقم الفاتورة</th>
                   <th className="p-3">تاريخ الإصدار</th>
                   <th className="p-3">تاريخ الاستحقاق</th>
@@ -296,7 +302,7 @@ export default function SupplierProfile({
                   <th className="p-3 text-center">الإجراء</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
                 {supplierInvoices.map(inv => {
                   const remaining = getInvoiceRemainingAmount(inv);
                   const dueStatus = getInvoiceDueStatus(inv);
@@ -305,11 +311,11 @@ export default function SupplierProfile({
                   return (
                     <tr
                       key={inv.id}
-                      className={`hover:bg-slate-50/50 transition-colors ${
-                        dueStatus.status === 'overdue' ? 'bg-rose-50/30' : ''
+                      className={`hover:bg-slate-50/50 dark:hover:bg-slate-700/40 transition-colors ${
+                        dueStatus.status === 'overdue' ? 'bg-rose-50/30 dark:bg-rose-950/30' : ''
                       }`}
                     >
-                      <td className="p-3 font-bold text-slate-800">
+                      <td className="p-3 font-bold text-slate-800 dark:text-slate-200">
                         {inv.invoiceNumber || inv.id}
                         {inv.poId && (
                           <span className="block text-[10px] text-slate-400 font-mono font-normal">
@@ -317,10 +323,10 @@ export default function SupplierProfile({
                           </span>
                         )}
                       </td>
-                      <td className="p-3 font-mono text-slate-600">
+                      <td className="p-3 font-mono text-slate-600 dark:text-slate-400">
                         {inv.date ? new Date(inv.date).toLocaleDateString('fr-DZ') : '—'}
                       </td>
-                      <td className="p-3 font-mono text-slate-700 font-bold">
+                      <td className="p-3 font-mono text-slate-700 dark:text-slate-300 font-bold">
                         {inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('fr-DZ') : '—'}
                       </td>
                       <td className="p-3">
@@ -331,13 +337,13 @@ export default function SupplierProfile({
                           <span>{dueStatus.label}</span>
                         </span>
                       </td>
-                      <td className="p-3 font-mono font-bold text-slate-800">
+                      <td className="p-3 font-mono font-bold text-slate-800 dark:text-slate-200">
                         {formatDZD(inv.totalAmount)}
                       </td>
-                      <td className="p-3 font-mono text-emerald-600 font-bold">
+                      <td className="p-3 font-mono text-emerald-600 dark:text-emerald-400 font-bold">
                         {formatDZD(inv.paidAmount || 0)}
                       </td>
-                      <td className="p-3 font-mono font-bold text-rose-600">
+                      <td className="p-3 font-mono font-bold text-rose-600 dark:text-rose-400">
                         {formatDZD(remaining)}
                       </td>
                       <td className="p-3 text-center">
@@ -345,14 +351,16 @@ export default function SupplierProfile({
                           <button
                             type="button"
                             onClick={() => onPayInvoice(inv.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200/80 font-bold text-[11px] transition-all active:scale-95"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200/80 dark:border-emerald-800 font-bold text-[11px] transition-all active:scale-95"
                             title="تسديد هذه الفاتورة المحددة"
                           >
                             <DollarSign size={12} />
                             <span>سداد</span>
                           </button>
                         ) : (
-                          <span className="text-[11px] text-emerald-600 font-bold">✓ مسددة</span>
+                          <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
+                            ✓ مسددة
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -367,20 +375,22 @@ export default function SupplierProfile({
       {/* بيانات الاتصال + شاحنة التوزيع وسائق التسليم */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {/* معلومات الاتصال والمقر */}
-        <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100 space-y-3">
-          <h3 className="text-xs font-bold text-slate-700 border-b border-slate-100 pb-2 flex items-center gap-2">
-            <Building2 size={16} className="text-indigo-600" />
+        <div className="rounded-2xl bg-white dark:bg-slate-800 p-5 shadow-sm border border-slate-100 dark:border-slate-700 space-y-3">
+          <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700 pb-2 flex items-center gap-2">
+            <Building2 size={16} className="text-indigo-600 dark:text-indigo-400" />
             <span>معلومات الاتصال والمقر التجاري</span>
           </h3>
-          <div className="space-y-2.5 text-xs text-slate-700 pt-1">
+          <div className="space-y-2.5 text-xs text-slate-700 dark:text-slate-300 pt-1">
             <p className="flex items-center gap-3">
               <Phone size={16} className="text-emerald-500 shrink-0" />
-              <span className="font-mono font-bold text-slate-800">{supplier.phone || '—'}</span>
+              <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                {supplier.phone || '—'}
+              </span>
             </p>
             {supplier.phoneSecondary && (
               <p className="flex items-center gap-3">
                 <Phone size={16} className="text-slate-400 shrink-0" />
-                <span className="font-mono text-slate-600">
+                <span className="font-mono text-slate-600 dark:text-slate-400">
                   {supplier.phoneSecondary} (هاتف إضافي)
                 </span>
               </p>
@@ -397,20 +407,22 @@ export default function SupplierProfile({
         </div>
 
         {/* سائق التوزيع وشاحنة التسليم (Livreur) */}
-        <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100 space-y-3">
-          <h3 className="text-xs font-bold text-slate-700 border-b border-slate-100 pb-2 flex items-center gap-2">
-            <Truck size={16} className="text-indigo-600" />
+        <div className="rounded-2xl bg-white dark:bg-slate-800 p-5 shadow-sm border border-slate-100 dark:border-slate-700 space-y-3">
+          <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700 pb-2 flex items-center gap-2">
+            <Truck size={16} className="text-indigo-600 dark:text-indigo-400" />
             <span>سائق التوزيع وشاحنة التسليم (Livreur & Véhicule)</span>
           </h3>
-          <div className="space-y-2.5 text-xs text-slate-700 pt-1">
+          <div className="space-y-2.5 text-xs text-slate-700 dark:text-slate-300 pt-1">
             <div className="flex items-center justify-between">
               <span className="text-slate-400 font-bold">اسم السائق:</span>
-              <span className="font-bold text-slate-800">{supplier.driverName || 'غير مسجل'}</span>
+              <span className="font-bold text-slate-800 dark:text-slate-200">
+                {supplier.driverName || 'غير مسجل'}
+              </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-400 font-bold">لوحة الشاحنة (Matricule):</span>
               <span
-                className="font-mono font-bold text-slate-800 px-2 py-0.5 rounded-lg bg-slate-100"
+                className="font-mono font-bold text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700"
                 dir="ltr"
               >
                 {supplier.driverPlate || '—'}
@@ -418,7 +430,7 @@ export default function SupplierProfile({
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-400 font-bold">وسيلة التواصل المفضلة:</span>
-              <span className="font-bold text-indigo-700">
+              <span className="font-bold text-indigo-700 dark:text-indigo-400">
                 {supplier.communicationMethod || 'الهاتف'}
               </span>
             </div>
@@ -427,9 +439,9 @@ export default function SupplierProfile({
       </div>
 
       {/* البيانات الجبائية والبنكية الرسمية */}
-      <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100 space-y-3">
-        <h3 className="text-xs font-bold text-slate-700 border-b border-slate-100 pb-2 flex items-center gap-2">
-          <FileSpreadsheet size={16} className="text-teal-600" />
+      <div className="rounded-2xl bg-white dark:bg-slate-800 p-5 shadow-sm border border-slate-100 dark:border-slate-700 space-y-3">
+        <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700 pb-2 flex items-center gap-2">
+          <FileSpreadsheet size={16} className="text-teal-600 dark:text-teal-400" />
           <span>البيانات الجبائية والبنكية الرسمية (NIF / RC / NIS / CCP / RIB)</span>
         </h3>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 pt-1">
@@ -444,22 +456,22 @@ export default function SupplierProfile({
 
       {/* ملاحظات الإدارة */}
       {supplier.internalNotes && (
-        <div className="rounded-2xl bg-amber-50/80 p-4 text-xs text-amber-900 border border-amber-200/80 shadow-sm space-y-1">
+        <div className="rounded-2xl bg-amber-50/80 dark:bg-amber-950/40 p-4 text-xs text-amber-900 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/80 shadow-sm space-y-1">
           <span className="font-bold block">ملاحظات الإدارة الداخلية:</span>
           <p>{supplier.internalNotes}</p>
         </div>
       )}
 
       {/* آخر الحركات الدفترية */}
-      <div className="rounded-2xl bg-white p-5 shadow-sm border border-slate-100">
-        <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
-          <h3 className="text-xs font-bold text-slate-700">
+      <div className="rounded-2xl bg-white dark:bg-slate-800 p-5 shadow-sm border border-slate-100 dark:border-slate-700">
+        <div className="flex items-center justify-between mb-3 border-b border-slate-100 dark:border-slate-700 pb-2">
+          <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200">
             آخر الحركات الدفترية (الفواتير والدفعات)
           </h3>
           <button
             type="button"
             onClick={onViewStatement}
-            className="text-xs text-indigo-600 hover:text-indigo-700 font-bold"
+            className="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 font-bold"
           >
             عرض كشف الحساب الكامل ←
           </button>
@@ -469,14 +481,16 @@ export default function SupplierProfile({
             لا توجد حركات مسجلة لهذا المورد بعد.
           </p>
         ) : (
-          <ul className="divide-y divide-slate-50 text-xs">
+          <ul className="divide-y divide-slate-50 dark:divide-slate-700 text-xs">
             {recentDocs.slice(0, 5).map(d => (
               <li
                 key={d.id}
-                className="flex items-center justify-between py-3 hover:bg-slate-50/50 px-2 rounded-xl transition-colors"
+                className="flex items-center justify-between py-3 hover:bg-slate-50/50 dark:hover:bg-slate-700/40 px-2 rounded-xl transition-colors"
               >
                 <div className="flex flex-col">
-                  <span className="font-bold text-slate-800">{d.label ?? d.ref ?? d.type}</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200">
+                    {d.label ?? d.ref ?? d.type}
+                  </span>
                   <span className="text-[11px] text-slate-400 font-mono flex items-center gap-1">
                     <Calendar size={11} className="text-slate-400" />
                     <span>{new Date(d.date).toLocaleDateString('fr-DZ')}</span>
@@ -484,7 +498,9 @@ export default function SupplierProfile({
                 </div>
                 <span
                   className={`font-mono font-bold ${
-                    d.type === 'payment' ? 'text-emerald-600' : 'text-slate-800'
+                    d.type === 'payment'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-800 dark:text-slate-200'
                   }`}
                 >
                   {d.type === 'payment' ? '-' : '+'}

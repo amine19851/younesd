@@ -166,7 +166,7 @@ router.put('/:id', (req, res) => {
       WHERE id = ?
     `);
 
-    stmt.run(
+    const result = stmt.run(
       name,
       company,
       phone,
@@ -182,6 +182,14 @@ router.put('/:id', (req, res) => {
       status,
       id
     );
+
+    if (result.changes === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'المورد غير موجود',
+        code: 'SUPPLIER_NOT_FOUND',
+      });
+    }
 
     const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
     if (updated) emitSuppliersDelta(io, [updated]);

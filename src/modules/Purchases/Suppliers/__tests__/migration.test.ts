@@ -6,7 +6,7 @@ import {
 } from '../utils/supplierLedger';
 import { migrateDocumentSupplierIds } from '../utils/supplierMigration';
 import type { ErpDocument } from '../../../../shared/types';
-import type { Supplier } from '../../../../data/procurementTypes';
+import type { Supplier, SupplierInvoice } from '../../../../data/procurementTypes';
 
 describe('index + migration regressions', () => {
   it('BUG-1: الفهرسة تطابق رغم اختلاف number/string', () => {
@@ -59,5 +59,23 @@ describe('index + migration regressions', () => {
     const res = migrateDocumentSupplierIds(docs, [{ id: 1, name: 'Real' }] as Supplier[]);
     expect(res.migrated[0]?.supplierId).toBeUndefined();
     expect(res.unmatchedNames).toContain('ghost');
+  });
+
+  it('SEC-13: يرحل بنجاح معرفات الموردين في مرتجعات وفواتير المشتريات', () => {
+    const suppliers = [{ id: 'sup-cevital', name: 'سيفيتال' } as Supplier];
+    const returns = [
+      { id: 'ret-1', type: 'return', supplierName: 'سيفيتال', amount: 5000 },
+    ] as ErpDocument[];
+    const invoices = [
+      { id: 'inv-1', supplierName: 'سيفيتال', totalAmount: 20000 },
+    ] as unknown as SupplierInvoice[];
+
+    const resReturns = migrateDocumentSupplierIds(returns, suppliers);
+    expect(resReturns.migrated[0]?.supplierId).toBe('sup-cevital');
+    expect(resReturns.changed).toBe(1);
+
+    const resInvoices = migrateDocumentSupplierIds(invoices, suppliers);
+    expect(resInvoices.migrated[0]?.supplierId).toBe('sup-cevital');
+    expect(resInvoices.changed).toBe(1);
   });
 });

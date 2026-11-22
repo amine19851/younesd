@@ -106,7 +106,7 @@ export function computeAging(
     const ta = isNaN(da.getTime()) ? 0 : da.getTime();
     const tb = isNaN(db.getTime()) ? 0 : db.getTime();
     const diff = ta - tb;
-    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    return diff !== 0 ? diff : String(a.id).localeCompare(String(b.id));
   });
 
   const bC: Record<keyof AgingBuckets, number> = { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0 };
@@ -164,7 +164,7 @@ export function buildSupplierStatement(
     const ta = isNaN(da.getTime()) ? 0 : da.getTime();
     const tb = isNaN(db.getTime()) ? 0 : db.getTime();
     const diff = ta - tb;
-    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    return diff !== 0 ? diff : String(a.id).localeCompare(String(b.id));
   });
 
   let runC = 0;
