@@ -1,5 +1,9 @@
 import type { Customer } from '../../../../shared/types';
 import type { LedgerEntry as CustomerLedgerEntry } from '../components/CustomerLedger';
+import {
+  computeCustomerAging,
+  type CustomerAgingBuckets,
+} from '../../../../core/financial/customerMath';
 
 const kindLabelMap: Record<string, string> = {
   credit_sale: 'بيع بالكريدي (فاتورة)',
@@ -13,10 +17,13 @@ const kindLabelMap: Record<string, string> = {
  */
 export function escapeCsvField(val: unknown): string {
   if (val === null || val === undefined) return '""';
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return `"${val}"`;
+  }
   let str = String(val);
 
-  // حماية ضد حقن المعادلات: إذا بدأ النص برمز خطير، نسبقه بفاصلة عليا لمنع تنفيذه كمعادلة
-  if (/^[=+\-@\t\r]/.test(str)) {
+  // حماية ضد حقن المعادلات: إذا بدأ النص برمز خطير ولم يكن رقماً صريحاً، نسبقه بفاصلة عليا لمنع تنفيذه كمعادلة
+  if (/^[=+\-@\t\r\n|]/.test(str)) {
     str = `'${str}`;
   }
 
@@ -26,11 +33,29 @@ export function escapeCsvField(val: unknown): string {
 }
 
 /**
+ * تنسيق المعرفات الرقمية الطويلة وأرقام الهواتف (مثل 0550...، NIF، RC، NIS، Article)
+ * بصيغة ="<val>" لمنع برنامج Excel من حذف الأصفار البادئة أو تحويل الأرقام لترميز علمي (e.g. 1.23E+14)
+ * مع تأمين القيمة ضد حقن المعادلات.
+ */
+export function escapeNumericId(val?: unknown): string {
+  if (val === null || val === undefined) return '""';
+  const cleaned = String(val).trim();
+  if (!cleaned) return '""';
+  if (cleaned === '—') return escapeCsvField('—');
+  if (/^[=+\-@\t\r\n|]/.test(cleaned) && !/^\+?\d+$/.test(cleaned)) {
+    return escapeCsvField(cleaned);
+  }
+  return `"=""${cleaned.replace(/"/g, '""')}"""`;
+}
+
+/**
  * توليد محتوى CSV لكشف حساب زبون تفصيلي مع دعم UTF-8 BOM للأحرف العربية
+ * وجدول تحليلي لتقادم الديون
  */
 export function generateCustomerStatementCsv(
   customer: Customer,
-  ledgerEntries: CustomerLedgerEntry[]
+  ledgerEntries: CustomerLedgerEntry[],
+  aging?: CustomerAgingBuckets
 ): string {
   const today = new Date().toISOString().split('T')[0];
   const lines: string[] = [];
@@ -44,13 +69,36 @@ export function generateCustomerStatementCsv(
     `${escapeCsvField('كشف حساب زبون (Relevé de Compte Client)')},${escapeCsvField(customer.name)}`
   );
   lines.push(`${escapeCsvField('تاريخ الاستخراج')},${escapeCsvField(today)}`);
-  lines.push(`${escapeCsvField('رقم الهاتف')},${escapeCsvField(customer.phone || '—')}`);
+  lines.push(`${escapeCsvField('رقم الهاتف')},${escapeNumericId(customer.phone)}`);
   lines.push(`${escapeCsvField('فئة الزبون')},${escapeCsvField(customer.category || 'عادي')}`);
   lines.push(`${escapeCsvField('الكريدي الحالي المستحق (دج)')},${escapeCsvField(currentDebt)}`);
   if (creditBalance > 0) {
     lines.push(`${escapeCsvField('رصيد التسبيق الدائن (دج)')},${escapeCsvField(creditBalance)}`);
   }
   lines.push(`${escapeCsvField('سقف الكريدي المسموح (دج)')},${escapeCsvField(creditLimit)}`);
+
+  // تقادم الديون إذا توفرت بياناته أو حسابه تلقائياً عند وجود ديون قائمة
+  const resolvedAging =
+    aging ??
+    (currentDebt > 0
+      ? computeCustomerAging(
+          ledgerEntries.filter(e => e.type === 'credit_sale'),
+          ledgerEntries.filter(e => e.type === 'payment'),
+          ledgerEntries.filter(e => e.type === 'return_credit')
+        )
+      : undefined);
+
+  if (resolvedAging) {
+    lines.push('');
+    lines.push(escapeCsvField('تحليل تقادم الديون المستحقة (Aging Analysis)'));
+    lines.push(['0-30 يوم', '31-60 يوم', '61-90 يوم', '+90 يوم'].map(escapeCsvField).join(','));
+    lines.push(
+      [resolvedAging.d0_30, resolvedAging.d31_60, resolvedAging.d61_90, resolvedAging.d90_plus]
+        .map(escapeCsvField)
+        .join(',')
+    );
+  }
+
   lines.push('');
 
   // عناوين جدول الحركات الدفترية
@@ -87,9 +135,10 @@ export function generateCustomerStatementCsv(
 export function exportCustomerStatementToCsv(
   customer: Customer,
   ledgerEntries: CustomerLedgerEntry[],
+  aging?: CustomerAgingBuckets,
   filename?: string
 ): void {
-  const csvContent = generateCustomerStatementCsv(customer, ledgerEntries);
+  const csvContent = generateCustomerStatementCsv(customer, ledgerEntries, aging);
   const safeName = (customer.name || 'عميل').trim().replace(/[/\\?%*:|"<>]/g, '_');
   const today = new Date().toISOString().split('T')[0];
   const finalFilename = filename || `كشف_حساب_زبون_${safeName}_${today}.csv`;
@@ -124,22 +173,22 @@ export function generateCustomersListCsv(customers: Customer[]): string {
     const debt = c.debt ?? c.balance ?? 0;
     const credit = c.creditBalance ?? 0;
     const row = [
-      c.id,
-      c.name,
-      c.phone || '—',
-      c.category || 'عادي',
-      c.creditLimit ?? 0,
-      debt,
-      credit,
-      c.nif || '—',
-      c.rc || '—',
-      c.nis || '—',
-      c.art || '—',
-      c.address || '—',
-      c.note || '—',
-      c.blacklist ? 'محظور (القائمة السوداء)' : 'نشط',
+      escapeCsvField(c.id),
+      escapeCsvField(c.name),
+      escapeNumericId(c.phone),
+      escapeCsvField(c.category || 'عادي'),
+      escapeCsvField(c.creditLimit ?? 0),
+      escapeCsvField(debt),
+      escapeCsvField(credit),
+      escapeNumericId(c.nif),
+      escapeNumericId(c.rc),
+      escapeNumericId(c.nis),
+      escapeNumericId(c.art),
+      escapeCsvField(c.address || '—'),
+      escapeCsvField(c.note || '—'),
+      escapeCsvField(c.blacklist ? 'محظور (القائمة السوداء)' : 'نشط'),
     ];
-    lines.push(row.map(escapeCsvField).join(','));
+    lines.push(row.join(','));
   });
 
   return '\uFEFF' + lines.join('\n');

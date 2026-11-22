@@ -71,12 +71,21 @@ class SyncEngine {
       }
       if (typeof obj === 'string') {
         if (Object.prototype.hasOwnProperty.call(idMap, obj)) return idMap[obj];
-        if (tmpIds.some(t => obj.includes(t)) && looksLikeJson(obj)) {
-          try {
-            return JSON.stringify(deepRewrite(JSON.parse(obj)));
-          } catch {
-            return obj;
+        if (tmpIds.some(t => obj.includes(t))) {
+          if (looksLikeJson(obj)) {
+            try {
+              return JSON.stringify(deepRewrite(JSON.parse(obj)));
+            } catch {
+              // fallback to string replace below
+            }
           }
+          let rewritten = obj;
+          for (const [tId, finalId] of Object.entries(idMap)) {
+            if (rewritten.includes(tId)) {
+              rewritten = rewritten.replaceAll(tId, String(finalId));
+            }
+          }
+          return rewritten;
         }
         return obj;
       }

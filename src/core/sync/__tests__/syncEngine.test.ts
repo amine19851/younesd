@@ -96,4 +96,23 @@ describe('syncEngine.ts', () => {
       })
     );
   });
+
+  it('should rewrite temporary IDs inside outbox endpoints for queued offline payments', async () => {
+    const queuedItem = {
+      id: 5,
+      endpoint: '/api/customers/cust-offline-999/payment',
+      payload: { amount: 5000 },
+    };
+    (db.outbox.toArray as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce([queuedItem]);
+
+    const idMap = { 'cust-offline-999': 42 };
+    await syncEngine.reconcileIds(idMap);
+
+    expect(db.outbox.put).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 5,
+        endpoint: '/api/customers/42/payment',
+      })
+    );
+  });
 });
