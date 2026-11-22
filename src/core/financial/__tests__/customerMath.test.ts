@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { calculateCustomerBalancesAfterSale } from '../customerMath';
+import { calculateCustomerBalancesAfterSale, computeCustomerAging } from '../customerMath';
 import type { Customer } from '../../../shared/types';
 
 describe('customerMath', () => {
@@ -85,5 +85,56 @@ describe('customerMath', () => {
     );
 
     expect(result.creditBalance).toBe(20); // 50 - 50 + 20
+  });
+
+  it('clamps credit balance to zero when usedCreditBalance exceeds available creditBalance', () => {
+    const customer = {
+      debt: 0,
+      creditBalance: 30,
+      loyaltyPoints: 0,
+      lifetimeValue: 0,
+      id: 1,
+      name: 'Overdrawn Credit',
+      creditLimit: 0,
+      balance: 0,
+      category: 'retail',
+      phone: '',
+    } as Customer;
+
+    const result = calculateCustomerBalancesAfterSale(
+      customer,
+      100,
+      false,
+      0,
+      50, // tried to use 50 when only 30 available
+      0
+    );
+
+    expect(result.creditBalance).toBe(0);
+    expect(result.creditBalanceCents).toBe(0);
+  });
+
+  describe('computeCustomerAging', () => {
+    it('accurately categorizes unpaid invoices into 0-30, 31-60, 61-90, and +90 day buckets via FIFO', () => {
+      const asOf = new Date('2026-11-20T00:00:00Z');
+
+      const invoices = [
+        { id: 'inv-1', amount: 10000, date: '2026-07-01T00:00:00Z' }, // > 90 days ago (~142 days)
+        { id: 'inv-2', amount: 8000, date: '2026-09-01T00:00:00Z' }, // 61-90 days (~80 days)
+        { id: 'inv-3', amount: 5000, date: '2026-10-10T00:00:00Z' }, // 31-60 days (~41 days)
+        { id: 'inv-4', amount: 7000, date: '2026-11-10T00:00:00Z' }, // 0-30 days (~10 days)
+      ];
+
+      // Payment of 12,000 DZD: wipes out inv-1 (10,000) and leaves 2,000 applied to inv-2 (leaving 6,000 open in 61-90)
+      const payments = [{ amount: 12000 }];
+      const returns: { amount: number }[] = [];
+
+      const aging = computeCustomerAging(invoices, payments, returns, asOf);
+
+      expect(aging.d90_plus).toBe(0); // 10,000 - 10,000 = 0
+      expect(aging.d61_90).toBe(6000); // 8,000 - 2,000 = 6,000
+      expect(aging.d31_60).toBe(5000); // 5,000 untouched
+      expect(aging.d0_30).toBe(7000); // 7,000 untouched
+    });
   });
 });

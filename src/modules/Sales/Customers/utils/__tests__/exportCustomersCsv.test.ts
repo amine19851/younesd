@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   escapeCsvField,
+  escapeNumericId,
   generateCustomerStatementCsv,
   generateCustomersListCsv,
   exportCustomerStatementToCsv,
@@ -30,6 +31,37 @@ describe('exportCustomersCsv utils', () => {
       expect(escapeCsvField('+213555')).toBe('"\'+213555"');
       expect(escapeCsvField('-100')).toBe('"\'-100"');
       expect(escapeCsvField('@admin')).toBe('"\'@admin"');
+    });
+
+    it('preserves numeric types as pure quoted numbers without single quote', () => {
+      expect(escapeCsvField(15000)).toBe('"15000"');
+      expect(escapeCsvField(-2500)).toBe('"-2500"');
+      expect(escapeCsvField(0)).toBe('"0"');
+    });
+  });
+
+  describe('escapeNumericId', () => {
+    it('protects Algerian phone numbers with leading zeros from Excel truncation', () => {
+      expect(escapeNumericId('0550112233')).toBe('"=""0550112233"""');
+      expect(escapeNumericId('0661998877')).toBe('"=""0661998877"""');
+      expect(escapeNumericId('0770554433')).toBe('"=""0770554433"""');
+    });
+
+    it('protects long Algerian tax identifiers (NIF, NIS, RC, Article) from scientific notation', () => {
+      expect(escapeNumericId('001234567890123')).toBe('"=""001234567890123"""');
+      expect(escapeNumericId('16/00-1234567A20')).toBe('"=""16/00-1234567A20"""');
+      expect(escapeNumericId('16123456789')).toBe('"=""16123456789"""');
+    });
+
+    it('handles null, undefined, dash and empty values gracefully', () => {
+      expect(escapeNumericId(null)).toBe('""');
+      expect(escapeNumericId(undefined)).toBe('""');
+      expect(escapeNumericId('—')).toBe('"—"');
+      expect(escapeNumericId('')).toBe('""');
+    });
+
+    it('delegates dangerous formula injection strings to escapeCsvField', () => {
+      expect(escapeNumericId('=cmd|/C calc')).toBe('"\'=cmd|/C calc"');
     });
   });
 
@@ -98,6 +130,25 @@ describe('exportCustomersCsv utils', () => {
       expect(csv).toContain('مرتجع بضاعة بالكريدي #RET-101');
       expect(csv).toContain('"25000"');
       expect(csv).toContain('"10000"');
+
+      // Verify aging analysis inclusion
+      expect(csv).toContain('تحليل تقادم الديون المستحقة');
+      expect(csv).toContain('0-30 يوم');
+      expect(csv).toContain('31-60 يوم');
+    });
+
+    it('supports custom aging buckets when passed explicitly', () => {
+      const customAging = {
+        d0_30: 5000,
+        d31_60: 3000,
+        d61_90: 2000,
+        d90_plus: 5000,
+      };
+      const csv = generateCustomerStatementCsv(mockCustomer, mockEntries, customAging);
+      expect(csv).toContain('تحليل تقادم الديون المستحقة');
+      expect(csv).toContain('"5000"');
+      expect(csv).toContain('"3000"');
+      expect(csv).toContain('"2000"');
     });
   });
 

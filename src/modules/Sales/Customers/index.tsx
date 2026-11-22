@@ -288,16 +288,23 @@ export default function CustomersModule({
       customIdempotencyKey?: string,
       shouldPrintReceipt?: boolean
     ) => {
+      if (typeof amount !== 'number' || isNaN(amount) || amount <= 0 || !isFinite(amount)) {
+        return Promise.reject(new Error('مبلغ السداد غير صالح'));
+      }
       const customer = customers.find(c => c.id === customerId);
       if (!customer) return Promise.reject(new Error('الزبون غير موجود'));
       const idempotencyKey = customIdempotencyKey || uuid();
       const amountCents = Math.round(amount * 100);
 
-      const currentDebtCents =
-        customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
-      let creditBalanceCents =
+      const currentDebtCents = Math.max(
+        0,
+        customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0)
+      );
+      let creditBalanceCents = Math.max(
+        0,
         customer.creditBalanceCents ??
-        (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0);
+          (customer.creditBalance ? Math.round(customer.creditBalance * 100) : 0)
+      );
 
       let newDebtCents = currentDebtCents;
       if (amountCents > currentDebtCents) {
@@ -348,7 +355,7 @@ export default function CustomersModule({
 
           if (shouldPrintReceipt) {
             setReceiptDocument({
-              id: `REC-OFFLINE-${Date.now().toString().slice(-6)}`,
+              id: `REC-OFFLINE-${uuid().slice(0, 8).toUpperCase()}`,
               date: new Date().toISOString(),
               amount,
             });
@@ -377,24 +384,34 @@ export default function CustomersModule({
 
             await db.customers.put(updatedCustomer);
 
+            const paymentDocId =
+              _res &&
+              typeof _res === 'object' &&
+              'document' in _res &&
+              _res.document &&
+              typeof _res.document === 'object' &&
+              'id' in _res.document
+                ? String((_res.document as { id: string | number }).id)
+                : `REC-${uuid().slice(0, 8).toUpperCase()}`;
+
+            const paymentEntry: CustomerLedgerEntry = {
+              id: paymentDocId || `led-${idempotencyKey}`,
+              date: new Date().toISOString(),
+              type: 'payment',
+              amount,
+              description: 'تسديد نقدي لتصفية الديون المستحقة',
+              balanceAfter: newDebtCents / 100,
+            };
+            setLedgerEntries(prev => [paymentEntry, ...prev]);
+
             setIsPaymentOpen(false);
             notify.success(
               `تم بنجاح تسجيل دفعة بقيمة ${amount.toLocaleString()} دج من الزبون ${customer.name} وتخفيض الدين.`
             );
 
             if (shouldPrintReceipt) {
-              const docId =
-                _res &&
-                typeof _res === 'object' &&
-                'document' in _res &&
-                _res.document &&
-                typeof _res.document === 'object' &&
-                'id' in _res.document
-                  ? String((_res.document as { id: string | number }).id)
-                  : `REC-${Date.now().toString().slice(-6)}`;
-
               setReceiptDocument({
-                id: docId,
+                id: paymentDocId,
                 date: new Date().toISOString(),
                 amount,
               });
