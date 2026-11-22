@@ -3,6 +3,7 @@ import {
   generateSupplierStatementCsv,
   generateSuppliersListCsv,
   escapeCsvField,
+  escapeNumericId,
 } from '../exportSuppliersCsv';
 import type { Supplier } from '../../../../../data/procurementTypes';
 import type { SupplierStatement } from '../supplierLedger';
@@ -13,6 +14,26 @@ describe('exportSuppliersCsv (Phase 3)', () => {
     expect(escapeCsvField('بجاية, الجزائر')).toBe('"بجاية, الجزائر"');
     expect(escapeCsvField(null)).toBe('""');
     expect(escapeCsvField(15000)).toBe('"15000"');
+  });
+
+  it('sanitizes formula injection characters with leading single quote in escapeCsvField', () => {
+    expect(escapeCsvField('=SUM(A1:A10)')).toBe('"\'=SUM(A1:A10)"');
+    expect(escapeCsvField('+213550123456')).toBe('"\'+213550123456"');
+    expect(escapeCsvField('-100')).toBe('"\'-100"');
+    expect(escapeCsvField('@cmd')).toBe('"\'@cmd"');
+    expect(escapeCsvField('\ttab')).toBe('"\'\ttab"');
+    expect(escapeCsvField('\rreturn')).toBe('"\'\rreturn"');
+  });
+
+  it('formats long numeric and fiscal IDs with escapeNumericId to protect Excel text rendering', () => {
+    expect(escapeNumericId('0550123456')).toBe('"=""0550123456"""');
+    expect(escapeNumericId('000106012345678')).toBe('"=""000106012345678"""');
+    expect(escapeNumericId('002 00006 1234567890 55')).toBe('"=""002 00006 1234567890 55"""');
+    expect(escapeNumericId('—')).toBe('"—"');
+    expect(escapeNumericId(null)).toBe('""');
+    expect(escapeNumericId(undefined)).toBe('""');
+    // Formula defense fallback in escapeNumericId
+    expect(escapeNumericId('=1+2')).toBe('"\'=1+2"');
   });
 
   it('generates supplier statement CSV with UTF-8 BOM, aging breakdown, and running ledger rows', () => {
@@ -103,8 +124,10 @@ describe('exportSuppliersCsv (Phase 3)', () => {
     expect(csv.startsWith('\uFEFF')).toBe(true);
     expect(csv).toContain('سيفيتال للصناعات الغذائية');
     expect(csv).toContain('Cevital SPA');
-    expect(csv).toContain('000106012345678'); // NIF
-    expect(csv).toContain('06/00-0012345B16'); // RC
+    expect(csv).toContain('"=""000106012345678"""'); // NIF as Excel text
+    expect(csv).toContain('"=""06/00-0012345B16"""'); // RC as Excel text
+    expect(csv).toContain('"=""002 00006 1234567890 55"""'); // RIB as Excel text
+    expect(csv).toContain('"=""0550123456"""'); // Phone with leading zero as Excel text
     expect(csv).toContain('رشيد الموزع'); // Driver
     expect(csv).toContain('00555-116-06'); // Plate
     expect(csv).toContain('"120000"'); // Balance

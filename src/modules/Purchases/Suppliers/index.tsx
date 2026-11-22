@@ -91,6 +91,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         setSuppliers(
           suppliers.map(s => (String(s.id) === String(editingSupplier.id) ? updatedSupplier : s))
         );
+        const updateOpId = uuid();
         await enqueue({
           endpoint: `/api/suppliers/${editingSupplier.id}`,
           method: 'PUT',
@@ -98,7 +99,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             ...data,
             creditLimitCents: (data.creditLimit ?? 500000) * 100,
           },
-          idempotencyKey: `SUP-UPD-${editingSupplier.id}-${Date.now()}`,
+          idempotencyKey: `SUP-UPD-${editingSupplier.id}-${updateOpId}`,
         });
         notify.success('تم تحديث بيانات المورد بنجاح');
       } else {
@@ -196,7 +197,7 @@ export default function SuppliersPage({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
               newStatus: allocRes.newStatus,
               paymentRef,
             },
-            idempotencyKey: `SUP-INV-PAY-${allocRes.invoiceId}-${Date.now()}`,
+            idempotencyKey: `SUP-INV-PAY-${allocRes.invoiceId}-${docId}`,
           });
         }
       }

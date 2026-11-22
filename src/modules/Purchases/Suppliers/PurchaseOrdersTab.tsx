@@ -138,7 +138,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
               endpoint: `/api/products/${updated.id}`,
               method: 'PUT',
               payload,
-              idempotencyKey: `PRICE-UPD-${updated.id}-${Date.now()}`,
+              idempotencyKey: `PRICE-UPD-${updated.id}-${uuid()}`,
             });
           } else {
             logger.error('Failed to sync updated product prices:', err);
@@ -349,6 +349,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     const invoiceId = `INV-PO-${order.id}`;
 
     if (purchaseProductsPayload.length > 0) {
+      const recvIdemKey = `RECV-${order.id}-${invoiceId}`;
       void enqueue({
         endpoint: '/api/purchase',
         method: 'POST',
@@ -357,9 +358,9 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           supplierInvoiceId: invoiceId,
           location: targetLocation,
           products: purchaseProductsPayload,
-          idempotencyKey: `RECV-${order.id}-${Date.now()}`,
+          idempotencyKey: recvIdemKey,
         },
-        idempotencyKey: `RECV-${order.id}-${Date.now()}`,
+        idempotencyKey: recvIdemKey,
       });
     }
 
@@ -394,7 +395,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         endpoint: '/api/supplier-invoices',
         method: 'POST',
         payload: newInvoice,
-        idempotencyKey: `SUP-INV-PO-${order.id}-${Date.now()}`,
+        idempotencyKey: `SUP-INV-PO-${order.id}`,
       });
     }
 
@@ -592,7 +593,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         endpoint: '/api/supplier-invoices',
         method: 'POST',
         payload: newInvoice,
-        idempotencyKey: `SUP-INV-PO-${newPoId}-${Date.now()}`,
+        idempotencyKey: `SUP-INV-PO-${newPoId}`,
       });
     }
 

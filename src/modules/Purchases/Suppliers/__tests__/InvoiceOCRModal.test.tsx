@@ -262,4 +262,49 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
 
     window.FileReader = originalFileReader;
   });
+
+  it('يستدعي onOrderCreated بأمر الشراء المنشأ حديثاً لتفادي الإغلاق المتقادم (Stale Closure)', async () => {
+    const mockCreatedPo = {
+      id: 'PO-NEW-101',
+      supplierId: 'sup-1',
+      supplierName: 'مؤسسة الأمل',
+      date: '2026-11-22',
+      totalAmount: 45000,
+      status: 'مستلم' as const,
+      items: [],
+    };
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: mockCreatedPo,
+      newInvoice: { id: 'INV-1' },
+    });
+    useStore.setState({
+      ingestOcrInvoice: ingestOcrInvoiceMock,
+      purchaseOrders: [], // كانت فارغة في البداية للتأكد من عدم الاعتماد على المصفوفة السابقة
+    });
+
+    const onOrderCreatedMock = vi.fn();
+    const onCloseMock = vi.fn();
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={onCloseMock}
+        onOrderCreated={onOrderCreatedMock}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    fireEvent.click(screen.getByText('تجربة وصل تسليم افتراضي (Demo Bon)'));
+
+    await waitFor(() => {
+      expect(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+      expect(onOrderCreatedMock).toHaveBeenCalledWith(mockCreatedPo);
+    });
+  });
 });

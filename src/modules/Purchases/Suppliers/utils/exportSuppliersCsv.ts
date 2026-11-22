@@ -10,11 +10,34 @@ const kindLabelMap: Record<string, string> = {
 
 /**
  * دالة مساعدة لهروب نصوص حقول CSV وحمايتها من الفواصل والاقتباسات والأسطر الجديدة
+ * مع حماية متقدمة ضد هجمات حقن معادلات جداول البيانات (CSV Formula Injection)
  */
 export function escapeCsvField(val: unknown): string {
   if (val === null || val === undefined) return '""';
-  const str = String(val).replace(/"/g, '""');
-  return `"${str}"`;
+  let str = String(val);
+
+  // حماية ضد حقن المعادلات: إذا بدأ النص برمز خطير، نسبقه بفاصلة عليا لمنع تنفيذه كمعادلة
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+
+  const escaped = str.replace(/"/g, '""');
+  return `"${escaped}"`;
+}
+
+/**
+ * تنسيق الحقول الرقمية الصريحة (مثل أرقام الهواتف، NIF، RC، NIS، Article، CCP، و RIB المكون من 20 رقماً)
+ * بصيغة ="<val>" لمنع برنامج Excel والبرمجيات المشابهة من إزالة الأصفار البادئة أو تحويل الأرقام الطويلة إلى ترميز علمي (e.g. 1.23E+19).
+ * مع تأمين القيمة ضد حقن المعادلات.
+ */
+export function escapeNumericId(val?: unknown): string {
+  if (val === null || val === undefined) return '""';
+  const cleaned = String(val).trim();
+  if (!cleaned || cleaned === '—') return escapeCsvField(cleaned || '—');
+  if (/^[=+\-@\t\r]/.test(cleaned)) {
+    return escapeCsvField(cleaned);
+  }
+  return `"=""${cleaned.replace(/"/g, '""')}"""`;
 }
 
 /**
@@ -135,28 +158,28 @@ export function generateSuppliersListCsv(
   suppliers.forEach(s => {
     const debt = getBalance(s);
     const row = [
-      s.id,
-      s.name,
-      s.company || '—',
-      s.category || 'عام',
-      s.phone || '—',
-      s.phoneSecondary || '—',
-      s.address || '—',
-      s.marketRegion || '—',
-      s.nif || '—',
-      s.rc || '—',
-      s.nis || '—',
-      s.articleNo || '—',
-      s.ccp || '—',
-      s.rib || '—',
-      s.paymentTerms || 'نقدي',
-      s.driverName || '—',
-      s.driverPlate || '—',
-      debt,
-      s.creditLimit ?? 0,
-      s.status || 'نشط',
+      escapeCsvField(s.id),
+      escapeCsvField(s.name),
+      escapeCsvField(s.company || '—'),
+      escapeCsvField(s.category || 'عام'),
+      escapeNumericId(s.phone),
+      escapeNumericId(s.phoneSecondary),
+      escapeCsvField(s.address || '—'),
+      escapeCsvField(s.marketRegion || '—'),
+      escapeNumericId(s.nif),
+      escapeNumericId(s.rc),
+      escapeNumericId(s.nis),
+      escapeNumericId(s.articleNo),
+      escapeNumericId(s.ccp),
+      escapeNumericId(s.rib),
+      escapeCsvField(s.paymentTerms || 'نقدي'),
+      escapeCsvField(s.driverName || '—'),
+      escapeCsvField(s.driverPlate || '—'),
+      escapeCsvField(debt),
+      escapeCsvField(s.creditLimit ?? 0),
+      escapeCsvField(s.status || 'نشط'),
     ];
-    lines.push(row.map(escapeCsvField).join(','));
+    lines.push(row.join(','));
   });
 
   return '\uFEFF' + lines.join('\n');
