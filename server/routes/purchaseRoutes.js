@@ -236,11 +236,16 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
 
       if (supplierObj) {
         const currentBalanceCents = supplierObj.balanceCents ?? 0;
-        const creditLimitCents = supplierObj.creditLimitCents ?? 0;
+        const creditLimitCents = supplierObj.creditLimitCents;
         const newBalanceCents = currentBalanceCents + roundedTotalCents;
         const allowOverCreditLimit = Boolean(req.body.allowOverCreditLimit);
 
-        if (creditLimitCents > 0 && newBalanceCents > creditLimitCents && !allowOverCreditLimit) {
+        if (
+          creditLimitCents !== undefined &&
+          creditLimitCents !== null &&
+          newBalanceCents > creditLimitCents &&
+          !allowOverCreditLimit
+        ) {
           throw new AppError(
             `تجاوز الحد الائتماني للمورد "${supplierObj.name}". الرصيد الحالي: ${fromCents(currentBalanceCents)} دج، الفاتورة: ${fromCents(roundedTotalCents)} دج، المجموع: ${fromCents(newBalanceCents)} دج، الحد المسموح: ${fromCents(creditLimitCents)} دج`,
             400,
@@ -265,7 +270,11 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
         roundingVarianceCents,
         items: purchaseLineItems,
       };
-      const metadata = supplierId ? { supplierId } : {};
+      const rawSupplierInvoiceId = req.body?.supplierInvoiceId || req.body?.invoiceId || null;
+      const metadata = {
+        ...(supplierId ? { supplierId } : {}),
+        ...(rawSupplierInvoiceId ? { supplierInvoiceId: String(rawSupplierInvoiceId) } : {}),
+      };
 
       resultDoc = {
         id: docId,

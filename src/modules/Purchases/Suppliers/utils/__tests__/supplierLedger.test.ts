@@ -70,5 +70,35 @@ describe('supplierLedger', () => {
     expect(statement.totalDebt).toBe(1500);
     expect(statement.rows.length).toBeGreaterThan(0);
     expect(statement.aging.d0_30).toBeGreaterThanOrEqual(0);
+    const openingRow = statement.rows.find(r => r.kind === 'opening_balance');
+    expect(openingRow).toBeDefined();
+    expect(openingRow?.label).toBe('رصيد افتتاحي');
+  });
+
+  it('handles invalid or empty dates gracefully without throwing RangeError', () => {
+    const docs: LedgerDocument[] = [
+      {
+        id: 'inv-empty-date',
+        type: 'invoice',
+        supplierId: 'sup1',
+        amount: 500,
+        date: '',
+        dueDate: '',
+      },
+      {
+        id: 'inv-bad-date',
+        type: 'invoice',
+        supplierId: 'sup1',
+        amount: 300,
+        date: 'not-a-valid-date',
+      },
+    ];
+
+    expect(() => computeAgingFromDocs(docs, new Date())).not.toThrow();
+    expect(() => buildStatementFromDocs(docs, 'invalid-as-of')).not.toThrow();
+
+    const statement = buildStatementFromDocs(docs);
+    expect(statement.totalDebt).toBe(800);
+    expect(statement.rows.length).toBe(2);
   });
 });

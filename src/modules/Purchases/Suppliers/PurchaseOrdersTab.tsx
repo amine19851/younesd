@@ -336,12 +336,16 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       updateProductsDelta(productsToUpdate);
     }
 
+    // الربط المحاسبي الكامل: توليد فاتورة مورد رسمية وإدراجها في دفتر الأستاذ وديون الموردين (المرحلة 1)
+    const invoiceId = `INV-PO-${order.id}`;
+
     if (purchaseProductsPayload.length > 0) {
       void enqueue({
         endpoint: '/api/purchase',
         method: 'POST',
         payload: {
           supplierId: order.supplierId,
+          supplierInvoiceId: invoiceId,
           location: targetLocation,
           products: purchaseProductsPayload,
           idempotencyKey: `RECV-${order.id}-${Date.now()}`,
@@ -350,8 +354,6 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
       });
     }
 
-    // الربط المحاسبي الكامل: توليد فاتورة مورد رسمية وإدراجها في دفتر الأستاذ وديون الموردين (المرحلة 1)
-    const invoiceId = `INV-PO-${order.id}`;
     const alreadyHasInvoice = supplierInvoices.some(
       inv => String(inv.poId) === String(order.id) || String(inv.id) === invoiceId
     );
@@ -533,12 +535,16 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         updateProductsDelta(productsToUpdate);
       }
 
+      // إنشاء فاتورة مورد مستلمة تلقائياً في دفتر الأستاذ عند الاستلام المباشر (المرحلة 4)
+      const invoiceId = `INV-PO-${newPoId}`;
+
       if (purchaseProductsPayload.length > 0) {
         void enqueue({
           endpoint: '/api/purchase',
           method: 'POST',
           payload: {
             supplierId: selectedSupplier.id,
+            supplierInvoiceId: invoiceId,
             location: targetLocation,
             products: purchaseProductsPayload,
             idempotencyKey: newPoId,
@@ -547,8 +553,6 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         });
       }
 
-      // إنشاء فاتورة مورد مستلمة تلقائياً في دفتر الأستاذ عند الاستلام المباشر (المرحلة 4)
-      const invoiceId = `INV-PO-${newPoId}`;
       const newInvoice: SupplierInvoice = {
         id: invoiceId,
         invoiceNumber: `FAC-${newPoId}`,

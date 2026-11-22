@@ -1,4 +1,5 @@
 import type { SupplierInvoice } from '../../../../data/procurementTypes';
+import { toCents, fromCents } from '../../../../core/financial/money';
 
 export type DueStatusType = 'paid' | 'overdue' | 'due_today' | 'due_soon' | 'current';
 
@@ -87,7 +88,7 @@ export function getInvoiceRemainingAmount(invoice: {
 }): number {
   const total = Number(invoice.totalAmount) || 0;
   const paid = Number(invoice.paidAmount) || 0;
-  return Math.max(0, Math.round(total - paid));
+  return Math.max(0, fromCents(toCents(total) - toCents(paid)));
 }
 
 /**
@@ -287,9 +288,17 @@ export function allocatePaymentToSpecificInvoices(
     }
 
     const previousPaid = Number(inv.paidAmount) || 0;
-    const newPaid = Math.min(inv.totalAmount, previousPaid + allocated);
+    const newPaidCents = Math.min(
+      toCents(inv.totalAmount),
+      toCents(previousPaid) + toCents(allocated)
+    );
+    const newPaid = fromCents(newPaidCents);
     const newStatus: 'غير مدفوعة' | 'دفع جزئي' | 'مدفوعة' =
-      newPaid >= inv.totalAmount ? 'مدفوعة' : newPaid > 0 ? 'دفع جزئي' : 'غير مدفوعة';
+      newPaidCents >= toCents(inv.totalAmount)
+        ? 'مدفوعة'
+        : newPaidCents > 0
+          ? 'دفع جزئي'
+          : 'غير مدفوعة';
 
     allocationResults.push({
       invoiceId: String(inv.id),

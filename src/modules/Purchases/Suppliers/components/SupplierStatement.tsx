@@ -108,7 +108,7 @@ export default function SupplierStatementView({
             <tbody>
               ${rows
                 .map((r, i) => {
-                  const isPositive = r.kind === 'invoice';
+                  const isPositive = r.kind === 'invoice' || r.kind === 'opening_balance';
                   return `
                     <tr>
                       <td class="text-center">${i + 1}</td>
@@ -228,7 +228,7 @@ export default function SupplierStatementView({
                 </tr>
               ) : (
                 rows.map((r, i) => {
-                  const isPositive = r.kind === 'invoice';
+                  const isPositive = r.kind === 'invoice' || r.kind === 'opening_balance';
                   return (
                     <tr key={`${r.id}-${i}`} className="hover:bg-slate-50/50 transition-colors">
                       <td className="p-4 font-mono text-gray-600 text-xs">

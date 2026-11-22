@@ -58,6 +58,12 @@ describe('supplierInvoiceUtils', () => {
       expect(getInvoiceRemainingAmount({ totalAmount: 5000, paidAmount: 6000 })).toBe(0);
       expect(getInvoiceRemainingAmount({ totalAmount: 8000 })).toBe(8000);
     });
+
+    it('maintains cent precision and does not prematurely round fractional dinars to zero', () => {
+      // 100.50 DZD total, 100.10 DZD paid -> remaining must be exactly 0.40 DZD (not Math.round(0.40) === 0)
+      const remaining = getInvoiceRemainingAmount({ totalAmount: 100.5, paidAmount: 100.1 });
+      expect(remaining).toBe(0.4);
+    });
   });
 
   describe('getInvoiceDueStatus', () => {
