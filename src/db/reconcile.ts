@@ -102,6 +102,22 @@ async function collectPendingOutboxEntityIds(
               lockedIds.add(String(p.productId));
           }
         }
+        if (Array.isArray(payload.items)) {
+          for (const item of payload.items) {
+            if (item?.id !== undefined && item?.id !== null) lockedIds.add(String(item.id));
+            if (item?.productId !== undefined && item?.productId !== null)
+              lockedIds.add(String(item.productId));
+          }
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const detailsItems = (payload as any)?.details?.items;
+        if (Array.isArray(detailsItems)) {
+          for (const item of detailsItems) {
+            if (item?.id !== undefined && item?.id !== null) lockedIds.add(String(item.id));
+            if (item?.productId !== undefined && item?.productId !== null)
+              lockedIds.add(String(item.productId));
+          }
+        }
       } else if (entityName === 'customers') {
         if (payload.id !== undefined && payload.id !== null) lockedIds.add(String(payload.id));
         if (payload.customerId !== undefined && payload.customerId !== null)

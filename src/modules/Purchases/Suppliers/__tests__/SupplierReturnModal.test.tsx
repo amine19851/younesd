@@ -268,4 +268,54 @@ describe('SupplierReturnModal (Phase 2)', () => {
     );
     expect(screen.queryByText('حليب مبستر أكياس')).toBeNull();
   });
+
+  it('accumulates multiple lines of the same product using Map deduplication', async () => {
+    const onSaveReturnMock = vi.fn();
+    render(
+      <SupplierReturnModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+        initialSupplierId="sup-1"
+        onSaveReturn={onSaveReturnMock}
+      />
+    );
+
+    // 1. Add first line: 15 units of yoghurt
+    const searchInput = screen.getByPlaceholderText('اكتب اسم المنتج أو امسح الباركود...');
+    fireEvent.change(searchInput, { target: { value: 'ياغورت' } });
+    fireEvent.click(screen.getByText('اختيار'));
+
+    const qtyInput = screen.getByDisplayValue('1');
+    fireEvent.change(qtyInput, { target: { value: '15' } });
+    fireEvent.click(screen.getByTitle('إضافة البند لقائمة الإرجاع'));
+
+    // 2. Add second line: 10 units of yoghurt (different reason)
+    fireEvent.change(searchInput, { target: { value: 'ياغورت' } });
+    fireEvent.click(screen.getByText('اختيار'));
+    fireEvent.change(qtyInput, { target: { value: '10' } });
+    fireEvent.click(screen.getByTitle('إضافة البند لقائمة الإرجاع'));
+
+    // Confirm and submit
+    const submitBtn = screen.getByRole('button', { name: /تأكيد وقيد المرتجع/i });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(onSaveReturnMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [returnDoc, deltaProducts] = onSaveReturnMock.mock.calls[0] as [
+      ErpDocument,
+      Product[],
+      boolean,
+    ];
+
+    expect(returnDoc.amount).toBe(500); // (15 * 20) + (10 * 20) = 500 DZD
+    // Map deduplication ensures single entry in deltaProducts
+    expect(deltaProducts).toHaveLength(1);
+    expect(deltaProducts[0]?.id).toBe('prod-yoghurt');
+    // Total stock deducted: 100 - (15 + 10) = 75
+    expect(deltaProducts[0]?.shopStock).toBe(75);
+  });
 });

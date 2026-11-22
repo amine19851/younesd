@@ -208,4 +208,66 @@ describe('PurchaseOrdersTab', () => {
     expect(createdInvoice?.status).toBe('غير مدفوعة');
     expect(createdInvoice?.supplierId).toBe('sup-uuid-1');
   });
+
+  it('accumulates quantities using Map deduplication when order contains duplicate product items', () => {
+    const updateProductsDeltaSpy = vi.fn();
+    useStore.setState({
+      updateProductsDelta: updateProductsDeltaSpy,
+      purchaseOrders: [
+        {
+          id: 'PO-DEDUP',
+          supplierId: 'sup-uuid-1',
+          date: '2026-10-05',
+          status: 'قيد الموافقة',
+          totalAmount: 1800,
+          items: [
+            {
+              id: 'it-dup-1',
+              productName: 'حليب معقم 1 لتر',
+              barcode: '6130000001',
+              qty: 10,
+              unit: 'حبة',
+              unitPrice: 100,
+              total: 1000,
+              receivedQty: 0,
+            },
+            {
+              id: 'it-dup-2',
+              productName: 'حليب معقم 1 لتر',
+              barcode: '6130000001',
+              qty: 8,
+              unit: 'حبة',
+              unitPrice: 100,
+              total: 800,
+              receivedQty: 0,
+            },
+          ],
+        },
+      ],
+      products: [
+        {
+          id: 'prod-milk-1',
+          name: 'حليب معقم 1 لتر',
+          barcode: '6130000001',
+          sellPrice: 120,
+          buyPrice: 100,
+          shopStock: 5,
+          warehouseStock: 15,
+          category: 'عام',
+        } as unknown as import('../../../../shared/types').Product,
+      ],
+    });
+
+    render(<PurchaseOrdersTab />);
+
+    fireEvent.click(screen.getByTitle('التفاصيل'));
+    fireEvent.click(screen.getByText('تأكيد الاستلام وتغذية المخزون'));
+
+    expect(updateProductsDeltaSpy).toHaveBeenCalledTimes(1);
+    const updatedProducts = updateProductsDeltaSpy.mock
+      .calls[0]?.[0] as import('../../../../shared/types').Product[];
+    expect(updatedProducts).toHaveLength(1);
+    // With warehouseEnabled=false by default, shopStock is updated: 5 + 10 + 8 = 23
+    expect(updatedProducts[0]?.shopStock).toBe(23);
+  });
 });

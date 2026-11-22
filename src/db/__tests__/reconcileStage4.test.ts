@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../database';
-import { reconcileCustomers } from '../reconcile';
+import { reconcileCustomers, reconcileProducts } from '../reconcile';
 
 describe('Stage 4 Reconcile Offline Entity Preservation', () => {
   beforeEach(async () => {
@@ -58,5 +58,61 @@ describe('Stage 4 Reconcile Offline Entity Preservation', () => {
     const preservedOffline = allLocal.find(c => c.id === 'TMP-CUST-12345');
     expect(preservedOffline).toBeDefined();
     expect(preservedOffline?.name).toBe('زبون أوفلاين مؤقت');
+  });
+
+  it('locks product entities and preserves local optimistic stock when pending outbox has payload.items', async () => {
+    await db.products.clear();
+    await db.outbox.clear();
+
+    // 1. Local product with optimistic deducted stock (e.g. return was recorded locally: stock 10 -> 6)
+    await db.products.put({
+      id: 99,
+      name: 'منتج قيد الإرجاع',
+      barcode: '999999',
+      buyPrice: 100,
+      sellPrice: 150,
+      shopStock: 6,
+      warehouseStock: 0,
+      category: 'عام',
+    } as unknown as import('../../shared/types').Product);
+
+    // 2. Pending outbox item with items array
+    await db.outbox.put({
+      id: 1,
+      endpoint: '/api/suppliers/sup-1/return',
+      method: 'POST',
+      payload: {
+        items: [{ productId: 99, qty: 4 }],
+      },
+      idempotencyKey: 'idem-outbox-ret-1',
+      status: 'pending',
+      retries: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    // 3. Stale server snapshot comes with old stock 10
+    const serverProducts = [
+      {
+        id: 99,
+        name: 'منتج قيد الإرجاع',
+        barcode: '999999',
+        buyPrice: 100,
+        sellPrice: 150,
+        shopStock: 10,
+        warehouseStock: 0,
+        category: 'عام',
+      },
+    ];
+
+    const res = await reconcileProducts(
+      serverProducts as unknown as import('../../shared/types').Product[]
+    );
+    expect(res.success).toBe(true);
+
+    // 4. Local product must retain optimistic stock 6 rather than overwritten with stale 10
+    const reconciled = await db.products.get(99);
+    expect(reconciled).toBeDefined();
+    expect(reconciled?.shopStock).toBe(6);
   });
 });

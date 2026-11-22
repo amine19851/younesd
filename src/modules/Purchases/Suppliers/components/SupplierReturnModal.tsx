@@ -37,6 +37,7 @@ export interface ReturnItemRow {
   unitPrice: number;
   total: number;
   reason: ReturnReason;
+  location?: 'shop' | 'warehouse';
 }
 
 interface SupplierReturnModalProps {
@@ -88,6 +89,9 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
   // حقول إضافة سطر جديد
   const [productSearch, setProductSearch] = useState<string>('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [itemLocation, setItemLocation] = useState<'warehouse' | 'shop'>(
+    warehouseEnabled ? 'warehouse' : 'shop'
+  );
   const [itemQty, setItemQty] = useState<string>('1');
   const [itemUnitPrice, setItemUnitPrice] = useState<string>('');
   const [itemReason, setItemReason] = useState<ReturnReason>('تالف / كسر');
@@ -163,17 +167,25 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
       return;
     }
 
+    const targetLoc: 'warehouse' | 'shop' = warehouseEnabled ? itemLocation : 'shop';
+
     if (selectedProduct && selectedProduct.id != null) {
       const alreadyQueued = items
-        .filter(it => String(it.productId) === String(selectedProduct.id))
+        .filter(
+          it =>
+            String(it.productId) === String(selectedProduct.id) &&
+            (it.location ?? (warehouseEnabled ? 'warehouse' : 'shop')) === targetLoc
+        )
         .reduce((sum, it) => sum + it.qty, 0);
       const availableStock = Math.max(
         0,
-        warehouseEnabled ? (selectedProduct.warehouseStock ?? 0) : (selectedProduct.shopStock ?? 0)
+        targetLoc === 'warehouse'
+          ? (selectedProduct.warehouseStock ?? 0)
+          : (selectedProduct.shopStock ?? 0)
       );
       if (alreadyQueued + qtyNum > availableStock) {
         notify.warning(
-          warehouseEnabled
+          targetLoc === 'warehouse'
             ? `الكمية المطلوبة للإرجاع (${alreadyQueued + qtyNum}) تتجاوز الرصيد المتوفر في المستودع (${availableStock})`
             : `الكمية المطلوبة للإرجاع (${alreadyQueued + qtyNum}) تتجاوز الرصيد المتوفر في المتجر (${availableStock})`
         );
@@ -195,6 +207,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
       unitPrice: priceNum,
       total: rowTotal,
       reason: itemReason,
+      location: targetLoc,
     };
 
     setItems(prev => [...prev, newItem]);
@@ -343,23 +356,28 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
       const supp = currentSupplier;
       const suppName = supp ? supp.name : 'مورد غير مسمى';
 
-      // 1. حساب المنتجات المحدثة لخصم المخزون
-      const deltaProducts: Product[] = [];
+      // 1. حساب المنتجات المحدثة لخصم المخزون مع مراكمة الكميات (Map-based deduplication) وموقع الخصم
+      const deltaMap = new Map<string, Product>();
       for (const item of items) {
         if (item.productId) {
           const prod = products.find(p => String(p.id) === String(item.productId));
           if (prod) {
-            const currentStock = warehouseEnabled
-              ? (prod.warehouseStock ?? 0)
-              : (prod.shopStock ?? 0);
+            const key = String(prod.id);
+            const base = deltaMap.get(key) ?? prod;
+            const loc = item.location ?? (warehouseEnabled ? 'warehouse' : 'shop');
+
+            const currentStock =
+              loc === 'warehouse' ? (base.warehouseStock ?? 0) : (base.shopStock ?? 0);
             const newStock = Math.max(0, currentStock - item.qty);
-            deltaProducts.push({
-              ...prod,
-              ...(warehouseEnabled ? { warehouseStock: newStock } : { shopStock: newStock }),
+
+            deltaMap.set(key, {
+              ...base,
+              ...(loc === 'warehouse' ? { warehouseStock: newStock } : { shopStock: newStock }),
             });
           }
         }
       }
+      const deltaProducts = Array.from(deltaMap.values());
 
       // 2. إعداد وثيقة ErpDocument لـ supplierReturns
       const returnDoc: ErpDocument = {
@@ -497,7 +515,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
               {/* حقل البحث عن المنتج */}
-              <div className="sm:col-span-5 relative">
+              <div className={`${warehouseEnabled ? 'sm:col-span-3' : 'sm:col-span-5'} relative`}>
                 <label className="block text-[11px] font-bold text-slate-500 mb-1">
                   ابحث بالاسم أو الباركود
                 </label>
@@ -534,7 +552,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                             المخزون الحالي:{' '}
                             {Math.max(
                               0,
-                              warehouseEnabled ? (p.warehouseStock ?? 0) : (p.shopStock ?? 0)
+                              (itemLocation === 'warehouse' ? p.warehouseStock : p.shopStock) ?? 0
                             )}{' '}
                             | سعر الشراء: {formatDZD(p.buyPrice || 0)}
                           </span>
@@ -547,6 +565,23 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* موقع الخصم عند تفعيل المستودعات */}
+              {warehouseEnabled && (
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                    موقع الخصم
+                  </label>
+                  <select
+                    value={itemLocation}
+                    onChange={e => setItemLocation(e.target.value as 'warehouse' | 'shop')}
+                    className="w-full h-10 px-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                  >
+                    <option value="warehouse">المستودع</option>
+                    <option value="shop">المحل</option>
+                  </select>
+                </div>
+              )}
 
               {/* الكمية */}
               <div className="sm:col-span-2">
@@ -647,11 +682,24 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                         <td className="p-3 text-center font-mono text-slate-400">{idx + 1}</td>
                         <td className="p-3">
                           <span className="font-bold text-slate-800 block">{it.productName}</span>
-                          {it.barcode && (
-                            <span className="text-[10px] text-slate-400 font-mono">
-                              [{it.barcode}]
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            {it.barcode && (
+                              <span className="text-[10px] text-slate-400 font-mono">
+                                [{it.barcode}]
+                              </span>
+                            )}
+                            {warehouseEnabled && (
+                              <span
+                                className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                                  it.location === 'warehouse'
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                }`}
+                              >
+                                {it.location === 'warehouse' ? 'المستودع' : 'المحل'}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-3 text-center font-bold text-slate-800 font-mono">
                           {it.qty}

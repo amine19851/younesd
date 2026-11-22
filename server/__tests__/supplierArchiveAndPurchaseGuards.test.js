@@ -319,5 +319,54 @@ describe('Wave 19: Supplier Archive & Purchase Security Guards', () => {
       expect(meta.supplierInvoiceId).toBe('INV-TEST-999');
       expect(meta.supplierId).toBe('sup_meta_test');
     });
+
+    it('synchronizes products.expiryBatches mirror when batchNumber and expiryDate are provided', async () => {
+      db.prepare(
+        'INSERT INTO suppliers (id, name, balanceCents, creditLimitCents, isArchived) VALUES (?, ?, ?, ?, ?)'
+      ).run('sup_batch_test', 'Batch Test Supplier', 0, 50000000, 0);
+
+      const res = await fetch(`${baseUrl}/api/purchase`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          idempotencyKey: 'pur-guard-batch-sync-1',
+          supplierId: 'sup_batch_test',
+          products: [
+            {
+              id: testProductId,
+              qtyAdded: 15,
+              buyPrice: 10,
+              batchNumber: 'LOT-EXP-2027',
+              expiryDate: '2027-12-31',
+              location: 'shop',
+            },
+          ],
+        }),
+      });
+
+      expect(res.status).toBe(200);
+
+      // Verify product_batches table row was created
+      const batchRow = db
+        .prepare('SELECT * FROM product_batches WHERE productId = ? AND batchNumber = ?')
+        .get(testProductId, 'LOT-EXP-2027');
+      expect(batchRow).toBeDefined();
+      expect(batchRow.quantityCents).toBe(1500);
+
+      // Verify products.expiryBatches mirror was synchronized via fefoService
+      const prodRow = db
+        .prepare('SELECT expiryBatches FROM products WHERE id = ?')
+        .get(testProductId);
+      expect(prodRow.expiryBatches).toBeDefined();
+      const batches = JSON.parse(prodRow.expiryBatches || '[]');
+      expect(batches.length).toBeGreaterThanOrEqual(1);
+      const foundBatch = batches.find(b => b.batchNo === 'LOT-EXP-2027');
+      expect(foundBatch).toBeDefined();
+      expect(foundBatch.qty).toBe(15);
+      expect(foundBatch.expiryDate).toBe('2027-12-31');
+    });
   });
 });
