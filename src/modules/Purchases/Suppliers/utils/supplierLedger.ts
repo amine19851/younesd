@@ -4,7 +4,7 @@ import { uuid } from '../../../../lib/uuid';
 import { toCents, fromCents } from '../../../../core/financial/money';
 
 const TZ = 'Africa/Algiers';
-export type LedgerKind = 'invoice' | 'payment' | 'return';
+export type LedgerKind = 'invoice' | 'payment' | 'return' | 'opening_balance';
 
 export interface SupplierInvoiceLike {
   id: string;
@@ -12,6 +12,7 @@ export interface SupplierInvoiceLike {
   issueDate: string; // ISO
   dueDate?: string; // ISO (يُفضَّل للتقادم)
   label?: string;
+  kind?: LedgerKind;
 }
 
 export interface SupplierCreditLike {
@@ -48,7 +49,8 @@ export interface SupplierStatement {
 
 // ---- عمر باليوم بتوقيت الجزائر (بلا انحراف UTC عند حدود اليوم) ----
 function dayNumberInTZ(input: string | Date): number {
-  const d = typeof input === 'string' ? new Date(input) : input;
+  const raw = typeof input === 'string' ? new Date(input) : input;
+  const d = isNaN(raw.getTime()) ? new Date() : raw;
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: TZ,
     year: 'numeric',
@@ -98,9 +100,14 @@ export function computeAging(
     payments.reduce((s, p) => s + toCents(p.amount), 0) +
     returns.reduce((s, r) => s + toCents(r.amount), 0);
 
-  const sorted = [...invoices].sort(
-    (a, b) => new Date(agingDate(a)).getTime() - new Date(agingDate(b)).getTime()
-  );
+  const sorted = [...invoices].sort((a, b) => {
+    const da = new Date(agingDate(a));
+    const db = new Date(agingDate(b));
+    const ta = isNaN(da.getTime()) ? 0 : da.getTime();
+    const tb = isNaN(db.getTime()) ? 0 : db.getTime();
+    const diff = ta - tb;
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
 
   const bC: Record<keyof AgingBuckets, number> = { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0 };
 
@@ -132,9 +139,9 @@ export function buildSupplierStatement(
   const raws: Raw[] = [
     ...invoices.map(i => ({
       id: i.id,
-      kind: 'invoice' as const,
+      kind: (i.kind ?? 'invoice') as LedgerKind,
       date: i.issueDate,
-      label: i.label ?? 'فاتورة',
+      label: i.label ?? (i.kind === 'opening_balance' ? 'رصيد افتتاحي' : 'فاتورة'),
       amountC: toCents(i.amount),
     })),
     ...payments.map(p => ({
@@ -151,7 +158,14 @@ export function buildSupplierStatement(
       label: r.label ?? 'مرتجع',
       amountC: -toCents(r.amount),
     })),
-  ].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  ].sort((a, b) => {
+    const da = new Date(a.date);
+    const db = new Date(b.date);
+    const ta = isNaN(da.getTime()) ? 0 : da.getTime();
+    const tb = isNaN(db.getTime()) ? 0 : db.getTime();
+    const diff = ta - tb;
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
 
   let runC = 0;
   const rows: LedgerRow[] = raws.map(e => {
@@ -220,6 +234,7 @@ function partition(docs: LedgerDocument[]) {
         issueDate: d.date,
         dueDate: d.dueDate,
         label: d.label ?? (d.type === 'opening_balance' ? 'رصيد افتتاحي' : 'فاتورة'),
+        kind: d.type === 'opening_balance' ? 'opening_balance' : 'invoice',
       });
     } else if (d.type === 'payment') {
       payments.push({ id: d.id, amount: d.amount, date: d.date, label: d.label ?? 'دفعة' });

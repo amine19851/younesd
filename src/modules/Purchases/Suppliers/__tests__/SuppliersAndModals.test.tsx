@@ -183,6 +183,43 @@ describe('Suppliers and Purchases Modals & Flows', () => {
       });
     });
 
+    it('يتعامل مع الرصيد الصفري كدفعة مسبقة ويشترط تفعيل الخيار لإرسال allowAdvancePayment: true', async () => {
+      const onConfirm = vi.fn();
+      render(
+        <SupplierPaymentModal
+          isOpen={true}
+          onClose={vi.fn()}
+          supplier={mockSupplier}
+          currentBalance={0}
+          onConfirmPayment={onConfirm}
+        />
+      );
+
+      const input = screen.getByPlaceholderText('0');
+      fireEvent.change(input, { target: { value: '5000' } });
+
+      // تظهر بطاقة التنبيه لأن المبلغ يتجاوز رصيد الصفر
+      expect(screen.getByText(/يتجاوز رصيد الدين الحالي/)).toBeInTheDocument();
+
+      const submitBtn = screen.getByRole('button', { name: /تأكيد تسجيل الدفعة/i });
+      expect(submitBtn).toBeDisabled();
+
+      // تفعيل خيار الدفعة المسبقة
+      const checkbox = screen.getByRole('checkbox');
+      fireEvent.click(checkbox);
+      expect(submitBtn).not.toBeDisabled();
+
+      fireEvent.click(submitBtn);
+      await waitFor(() => {
+        expect(onConfirm).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amount: 5000,
+            allowAdvancePayment: true,
+          })
+        );
+      });
+    });
+
     it('يرسل وسيلة الدفع والملاحظات والمرجع بشكل صحيح عند السداد العادي', async () => {
       const onConfirm = vi.fn();
       render(

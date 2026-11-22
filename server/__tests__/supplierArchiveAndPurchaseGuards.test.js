@@ -53,6 +53,11 @@ describe('Wave 19: Supplier Archive & Purchase Security Guards', () => {
 
   beforeEach(() => {
     db.prepare('DELETE FROM audit_logs').run();
+    try {
+      db.prepare('DELETE FROM document_items').run();
+    } catch {
+      // ignore if table does not exist
+    }
     db.prepare('DELETE FROM documents').run();
     db.prepare('DELETE FROM ledger').run();
     db.prepare('DELETE FROM stock_ledger').run();
@@ -257,6 +262,62 @@ describe('Wave 19: Supplier Archive & Purchase Security Guards', () => {
         .prepare('SELECT balanceCents FROM suppliers WHERE id = ?')
         .get('sup_limit_override');
       expect(sup.balanceCents).toBe(60000);
+    });
+
+    it('rejects purchase when creditLimitCents is 0 (strictly zero credit allowed)', async () => {
+      db.prepare(
+        'INSERT INTO suppliers (id, name, balanceCents, creditLimitCents, isArchived) VALUES (?, ?, ?, ?, ?)'
+      ).run('sup_zero_limit', 'Strict Zero Credit Supplier', 0, 0, 0);
+
+      const res = await fetch(`${baseUrl}/api/purchase`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          idempotencyKey: 'pur-guard-zero-limit-1',
+          supplierId: 'sup_zero_limit',
+          products: [{ id: testProductId, qtyAdded: 10, buyPrice: 10 }],
+        }),
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('SUPPLIER_CREDIT_LIMIT_EXCEEDED');
+    });
+
+    it('records supplierInvoiceId in document metadata when provided', async () => {
+      db.prepare(
+        'INSERT INTO suppliers (id, name, balanceCents, creditLimitCents, isArchived) VALUES (?, ?, ?, ?, ?)'
+      ).run('sup_meta_test', 'Metadata Test Supplier', 0, 50000000, 0);
+
+      const res = await fetch(`${baseUrl}/api/purchase`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          idempotencyKey: 'pur-guard-meta-inv-1',
+          supplierId: 'sup_meta_test',
+          supplierInvoiceId: 'INV-TEST-999',
+          products: [{ id: testProductId, qtyAdded: 5, buyPrice: 10 }],
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.document).toBeDefined();
+
+      const docRow = db
+        .prepare('SELECT metadata FROM documents WHERE id = ?')
+        .get(body.document.id);
+      expect(docRow).toBeDefined();
+      const meta = JSON.parse(docRow.metadata || '{}');
+      expect(meta.supplierInvoiceId).toBe('INV-TEST-999');
+      expect(meta.supplierId).toBe('sup_meta_test');
     });
   });
 });

@@ -166,7 +166,7 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
   if (!supplier) return null;
 
   const numAmount = parseFloat(amountStr) || 0;
-  const isOverpaying = currentBalance > 0 && numAmount > currentBalance;
+  const isOverpaying = numAmount > Math.max(0, currentBalance);
 
   const handlePayFull = () => {
     if (currentBalance > 0) {
@@ -206,7 +206,7 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
         paymentMethod,
         reference: reference.trim() || undefined,
         notes: notes.trim() || undefined,
-        allowAdvancePayment: isOverpaying,
+        allowAdvancePayment: isOverpaying ? allowAdvancePayment : false,
         allocatedInvoices,
       });
 
