@@ -12,6 +12,7 @@ const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue } = require('../checkoutGuards');
 const { fromCents, toCents, addCents, mulCents } = require('../money');
 const AppError = require('../errors/AppError');
+const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const {
   emitDocumentsDelta,
   emitLedgerDelta,
@@ -217,6 +218,15 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
             new Date().toISOString(),
             targetLoc
           );
+
+          try {
+            syncProductExpiryBatchesMirror(db, existing.id);
+          } catch (mirrorErr) {
+            // Non-fatal if table doesn't exist
+            if (!String(mirrorErr?.message || '').includes('no such table')) {
+              throw mirrorErr;
+            }
+          }
         }
 
         changedProductIds.push(existing.id);

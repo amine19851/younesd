@@ -280,15 +280,18 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   const handleConfirmReceipt = (order: PurchaseOrder) => {
     if (order.status === 'مستلم') return;
 
-    const productsToUpdate: Product[] = [];
-    const purchaseProductsPayload: Array<{
-      productId: string | number;
-      buyPrice: number;
-      qtyAdded: number;
-      batchNumber?: string;
-      expiryDate?: string;
-      location?: 'warehouse' | 'shop';
-    }> = [];
+    const productsMap = new Map<string, Product>();
+    const payloadMap = new Map<
+      string,
+      {
+        productId: string | number;
+        buyPrice: number;
+        qtyAdded: number;
+        batchNumber?: string;
+        expiryDate?: string;
+        location?: 'warehouse' | 'shop';
+      }
+    >();
 
     const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
     order.items.forEach((item: PurchaseOrderItem) => {
@@ -298,7 +301,9 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           p.name === item.productName
       );
       if (existingProduct) {
-        const newBatches = [...(existingProduct.expiryBatches || [])];
+        const key = String(existingProduct.id);
+        const base = productsMap.get(key) ?? existingProduct;
+        const newBatches = [...(base.expiryBatches || [])];
         let batchNo: string | undefined = item.batchNo;
         if (item.expiryDate) {
           if (!batchNo) {
@@ -312,25 +317,29 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           });
         }
 
-        productsToUpdate.push({
-          ...existingProduct,
+        productsMap.set(key, {
+          ...base,
           ...(warehouseEnabled
-            ? { warehouseStock: (existingProduct.warehouseStock || 0) + item.qty }
-            : { shopStock: (existingProduct.shopStock || 0) + item.qty }),
+            ? { warehouseStock: (base.warehouseStock || 0) + item.qty }
+            : { shopStock: (base.shopStock || 0) + item.qty }),
           buyPrice: item.unitPrice,
           expiryBatches: newBatches,
         });
 
-        purchaseProductsPayload.push({
+        const prevPayload = payloadMap.get(key);
+        payloadMap.set(key, {
           productId: existingProduct.id,
           buyPrice: item.unitPrice,
-          qtyAdded: item.qty,
+          qtyAdded: (prevPayload?.qtyAdded || 0) + item.qty,
           batchNumber: batchNo,
           expiryDate: item.expiryDate,
           location: targetLocation,
         });
       }
     });
+
+    const productsToUpdate = Array.from(productsMap.values());
+    const purchaseProductsPayload = Array.from(payloadMap.values());
 
     if (productsToUpdate.length > 0) {
       updateProductsDelta(productsToUpdate);
@@ -483,15 +492,18 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
     };
 
     if (syncWithInventory) {
-      const productsToUpdate: Product[] = [];
-      const purchaseProductsPayload: Array<{
-        productId: string | number;
-        buyPrice: number;
-        qtyAdded: number;
-        batchNumber?: string;
-        expiryDate?: string;
-        location?: 'warehouse' | 'shop';
-      }> = [];
+      const productsMap = new Map<string, Product>();
+      const payloadMap = new Map<
+        string,
+        {
+          productId: string | number;
+          buyPrice: number;
+          qtyAdded: number;
+          batchNumber?: string;
+          expiryDate?: string;
+          location?: 'warehouse' | 'shop';
+        }
+      >();
 
       const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
       newPoItems.forEach((item: NewPoItem) => {
@@ -499,8 +511,10 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
           (p: Product) => p.name === item.productName || p.barcode === item.barcode
         );
         if (existingProduct) {
+          const key = String(existingProduct.id);
+          const base = productsMap.get(key) ?? existingProduct;
           // Add expiry batch if provided
-          const newBatches = [...(existingProduct.expiryBatches || [])];
+          const newBatches = [...(base.expiryBatches || [])];
           let batchNo: string | undefined = undefined;
           if (item.expiryDate) {
             const batchPrefix = uuid().split('-')[0] ?? 'TMP';
@@ -512,25 +526,30 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             });
           }
 
-          productsToUpdate.push({
-            ...existingProduct,
+          productsMap.set(key, {
+            ...base,
             ...(warehouseEnabled
-              ? { warehouseStock: (existingProduct.warehouseStock || 0) + item.qty }
-              : { shopStock: (existingProduct.shopStock || 0) + item.qty }),
+              ? { warehouseStock: (base.warehouseStock || 0) + item.qty }
+              : { shopStock: (base.shopStock || 0) + item.qty }),
             buyPrice: item.unitPrice,
             expiryBatches: newBatches,
           });
 
-          purchaseProductsPayload.push({
+          const prevPayload = payloadMap.get(key);
+          payloadMap.set(key, {
             productId: existingProduct.id,
             buyPrice: item.unitPrice,
-            qtyAdded: item.qty,
+            qtyAdded: (prevPayload?.qtyAdded || 0) + item.qty,
             batchNumber: batchNo,
             expiryDate: item.expiryDate || undefined,
             location: targetLocation,
           });
         }
       });
+
+      const productsToUpdate = Array.from(productsMap.values());
+      const purchaseProductsPayload = Array.from(payloadMap.values());
+
       if (productsToUpdate.length > 0) {
         updateProductsDelta(productsToUpdate);
       }
