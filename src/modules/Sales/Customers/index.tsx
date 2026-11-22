@@ -71,6 +71,7 @@ export default function CustomersModule({
     return customers.find((c: Customer) => c.id === selectedCustomerId) || null;
   }, [customers, selectedCustomerId]);
 
+  const [paymentCustomer, setPaymentCustomer] = useState<Customer | null>(null);
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
@@ -162,6 +163,16 @@ export default function CustomersModule({
 
   const handleDeleteCustomer = useCallback(
     async (id: string | number) => {
+      const target = customers.find((c: Customer) => c.id === id);
+      const debt = target?.debt ?? target?.balance ?? 0;
+      const credit = target?.creditBalance ?? 0;
+      if (debt > 0 || credit > 0) {
+        notify.error(
+          'لا يمكن حذف الزبون لوجود رصيد مالي قائم (ديون أو رصيد دائن). يرجى تسوية الحساب أولاً.'
+        );
+        return;
+      }
+
       if (await notify.confirm('هل أنت متأكد من حذف هذا الزبون بالكامل من السجل؟')) {
         try {
           await CustomersAPI.remove(id);
@@ -170,6 +181,7 @@ export default function CustomersModule({
             setSelectedCustomerId(null);
           }
           await db.customers.where('id').equals(id).delete();
+          notify.success('تم حذف الزبون بنجاح');
         } catch (err: unknown) {
           logger.error('Error deleting customer:', err);
           const msg = (err as Error)?.message || 'تعذر حذف الزبون';
@@ -177,7 +189,7 @@ export default function CustomersModule({
         }
       }
     },
-    [setCustomers, selectedCustomerId]
+    [customers, setCustomers, selectedCustomerId]
   );
 
   const handleSaveCustomer = useCallback(
@@ -248,35 +260,38 @@ export default function CustomersModule({
         } catch (offlineErr) {
           logger.error('Error saving customer offline:', offlineErr);
           notify.error('تعذر حفظ بيانات الزبون محلياً');
-          return;
+          throw offlineErr;
         }
       }
 
-      const apiCall = isEdit
-        ? CustomersAPI.update(data.id as string | number, data)
-        : CustomersAPI.create(data);
+      try {
+        const result = isEdit
+          ? await CustomersAPI.update(data.id as string | number, data)
+          : await CustomersAPI.create(data);
 
-      apiCall
-        .then(async result => {
-          if (result.success) {
-            const savedCustomer = result.customer;
-            setCustomers((prev: Customer[]) => {
-              if (isEdit) {
-                return prev.map((c: Customer) => (c.id === savedCustomer.id ? savedCustomer : c));
-              } else {
-                if (prev.some((c: Customer) => c.id === savedCustomer.id)) return prev;
-                return [...prev, savedCustomer];
-              }
-            });
-            await db.customers.put(savedCustomer);
-            setEditingCustomer(null);
-            setIsFormOpen(false);
-          }
-        })
-        .catch(err => {
-          logger.error('Error saving customer:', err);
-          notify.error(err?.message || 'فشل حفظ بيانات الزبون');
-        });
+        if (result.success) {
+          const savedCustomer = result.customer;
+          setCustomers((prev: Customer[]) => {
+            if (isEdit) {
+              return prev.map((c: Customer) => (c.id === savedCustomer.id ? savedCustomer : c));
+            } else {
+              if (prev.some((c: Customer) => c.id === savedCustomer.id)) return prev;
+              return [...prev, savedCustomer];
+            }
+          });
+          await db.customers.put(savedCustomer);
+          setEditingCustomer(null);
+          setIsFormOpen(false);
+          notify.success(isEdit ? 'تم تحديث بيانات الزبون بنجاح' : 'تم إضافة الزبون بنجاح');
+        } else {
+          throw new Error((result as { error?: string })?.error || 'فشل حفظ بيانات الزبون');
+        }
+      } catch (err: unknown) {
+        logger.error('Error saving customer:', err);
+        const msg = (err as Error)?.message || 'فشل حفظ بيانات الزبون';
+        notify.error(msg);
+        throw err;
+      }
     },
     [setCustomers]
   );
@@ -478,7 +493,8 @@ export default function CustomersModule({
               onDeleteCustomer={handleDeleteCustomer}
               onViewDetails={id => setSelectedCustomerId(id)}
               onPayment={id => {
-                setSelectedCustomerId(id);
+                const target = customers.find(c => c.id === id);
+                setPaymentCustomer(target || null);
                 setIsPaymentOpen(true);
               }}
             />
@@ -490,7 +506,10 @@ export default function CustomersModule({
           ledgerEntries={ledgerEntries}
           onBack={() => setSelectedCustomerId(null)}
           onEdit={handleEditCustomer}
-          onCollectPayment={() => setIsPaymentOpen(true)}
+          onCollectPayment={() => {
+            setPaymentCustomer(selectedCustomer);
+            setIsPaymentOpen(true);
+          }}
           onViewInvoice={docId => setActiveTab && setActiveTab('reports', 'invoices', docId)}
         />
       )}
@@ -498,8 +517,11 @@ export default function CustomersModule({
       {/* النوافذ المنبثقة */}
       <QuickPaymentModal
         isOpen={isPaymentOpen}
-        onClose={() => setIsPaymentOpen(false)}
-        customer={selectedCustomer}
+        onClose={() => {
+          setIsPaymentOpen(false);
+          setPaymentCustomer(null);
+        }}
+        customer={paymentCustomer || selectedCustomer}
         onConfirmPayment={handleConfirmPayment}
       />
 
@@ -520,7 +542,7 @@ export default function CustomersModule({
           setReceiptDocument(null);
         }}
         document={receiptDocument}
-        customerName={selectedCustomer?.name || ''}
+        customerName={paymentCustomer?.name || selectedCustomer?.name || ''}
       />
     </div>
   );

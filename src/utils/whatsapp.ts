@@ -2,6 +2,22 @@
 import { formatDZD } from '../shared/utils/format';
 
 /**
+ * Format and normalize an Algerian (or international) phone number for WhatsApp URLs.
+ * Strips all non-digit characters (+, spaces, dashes, parentheses),
+ * normalizes 00213 -> 213, and 05/06/07 (10 digits) -> 2135/2136/2137.
+ */
+export function formatWhatsAppPhone(phoneStr?: string | null): string {
+  if (!phoneStr) return '';
+  let phone = phoneStr.replace(/\D/g, '');
+  if (phone.startsWith('00213')) {
+    phone = phone.substring(2);
+  } else if (phone.startsWith('0') && phone.length === 10) {
+    phone = '213' + phone.substring(1);
+  }
+  return phone;
+}
+
+/**
  * Generate a WhatsApp URL that pre-fills a professional Arabic receipt.
  */
 export function generateReceiptLink(
@@ -58,11 +74,10 @@ export function generateReceiptLink(
   const encodedText = encodeURIComponent(text);
 
   if (customer?.phone) {
-    let phone = customer.phone.replace(/[\s-]/g, '');
-    if (phone.startsWith('0') && phone.length === 10) {
-      phone = '213' + phone.substring(1);
+    const phone = formatWhatsAppPhone(customer.phone);
+    if (phone) {
+      return 'https://wa.me/' + phone + '?text=' + encodedText;
     }
-    return 'https://wa.me/' + phone + '?text=' + encodedText;
   }
 
   return 'https://wa.me/?text=' + encodedText;
@@ -86,25 +101,45 @@ export function generateDebtReminderLink(
     debt = customer.balance;
   }
 
-  let text = 'السلام عليكم ورحمة الله وبركاته،\n';
-  text += 'أخي الكريم ' + (customer.name || '') + '،\n';
-  text +=
-    'نود تذكيركم بلطف من طرف متجر *' +
-    storeName +
-    '* بأن رصيد حسابكم المتبقي في الدفتر حتى تاريخ ' +
-    dateStr +
-    ' هو:\n';
-  text += '💰 *' + formatDZD(debt) + '*\n\n';
-  text += 'نسعد دائماً بخدمتكم وتواصلكم معنا. شكراً جزيلاً لثقتكم!';
+  let text = '';
+  if (debt > 0) {
+    text = 'السلام عليكم ورحمة الله وبركاته،\n';
+    text += 'أخي الكريم ' + (customer.name || '') + '،\n';
+    text +=
+      'نود تذكيركم بلطف من طرف متجر *' +
+      storeName +
+      '* بأن رصيد حسابكم المتبقي في الدفتر حتى تاريخ ' +
+      dateStr +
+      ' هو:\n';
+    text += '💰 *' + formatDZD(debt) + '*\n\n';
+    text += 'نسعد دائماً بخدمتكم وتواصلكم معنا. شكراً جزيلاً لثقتكم!';
+  } else if (debt < 0 || (customer.creditBalance && customer.creditBalance > 0)) {
+    const advance = Math.abs(debt) || customer.creditBalance || 0;
+    text = 'السلام عليكم ورحمة الله وبركاته،\n';
+    text += 'أخي الكريم ' + (customer.name || '') + '،\n';
+    text +=
+      'نحييكم من طرف متجر *' +
+      storeName +
+      '* ونفيدكم بأن لديكم رصيداً دائناً (تسبيق) في حسابكم بقيمة:\n';
+    text += '💰 *' + formatDZD(advance) + '*\n\n';
+    text += 'نسعد دائماً بخدمتكم وتواصلكم معنا!';
+  } else {
+    text = 'السلام عليكم ورحمة الله وبركاته،\n';
+    text += 'أخي الكريم ' + (customer.name || '') + '،\n';
+    text +=
+      'نحييكم من طرف متجر *' +
+      storeName +
+      '* ويسرنا إبلاغكم بأن رصيد حسابكم خالص بالكامل (0 د.ج).\n\n';
+    text += 'شكراً جزيلاً لوفائكم ونسعد دائماً بزيارتكم!';
+  }
 
   const encodedText = encodeURIComponent(text);
 
   if (customer.phone) {
-    let phone = customer.phone.replace(/[\s-]/g, '');
-    if (phone.startsWith('0') && phone.length === 10) {
-      phone = '213' + phone.substring(1);
+    const phone = formatWhatsAppPhone(customer.phone);
+    if (phone) {
+      return 'https://wa.me/' + phone + '?text=' + encodedText;
     }
-    return 'https://wa.me/' + phone + '?text=' + encodedText;
   }
 
   return 'https://wa.me/?text=' + encodedText;
@@ -122,11 +157,10 @@ export function generateSupplierWhatsAppLink(
   const encodedText = encodeURIComponent(text);
 
   if (supplier.phone) {
-    let phone = supplier.phone.replace(/[\s-]/g, '');
-    if (phone.startsWith('0') && phone.length === 10) {
-      phone = '213' + phone.substring(1);
+    const phone = formatWhatsAppPhone(supplier.phone);
+    if (phone) {
+      return 'https://wa.me/' + phone + '?text=' + encodedText;
     }
-    return 'https://wa.me/' + phone + '?text=' + encodedText;
   }
 
   return 'https://wa.me/?text=' + encodedText;

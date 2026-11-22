@@ -221,9 +221,19 @@ export const CustomerProfile = ({
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-3 sm:gap-4 mt-2 text-sm font-semibold text-slate-500">
-              <span className="flex items-center gap-1.5 font-mono bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
-                <Phone size={14} /> {customer.phone || '—'}
-              </span>
+              {customer.phone ? (
+                <a
+                  href={`tel:${customer.phone}`}
+                  className="flex items-center gap-1.5 font-mono bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-600 px-2 py-1 rounded-lg border border-slate-100 transition-colors"
+                  title="اتصال هاتفي بالزبون"
+                >
+                  <Phone size={14} /> {customer.phone}
+                </a>
+              ) : (
+                <span className="flex items-center gap-1.5 font-mono bg-slate-50 px-2 py-1 rounded-lg border border-slate-100 text-slate-400">
+                  <Phone size={14} /> —
+                </span>
+              )}
               {customer.address && (
                 <span className="flex items-center gap-1.5 bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
                   <MapPin size={14} /> {customer.address}
@@ -260,15 +270,16 @@ export const CustomerProfile = ({
           >
             <Wallet size={20} /> تسديد دفعة للزبون
           </button>
-          {(customer.debt || 0) > 0 && customer.phone && (
+          {customer.phone && (
             <a
               href={generateDebtReminderLink(customer, settings?.storeName || 'SuperPOS')}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center justify-center gap-2 px-5 py-3.5 bg-[#25D366] hover:bg-[#128C7E] text-white rounded-2xl font-bold shadow-md shadow-emerald-500/10 transition-all active:scale-95 flex-1 sm:flex-none text-base"
-              title="إرسال تذكير بالدين للزبون عبر WhatsApp"
+              title="مراسلة الزبون عبر WhatsApp"
             >
-              <MessageCircle size={18} /> تذكير WhatsApp
+              <MessageCircle size={18} />{' '}
+              {(customer.debt || 0) > 0 ? 'تذكير WhatsApp' : 'مراسلة WhatsApp'}
             </a>
           )}
         </div>
