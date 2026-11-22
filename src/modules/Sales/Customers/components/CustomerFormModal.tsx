@@ -15,7 +15,7 @@ import { notify } from '../../../../shared/notify';
 interface CustomerFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (customer: Partial<Customer>) => void;
+  onSave: (customer: Partial<Customer>) => Promise<void> | void;
   editingCustomer?: Customer | null;
 }
 
@@ -43,6 +43,7 @@ export const CustomerFormModal = ({
   );
 
   const [showCommercial, setShowCommercial] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (editingCustomer) {
@@ -75,14 +76,14 @@ export const CustomerFormModal = ({
     }
   }, [editingCustomer, isOpen]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!form.name?.trim()) {
       notify.error('الرجاء إدخال اسم الزبون');
       return;
     }
 
     const trimmedPhone = form.phone?.trim() || '';
-    onSave({
+    const payload: Partial<Customer> = {
       ...form,
       name: form.name.trim(),
       phone: trimmedPhone,
@@ -98,8 +99,17 @@ export const CustomerFormModal = ({
       nif: form.nif?.trim() || '',
       nis: form.nis?.trim() || '',
       art: form.art?.trim() || '',
-    });
-    onClose();
+    };
+
+    try {
+      setIsSubmitting(true);
+      await onSave(payload);
+      onClose();
+    } catch {
+      // On save failure, keep modal open to prevent data loss
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const categories = ['عادي', 'زبون حي', 'VIP', 'تاجر جملة'];
@@ -336,10 +346,11 @@ export const CustomerFormModal = ({
         <button
           type="button"
           onClick={handleSave}
-          className="px-8 py-2.5 font-bold flex items-center justify-center gap-2 bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl transition-all active:scale-95 cursor-pointer"
+          disabled={isSubmitting}
+          className="px-8 py-2.5 font-bold flex items-center justify-center gap-2 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-all active:scale-95 cursor-pointer"
         >
           <UserPlus size={18} />
-          {isEditing ? 'حفظ التعديلات' : 'إضافة الزبون'}
+          {isSubmitting ? 'جاري الحفظ...' : isEditing ? 'حفظ التعديلات' : 'إضافة الزبون'}
         </button>
       </div>
     </Modal>

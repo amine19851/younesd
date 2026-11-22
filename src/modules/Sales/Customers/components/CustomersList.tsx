@@ -367,7 +367,7 @@ export const CustomersList = ({
                         </div>
 
                         {/* Quick Action Hover Menu */}
-                        <div className="opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-1 absolute top-3 left-3 bg-white/95 backdrop-blur-sm p-1 rounded-xl shadow-sm border border-slate-100 z-10">
+                        <div className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex flex-col gap-1 absolute top-3 left-3 bg-white/95 backdrop-blur-sm p-1 rounded-xl shadow-sm border border-slate-100 z-10">
                           <button
                             type="button"
                             onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
@@ -420,14 +420,37 @@ export const CustomersList = ({
                           >
                             <MessageCircle className="w-4 h-4" />
                           </button>
+                          <button
+                            type="button"
+                            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                              e.stopPropagation();
+                              onDeleteCustomer(cust.id);
+                            }}
+                            className="p-2 hover:bg-rose-50 rounded-lg text-slate-500 hover:text-rose-600"
+                            title="حذف"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
                       </div>
 
                       {/* Phone Info */}
-                      <div className="flex items-center gap-2 text-slate-500 text-xs font-semibold mb-5 bg-slate-50 border border-slate-100 p-2.5 rounded-xl w-fit">
-                        <Phone className="w-3.5 h-3.5" />
-                        <span dir="ltr">{cust.phone || '—'}</span>
-                      </div>
+                      {cust.phone ? (
+                        <a
+                          href={`tel:${cust.phone}`}
+                          onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                          className="flex items-center gap-2 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 text-xs font-semibold mb-5 bg-slate-50 border border-slate-100 p-2.5 rounded-xl w-fit transition-colors"
+                          title="اتصال هاتفي بالزبون"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span dir="ltr">{cust.phone}</span>
+                        </a>
+                      ) : (
+                        <div className="flex items-center gap-2 text-slate-400 text-xs font-semibold mb-5 bg-slate-50 border border-slate-100 p-2.5 rounded-xl w-fit">
+                          <Phone className="w-3.5 h-3.5" />
+                          <span dir="ltr">—</span>
+                        </div>
+                      )}
 
                       {/* Debt Section */}
                       <div className="mt-auto">
@@ -538,12 +561,24 @@ export const CustomersList = ({
                                 </div>
                                 <div>
                                   <h4 className="font-black text-slate-800">{cust.name}</h4>
-                                  <p
-                                    className="text-xs text-slate-400 font-mono mt-0.5 flex items-center gap-1"
-                                    dir="ltr"
-                                  >
-                                    <Phone className="w-3 h-3" /> {cust.phone || '—'}
-                                  </p>
+                                  {cust.phone ? (
+                                    <a
+                                      href={`tel:${cust.phone}`}
+                                      onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                                      className="text-xs text-slate-500 hover:text-indigo-600 font-mono mt-0.5 flex items-center gap-1 transition-colors"
+                                      dir="ltr"
+                                      title="اتصال هاتفي"
+                                    >
+                                      <Phone className="w-3 h-3" /> {cust.phone}
+                                    </a>
+                                  ) : (
+                                    <p
+                                      className="text-xs text-slate-400 font-mono mt-0.5 flex items-center gap-1"
+                                      dir="ltr"
+                                    >
+                                      <Phone className="w-3 h-3" /> —
+                                    </p>
+                                  )}
                                 </div>
                               </div>
                             </td>
@@ -583,7 +618,7 @@ export const CustomersList = ({
                               </div>
                             </td>
                             <td className="p-4 text-center">
-                              <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <div className="flex items-center justify-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                                 <button
                                   type="button"
                                   onClick={(e: React.MouseEvent<HTMLButtonElement>) => {

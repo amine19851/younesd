@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { act } from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { CustomerFormModal } from '../CustomerFormModal';
@@ -13,7 +13,7 @@ vi.mock('../../../../../shared/notify', () => ({
 }));
 
 describe('CustomerFormModal Component', () => {
-  it('validates that customer name is required', () => {
+  it('validates that customer name is required', async () => {
     const onSave = vi.fn();
     const onClose = vi.fn();
 
@@ -23,14 +23,16 @@ describe('CustomerFormModal Component', () => {
 
     // Click save without entering name
     const saveBtn = screen.getByText('إضافة الزبون');
-    fireEvent.click(saveBtn);
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
 
     expect(notify.error).toHaveBeenCalledWith('الرجاء إدخال اسم الزبون');
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it('allows saving customer when phone is empty (optional phone)', () => {
-    const onSave = vi.fn();
+  it('allows saving customer when phone is empty (optional phone)', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
 
     render(<CustomerFormModal isOpen={true} onClose={onClose} onSave={onSave} />);
@@ -39,7 +41,9 @@ describe('CustomerFormModal Component', () => {
     fireEvent.change(nameInput, { target: { value: 'عمي إبراهيم' } });
 
     const saveBtn = screen.getByText('إضافة الزبون');
-    fireEvent.click(saveBtn);
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
 
     expect(onSave).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -50,8 +54,8 @@ describe('CustomerFormModal Component', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('populates editing customer data and saves commercial fields for wholesale', () => {
-    const onSave = vi.fn();
+  it('populates editing customer data and saves commercial fields for wholesale', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
 
     const existingCustomer = {
@@ -84,7 +88,9 @@ describe('CustomerFormModal Component', () => {
     expect(screen.getByDisplayValue('001616012345678')).toBeDefined();
 
     const saveBtn = screen.getByText('حفظ التعديلات');
-    fireEvent.click(saveBtn);
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
 
     expect(onSave).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -94,5 +100,25 @@ describe('CustomerFormModal Component', () => {
         nif: '001616012345678',
       })
     );
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('keeps modal open and does not call onClose when onSave rejects (BUG-CUST-05)', async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error('Network error'));
+    const onClose = vi.fn();
+
+    render(<CustomerFormModal isOpen={true} onClose={onClose} onSave={onSave} />);
+
+    const nameInput = screen.getByPlaceholderText('مثال: محمد بن عبد الله');
+    fireEvent.change(nameInput, { target: { value: 'زبون تجريبي' } });
+
+    const saveBtn = screen.getByText('إضافة الزبون');
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
+
+    expect(onSave).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText('إضافة زبون جديد')).toBeDefined();
   });
 });

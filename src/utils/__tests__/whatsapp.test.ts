@@ -3,6 +3,7 @@ import {
   generateReceiptLink,
   generateDebtReminderLink,
   generateSupplierWhatsAppLink,
+  formatWhatsAppPhone,
 } from '../whatsapp';
 import type { CartItem, Customer } from '../../shared/types';
 
@@ -39,11 +40,31 @@ describe('src/utils/whatsapp.ts', () => {
     },
   ];
 
+  describe('formatWhatsAppPhone', () => {
+    it('normalizes Algerian numbers with leading 0', () => {
+      expect(formatWhatsAppPhone('0550123456')).toBe('213550123456');
+      expect(formatWhatsAppPhone('0661 22 33 44')).toBe('213661223344');
+      expect(formatWhatsAppPhone('0770-99-88-77')).toBe('213770998877');
+    });
+
+    it('strips leading + and international double zero', () => {
+      expect(formatWhatsAppPhone('+213550123456')).toBe('213550123456');
+      expect(formatWhatsAppPhone('00213550123456')).toBe('213550123456');
+      expect(formatWhatsAppPhone('+213 (0) 550 12 34 56')).toBe('2130550123456');
+    });
+
+    it('returns empty string for undefined or null or empty', () => {
+      expect(formatWhatsAppPhone(undefined)).toBe('');
+      expect(formatWhatsAppPhone(null)).toBe('');
+      expect(formatWhatsAppPhone('')).toBe('');
+    });
+  });
+
   it('generateReceiptLink formats Algerian phone and includes customer debt and discount', () => {
     const customer = {
       id: 1,
       name: 'أحمد',
-      phone: '0550 11 22 33',
+      phone: '+213 550 11 22 33',
       debt: 500,
       currentDebtCents: 50000,
       creditBalance: 0,
@@ -104,9 +125,37 @@ describe('src/utils/whatsapp.ts', () => {
     expect(noPhoneUrl.startsWith('https://wa.me/?text=')).toBe(true);
   });
 
+  it('generateDebtReminderLink handles zero debt and advance credit balances gracefully', () => {
+    const zeroDebtCustomer = {
+      id: 4,
+      name: 'طارق',
+      phone: '+213550998877',
+      debt: 0,
+      creditBalance: 0,
+      balance: 0,
+    } as Customer;
+    const zeroUrl = generateDebtReminderLink(zeroDebtCustomer, 'سوبر بوز');
+    expect(zeroUrl.startsWith('https://wa.me/213550998877?text=')).toBe(true);
+    const decodedZero = decodeURIComponent(zeroUrl.split('?text=')[1] || '');
+    expect(decodedZero).toContain('خالص بالكامل');
+
+    const advanceCustomer = {
+      id: 5,
+      name: 'سليم',
+      phone: '00213550112233',
+      debt: 0,
+      creditBalance: 1500,
+      balance: 0,
+    } as Customer;
+    const advanceUrl = generateDebtReminderLink(advanceCustomer, 'سوبر بوز');
+    expect(advanceUrl.startsWith('https://wa.me/213550112233?text=')).toBe(true);
+    const decodedAdvance = decodeURIComponent(advanceUrl.split('?text=')[1] || '');
+    expect(decodedAdvance).toContain('رصيداً دائناً');
+  });
+
   it('generateSupplierWhatsAppLink formats supplier link with custom or default text', () => {
     const url = generateSupplierWhatsAppLink(
-      { name: 'مورد الأطلس', company: 'الأطلس', phone: '0770998877' },
+      { name: 'مورد الأطلس', company: 'الأطلس', phone: '+213770998877' },
       'طلبية جديدة'
     );
     expect(url.startsWith('https://wa.me/213770998877?text=')).toBe(true);
