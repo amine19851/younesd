@@ -430,15 +430,15 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
       onClose={onClose}
       maxWidth="max-w-4xl"
       title={
-        <div className="flex items-center gap-3 text-slate-800">
-          <div className="p-2.5 rounded-2xl bg-rose-50 text-rose-600 border border-rose-100">
+        <div className="flex items-center gap-3 text-slate-800 dark:text-slate-100">
+          <div className="p-2.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-100 dark:border-rose-900">
             <Undo2 size={22} />
           </div>
           <div>
             <span className="font-bold text-base sm:text-lg block">
               وصل إرجاع بضاعة لمورد (Bon de Retour / Avoir)
             </span>
-            <span className="text-xs text-slate-500 font-normal">
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-normal">
               خصم السلع المرتجعة من المخزون وتخفيض رصيد دين المورد تلقائياً
             </span>
           </div>
@@ -448,15 +448,15 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
       <div className="flex flex-col flex-1 min-h-0">
         <div className="p-5 sm:p-6 space-y-5 flex-1 overflow-y-auto custom-scrollbar">
           {/* قسم بيانات المورد والوصل */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50/70 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700/80">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                 المورد المستلم للمرتجع *
               </label>
               <select
                 value={selectedSupplierId}
                 onChange={e => setSelectedSupplierId(e.target.value)}
-                className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                className="w-full h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
               >
                 {suppliers.map(s => (
                   <option key={s.id} value={s.id}>
@@ -467,21 +467,21 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                 رقم وصل الإرجاع (Réf. Bon de Retour)
               </label>
               <input
                 type="text"
                 value={returnRef}
                 onChange={e => setReturnRef(e.target.value)}
-                className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-mono font-bold text-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                className="w-full h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
                 dir="ltr"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1">
                   <Truck size={13} className="text-slate-400" />
                   السائق المستلم
                 </label>
@@ -490,17 +490,19 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                   placeholder="اسم السائق"
                   value={driverName}
                   onChange={e => setDriverName(e.target.value)}
-                  className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                  className="w-full h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">رقم الشاحنة</label>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  رقم الشاحنة
+                </label>
                 <input
                   type="text"
                   placeholder="16-12345"
                   value={driverPlate}
                   onChange={e => setDriverPlate(e.target.value)}
-                  className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-white text-xs font-mono font-bold text-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                  className="w-full h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
                   dir="ltr"
                 />
               </div>
@@ -508,15 +510,15 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
           </div>
 
           {/* قسم إضافة الأصناف المرتجعة */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs space-y-3">
-            <span className="text-xs font-bold text-slate-800 block">
+          <div className="bg-white dark:bg-slate-850 p-4 rounded-2xl border border-slate-200/90 dark:border-slate-700/90 shadow-xs space-y-3">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">
               إضافة صنف مراد إرجاعه للمخزون
             </span>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
               {/* حقل البحث عن المنتج */}
               <div className={`${warehouseEnabled ? 'sm:col-span-3' : 'sm:col-span-5'} relative`}>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
                   ابحث بالاسم أو الباركود
                 </label>
                 <div className="relative">
@@ -528,7 +530,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                       setProductSearch(e.target.value);
                       setSelectedProduct(null);
                     }}
-                    className="w-full h-10 pl-3 pr-9 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                    className="w-full h-10 pl-3 pr-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
                   />
                   <Search
                     size={16}
@@ -538,17 +540,19 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
 
                 {/* قائمة الاقتراحات السريعة */}
                 {suggestedProducts.length > 0 && !selectedProduct && (
-                  <div className="absolute z-20 left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100">
+                  <div className="absolute z-20 left-0 right-0 top-full mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700">
                     {suggestedProducts.map(p => (
                       <button
                         key={p.id}
                         type="button"
                         onClick={() => handleSelectProduct(p)}
-                        className="w-full p-2.5 text-right hover:bg-rose-50/50 flex items-center justify-between transition-colors text-xs"
+                        className="w-full p-2.5 text-right hover:bg-rose-50/50 dark:hover:bg-rose-950/30 flex items-center justify-between transition-colors text-xs"
                       >
                         <div>
-                          <span className="font-bold text-slate-800 block">{p.name}</span>
-                          <span className="text-[10px] text-slate-400 font-mono">
+                          <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                            {p.name}
+                          </span>
+                          <span className="text-[10px] text-slate-400 dark:text-slate-400 font-mono">
                             المخزون الحالي:{' '}
                             {Math.max(
                               0,
@@ -557,7 +561,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                             | سعر الشراء: {formatDZD(p.buyPrice || 0)}
                           </span>
                         </div>
-                        <span className="text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded">
+                        <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 px-2 py-0.5 rounded">
                           اختيار
                         </span>
                       </button>
@@ -569,13 +573,13 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
               {/* موقع الخصم عند تفعيل المستودعات */}
               {warehouseEnabled && (
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
                     موقع الخصم
                   </label>
                   <select
                     value={itemLocation}
                     onChange={e => setItemLocation(e.target.value as 'warehouse' | 'shop')}
-                    className="w-full h-10 px-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                    className="w-full h-10 px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
                   >
                     <option value="warehouse">المستودع</option>
                     <option value="shop">المحل</option>
@@ -585,20 +589,22 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
 
               {/* الكمية */}
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">الكمية</label>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  الكمية
+                </label>
                 <input
                   type="number"
                   min="0.1"
                   step="any"
                   value={itemQty}
                   onChange={e => setItemQty(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
                 />
               </div>
 
               {/* سعر الشراء المعتمد للإرجاع */}
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
                   سعر الشراء (دج)
                 </label>
                 <input
@@ -608,19 +614,19 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                   placeholder="0.00"
                   value={itemUnitPrice}
                   onChange={e => setItemUnitPrice(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
                 />
               </div>
 
               {/* سبب الإرجاع */}
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
                   سبب الإرجاع
                 </label>
                 <select
                   value={itemReason}
                   onChange={e => setItemReason(e.target.value as ReturnReason)}
-                  className="w-full h-10 px-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+                  className="w-full h-10 px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
                 >
                   {RETURN_REASONS.map(r => (
                     <option key={r} value={r}>
@@ -645,19 +651,19 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
           </div>
 
           {/* جدول بنود المرتجعات */}
-          <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-            <div className="bg-slate-100/80 px-4 py-2.5 border-b border-slate-200 flex justify-between items-center">
-              <span className="text-xs font-bold text-slate-700">
+          <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden shadow-xs">
+            <div className="bg-slate-100/80 dark:bg-slate-800 px-4 py-2.5 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                 قائمة الأصناف المرتجعة ({items.length})
               </span>
-              <span className="text-xs font-bold text-rose-700">
+              <span className="text-xs font-bold text-rose-700 dark:text-rose-400">
                 إجمالي قيمة المرتجع: {formatDZD(grandTotal)}
               </span>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
-                <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 font-bold">
+                <thead className="bg-slate-50 dark:bg-slate-850 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700 font-bold">
                   <tr>
                     <th className="p-3 w-8 text-center">#</th>
                     <th className="p-3">المنتج / الصنف</th>
@@ -668,23 +674,33 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                     <th className="p-3 w-10 text-center">حذف</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-750 text-slate-700 dark:text-slate-200 font-medium">
                   {items.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-8 text-center text-slate-400 font-bold">
+                      <td
+                        colSpan={7}
+                        className="p-8 text-center text-slate-400 dark:text-slate-500 font-bold"
+                      >
                         <PackageMinus className="mx-auto mb-2 opacity-40" size={32} />
                         لم تتم إضافة أي أصناف بعد. ابحث عن السلع أعلاه وأضفها للائحة المرتجع.
                       </td>
                     </tr>
                   ) : (
                     items.map((it, idx) => (
-                      <tr key={it.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="p-3 text-center font-mono text-slate-400">{idx + 1}</td>
+                      <tr
+                        key={it.id}
+                        className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors"
+                      >
+                        <td className="p-3 text-center font-mono text-slate-400 dark:text-slate-500">
+                          {idx + 1}
+                        </td>
                         <td className="p-3">
-                          <span className="font-bold text-slate-800 block">{it.productName}</span>
+                          <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                            {it.productName}
+                          </span>
                           <div className="flex items-center gap-1.5 mt-0.5">
                             {it.barcode && (
-                              <span className="text-[10px] text-slate-400 font-mono">
+                              <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
                                 [{it.barcode}]
                               </span>
                             )}
@@ -692,8 +708,8 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                               <span
                                 className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
                                   it.location === 'warehouse'
-                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                    : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                    : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
                                 }`}
                               >
                                 {it.location === 'warehouse' ? 'المستودع' : 'المحل'}
@@ -701,17 +717,23 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                             )}
                           </div>
                         </td>
-                        <td className="p-3 text-center font-bold text-slate-800 font-mono">
+                        <td className="p-3 text-center font-bold text-slate-800 dark:text-slate-100 font-mono">
                           {it.qty}
                         </td>
-                        <td className="p-3 text-left font-mono" dir="ltr">
+                        <td
+                          className="p-3 text-left font-mono text-slate-600 dark:text-slate-300"
+                          dir="ltr"
+                        >
                           {formatDZD(it.unitPrice)}
                         </td>
-                        <td className="p-3 text-left font-mono font-bold text-rose-600" dir="ltr">
+                        <td
+                          className="p-3 text-left font-mono font-bold text-rose-600 dark:text-rose-400"
+                          dir="ltr"
+                        >
                           {formatDZD(it.total)}
                         </td>
                         <td className="p-3">
-                          <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 font-bold text-[10px] border border-rose-100">
+                          <span className="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold text-[10px] border border-rose-100 dark:border-rose-900">
                             {it.reason}
                           </span>
                         </td>
@@ -719,7 +741,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleDeleteItem(it.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                           >
                             <Trash2 size={14} />
                           </button>
@@ -733,11 +755,11 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
 
             {/* إجمالي الوصل */}
             {items.length > 0 && (
-              <div className="bg-rose-50/60 p-3.5 border-t border-rose-100 flex justify-between items-center">
-                <span className="font-bold text-slate-700 text-xs">
+              <div className="bg-rose-50/60 dark:bg-rose-950/30 p-3.5 border-t border-rose-100 dark:border-rose-900 flex justify-between items-center">
+                <span className="font-bold text-slate-700 dark:text-slate-300 text-xs">
                   سيتم خصم هذا المبلغ فوراً من دين المورد في دفتر الأستاذ:
                 </span>
-                <span className="font-black text-lg text-rose-700 font-mono">
+                <span className="font-black text-lg text-rose-700 dark:text-rose-400 font-mono">
                   {formatDZD(grandTotal)}
                 </span>
               </div>
@@ -746,7 +768,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
 
           {/* ملاحظات إضافية */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               ملاحظات إضافية على الوصل
             </label>
             <input
@@ -754,17 +776,17 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
               placeholder="مثال: تم تسليم السلع المنتهية للموزع وسيتم خصمها من فاتورة الغد..."
               value={notes}
               onChange={e => setNotes(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
+              className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 outline-none"
             />
           </div>
         </div>
 
         {/* أزرار الإجراءات في التذييل */}
-        <div className="p-4 sm:p-5 bg-slate-50 border-t border-slate-200 flex flex-wrap justify-between items-center gap-2.5 shrink-0">
+        <div className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-850 border-t border-slate-200 dark:border-slate-700 flex flex-wrap justify-between items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2.5 text-xs sm:text-sm font-bold bg-slate-200/80 hover:bg-slate-300 text-slate-700 rounded-xl transition-all active:scale-95"
+            className="px-5 py-2.5 text-xs sm:text-sm font-bold bg-slate-200/80 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl transition-all active:scale-95"
           >
             إلغاء
           </button>
@@ -774,7 +796,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
               type="button"
               disabled={isSubmitting || items.length === 0}
               onClick={() => handleSaveAndSubmit(true)}
-              className="px-4 py-2.5 text-xs sm:text-sm font-bold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-xl transition-all flex items-center gap-1.5 shadow-xs disabled:opacity-50 active:scale-95"
+              className="px-4 py-2.5 text-xs sm:text-sm font-bold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-600 border border-slate-200 dark:border-slate-600 rounded-xl transition-all flex items-center gap-1.5 shadow-xs disabled:opacity-50 active:scale-95"
             >
               <Printer size={15} />
               حفظ وطباعة وصل الإرجاع
@@ -784,7 +806,7 @@ export const SupplierReturnModal: React.FC<SupplierReturnModalProps> = ({
               type="button"
               disabled={isSubmitting || items.length === 0}
               onClick={() => handleSaveAndSubmit(false)}
-              className="px-5 py-2.5 text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl transition-all flex items-center gap-1.5 shadow-md shadow-rose-200 disabled:opacity-50 active:scale-95"
+              className="px-5 py-2.5 text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl transition-all flex items-center gap-1.5 shadow-md shadow-rose-200 dark:shadow-none disabled:opacity-50 active:scale-95"
             >
               <CheckCircle2 size={16} />
               {isSubmitting ? 'جاري التسجيل...' : 'تأكيد وقيد المرتجع'}

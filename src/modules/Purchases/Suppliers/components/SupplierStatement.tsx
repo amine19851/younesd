@@ -156,10 +156,12 @@ export default function SupplierStatementView({
   return (
     <div dir="rtl" className="space-y-4">
       {/* الرأس وأزرار التحكم */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700">
         <div>
-          <h2 className="text-lg font-bold text-gray-900">كشف حساب دفتري — {supplierName}</h2>
-          <p className="text-xs text-slate-500 font-normal">
+          <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+            كشف حساب دفتري — {supplierName}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 font-normal">
             دفتر الأستاذ والمطابقة المحاسبية لحركات الفواتير والدفعات والمرتجعات
           </p>
         </div>
@@ -167,16 +169,16 @@ export default function SupplierStatementView({
           <button
             type="button"
             onClick={handleExportCsv}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3.5 py-2 text-xs sm:text-sm font-bold shadow-xs transition-all active:scale-95"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 dark:text-emerald-300 dark:border-emerald-800 px-3.5 py-2 text-xs sm:text-sm font-bold shadow-xs transition-all active:scale-95"
             title="تصدير كشف الحساب بملف Excel / CSV"
           >
-            <FileSpreadsheet size={16} className="text-emerald-600" />
+            <FileSpreadsheet size={16} className="text-emerald-600 dark:text-emerald-400" />
             <span>تصدير Excel</span>
           </button>
           <button
             type="button"
             onClick={handlePrintStatement}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 text-xs sm:text-sm font-bold shadow-md transition-all active:scale-95"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white px-4 py-2 text-xs sm:text-sm font-bold shadow-md transition-all active:scale-95"
           >
             <Printer size={16} />
             <span>طباعة كشف الحساب</span>
@@ -184,7 +186,7 @@ export default function SupplierStatementView({
           <button
             type="button"
             onClick={onBack}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-1 rounded-xl border border-slate-200 px-4 py-2 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
           >
             <span>رجوع</span>
             <ArrowRight size={16} />
@@ -197,9 +199,9 @@ export default function SupplierStatementView({
         {cards.map(c => (
           <div
             key={c.k}
-            className="rounded-2xl bg-white p-4 shadow-sm border border-slate-100 flex flex-col justify-center items-center"
+            className="rounded-2xl bg-white dark:bg-slate-800 p-4 shadow-sm border border-slate-100 dark:border-slate-700 flex flex-col justify-center items-center"
           >
-            <p className="text-xs font-bold text-gray-500">{c.k}</p>
+            <p className="text-xs font-bold text-gray-500 dark:text-slate-400">{c.k}</p>
             <p className={`mt-1 text-base sm:text-lg font-mono font-black ${c.c}`}>
               {formatDZD(c.v)}
             </p>
@@ -208,10 +210,10 @@ export default function SupplierStatementView({
       </div>
 
       {/* الدفتر والحركات */}
-      <div className="overflow-hidden rounded-2xl bg-white shadow-sm border border-slate-100">
+      <div className="overflow-hidden rounded-2xl bg-white dark:bg-slate-800 shadow-sm border border-slate-100 dark:border-slate-700">
         <div className="overflow-x-auto">
           <table className="w-full text-right text-sm">
-            <thead className="bg-slate-50 text-gray-500 border-b border-slate-100 text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-900/60 text-gray-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-700 text-xs">
               <tr>
                 <th className="p-4 font-bold">التاريخ</th>
                 <th className="p-4 font-bold">البيان</th>
@@ -219,10 +221,10 @@ export default function SupplierStatementView({
                 <th className="p-4 font-bold text-left">الرصيد بعد الحركة</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-50 text-slate-700">
+            <tbody className="divide-y divide-slate-50 dark:divide-slate-700/50 text-slate-700 dark:text-slate-300">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="p-8 text-center text-gray-400">
+                  <td colSpan={4} className="p-8 text-center text-gray-400 dark:text-slate-500">
                     لا توجد حركات مسجلة لهذا المورد.
                   </td>
                 </tr>
@@ -230,23 +232,28 @@ export default function SupplierStatementView({
                 rows.map((r, i) => {
                   const isPositive = r.kind === 'invoice' || r.kind === 'opening_balance';
                   return (
-                    <tr key={`${r.id}-${i}`} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="p-4 font-mono text-gray-600 text-xs">
+                    <tr
+                      key={`${r.id}-${i}`}
+                      className="hover:bg-slate-50/50 dark:hover:bg-slate-700/40 transition-colors"
+                    >
+                      <td className="p-4 font-mono text-gray-600 dark:text-slate-400 text-xs">
                         {new Date(r.date).toLocaleDateString('fr-DZ')}
                       </td>
                       <td className="p-4">
-                        <span className="font-bold text-gray-800">{r.label}</span>
-                        <span className="text-xs text-gray-400 mr-2">
+                        <span className="font-bold text-gray-800 dark:text-slate-200">
+                          {r.label}
+                        </span>
+                        <span className="text-xs text-gray-400 dark:text-slate-400 mr-2">
                           ({kindLabel[r.kind] || r.kind})
                         </span>
                       </td>
                       <td
-                        className={`p-4 font-mono font-bold text-left ${isPositive ? 'text-rose-600' : 'text-emerald-600'}`}
+                        className={`p-4 font-mono font-bold text-left ${isPositive ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}
                       >
                         {isPositive ? '+' : '-'}
                         {formatDZD(Math.abs(r.amount))}
                       </td>
-                      <td className="p-4 font-mono font-bold text-left text-indigo-700 bg-indigo-50/30">
+                      <td className="p-4 font-mono font-bold text-left text-indigo-700 dark:text-indigo-300 bg-indigo-50/30 dark:bg-indigo-950/30">
                         {formatDZD(r.runningBalance)}
                       </td>
                     </tr>
@@ -257,10 +264,12 @@ export default function SupplierStatementView({
           </table>
         </div>
 
-        <div className="bg-slate-50 p-4 sm:p-5 flex justify-between items-center border-t border-slate-100">
-          <span className="font-bold text-gray-700 text-sm">الرصيد النهائي المستحق:</span>
+        <div className="bg-slate-50 dark:bg-slate-900/60 p-4 sm:p-5 flex justify-between items-center border-t border-slate-100 dark:border-slate-700">
+          <span className="font-bold text-gray-700 dark:text-slate-300 text-sm">
+            الرصيد النهائي المستحق:
+          </span>
           <span
-            className={`text-lg sm:text-xl font-mono font-black ${totalDebt > 0 ? 'text-red-600' : 'text-emerald-600'}`}
+            className={`text-lg sm:text-xl font-mono font-black ${totalDebt > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}
           >
             {formatDZD(totalDebt)}
           </span>

@@ -62,6 +62,11 @@ describe('Wave 19: Supplier Archive & Purchase Security Guards', () => {
     db.prepare('DELETE FROM ledger').run();
     db.prepare('DELETE FROM stock_ledger').run();
     db.prepare('DELETE FROM suppliers').run();
+    try {
+      db.prepare('DELETE FROM product_batches').run();
+    } catch {
+      // ignore
+    }
     db.prepare('DELETE FROM products').run();
   });
 
@@ -367,6 +372,50 @@ describe('Wave 19: Supplier Archive & Purchase Security Guards', () => {
       expect(foundBatch).toBeDefined();
       expect(foundBatch.qty).toBe(15);
       expect(foundBatch.expiryDate).toBe('2027-12-31');
+    });
+  });
+
+  describe('4. Supplier Update Security Guard (PUT /api/suppliers/:id - SEC-PUR-12)', () => {
+    it('returns HTTP 404 when attempting to update a non-existent supplier', async () => {
+      const res = await fetch(`${baseUrl}/api/suppliers/non_existent_supplier_999`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          name: 'Name Update',
+        }),
+      });
+
+      expect(res.status).toBe(404);
+      const json = await res.json();
+      expect(json.success).toBe(false);
+      expect(json.code).toBe('SUPPLIER_NOT_FOUND');
+    });
+
+    it('returns HTTP 200 and updates successfully when supplier exists', async () => {
+      db.prepare('INSERT INTO suppliers (id, name, balanceCents) VALUES (?, ?, ?)').run(
+        'sup_exist_1',
+        'Old Name',
+        0
+      );
+
+      const res = await fetch(`${baseUrl}/api/suppliers/sup_exist_1`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          name: 'New Name',
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.success).toBe(true);
+      expect(json.supplier.name).toBe('New Name');
     });
   });
 });

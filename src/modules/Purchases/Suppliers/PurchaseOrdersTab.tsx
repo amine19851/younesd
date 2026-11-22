@@ -438,14 +438,28 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
   };
 
   const handleAddItem = () => {
-    if (!newItemForm.productName || !newItemForm.qty || !newItemForm.unitPrice) return;
+    if (!newItemForm.productName?.trim()) {
+      notify.warning('الرجاء إدخال اسم المنتج أو الصنف');
+      return;
+    }
+    const numQty = Number(newItemForm.qty);
+    if (!Number.isFinite(numQty) || numQty <= 0) {
+      notify.warning('يجب أن تكون الكمية أكبر من الصفر');
+      return;
+    }
+    const numPrice = Number(newItemForm.unitPrice);
+    if (!Number.isFinite(numPrice) || numPrice < 0) {
+      notify.warning('سعر الوحدة يجب أن يكون صفراً أو موجباً');
+      return;
+    }
+
     setNewPoItems([
       ...newPoItems,
       {
         barcode: newItemForm.barcode,
-        productName: newItemForm.productName,
-        qty: Number(newItemForm.qty),
-        unitPrice: Number(newItemForm.unitPrice),
+        productName: newItemForm.productName.trim(),
+        qty: numQty,
+        unitPrice: numPrice,
         expiryDate: newItemForm.expiryDate || undefined,
       },
     ]);
@@ -630,10 +644,10 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
 
   return (
     <div className="space-y-6 animate-fadeIn" dir="rtl">
-      <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
-        <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:justify-between items-start sm:items-center gap-4 bg-slate-50/50">
-          <h3 className="font-black text-slate-800 flex items-center gap-2">
-            <Package className="w-5 h-5 text-indigo-600" />
+      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-3xl overflow-hidden shadow-sm">
+        <div className="p-5 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:justify-between items-start sm:items-center gap-4 bg-slate-50/50 dark:bg-slate-900/40">
+          <h3 className="font-black text-slate-800 dark:text-white flex items-center gap-2">
+            <Package className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
             أوامر الشراء (Purchase Orders)
           </h3>
           <div className="flex gap-2 w-full sm:w-auto">
@@ -644,13 +658,13 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                 placeholder="بحث برقم الأمر أو المورد..."
                 value={search}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearch(e.target.value)}
-                className="w-full pl-4 pr-10 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                className="w-full pl-4 pr-10 py-2 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl text-sm text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none"
               />
             </div>
             <button
               type="button"
               onClick={handleOpenPriceWatch}
-              className="bg-amber-500 hover:bg-amber-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-amber-200 transition-all flex items-center gap-2 shrink-0 active:scale-98"
+              className="bg-amber-500 hover:bg-amber-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-amber-200 dark:shadow-none transition-all flex items-center gap-2 shrink-0 active:scale-98"
               title="فحص تغير أسعار الشراء وهوامش الربح للأصناف في المخزن"
             >
               <TrendingUp className="w-4 h-4" />
@@ -659,7 +673,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             <button
               type="button"
               onClick={() => setIsOcrModalOpen(true)}
-              className="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-emerald-200 transition-all flex items-center gap-2 shrink-0 active:scale-98"
+              className="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-emerald-200 dark:shadow-none transition-all flex items-center gap-2 shrink-0 active:scale-98"
             >
               <Camera className="w-4 h-4" />
               مسح وصل الشراء (OCR)
@@ -672,7 +686,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                 }
                 setIsNewModalOpen(true);
               }}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-indigo-200 transition-colors flex items-center gap-2 shrink-0"
+              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md shadow-indigo-200 dark:shadow-none transition-colors flex items-center gap-2 shrink-0"
             >
               <Plus className="w-4 h-4" />
               أمر شراء جديد
@@ -683,7 +697,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         <div className="overflow-x-auto">
           <table className="w-full text-right text-sm">
             <thead>
-              <tr className="bg-slate-50 text-slate-500 border-b border-slate-200 text-xs">
+              <tr className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700 text-xs">
                 <th className="p-4 font-bold">رقم الأمر</th>
                 <th className="p-4 font-bold">التاريخ</th>
                 <th className="p-4 font-bold">المورد</th>
@@ -692,10 +706,13 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                 <th className="p-4 font-bold text-center">إجراءات</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-700 text-slate-700 dark:text-slate-300 font-medium">
               {pos.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-400 font-bold">
+                  <td
+                    colSpan={6}
+                    className="p-8 text-center text-slate-400 dark:text-slate-500 font-bold"
+                  >
                     لا توجد أوامر شراء مطابقة
                   </td>
                 </tr>
@@ -705,23 +722,30 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                     suppliers.find((s: Supplier) => String(s.id) === String(po.supplierId))?.name ||
                     'مورد افتراضي';
                   return (
-                    <tr key={po.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="p-4 font-mono font-bold text-xs">{po.id}</td>
-                      <td className="p-4 text-xs" dir="ltr">
+                    <tr
+                      key={po.id}
+                      className="hover:bg-slate-50/50 dark:hover:bg-slate-700/40 transition-colors"
+                    >
+                      <td className="p-4 font-mono font-bold text-xs text-slate-800 dark:text-slate-200">
+                        {po.id}
+                      </td>
+                      <td className="p-4 text-xs text-slate-600 dark:text-slate-400" dir="ltr">
                         {po.date}
                       </td>
-                      <td className="p-4 font-bold">{supplierName}</td>
-                      <td className="p-4 text-center font-mono font-black text-slate-800">
+                      <td className="p-4 font-bold text-slate-800 dark:text-white">
+                        {supplierName}
+                      </td>
+                      <td className="p-4 text-center font-mono font-black text-slate-800 dark:text-slate-100">
                         {formatDZD(po.totalAmount)}
                       </td>
                       <td className="p-4 text-center">
                         <span
                           className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center justify-center gap-1 w-fit mx-auto ${
                             po.status === 'مستلم'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
                               : po.status === 'قيد الموافقة'
-                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                : 'bg-slate-50 text-slate-700 border-slate-200'
+                                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
+                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                           }`}
                         >
                           {po.status === 'مستلم' ? (
@@ -732,7 +756,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                           {po.status}
                         </span>
                         {po.status === 'مستلم' && (
-                          <span className="block mt-1 text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-1.5 py-0.5 rounded w-fit mx-auto">
+                          <span className="block mt-1 text-[10px] font-mono font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/80 dark:border-indigo-800 px-1.5 py-0.5 rounded w-fit mx-auto">
                             فاتورة: FAC-{po.id}
                           </span>
                         )}
@@ -740,14 +764,14 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                       <td className="p-4 text-center flex justify-center gap-2">
                         <button
                           onClick={() => handlePrintPo(po)}
-                          className="text-slate-600 hover:text-slate-800 bg-slate-100 p-1.5 rounded-lg border border-slate-200 transition-colors"
+                          className="text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 p-1.5 rounded-lg border border-slate-200 dark:border-slate-600 transition-colors"
                           title="طباعة أمر الشراء"
                         >
                           <Printer className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => setSelectedPoForDetail(po)}
-                          className="text-indigo-600 hover:text-indigo-800 bg-indigo-50 p-1.5 rounded-lg border border-indigo-100 transition-colors"
+                          className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 p-1.5 rounded-lg border border-indigo-100 dark:border-indigo-800 transition-colors"
                           title="التفاصيل"
                         >
                           <FileText className="w-4 h-4" />
@@ -768,8 +792,8 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         onClose={() => setIsNewModalOpen(false)}
         maxWidth="max-w-2xl"
         title={
-          <div className="flex items-center gap-3 text-slate-800">
-            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+          <div className="flex items-center gap-3 text-slate-800 dark:text-white">
+            <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
               <Package size={22} />
             </div>
             <span className="font-bold text-base sm:text-lg">إنشاء أمر شراء جديد</span>
@@ -779,13 +803,15 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
         <div className="flex flex-col flex-1 min-h-0">
           <div className="p-6 flex-1 overflow-y-auto space-y-6 custom-scrollbar max-h-[60vh]">
             <div>
-              <label className="block text-sm font-bold text-slate-700 mb-2">اختر المورد</label>
+              <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">
+                اختر المورد
+              </label>
               <select
                 value={String(newPoSupplier)}
                 onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
                   setNewPoSupplier(e.target.value)
                 }
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800"
+                className="w-full bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-800 dark:text-slate-100"
               >
                 {suppliers.length === 0 && <option value="">لا يوجد موردون مسجلون</option>}
                 {suppliers.map((s: Supplier) => (
@@ -796,8 +822,8 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
               </select>
             </div>
 
-            <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50 space-y-4">
-              <h4 className="text-sm font-black text-slate-800">
+            <div className="border border-slate-200 dark:border-slate-700 rounded-2xl p-4 bg-slate-50 dark:bg-slate-800/80 space-y-4">
+              <h4 className="text-sm font-black text-slate-800 dark:text-white">
                 إضافة منتجات (دعم الباركود وتاريخ الصلاحية)
               </h4>
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
@@ -808,7 +834,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     handleBarcodeChange(e.target.value)
                   }
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 font-mono"
+                  className="w-full bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 font-mono text-slate-800 dark:text-slate-100"
                   autoFocus
                 />
                 <div className="relative col-span-2">
@@ -827,7 +853,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                         unitPrice: found ? found.buyPrice.toString() : newItemForm.unitPrice,
                       });
                     }}
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                    className="w-full bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
                   />
                   <datalist id="productsList">
                     {products.map((p: Product) => (
@@ -837,26 +863,29 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                 </div>
                 <input
                   type="number"
+                  min="1"
                   placeholder="الكمية"
                   value={newItemForm.qty}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setNewItemForm({ ...newItemForm, qty: e.target.value })
                   }
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 font-bold text-slate-800"
+                  className="w-full bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 font-bold text-slate-800 dark:text-slate-100"
                 />
                 <input
                   type="number"
+                  min="0"
+                  step="any"
                   placeholder="سعر الوحدة"
                   value={newItemForm.unitPrice}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setNewItemForm({ ...newItemForm, unitPrice: e.target.value })
                   }
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                  className="w-full bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100 font-mono"
                 />
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold text-slate-500">
+                  <label className="text-xs font-bold text-slate-500 dark:text-slate-400">
                     تاريخ الصلاحية (اختياري):
                   </label>
                   <input
@@ -865,13 +894,13 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                       setNewItemForm({ ...newItemForm, expiryDate: e.target.value })
                     }
-                    className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                    className="flex-1 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-3 py-2 text-sm outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
                   />
                 </div>
               </div>
               <button
                 onClick={handleAddItem}
-                className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl text-sm transition-colors flex items-center justify-center gap-2"
+                className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold rounded-xl text-sm transition-colors flex items-center justify-center gap-2"
               >
                 <Plus className="w-4 h-4" />
                 إضافة للقائمة
@@ -879,9 +908,9 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             </div>
 
             {newPoItems.length > 0 && (
-              <div className="border border-slate-200 rounded-2xl overflow-hidden">
+              <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
                 <table className="w-full text-right text-sm">
-                  <thead className="bg-slate-100 text-slate-600 text-xs">
+                  <thead className="bg-slate-100 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 text-xs">
                     <tr>
                       <th className="p-3 font-bold">المنتج</th>
                       <th className="p-3 font-bold">الكمية</th>
@@ -890,10 +919,10 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                       <th className="p-3 font-bold"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
                     {newPoItems.map((item: NewPoItem, idx: number) => (
-                      <tr key={idx} className="bg-white">
-                        <td className="p-3 font-bold text-slate-800">
+                      <tr key={idx} className="bg-white dark:bg-slate-800">
+                        <td className="p-3 font-bold text-slate-800 dark:text-slate-200">
                           {item.productName}
                           {item.barcode && (
                             <span className="block text-[10px] text-slate-400 font-mono font-normal">
@@ -901,14 +930,16 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                             </span>
                           )}
                           {item.expiryDate && (
-                            <span className="block text-[10px] text-rose-500 font-bold">
+                            <span className="block text-[10px] text-rose-500 dark:text-rose-400 font-bold">
                               صلاحية: {item.expiryDate}
                             </span>
                           )}
                         </td>
-                        <td className="p-3">{item.qty}</td>
-                        <td className="p-3">{formatDZD(item.unitPrice)}</td>
-                        <td className="p-3 font-bold text-indigo-600">
+                        <td className="p-3 text-slate-700 dark:text-slate-300">{item.qty}</td>
+                        <td className="p-3 text-slate-700 dark:text-slate-300">
+                          {formatDZD(item.unitPrice)}
+                        </td>
+                        <td className="p-3 font-bold text-indigo-600 dark:text-indigo-400">
                           {formatDZD(lineTotal(item.unitPrice, item.qty))}
                         </td>
                         <td className="p-3 text-left">
@@ -918,7 +949,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                                 newPoItems.filter((_: NewPoItem, i: number) => i !== idx)
                               )
                             }
-                            className="text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg transition-colors"
+                            className="text-rose-500 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 p-1.5 rounded-lg transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -927,9 +958,11 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                     ))}
                   </tbody>
                 </table>
-                <div className="bg-indigo-50 p-4 border-t border-indigo-100 flex justify-between items-center">
-                  <span className="font-bold text-indigo-900">المجموع الكلي:</span>
-                  <span className="font-black text-xl text-indigo-700">
+                <div className="bg-indigo-50 dark:bg-indigo-950/40 p-4 border-t border-indigo-100 dark:border-indigo-900 flex justify-between items-center">
+                  <span className="font-bold text-indigo-900 dark:text-indigo-300">
+                    المجموع الكلي:
+                  </span>
+                  <span className="font-black text-xl text-indigo-700 dark:text-indigo-400">
                     {formatDZD(
                       sumMoney(
                         newPoItems.map((item: NewPoItem) => lineTotal(item.unitPrice, item.qty))
@@ -941,8 +974,8 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
             )}
           </div>
 
-          <div className="p-6 border-t border-slate-100 bg-white space-y-4">
-            <label className="flex items-center gap-3 cursor-pointer p-3 bg-emerald-50 text-emerald-800 rounded-xl border border-emerald-200 w-full">
+          <div className="p-6 border-t border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800 space-y-4">
+            <label className="flex items-center gap-3 cursor-pointer p-3 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 rounded-xl border border-emerald-200 dark:border-emerald-800 w-full">
               <input
                 type="checkbox"
                 checked={syncWithInventory}
@@ -955,7 +988,7 @@ export default function PurchaseOrdersTab({ _lang = 'ar' }: { _lang?: 'ar' | 'fr
                 <span className="font-bold text-sm">
                   استلام البضاعة فوراً وتحديث المخزون (Sync Inventory)
                 </span>
-                <span className="text-xs text-emerald-600/80">
+                <span className="text-xs text-emerald-600/80 dark:text-emerald-400/80">
                   سيتم إضافة الكميات مباشرة إلى رصيد المستودع (Warehouse)
                 </span>
               </div>
