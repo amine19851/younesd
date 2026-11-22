@@ -176,12 +176,12 @@ describe('QuickPaymentModal (AF-02)', () => {
     const input = screen.getByPlaceholderText('0') as HTMLInputElement;
 
     // Click full credit button (debt is 5000 in defaultProps)
-    const fullCreditBtn = screen.getByText(/كامل الكريدي/);
+    const fullCreditBtn = screen.getByText(/كامل الدين/);
     fireEvent.click(fullCreditBtn);
     expect(input.value).toBe('5000');
 
     // Click half credit button
-    const halfCreditBtn = screen.getByText(/نصف الكريدي/);
+    const halfCreditBtn = screen.getByText(/نصف الدين/);
     fireEvent.click(halfCreditBtn);
     expect(input.value).toBe('2500');
 

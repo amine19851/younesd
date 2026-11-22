@@ -92,8 +92,8 @@ describe('Customers List Sorting & Status Filters (AF-05)', () => {
     expect(screen.getByText('جمال الصيدلي')).toBeInTheDocument();
     expect(screen.getByText('داود المقاول')).toBeInTheDocument();
 
-    // Filter by "عليهم كريدي"
-    fireEvent.click(screen.getByText('عليهم كريدي'));
+    // Filter by "عليهم ديون"
+    fireEvent.click(screen.getByText('عليهم ديون'));
     expect(screen.getByText('أحمد التاجر')).toBeInTheDocument();
     expect(screen.getByText('بلقاسم الخضار')).toBeInTheDocument();
     expect(screen.queryByText('جمال الصيدلي')).not.toBeInTheDocument(); // debt is 0
@@ -189,8 +189,8 @@ describe('CustomerProfile Statement Date & Type Filters (AF-05)', () => {
     expect(screen.getByText('تسديد دفعة كاش')).toBeInTheDocument();
     expect(screen.getByText('مرتجع بضاعة بالكريدي')).toBeInTheDocument();
 
-    // Filter by "شراء بالكريدي"
-    fireEvent.click(screen.getByRole('button', { name: 'شراء بالكريدي' }));
+    // Filter by "شراء آجل"
+    fireEvent.click(screen.getByRole('button', { name: 'شراء آجل' }));
     expect(screen.getByText('فاتورة مبيعات #INV-1')).toBeInTheDocument();
     expect(screen.queryByText('تسديد دفعة كاش')).not.toBeInTheDocument();
     expect(screen.queryByText('مرتجع بضاعة بالكريدي')).not.toBeInTheDocument();

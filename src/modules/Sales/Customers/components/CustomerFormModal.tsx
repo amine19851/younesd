@@ -119,8 +119,8 @@ export const CustomerFormModal = ({
       isOpen={isOpen}
       onClose={onClose}
       title={
-        <div className="flex items-center gap-3 text-slate-800">
-          <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
+        <div className="flex items-center gap-3 text-slate-800 dark:text-slate-100">
+          <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400">
             <UserPlus size={22} />
           </div>
           <span>{isEditing ? 'تعديل بيانات الزبون' : 'إضافة زبون جديد'}</span>
@@ -130,7 +130,7 @@ export const CustomerFormModal = ({
       <div className="p-6 space-y-5 flex-1 overflow-y-auto custom-scrollbar max-h-[60vh]" dir="rtl">
         {/* Name */}
         <div>
-          <label className="text-sm font-bold text-slate-600 mb-1.5 block">
+          <label className="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 block">
             الاسم الكامل <span className="text-rose-500">*</span>
           </label>
           <input
@@ -140,14 +140,14 @@ export const CustomerFormModal = ({
               setForm((f: Partial<Customer>) => ({ ...f, name: e.target.value }))
             }
             placeholder="مثال: محمد بن عبد الله"
-            className="w-full py-3 px-4 bg-slate-50/50 border border-slate-200 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-400 transition-all font-bold text-slate-800"
+            className="w-full py-3 px-4 bg-slate-50/50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900/40 focus:border-blue-400 dark:focus:border-blue-500 transition-all font-bold text-slate-800 dark:text-slate-100"
           />
         </div>
 
         {/* Phone + Address Row */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="text-sm font-bold text-slate-600 mb-1.5 flex items-center gap-1">
+            <label className="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 flex items-center gap-1">
               <Phone size={14} /> رقم الهاتف (اختياري)
             </label>
             <input
@@ -157,12 +157,12 @@ export const CustomerFormModal = ({
                 setForm((f: Partial<Customer>) => ({ ...f, phone: e.target.value }))
               }
               placeholder="07XXXXXXXX"
-              className="w-full py-3 px-4 bg-slate-50/50 border border-slate-200 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-400 transition-all font-mono font-bold text-slate-800 text-left"
+              className="w-full py-3 px-4 bg-slate-50/50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900/40 focus:border-blue-400 dark:focus:border-blue-500 transition-all font-mono font-bold text-slate-800 dark:text-slate-100 text-left"
               dir="ltr"
             />
           </div>
           <div>
-            <label className="text-sm font-bold text-slate-600 mb-1.5 flex items-center gap-1">
+            <label className="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 flex items-center gap-1">
               <MapPin size={14} /> العنوان
             </label>
             <input
@@ -172,7 +172,7 @@ export const CustomerFormModal = ({
                 setForm((f: Partial<Customer>) => ({ ...f, address: e.target.value }))
               }
               placeholder="حي / بلدية..."
-              className="w-full py-3 px-4 bg-slate-50/50 border border-slate-200 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-400 transition-all font-semibold text-slate-800"
+              className="w-full py-3 px-4 bg-slate-50/50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900/40 focus:border-blue-400 dark:focus:border-blue-500 transition-all font-semibold text-slate-800 dark:text-slate-100"
             />
           </div>
         </div>
@@ -180,7 +180,9 @@ export const CustomerFormModal = ({
         {/* Category + Credit Limit */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="text-sm font-bold text-slate-600 mb-1.5 block">التصنيف</label>
+            <label className="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 block">
+              التصنيف
+            </label>
             <select
               value={form.category || 'عادي'}
               onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -188,18 +190,18 @@ export const CustomerFormModal = ({
                 setForm((f: Partial<Customer>) => ({ ...f, category: newCat }));
                 if (newCat === 'تاجر جملة') setShowCommercial(true);
               }}
-              className="w-full py-3 px-4 bg-slate-50/50 border border-slate-200 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-400 transition-all font-bold text-slate-800 cursor-pointer"
+              className="w-full py-3 px-4 bg-slate-50/50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900/40 focus:border-blue-400 dark:focus:border-blue-500 transition-all font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
             >
               {categories.map(c => (
-                <option key={c} value={c}>
+                <option key={c} value={c} className="dark:bg-slate-800 dark:text-slate-100">
                   {c}
                 </option>
               ))}
             </select>
           </div>
           <div>
-            <label className="text-sm font-bold text-slate-600 mb-1.5 flex items-center gap-1">
-              <Shield size={14} /> سقف الكريدي المسموح (د.ج)
+            <label className="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 flex items-center gap-1">
+              <Shield size={14} /> سقف الائتمان المسموح (د.ج)
             </label>
             <input
               type="number"
@@ -211,18 +213,18 @@ export const CustomerFormModal = ({
                 }))
               }
               placeholder="10000"
-              className="w-full py-3 px-4 bg-slate-50/50 border border-slate-200 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-400 transition-all font-mono font-bold text-slate-800 text-left"
+              className="w-full py-3 px-4 bg-slate-50/50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900/40 focus:border-blue-400 dark:focus:border-blue-500 transition-all font-mono font-bold text-slate-800 dark:text-slate-100 text-left"
               dir="ltr"
             />
           </div>
         </div>
 
         {/* Commercial & Tax Details (Expandable) */}
-        <div className="pt-2 border-t border-slate-100">
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
           <button
             type="button"
             onClick={() => setShowCommercial(!showCommercial)}
-            className="flex items-center justify-between w-full text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors py-1 cursor-pointer"
+            className="flex items-center justify-between w-full text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 transition-colors py-1 cursor-pointer"
           >
             <span className="flex items-center gap-1.5">
               <Building2 size={14} /> البيانات الجبائية والتجارية (اختياري - لزبائن الجملة)
@@ -230,9 +232,9 @@ export const CustomerFormModal = ({
             <span>{showCommercial ? 'إخفاء ▲' : 'عرض ▼'}</span>
           </button>
           {showCommercial && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 p-3 bg-slate-50/80 rounded-xl border border-slate-200">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 p-3 bg-slate-50/80 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700">
               <div>
-                <label className="text-xs font-bold text-slate-500 mb-1 block">
+                <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">
                   السجل التجاري (RC)
                 </label>
                 <input
@@ -242,11 +244,11 @@ export const CustomerFormModal = ({
                     setForm((f: Partial<Customer>) => ({ ...f, rc: e.target.value }))
                   }
                   placeholder="رقم السجل التجاري..."
-                  className="w-full py-2 px-3 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-800"
+                  className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-800 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-500 mb-1 block">
+                <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">
                   الرقم الجبائي (NIF)
                 </label>
                 <input
@@ -256,11 +258,11 @@ export const CustomerFormModal = ({
                     setForm((f: Partial<Customer>) => ({ ...f, nif: e.target.value }))
                   }
                   placeholder="NIF..."
-                  className="w-full py-2 px-3 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-800"
+                  className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-800 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-500 mb-1 block">
+                <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">
                   رقم الإحصاء (NIS)
                 </label>
                 <input
@@ -270,11 +272,11 @@ export const CustomerFormModal = ({
                     setForm((f: Partial<Customer>) => ({ ...f, nis: e.target.value }))
                   }
                   placeholder="NIS..."
-                  className="w-full py-2 px-3 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-800"
+                  className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-800 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-500 mb-1 block">
+                <label className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 block">
                   رقم المادة (Article)
                 </label>
                 <input
@@ -284,7 +286,7 @@ export const CustomerFormModal = ({
                     setForm((f: Partial<Customer>) => ({ ...f, art: e.target.value }))
                   }
                   placeholder="Article d'imposition..."
-                  className="w-full py-2 px-3 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-800"
+                  className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-800 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -293,7 +295,7 @@ export const CustomerFormModal = ({
 
         {/* Notes */}
         <div>
-          <label className="text-sm font-bold text-slate-600 mb-1.5 flex items-center gap-1">
+          <label className="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 flex items-center gap-1">
             <StickyNote size={14} /> ملاحظات داخلية
           </label>
           <textarea
@@ -303,13 +305,13 @@ export const CustomerFormModal = ({
             }
             placeholder="ملاحظة خاصة عن هذا الزبون..."
             rows={2}
-            className="w-full py-3 px-4 bg-slate-50/50 border border-slate-200 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-400 transition-all font-semibold text-slate-800 resize-none custom-scrollbar"
+            className="w-full py-3 px-4 bg-slate-50/50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900/40 focus:border-blue-400 dark:focus:border-blue-500 transition-all font-semibold text-slate-800 dark:text-slate-100 resize-none custom-scrollbar"
           />
         </div>
 
         {/* Blacklist Toggle */}
         <label
-          className={`flex items-center gap-3 p-4 rounded-xl border cursor-pointer transition-colors ${form.blacklist ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
+          className={`flex items-center gap-3 p-4 rounded-xl border cursor-pointer transition-colors ${form.blacklist ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/40 text-rose-700 dark:text-rose-300' : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}
         >
           <input
             type="checkbox"
@@ -322,7 +324,7 @@ export const CustomerFormModal = ({
           <div className="flex flex-col">
             <span className="font-bold flex items-center gap-1">
               <AlertTriangle size={16} />
-              إضافة للقائمة السوداء (ممنوع من الكريدي)
+              إضافة للقائمة السوداء (حظر البيع الآجل)
             </span>
             <span className="text-xs opacity-80 mt-0.5">
               سيتم منع الزبون من أخذ ديون جديدة إذا تم تفعيل هذا الخيار.
@@ -333,13 +335,13 @@ export const CustomerFormModal = ({
 
       {/* Footer */}
       <div
-        className="p-6 bg-slate-50/80 border-t border-slate-200 flex justify-end gap-3"
+        className="p-6 bg-slate-50/80 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-3"
         dir="rtl"
       >
         <button
           type="button"
           onClick={onClose}
-          className="px-6 py-2.5 font-bold bg-transparent text-slate-600 hover:bg-slate-100 rounded-xl transition-all active:scale-95 cursor-pointer"
+          className="px-6 py-2.5 font-bold bg-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60 rounded-xl transition-all active:scale-95 cursor-pointer"
         >
           إلغاء
         </button>

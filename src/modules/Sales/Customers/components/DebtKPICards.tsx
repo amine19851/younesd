@@ -55,39 +55,39 @@ export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
 
   const cards = [
     {
-      label: 'مجموع الكريدي',
+      label: 'إجمالي الديون المستحقة',
       value: `${formatDZD(stats.totalReceivables)}`,
       icon: Banknote,
-      bg: 'bg-gradient-to-br from-rose-50 to-rose-100/50 border-rose-200/60',
-      textColor: 'text-rose-700',
-      iconColor: 'text-rose-600',
+      bg: 'bg-gradient-to-br from-rose-50 to-rose-100/50 dark:from-rose-950/40 dark:to-rose-900/20 border-rose-200/60 dark:border-rose-800/40',
+      textColor: 'text-rose-700 dark:text-rose-300',
+      iconColor: 'text-rose-600 dark:text-rose-400',
       chartColor: '#e11d48',
     },
     {
       label: 'زبائن مدينون',
       value: stats.debtorsCount.toString(),
       icon: Users,
-      bg: 'bg-gradient-to-br from-blue-50 to-indigo-50/50 border-indigo-200/60',
-      textColor: 'text-indigo-700',
-      iconColor: 'text-indigo-600',
+      bg: 'bg-gradient-to-br from-blue-50 to-indigo-50/50 dark:from-indigo-950/40 dark:to-indigo-900/20 border-indigo-200/60 dark:border-indigo-800/40',
+      textColor: 'text-indigo-700 dark:text-indigo-300',
+      iconColor: 'text-indigo-600 dark:text-indigo-400',
       chartColor: '#4f46e5',
     },
     {
-      label: 'تجاوزوا سقف الكريدي',
+      label: 'تجاوزوا سقف الائتمان',
       value: stats.exceededLimitCount.toString(),
       icon: AlertTriangle,
-      bg: 'bg-gradient-to-br from-amber-50 to-orange-50/50 border-amber-200/60',
-      textColor: 'text-amber-700',
-      iconColor: 'text-amber-600',
+      bg: 'bg-gradient-to-br from-amber-50 to-orange-50/50 dark:from-amber-950/40 dark:to-amber-900/20 border-amber-200/60 dark:border-amber-800/40',
+      textColor: 'text-amber-700 dark:text-amber-300',
+      iconColor: 'text-amber-600 dark:text-amber-400',
       chartColor: '#d97706',
     },
     {
       label: 'في القائمة السوداء',
       value: stats.blacklistedCount.toString(),
       icon: Ban,
-      bg: 'bg-gradient-to-br from-slate-100 to-slate-200/50 border-slate-300/60',
-      textColor: 'text-slate-700',
-      iconColor: 'text-slate-600',
+      bg: 'bg-gradient-to-br from-slate-100 to-slate-200/50 dark:from-slate-900/60 dark:to-slate-800/40 border-slate-300/60 dark:border-slate-700/60',
+      textColor: 'text-slate-700 dark:text-slate-300',
+      iconColor: 'text-slate-600 dark:text-slate-400',
       chartColor: '#475569',
     },
   ];
@@ -120,10 +120,10 @@ export const DebtKPICards = ({ customers }: DebtKPICardsProps) => {
             </div>
 
             <div className="relative z-10 flex items-center justify-between mb-4">
-              <span className="text-xs font-black text-slate-600 uppercase tracking-wider">
+              <span className="text-xs font-black text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                 {card.label}
               </span>
-              <div className="p-2 rounded-xl bg-white/60 backdrop-blur-md shadow-sm shrink-0 ml-2">
+              <div className="p-2 rounded-xl bg-white/60 dark:bg-slate-800/60 backdrop-blur-md shadow-sm shrink-0 ms-2">
                 <Icon className={`w-5 h-5 ${card.iconColor}`} />
               </div>
             </div>

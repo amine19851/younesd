@@ -144,7 +144,7 @@ describe('CustomerProfile', () => {
       />
     );
 
-    expect(screen.getByText('مرتجع بالكريدي')).toBeDefined();
+    expect(screen.getAllByText('مرتجع بيع آجل').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('إجمالي المرتجعات الدائنة')).toBeDefined();
     expect(screen.getByText('DZD 300')).toBeDefined();
   });

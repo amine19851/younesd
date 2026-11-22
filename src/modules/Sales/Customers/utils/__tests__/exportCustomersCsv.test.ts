@@ -122,11 +122,11 @@ describe('exportCustomersCsv utils', () => {
       expect(csv).toContain('"2000"');
 
       // Verify table rows and Arabic labels
-      expect(csv).toContain('بيع بالكريدي (فاتورة)');
+      expect(csv).toContain('بيع آجل (فاتورة)');
       expect(csv).toContain('فاتورة مبيعات بالكريدي #INV-1001');
       expect(csv).toContain('تسديد نقدي');
       expect(csv).toContain('تسديد نقدي لتصفية الكريدي');
-      expect(csv).toContain('مرتجع كريدي');
+      expect(csv).toContain('مرتجع بيع آجل');
       expect(csv).toContain('مرتجع بضاعة بالكريدي #RET-101');
       expect(csv).toContain('"25000"');
       expect(csv).toContain('"10000"');

@@ -105,29 +105,31 @@ export const QuickPaymentModal = ({
           transition: { type: 'spring', damping: 28, stiffness: 340 },
         }}
         exit={{ opacity: 0, scale: 0.96, y: 16 }}
-        className="relative w-full max-w-4xl bg-slate-50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-200/90 pos-modal-container"
+        className="relative w-full max-w-4xl bg-slate-50 dark:bg-slate-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-200/90 dark:border-slate-800 pos-modal-container"
       >
         {/* ── Header ── */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
+            <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800/40">
               <Banknote size={22} />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-xl font-black text-slate-800 tracking-tight">تسوية الديون</h2>
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 tracking-tight">
+                  تسوية الديون
+                </h2>
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40">
                   نقداً (كاش)
                 </span>
               </div>
-              <p className="text-slate-400 text-xs font-bold mt-0.5">
-                أدخل المبلغ المستلم نقداً لتصفية الكريدي وتسوية حساب الزبون
+              <p className="text-slate-400 dark:text-slate-400 text-xs font-bold mt-0.5">
+                أدخل المبلغ المستلم نقداً لتسوية الديون وحساب الزبون
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-700 rounded-full transition-all cursor-pointer"
+            className="p-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-full transition-all cursor-pointer"
           >
             <X size={20} />
           </button>
@@ -136,23 +138,25 @@ export const QuickPaymentModal = ({
         {/* ── Body ── */}
         <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
           {/* RIGHT COLUMN: Settings & Input */}
-          <div className="md:w-[48%] p-6 bg-white border-l border-slate-200 flex flex-col gap-5 overflow-y-auto custom-scrollbar">
+          <div className="md:w-[48%] p-6 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 flex flex-col gap-5 overflow-y-auto custom-scrollbar">
             {/* Customer Widget */}
             <div className="flex flex-col gap-2">
               <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest">
                 معلومات الزبون
               </h3>
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 relative">
-                <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center shrink-0">
+              <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4 relative">
+                <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 rounded-xl flex items-center justify-center shrink-0">
                   <User size={24} />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="font-black text-lg text-slate-800 truncate">{customer.name}</p>
+                  <p className="font-black text-lg text-slate-800 dark:text-slate-100 truncate">
+                    {customer.name}
+                  </p>
                   <div className="flex items-center gap-2 mt-0.5">
                     <span className="text-xs font-bold text-slate-400 font-mono" dir="ltr">
                       {customer.phone || 'لا يوجد هاتف'}
                     </span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                       {customer.category || 'عادي'}
                     </span>
                   </div>
@@ -162,12 +166,12 @@ export const QuickPaymentModal = ({
 
             {/* Big Amount Input */}
             <div className="pt-2">
-              <label className="text-sm font-black text-slate-600 mb-2 block text-center">
+              <label className="text-sm font-black text-slate-600 dark:text-slate-300 mb-2 block text-center">
                 المبلغ المُستلم نقداً (د.ج)
               </label>
               <div className="relative group">
                 <div className="absolute inset-y-0 left-0 pl-5 flex items-center pointer-events-none">
-                  <span className="text-emerald-600/40 font-black text-xl group-focus-within:text-emerald-500 transition-colors">
+                  <span className="text-emerald-600/40 dark:text-emerald-400/40 font-black text-xl group-focus-within:text-emerald-500 transition-colors">
                     DZD
                   </span>
                 </div>
@@ -177,7 +181,7 @@ export const QuickPaymentModal = ({
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     handleAmountChange(Number(e.target.value))
                   }
-                  className="w-full text-center py-6 text-5xl font-black font-digital bg-slate-50 border-2 border-slate-200 text-emerald-600 focus:bg-white focus:border-emerald-500 focus:ring-8 focus:ring-emerald-500/10 rounded-2xl outline-none transition-all shadow-inner focus:shadow-sm placeholder:text-slate-300"
+                  className="w-full text-center py-6 text-5xl font-black font-digital bg-slate-50 dark:bg-slate-800/60 border-2 border-slate-200 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 focus:bg-white dark:focus:bg-slate-900 focus:border-emerald-500 focus:ring-8 focus:ring-emerald-500/10 rounded-2xl outline-none transition-all shadow-inner focus:shadow-sm placeholder:text-slate-300 dark:placeholder:text-slate-600"
                   placeholder="0"
                 />
               </div>
@@ -185,7 +189,7 @@ export const QuickPaymentModal = ({
 
             {/* Algerian Cash Shortcuts */}
             <div className="flex flex-col gap-2 pt-1">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
                 <span>فئات نقدية سريعة:</span>
                 {cashReceived > 0 && (
                   <button
@@ -203,7 +207,7 @@ export const QuickPaymentModal = ({
                     key={d}
                     type="button"
                     onClick={() => handleAddDenomination(d)}
-                    className="py-2 px-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 border border-slate-200 rounded-xl text-xs font-mono font-black text-slate-700 transition-all active:scale-95 cursor-pointer text-center"
+                    className="py-2 px-1 bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-300 hover:border-emerald-300 dark:hover:border-emerald-700 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-black text-slate-700 dark:text-slate-200 transition-all active:scale-95 cursor-pointer text-center"
                   >
                     +{d.toLocaleString('en-US')}
                   </button>
@@ -216,16 +220,16 @@ export const QuickPaymentModal = ({
                   <button
                     type="button"
                     onClick={() => handleAmountChange(Math.round(cDebt / 2))}
-                    className="py-2.5 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors border border-slate-200 text-center cursor-pointer"
+                    className="py-2.5 px-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs transition-colors border border-slate-200 dark:border-slate-700 text-center cursor-pointer"
                   >
-                    نصف الكريدي ({formatDZD(Math.round(cDebt / 2))})
+                    نصف الدين ({formatDZD(Math.round(cDebt / 2))})
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAmountChange(cDebt)}
-                    className="py-2.5 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-black text-xs transition-colors border border-emerald-200 flex items-center justify-center gap-1 cursor-pointer text-center"
+                    className="py-2.5 px-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 font-black text-xs transition-colors border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-center gap-1 cursor-pointer text-center"
                   >
-                    <CheckCircle2 size={14} /> كامل الكريدي ({formatDZD(cDebt)})
+                    <CheckCircle2 size={14} /> كامل الدين ({formatDZD(cDebt)})
                   </button>
                 </div>
               )}
@@ -233,38 +237,38 @@ export const QuickPaymentModal = ({
           </div>
 
           {/* LEFT COLUMN: Summary & Confirm */}
-          <div className="md:w-[52%] p-6 bg-slate-50 flex flex-col justify-between overflow-y-auto custom-scrollbar relative">
+          <div className="md:w-[52%] p-6 bg-slate-50 dark:bg-slate-900/50 flex flex-col justify-between overflow-y-auto custom-scrollbar relative">
             <div className="relative z-10 flex flex-col gap-5">
               {/* Top Status */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-center overflow-hidden">
-                <h3 className="text-xs font-bold text-slate-500 mb-3">
+              <div className="bg-white dark:bg-slate-800/80 rounded-2xl p-5 border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col justify-center overflow-hidden">
+                <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-3">
                   الوضعية المالية للزبون حالياً
                 </h3>
                 {cDebt > 0 ? (
-                  <div className="bg-rose-50 p-4 rounded-xl border border-rose-100 flex items-center justify-between">
+                  <div className="bg-rose-50 dark:bg-rose-950/40 p-4 rounded-xl border border-rose-100 dark:border-rose-800/40 flex items-center justify-between">
                     <div className="flex flex-col">
-                      <span className="text-rose-800/80 font-bold text-xs">
-                        ديون متراكمة (كريدي على الزبون)
+                      <span className="text-rose-800/80 dark:text-rose-300 font-bold text-xs">
+                        ديون متراكمة (مستحقة على الزبون)
                       </span>
-                      <span className="font-black font-digital text-3xl text-rose-600 mt-1">
+                      <span className="font-black font-digital text-3xl text-rose-600 dark:text-rose-400 mt-1">
                         {formatDZD(cDebt)}
                       </span>
                     </div>
                   </div>
                 ) : cCred > 0 ? (
-                  <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-100 flex items-center justify-between">
+                  <div className="bg-emerald-50 dark:bg-emerald-950/40 p-4 rounded-xl border border-emerald-100 dark:border-emerald-800/40 flex items-center justify-between">
                     <div className="flex flex-col">
-                      <span className="text-emerald-800/80 font-bold text-xs">
+                      <span className="text-emerald-800/80 dark:text-emerald-300 font-bold text-xs">
                         تسبيق متوفر (رصيد دائن للزبون)
                       </span>
-                      <span className="font-black font-digital text-3xl text-emerald-600 mt-1">
+                      <span className="font-black font-digital text-3xl text-emerald-600 dark:text-emerald-400 mt-1">
                         +{formatDZD(cCred)}
                       </span>
                     </div>
                   </div>
                 ) : (
-                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-center">
-                    <p className="font-black text-base text-slate-600">
+                  <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
+                    <p className="font-black text-base text-slate-600 dark:text-slate-300">
                       الحساب مسوّى بالكامل (صفر دج)
                     </p>
                   </div>
@@ -272,8 +276,8 @@ export const QuickPaymentModal = ({
               </div>
 
               {/* Smart Results Logic */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-                <h3 className="text-xs font-bold text-slate-500 mb-3 border-b border-slate-100 pb-2">
+              <div className="bg-white dark:bg-slate-800/80 rounded-2xl p-5 border border-slate-200 dark:border-slate-700/80 shadow-sm">
+                <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-3 border-b border-slate-100 dark:border-slate-700 pb-2">
                   الوضعية الناتجة بعد السداد النقدي
                 </h3>
 
@@ -281,28 +285,30 @@ export const QuickPaymentModal = ({
                   <div
                     className={`p-5 rounded-xl border ${
                       remainingDebt === 0
-                        ? 'bg-emerald-50 border-emerald-200'
-                        : 'bg-amber-50 border-amber-200'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/40'
+                        : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/40'
                     }`}
                   >
                     <div className="flex justify-between items-center mb-4">
                       <span
                         className={`text-xs font-bold ${
-                          remainingDebt === 0 ? 'text-emerald-800' : 'text-amber-800'
+                          remainingDebt === 0
+                            ? 'text-emerald-800 dark:text-emerald-300'
+                            : 'text-amber-800 dark:text-amber-300'
                         }`}
                       >
                         حالة الحساب بعد الدفع:
                       </span>
                       {isFullySettled ? (
-                        <span className="text-xs font-black px-2.5 py-1 bg-emerald-200 text-emerald-800 rounded-lg flex items-center gap-1">
-                          <CheckCircle2 size={13} /> تمت تصفية الكريدي
+                        <span className="text-xs font-black px-2.5 py-1 bg-emerald-200 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 rounded-lg flex items-center gap-1">
+                          <CheckCircle2 size={13} /> تمت تصفية كافة الديون
                         </span>
                       ) : remainingDebt > 0 ? (
-                        <span className="text-xs font-black px-2.5 py-1 bg-amber-200 text-amber-800 rounded-lg">
-                          يوجد كريدي متبقٍ
+                        <span className="text-xs font-black px-2.5 py-1 bg-amber-200 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300 rounded-lg">
+                          توجد ديون متبقية
                         </span>
                       ) : newCredit > 0 ? (
-                        <span className="text-xs font-black px-2.5 py-1 bg-emerald-200 text-emerald-800 rounded-lg">
+                        <span className="text-xs font-black px-2.5 py-1 bg-emerald-200 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 rounded-lg">
                           تسبيق إضافي (دائن)
                         </span>
                       ) : null}
@@ -310,24 +316,26 @@ export const QuickPaymentModal = ({
 
                     {remainingDebt > 0 ? (
                       <div className="flex justify-between items-baseline">
-                        <span className="font-black text-rose-800 text-base">الكريدي المتبقي:</span>
-                        <span className="font-black font-digital text-3xl text-rose-600 tracking-tight">
+                        <span className="font-black text-rose-800 dark:text-rose-300 text-base">
+                          الدين المتبقي:
+                        </span>
+                        <span className="font-black font-digital text-3xl text-rose-600 dark:text-rose-400 tracking-tight">
                           {formatDZD(remainingDebt)}
                         </span>
                       </div>
                     ) : (
                       <div className="flex justify-between items-baseline">
-                        <span className="font-black text-emerald-800 text-base">
+                        <span className="font-black text-emerald-800 dark:text-emerald-300 text-base">
                           إجمالي التسبيق (دائن):
                         </span>
-                        <span className="font-black font-digital text-3xl text-emerald-600 tracking-tight">
+                        <span className="font-black font-digital text-3xl text-emerald-600 dark:text-emerald-400 tracking-tight">
                           +{formatDZD(newCredit)}
                         </span>
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div className="flex flex-col items-center justify-center py-6 text-slate-400 gap-2">
+                  <div className="flex flex-col items-center justify-center py-6 text-slate-400 dark:text-slate-500 gap-2">
                     <Calculator size={36} className="opacity-40" />
                     <p className="font-bold text-xs">أدخل المبلغ المستلم لرؤية الحساب الناتج</p>
                   </div>
@@ -340,7 +348,7 @@ export const QuickPaymentModal = ({
               <button
                 disabled={isConfirmDisabled}
                 onClick={() => handleConfirm(false)}
-                className="w-full h-14 rounded-2xl font-black text-lg text-white shadow-lg transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed bg-slate-900 hover:bg-black flex items-center justify-center gap-2.5 cursor-pointer"
+                className="w-full h-14 rounded-2xl font-black text-lg text-white dark:text-slate-900 shadow-lg transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed bg-slate-900 hover:bg-black dark:bg-slate-100 dark:hover:bg-white flex items-center justify-center gap-2.5 cursor-pointer"
               >
                 <CornerDownLeft size={20} className="opacity-90" />
                 <span>{isSubmitting ? 'جارٍ تسجيل التسوية...' : 'تأكيد التسوية'}</span>
@@ -349,7 +357,7 @@ export const QuickPaymentModal = ({
               <button
                 disabled={isConfirmDisabled}
                 onClick={() => handleConfirm(true)}
-                className="w-full h-12 rounded-xl font-bold text-sm text-emerald-800 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full h-12 rounded-xl font-bold text-sm text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 border border-emerald-300 dark:border-emerald-700/60 shadow-sm transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Printer size={16} />
                 <span>تأكيد وطباعة سند القبض</span>

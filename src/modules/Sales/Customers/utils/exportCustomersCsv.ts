@@ -6,9 +6,9 @@ import {
 } from '../../../../core/financial/customerMath';
 
 const kindLabelMap: Record<string, string> = {
-  credit_sale: 'بيع بالكريدي (فاتورة)',
+  credit_sale: 'بيع آجل (فاتورة)',
   payment: 'تسديد نقدي',
-  return_credit: 'مرتجع كريدي',
+  return_credit: 'مرتجع بيع آجل',
 };
 
 /**
@@ -71,11 +71,11 @@ export function generateCustomerStatementCsv(
   lines.push(`${escapeCsvField('تاريخ الاستخراج')},${escapeCsvField(today)}`);
   lines.push(`${escapeCsvField('رقم الهاتف')},${escapeNumericId(customer.phone)}`);
   lines.push(`${escapeCsvField('فئة الزبون')},${escapeCsvField(customer.category || 'عادي')}`);
-  lines.push(`${escapeCsvField('الكريدي الحالي المستحق (دج)')},${escapeCsvField(currentDebt)}`);
+  lines.push(`${escapeCsvField('الديون الحالية المستحقة (دج)')},${escapeCsvField(currentDebt)}`);
   if (creditBalance > 0) {
     lines.push(`${escapeCsvField('رصيد التسبيق الدائن (دج)')},${escapeCsvField(creditBalance)}`);
   }
-  lines.push(`${escapeCsvField('سقف الكريدي المسموح (دج)')},${escapeCsvField(creditLimit)}`);
+  lines.push(`${escapeCsvField('سقف الائتمان المسموح (دج)')},${escapeCsvField(creditLimit)}`);
 
   // تقادم الديون إذا توفرت بياناته أو حسابه تلقائياً عند وجود ديون قائمة
   const resolvedAging =
@@ -155,8 +155,8 @@ export function generateCustomersListCsv(customers: Customer[]): string {
     'اسم الزبون',
     'رقم الهاتف',
     'الفئة',
-    'سقف الكريدي (دج)',
-    'الكريدي الحالي المستحق (دج)',
+    'سقف الائتمان (دج)',
+    'الديون الحالية المستحقة (دج)',
     'رصيد التسبيق الدائن (دج)',
     'الرقم الجبائي (NIF)',
     'السجل التجاري (RC)',

@@ -351,7 +351,7 @@ export default function CustomersModule({
             date: new Date().toISOString(),
             type: 'payment',
             amount,
-            description: 'تسديد نقدي لتصفية الكريدي (محلي - بانتظار المزامنة)',
+            description: 'تسديد نقدي لتسوية الديون (محلي - بانتظار المزامنة)',
             balanceAfter: newDebtCents / 100,
           };
           setLedgerEntries(prev => [localEntry, ...prev]);
@@ -461,14 +461,14 @@ export default function CustomersModule({
 
           {/* زر إضافة زبون وتصدير الزبائن */}
           <div className="flex items-center justify-between">
-            <h2 className="text-xl font-black text-slate-800">سجل الزبائن</h2>
+            <h2 className="text-xl font-black text-slate-800 dark:text-slate-100">سجل الزبائن</h2>
             <div className="flex items-center gap-3">
               <button
                 onClick={() => exportCustomersListToCsv(customers)}
-                className="flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl shadow-sm font-bold text-sm transition-all active:scale-95 cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm font-bold text-sm transition-all active:scale-95 cursor-pointer"
                 title="تصدير قائمة الزبائن والديون إلى Excel / CSV"
               >
-                <FileSpreadsheet size={18} className="text-emerald-600" />
+                <FileSpreadsheet size={18} className="text-emerald-600 dark:text-emerald-400" />
                 تصدير إلى Excel
               </button>
               <button
