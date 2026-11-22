@@ -1,6 +1,6 @@
 const express = require('express');
 const { requireRole } = require('../middleware/auth');
-const { validateCustomer } = require('../middleware/validate');
+const { validateCustomer, validateCustomerUpdate } = require('../middleware/validate');
 const router = express.Router();
 const { db } = require('../db');
 const { idem } = require('../services/idempotencyService');
@@ -103,19 +103,26 @@ router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (re
     db.transaction(() => {
       const openingDebtDzd = Number(c.debt) || 0;
       const openingDebtCents = toCents(openingDebtDzd);
+      const creditLimitDzd =
+        c.creditLimit !== undefined && c.creditLimit !== null ? Number(c.creditLimit) : 10000;
+      const creditLimitCents =
+        c.creditLimitCents !== undefined && c.creditLimitCents !== null
+          ? Number(c.creditLimitCents)
+          : toCents(creditLimitDzd);
       const info = db
         .prepare(
           `
         INSERT INTO customers (
-          name, phone, category, creditLimit, currentDebt, currentDebtCents, loyaltyPoints, lifetimeValue, blacklist, address, note, nif, nis, rc, art
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          name, phone, category, creditLimit, creditLimitCents, currentDebt, currentDebtCents, loyaltyPoints, lifetimeValue, blacklist, address, note, nif, nis, rc, art
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
         )
         .run(
           c.name,
           c.phone || '',
           c.category || 'عادي',
-          c.creditLimit || 10000,
+          creditLimitDzd,
+          creditLimitCents,
           openingDebtDzd,
           openingDebtCents,
           c.loyaltyPoints || 0,
@@ -186,101 +193,144 @@ router.get('/customers/:id', requireRole('admin', 'manager', 'cashier'), (req, r
 });
 
 // PUT /api/customers/:id
-router.put('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
-  try {
-    const { id } = req.params;
-    const c = req.body;
-    const rejected = rejectNonWholeDinars(res, {
-      creditLimit: c.creditLimit,
-    });
-    if (rejected) return;
+router.put(
+  '/customers/:id',
+  requireRole('admin', 'manager'),
+  validateCustomerUpdate,
+  (req, res) => {
+    try {
+      const { id } = req.params;
+      const c = req.body;
+      const rejected = rejectNonWholeDinars(res, {
+        creditLimit: c.creditLimit,
+      });
+      if (rejected) return;
 
-    const existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
-    if (!existing) {
-      return res.status(404).json({ success: false, error: 'Customer not found' });
+      let formattedCust;
+      let isArchived = false;
+
+      db.transaction(() => {
+        const existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+        if (!existing) {
+          const err = new Error('Customer not found');
+          err.code = 'NOT_FOUND';
+          throw err;
+        }
+
+        if (existing.status === 'archived' && c.status !== 'active') {
+          const err = new Error('لا يمكن تعديل زبون مؤرشف');
+          err.code = 'CUSTOMER_ARCHIVED';
+          throw err;
+        }
+
+        const creditLimitVal =
+          c.creditLimit !== undefined && c.creditLimit !== null
+            ? Number(c.creditLimit)
+            : (existing.creditLimit ?? 10000);
+        const creditLimitCents =
+          c.creditLimitCents !== undefined && c.creditLimitCents !== null
+            ? Number(c.creditLimitCents)
+            : toCents(creditLimitVal);
+
+        db.prepare(
+          `
+          UPDATE customers SET
+            name = ?, phone = ?, category = ?, creditLimit = ?, creditLimitCents = ?, loyaltyPoints = ?,
+            blacklist = ?, address = ?, note = ?, nif = ?, nis = ?, rc = ?, art = ?,
+            status = COALESCE(?, status)
+          WHERE id = ?
+        `
+        ).run(
+          c.name !== undefined ? c.name : existing.name,
+          c.phone !== undefined ? c.phone : existing.phone,
+          c.category !== undefined ? c.category : existing.category,
+          creditLimitVal,
+          creditLimitCents,
+          c.loyaltyPoints !== undefined ? Number(c.loyaltyPoints) : existing.loyaltyPoints,
+          c.blacklist !== undefined ? (c.blacklist ? 1 : 0) : existing.blacklist,
+          c.address !== undefined ? c.address : existing.address,
+          c.note !== undefined ? c.note : existing.note,
+          c.nif !== undefined ? c.nif : existing.nif,
+          c.nis !== undefined ? c.nis : existing.nis,
+          c.rc !== undefined ? c.rc : existing.rc,
+          c.art !== undefined ? c.art : existing.art,
+          c.status !== undefined ? c.status : null,
+          id
+        );
+        const updatedCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+        formattedCust = formatCustomerForSync(updatedCust);
+        isArchived = updatedCust?.status === 'archived';
+      })();
+
+      if (isArchived) {
+        emitCustomerDeleted(io, id);
+      } else {
+        emitCustomersDelta(io, [formattedCust]);
+      }
+      res.json({ success: true, customer: formattedCust });
+    } catch (error) {
+      if (error.code === 'NOT_FOUND') {
+        return res.status(404).json({ success: false, error: 'Customer not found' });
+      }
+      if (error.code === 'CUSTOMER_ARCHIVED') {
+        return res.status(400).json({ success: false, error: error.message, code: error.code });
+      }
+      res.status(500).json({ error: error.message });
     }
-
-    const creditLimitVal =
-      c.creditLimit !== undefined ? Number(c.creditLimit) : existing.creditLimit || 10000;
-    const creditLimitCents =
-      c.creditLimitCents !== undefined
-        ? Number(c.creditLimitCents)
-        : Math.round(creditLimitVal * 100);
-
-    db.prepare(
-      `
-      UPDATE customers SET
-        name = ?, phone = ?, category = ?, creditLimit = ?, creditLimitCents = ?, loyaltyPoints = ?,
-        blacklist = ?, address = ?, note = ?, nif = ?, nis = ?, rc = ?, art = ?
-      WHERE id = ?
-    `
-    ).run(
-      c.name !== undefined ? c.name : existing.name,
-      c.phone !== undefined ? c.phone : existing.phone,
-      c.category !== undefined ? c.category : existing.category,
-      creditLimitVal,
-      creditLimitCents,
-      c.loyaltyPoints !== undefined ? Number(c.loyaltyPoints) : existing.loyaltyPoints,
-      c.blacklist !== undefined ? (c.blacklist ? 1 : 0) : existing.blacklist,
-      c.address !== undefined ? c.address : existing.address,
-      c.note !== undefined ? c.note : existing.note,
-      c.nif !== undefined ? c.nif : existing.nif,
-      c.nis !== undefined ? c.nis : existing.nis,
-      c.rc !== undefined ? c.rc : existing.rc,
-      c.art !== undefined ? c.art : existing.art,
-      id
-    );
-    const updatedCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
-    const formattedCust = formatCustomerForSync(updatedCust);
-    if (updatedCust?.status === 'archived') {
-      emitCustomerDeleted(io, id);
-    } else {
-      emitCustomersDelta(io, [formattedCust]);
-    }
-    res.json({ success: true, customer: formattedCust });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
   }
-});
+);
 
 // DELETE /api/customers/:id
 router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { id } = req.params;
-    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
-    if (!customer) {
-      return res.status(404).json({ error: 'الزبون غير موجود' });
-    }
+    let hasHistory = false;
 
-    const hasDebt =
-      (customer.currentDebtCents && customer.currentDebtCents > 0) ||
-      (customer.debt && customer.debt > 0);
-    const hasCredit = customer.creditBalanceCents && customer.creditBalanceCents > 0;
-    if (hasDebt || hasCredit) {
-      return res.status(400).json({
-        error:
-          'لا يمكن حذف الزبون لوجود رصيد مالي قائم (ديون أو رصيد دائن). يرجى تسوية الحساب أولاً.',
-        code: 'CUSTOMER_HAS_BALANCE',
-      });
-    }
+    db.transaction(() => {
+      const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+      if (!customer) {
+        const err = new Error('الزبون غير موجود');
+        err.code = 'NOT_FOUND';
+        throw err;
+      }
 
-    const hasHistory = db
-      .prepare(
-        `SELECT 1 FROM documents 
-         WHERE json_extract(metadata, '$.customerId') = ? 
-            OR json_extract(metadata, '$.customerId') = CAST(? AS TEXT) 
-         LIMIT 1`
-      )
-      .get(id, id);
-    if (hasHistory) {
-      db.prepare("UPDATE customers SET status = 'archived' WHERE id = ?").run(id);
-    } else {
-      db.prepare('DELETE FROM customers WHERE id = ?').run(id);
-    }
+      const hasDebt =
+        (customer.currentDebtCents && customer.currentDebtCents > 0) ||
+        (customer.debt && customer.debt > 0);
+      const hasCredit = customer.creditBalanceCents && customer.creditBalanceCents > 0;
+      if (hasDebt || hasCredit) {
+        const err = new Error(
+          'لا يمكن حذف الزبون لوجود رصيد مالي قائم (ديون أو رصيد دائن). يرجى تسوية الحساب أولاً.'
+        );
+        err.code = 'CUSTOMER_HAS_BALANCE';
+        throw err;
+      }
+
+      hasHistory = !!db
+        .prepare(
+          `SELECT 1 FROM documents 
+           WHERE json_extract(metadata, '$.customerId') = ? 
+              OR json_extract(metadata, '$.customerId') = CAST(? AS TEXT) 
+           LIMIT 1`
+        )
+        .get(id, id);
+
+      if (hasHistory) {
+        db.prepare("UPDATE customers SET status = 'archived' WHERE id = ?").run(id);
+      } else {
+        db.prepare('DELETE FROM customers WHERE id = ?').run(id);
+      }
+    })();
 
     emitCustomerDeleted(io, id);
-    res.json({ success: true, archived: !!hasHistory });
+    res.json({ success: true, archived: hasHistory });
   } catch (error) {
+    if (error.code === 'NOT_FOUND') {
+      return res.status(404).json({ error: error.message });
+    }
+    if (error.code === 'CUSTOMER_HAS_BALANCE') {
+      return res.status(400).json({ error: error.message, code: error.code });
+    }
     res.status(500).json({ error: error.message });
   }
 });
@@ -328,7 +378,11 @@ router.post(
       let resultDoc;
       db.transaction(() => {
         const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
-        if (!customer) throw new Error('Customer not found');
+        if (!customer) {
+          const err = new Error('Customer not found');
+          err.code = 'CUSTOMER_NOT_FOUND';
+          throw err;
+        }
 
         let currentDebtCents = requireCents(customer, 'currentDebtCents', 'الدين الحالي') || 0;
         let creditBalanceCents = requireCents(customer, 'creditBalanceCents', 'الرصيد الدائن') || 0;
@@ -403,9 +457,10 @@ router.post(
         const insertLedger = db.prepare(
           'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        entries.forEach(e =>
+        const payUuid = docId.replace('DOC-PAY-', '');
+        entries.forEach((e, idx) =>
           insertLedger.run(
-            e.id,
+            `LED-PAY-${payUuid}-${idx + 1}`,
             nowStr,
             e.account,
             fromCents(e.debit),
@@ -430,8 +485,9 @@ router.post(
         const again = idem.find(idempotencyKey);
         if (again) return respondDuplicate(again.document_id);
       }
-      if (['Customer not found'].includes(error.message))
-        return res.status(400).json({ error: error.message });
+      if (error.code === 'CUSTOMER_NOT_FOUND' || error.message === 'Customer not found') {
+        return res.status(404).json({ error: 'Customer not found', code: 'CUSTOMER_NOT_FOUND' });
+      }
       res.status(500).json({ error: 'Transaction Failed', details: error.message });
     }
   }
@@ -446,13 +502,13 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager', 'cashier'), 
       SELECT l.id, l.date, l.account, l.documentRef, d.type as docType, d.amount as docAmount, d.details as docDetails, l.description, l.debit, l.credit, l.debitCents, l.creditCents
       FROM ledger l
       JOIN documents d ON l.documentRef = d.id
-      WHERE json_extract(d.metadata, '$.customerId') = ?
+      WHERE (json_extract(d.metadata, '$.customerId') = ? OR json_extract(d.metadata, '$.customerId') = CAST(? AS TEXT))
         AND (d.status IS NULL OR d.status NOT IN ('cancelled', 'ملغاة'))
         AND l.id NOT LIKE 'LED-CANCEL-%'
       ORDER BY l.date ASC
     `;
 
-    const rows = db.prepare(query).all(Number(id));
+    const rows = db.prepare(query).all(Number(id), id);
 
     let balanceCents = 0;
     const ledgerEntries = rows
@@ -518,9 +574,9 @@ router.get('/customers/:id/reconcile', requireRole('admin', 'manager'), (req, re
       SELECT l.debit, l.credit, l.debitCents, l.creditCents, l.account
       FROM ledger l
       JOIN documents d ON l.documentRef = d.id
-      WHERE json_extract(d.metadata, '$.customerId') = ?
+      WHERE (json_extract(d.metadata, '$.customerId') = ? OR json_extract(d.metadata, '$.customerId') = CAST(? AS TEXT))
     `;
-    const rows = db.prepare(query).all(Number(id));
+    const rows = db.prepare(query).all(Number(id), id);
 
     let sumDebit = 0;
     let sumCredit = 0;

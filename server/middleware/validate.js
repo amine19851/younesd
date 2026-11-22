@@ -58,12 +58,56 @@ function validateProduct(req, res, next) {
 const CustomerSchema = z
   .object({
     name: z.string({ required_error: 'Missing required field: name' }).min(1, 'must be a string'),
+    creditLimit: z.number().min(0, 'must be a non-negative number').nullable().optional(),
+    creditLimitCents: z
+      .number()
+      .int()
+      .min(0, 'must be a non-negative integer')
+      .nullable()
+      .optional(),
+    debt: z.number().min(0, 'must be a non-negative number').nullable().optional(),
+    currentDebtCents: z
+      .number()
+      .int()
+      .min(0, 'must be a non-negative integer')
+      .nullable()
+      .optional(),
+    loyaltyPoints: z.number().min(0, 'must be a non-negative number').nullable().optional(),
   })
   .passthrough();
 
 function validateCustomer(req, res, next) {
   if (!req.body) return reject(res, { message: 'Request body is required' });
   const parsed = CustomerSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
+  next();
+}
+
+/** PUT /api/customers/:id body guard */
+const CustomerUpdateSchema = z
+  .object({
+    name: z.string().min(1, 'must be a non-empty string').optional(),
+    creditLimit: z.number().min(0, 'must be a non-negative number').nullable().optional(),
+    creditLimitCents: z
+      .number()
+      .int()
+      .min(0, 'must be a non-negative integer')
+      .nullable()
+      .optional(),
+    debt: z.number().min(0, 'must be a non-negative number').nullable().optional(),
+    currentDebtCents: z
+      .number()
+      .int()
+      .min(0, 'must be a non-negative integer')
+      .nullable()
+      .optional(),
+    loyaltyPoints: z.number().min(0, 'must be a non-negative number').nullable().optional(),
+  })
+  .passthrough();
+
+function validateCustomerUpdate(req, res, next) {
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = CustomerUpdateSchema.safeParse(req.body);
   if (!parsed.success) return reject(res, parsed.error);
   next();
 }
@@ -113,6 +157,7 @@ module.exports = {
   validateCheckout,
   validateProduct,
   validateCustomer,
+  validateCustomerUpdate,
   validateExpense,
   validateLoan,
 };
