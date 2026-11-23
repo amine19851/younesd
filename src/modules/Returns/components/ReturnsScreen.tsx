@@ -267,15 +267,15 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
                     <button
                       type="button"
                       onClick={r.setQtyAllMax}
-                      className="text-[11px] font-bold text-blue-600 hover:text-blue-700 hover:underline"
+                      className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:underline"
                     >
                       إرجاع كامل الفاتورة
                     </button>
-                    <span className="text-slate-300">|</span>
+                    <span className="text-slate-300 dark:text-slate-600">|</span>
                     <button
                       type="button"
                       onClick={r.clearAllQty}
-                      className="text-[11px] font-bold text-slate-500 hover:text-slate-700 hover:underline"
+                      className="text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:underline"
                     >
                       تصفير الكميات
                     </button>
@@ -356,7 +356,7 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
                                   type="button"
                                   onClick={() => r.setQty(l.id, l.remaining)}
                                   disabled={l.remaining <= 0 || l.qtyToReturn === l.remaining}
-                                  className="px-1.5 py-1 text-[10px] rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 font-bold disabled:opacity-40 mr-1"
+                                  className="px-1.5 py-1 text-[10px] rounded-lg bg-blue-50 dark:bg-blue-900/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-600 dark:text-blue-300 font-bold disabled:opacity-40 mr-1"
                                 >
                                   الكل
                                 </button>
@@ -469,7 +469,7 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
                   <button
                     type="button"
                     onClick={onClose}
-                    className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 transition-colors"
+                    className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                   >
                     إلغاء
                   </button>

@@ -134,7 +134,7 @@ export function ReturnResultView({
                 <button
                   type="button"
                   onClick={onNewReturn}
-                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors text-xs flex items-center justify-center gap-1.5"
+                  className="flex-1 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition-colors text-xs flex items-center justify-center gap-1.5"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>إرجاع آخر</span>
@@ -144,7 +144,7 @@ export function ReturnResultView({
                 <button
                   type="button"
                   onClick={onViewHistory}
-                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-colors text-xs flex items-center justify-center gap-1.5"
+                  className="flex-1 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition-colors text-xs flex items-center justify-center gap-1.5"
                 >
                   <FileText className="w-3.5 h-3.5" />
                   <span>سجل المرتجعات</span>
@@ -153,7 +153,7 @@ export function ReturnResultView({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-2 bg-gray-900 hover:bg-black text-white font-bold rounded-xl transition-colors text-xs"
+                className="flex-1 py-2 bg-gray-900 dark:bg-slate-700 hover:bg-black dark:hover:bg-slate-600 text-white font-bold rounded-xl transition-colors text-xs"
               >
                 إغلاق
               </button>

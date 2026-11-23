@@ -254,65 +254,99 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     }
 
     if (method === 'card') {
-      return { label: 'بطاقة', icon: CreditCard, color: 'text-blue-600 bg-blue-50' };
+      return {
+        label: 'بطاقة',
+        icon: CreditCard,
+        color: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40',
+      };
     }
     if (method === 'credit') {
-      return { label: 'دين (آجل)', icon: History, color: 'text-amber-600 bg-amber-50' };
+      return {
+        label: 'دين (آجل)',
+        icon: History,
+        color: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40',
+      };
     }
-    return { label: 'نقدي', icon: Banknote, color: 'text-emerald-600 bg-emerald-50' };
+    return {
+      label: 'نقدي',
+      icon: Banknote,
+      color: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40',
+    };
   };
 
   return (
     <div className="space-y-6">
       {/* 1. Quick Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-4 !rounded-2xl border border-slate-100 flex items-center justify-between">
+        <Card className="p-4 !rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold text-slate-500 mb-1">صافي المبيعات</p>
-            <h4 className="text-2xl font-black text-indigo-700">{formatDZD(stats.netTotal)}</h4>
-            <p className="text-[11px] text-slate-400 mt-0.5">بعد خصم المرتجعات</p>
+            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+              صافي المبيعات
+            </p>
+            <h4 className="text-2xl font-black text-indigo-700 dark:text-indigo-400">
+              {formatDZD(stats.netTotal)}
+            </h4>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
+              بعد خصم المرتجعات
+            </p>
           </div>
-          <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl">
+          <div className="p-3 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-2xl">
             <TrendingUp className="w-6 h-6" />
           </div>
         </Card>
 
-        <Card className="p-4 !rounded-2xl border border-slate-100 flex items-center justify-between">
+        <Card className="p-4 !rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold text-slate-500 mb-1">إجمالي المبيعات</p>
-            <h4 className="text-2xl font-black text-emerald-600">{formatDZD(stats.salesTotal)}</h4>
-            <p className="text-[11px] text-slate-400 mt-0.5">{stats.countSales} فاتورة بيع</p>
+            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+              إجمالي المبيعات
+            </p>
+            <h4 className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+              {formatDZD(stats.salesTotal)}
+            </h4>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
+              {stats.countSales} فاتورة بيع
+            </p>
           </div>
-          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
+          <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-2xl">
             <Receipt className="w-6 h-6" />
           </div>
         </Card>
 
-        <Card className="p-4 !rounded-2xl border border-slate-100 flex items-center justify-between">
+        <Card className="p-4 !rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold text-slate-500 mb-1">المرتجعات</p>
-            <h4 className="text-2xl font-black text-rose-600">{formatDZD(stats.returnsTotal)}</h4>
-            <p className="text-[11px] text-slate-400 mt-0.5">{stats.countReturns} عملية استرجاع</p>
+            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">المرتجعات</p>
+            <h4 className="text-2xl font-black text-rose-600 dark:text-rose-400">
+              {formatDZD(stats.returnsTotal)}
+            </h4>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
+              {stats.countReturns} عملية استرجاع
+            </p>
           </div>
-          <div className="p-3 bg-rose-50 text-rose-600 rounded-2xl">
+          <div className="p-3 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-2xl">
             <CornerDownLeft className="w-6 h-6" />
           </div>
         </Card>
 
-        <Card className="p-4 !rounded-2xl border border-slate-100 flex items-center justify-between">
+        <Card className="p-4 !rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold text-slate-500 mb-1">عدد الفواتير المعروضة</p>
-            <h4 className="text-2xl font-black text-slate-800">{stats.totalInvoices}</h4>
-            <p className="text-[11px] text-slate-400 mt-0.5">في النطاق المحدد</p>
+            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+              عدد الفواتير المعروضة
+            </p>
+            <h4 className="text-2xl font-black text-slate-800 dark:text-white">
+              {stats.totalInvoices}
+            </h4>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
+              في النطاق المحدد
+            </p>
           </div>
-          <div className="p-3 bg-slate-100 text-slate-600 rounded-2xl">
+          <div className="p-3 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-2xl">
             <FileText className="w-6 h-6" />
           </div>
         </Card>
       </div>
 
       {/* 2. Search & Filter Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
@@ -324,12 +358,12 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                 setCurrentPage(1);
               }}
               placeholder="البحث برقم الفاتورة، اسم العميل، الكاشير، أو المنتج..."
-              className="w-full pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-indigo-500 outline-none"
+              className="w-full pr-9 pl-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-xl text-sm font-medium focus:ring-2 focus:ring-indigo-500 outline-none"
             />
           </div>
 
           {/* Type Filter */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl text-xs font-bold">
             <button
               onClick={() => {
                 setTypeFilter('all');
@@ -337,8 +371,8 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
               }}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
                 typeFilter === 'all'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               الكل
@@ -350,8 +384,8 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
               }}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
                 typeFilter === 'sale'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               مبيعات
@@ -363,8 +397,8 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
               }}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
                 typeFilter === 'return'
-                  ? 'bg-white text-rose-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-800 text-rose-700 dark:text-rose-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               مرتجعات
@@ -372,7 +406,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
           </div>
 
           {/* Status Filter */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl text-xs font-bold">
             <button
               onClick={() => {
                 setStatusFilter('all');
@@ -380,8 +414,8 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
               }}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
                 statusFilter === 'all'
-                  ? 'bg-white text-slate-800 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               كافة الحالات
@@ -393,8 +427,8 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
               }}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
                 statusFilter === 'posted'
-                  ? 'bg-white text-emerald-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               مكتملة
@@ -406,8 +440,8 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
               }}
               className={`px-3 py-1.5 rounded-lg transition-colors ${
                 statusFilter === 'cancelled'
-                  ? 'bg-white text-rose-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-800 text-rose-700 dark:text-rose-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               ملغاة
@@ -429,7 +463,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
           <button
             onClick={fetchDocuments}
             disabled={loading}
-            className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-100 transition-colors shadow-sm disabled:opacity-50"
+            className="p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shadow-sm disabled:opacity-50"
             title="تحديث القائمة"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -438,28 +472,30 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
       </div>
 
       {/* 3. Invoices Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
         {loading ? (
-          <div className="p-12 flex flex-col items-center justify-center text-slate-400">
+          <div className="p-12 flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
             <RefreshCw className="w-8 h-8 animate-spin mb-3 text-indigo-500" />
             <p className="font-bold text-sm">جاري تحميل سجل الفواتير...</p>
           </div>
         ) : error ? (
-          <div className="p-8 text-center text-rose-600">
+          <div className="p-8 text-center text-rose-600 dark:text-rose-400">
             <AlertCircle className="w-8 h-8 mx-auto mb-2 text-rose-500" />
             <p className="font-bold">{error}</p>
             <button
               onClick={fetchDocuments}
-              className="mt-4 px-4 py-2 bg-rose-50 text-rose-700 font-bold rounded-xl border border-rose-200 text-sm"
+              className="mt-4 px-4 py-2 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-bold rounded-xl border border-rose-200 dark:border-rose-800 text-sm"
             >
               إعادة المحاولة
             </button>
           </div>
         ) : filteredDocuments.length === 0 ? (
-          <div className="p-12 text-center text-slate-400">
-            <Receipt className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-            <h4 className="text-slate-700 font-bold mb-1">لا توجد فواتير مطابقة</h4>
-            <p className="text-xs text-slate-500">
+          <div className="p-12 text-center text-slate-400 dark:text-slate-500">
+            <Receipt className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+            <h4 className="text-slate-700 dark:text-slate-200 font-bold mb-1">
+              لا توجد فواتير مطابقة
+            </h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               جرّب تغيير خيارات البحث، نوع الفاتورة، أو توسيع النطاق الزمني.
             </p>
           </div>
@@ -467,7 +503,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-right">
-                <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 font-bold">
+                <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700 font-bold">
                   <tr>
                     <th className="px-5 py-3.5">رقم الفاتورة</th>
                     <th className="px-5 py-3.5">التاريخ والوقت</th>
@@ -480,7 +516,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                     <th className="px-5 py-3.5 text-center">الإجراء</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
                   {paginatedDocs.map(doc => {
                     const isReturn = doc.type === 'return';
                     const isCancelled =
@@ -493,18 +529,21 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                       <tr
                         key={doc.id}
                         onClick={() => handleOpenDetails(doc)}
-                        className="hover:bg-slate-50/80 cursor-pointer transition-colors"
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-700/50 cursor-pointer transition-colors"
                       >
-                        <td className="px-5 py-4 font-mono font-bold text-slate-800 flex items-center gap-2">
+                        <td className="px-5 py-4 font-mono font-bold text-slate-800 dark:text-white flex items-center gap-2">
                           <span>{doc.id}</span>
                           {isOffline && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
-                              <CloudOff className="w-3 h-3 text-amber-700" />
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 shadow-2xs">
+                              <CloudOff className="w-3 h-3 text-amber-700 dark:text-amber-400" />
                               <span>محلي (غير متزامن)</span>
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-4 text-slate-600 font-medium text-right" dir="ltr">
+                        <td
+                          className="px-5 py-4 text-slate-600 dark:text-slate-300 font-medium text-right"
+                          dir="ltr"
+                        >
                           {new Date(doc.date).toLocaleString('ar-DZ', {
                             dateStyle: 'short',
                             timeStyle: 'short',
@@ -512,19 +551,21 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                         </td>
                         <td className="px-5 py-4">
                           {isReturn ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300">
                               مرتجع
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300">
                               بيع
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-4 font-medium text-slate-800">
+                        <td className="px-5 py-4 font-medium text-slate-800 dark:text-white">
                           {doc.customerName || 'زبون عام'}
                         </td>
-                        <td className="px-5 py-4 text-slate-600">{doc.cashier || 'Admin'}</td>
+                        <td className="px-5 py-4 text-slate-600 dark:text-slate-300">
+                          {doc.cashier || 'Admin'}
+                        </td>
                         <td className="px-5 py-4">
                           <span
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold ${payment.color}`}
@@ -534,18 +575,24 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                           </span>
                         </td>
                         <td className="px-5 py-4 font-black">
-                          <span className={isReturn ? 'text-rose-600' : 'text-slate-900'}>
+                          <span
+                            className={
+                              isReturn
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-slate-900 dark:text-white'
+                            }
+                          >
                             {isReturn ? '-' : ''}
                             {formatDZD(Number(doc.amount || 0))}
                           </span>
                         </td>
                         <td className="px-5 py-4">
                           {isCancelled ? (
-                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600">
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                               ملغاة
                             </span>
                           ) : (
-                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700">
+                            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
                               مكتملة
                             </span>
                           )}
@@ -558,7 +605,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                                 e.stopPropagation();
                                 handleOpenDetails(doc);
                               }}
-                              className="p-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 rounded-lg transition-colors"
+                              className="p-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:text-indigo-600 dark:hover:text-indigo-400 text-slate-600 dark:text-slate-300 rounded-lg transition-colors"
                               title="عرض تفاصيل الفاتورة"
                             >
                               <Eye className="w-4 h-4" />
@@ -569,7 +616,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                                 e.stopPropagation();
                                 handleOpenDetails(doc, true);
                               }}
-                              className="p-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 rounded-lg transition-colors"
+                              className="p-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:text-indigo-600 dark:hover:text-indigo-400 text-slate-600 dark:text-slate-300 rounded-lg transition-colors"
                               title="طباعة الفاتورة"
                             >
                               <Printer className="w-4 h-4" />
@@ -585,7 +632,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
 
             {/* Pagination Controls */}
             {totalPages > 1 && (
-              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-bold text-slate-600">
+              <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
                 <span>
                   الصفحة {currentPage} من {totalPages} (إجمالي {filteredDocuments.length} فاتورة)
                 </span>
@@ -593,14 +640,14 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                   <button
                     onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                     disabled={currentPage === 1}
-                    className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg disabled:opacity-50 hover:bg-slate-100 transition-colors"
+                    className="px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-50 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                   >
                     السابق
                   </button>
                   <button
                     onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                     disabled={currentPage === totalPages}
-                    className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg disabled:opacity-50 hover:bg-slate-100 transition-colors"
+                    className="px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-50 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                   >
                     التالي
                   </button>
