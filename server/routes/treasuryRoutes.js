@@ -529,7 +529,7 @@ router.get(
   '/expenses',
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
-    const expenses = db.prepare('SELECT * FROM expenses').all();
+    const expenses = db.prepare('SELECT * FROM expenses ORDER BY date DESC, id DESC').all();
     res.json({ success: true, expenses });
   })
 );
@@ -555,27 +555,34 @@ router.post(
     const val = validateFinancials(expense.amount, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
 
+    const paymentSource = expense.paymentSource || 'cash';
+    const recipient = expense.recipient ? String(expense.recipient).trim() : null;
+    const amountCents = toCents(Number(expense.amount) || 0);
+
     db.transaction(() => {
       db.prepare(
         `
         INSERT OR REPLACE INTO expenses (
           id, amount, amountCents,
-          date, notes, category, reference
+          date, notes, category, reference,
+          paymentSource, recipient
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       ).run(
         expense.id,
         expense.amount,
-        toCents(Number(expense.amount) || 0),
+        amountCents,
         expense.date,
         expense.notes || '',
         expense.category || '',
-        expense.reference || ''
+        expense.reference || '',
+        paymentSource,
+        recipient
       );
 
       if (newDoc) {
-        const expenseCents = toCents(Number(expense.amount) || 0);
+        const expenseCents = amountCents;
         const shift =
           req && (req.user?.id || req.user?.uid)
             ? new (require('../repositories/shifts.repository').ShiftsRepository)(
@@ -583,21 +590,26 @@ router.post(
               ).findOpenShiftForCashier(req.user.id || req.user.uid)
             : undefined;
 
-        const docMetadata = { category: expense.category || 'expense' };
+        const docMetadata = {
+          category: expense.category || 'expense',
+          paymentSource,
+          recipient: recipient || undefined,
+        };
         if (shift) docMetadata.shiftId = shift.id;
         if (req.user?.id) docMetadata.recordedBy = req.user.id;
 
         db.prepare(
-          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
           newDoc.id,
           newDoc.type,
           newDoc.date,
           newDoc.amount,
           expenseCents,
-          newDoc.status,
+          newDoc.status || 'posted',
           newDoc.reference || '',
-          JSON.stringify(docMetadata)
+          JSON.stringify(docMetadata),
+          idempotencyKey
         );
       }
 
@@ -606,13 +618,20 @@ router.post(
       idem.record(idempotencyKey, expense.id);
     })();
 
+    const savedExpense = {
+      ...expense,
+      amountCents,
+      paymentSource,
+      recipient,
+    };
+
     if (io) {
-      io.emit('treasury_delta', { type: 'expense', data: expense });
+      io.emit('treasury_delta', { type: 'expense', data: savedExpense });
       if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
       if (entries && entries.length > 0) emitLedgerDelta(io, entries);
     }
 
-    res.json({ success: true, duplicate: false, expense });
+    res.json({ success: true, duplicate: false, expense: savedExpense });
   })
 );
 
@@ -621,7 +640,7 @@ router.get(
   '/expense-templates',
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
-    const templates = db.prepare('SELECT * FROM expense_templates').all();
+    const templates = db.prepare('SELECT * FROM expense_templates ORDER BY name ASC').all();
     // SQLite returns 0/1 for booleans.
     const mapped = templates.map(t => ({ ...t, isFixed: t.isFixed === 1 }));
     res.json({ success: true, templates: mapped });
@@ -647,6 +666,8 @@ router.post(
       return res.status(400).json({ error: 'amount must be positive' });
     }
 
+    const tplAmountCents = toCents(Number(template.amount) || 0);
+
     db.transaction(() => {
       db.prepare(
         `
@@ -660,7 +681,7 @@ router.post(
         template.id,
         template.name,
         template.amount,
-        toCents(Number(template.amount) || 0),
+        tplAmountCents,
         template.category || '',
         template.frequency || 'adhoc',
         template.isFixed ? 1 : 0
@@ -668,7 +689,7 @@ router.post(
       idem.record(idempotencyKey, template.id);
     })();
 
-    const mapped = { ...template, isFixed: !!template.isFixed };
+    const mapped = { ...template, amountCents: tplAmountCents, isFixed: !!template.isFixed };
     if (io) {
       io.emit('treasury_delta', { type: 'expense_template', data: mapped });
     }

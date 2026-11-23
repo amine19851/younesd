@@ -121,6 +121,9 @@ const ExpenseSchema = z
     amount: z
       .number({ required_error: 'Missing required field: amount' })
       .min(0, 'must be a non-negative number'),
+    paymentSource: z.enum(['cash', 'safe', 'bank']).optional(),
+    recipient: z.string().nullable().optional(),
+    amountCents: z.number().int().min(0).optional(),
   })
   .passthrough();
 
