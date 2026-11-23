@@ -42,6 +42,8 @@ export default function Expenses() {
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [selectedExpenseForVoucher, setSelectedExpenseForVoucher] = useState<Expense | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmittingTemplate, setIsSubmittingTemplate] = useState(false);
 
   const [selectedTemplate, setSelectedTemplate] = useState<ExpenseTemplate | null>(null);
   const [expenseForm, setExpenseForm] = useState({
@@ -137,7 +139,8 @@ export default function Expenses() {
     });
   }, [expensesList, filterPeriod, filterCategory, searchQuery]);
 
-  const handleRecordExpense = () => {
+  const handleRecordExpense = async () => {
+    if (isSubmitting) return;
     const trimmedNotes = expenseForm.notes.trim();
     if (!expenseForm.amount || (!selectedTemplate && !trimmedNotes)) return;
     const amountNum = Number(expenseForm.amount);
@@ -155,159 +158,185 @@ export default function Expenses() {
       return;
     }
 
-    const expenseCategory = selectedTemplate?.category || 'مصروف عام';
-    const expenseReference = selectedTemplate
-      ? `${selectedTemplate.name}${trimmedNotes ? ` - ${trimmedNotes}` : ''}`
-      : trimmedNotes;
+    setIsSubmitting(true);
+    try {
+      const expenseCategory = selectedTemplate?.category || 'مصروف عام';
+      const expenseReference = selectedTemplate
+        ? `${selectedTemplate.name}${trimmedNotes ? ` - ${trimmedNotes}` : ''}`
+        : trimmedNotes;
 
-    const docId = `EXP-tmp_${uuid()}`;
-    const amountCents = toCents(amountNum);
+      const docId = `EXP-tmp_${uuid()}`;
+      const amountCents = toCents(amountNum);
 
-    const newDoc: ErpDocument = {
-      id: docId,
-      type: 'expense',
-      date: expenseForm.date,
-      amount: amountNum,
-      amountCents,
-      totalCents: amountCents,
-      status: 'posted',
-      reference: expenseReference,
-      details: {
-        category: expenseCategory,
-        paymentSource: expenseForm.paymentSource,
-        recipient: expenseForm.recipient.trim() || undefined,
-      },
-    };
-
-    setDocuments([...documents, newDoc]);
-
-    // تحديد الحساب الدائن بحسب مصدر السداد المختار (cash / safe / bank)
-    const creditAccount = expenseForm.paymentSource;
-    const sourceDesc =
-      creditAccount === 'safe'
-        ? 'الخزينة المركزية'
-        : creditAccount === 'bank'
-          ? 'الحساب البنكي'
-          : 'صندوق الوردية';
-
-    const newLedgerEntries: LedgerEntry[] = [
-      {
-        id: `tmp_${uuid()}`,
+      const newDoc: ErpDocument = {
+        id: docId,
+        type: 'expense',
         date: expenseForm.date,
-        account: 'expense',
-        debit: amountNum,
-        debitCents: amountCents,
-        credit: 0,
-        creditCents: 0,
-        description: `مصروف: ${expenseReference} (خصم من ${sourceDesc})`,
-        documentRef: docId,
-      },
-      {
-        id: `tmp_${uuid()}`,
-        date: expenseForm.date,
-        account: creditAccount,
-        debit: 0,
-        debitCents: 0,
-        credit: amountNum,
-        creditCents: amountCents,
-        description: `سداد مصروف: ${expenseReference}`,
-        documentRef: docId,
-      },
-    ];
-
-    setLedger([...ledger, ...newLedgerEntries]);
-
-    const newExpense: Expense = {
-      id: docId,
-      date: expenseForm.date,
-      amount: amountNum,
-      amountCents,
-      category: expenseCategory,
-      reference: expenseReference,
-      notes: expenseForm.notes,
-      paymentSource: expenseForm.paymentSource,
-      recipient: expenseForm.recipient.trim() || undefined,
-    };
-
-    setExpenses([newExpense, ...expensesList]);
-
-    enqueue({
-      endpoint: '/api/expenses',
-      method: 'POST',
-      payload: {
-        ...newExpense,
         amount: amountNum,
         amountCents,
-        idempotencyKey: docId,
-        newDoc,
-        entries: newLedgerEntries,
-      },
-    });
+        totalCents: amountCents,
+        status: 'posted',
+        reference: expenseReference,
+        details: {
+          category: expenseCategory,
+          paymentSource: expenseForm.paymentSource,
+          recipient: expenseForm.recipient.trim() || undefined,
+        },
+      };
 
-    setIsRecordModalOpen(false);
-    setSelectedTemplate(null);
-    setExpenseForm({
-      amount: '',
-      notes: '',
-      recipient: '',
-      paymentSource: 'cash',
-      date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
-    });
-    notify.success(`تم تسجيل المصروف بنجاح وخصم المبلغ من ${sourceDesc}.`);
+      await setDocuments([...documents, newDoc]);
+
+      // تحديد الحساب الدائن بحسب مصدر السداد المختار (cash / safe / bank)
+      const creditAccount = expenseForm.paymentSource;
+      const sourceDesc =
+        creditAccount === 'safe'
+          ? 'الخزينة المركزية'
+          : creditAccount === 'bank'
+            ? 'الحساب البنكي'
+            : 'صندوق الوردية';
+
+      const newLedgerEntries: LedgerEntry[] = [
+        {
+          id: `tmp_${uuid()}`,
+          date: expenseForm.date,
+          account: 'expense',
+          debit: amountNum,
+          debitCents: amountCents,
+          credit: 0,
+          creditCents: 0,
+          description: `مصروف: ${expenseReference} (خصم من ${sourceDesc})`,
+          documentRef: docId,
+        },
+        {
+          id: `tmp_${uuid()}`,
+          date: expenseForm.date,
+          account: creditAccount,
+          debit: 0,
+          debitCents: 0,
+          credit: amountNum,
+          creditCents: amountCents,
+          description: `سداد مصروف: ${expenseReference}`,
+          documentRef: docId,
+        },
+      ];
+
+      await setLedger([...ledger, ...newLedgerEntries]);
+
+      const newExpense: Expense = {
+        id: docId,
+        date: expenseForm.date,
+        amount: amountNum,
+        amountCents,
+        category: expenseCategory,
+        reference: expenseReference,
+        notes: expenseForm.notes,
+        paymentSource: expenseForm.paymentSource,
+        recipient: expenseForm.recipient.trim() || undefined,
+      };
+
+      await setExpenses([newExpense, ...expensesList]);
+
+      void enqueue({
+        endpoint: '/api/expenses',
+        method: 'POST',
+        payload: {
+          ...newExpense,
+          amount: amountNum,
+          amountCents,
+          idempotencyKey: docId,
+          newDoc,
+          entries: newLedgerEntries,
+        },
+        idempotencyKey: docId,
+      });
+
+      setIsRecordModalOpen(false);
+      setSelectedTemplate(null);
+      setExpenseForm({
+        amount: '',
+        notes: '',
+        recipient: '',
+        paymentSource: 'cash',
+        date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
+      });
+      notify.success(`تم تسجيل المصروف بنجاح وخصم المبلغ من ${sourceDesc}.`);
+    } catch (err) {
+      console.error('Failed to record expense:', err);
+      notify.error('حدث خطأ أثناء تسجيل المصروف.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSaveTemplate = () => {
+  const handleSaveTemplate = async () => {
+    if (isSubmittingTemplate) return;
     if (!templateForm.name || !templateForm.category) return;
     if (!Number.isInteger(Number(templateForm.amount))) {
       notify.warning('المبلغ يجب أن يكون رقماً صحيحاً (بدون فكة)');
       return;
     }
 
-    const tplAmount = Number(templateForm.amount) || 0;
-    const tplAmountCents = toCents(tplAmount);
+    setIsSubmittingTemplate(true);
+    try {
+      const tplAmount = Number(templateForm.amount) || 0;
+      const tplAmountCents = toCents(tplAmount);
 
-    const newTemplate: ExpenseTemplate = {
-      id: `tmp_${uuid()}`,
-      name: templateForm.name,
-      amount: tplAmount,
-      amountCents: tplAmountCents,
-      category: templateForm.category,
-      frequency: templateForm.frequency as ExpenseTemplate['frequency'],
-      isFixed: templateForm.isFixed || false,
-    };
-
-    setExpenseTemplates([...templates, newTemplate]);
-
-    enqueue({
-      endpoint: '/api/expense-templates',
-      method: 'POST',
-      payload: {
-        ...newTemplate,
+      const newTemplate: ExpenseTemplate = {
+        id: `tmp_${uuid()}`,
+        name: templateForm.name,
         amount: tplAmount,
         amountCents: tplAmountCents,
-        idempotencyKey: newTemplate.id,
-      },
-    });
+        category: templateForm.category,
+        frequency: templateForm.frequency as ExpenseTemplate['frequency'],
+        isFixed: templateForm.isFixed || false,
+      };
 
-    setIsTemplateModalOpen(false);
-    setTemplateForm({ name: '', amount: 0, category: '', frequency: 'adhoc', isFixed: false });
+      await setExpenseTemplates([...templates, newTemplate]);
+
+      void enqueue({
+        endpoint: '/api/expense-templates',
+        method: 'POST',
+        payload: {
+          ...newTemplate,
+          amount: tplAmount,
+          amountCents: tplAmountCents,
+          idempotencyKey: newTemplate.id,
+        },
+        idempotencyKey: newTemplate.id,
+      });
+
+      setIsTemplateModalOpen(false);
+      setTemplateForm({ name: '', amount: 0, category: '', frequency: 'adhoc', isFixed: false });
+      notify.success('تم حفظ قالب المصروف بنجاح.');
+    } catch (err) {
+      console.error('Failed to save template:', err);
+      notify.error('حدث خطأ أثناء حفظ القالب.');
+    } finally {
+      setIsSubmittingTemplate(false);
+    }
   };
 
   const handleDeleteTemplate = async (id: string) => {
     if (await notify.confirm('هل أنت متأكد من حذف هذا القالب؟')) {
-      setExpenseTemplates(templates.filter((t: ExpenseTemplate) => t.id !== id));
       try {
-        await db.expenseTemplates?.delete(id);
-      } catch {
-        // ignore Dexie unavailability in isolated tests
+        await setExpenseTemplates(templates.filter((t: ExpenseTemplate) => t.id !== id));
+        try {
+          await db.expenseTemplates?.delete(id);
+        } catch {
+          // ignore Dexie unavailability in isolated tests
+        }
+        const idempotencyKey = `DEL-TPL-${id}`;
+        void enqueue({
+          endpoint: `/api/expense-templates/${id}`,
+          method: 'DELETE',
+          payload: { idempotencyKey },
+          idempotencyKey,
+        });
+        notify.success('تم حذف القالب بنجاح.');
+      } catch (err) {
+        console.error('Failed to delete template:', err);
+        notify.error('حدث خطأ أثناء حذف القالب.');
       }
-      const idempotencyKey = `DEL-TPL-${id}`;
-      enqueue({
-        endpoint: `/api/expense-templates/${id}`,
-        method: 'DELETE',
-        payload: { idempotencyKey },
-        idempotencyKey,
-      });
     }
   };
 
@@ -838,7 +867,8 @@ export default function Expenses() {
                 setSelectedTemplate(null);
                 setExpenseForm(prev => ({ ...prev, amount: '', notes: '', recipient: '' }));
               }}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 transition-colors"
+              disabled={isSubmitting}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 disabled:opacity-50 transition-colors"
             >
               إلغاء
             </button>
@@ -848,12 +878,13 @@ export default function Expenses() {
               disabled={
                 !expenseForm.amount ||
                 Number(expenseForm.amount) <= 0 ||
-                (!selectedTemplate && !expenseForm.notes.trim())
+                (!selectedTemplate && !expenseForm.notes.trim()) ||
+                isSubmitting
               }
               className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-black shadow-sm transition-colors flex items-center justify-center gap-1.5"
             >
               <CheckCircle className="w-4 h-4" />
-              <span>تأكيد خصم المصروف</span>
+              <span>{isSubmitting ? 'جاري التسجيل...' : 'تأكيد خصم المصروف'}</span>
             </button>
           </div>
         </div>
@@ -960,18 +991,19 @@ export default function Expenses() {
             <button
               type="button"
               onClick={() => setIsTemplateModalOpen(false)}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 transition-colors"
+              disabled={isSubmittingTemplate}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 disabled:opacity-50 transition-colors"
             >
               إلغاء
             </button>
             <button
               type="button"
               onClick={handleSaveTemplate}
-              disabled={!templateForm.name || !templateForm.category}
+              disabled={!templateForm.name || !templateForm.category || isSubmittingTemplate}
               className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-black shadow-sm transition-colors flex items-center justify-center gap-1.5"
             >
               <CheckCircle className="w-4 h-4" />
-              <span>حفظ القالب</span>
+              <span>{isSubmittingTemplate ? 'جاري الحفظ...' : 'حفظ القالب'}</span>
             </button>
           </div>
         </div>

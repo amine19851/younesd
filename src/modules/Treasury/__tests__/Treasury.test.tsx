@@ -230,4 +230,31 @@ describe('Treasury Module - Tri-Balance & Multi-direction Transfers', () => {
     expect(rowTexts.some(t => t?.includes('TRF-102'))).toBe(true);
     expect(rowTexts.some(t => t?.includes('TRF-101'))).toBe(false);
   });
+
+  it('يظهر تحذيراً عند تجاوز الرصيد المتاح ويلغي العملية إذا رفض المستخدم التأكيد', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    render(<Treasury />);
+
+    fireEvent.click(screen.getByRole('button', { name: /تحويل مالي جديد/ }));
+
+    // رصيد الصندوق هو 50000 د.ج
+    // نحاول تحويل 70000 د.ج
+    const amountInput = screen.getByPlaceholderText('0');
+    fireEvent.change(amountInput, { target: { value: '70000' } });
+
+    // ظهور رسالة تحذير في الواجهة
+    expect(
+      screen.getByText('المبلغ المطلوب أكبر من الرصيد المتوفر في الحساب المصدر.')
+    ).toBeInTheDocument();
+
+    const confirmBtn = screen.getByRole('button', { name: /تأكيد المعاملة/ });
+    fireEvent.click(confirmBtn);
+
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('أكبر من الرصيد المتوفر'));
+    expect(mockSetDocuments).not.toHaveBeenCalled();
+    expect(mockSetLedger).not.toHaveBeenCalled();
+
+    confirmSpy.mockRestore();
+  });
 });
