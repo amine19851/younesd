@@ -9,6 +9,7 @@ import {
   Coins,
   Search,
   Printer,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { formatDZD } from '../../shared/utils/format';
 import type { LedgerEntry, ErpDocument } from '../../shared/types';
@@ -17,6 +18,7 @@ import { uuid } from '../../lib/uuid';
 import { notify } from '../../shared/notify';
 import { enqueue } from '../../db/outbox';
 import { TreasuryTransferModal } from './components/TreasuryTransferModal';
+import { exportTreasuryHistoryToCsv } from './utils/exportTreasuryCsv';
 
 export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const ledger = useStore((state: AppState) => state.ledger);
@@ -111,8 +113,15 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       if (searchQuery.trim()) {
         const query = searchQuery.trim().toLowerCase();
         const detailsStr = String(doc.details || '').toLowerCase();
+        const refStr = String(doc.reference || '').toLowerCase();
         const idStr = String(doc.id || '').toLowerCase();
-        if (!detailsStr.includes(query) && !idStr.includes(query)) {
+        const amountStr = String(doc.amount || '');
+        if (
+          !detailsStr.includes(query) &&
+          !refStr.includes(query) &&
+          !idStr.includes(query) &&
+          !amountStr.includes(query)
+        ) {
           return false;
         }
       }
@@ -259,6 +268,22 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
           </p>
         </div>
         <div className="flex gap-2 no-print">
+          <button
+            onClick={() => {
+              exportTreasuryHistoryToCsv(filteredDocs, {
+                cashBalance,
+                safeBalance,
+                bankBalance,
+                totalLiquidity,
+              });
+              notify.success('تم تصدير كشف حركة الخزينة بصيغة Excel / CSV بنجاح');
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors shadow-sm"
+            title="تصدير كشف الخزينة إلى Excel / CSV"
+          >
+            <FileSpreadsheet size={16} className="text-emerald-600" />
+            <span>تصدير Excel</span>
+          </button>
           <button
             onClick={() => window.print()}
             className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors shadow-sm"
