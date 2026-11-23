@@ -469,9 +469,9 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       // Query prior returns for this sale document
       const priorReturnDocs = db
         .prepare(
-          "SELECT id, status, amount, amountCents, details, metadata FROM documents WHERE type = 'return'"
+          "SELECT id, status, amount, amountCents, details, metadata FROM documents WHERE type = 'return' AND json_valid(details) = 1 AND json_extract(details, '$.originalDocId') = ?"
         )
-        .all();
+        .all(originalDocId);
       const priorReturnedByProduct = new Map();
       const activePriorReturns = [];
       let recordedPriorLineCogsCents = 0;
