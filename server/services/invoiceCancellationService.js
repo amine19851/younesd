@@ -112,9 +112,9 @@ function cancelSaleInvoice(
   // R3: If any active document type='return' has details.originalDocId === invoiceId -> 409 INVOICE_HAS_RETURNS
   const returnDocs = db
     .prepare(
-      "SELECT details FROM documents WHERE type = 'return' AND (status IS NULL OR status NOT IN ('cancelled', 'ملغاة'))"
+      "SELECT details FROM documents WHERE type = 'return' AND (status IS NULL OR status NOT IN ('cancelled', 'ملغاة')) AND json_valid(details) = 1 AND json_extract(details, '$.originalDocId') = ?"
     )
-    .all();
+    .all(invoiceId);
   for (const r of returnDocs) {
     const d = safeJsonParse(r.details, {});
     if (d.originalDocId === invoiceId) {
