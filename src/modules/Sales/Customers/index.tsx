@@ -11,7 +11,8 @@ import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerProfile } from './components/CustomerProfile';
 import { ReceiptVoucherModal } from './components/ReceiptVoucherModal';
 import { useStore, type AppState } from '../../../store/useStore';
-import { CustomersAPI } from '../../../api/client';
+import { CustomersAPI, AiAPI } from '../../../api/client';
+import { stripBase64Prefix } from '../../../shared/utils/imageOptimizer';
 import { db } from '../../../db/database';
 import { enqueue } from '../../../db/outbox';
 import type { LedgerEntry as CustomerLedgerEntry } from './components/CustomerLedger';
@@ -301,7 +302,14 @@ export default function CustomersModule({
       customerId: string | number,
       amount: number,
       customIdempotencyKey?: string,
-      shouldPrintReceipt?: boolean
+      shouldPrintReceipt?: boolean,
+      details?: {
+        paymentMethod?: string;
+        transactionId?: string;
+        senderName?: string;
+        recipientAccount?: string;
+        scannedImage?: string;
+      }
     ) => {
       if (typeof amount !== 'number' || isNaN(amount) || amount <= 0 || !isFinite(amount)) {
         return Promise.reject(new Error('مبلغ السداد غير صالح'));
@@ -414,10 +422,26 @@ export default function CustomersModule({
               date: new Date().toISOString(),
               type: 'payment',
               amount,
-              description: 'تسديد نقدي لتصفية الديون المستحقة',
+              description: details?.transactionId
+                ? `تسديد (${details.paymentMethod === 'baridimob' ? 'بريدي موب' : details.paymentMethod === 'cheque' ? 'شيك' : 'حوالة'} #${details.transactionId})`
+                : 'تسديد نقدي لتصفية الديون المستحقة',
               balanceAfter: newDebtCents / 100,
             };
             setLedgerEntries(prev => [paymentEntry, ...prev]);
+
+            if (details?.scannedImage) {
+              try {
+                const { base64Data, mimeType } = stripBase64Prefix(details.scannedImage);
+                await AiAPI.attachDocument({
+                  entityType: 'customer_payment',
+                  entityId: paymentDocId || idempotencyKey,
+                  imageBase64: base64Data,
+                  mimeType,
+                });
+              } catch (attachErr) {
+                logger.warn('Failed to attach payment slip:', attachErr);
+              }
+            }
 
             setIsPaymentOpen(false);
             notify.success(

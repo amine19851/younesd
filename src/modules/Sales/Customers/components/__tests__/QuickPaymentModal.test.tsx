@@ -5,6 +5,46 @@ import '@testing-library/jest-dom';
 import { QuickPaymentModal } from '../QuickPaymentModal';
 import type { Customer } from '../../../../../shared/types';
 
+vi.mock('../../../../../shared/components/ocr/UnifiedCameraCapture', () => ({
+  UnifiedCameraCapture: ({
+    onCapture,
+    onCancel,
+  }: {
+    onCapture: (img: string) => void;
+    onCancel?: () => void;
+  }) => (
+    <div data-testid="unified-camera-capture">
+      <button onClick={() => onCapture('data:image/jpeg;base64,mockPaymentSlipBase64')}>
+        التقاط ومسح الوصل
+      </button>
+      {onCancel && <button onClick={onCancel}>إلغاء</button>}
+    </div>
+  ),
+}));
+
+vi.mock('../../../../../api/client', () => ({
+  AiAPI: {
+    scanPaymentSlip: vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        transactionId: 'TXN-987654321',
+        amount: 3500,
+        paymentMethod: 'baridimob',
+        senderName: 'محمد بلقاسم',
+        date: '2026-11-23',
+      },
+    }),
+    attachDocument: vi.fn().mockResolvedValue({ success: true }),
+  },
+}));
+
+vi.mock('../../../../../shared/notify', () => ({
+  notify: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
 describe('QuickPaymentModal (AF-02)', () => {
   const mockCustomer: Customer = {
     id: 'c-test-1',
@@ -215,6 +255,46 @@ describe('QuickPaymentModal (AF-02)', () => {
 
     await waitFor(() => {
       expect(onConfirmPayment).toHaveBeenCalledWith('c-test-1', 2500, expect.any(String), true);
+    });
+  });
+
+  it('8. Phase 3: opens OCR capture for payment slip and populates amount and details', async () => {
+    const onConfirmPayment = vi.fn().mockResolvedValue(undefined);
+    render(
+      <QuickPaymentModal {...defaultProps} isOpen={true} onConfirmPayment={onConfirmPayment} />
+    );
+
+    const ocrBtn = screen.getByText(/مسح إشعار التحويل \/ الشيك \(OCR\)/i);
+    fireEvent.click(ocrBtn);
+
+    expect(screen.getByText(/مسح إشعار التحويل أو الشيك \(OCR\)/i)).toBeInTheDocument();
+
+    const captureBtn = screen.getByText('التقاط ومسح الوصل');
+    fireEvent.click(captureBtn);
+
+    await waitFor(() => {
+      const input = screen.getByPlaceholderText('0') as HTMLInputElement;
+      expect(input.value).toBe('3500');
+      expect(screen.getByText(/إشعار تحويل بريدي موب/i)).toBeInTheDocument();
+      expect(screen.getByText(/TXN-987654321/i)).toBeInTheDocument();
+      expect(screen.getByText(/محمد بلقاسم/i)).toBeInTheDocument();
+    });
+
+    const confirmBtn = screen.getByText('تأكيد التسوية');
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(onConfirmPayment).toHaveBeenCalledWith(
+        'c-test-1',
+        3500,
+        expect.any(String),
+        false,
+        expect.objectContaining({
+          paymentMethod: 'baridimob',
+          transactionId: 'TXN-987654321',
+          senderName: 'محمد بلقاسم',
+        })
+      );
     });
   });
 });

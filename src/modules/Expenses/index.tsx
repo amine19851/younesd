@@ -13,7 +13,13 @@ import {
   Search,
   CheckCircle,
   FileSpreadsheet,
+  Camera,
+  Sparkles,
+  Loader2,
 } from 'lucide-react';
+import { UnifiedCameraCapture } from '../../shared/components/ocr/UnifiedCameraCapture';
+import { stripBase64Prefix } from '../../shared/utils/imageOptimizer';
+import { AiAPI } from '../../api/client';
 import { formatDZD } from '../../shared/utils/format';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { Expense, ExpenseTemplate } from '../../shared/types/treasury';
@@ -66,6 +72,39 @@ export default function Expenses() {
   const [filterPeriod, setFilterPeriod] = useState<'all' | 'today' | 'week' | 'month'>('all');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // OCR Scan States for Expenses
+  const [showOcrCapture, setShowOcrCapture] = useState<boolean>(false);
+  const [isScanningOcr, setIsScanningOcr] = useState<boolean>(false);
+  const [scannedReceiptImage, setScannedReceiptImage] = useState<string | null>(null);
+
+  const handleOcrExpenseCapture = async (dataUrl: string) => {
+    setShowOcrCapture(false);
+    setScannedReceiptImage(dataUrl);
+    setIsScanningOcr(true);
+    try {
+      const { base64Data, mimeType } = stripBase64Prefix(dataUrl);
+      const response = await AiAPI.scanExpense(base64Data, mimeType);
+      if (response && response.success && response.data) {
+        const { recipient, amount, date, notes } = response.data;
+        setExpenseForm(prev => ({
+          ...prev,
+          amount: amount > 0 ? String(amount) : prev.amount,
+          recipient: recipient || prev.recipient,
+          date: date || prev.date,
+          notes: notes || (recipient ? `مصاريف ${recipient}` : prev.notes),
+        }));
+        notify.success('تم استخراج وقراءة بيانات وصل المصروف بنجاح!');
+      } else {
+        notify.warning(response?.error || 'تعذر استخراج بيانات المصروف بدقة.');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'فشل تحليل وصل المصروف.';
+      notify.error(msg);
+    } finally {
+      setIsScanningOcr(false);
+    }
+  };
 
   // الحسابات الإحصائية
   const { totalExpenses, todayExpenses, monthExpenses } = useMemo(() => {
@@ -250,8 +289,21 @@ export default function Expenses() {
         idempotencyKey: docId,
       });
 
+      // إذا تم مسح إيصال المصروف بالكاميرا، نحفظه كمرفق رقمي رسمي
+      if (scannedReceiptImage) {
+        AiAPI.attachDocument({
+          entityType: 'expense',
+          entityId: docId,
+          imageBase64: scannedReceiptImage,
+        }).catch(err => {
+          console.warn('Failed to attach scanned expense receipt:', err);
+        });
+      }
+
       setIsRecordModalOpen(false);
       setSelectedTemplate(null);
+      setScannedReceiptImage(null);
+      setShowOcrCapture(false);
       setExpenseForm({
         amount: '',
         notes: '',
@@ -709,6 +761,8 @@ export default function Expenses() {
         onClose={() => {
           setIsRecordModalOpen(false);
           setSelectedTemplate(null);
+          setShowOcrCapture(false);
+          setScannedReceiptImage(null);
           setExpenseForm(prev => ({ ...prev, amount: '', notes: '', recipient: '' }));
         }}
         title={
@@ -726,158 +780,212 @@ export default function Expenses() {
             </div>
           </div>
         }
-        maxWidth="max-w-md"
+        maxWidth={showOcrCapture ? 'max-w-2xl' : 'max-w-md'}
       >
         <div className="space-y-4 pt-1">
-          {!selectedTemplate && (
-            <div>
-              <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-                اختر قالب سريع (اختياري)
-              </label>
-              <select
-                onChange={e => {
-                  const tpl = templates.find((t: ExpenseTemplate) => t.id === e.target.value);
-                  if (tpl) {
-                    setSelectedTemplate(tpl);
-                    setExpenseForm(prev => ({
-                      ...prev,
-                      amount: tpl.amount > 0 ? String(tpl.amount) : '',
-                    }));
+          {showOcrCapture ? (
+            <div className="space-y-3">
+              <UnifiedCameraCapture
+                onCapture={handleOcrExpenseCapture}
+                onCancel={() => setShowOcrCapture(false)}
+                title="تصوير إيصال المصروف (OCR)"
+                description="وجه الكاميرا نحو فاتورة سونلغاز أو وصل الإيجار أو تذكرة الوقود"
+                acceptPdf={true}
+              />
+            </div>
+          ) : (
+            <>
+              {/* زر مسح الوصل بالذكاء الاصطناعي */}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowOcrCapture(true)}
+                  disabled={isScanningOcr || isSubmitting}
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-rose-50 to-pink-50 dark:from-rose-950/30 dark:to-pink-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-bold text-xs flex items-center justify-center gap-2 hover:bg-rose-100/70 transition-all shadow-sm"
+                >
+                  {isScanningOcr ? (
+                    <>
+                      <Loader2 className="w-4 h-4 text-rose-600 animate-spin" />
+                      <span>جاري تحليل وقراءة الوصل بالذكاء الاصطناعي...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                      <span>تصوير أو مسح إيصال المصروف (OCR)</span>
+                      <Sparkles className="w-3.5 h-3.5 text-rose-500" />
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* شريط الإشعار بوجود مرفق ممسوح */}
+              {scannedReceiptImage && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs flex items-center justify-between font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle className="w-4 h-4 text-emerald-600" />
+                    تم مسح الوصل وسيتم حفظه كمرفق رقمي رسمي
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setScannedReceiptImage(null)}
+                    className="text-slate-400 hover:text-red-500 text-[11px]"
+                  >
+                    إلغاء المرفق
+                  </button>
+                </div>
+              )}
+
+              {!selectedTemplate && (
+                <div>
+                  <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                    اختر قالب سريع (اختياري)
+                  </label>
+                  <select
+                    onChange={e => {
+                      const tpl = templates.find((t: ExpenseTemplate) => t.id === e.target.value);
+                      if (tpl) {
+                        setSelectedTemplate(tpl);
+                        setExpenseForm(prev => ({
+                          ...prev,
+                          amount: tpl.amount > 0 ? String(tpl.amount) : '',
+                        }));
+                      }
+                    }}
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  >
+                    <option value="">بدون قالب (مصروف يدوي)</option>
+                    {templates.map((t: ExpenseTemplate) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.category})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {selectedTemplate && (
+                <div className="bg-indigo-50 dark:bg-indigo-950/40 p-3 rounded-xl flex justify-between items-center border border-indigo-100 dark:border-indigo-800">
+                  <span className="font-bold text-xs text-indigo-900 dark:text-indigo-200">
+                    قالب: {selectedTemplate.name} ({selectedTemplate.category})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTemplate(null);
+                      setExpenseForm(prev => ({ ...prev, amount: '' }));
+                    }}
+                    className="text-xs bg-white dark:bg-slate-800 px-2 py-1 rounded-md text-indigo-600 dark:text-indigo-400 font-bold border border-indigo-200 dark:border-indigo-700 shadow-sm"
+                  >
+                    تغيير
+                  </button>
+                </div>
+              )}
+
+              {/* مصدر سداد المصروف */}
+              <div>
+                <label className="block text-xs font-bold mb-1.5 text-slate-700 dark:text-slate-200">
+                  مصدر سداد المصروف *
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'cash' }))}
+                    className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                      expenseForm.paymentSource === 'cash'
+                        ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 font-black ring-2 ring-emerald-500/20'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 font-bold'
+                    }`}
+                  >
+                    <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-[11px]">صندوق الوردية</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'safe' }))}
+                    className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                      expenseForm.paymentSource === 'safe'
+                        ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200 font-black ring-2 ring-indigo-500/20'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 font-bold'
+                    }`}
+                  >
+                    <Landmark className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    <span className="text-[11px]">الخزينة المركزية</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'bank' }))}
+                    className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
+                      expenseForm.paymentSource === 'bank'
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 font-black ring-2 ring-blue-500/20'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 font-bold'
+                    }`}
+                  >
+                    <Building className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span className="text-[11px]">الحساب البنكي</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                  المبلغ (د.ج) *
+                </label>
+                <input
+                  type="number"
+                  value={expenseForm.amount}
+                  onChange={e => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+                  min="1"
+                  step="1"
+                  placeholder="0"
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-base font-black font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                  تاريخ الصرف
+                </label>
+                <input
+                  type="date"
+                  value={expenseForm.date}
+                  onChange={e => setExpenseForm({ ...expenseForm, date: e.target.value })}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                  البيان / تفاصيل المصروف *
+                </label>
+                <input
+                  type="text"
+                  value={expenseForm.notes}
+                  onChange={e => setExpenseForm({ ...expenseForm, notes: e.target.value })}
+                  placeholder={
+                    selectedTemplate
+                      ? `مصاريف ${selectedTemplate.name}`
+                      : 'مثال: شراء مستلزمات نظافة للمحل'
                   }
-                }}
-                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
-              >
-                <option value="">بدون قالب (مصروف يدوي)</option>
-                {templates.map((t: ExpenseTemplate) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({t.category})
-                  </option>
-                ))}
-              </select>
-            </div>
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                  المستلم / المستفيد (اختياري)
+                </label>
+                <input
+                  type="text"
+                  value={expenseForm.recipient}
+                  onChange={e => setExpenseForm({ ...expenseForm, recipient: e.target.value })}
+                  placeholder="مثال: السيد فلان / مؤسسة الكهرباء"
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+            </>
           )}
-
-          {selectedTemplate && (
-            <div className="bg-indigo-50 dark:bg-indigo-950/40 p-3 rounded-xl flex justify-between items-center border border-indigo-100 dark:border-indigo-800">
-              <span className="font-bold text-xs text-indigo-900 dark:text-indigo-200">
-                قالب: {selectedTemplate.name} ({selectedTemplate.category})
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedTemplate(null);
-                  setExpenseForm(prev => ({ ...prev, amount: '' }));
-                }}
-                className="text-xs bg-white dark:bg-slate-800 px-2 py-1 rounded-md text-indigo-600 dark:text-indigo-400 font-bold border border-indigo-200 dark:border-indigo-700 shadow-sm"
-              >
-                تغيير
-              </button>
-            </div>
-          )}
-
-          {/* مصدر سداد المصروف */}
-          <div>
-            <label className="block text-xs font-bold mb-1.5 text-slate-700 dark:text-slate-200">
-              مصدر سداد المصروف *
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'cash' }))}
-                className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
-                  expenseForm.paymentSource === 'cash'
-                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 font-black ring-2 ring-emerald-500/20'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 font-bold'
-                }`}
-              >
-                <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-[11px]">صندوق الوردية</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'safe' }))}
-                className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
-                  expenseForm.paymentSource === 'safe'
-                    ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200 font-black ring-2 ring-indigo-500/20'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 font-bold'
-                }`}
-              >
-                <Landmark className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                <span className="text-[11px]">الخزينة المركزية</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setExpenseForm(prev => ({ ...prev, paymentSource: 'bank' }))}
-                className={`py-2 px-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1 ${
-                  expenseForm.paymentSource === 'bank'
-                    ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 font-black ring-2 ring-blue-500/20'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 font-bold'
-                }`}
-              >
-                <Building className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span className="text-[11px]">الحساب البنكي</span>
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-              المبلغ (د.ج) *
-            </label>
-            <input
-              type="number"
-              value={expenseForm.amount}
-              onChange={e => setExpenseForm({ ...expenseForm, amount: e.target.value })}
-              min="1"
-              step="1"
-              placeholder="0"
-              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-base font-black font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-              تاريخ الصرف
-            </label>
-            <input
-              type="date"
-              value={expenseForm.date}
-              onChange={e => setExpenseForm({ ...expenseForm, date: e.target.value })}
-              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 dark:text-slate-100"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-              البيان / تفاصيل المصروف *
-            </label>
-            <input
-              type="text"
-              value={expenseForm.notes}
-              onChange={e => setExpenseForm({ ...expenseForm, notes: e.target.value })}
-              placeholder={
-                selectedTemplate
-                  ? `مصاريف ${selectedTemplate.name}`
-                  : 'مثال: شراء مستلزمات نظافة للمحل'
-              }
-              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-              المستلم / المستفيد (اختياري)
-            </label>
-            <input
-              type="text"
-              value={expenseForm.recipient}
-              onChange={e => setExpenseForm({ ...expenseForm, recipient: e.target.value })}
-              placeholder="مثال: السيد فلان / مؤسسة الكهرباء"
-              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
 
           <div className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button

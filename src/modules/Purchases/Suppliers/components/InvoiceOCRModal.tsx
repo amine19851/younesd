@@ -1,7 +1,6 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Camera,
-  UploadCloud,
   Sparkles,
   AlertTriangle,
   CheckCircle2,
@@ -22,6 +21,8 @@ import { formatDZD } from '../../../../shared/utils/format';
 import { useStore } from '../../../../store/useStore';
 import { AiAPI } from '../../../../api/client';
 import { uuid } from '../../../../lib/uuid';
+import { UnifiedCameraCapture } from '../../../../shared/components/ocr/UnifiedCameraCapture';
+import { stripBase64Prefix } from '../../../../shared/utils/imageOptimizer';
 import type { Supplier, PurchaseOrder } from '../../../../data/procurementTypes';
 import type { Product } from '../../../../shared/types';
 import type { OcrInvoiceProduct } from '../../../../store/storeTypes';
@@ -107,9 +108,6 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
   const [filterIssuesOnly, setFilterIssuesOnly] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-
   // إعادة ضبط الحالة عند إغلاق النافذة
   const handleClose = () => {
     if (isSubmitting) return;
@@ -119,32 +117,6 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
     setDocMismatchWarning(null);
     setFilterIssuesOnly(false);
     onClose();
-  };
-
-  // تحويل ومعالجة الملف المرفوع
-  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
-      notify.error('يرجى اختيار ملف صورة صالح (JPG, PNG, WebP) أو PDF.');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const result = reader.result as string;
-      setPreviewImage(result);
-      const mimeType = file.type || 'image/jpeg';
-      // استخراج Base64 بدون البادئة data:image/...;base64,
-      const base64Data = result.includes(',') ? result.split(',')[1] : result;
-      if (base64Data) {
-        await executeOcrScan(base64Data, mimeType);
-      }
-    };
-    reader.readAsDataURL(file);
-    // تصفير قيمة المدخل للسماح باختيار نفس الملف مجدداً إن لزم
-    e.target.value = '';
   };
 
   // إرسال الصورة لنقطة نهاية الذكاء الاصطناعي
@@ -162,16 +134,22 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
       }
 
       // محاولة مطابقة المورد تلقائياً
-      const extractedSupplierName = response.meta?.supplierName?.trim().toLowerCase() || '';
-      if (extractedSupplierName && suppliers.length > 0) {
-        const matched = suppliers.find(
-          s =>
-            s.name.toLowerCase().includes(extractedSupplierName) ||
-            extractedSupplierName.includes(s.name.toLowerCase()) ||
-            (s.company && s.company.toLowerCase().includes(extractedSupplierName))
-        );
-        if (matched) {
-          setSelectedSupplierId(matched.id);
+      const matchedFromBackend = (response.meta as { matchedSupplier?: { id: string } })
+        ?.matchedSupplier;
+      if (matchedFromBackend && matchedFromBackend.id) {
+        setSelectedSupplierId(matchedFromBackend.id);
+      } else {
+        const extractedSupplierName = response.meta?.supplierName?.trim().toLowerCase() || '';
+        if (extractedSupplierName && suppliers.length > 0) {
+          const matched = suppliers.find(
+            s =>
+              s.name.toLowerCase().includes(extractedSupplierName) ||
+              extractedSupplierName.includes(s.name.toLowerCase()) ||
+              (s.company && s.company.toLowerCase().includes(extractedSupplierName))
+          );
+          if (matched) {
+            setSelectedSupplierId(matched.id);
+          }
         }
       }
 
@@ -447,6 +425,17 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         invoiceNumber || `BL-${Date.now()}`
       );
 
+      // حفظ صورة الوصل الأصلية كمرفق رقمي رسمي مشفر بـ SHA-256
+      if (previewImage && ocrResult?.newPO?.id) {
+        AiAPI.attachDocument({
+          entityType: 'purchase_order',
+          entityId: ocrResult.newPO.id,
+          imageBase64: previewImage,
+        }).catch(err => {
+          console.warn('Failed to attach scanned invoice image:', err);
+        });
+      }
+
       // التعلم التلقائي: حفظ الأسماء البديلة للأصناف المرتبطة بمنتجات داخلية لتعزيز دقة التعرف مستقبلاً
       const aliasesToLearn = items.filter(
         it =>
@@ -514,60 +503,24 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         {/* المرحلة الأولى: اختيار أو تصوير الفاتورة */}
         {step === 'upload' && (
           <div className="space-y-6 animate-fadeIn">
-            {/* منطقة الإفلات والرفع */}
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-emerald-300 hover:border-emerald-500 bg-emerald-50/40 hover:bg-emerald-50/80 dark:border-emerald-700/60 dark:hover:border-emerald-500 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/40 rounded-3xl p-8 sm:p-12 text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-4 group shadow-sm"
-            >
-              <div className="p-4 rounded-3xl bg-white dark:bg-slate-800 shadow-md shadow-emerald-100 dark:shadow-none group-hover:scale-110 transition-transform">
-                <UploadCloud className="w-10 h-10 text-emerald-600 dark:text-emerald-400" />
-              </div>
-              <div className="space-y-1">
-                <p className="font-black text-slate-800 dark:text-slate-100 text-base sm:text-lg">
-                  اسحب وأفلت صورة الوصل هنا، أو{' '}
-                  <span className="text-emerald-600 dark:text-emerald-400 underline">
-                    تصفح من جهازك
-                  </span>
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  يدعم صور الفواتير الورقية، وصولات التسليم (Bon de Livraison)، وملفات PDF
-                </p>
-              </div>
+            {/* مكون الكاميرا والرفع الموحد */}
+            <UnifiedCameraCapture
+              onCapture={async capturedDataUrl => {
+                setPreviewImage(capturedDataUrl);
+                const { base64Data, mimeType } = stripBase64Prefix(capturedDataUrl);
+                await executeOcrScan(base64Data, mimeType);
+              }}
+              title="مسح وتصوير وصل تسليم المورد (Bon de Livraison)"
+              description="وجه كاميرا الويب بوضوح نحو الوصل الورقي أو اسحب وأفلت الملف هنا"
+              acceptPdf={true}
+            />
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*,.pdf"
-                onChange={handleFileSelected}
-                className="hidden"
-              />
-            </div>
-
-            {/* أزرار الإجراءات السريعة */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* زر الكاميرا الفورية للهواتف والتابلت واللابتوب */}
-              <button
-                type="button"
-                onClick={() => cameraInputRef.current?.click()}
-                className="flex items-center justify-center gap-3 p-4 rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-sm shadow-md transition-all active:scale-98"
-              >
-                <Camera className="w-5 h-5 text-emerald-400" />
-                <span>التقاط صورة فورية بالكاميرا</span>
-              </button>
-              <input
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleFileSelected}
-                className="hidden"
-              />
-
-              {/* زر الوصل التجريبي للاختبار والعرض */}
+            {/* زر الوصل التجريبي للاختبار والعرض السريع */}
+            <div className="flex justify-center">
               <button
                 type="button"
                 onClick={handleLoadDemoInvoice}
-                className="flex items-center justify-center gap-2 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 font-bold text-sm shadow-sm transition-all"
+                className="w-full sm:w-auto px-6 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 font-bold text-sm shadow-sm transition-all flex items-center justify-center gap-2"
               >
                 <FileText className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                 <span>تجربة وصل تسليم افتراضي (Demo Bon)</span>

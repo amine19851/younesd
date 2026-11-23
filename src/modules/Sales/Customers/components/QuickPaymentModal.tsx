@@ -9,11 +9,27 @@ import {
   Banknote,
   Printer,
   RotateCcw,
+  Camera,
+  FileCheck,
+  Loader2,
 } from 'lucide-react';
 import type { Customer } from '../../../../shared/types';
 import { formatDZD } from '../../../../shared/utils/format';
 import { subMoney, addMoney, moneyGt } from '../../../../core/financial/money';
 import { uuid } from '../../../../lib/uuid';
+import { UnifiedCameraCapture } from '../../../../shared/components/ocr/UnifiedCameraCapture';
+import { stripBase64Prefix } from '../../../../shared/utils/imageOptimizer';
+import { AiAPI } from '../../../../api/client';
+import { notify } from '../../../../shared/notify';
+import { logger } from '../../../../shared/utils/logger';
+
+export interface PaymentSlipDetails {
+  paymentMethod?: string;
+  transactionId?: string;
+  senderName?: string;
+  recipientAccount?: string;
+  scannedImage?: string;
+}
 
 interface QuickPaymentModalProps {
   isOpen: boolean;
@@ -23,7 +39,8 @@ interface QuickPaymentModalProps {
     customerId: string | number,
     amount: number,
     idempotencyKey?: string,
-    shouldPrintReceipt?: boolean
+    shouldPrintReceipt?: boolean,
+    details?: PaymentSlipDetails
   ) => Promise<void> | void;
 }
 
@@ -39,6 +56,19 @@ export const QuickPaymentModal = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => uuid());
 
+  // OCR Scan States
+  const [showOcrCapture, setShowOcrCapture] = useState(false);
+  const [isScanningOcr, setIsScanningOcr] = useState(false);
+  const [scannedSlipImage, setScannedSlipImage] = useState<string | null>(null);
+  const [scannedSlipData, setScannedSlipData] = useState<{
+    transactionId?: string;
+    date?: string;
+    amount?: number;
+    senderName?: string;
+    recipientAccount?: string;
+    paymentMethod?: string;
+  } | null>(null);
+
   // Reset when opened
   useEffect(() => {
     if (isOpen) {
@@ -46,6 +76,10 @@ export const QuickPaymentModal = ({
       setCashReceived(0);
       setIsSubmitting(false);
       setIdempotencyKey(uuid());
+      setShowOcrCapture(false);
+      setIsScanningOcr(false);
+      setScannedSlipImage(null);
+      setScannedSlipData(null);
     }
   }, [isOpen]);
 
@@ -60,15 +94,77 @@ export const QuickPaymentModal = ({
     handleAmountChange(cashReceived + d);
   };
 
+  const handleOcrPaymentSlipCapture = async (dataUrl: string) => {
+    setShowOcrCapture(false);
+    setIsScanningOcr(true);
+    setScannedSlipImage(dataUrl);
+    try {
+      const { base64Data, mimeType } = stripBase64Prefix(dataUrl);
+      const response = await AiAPI.scanPaymentSlip(base64Data, mimeType);
+
+      if (response && response.success && response.data) {
+        const data = response.data;
+        if (data.amount && data.amount > 0) {
+          handleAmountChange(data.amount);
+        }
+        setScannedSlipData(data);
+        notify.success('تم استخراج مبلغ التحويل والبيانات بنجاح عبر OCR');
+      } else {
+        notify.error(
+          response?.error || 'تعذر التعرف على بيانات إشعار التحويل، يرجى المحاولة بصورة أوضح'
+        );
+      }
+    } catch (err) {
+      logger.error('Payment slip OCR scan failed:', err);
+      notify.error('حدث خطأ أثناء مسح إشعار التحويل بالذكاء الاصطناعي');
+    } finally {
+      setIsScanningOcr(false);
+    }
+  };
+
   const handleConfirm = async (shouldPrint: boolean = false) => {
     if (cashReceived <= 0 || isSubmitting) return;
     setIsSubmitting(true);
     try {
+      const details: PaymentSlipDetails | undefined =
+        scannedSlipData || scannedSlipImage
+          ? {
+              paymentMethod: scannedSlipData?.paymentMethod || 'cash',
+              transactionId: scannedSlipData?.transactionId,
+              senderName: scannedSlipData?.senderName,
+              recipientAccount: scannedSlipData?.recipientAccount,
+              scannedImage: scannedSlipImage || undefined,
+            }
+          : undefined;
+
       if (shouldPrint) {
-        await onConfirmPayment(customer.id, cashReceived, idempotencyKey, true);
+        if (details) {
+          await onConfirmPayment(customer.id, cashReceived, idempotencyKey, true, details);
+        } else {
+          await onConfirmPayment(customer.id, cashReceived, idempotencyKey, true);
+        }
       } else {
-        await onConfirmPayment(customer.id, cashReceived, idempotencyKey);
+        if (details) {
+          await onConfirmPayment(customer.id, cashReceived, idempotencyKey, false, details);
+        } else {
+          await onConfirmPayment(customer.id, cashReceived, idempotencyKey);
+        }
       }
+
+      if (scannedSlipImage) {
+        try {
+          const { base64Data, mimeType } = stripBase64Prefix(scannedSlipImage);
+          await AiAPI.attachDocument({
+            entityType: 'customer_payment',
+            entityId: idempotencyKey,
+            imageBase64: base64Data,
+            mimeType,
+          });
+        } catch (attachErr) {
+          logger.warn('Failed to attach payment slip image:', attachErr);
+        }
+      }
+
       onClose();
     } catch {
       // Keep modal open and preserve cashReceived on failure
@@ -162,6 +258,74 @@ export const QuickPaymentModal = ({
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* زر ومسح إشعار التحويل / الشيك بالذكاء الاصطناعي */}
+            <div className="pt-1">
+              {scannedSlipData ? (
+                <div className="p-3 rounded-xl bg-violet-50 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800/60 shadow-sm space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className="w-7 h-7 rounded-lg bg-violet-100 dark:bg-violet-900/60 text-violet-600 dark:text-violet-300 flex items-center justify-center">
+                        <FileCheck className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <span className="font-bold text-xs text-violet-900 dark:text-violet-200">
+                          {scannedSlipData.paymentMethod === 'baridimob'
+                            ? 'إشعار تحويل بريدي موب'
+                            : scannedSlipData.paymentMethod === 'cheque'
+                              ? 'شيك بنكي موثق'
+                              : scannedSlipData.paymentMethod === 'ccp'
+                                ? 'حوالة بريدية CCP'
+                                : 'إشعار تحويل مالي'}
+                        </span>
+                        {scannedSlipData.transactionId && (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono block">
+                            معاملة: {scannedSlipData.transactionId}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScannedSlipData(null);
+                        setScannedSlipImage(null);
+                      }}
+                      className="text-xs text-rose-500 hover:text-rose-700 dark:text-rose-400 font-bold px-2 py-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+                    >
+                      إلغاء المرفق
+                    </button>
+                  </div>
+                  {scannedSlipData.senderName && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 border-t border-violet-100 dark:border-violet-900/40 pt-1.5 flex justify-between">
+                      <span>المرسل / صاحب الحساب:</span>
+                      <span className="font-semibold">{scannedSlipData.senderName}</span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowOcrCapture(true)}
+                  disabled={isScanningOcr || isSubmitting}
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-violet-50 to-indigo-50 dark:from-violet-950/30 dark:to-indigo-950/30 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 font-bold text-xs flex items-center justify-center gap-2 hover:bg-violet-100/70 transition-all shadow-sm active:scale-95 disabled:opacity-50 cursor-pointer"
+                >
+                  {isScanningOcr ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Camera className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isScanningOcr
+                      ? 'جارٍ قراءة بيانات التحويل...'
+                      : 'مسح إشعار التحويل / الشيك (OCR)'}
+                  </span>
+                  <span className="text-[10px] bg-violet-200/70 dark:bg-violet-900/60 px-1.5 py-0.5 rounded text-violet-800 dark:text-violet-200 font-normal">
+                    BaridiMob / CCP / Chèque
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* Big Amount Input */}
@@ -366,6 +530,35 @@ export const QuickPaymentModal = ({
           </div>
         </div>
       </motion.div>
+
+      {showOcrCapture && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+          dir="rtl"
+        >
+          <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-6 border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="font-black text-slate-800 dark:text-slate-100 text-base">
+                مسح إشعار التحويل أو الشيك (OCR)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowOcrCapture(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <UnifiedCameraCapture
+              onCapture={handleOcrPaymentSlipCapture}
+              onCancel={() => setShowOcrCapture(false)}
+              title="تصوير إشعار تحويل بريدي موب أو شيك"
+              description="وجه الكاميرا نحو إشعار التحويل أو رسالة بريدي موب أو الشيك لاستخراج المبلغ والبيانات تلقائياً"
+              acceptPdf={true}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
