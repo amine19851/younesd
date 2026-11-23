@@ -61,15 +61,43 @@ class ShiftsRepository {
   }
 
   /**
+   * @param {string} idempotencyKey
+   * @returns {any}
+   */
+  findCashEventByIdempotencyKey(idempotencyKey) {
+    if (!idempotencyKey) return undefined;
+    try {
+      return this.db
+        .prepare(`SELECT * FROM shift_cash_events WHERE idempotency_key = ?`)
+        .get(idempotencyKey);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * @param {string} id @param {string} shiftId @param {'cash_in'|'cash_out'} type
    * @param {number} amountCents @param {string} reason @param {string} createdAt
+   * @param {string|null} [idempotencyKey]
    */
-  recordCashEvent(id, shiftId, type, amountCents, reason, createdAt) {
-    this.db
-      .prepare(
-        `INSERT INTO shift_cash_events (id, shift_id, type, amount_cents, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(id, shiftId, type, amountCents, reason, createdAt);
+  recordCashEvent(id, shiftId, type, amountCents, reason, createdAt, idempotencyKey = null) {
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO shift_cash_events (id, shift_id, type, amount_cents, reason, created_at, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(id, shiftId, type, amountCents, reason, createdAt, idempotencyKey || null);
+    } catch (err) {
+      if (err.message && err.message.includes('has no column named idempotency_key')) {
+        this.db
+          .prepare(
+            `INSERT INTO shift_cash_events (id, shift_id, type, amount_cents, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+          )
+          .run(id, shiftId, type, amountCents, reason, createdAt);
+      } else {
+        throw err;
+      }
+    }
   }
 
   /** @param {string} shiftId @returns {number} */

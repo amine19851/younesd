@@ -91,6 +91,22 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
 
   if (!hasPermission(actor, 'shift:cash_event')) return { ok: false, code: 'FORBIDDEN' };
   const repo = new ShiftsRepository(db);
+  const idempotencyKey =
+    typeof opts.idempotencyKey === 'string' && opts.idempotencyKey.trim()
+      ? opts.idempotencyKey.trim()
+      : null;
+  if (idempotencyKey) {
+    const existing = repo.findCashEventByIdempotencyKey(idempotencyKey);
+    if (existing) {
+      return {
+        ok: true,
+        eventId: existing.id,
+        documentRef: `SHIFT-EVENT-${existing.id}`,
+        alreadyRecorded: true,
+      };
+    }
+  }
+
   const shift = repo.findById(shiftId);
   if (!shift || shift.status !== 'open') return { ok: false, code: 'SHIFT_NOT_OPEN' };
   if (!isShiftOwnerOrSupervisor(shift, actor)) return { ok: false, code: 'FORBIDDEN' };
@@ -117,7 +133,7 @@ function recordCashEvent(db, actor, shiftId, type, amountCents, reason, opts = {
   const docRef = `SHIFT-EVENT-${eventId}`;
 
   db.transaction(() => {
-    repo.recordCashEvent(eventId, shiftId, type, parsed.value, reason, createdAt);
+    repo.recordCashEvent(eventId, shiftId, type, parsed.value, reason, createdAt, idempotencyKey);
 
     if (hasTable(db, 'ledger')) {
       const isCashIn = type === 'cash_in';

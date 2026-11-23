@@ -12,6 +12,7 @@ const { requireAuth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/requirePermission');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { parseCents, MAX_CENTS } = require('../lib/parseCents');
+const { extractIdempotencyKey } = require('../idempotency');
 const socketService = require('../services/socketService');
 const shiftRouter = Router();
 
@@ -70,11 +71,17 @@ shiftRouter.post('/:id/cash-event', requirePermission('shift:cash_event'), (req,
   }
 
   try {
-    const result = recordCashEvent(db, req.user, req.params.id, type, parsed.value, reason);
+    const idempotencyKey = extractIdempotencyKey(req);
+    const result = recordCashEvent(db, req.user, req.params.id, type, parsed.value, reason, {
+      idempotencyKey,
+    });
     if (!result.ok) {
       const status =
         result.code === 'FORBIDDEN' ? 403 : result.code === 'INSUFFICIENT_CASH_FLOAT' ? 400 : 409;
       return res.status(status).json(result);
+    }
+    if (result.alreadyRecorded) {
+      return res.status(200).json(result);
     }
     socketService.emit('shifts_updated', { action: 'cash_event', shiftId: req.params.id });
     if (result.documentRef) {
@@ -121,7 +128,11 @@ shiftRouter.post('/:id/close', requirePermission('shift:close'), lockDateGuard, 
     }
 
     socketService.emit('shifts_updated', { action: 'closed', shiftId: req.params.id });
-    res.status(200).json({ success: true, zReport: result.zReport });
+    res.status(200).json({
+      success: true,
+      zReport: result.zReport,
+      alreadyClosed: Boolean(result.alreadyClosed),
+    });
   } catch (err) {
     if (err instanceof InvalidAmountError) {
       return res.status(400).json({ code: err.code, field: err.field });
