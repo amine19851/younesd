@@ -1,5 +1,5 @@
 import { notify } from '../../../shared/notify';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { formatDZD } from '../../../shared/utils/format';
 import {
   Receipt,
@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Calendar,
   AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import type { ErpDocument, Product } from '../../../shared/types';
 import { useStore, type AppState } from '../../../store/useStore';
@@ -60,22 +61,41 @@ export function InvoiceDetailsModal({
   const [copiedId, setCopiedId] = useState(false);
   const [showVoidPinPrompt, setShowVoidPinPrompt] = useState(false);
   const [voidPin, setVoidPin] = useState('');
-  const [prevModalKey, setPrevModalKey] = useState('');
+  const [isRefunding, setIsRefunding] = useState(false);
+  const isRefundingRef = useRef(false);
 
-  const documentId = document?.id;
-  const currentModalKey = `${isOpen ? 'open' : 'closed'}|${documentId ?? ''}`;
-  if (currentModalKey !== prevModalKey) {
-    setPrevModalKey(currentModalKey);
-    if (showVoidPinPrompt) setShowVoidPinPrompt(false);
-    if (voidPin) setVoidPin('');
-  }
+  const handleClose = () => {
+    setShowVoidPinPrompt(false);
+    setVoidPin('');
+    onClose();
+  };
+
+  const handleConfirmRefund = async (supervisorPin?: string) => {
+    if (isRefundingRef.current || !onRefund || !document) return;
+    isRefundingRef.current = true;
+    setIsRefunding(true);
+    try {
+      if (supervisorPin !== undefined) {
+        await onRefund(document, supervisorPin);
+      } else {
+        await onRefund(document);
+      }
+      setShowVoidPinPrompt(false);
+      setVoidPin('');
+    } finally {
+      isRefundingRef.current = false;
+      setIsRefunding(false);
+    }
+  };
+
+  const docId = document?.id;
   useEffect(() => {
-    if (!isOpen || !autoPrint || !documentId) return;
+    if (!isOpen || !autoPrint || !docId) return;
     const timer = window.setTimeout(() => {
       window.print();
     }, 50);
     return () => window.clearTimeout(timer);
-  }, [isOpen, autoPrint, documentId]);
+  }, [isOpen, autoPrint, docId]);
 
   if (!isOpen || !document) return null;
 
@@ -185,7 +205,7 @@ export function InvoiceDetailsModal({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       maxWidth="max-w-4xl"
       title={
         <div className="flex items-center gap-3">
@@ -524,27 +544,36 @@ export function InvoiceDetailsModal({
                   placeholder="أدخل رمز المشرف (PIN)"
                   aria-label="رمز المشرف لإلغاء الفاتورة"
                   dir="ltr"
-                  className="w-36 px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  disabled={isRefunding}
+                  className="w-36 px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500 disabled:opacity-50"
                 />
                 <button
                   type="button"
-                  disabled={!voidPin.trim()}
+                  disabled={isRefunding || !voidPin.trim()}
                   onClick={async () => {
                     const pin = voidPin.trim();
                     if (!pin) return;
-                    await onRefund(document, pin);
+                    await handleConfirmRefund(pin);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  تأكيد الإلغاء
+                  {isRefunding ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>جارٍ الإلغاء...</span>
+                    </>
+                  ) : (
+                    <span>تأكيد الإلغاء</span>
+                  )}
                 </button>
                 <button
                   type="button"
+                  disabled={isRefunding}
                   onClick={() => {
                     setShowVoidPinPrompt(false);
                     setVoidPin('');
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-bold"
+                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-bold disabled:opacity-50"
                 >
                   تراجع
                 </button>
@@ -554,6 +583,7 @@ export function InvoiceDetailsModal({
             {!isReturn && !isCancelled && onRefund && !showVoidPinPrompt && (
               <button
                 type="button"
+                disabled={isRefunding}
                 onClick={async () => {
                   if (requirePinForVoid) {
                     setShowVoidPinPrompt(true);
@@ -564,18 +594,27 @@ export function InvoiceDetailsModal({
                       'هل أنت متأكد من رغبتك في إرجاع هذه الفاتورة بالكامل؟ سيتم إعادة المنتجات للمخزون.'
                     )
                   ) {
-                    await onRefund(document);
+                    await handleConfirmRefund();
                   }
                 }}
-                className="px-5 py-2.5 rounded-xl font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors flex items-center gap-2 shadow-sm text-xs"
+                className="px-5 py-2.5 rounded-xl font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors flex items-center gap-2 shadow-sm text-xs disabled:opacity-50"
               >
-                <CornerDownLeft className="w-4 h-4" />
-                <span>إرجاع الفاتورة بالكامل</span>
+                {isRefunding ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>جارٍ إلغاء الفاتورة...</span>
+                  </>
+                ) : (
+                  <>
+                    <CornerDownLeft className="w-4 h-4" />
+                    <span>إرجاع الفاتورة بالكامل</span>
+                  </>
+                )}
               </button>
             )}
 
             <button
-              onClick={onClose}
+              onClick={handleClose}
               type="button"
               className="px-6 py-2.5 rounded-xl font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors text-xs"
             >

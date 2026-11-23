@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import { DocumentsAPI, ReturnsAPI, CustomersAPI } from '../../../api/client';
 import { fromCents, toCents } from '../../../core/financial/money';
 import {
@@ -66,10 +66,12 @@ export function useReturn() {
   );
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ReturnResult | null>(null);
+  const isSubmittingRef = useRef(false);
 
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
 
   const reset = useCallback(() => {
+    isSubmittingRef.current = false;
     setDocId('');
     setLines([]);
     setRefundMethod('cash');
@@ -300,7 +302,8 @@ export function useReturn() {
     itemsToReturn.length > 0 && status !== 'submitting' && (!saleSummary || !saleSummary.isExpired);
 
   const submit = useCallback(async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
     setStatus('submitting');
     setError(null);
     try {
@@ -327,6 +330,8 @@ export function useReturn() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'فشل في تنفيذ عملية الإرجاع');
       setStatus('error');
+    } finally {
+      isSubmittingRef.current = false;
     }
   }, [
     canSubmit,

@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { RotateCcw, Search, AlertCircle, Clock, User, Package, FileText, List } from 'lucide-react';
+import {
+  RotateCcw,
+  Search,
+  AlertCircle,
+  Clock,
+  User,
+  Package,
+  FileText,
+  List,
+  RefreshCw,
+} from 'lucide-react';
 import { useReturn } from '../hooks/useReturn';
 import { useReturnsHistory } from '../hooks/useReturnsHistory';
 import { ReturnResultView } from './ReturnResultView';
@@ -465,12 +475,15 @@ export function ReturnsScreen({ isOpen, onClose }: { isOpen: boolean; onClose: (
                   </button>
                   <button
                     type="button"
-                    disabled={!r.canSubmit}
+                    disabled={!r.canSubmit || r.status === 'submitting'}
                     onClick={r.submit}
                     className="flex-1 sm:flex-none px-6 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-black rounded-xl disabled:opacity-50 transition-colors flex items-center justify-center gap-2 shadow-sm"
                   >
                     {r.status === 'submitting' ? (
-                      <>جاري الاعتماد...</>
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>جاري الاعتماد...</span>
+                      </>
                     ) : (
                       <>
                         <RotateCcw className="w-3.5 h-3.5" />
