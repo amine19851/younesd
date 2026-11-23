@@ -11,11 +11,13 @@ import {
   UserCheck,
   Wallet,
   RefreshCw,
+  Download,
 } from 'lucide-react';
 import { useReturnsHistory } from '../hooks/useReturnsHistory';
 import { formatDZD } from '../../../shared/utils/format';
 import { ReturnReceiptModal, type ReturnReceiptData } from './ReturnReceiptModal';
 import type { ReturnHistoryItem } from '../types';
+import { exportReturnsListToCsv } from '../../Reports/utils/exportInvoicesCsv';
 
 interface ReturnsHistoryTabProps {
   hook?: ReturnType<typeof useReturnsHistory>;
@@ -152,6 +154,15 @@ export const ReturnsHistoryTab: React.FC<ReturnsHistoryTabProps> = ({ hook }) =>
             />
             <Search className="absolute right-2.5 top-2 text-slate-400 w-3.5 h-3.5" />
           </div>
+          <button
+            onClick={() => exportReturnsListToCsv(filteredHistory, summaryStats)}
+            disabled={loading || filteredHistory.length === 0}
+            title="تصدير سجل المرتجعات إلى Excel / CSV"
+            className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-sm disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">تصدير CSV</span>
+          </button>
           <button
             onClick={() => refresh()}
             title="تحديث البيانات"
