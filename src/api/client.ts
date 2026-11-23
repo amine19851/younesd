@@ -351,6 +351,12 @@ export const AiAPI = {
       body: JSON.stringify({ image, mimeType }),
     }),
 
+  saveAlias: (supplierItemName: string, internalProductId: string | number) =>
+    apiFetch<{ success: boolean }>('/api/ocr/save-alias', {
+      method: 'POST',
+      body: JSON.stringify({ supplierItemName, internalProductId }),
+    }),
+
   extractDate: (image: string, mimeType: string) =>
     apiFetch<unknown>('/api/ocr/extract-date', {
       method: 'POST',

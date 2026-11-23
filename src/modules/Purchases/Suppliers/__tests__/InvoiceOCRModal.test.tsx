@@ -21,6 +21,7 @@ vi.mock('../../../../shared/notify', () => ({
 vi.mock('../../../../api/client', () => ({
   AiAPI: {
     scanInvoice: vi.fn(),
+    saveAlias: vi.fn().mockResolvedValue({ success: true }),
   },
 }));
 
@@ -305,6 +306,40 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
     await waitFor(() => {
       expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
       expect(onOrderCreatedMock).toHaveBeenCalledWith(mockCreatedPo);
+    });
+  });
+
+  it('يحفظ الأسماء البديلة تلقائياً عبر AiAPI.saveAlias لدعم التعلم الذاتي عند التأكيد', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-TEST' },
+      newInvoice: { id: 'INV-TEST' },
+    });
+    useStore.setState({
+      ingestOcrInvoice: ingestOcrInvoiceMock,
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    // تحميل الوصل التجريبي الذي يحتوي على صنف مطابق بالاسم لمنتج داخلي باسم مختلف
+    fireEvent.click(screen.getByText('تجربة وصل تسليم افتراضي (Demo Bon)'));
+
+    await waitFor(() => {
+      expect(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+      // التحقق من استدعاء حفظ الأسماء البديلة للأصناف المرتبطة
+      expect(AiAPI.saveAlias).toHaveBeenCalled();
     });
   });
 });

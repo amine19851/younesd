@@ -17,6 +17,7 @@ const { processImage } = require('../services/imageService');
 const { stringSimilarity } = require('../utils/stringSimilarity');
 const { GEMINI_API_KEY } = require('../config/env');
 const { uploadsDir } = require('../config/paths');
+const ocrService = require('../services/ocrService');
 
 // io shim so moved handlers keep calling io.emit(...) verbatim
 let _io = null;
@@ -372,221 +373,25 @@ router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) =>
 });
 
 // ==========================================
-// 3. الذكاء الاصطناعي (Smart OCR) - تم التعديل
+// 3. الذكاء الاصطناعي (Smart OCR) - Delegated to ocrService
 // ==========================================
 router.post('/ocr/scan-invoice', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const { image, mimeType } = req.body;
     if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
 
-    const geminiApiKey =
-      db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey')?.value ||
-      process.env.GEMINI_API_KEY;
-    const geminiModelName = getGeminiModelName();
-    if (!geminiApiKey) {
-      return res
-        .status(401)
-        .json({ success: false, error: 'لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.' });
-    }
+    const result = await ocrService.scanSupplierInvoice({ image, mimeType });
+    return res.json(result);
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'test') console.error('OCR Error:', error);
 
-    const dynamicGenAI = new GoogleGenerativeAI(geminiApiKey);
-    const fallbackModels = [
-      geminiModelName,
-      'gemini-3.5-flash',
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
-      'gemini-3-flash-preview',
-      'gemini-flash-latest',
-    ];
-
-    let result;
-    let lastError;
-    let usedModel;
-
-    trackAiUsage();
-    const prompt = `You are an expert OCR accountant. Extract the invoice details from the image. 
-Return a strict JSON object with this exact structure:
-{
-  "meta": {
-    "supplierName": "String or empty",
-    "invoiceNumber": "String or empty",
-    "date": "YYYY-MM-DD or empty",
-    "subtotal": Number or 0,
-    "discount": Number or 0,
-    "totalTTC": Number or 0
-  },
-  "products": [
-    {
-      "productName": "String",
-      "qty": Number,
-      "buyPrice": Number (unit price of a single item),
-      "total": Number (line total = buyPrice * qty)
-    }
-  ]
-}
-Return ONLY valid JSON. Nothing else.`;
-    const imagePart = { inlineData: { data: image, mimeType: mimeType || 'image/jpeg' } };
-
-    for (const m of fallbackModels) {
-      try {
-        const model = dynamicGenAI.getGenerativeModel({
-          model: m,
-          generationConfig: {
-            responseMimeType: 'application/json',
-          },
-        });
-
-        result = await model.generateContent([prompt, imagePart]);
-        usedModel = m;
-        break;
-      } catch (e) {
-        lastError = e;
-        console.log(`Model ${m} failed. Trying next...`);
-      }
-    }
-
-    if (!result) {
-      if (process.env.NODE_ENV !== 'test')
-        console.error('All Gemini models failed. Last error:', lastError);
-      return res.status(500).json({
+    if (error.status === 401) {
+      return res.status(401).json({
         success: false,
-        error: 'فشل الذكاء الاصطناعي في تحليل الفاتورة.',
-        details: lastError?.message,
+        error: error.message || 'لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.',
       });
     }
 
-    let responseText = result.response.text();
-    let parsedData;
-    try {
-      parsedData = JSON.parse(responseText);
-    } catch {
-      return res.json({ success: false, needsManualReview: true, rawText: responseText });
-    }
-
-    // ERPNext-Style Intelligent Matcher & Validation Engine
-    const getProductExact = db.prepare(
-      'SELECT id, name, buyPrice, sellPrice FROM products WHERE name = ? COLLATE NOCASE LIMIT 1'
-    );
-    const getProductAlias = db.prepare(
-      'SELECT p.id, p.name, p.buyPrice, p.sellPrice FROM item_aliases a JOIN products p ON a.internal_product_id = p.id WHERE a.supplier_item_name = ? COLLATE NOCASE LIMIT 1'
-    );
-    const getProductFuzzy = db.prepare(
-      'SELECT id, name, buyPrice, sellPrice FROM products WHERE name LIKE ? LIMIT 1'
-    );
-
-    let totalCalculatedItems = 0;
-
-    const enrichedItems = (parsedData.products || []).map(item => {
-      try {
-        const qty = Number(item.qty) || 0;
-        const buyPrice = Number(item.buyPrice) || 0;
-        const calculatedTotal = Number((qty * buyPrice).toFixed(2));
-        const isMathCorrected = Math.abs(Number(item.total || 0) - calculatedTotal) > 0.001;
-        item.total = calculatedTotal;
-
-        totalCalculatedItems += calculatedTotal;
-
-        // 1. Try Exact Alias Match first (100% confidence)
-        const aliasMatch = getProductAlias.get(item.productName);
-        if (aliasMatch) {
-          const priceIncreased = buyPrice > aliasMatch.buyPrice;
-          return {
-            ...item,
-            internalId: aliasMatch.id,
-            internalName: aliasMatch.name,
-            matchType: 'alias', // 🟢 Green
-            isMathCorrected,
-            priceIncreased,
-            oldPrice: aliasMatch.buyPrice,
-            suggestedRetailPrice: priceIncreased
-              ? Math.ceil(buyPrice * 1.25)
-              : aliasMatch.sellPrice,
-            isNew: false,
-          };
-        }
-
-        // 2. Try Exact Name Match (100% confidence)
-        const exactMatch = getProductExact.get(item.productName);
-        if (exactMatch) {
-          const priceIncreased = buyPrice > exactMatch.buyPrice;
-          return {
-            ...item,
-            internalId: exactMatch.id,
-            internalName: exactMatch.name,
-            matchType: 'exact', // 🟢 Green
-            isMathCorrected,
-            priceIncreased,
-            oldPrice: exactMatch.buyPrice,
-            suggestedRetailPrice: priceIncreased
-              ? Math.ceil(buyPrice * 1.25)
-              : exactMatch.sellPrice,
-            isNew: false,
-          };
-        }
-
-        // 3. Try Fuzzy Match (Yellow confidence)
-        const words = item.productName.split(' ');
-        const searchPattern = words.length > 1 ? `%${words[0]} ${words[1]}%` : `%${words[0]}%`;
-        const fuzzyMatch = getProductFuzzy.get(searchPattern);
-
-        if (fuzzyMatch) {
-          const priceIncreased = buyPrice > fuzzyMatch.buyPrice;
-          return {
-            ...item,
-            internalId: fuzzyMatch.id,
-            internalName: fuzzyMatch.name,
-            matchType: 'fuzzy', // 🟡 Yellow
-            isMathCorrected,
-            priceIncreased,
-            oldPrice: fuzzyMatch.buyPrice,
-            suggestedRetailPrice: priceIncreased
-              ? Math.ceil(buyPrice * 1.25)
-              : fuzzyMatch.sellPrice,
-            isNew: false,
-          };
-        }
-      } catch (e) {
-        if (process.env.NODE_ENV !== 'test') console.error('Enrichment error for item:', item, e);
-      }
-
-      // 4. No Match (Red confidence)
-      return {
-        ...item,
-        matchType: 'new', // 🔴 Red
-        isMathCorrected: item.isMathCorrected || false,
-        priceIncreased: false,
-        suggestedRetailPrice: Math.ceil((Number(item.buyPrice) || 0) * 1.25),
-        isNew: true,
-      };
-    });
-
-    // Tax Engine & Document Math Validation
-    const meta = parsedData.meta || {};
-    const metaSubtotal = Number(meta.subtotal) || 0;
-    const metaDiscount = Number(meta.discount) || 0;
-    const metaTotalTTC = Number(meta.totalTTC) || 0;
-
-    // Check if sum of items matches the subtotal provided by AI
-    const itemsSumMismatch = Math.abs(totalCalculatedItems - metaSubtotal) > 1.0;
-
-    // Compute derived total to check if it matches the document's TTC
-    const expectedTTC = totalCalculatedItems - metaDiscount; // Simplified tax logic assuming tax is not explicitly provided, adjust as needed based on your real logic
-    const totalMismatch = Math.abs(expectedTTC - metaTotalTTC) > 1.0;
-
-    res.json({
-      success: true,
-      meta: {
-        ...meta,
-        itemsSumMismatch,
-        totalMismatch,
-        totalCalculatedItems,
-      },
-      products: enrichedItems,
-      status: 'draft',
-      usedModel,
-    });
-  } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('OCR Error:', error);
     let errorMessage = 'فشل الذكاء الاصطناعي في تحليل الفاتورة.';
     if (
       error.status === 429 ||
@@ -600,7 +405,12 @@ Return ONLY valid JSON. Nothing else.`;
     } else if (error.message && error.message.includes('API key not valid')) {
       errorMessage = 'مفتاح API غير صالح. يرجى التحقق من الإعدادات.';
     }
-    res.status(500).json({ success: false, error: errorMessage });
+
+    res.status(error.status || 500).json({
+      success: false,
+      error: errorMessage,
+      details: error.details || error.message,
+    });
   }
 });
 
@@ -611,11 +421,8 @@ router.post('/ocr/save-alias', requireRole('admin', 'manager'), (req, res) => {
   }
 
   try {
-    const insertAlias = db.prepare(
-      'INSERT OR IGNORE INTO item_aliases (supplier_item_name, internal_product_id) VALUES (?, ?)'
-    );
-    insertAlias.run(supplierItemName, internalProductId);
-    res.json({ success: true });
+    const result = ocrService.saveItemAlias(supplierItemName, internalProductId);
+    res.json(result);
   } catch (err) {
     if (process.env.NODE_ENV !== 'test') console.error('Save Alias Error:', err);
     res.status(500).json({ success: false, error: err.message });
@@ -694,60 +501,17 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
   }
 });
 
-// Phase 2.4: Anti-Scrap Engine (Expiry Tracking)
+// Phase 2.4: Anti-Scrap Engine (Expiry Tracking) - Delegated to ocrService
 router.post('/ocr/extract-date', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const { image, mimeType } = req.body;
-    const geminiModelName = getGeminiModelName();
-    const model = genAI.getGenerativeModel({
-      model: geminiModelName,
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'object',
-          properties: {
-            meta: {
-              type: 'object',
-              properties: {
-                supplierName: { type: 'string' },
-                invoiceNumber: { type: 'string' },
-                date: { type: 'string' },
-                subtotal: { type: 'number' },
-                discount: { type: 'number' },
-                totalTTC: { type: 'number' },
-              },
-            },
-            products: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  productName: { type: 'string' },
-                  qty: { type: 'number' },
-                  buyPrice: { type: 'number' },
-                  total: { type: 'number' },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
+    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
 
-    trackAiUsage();
-    const prompt = `Extract the expiry date (Date d'expiration / EXP) from this product image. Return ONLY a JSON object: {"expiryDate": "YYYY-MM-DD"}. If not found, return {"expiryDate": null}`;
-    const imagePart = { inlineData: { data: image, mimeType: mimeType || 'image/jpeg' } };
-
-    const result = await model.generateContent([prompt, imagePart]);
-    const jsonStr = result.response
-      .text()
-      .replace(/```json/g, '')
-      .replace(/```/g, '')
-      .trim();
-
-    res.json({ success: true, data: JSON.parse(jsonStr) });
+    const data = await ocrService.extractExpiryDate({ image, mimeType });
+    res.json({ success: true, data });
   } catch (e) {
-    res.status(500).json({ success: false, error: e.message });
+    if (process.env.NODE_ENV !== 'test') console.error('Extract Date Error:', e);
+    res.status(e.status || 500).json({ success: false, error: e.message });
   }
 });
 
