@@ -109,7 +109,7 @@ describe('Expenses Module', () => {
     expect(screen.getByText('فاتورة الكهرباء - شهر فبراير')).toBeInTheDocument();
   });
 
-  it('يسجل مصروفاً جديداً بنجاح مع قالب محدد وخصم من الصندوق', () => {
+  it('يسجل مصروفاً جديداً بنجاح مع قالب محدد وخصم من الصندوق', async () => {
     render(<Expenses />);
 
     fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
@@ -123,16 +123,18 @@ describe('Expenses Module', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد خصم المصروف' }));
 
-    expect(mockSetDocuments).toHaveBeenCalled();
-    expect(mockSetLedger).toHaveBeenCalled();
-    expect(mockSetExpenses).toHaveBeenCalled();
-    expect(enqueue).toHaveBeenCalled();
-    expect(notify.success).toHaveBeenCalledWith(
-      expect.stringContaining('تم تسجيل المصروف بنجاح وخصم المبلغ من صندوق الوردية.')
-    );
+    await waitFor(() => {
+      expect(mockSetDocuments).toHaveBeenCalled();
+      expect(mockSetLedger).toHaveBeenCalled();
+      expect(mockSetExpenses).toHaveBeenCalled();
+      expect(enqueue).toHaveBeenCalled();
+      expect(notify.success).toHaveBeenCalledWith(
+        expect.stringContaining('تم تسجيل المصروف بنجاح وخصم المبلغ من صندوق الوردية.')
+      );
+    });
   });
 
-  it('يدعم تغيير مصدر السداد إلى الخزينة المركزية وتسجيل القيد الدائن المناسب', () => {
+  it('يدعم تغيير مصدر السداد إلى الخزينة المركزية وتسجيل القيد الدائن المناسب', async () => {
     render(<Expenses />);
 
     fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
@@ -149,7 +151,9 @@ describe('Expenses Module', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد خصم المصروف' }));
 
-    expect(mockSetLedger).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mockSetLedger).toHaveBeenCalled();
+    });
     const ledgerCalls = mockSetLedger.mock.calls[0]?.[0];
     const creditSafe = ledgerCalls?.find((e: { account: string }) => e.account === 'safe');
     expect(creditSafe).toBeDefined();
@@ -197,7 +201,7 @@ describe('Expenses Module', () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
-  it('ينشئ قالب مصروف دوري جديد بنجاح', () => {
+  it('ينشئ قالب مصروف دوري جديد بنجاح', async () => {
     render(<Expenses />);
 
     // Switch to templates tab
@@ -214,13 +218,15 @@ describe('Expenses Module', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'حفظ القالب' }));
 
-    expect(mockSetExpenseTemplates).toHaveBeenCalled();
-    expect(enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({
-        endpoint: '/api/expense-templates',
-        method: 'POST',
-      })
-    );
+    await waitFor(() => {
+      expect(mockSetExpenseTemplates).toHaveBeenCalled();
+      expect(enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          endpoint: '/api/expense-templates',
+          method: 'POST',
+        })
+      );
+    });
   });
 
   it('يحذف قالب مصروف بعد التأكيد', async () => {
@@ -254,5 +260,42 @@ describe('Expenses Module', () => {
     expect(screen.getByText('معاينة وطباعة سند الصرف المحاسبي المعتمد')).toBeInTheDocument();
     expect(screen.getByText('سند صرف نقدية / إيصال مصروف')).toBeInTheDocument();
     expect(screen.getByText('توقيع المستلم')).toBeInTheDocument();
+  });
+
+  it('يمنع التسجيل المزدوج للمصروف ويغير حالة الزر أثناء التنفيذ', async () => {
+    let resolveDoc: () => void = () => {};
+    mockSetDocuments.mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          resolveDoc = resolve;
+        })
+    );
+
+    render(<Expenses />);
+
+    fireEvent.click(screen.getByRole('button', { name: /تسجيل مصروف جديد/i }));
+
+    const selects = screen.getAllByRole('combobox');
+    const templateSelect = selects[selects.length - 1];
+    expect(templateSelect).toBeDefined();
+    fireEvent.change(templateSelect!, { target: { value: 'tpl-1' } });
+
+    const submitBtn = screen.getByRole('button', { name: 'تأكيد خصم المصروف' });
+    fireEvent.click(submitBtn);
+
+    // أثناء التنفيذ: يجب أن يتغير نص الزر ويصبح معطلاً
+    expect(screen.getByText('جاري التسجيل...')).toBeInTheDocument();
+    expect(submitBtn).toBeDisabled();
+
+    // محاولة نقر ثانية أثناء المعالجة لا تؤدي إلى استدعاء إضافي
+    fireEvent.click(submitBtn);
+    expect(mockSetDocuments).toHaveBeenCalledTimes(1);
+
+    // إنهاء المعالجة غير المتزامنة
+    resolveDoc();
+
+    await waitFor(() => {
+      expect(notify.success).toHaveBeenCalled();
+    });
   });
 });

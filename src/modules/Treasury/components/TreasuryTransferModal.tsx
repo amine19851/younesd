@@ -106,7 +106,7 @@ export const TreasuryTransferModal: React.FC<TreasuryTransferModalProps> = ({
       return;
     }
 
-    if (isOverdraft && sourceAccount !== 'bank') {
+    if (isOverdraft) {
       const confirmOver = window.confirm(
         `تنبيه: المبلغ المطلوب (${formatDZD(parsedAmount)}) أكبر من الرصيد المتوفر في ${sourceLabel} (${formatDZD(availableBalance)}). هل تود المتابعة رغم ذلك؟`
       );
@@ -434,7 +434,8 @@ export const TreasuryTransferModal: React.FC<TreasuryTransferModalProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 transition-colors"
+            disabled={isSubmitting}
+            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 disabled:opacity-50 transition-colors"
           >
             إلغاء
           </button>

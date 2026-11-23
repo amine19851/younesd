@@ -139,75 +139,80 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     notes?: string;
     method?: 'cash' | 'check';
   }) => {
-    const { type, sourceAccount, destinationAccount, amount, notes } = params;
-    const amountCents = toCents(amount);
-    const docId = `TRF-tmp_${uuid()}`;
-    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    try {
+      const { type, sourceAccount, destinationAccount, amount, notes } = params;
+      const amountCents = toCents(amount);
+      const docId = `TRF-tmp_${uuid()}`;
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
 
-    let defaultDesc = 'تحويل مالي بين الحسابات';
-    if (type === 'safe_deposit') defaultDesc = 'توريد نقدية إلى الخزينة المركزية';
-    else if (type === 'safe_withdrawal') defaultDesc = 'تغذية صندوق الكاشير من الخزينة المركزية';
-    else if (type === 'cash_deposit') defaultDesc = 'إيداع نقدي في الحساب البنكي';
-    else if (type === 'check_deposit') defaultDesc = 'إيداع شيك في الحساب البنكي';
-    else if (type === 'bank_withdrawal') defaultDesc = 'سحب نقدية من الحساب البنكي';
+      let defaultDesc = 'تحويل مالي بين الحسابات';
+      if (type === 'safe_deposit') defaultDesc = 'توريد نقدية إلى الخزينة المركزية';
+      else if (type === 'safe_withdrawal') defaultDesc = 'تغذية صندوق الكاشير من الخزينة المركزية';
+      else if (type === 'cash_deposit') defaultDesc = 'إيداع نقدي في الحساب البنكي';
+      else if (type === 'check_deposit') defaultDesc = 'إيداع شيك في الحساب البنكي';
+      else if (type === 'bank_withdrawal') defaultDesc = 'سحب نقدية من الحساب البنكي';
 
-    const finalDescription = notes || defaultDesc;
+      const finalDescription = notes || defaultDesc;
 
-    const newDoc: ErpDocument = {
-      id: docId,
-      type,
-      date: nowStr,
-      amount,
-      amountCents,
-      totalCents: amountCents,
-      status: 'مكتملة',
-      details: finalDescription,
-      reference: finalDescription,
-    };
-
-    // القيد المحاسبي المزدوج المتوازن:
-    // مدين الحساب الوجهة (زيادة الرصيد)
-    // دائن الحساب المصدر (نقص الرصيد)
-    const newEntries: LedgerEntry[] = [
-      {
-        id: `TX-${docId}-1`,
+      const newDoc: ErpDocument = {
+        id: docId,
+        type,
         date: nowStr,
-        account: destinationAccount,
-        debit: amount,
-        debitCents: amountCents,
-        credit: 0,
-        creditCents: 0,
-        description: finalDescription,
-        documentRef: docId,
-      },
-      {
-        id: `TX-${docId}-2`,
-        date: nowStr,
-        account: sourceAccount,
-        debit: 0,
-        debitCents: 0,
-        credit: amount,
-        creditCents: amountCents,
-        description: finalDescription,
-        documentRef: docId,
-      },
-    ];
+        amount,
+        amountCents,
+        totalCents: amountCents,
+        status: 'مكتملة',
+        details: finalDescription,
+        reference: finalDescription,
+      };
 
-    await setDocuments([newDoc, ...documents]);
-    await setLedger([...newEntries, ...ledger]);
+      // القيد المحاسبي المزدوج المتوازن:
+      // مدين الحساب الوجهة (زيادة الرصيد)
+      // دائن الحساب المصدر (نقص الرصيد)
+      const newEntries: LedgerEntry[] = [
+        {
+          id: `TX-${docId}-1`,
+          date: nowStr,
+          account: destinationAccount,
+          debit: amount,
+          debitCents: amountCents,
+          credit: 0,
+          creditCents: 0,
+          description: finalDescription,
+          documentRef: docId,
+        },
+        {
+          id: `TX-${docId}-2`,
+          date: nowStr,
+          account: sourceAccount,
+          debit: 0,
+          debitCents: 0,
+          credit: amount,
+          creditCents: amountCents,
+          description: finalDescription,
+          documentRef: docId,
+        },
+      ];
 
-    void enqueue({
-      endpoint: '/api/documents/deposit',
-      method: 'POST',
-      payload: {
-        newDoc,
-        entries: newEntries,
+      await setDocuments([newDoc, ...documents]);
+      await setLedger([...newEntries, ...ledger]);
+
+      void enqueue({
+        endpoint: '/api/documents/deposit',
+        method: 'POST',
+        payload: {
+          newDoc,
+          entries: newEntries,
+          idempotencyKey: docId,
+        },
         idempotencyKey: docId,
-      },
-      idempotencyKey: docId,
-    });
+      });
 
-    notify.success('تم تسجيل التحويل المالي وتحديث دفاتر الأستاذ بنجاح.');
+      notify.success('تم تسجيل التحويل المالي وتحديث دفاتر الأستاذ بنجاح.');
+    } catch (err) {
+      console.error('Failed to confirm treasury transfer:', err);
+      notify.error('حدث خطأ أثناء تسجيل التحويل المالي.');
+    }
   };
 
   const getDocTypeBadge = (type: string) => {
