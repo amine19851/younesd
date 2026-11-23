@@ -1,0 +1,265 @@
+/**
+ * Intelligent Image Optimizer for OCR & Document Scanning
+ * src/shared/utils/imageOptimizer.ts
+ *
+ * Pre-processes, resizes, rotates, and compresses camera and file captures
+ * directly on the client side before sending them to Gemini Vision OCR endpoints.
+ */
+
+import { getBase64SizeInBytes, formatBytesArabic } from '../../utils/imageCompression';
+
+export interface OcrOptimizationOptions {
+  maxWidth?: number;
+  maxHeight?: number;
+  quality?: number;
+  mimeType?: 'image/jpeg' | 'image/webp';
+}
+
+export interface OptimizedOcrImage {
+  dataUrl: string;
+  base64Data: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  formattedSize: string;
+}
+
+/**
+ * Strips data URL prefix (e.g., 'data:image/jpeg;base64,') to extract raw base64 and mime type.
+ */
+export function stripBase64Prefix(dataUrl: string): { base64Data: string; mimeType: string } {
+  if (!dataUrl) return { base64Data: '', mimeType: 'image/jpeg' };
+
+  if (dataUrl.includes(';base64,')) {
+    const parts = dataUrl.split(';base64,');
+    const mimeMatch = parts[0]?.match(/data:(.*?)$/);
+    const mimeType = mimeMatch && mimeMatch[1] ? mimeMatch[1] : 'image/jpeg';
+    return {
+      base64Data: parts[1] || '',
+      mimeType,
+    };
+  }
+
+  return {
+    base64Data: dataUrl,
+    mimeType: 'image/jpeg',
+  };
+}
+
+/**
+ * Rotates an image Data URL by 90, 180, or 270 degrees clockwise.
+ */
+export async function rotateImage(dataUrl: string, degrees: 90 | 180 | 270 = 90): Promise<string> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return dataUrl;
+  }
+
+  return new Promise<string>(resolve => {
+    let isSettled = false;
+    const safeResolve = (res: string) => {
+      if (isSettled) return;
+      isSettled = true;
+      clearTimeout(safetyTimer);
+      resolve(res);
+    };
+
+    // Safety fallback for jsdom or unresolvable buffers
+    const safetyTimer = setTimeout(() => {
+      safeResolve(dataUrl);
+    }, 300);
+
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          safeResolve(dataUrl);
+          return;
+        }
+
+        const isSideways = degrees === 90 || degrees === 270;
+        canvas.width = isSideways ? img.naturalHeight || img.height : img.naturalWidth || img.width;
+        canvas.height = isSideways
+          ? img.naturalWidth || img.width
+          : img.naturalHeight || img.height;
+
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate((degrees * Math.PI) / 180);
+        ctx.drawImage(
+          img,
+          -(img.naturalWidth || img.width) / 2,
+          -(img.naturalHeight || img.height) / 2
+        );
+
+        safeResolve(canvas.toDataURL('image/jpeg', 0.85));
+      } catch {
+        safeResolve(dataUrl);
+      }
+    };
+
+    img.onerror = () => safeResolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+/**
+ * Optimizes an image File or Base64 Data URL for high-accuracy OCR processing:
+ * - Resizes large images to max 1600x1600 (ideal for Gemini Vision text recognition)
+ * - Compresses with quality 0.82 to dramatically reduce transfer latency (< 300KB)
+ * - Generates both full Data URL and clean Base64 payload
+ */
+export async function optimizeOcrImage(
+  source: File | string,
+  options: OcrOptimizationOptions = {}
+): Promise<OptimizedOcrImage> {
+  const { maxWidth = 1600, maxHeight = 1600, quality = 0.82, mimeType = 'image/jpeg' } = options;
+
+  let rawDataUrl: string;
+
+  if (typeof source === 'string') {
+    rawDataUrl = source;
+  } else {
+    // Read File to Data URL
+    rawDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = e => resolve((e.target?.result as string) || '');
+      reader.onerror = err => reject(err);
+      reader.readAsDataURL(source);
+    });
+  }
+
+  // Fallback for non-browser environment or non-image content
+  if (
+    typeof window === 'undefined' ||
+    typeof document === 'undefined' ||
+    !rawDataUrl.startsWith('data:image/')
+  ) {
+    const { base64Data, mimeType: extractedMime } = stripBase64Prefix(rawDataUrl);
+    const sizeBytes = getBase64SizeInBytes(rawDataUrl);
+    return {
+      dataUrl: rawDataUrl,
+      base64Data,
+      mimeType: extractedMime,
+      width: 0,
+      height: 0,
+      sizeBytes,
+      formattedSize: formatBytesArabic(sizeBytes),
+    };
+  }
+
+  return new Promise<OptimizedOcrImage>(resolve => {
+    let isSettled = false;
+    const safeResolve = (res: OptimizedOcrImage) => {
+      if (isSettled) return;
+      isSettled = true;
+      clearTimeout(safetyTimer);
+      resolve(res);
+    };
+
+    const safetyTimer = setTimeout(() => {
+      const { base64Data, mimeType: extractedMime } = stripBase64Prefix(rawDataUrl);
+      const sizeBytes = getBase64SizeInBytes(rawDataUrl);
+      safeResolve({
+        dataUrl: rawDataUrl,
+        base64Data,
+        mimeType: extractedMime,
+        width: 0,
+        height: 0,
+        sizeBytes,
+        formattedSize: formatBytesArabic(sizeBytes),
+      });
+    }, 400);
+
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+
+        if (width <= 0) width = 1200;
+        if (height <= 0) height = 1200;
+
+        // Maintain aspect ratio while bounding within maxWidth & maxHeight
+        if (width > maxWidth || height > maxHeight) {
+          const ratio = Math.min(maxWidth / width, maxHeight / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          const { base64Data, mimeType: extractedMime } = stripBase64Prefix(rawDataUrl);
+          const sizeBytes = getBase64SizeInBytes(rawDataUrl);
+          safeResolve({
+            dataUrl: rawDataUrl,
+            base64Data,
+            mimeType: extractedMime,
+            width,
+            height,
+            sizeBytes,
+            formattedSize: formatBytesArabic(sizeBytes),
+          });
+          return;
+        }
+
+        // Fill white background for JPEG exports
+        if (mimeType === 'image/jpeg') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+        }
+
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const optimizedDataUrl = canvas.toDataURL(mimeType, quality);
+        const { base64Data, mimeType: finalMime } = stripBase64Prefix(optimizedDataUrl);
+        const sizeBytes = getBase64SizeInBytes(optimizedDataUrl);
+
+        safeResolve({
+          dataUrl: optimizedDataUrl,
+          base64Data,
+          mimeType: finalMime,
+          width,
+          height,
+          sizeBytes,
+          formattedSize: formatBytesArabic(sizeBytes),
+        });
+      } catch {
+        const { base64Data, mimeType: extractedMime } = stripBase64Prefix(rawDataUrl);
+        const sizeBytes = getBase64SizeInBytes(rawDataUrl);
+        safeResolve({
+          dataUrl: rawDataUrl,
+          base64Data,
+          mimeType: extractedMime,
+          width: img.width || 0,
+          height: img.height || 0,
+          sizeBytes,
+          formattedSize: formatBytesArabic(sizeBytes),
+        });
+      }
+    };
+
+    img.onerror = () => {
+      const { base64Data, mimeType: extractedMime } = stripBase64Prefix(rawDataUrl);
+      const sizeBytes = getBase64SizeInBytes(rawDataUrl);
+      safeResolve({
+        dataUrl: rawDataUrl,
+        base64Data,
+        mimeType: extractedMime,
+        width: 0,
+        height: 0,
+        sizeBytes,
+        formattedSize: formatBytesArabic(sizeBytes),
+      });
+    };
+
+    img.src = rawDataUrl;
+  });
+}
