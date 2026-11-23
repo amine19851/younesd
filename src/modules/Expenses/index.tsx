@@ -12,16 +12,19 @@ import {
   Printer,
   Search,
   CheckCircle,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { formatDZD } from '../../shared/utils/format';
 import type { ErpDocument, LedgerEntry } from '../../shared/types';
 import type { Expense, ExpenseTemplate } from '../../shared/types/treasury';
+import { toCents } from '../../core/financial/money';
 import { Modal } from '../../shared/components/Modal';
 import { ExpenseVoucherModal } from './components/ExpenseVoucherModal';
 import { uuid } from '../../lib/uuid';
 import { db } from '../../db/database';
 import { enqueue } from '../../db/outbox';
 import { notify } from '../../shared/notify';
+import { exportExpensesListToCsv } from './utils/exportExpensesCsv';
 
 export default function Expenses() {
   const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
@@ -116,11 +119,15 @@ export default function Expenses() {
         const notesStr = (exp.notes || '').toLowerCase();
         const catStr = (exp.category || '').toLowerCase();
         const recStr = (exp.recipient || '').toLowerCase();
+        const idStr = (exp.id || '').toLowerCase();
+        const amountStr = String(exp.amount || '');
         if (
           !refStr.includes(query) &&
           !notesStr.includes(query) &&
           !catStr.includes(query) &&
-          !recStr.includes(query)
+          !recStr.includes(query) &&
+          !idStr.includes(query) &&
+          !amountStr.includes(query)
         ) {
           return false;
         }
@@ -154,11 +161,15 @@ export default function Expenses() {
       : trimmedNotes;
 
     const docId = `EXP-tmp_${uuid()}`;
+    const amountCents = toCents(amountNum);
+
     const newDoc: ErpDocument = {
       id: docId,
       type: 'expense',
       date: expenseForm.date,
       amount: amountNum,
+      amountCents,
+      totalCents: amountCents,
       status: 'posted',
       reference: expenseReference,
       details: {
@@ -185,7 +196,9 @@ export default function Expenses() {
         date: expenseForm.date,
         account: 'expense',
         debit: amountNum,
+        debitCents: amountCents,
         credit: 0,
+        creditCents: 0,
         description: `مصروف: ${expenseReference} (خصم من ${sourceDesc})`,
         documentRef: docId,
       },
@@ -194,7 +207,9 @@ export default function Expenses() {
         date: expenseForm.date,
         account: creditAccount,
         debit: 0,
+        debitCents: 0,
         credit: amountNum,
+        creditCents: amountCents,
         description: `سداد مصروف: ${expenseReference}`,
         documentRef: docId,
       },
@@ -206,6 +221,7 @@ export default function Expenses() {
       id: docId,
       date: expenseForm.date,
       amount: amountNum,
+      amountCents,
       category: expenseCategory,
       reference: expenseReference,
       notes: expenseForm.notes,
@@ -221,6 +237,7 @@ export default function Expenses() {
       payload: {
         ...newExpense,
         amount: amountNum,
+        amountCents,
         idempotencyKey: docId,
         newDoc,
         entries: newLedgerEntries,
@@ -246,10 +263,14 @@ export default function Expenses() {
       return;
     }
 
+    const tplAmount = Number(templateForm.amount) || 0;
+    const tplAmountCents = toCents(tplAmount);
+
     const newTemplate: ExpenseTemplate = {
       id: `tmp_${uuid()}`,
       name: templateForm.name,
-      amount: Number(templateForm.amount) || 0,
+      amount: tplAmount,
+      amountCents: tplAmountCents,
       category: templateForm.category,
       frequency: templateForm.frequency as ExpenseTemplate['frequency'],
       isFixed: templateForm.isFixed || false,
@@ -260,7 +281,12 @@ export default function Expenses() {
     enqueue({
       endpoint: '/api/expense-templates',
       method: 'POST',
-      payload: { ...newTemplate, amount: templateForm.amount || 0, idempotencyKey: newTemplate.id },
+      payload: {
+        ...newTemplate,
+        amount: tplAmount,
+        amountCents: tplAmountCents,
+        idempotencyKey: newTemplate.id,
+      },
     });
 
     setIsTemplateModalOpen(false);
@@ -321,6 +347,21 @@ export default function Expenses() {
           </p>
         </div>
         <div className="flex gap-2">
+          <button
+            onClick={() => {
+              exportExpensesListToCsv(filteredExpenses, {
+                totalExpenses,
+                monthExpenses,
+                todayExpenses,
+              });
+              notify.success('تم تصدير سجل المصاريف التشغيلية بصيغة Excel / CSV بنجاح');
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50 transition-colors shadow-sm"
+            title="تصدير سجل المصاريف إلى Excel / CSV"
+          >
+            <FileSpreadsheet size={16} className="text-emerald-600" />
+            <span>تصدير Excel</span>
+          </button>
           <button
             onClick={() => {
               setSelectedTemplate(null);
