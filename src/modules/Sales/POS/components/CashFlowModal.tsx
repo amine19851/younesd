@@ -22,7 +22,8 @@ export interface CashFlowModalProps {
     type: 'in' | 'out',
     supplierId?: string,
     supplierName?: string
-  ) => void;
+  ) => void | Promise<unknown>;
+  isSubmitting?: boolean;
 }
 
 const PAYOUT_PRESET_REASONS = [
@@ -42,7 +43,12 @@ const PAYIN_PRESET_REASONS = [
 
 const PRESET_AMOUNTS = [200, 500, 1000, 2000, 5000];
 
-export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, onConfirm }) => {
+export const CashFlowModal: React.FC<CashFlowModalProps> = ({
+  isOpen,
+  onClose,
+  onConfirm,
+  isSubmitting = false,
+}) => {
   const suppliers = useStore(state => state.suppliers) || [];
   const [cfType, setCfType] = useState<'in' | 'out'>('out');
   const [outCategory, setOutCategory] = useState<'expense' | 'supplier'>('expense');
@@ -50,7 +56,11 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
   const [cfAmount, setCfAmount] = useState('');
   const [cfReason, setCfReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [localSubmitting, setLocalSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
   const amountInputRef = useRef<HTMLInputElement>(null);
+
+  const effectiveSubmitting = isSubmitting || localSubmitting;
 
   const activeSuppliers = suppliers.filter((s: Supplier) => !s.isArchived);
   const currentSupplier = selectedSupplierId
@@ -76,6 +86,8 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (effectiveSubmitting || isSubmittingRef.current) return;
+
     const rawAmount = parseFloat(cfAmount.replace(',', '.'));
     const amount = Math.round(rawAmount);
     if (!amount || amount <= 0 || isNaN(amount)) {
@@ -90,12 +102,42 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
     }
 
     const isSupplier = cfType === 'out' && outCategory === 'supplier' && !!currentSupplier;
-    if (isSupplier && currentSupplier) {
-      onConfirm(amount, cfReason.trim(), cfType, String(currentSupplier.id), currentSupplier.name);
-    } else {
-      onConfirm(amount, cfReason.trim(), cfType);
+    let result: void | Promise<unknown>;
+    try {
+      result =
+        isSupplier && currentSupplier
+          ? onConfirm(
+              amount,
+              cfReason.trim(),
+              cfType,
+              String(currentSupplier.id),
+              currentSupplier.name
+            )
+          : onConfirm(amount, cfReason.trim(), cfType);
+    } catch {
+      setError('حدث خطأ أثناء تسجيل حركة الصندوق');
+      posSounds.playError();
+      return;
     }
-    onClose();
+
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      isSubmittingRef.current = true;
+      setLocalSubmitting(true);
+      (result as Promise<unknown>)
+        .then(() => {
+          onClose();
+        })
+        .catch(() => {
+          setError('حدث خطأ أثناء تسجيل حركة الصندوق');
+          posSounds.playError();
+        })
+        .finally(() => {
+          isSubmittingRef.current = false;
+          setLocalSubmitting(false);
+        });
+    } else {
+      onClose();
+    }
   };
 
   const handleSelectPresetReason = (reasonText: string) => {
@@ -392,20 +434,22 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({ isOpen, onClose, o
         <div className="flex gap-3 pt-2">
           <button
             type="button"
+            disabled={effectiveSubmitting}
             onClick={onClose}
-            className="flex-1 py-3.5 bg-slate-100 hover:bg-slate-200 font-bold rounded-2xl text-slate-600 transition-all text-sm active:scale-[0.98]"
+            className="flex-1 py-3.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed font-bold rounded-2xl text-slate-600 transition-all text-sm active:scale-[0.98]"
           >
             إلغاء
           </button>
           <button
             type="submit"
-            className={`flex-1 py-3.5 text-white font-black rounded-2xl shadow-lg transition-all text-sm active:scale-[0.98] ${
+            disabled={effectiveSubmitting}
+            className={`flex-1 py-3.5 text-white font-black rounded-2xl shadow-lg disabled:opacity-60 disabled:cursor-not-allowed transition-all text-sm active:scale-[0.98] ${
               cfType === 'in'
                 ? 'bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 shadow-emerald-500/20'
                 : 'bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 shadow-rose-500/20'
             }`}
           >
-            تسجيل الحركة
+            {effectiveSubmitting ? 'جاري التسجيل...' : 'تسجيل الحركة'}
           </button>
         </div>
       </form>

@@ -25,6 +25,7 @@ export default function HeldCartsPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedCartId, setExpandedCartId] = useState<HeldCart['id'] | null>(null);
+  const [actioningId, setActioningId] = useState<HeldCart['id'] | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -80,6 +81,7 @@ export default function HeldCartsPanel({
     cart: HeldCart,
     mode: 'replace' | 'merge' | 'hold_and_replace' = 'replace'
   ) => {
+    if (actioningId) return;
     if (activeCartItemsCount > 0 && mode === 'replace') {
       const confirmed = await notify.confirm(
         'السلة الحالية تحتوي على أصناف. هل تريد استبدالها بالسلة المعلقة؟'
@@ -87,47 +89,58 @@ export default function HeldCartsPanel({
       if (!confirmed) return;
     }
 
-    const isLocalCart = String(cart.id).startsWith('local_');
-    if (!isLocalCart) {
-      try {
-        const res = await CartsAPI.resume(String(cart.id));
-        if (!res?.ok) {
-          notify.error(
-            res?.code === 'ALREADY_RESOLVED'
-              ? 'تم استئناف أو إلغاء هذه السلة مسبقاً من جهاز آخر'
-              : 'تعذر استئناف السلة'
-          );
-          setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
-          return;
+    setActioningId(cart.id);
+    try {
+      const isLocalCart = String(cart.id).startsWith('local_');
+      if (!isLocalCart) {
+        try {
+          const res = await CartsAPI.resume(String(cart.id));
+          if (!res?.ok) {
+            notify.error(
+              res?.code === 'ALREADY_RESOLVED'
+                ? 'تم استئناف أو إلغاء هذه السلة مسبقاً من جهاز آخر'
+                : 'تعذر استئناف السلة'
+            );
+            setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
+            return;
+          }
+        } catch {
+          // Offline fallback: allow resuming locally cached held cart
         }
-      } catch {
-        // Offline fallback: allow resuming locally cached held cart
       }
-    }
 
-    if (mode === 'merge') {
-      onResume(cart, 'merge');
-    } else if (mode === 'hold_and_replace') {
-      onResume(cart, 'hold_and_replace');
-    } else {
-      onResume(cart);
+      if (mode === 'merge') {
+        onResume(cart, 'merge');
+      } else if (mode === 'hold_and_replace') {
+        onResume(cart, 'hold_and_replace');
+      } else {
+        onResume(cart);
+      }
+      setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
+      onClose();
+    } finally {
+      setActioningId(null);
     }
-    setHeldCarts(prev => prev.filter(c => c.id !== cart.id));
-    onClose();
   };
 
   const handleCancel = async (cartId: HeldCart['id']) => {
+    if (actioningId) return;
     if (!(await notify.confirm('هل تريد إلغاء هذه السلة المعلقة نهائياً؟'))) return;
-    const isLocalCart = String(cartId).startsWith('local_');
-    if (isLocalCart) {
-      setHeldCarts(prev => prev.filter(c => c.id !== cartId));
-      return;
-    }
+    setActioningId(cartId);
     try {
-      const res = await CartsAPI.cancel(String(cartId));
-      if (res?.ok) setHeldCarts(prev => prev.filter(c => c.id !== cartId));
-    } catch {
-      setHeldCarts(prev => prev.filter(c => c.id !== cartId));
+      const isLocalCart = String(cartId).startsWith('local_');
+      if (isLocalCart) {
+        setHeldCarts(prev => prev.filter(c => c.id !== cartId));
+        return;
+      }
+      try {
+        const res = await CartsAPI.cancel(String(cartId));
+        if (res?.ok) setHeldCarts(prev => prev.filter(c => c.id !== cartId));
+      } catch {
+        setHeldCarts(prev => prev.filter(c => c.id !== cartId));
+      }
+    } finally {
+      setActioningId(null);
     }
   };
 
@@ -262,37 +275,41 @@ export default function HeldCartsPanel({
                     {activeCartItemsCount > 0 && (
                       <>
                         <button
+                          disabled={actioningId === cart.id}
                           onClick={() => executeResume(cart, 'hold_and_replace')}
                           title="تعليق السلة الحالية تلقائياً واستئناف هذه السلة (دون فقدان أي أصناف)"
-                          className="inline-flex items-center gap-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 px-2.5 py-1.5 text-xs font-black shadow-sm transition-colors"
+                          className="inline-flex items-center gap-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 px-2.5 py-1.5 text-xs font-black shadow-sm transition-colors"
                         >
                           <Clock className="w-3.5 h-3.5" />
                           <span>تعليق الحالية واستئناف</span>
                         </button>
                         <button
+                          disabled={actioningId === cart.id}
                           onClick={() => executeResume(cart, 'merge')}
                           title="دمج أصناف هذه السلة مع السلة الحالية"
-                          className="rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
+                          className="rounded-xl bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-700 border border-indigo-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
                         >
                           دمج
                         </button>
                       </>
                     )}
                     <button
+                      disabled={actioningId === cart.id}
                       onClick={() => executeResume(cart, 'replace')}
                       title={
                         activeCartItemsCount > 0
                           ? 'استبدال السلة الحالية بهذه السلة'
                           : 'استئناف السلة'
                       }
-                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm transition-colors"
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-1.5 text-xs font-bold shadow-sm transition-colors"
                     >
                       <Play className="w-3 h-3 fill-current" />
-                      <span>استئناف</span>
+                      <span>{actioningId === cart.id ? 'جارٍ الاستئناف...' : 'استئناف'}</span>
                     </button>
                     <button
+                      disabled={actioningId === cart.id}
                       onClick={() => handleCancel(cart.id)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
+                      className="inline-flex items-center gap-1 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed text-rose-600 border border-rose-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>إلغاء</span>
