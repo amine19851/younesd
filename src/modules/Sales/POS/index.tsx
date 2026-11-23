@@ -255,6 +255,7 @@ export default function POSModule({
     [key: string]: unknown;
   } | null>(null);
   const [isShiftOpenModalOpen, setIsShiftOpenModalOpen] = useState(false);
+  const [isShiftOpening, setIsShiftOpening] = useState(false);
   const [isShiftCloseModalOpen, setIsShiftCloseModalOpen] = useState(false);
   const [isShiftClosing, setIsShiftClosing] = useState(false);
   const [shiftCloseError, setShiftCloseError] = useState<string | null>(null);
@@ -1365,9 +1366,16 @@ export default function POSModule({
       />
       <ShiftOpenModal
         isOpen={isShiftOpenModalOpen}
-        onClose={() => setIsShiftOpenModalOpen(false)}
-        onOpenShift={cash => {
-          ShiftsAPI.openShift(currentUser?.fullName || 'admin', cash).then(res => {
+        isSubmitting={isShiftOpening}
+        onClose={() => {
+          if (isShiftOpening) return;
+          setIsShiftOpenModalOpen(false);
+        }}
+        onOpenShift={async cash => {
+          if (isShiftOpening) return;
+          setIsShiftOpening(true);
+          try {
+            const res = await ShiftsAPI.openShift(currentUser?.fullName || 'admin', cash);
             if (res?.ok) {
               const openingCents = Math.round(cash * 100);
               setCurrentShift({
@@ -1381,7 +1389,11 @@ export default function POSModule({
             } else {
               notify.error('فشل فتح الوردية: ' + (res?.error || res?.code || 'خطأ غير معروف'));
             }
-          });
+          } catch {
+            notify.error('حدث خطأ أثناء فتح الوردية');
+          } finally {
+            setIsShiftOpening(false);
+          }
         }}
       />
       <ShiftCloseModal

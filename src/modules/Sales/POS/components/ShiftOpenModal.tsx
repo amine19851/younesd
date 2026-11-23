@@ -1,32 +1,54 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Modal } from '../../../../shared/components/Modal';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import { NumpadModal } from '../../../../shared/components/modals/NumpadModal';
 
-interface ShiftOpenModalProps {
+export interface ShiftOpenModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenShift: (openingCash: number) => void;
+  onOpenShift: (openingCash: number) => void | Promise<unknown>;
+  isSubmitting?: boolean;
 }
 
 const QUICK_OPENING_PRESETS = [0, 2000, 5000, 10000, 20000];
 
-export const ShiftOpenModal = ({ isOpen, onClose, onOpenShift }: ShiftOpenModalProps) => {
+export const ShiftOpenModal = ({
+  isOpen,
+  onClose,
+  onOpenShift,
+  isSubmitting = false,
+}: ShiftOpenModalProps) => {
   const [numpadOpen, setNumpadOpen] = useState(false);
   const [openingCash, setOpeningCash] = useState(0);
+  const [localSubmitting, setLocalSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+
+  const effectiveSubmitting = isSubmitting || localSubmitting;
+
+  const handleConfirm = useCallback(async () => {
+    if (effectiveSubmitting || isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    setLocalSubmitting(true);
+    try {
+      await onOpenShift(openingCash);
+      posSounds.playSuccess();
+    } finally {
+      isSubmittingRef.current = false;
+      setLocalSubmitting(false);
+    }
+  }, [effectiveSubmitting, onOpenShift, openingCash]);
 
   useEffect(() => {
     if (!isOpen || numpadOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+      if (e.key === 'Enter' && !effectiveSubmitting && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
-        onOpenShift(openingCash);
-        posSounds.playSuccess();
+        handleConfirm();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, numpadOpen, openingCash, onOpenShift]);
+  }, [isOpen, numpadOpen, effectiveSubmitting, handleConfirm]);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="فتح وردية جديدة" maxWidth="max-w-md">
@@ -38,8 +60,9 @@ export const ShiftOpenModal = ({ isOpen, onClose, onOpenShift }: ShiftOpenModalP
         <div className="mb-3">
           <button
             type="button"
+            disabled={effectiveSubmitting}
             onClick={() => setNumpadOpen(true)}
-            className="w-full h-16 bg-slate-50 border-2 border-slate-200 rounded-xl text-3xl font-black text-slate-800 hover:border-indigo-400 hover:bg-indigo-50 transition-colors flex items-center justify-center"
+            className="w-full h-16 bg-slate-50 border-2 border-slate-200 rounded-xl text-3xl font-black text-slate-800 hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-60 disabled:cursor-not-allowed transition-colors flex items-center justify-center"
           >
             {openingCash} دج
           </button>
@@ -52,21 +75,26 @@ export const ShiftOpenModal = ({ isOpen, onClose, onOpenShift }: ShiftOpenModalP
           <input
             type="number"
             min={0}
+            disabled={effectiveSubmitting}
             aria-label="المبلغ الافتتاحي (دج)"
             value={openingCash}
             onChange={e => {
               const val = Number(e.target.value);
               setOpeningCash(Number.isFinite(val) && val >= 0 ? Math.round(val) : 0);
             }}
-            className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-white text-lg font-bold text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none mb-2.5"
+            className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-white text-lg font-bold text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none mb-2.5 disabled:opacity-60 disabled:cursor-not-allowed"
           />
           <div className="flex flex-wrap gap-1.5">
             {QUICK_OPENING_PRESETS.map(preset => (
               <span
                 key={preset}
                 role="presentation"
-                onClick={() => setOpeningCash(preset)}
+                onClick={() => {
+                  if (!effectiveSubmitting) setOpeningCash(preset);
+                }}
                 className={`cursor-pointer px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
+                  effectiveSubmitting ? 'opacity-50 cursor-not-allowed' : ''
+                } ${
                   openingCash === preset
                     ? 'bg-indigo-600 text-white border-indigo-600'
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -81,20 +109,19 @@ export const ShiftOpenModal = ({ isOpen, onClose, onOpenShift }: ShiftOpenModalP
         <div className="flex gap-3">
           <button
             type="button"
+            disabled={effectiveSubmitting}
             onClick={onClose}
-            className="flex-1 h-12 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl"
+            className="flex-1 h-12 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 font-bold rounded-xl"
           >
             إلغاء
           </button>
           <button
             type="button"
-            onClick={() => {
-              onOpenShift(openingCash);
-              posSounds.playSuccess();
-            }}
-            className="flex-1 h-12 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-lg shadow-indigo-600/30"
+            disabled={effectiveSubmitting}
+            onClick={handleConfirm}
+            className="flex-1 h-12 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg shadow-indigo-600/30"
           >
-            فتح الوردية
+            {effectiveSubmitting ? 'جاري فتح الوردية...' : 'فتح الوردية'}
           </button>
         </div>
       </div>
