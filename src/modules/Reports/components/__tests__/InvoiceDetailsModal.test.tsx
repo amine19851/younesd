@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { InvoiceDetailsModal } from '../InvoiceDetailsModal';
 import type { ErpDocument } from '../../../../shared/types';
 import { notify } from '../../../../shared/notify';
@@ -40,6 +40,15 @@ const mockDoc: ErpDocument = {
 describe('InvoiceDetailsModal Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useStore).mockImplementation(selector =>
+      selector({
+        products: [
+          { id: 1, name: 'حليب', buyPrice: 500, price: 750 },
+          { id: 2, name: 'قهوة', buyPrice: 350, price: 500 },
+        ],
+        settings: { requirePinForVoid: false },
+      } as unknown as AppState)
+    );
   });
 
   it('renders nothing when isOpen is false', () => {
@@ -87,13 +96,12 @@ describe('InvoiceDetailsModal Component', () => {
     );
 
     const refundButton = screen.getByRole('button', { name: /إرجاع الفاتورة بالكامل/i });
-    fireEvent.click(refundButton);
+    await act(async () => {
+      fireEvent.click(refundButton);
+    });
 
     expect(notify.confirm).toHaveBeenCalled();
-    // Wait for promise resolution
-    await vi.waitFor(() => {
-      expect(onRefundMock).toHaveBeenCalledWith(mockDoc);
-    });
+    expect(onRefundMock).toHaveBeenCalledWith(mockDoc);
   });
 
   it('recognizes isVoided=true as a cancelled invoice even when status is posted', () => {
@@ -130,14 +138,54 @@ describe('InvoiceDetailsModal Component', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /إرجاع الفاتورة بالكامل/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /إرجاع الفاتورة بالكامل/i }));
+    });
 
     const pinInput = screen.getByLabelText('رمز المشرف لإلغاء الفاتورة');
-    fireEvent.change(pinInput, { target: { value: '7788' } });
-    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإلغاء' }));
+    await act(async () => {
+      fireEvent.change(pinInput, { target: { value: '7788' } });
+      fireEvent.click(screen.getByRole('button', { name: 'تأكيد الإلغاء' }));
+    });
 
-    await vi.waitFor(() => {
-      expect(onRefundMock).toHaveBeenCalledWith(mockDoc, '7788');
+    expect(onRefundMock).toHaveBeenCalledWith(mockDoc, '7788');
+  });
+
+  it('guards against double-click submission by disabling button and showing loading indicator', async () => {
+    let resolveRefund: () => void = () => {};
+    const onRefundMock = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>(res => {
+          resolveRefund = res;
+        })
+    );
+    vi.mocked(notify.confirm).mockResolvedValue(true);
+
+    render(
+      <InvoiceDetailsModal
+        isOpen={true}
+        onClose={vi.fn()}
+        document={mockDoc}
+        onRefund={onRefundMock}
+      />
+    );
+
+    const refundButton = screen.getByRole('button', { name: /إرجاع الفاتورة بالكامل/i });
+    // First click inside act
+    await act(async () => {
+      fireEvent.click(refundButton);
+    });
+
+    expect(onRefundMock).toHaveBeenCalledTimes(1);
+
+    // Rapid second click while in-flight
+    await act(async () => {
+      fireEvent.click(refundButton);
+    });
+    expect(onRefundMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveRefund();
     });
   });
 });

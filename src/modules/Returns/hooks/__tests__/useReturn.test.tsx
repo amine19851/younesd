@@ -108,4 +108,54 @@ describe('useReturn', () => {
     expect(result.current.status).toBe('done');
     expect(result.current.result).toEqual({ products: [] });
   });
+
+  it('prevents double submission using synchronous isSubmittingRef', async () => {
+    vi.mocked(DocumentsAPI.getById).mockResolvedValue({
+      id: 'doc-1',
+      details: { cart: [{ id: 1, name: 'P1', qty: 5 }] },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+
+    let resolveSubmit: () => void = () => {};
+    vi.mocked(ReturnsAPI.submitReturn).mockImplementation(
+      () =>
+        new Promise(res => {
+          resolveSubmit = () => res({ products: [] } as any); // eslint-disable-line @typescript-eslint/no-explicit-any
+        })
+    );
+
+    const { result } = renderHook(() => useReturn());
+
+    act(() => {
+      result.current.setDocId('doc-1');
+    });
+
+    await act(async () => {
+      await result.current.loadSale();
+    });
+
+    act(() => {
+      result.current.setQty(1, 2);
+    });
+
+    expect(result.current.canSubmit).toBe(true);
+
+    // Call submit twice concurrently
+    let p1: Promise<void> | undefined;
+    let p2: Promise<void> | undefined;
+    act(() => {
+      p1 = result.current.submit();
+      p2 = result.current.submit();
+    });
+
+    expect(ReturnsAPI.submitReturn).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSubmit();
+      await Promise.all([p1, p2]);
+    });
+
+    expect(ReturnsAPI.submitReturn).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe('done');
+  });
 });
