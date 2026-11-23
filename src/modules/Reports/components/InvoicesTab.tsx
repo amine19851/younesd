@@ -13,6 +13,7 @@ import {
   CornerDownLeft,
   Printer,
   CloudOff,
+  Download,
 } from 'lucide-react';
 import { apiFetch } from '../../../api/client';
 import type { ErpDocument } from '../../../shared/types';
@@ -20,6 +21,7 @@ import { formatDZD } from '../../../shared/utils/format';
 import { db } from '../../../db/database';
 import { Card } from '../../../shared/components/ui/Card';
 import { InvoiceDetailsModal } from './InvoiceDetailsModal';
+import { exportInvoicesListToCsv } from '../utils/exportInvoicesCsv';
 import { useStore } from '../../../store/useStore';
 import toast from 'react-hot-toast';
 
@@ -413,14 +415,26 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
           </div>
         </div>
 
-        <button
-          onClick={fetchDocuments}
-          disabled={loading}
-          className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-100 transition-colors shadow-sm disabled:opacity-50"
-          title="تحديث القائمة"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => exportInvoicesListToCsv(filteredDocuments, stats)}
+            disabled={loading || filteredDocuments.length === 0}
+            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-sm disabled:opacity-50"
+            title="تصدير السجل إلى Excel / CSV"
+          >
+            <Download className="w-4 h-4" />
+            <span>تصدير CSV</span>
+          </button>
+
+          <button
+            onClick={fetchDocuments}
+            disabled={loading}
+            className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-100 transition-colors shadow-sm disabled:opacity-50"
+            title="تحديث القائمة"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
 
       {/* 3. Invoices Table */}
