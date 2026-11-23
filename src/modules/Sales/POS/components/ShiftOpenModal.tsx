@@ -53,7 +53,7 @@ export const ShiftOpenModal = ({
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="فتح وردية جديدة" maxWidth="max-w-md">
       <div className="p-5 sm:p-6">
-        <p className="text-slate-500 mb-6 text-sm">
+        <p className="text-slate-500 dark:text-slate-400 mb-6 text-sm">
           أدخل المبلغ الموجود في درج النقود لبدء الوردية.
         </p>
 
@@ -62,14 +62,14 @@ export const ShiftOpenModal = ({
             type="button"
             disabled={effectiveSubmitting}
             onClick={() => setNumpadOpen(true)}
-            className="w-full h-16 bg-slate-50 border-2 border-slate-200 rounded-xl text-3xl font-black text-slate-800 hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-60 disabled:cursor-not-allowed transition-colors flex items-center justify-center"
+            className="w-full h-16 bg-slate-50 dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 rounded-xl text-3xl font-black text-slate-800 dark:text-white hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-indigo-50 dark:hover:bg-slate-700/50 disabled:opacity-60 disabled:cursor-not-allowed transition-colors flex items-center justify-center"
           >
             {openingCash} دج
           </button>
         </div>
 
         <div className="mb-6">
-          <label className="block text-xs font-bold text-slate-500 mb-2">
+          <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-2">
             إدخال مباشر أو اختيار سريع (دج):
           </label>
           <input
@@ -82,7 +82,7 @@ export const ShiftOpenModal = ({
               const val = Number(e.target.value);
               setOpeningCash(Number.isFinite(val) && val >= 0 ? Math.round(val) : 0);
             }}
-            className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-white text-lg font-bold text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none mb-2.5 disabled:opacity-60 disabled:cursor-not-allowed"
+            className="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-lg font-bold text-slate-800 dark:text-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none mb-2.5 disabled:opacity-60 disabled:cursor-not-allowed"
           />
           <div className="flex flex-wrap gap-1.5">
             {QUICK_OPENING_PRESETS.map(preset => (
@@ -97,7 +97,7 @@ export const ShiftOpenModal = ({
                 } ${
                   openingCash === preset
                     ? 'bg-indigo-600 text-white border-indigo-600'
-                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                 }`}
               >
                 +{preset} دج
@@ -111,7 +111,7 @@ export const ShiftOpenModal = ({
             type="button"
             disabled={effectiveSubmitting}
             onClick={onClose}
-            className="flex-1 h-12 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 font-bold rounded-xl"
+            className="flex-1 h-12 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 font-bold rounded-xl"
           >
             إلغاء
           </button>
