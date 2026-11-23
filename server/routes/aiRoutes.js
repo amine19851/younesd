@@ -429,6 +429,119 @@ router.post('/ocr/save-alias', requireRole('admin', 'manager'), (req, res) => {
   }
 });
 
+router.post('/ocr/save-supplier-alias', requireRole('admin', 'manager'), (req, res) => {
+  const { rawSupplierName, internalSupplierId } = req.body;
+  if (!rawSupplierName || !internalSupplierId) {
+    return res.status(400).json({ success: false, error: 'Missing parameters' });
+  }
+
+  try {
+    const result = ocrService.saveSupplierAlias(rawSupplierName, internalSupplierId);
+    res.json(result);
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') console.error('Save Supplier Alias Error:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/ocr/scan-expense', requireRole('admin', 'manager'), async (req, res) => {
+  try {
+    const { image, mimeType } = req.body;
+    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+
+    const result = await ocrService.scanExpenseReceipt({ image, mimeType });
+    res.json(result);
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'test') console.error('Scan Expense Error:', error);
+    res.status(error.status || 500).json({
+      success: false,
+      error: error.message || 'فشل مسح إيصال المصروف.',
+      details: error.details,
+    });
+  }
+});
+
+router.post('/ocr/scan-product-label', requireRole('admin', 'manager'), async (req, res) => {
+  try {
+    const { image, mimeType } = req.body;
+    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+
+    const result = await ocrService.scanProductLabel({ image, mimeType });
+    res.json(result);
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'test') console.error('Scan Product Label Error:', error);
+    res.status(error.status || 500).json({
+      success: false,
+      error: error.message || 'فشل مسح ملصق المنتج.',
+      details: error.details,
+    });
+  }
+});
+
+router.post('/ocr/scan-payment-slip', requireRole('admin', 'manager'), async (req, res) => {
+  try {
+    const { image, mimeType } = req.body;
+    if (!image) return res.status(400).json({ success: false, error: 'لا توجد صورة.' });
+
+    const result = await ocrService.scanPaymentSlip({ image, mimeType });
+    res.json(result);
+  } catch (error) {
+    if (process.env.NODE_ENV !== 'test') console.error('Scan Payment Slip Error:', error);
+    res.status(error.status || 500).json({
+      success: false,
+      error: error.message || 'فشل مسح سند التحصيل.',
+      details: error.details,
+    });
+  }
+});
+
+// Digital Attachments Endpoints
+router.post('/ocr/attach-document', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const { entityType, entityId, imageBase64, mimeType } = req.body;
+    if (!entityType || !entityId || !imageBase64) {
+      return res.status(400).json({ success: false, error: 'معاملات المرفق غير مكتملة.' });
+    }
+
+    const attachment = ocrService.saveDocumentAttachment({
+      entityType,
+      entityId,
+      imageBase64,
+      mimeType,
+    });
+
+    res.json({ success: true, attachment });
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') console.error('Attach Document Error:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get(
+  '/ocr/attachments/:entityType/:entityId',
+  requireRole('admin', 'manager'),
+  (req, res) => {
+    try {
+      const { entityType, entityId } = req.params;
+      const attachments = ocrService.getDocumentAttachments(entityType, entityId);
+      res.json({ success: true, attachments });
+    } catch (err) {
+      if (process.env.NODE_ENV !== 'test') console.error('Get Attachments Error:', err);
+      res.status(500).json({ success: false, error: err.message });
+    }
+  }
+);
+
+router.delete('/ocr/attachments/:id', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const result = ocrService.deleteDocumentAttachment(req.params.id);
+    res.json(result);
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') console.error('Delete Attachment Error:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // Phase 2.3: Predictive Restocking Engine
 router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, res) => {
   try {

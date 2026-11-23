@@ -357,6 +357,109 @@ export const AiAPI = {
       body: JSON.stringify({ supplierItemName, internalProductId }),
     }),
 
+  saveSupplierAlias: (rawSupplierName: string, internalSupplierId: string | number) =>
+    apiFetch<{ success: boolean }>('/api/ocr/save-supplier-alias', {
+      method: 'POST',
+      body: JSON.stringify({ rawSupplierName, internalSupplierId }),
+    }),
+
+  scanExpense: (image: string, mimeType: string) =>
+    apiFetch<{
+      success: boolean;
+      data?: {
+        recipient: string;
+        date: string;
+        amount: number;
+        category: string;
+        invoiceNumber: string;
+        notes: string;
+      };
+      error?: string;
+    }>('/api/ocr/scan-expense', {
+      method: 'POST',
+      body: JSON.stringify({ image, mimeType }),
+    }),
+
+  scanProductLabel: (image: string, mimeType: string) =>
+    apiFetch<{
+      success: boolean;
+      data?: {
+        productName: string;
+        barcode?: string | null;
+        expiryDate?: string | null;
+        batchNumber?: string | null;
+        netWeightOrVolume?: string | null;
+        suggestedCategory?: string;
+      };
+      error?: string;
+    }>('/api/ocr/scan-product-label', {
+      method: 'POST',
+      body: JSON.stringify({ image, mimeType }),
+    }),
+
+  scanPaymentSlip: (image: string, mimeType: string) =>
+    apiFetch<{
+      success: boolean;
+      data?: {
+        transactionId: string;
+        date: string;
+        amount: number;
+        senderName: string;
+        recipientAccount: string;
+        paymentMethod: string;
+      };
+      error?: string;
+    }>('/api/ocr/scan-payment-slip', {
+      method: 'POST',
+      body: JSON.stringify({ image, mimeType }),
+    }),
+
+  attachDocument: (payload: {
+    entityType: string;
+    entityId: string | number;
+    imageBase64: string;
+    mimeType?: string;
+  }) =>
+    apiFetch<{
+      success: boolean;
+      attachment?: {
+        id: string;
+        entityType: string;
+        entityId: string;
+        filePath: string;
+        fileHash: string;
+        fileSize: number;
+        mimeType: string;
+      };
+      error?: string;
+    }>('/api/ocr/attach-document', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getAttachments: (entityType: string, entityId: string | number) =>
+    apiFetch<{
+      success: boolean;
+      attachments: Array<{
+        id: string;
+        entity_type: string;
+        entity_id: string;
+        file_path: string;
+        file_hash: string;
+        mime_type: string;
+        file_size: number;
+        created_at: string;
+      }>;
+    }>(`/api/ocr/attachments/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`),
+
+  deleteAttachment: (id: string) =>
+    apiFetch<{ success: boolean; error?: string }>(
+      `/api/ocr/attachments/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+
   extractDate: (image: string, mimeType: string) =>
     apiFetch<unknown>('/api/ocr/extract-date', {
       method: 'POST',
