@@ -274,46 +274,57 @@ export function InvoiceDetailsModal({
           {/* Metadata Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {/* Customer */}
-            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
-              <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+            <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-2xs flex items-center gap-3">
+              <div className="p-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
                 <User className="w-4 h-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-bold text-slate-400">العميل / الزبون</p>
-                <h4 className="text-xs font-black text-slate-800 truncate">
+                <p className="text-[10px] font-bold text-slate-400 dark:text-slate-400">
+                  العميل / الزبون
+                </p>
+                <h4 className="text-xs font-black text-slate-800 dark:text-white truncate">
                   {document.customerName || 'زبون عام (كاش)'}
                 </h4>
                 {customerPhone && (
-                  <p className="text-[10px] font-mono text-slate-500">{customerPhone}</p>
+                  <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                    {customerPhone}
+                  </p>
                 )}
               </div>
             </div>
 
             {/* Cashier */}
-            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
-              <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+            <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-2xs flex items-center gap-3">
+              <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-xl">
                 <ShieldCheck className="w-4 h-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-bold text-slate-400">الكاشير / البائع</p>
-                <h4 className="text-xs font-black text-slate-800 truncate">
+                <p className="text-[10px] font-bold text-slate-400 dark:text-slate-400">
+                  الكاشير / البائع
+                </p>
+                <h4 className="text-xs font-black text-slate-800 dark:text-white truncate">
                   {document.cashier || 'Admin'}
                 </h4>
-                <p className="text-[10px] text-slate-500">نقطة بيع رئيسية</p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">نقطة بيع رئيسية</p>
               </div>
             </div>
 
             {/* Date & Time */}
-            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
-              <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
+            <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-2xs flex items-center gap-3">
+              <div className="p-2 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 rounded-xl">
                 <Calendar className="w-4 h-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-bold text-slate-400">تاريخ وساعة البيع</p>
-                <h4 className="text-xs font-black text-slate-800 font-mono" dir="ltr">
+                <p className="text-[10px] font-bold text-slate-400 dark:text-slate-400">
+                  تاريخ وساعة البيع
+                </p>
+                <h4
+                  className="text-xs font-black text-slate-800 dark:text-white font-mono"
+                  dir="ltr"
+                >
                   {new Date(document.date).toLocaleDateString('ar-DZ')}
                 </h4>
-                <p className="text-[10px] font-mono text-slate-500" dir="ltr">
+                <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400" dir="ltr">
                   {new Date(document.date).toLocaleTimeString('ar-DZ', {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -323,21 +334,25 @@ export function InvoiceDetailsModal({
             </div>
 
             {/* Payment Method */}
-            <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 shadow-2xs flex items-center gap-3">
+            <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-2xs flex items-center gap-3">
               <div className={`p-2 rounded-xl ${paymentBadge.bg}`}>
                 <PaymentIcon className="w-4 h-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-bold text-slate-400">طريقة الدفع</p>
-                <h4 className="text-xs font-black text-slate-800 truncate">{paymentBadge.label}</h4>
-                <p className="text-[10px] text-slate-500">مسدد بالكامل</p>
+                <p className="text-[10px] font-bold text-slate-400 dark:text-slate-400">
+                  طريقة الدفع
+                </p>
+                <h4 className="text-xs font-black text-slate-800 dark:text-white truncate">
+                  {paymentBadge.label}
+                </h4>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">مسدد بالكامل</p>
               </div>
             </div>
           </div>
 
           {/* Warning for unknown cost */}
           {hasUnknownCostItems && !isReturn && (
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-center gap-2.5 text-amber-800 text-xs">
+            <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-2xl p-3 flex items-center gap-2.5 text-amber-800 dark:text-amber-300 text-xs">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
                 تنبيه: تحتوي الفاتورة على منتجات بدون سعر تكلفة محدد في النظام. الربح المعروض هو
@@ -347,10 +362,10 @@ export function InvoiceDetailsModal({
           )}
 
           {/* Cart Items Table */}
-          <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs bg-white">
+          <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden shadow-2xs bg-white dark:bg-slate-800">
             <div className="max-h-60 overflow-y-auto">
               <table className="w-full text-xs text-right">
-                <thead className="bg-slate-100 text-slate-700 font-bold sticky top-0 z-10 border-b border-slate-200">
+                <thead className="bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 font-bold sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700">
                   <tr>
                     <th className="px-3.5 py-2.5">#</th>
                     <th className="px-3.5 py-2.5">المنتج / الصنف</th>
@@ -360,10 +375,13 @@ export function InvoiceDetailsModal({
                     <th className="px-3.5 py-2.5">الربح المقدر</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
                   {details.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                      <td
+                        colSpan={6}
+                        className="px-4 py-8 text-center text-slate-400 dark:text-slate-500"
+                      >
                         لا توجد تفاصيل أصناف مخزنة لهذه الفاتورة
                       </td>
                     </tr>
@@ -375,25 +393,32 @@ export function InvoiceDetailsModal({
                       const { profit, hasKnownCost } = calculateItemProfit(item);
 
                       return (
-                        <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                          <td className="px-3.5 py-2 font-mono text-slate-400 text-[11px]">
+                        <tr
+                          key={idx}
+                          className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors"
+                        >
+                          <td className="px-3.5 py-2 font-mono text-slate-400 dark:text-slate-500 text-[11px]">
                             {idx + 1}
                           </td>
-                          <td className="px-3.5 py-2 font-bold text-slate-800">{item.name}</td>
-                          <td className="px-3.5 py-2 text-center font-mono font-bold text-slate-700">
+                          <td className="px-3.5 py-2 font-bold text-slate-800 dark:text-slate-200">
+                            {item.name}
+                          </td>
+                          <td className="px-3.5 py-2 text-center font-mono font-bold text-slate-700 dark:text-slate-300">
                             {qty}
                           </td>
-                          <td className="px-3.5 py-2 text-slate-600 font-mono">
+                          <td className="px-3.5 py-2 text-slate-600 dark:text-slate-400 font-mono">
                             {formatDZD(price)}
                           </td>
-                          <td className="px-3.5 py-2 font-mono font-black text-slate-900">
+                          <td className="px-3.5 py-2 font-mono font-black text-slate-900 dark:text-white">
                             {formatDZD(lineTotal)}
                           </td>
                           <td className="px-3.5 py-2 font-bold font-mono">
                             {hasKnownCost ? (
-                              <span className="text-emerald-600">+{formatDZD(profit)}</span>
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                +{formatDZD(profit)}
+                              </span>
                             ) : (
-                              <span className="text-slate-400 text-[11px] font-normal">
+                              <span className="text-slate-400 dark:text-slate-500 text-[11px] font-normal">
                                 غير محدد
                               </span>
                             )}
@@ -408,33 +433,41 @@ export function InvoiceDetailsModal({
           </div>
 
           {/* Financial Totals Summary Bar */}
-          <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+          <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-6 text-xs">
               <div>
-                <p className="text-[10px] font-bold text-slate-400 mb-0.5">عدد الأصناف</p>
-                <p className="font-black text-slate-800 text-sm font-mono">{details.length} صنف</p>
+                <p className="text-[10px] font-bold text-slate-400 dark:text-slate-400 mb-0.5">
+                  عدد الأصناف
+                </p>
+                <p className="font-black text-slate-800 dark:text-white text-sm font-mono">
+                  {details.length} صنف
+                </p>
               </div>
               {discountTotal > 0 && (
                 <div>
-                  <p className="text-[10px] font-bold text-slate-400 mb-0.5">إجمالي الخصم</p>
-                  <p className="font-black text-rose-600 text-sm font-mono">
+                  <p className="text-[10px] font-bold text-slate-400 dark:text-slate-400 mb-0.5">
+                    إجمالي الخصم
+                  </p>
+                  <p className="font-black text-rose-600 dark:text-rose-400 text-sm font-mono">
                     -{formatDZD(discountTotal)}
                   </p>
                 </div>
               )}
               <div>
-                <p className="text-[10px] font-bold text-slate-400 mb-0.5">الربح الصافي المقدر</p>
-                <p className="font-black text-emerald-600 text-sm font-mono">
+                <p className="text-[10px] font-bold text-slate-400 dark:text-slate-400 mb-0.5">
+                  الربح الصافي المقدر
+                </p>
+                <p className="font-black text-emerald-600 dark:text-emerald-400 text-sm font-mono">
                   +{formatDZD(totalProfit)}
                 </p>
               </div>
             </div>
 
-            <div className="text-left bg-indigo-50 border border-indigo-200 px-4 py-2 rounded-xl">
-              <p className="text-[10px] font-bold text-indigo-700 mb-0.5">
+            <div className="text-left bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 px-4 py-2 rounded-xl">
+              <p className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">
                 المبلغ النهائي للفاتورة
               </p>
-              <h3 className="text-xl font-black text-indigo-900 font-mono">
+              <h3 className="text-xl font-black text-indigo-900 dark:text-indigo-100 font-mono">
                 {formatDZD(totalAmount)}
               </h3>
             </div>
@@ -522,7 +555,7 @@ export function InvoiceDetailsModal({
         </div>
 
         {/* Footer Actions - Screen Only */}
-        <div className="p-4 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="p-4 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex flex-wrap items-center justify-between gap-3 no-print">
           <div className="flex items-center gap-2">
             <button
               onClick={handlePrint}
@@ -536,7 +569,7 @@ export function InvoiceDetailsModal({
 
           <div className="flex flex-wrap items-center gap-2">
             {!isReturn && !isCancelled && onRefund && showVoidPinPrompt && (
-              <div className="flex items-center gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3 py-1.5">
+              <div className="flex items-center gap-2 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl px-3 py-1.5">
                 <input
                   type="password"
                   value={voidPin}
@@ -545,7 +578,7 @@ export function InvoiceDetailsModal({
                   aria-label="رمز المشرف لإلغاء الفاتورة"
                   dir="ltr"
                   disabled={isRefunding}
-                  className="w-36 px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500 disabled:opacity-50"
+                  className="w-36 px-2.5 py-1.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-700 text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500 disabled:opacity-50"
                 />
                 <button
                   type="button"
@@ -573,7 +606,7 @@ export function InvoiceDetailsModal({
                     setShowVoidPinPrompt(false);
                     setVoidPin('');
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-bold disabled:opacity-50"
+                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-600 disabled:opacity-50"
                 >
                   تراجع
                 </button>
@@ -597,7 +630,7 @@ export function InvoiceDetailsModal({
                     await handleConfirmRefund();
                   }
                 }}
-                className="px-5 py-2.5 rounded-xl font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors flex items-center gap-2 shadow-sm text-xs disabled:opacity-50"
+                className="px-5 py-2.5 rounded-xl font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200 dark:border-rose-800 transition-colors flex items-center gap-2 shadow-sm text-xs disabled:opacity-50"
               >
                 {isRefunding ? (
                   <>
@@ -616,7 +649,7 @@ export function InvoiceDetailsModal({
             <button
               onClick={handleClose}
               type="button"
-              className="px-6 py-2.5 rounded-xl font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors text-xs"
+              className="px-6 py-2.5 rounded-xl font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors text-xs"
             >
               إغلاق
             </button>
