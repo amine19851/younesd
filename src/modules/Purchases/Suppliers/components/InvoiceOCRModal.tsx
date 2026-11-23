@@ -256,7 +256,7 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         },
         {
           id: uuid(),
-          productName: secondProd ? secondProd.name : 'طماطم مصبرة مصطفى 800غ',
+          productName: 'طماطم مصطفى 800غ (وصل المورد)',
           qty: 48,
           buyPrice: secondProd ? secondProd.buyPrice : 180,
           total: 48 * (secondProd ? secondProd.buyPrice : 180),
@@ -446,6 +446,23 @@ export const InvoiceOCRModal: React.FC<InvoiceOCRModalProps> = ({
         calculatedGrandTotal,
         invoiceNumber || `BL-${Date.now()}`
       );
+
+      // التعلم التلقائي: حفظ الأسماء البديلة للأصناف المرتبطة بمنتجات داخلية لتعزيز دقة التعرف مستقبلاً
+      const aliasesToLearn = items.filter(
+        it =>
+          it.internalId &&
+          it.productName.trim() &&
+          it.productName.trim().toLowerCase() !== (it.internalName || '').trim().toLowerCase()
+      );
+      if (aliasesToLearn.length > 0) {
+        Promise.allSettled(
+          aliasesToLearn.map(it =>
+            AiAPI.saveAlias(it.productName.trim(), it.internalId!).catch(err => {
+              console.warn('Failed to auto-save item alias:', it.productName, err);
+            })
+          )
+        ).catch(() => {});
+      }
 
       notify.success('تم استلام وصل الشراء وتحديث أرصدة المخزون والأسعار بنجاح!');
 
