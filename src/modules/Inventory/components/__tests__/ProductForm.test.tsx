@@ -33,6 +33,35 @@ vi.mock('../../../../api/client', () => ({
     create: vi.fn().mockResolvedValue({ product: { id: 'new-123' } }),
     update: vi.fn().mockResolvedValue({ product: { id: 'prod-1' } }),
   },
+  AiAPI: {
+    scanProductLabel: vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        productName: 'حليب كانديا 1 لتر',
+        barcode: '6131234567890',
+        expiryDate: '2026-12-31',
+        batchNumber: 'LOT-9988',
+        suggestedCategory: 'ألبان',
+      },
+    }),
+  },
+}));
+
+vi.mock('../../../../shared/components/ocr/UnifiedCameraCapture', () => ({
+  UnifiedCameraCapture: ({
+    onCapture,
+    onCancel,
+  }: {
+    onCapture: (img: string) => void;
+    onCancel?: () => void;
+  }) => (
+    <div data-testid="unified-camera-capture">
+      <button onClick={() => onCapture('data:image/jpeg;base64,mockProductLabelBase64')}>
+        التقاط ومسح الوصل
+      </button>
+      {onCancel && <button onClick={onCancel}>إلغاء</button>}
+    </div>
+  ),
 }));
 
 describe('ProductForm Smoke Test', () => {
@@ -450,5 +479,30 @@ describe('ProductForm Smoke Test', () => {
       fireEvent.change(fileInput, { target: { files: [bigFile] } });
     });
     expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('5 ميجابايت'));
+  });
+
+  it('Phase 3: opens OCR capture modal and populates product details when scanned', async () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    const ocrButton = screen.getByTitle(/مسح وتصوير عبوة المنتج بالذكاء الاصطناعي/i);
+    expect(ocrButton).toBeDefined();
+
+    fireEvent.click(ocrButton);
+    expect(screen.getByText(/مسح عبوة المنتج بالذكاء الاصطناعي \(OCR\)/i)).toBeDefined();
+
+    // Trigger capture from camera component
+    const captureButton = screen.getByText(/التقاط ومسح الوصل/i);
+    await act(async () => {
+      fireEvent.click(captureButton);
+    });
+
+    await waitFor(() => {
+      const nameInput = screen.getByPlaceholderText(/عصير برتقال/i) as HTMLInputElement;
+      expect(nameInput.value).toBe('حليب كانديا 1 لتر');
+    });
+
+    expect(notify.success).toHaveBeenCalledWith(
+      expect.stringContaining('تم استخراج بيانات عبوة المنتج والصلاحية بنجاح عبر OCR')
+    );
   });
 });

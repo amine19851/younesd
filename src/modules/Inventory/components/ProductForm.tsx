@@ -1,11 +1,13 @@
 import { logger } from '../../../shared/utils/logger';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { X, Sparkles, Plus, Trash2, Loader2, Upload, AlertTriangle } from 'lucide-react';
+import { X, Sparkles, Plus, Trash2, Loader2, Upload, AlertTriangle, Camera } from 'lucide-react';
 import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore, type AppState } from '../../../store/useStore';
 import type { Product } from '../../../shared/types';
-import { ProductsAPI } from '../../../api/client';
+import { ProductsAPI, AiAPI } from '../../../api/client';
+import { UnifiedCameraCapture } from '../../../shared/components/ocr/UnifiedCameraCapture';
+import { stripBase64Prefix } from '../../../shared/utils/imageOptimizer';
 import { uuid } from '../../../lib/uuid';
 import { toCents } from '../../../core/financial/money';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
@@ -235,6 +237,8 @@ export function ProductForm({
     savingsPercentage: number;
   } | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [showOcrCapture, setShowOcrCapture] = useState(false);
+  const [isScanningOcr, setIsScanningOcr] = useState(false);
 
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -564,6 +568,58 @@ export function ProductForm({
     setFormData(prev => ({ ...prev, category }));
   };
 
+  const handleOcrProductCapture = async (dataUrl: string) => {
+    setShowOcrCapture(false);
+    setIsScanningOcr(true);
+    try {
+      const { base64Data, mimeType } = stripBase64Prefix(dataUrl);
+      const response = await AiAPI.scanProductLabel(base64Data, mimeType);
+
+      if (response && response.success && response.data) {
+        const data = response.data;
+        setFormData(prev => {
+          const next = { ...prev };
+          if (data.productName) {
+            next.name = data.productName;
+          }
+          if (data.barcode && !next.barcode) {
+            next.barcode = data.barcode;
+          } else if (data.barcode && next.barcode && data.barcode !== next.barcode) {
+            if (!next.additionalBarcodes.includes(data.barcode)) {
+              next.additionalBarcodes = [...next.additionalBarcodes, data.barcode];
+            }
+          }
+          if (data.expiryDate) {
+            next.expiryDate = data.expiryDate;
+          }
+          if (data.batchNumber) {
+            next.batchNo = data.batchNumber;
+          }
+          if (data.suggestedCategory) {
+            const match = CATEGORIES.find(
+              c => c.label.toLowerCase() === data.suggestedCategory?.toLowerCase()
+            );
+            if (match) {
+              next.category = match.label;
+            }
+          }
+          if (!next.imageUrl) {
+            next.imageUrl = dataUrl;
+          }
+          return next;
+        });
+        notify.success('تم استخراج بيانات عبوة المنتج والصلاحية بنجاح عبر OCR');
+      } else {
+        notify.error(response?.error || 'تعذر التعرف على بيانات العبوة، يرجى المحاولة بصورة أوضح');
+      }
+    } catch (err) {
+      logger.error('Product label OCR scan failed:', err);
+      notify.error('حدث خطأ أثناء مسح عبوة المنتج بالذكاء الاصطناعي');
+    } finally {
+      setIsScanningOcr(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
@@ -876,13 +932,29 @@ export function ProductForm({
               <div className="space-y-5">
                 {/* ── Section 1: المعلومات الأساسية ── */}
                 <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
-                    <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center text-sm font-black">
-                      1
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-50 dark:border-slate-800/80">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center text-sm font-black">
+                        1
+                      </div>
+                      <h3 className="font-bold text-slate-800 dark:text-slate-100">
+                        المعلومات الأساسية
+                      </h3>
                     </div>
-                    <h3 className="font-bold text-slate-800 dark:text-slate-100">
-                      المعلومات الأساسية
-                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowOcrCapture(true)}
+                      disabled={isScanningOcr}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white font-bold text-xs shadow-sm transition-all active:scale-95 disabled:opacity-50"
+                      title="مسح وتصوير عبوة المنتج بالذكاء الاصطناعي لاستخراج الاسم والباركود وتاريخ الصلاحية"
+                    >
+                      {isScanningOcr ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isScanningOcr ? 'جارٍ تحليل العبوة...' : 'مسح العبوة (OCR)'}</span>
+                    </button>
                   </div>
 
                   {/* اسم المنتج */}
@@ -1647,6 +1719,35 @@ export function ProductForm({
             </button>
           </div>
         </motion.div>
+
+        {showOcrCapture && (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+            dir="rtl"
+          >
+            <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-6 border border-slate-200 dark:border-slate-800 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                <h3 className="font-black text-slate-800 dark:text-slate-100 text-base">
+                  مسح عبوة المنتج بالذكاء الاصطناعي (OCR)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowOcrCapture(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <UnifiedCameraCapture
+                onCapture={handleOcrProductCapture}
+                onCancel={() => setShowOcrCapture(false)}
+                title="تصوير عبوة المنتج أو ملصق الباركود"
+                description="وجه الكاميرا بوضوح نحو ملصق العبوة أو الباركود وتاريخ الصلاحية لاستخراج البيانات تلقائياً"
+                acceptPdf={false}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </AnimatePresence>
   );

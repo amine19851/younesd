@@ -112,7 +112,7 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
     );
 
     expect(screen.getByText('مسح وصولات وفواتير الشراء بالذكاء الاصطناعي')).toBeInTheDocument();
-    expect(screen.getByText('التقاط صورة فورية بالكاميرا')).toBeInTheDocument();
+    expect(screen.getAllByText(/كاميرا الويب/i).length).toBeGreaterThan(0);
     expect(screen.getByText('تجربة وصل تسليم افتراضي (Demo Bon)')).toBeInTheDocument();
   });
 
@@ -251,6 +251,9 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
     window.FileReader = MockFileReader as unknown as typeof FileReader;
 
     fireEvent.change(fileInput, { target: { files: [file] } });
+
+    const confirmBtn = await screen.findByText('تأكيد وبدء المسح الذكي');
+    fireEvent.click(confirmBtn);
 
     await waitFor(() => {
       expect(AiAPI.scanInvoice).toHaveBeenCalledWith('mockBase64String', 'image/jpeg');
