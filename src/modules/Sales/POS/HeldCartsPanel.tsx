@@ -287,7 +287,7 @@ export default function HeldCartsPanel({
                           disabled={actioningId === cart.id}
                           onClick={() => executeResume(cart, 'merge')}
                           title="دمج أصناف هذه السلة مع السلة الحالية"
-                          className="rounded-xl bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-700 border border-indigo-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
+                          className="rounded-xl bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 px-2.5 py-1.5 text-xs font-bold transition-colors"
                         >
                           دمج
                         </button>
@@ -309,7 +309,7 @@ export default function HeldCartsPanel({
                     <button
                       disabled={actioningId === cart.id}
                       onClick={() => handleCancel(cart.id)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed text-rose-600 border border-rose-200 px-2.5 py-1.5 text-xs font-bold transition-colors"
+                      className="inline-flex items-center gap-1 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-50 disabled:cursor-not-allowed text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800 px-2.5 py-1.5 text-xs font-bold transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>إلغاء</span>

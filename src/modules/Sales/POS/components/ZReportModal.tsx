@@ -199,16 +199,18 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
       className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-3 sm:p-4"
       dir="rtl"
     >
-      <div className="bg-white rounded-3xl w-full max-w-xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden pos-modal-container border border-slate-100">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden pos-modal-container border border-slate-100 dark:border-slate-800">
         {/* Header */}
-        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 shrink-0 bg-slate-50/50">
+        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 shrink-0 bg-slate-50/50 dark:bg-slate-800/50">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shadow-sm">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shadow-sm">
               <Receipt size={20} />
             </div>
             <div>
-              <h2 className="text-xl font-black text-slate-800">تقرير إغلاق الوردية (Z-Report)</h2>
-              <p className="text-xs text-slate-500 font-bold">
+              <h2 className="text-xl font-black text-slate-800 dark:text-white">
+                تقرير إغلاق الوردية (Z-Report)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">
                 موازنة الدرج اليومي وحساب الفائدة الصافية
               </p>
             </div>
@@ -217,76 +219,110 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
             type="button"
             aria-label="إغلاق"
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
           >
             <X size={18} />
           </button>
         </div>
 
         {/* Content */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-5 custom-scrollbar">
+        <div className="p-4 sm:p-6 overflow-y-auto space-y-5 custom-scrollbar text-slate-800 dark:text-slate-100">
           {/* Printable Area */}
-          <div ref={printRef} className="space-y-5">
+          <div ref={printRef} className="space-y-5 print:bg-white print:text-black">
             {/* Store Header Info */}
-            <div className="text-center space-y-1 border-b-2 border-dashed border-slate-200 pb-4">
-              <h1 className="text-xl font-black text-slate-900">{storeName}</h1>
-              {storeAddress && <p className="text-xs text-slate-500">{storeAddress}</p>}
-              {storePhone && <p className="text-xs text-slate-500">{storePhone}</p>}
-              <div className="inline-block px-3 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-bold mt-1">
+            <div className="text-center space-y-1 border-b-2 border-dashed border-slate-200 dark:border-slate-700 print:border-black pb-4">
+              <h1 className="text-xl font-black text-slate-900 dark:text-white print:text-black">
+                {storeName}
+              </h1>
+              {storeAddress && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 print:text-black">
+                  {storeAddress}
+                </p>
+              )}
+              {storePhone && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 print:text-black">
+                  {storePhone}
+                </p>
+              )}
+              <div className="inline-block px-3 py-1 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 print:bg-white print:text-black print:border print:border-black rounded-full text-xs font-bold mt-1">
                 تقرير الوردية والحساب اليومي (Z-Report)
               </div>
-              <div className="mt-3 text-xs text-slate-600 space-y-0.5 bg-slate-50 p-3 rounded-xl border border-slate-100">
+              <div className="mt-3 text-xs text-slate-600 dark:text-slate-300 print:text-black space-y-0.5 bg-slate-50 dark:bg-slate-800/60 print:bg-white p-3 rounded-xl border border-slate-100 dark:border-slate-700 print:border-black">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">الكاشير:</span>
-                  <span className="font-bold text-slate-800">{zReport.cashier}</span>
+                  <span className="text-slate-500 dark:text-slate-400 print:text-black">
+                    الكاشير:
+                  </span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 print:text-black">
+                    {zReport.cashier}
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">معرف الوردية:</span>
-                  <span className="font-mono font-bold text-slate-800">
+                  <span className="text-slate-500 dark:text-slate-400 print:text-black">
+                    معرف الوردية:
+                  </span>
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-100 print:text-black">
                     {zReport.shiftId.slice(0, 8).toUpperCase()}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">وقت الفتح:</span>
+                  <span className="text-slate-500 dark:text-slate-400 print:text-black">
+                    وقت الفتح:
+                  </span>
                   <span className="font-bold">{formatDate(zReport.openedAt)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">وقت الإغلاق:</span>
+                  <span className="text-slate-500 dark:text-slate-400 print:text-black">
+                    وقت الإغلاق:
+                  </span>
                   <span className="font-bold">{formatDate(zReport.closedAt)}</span>
                 </div>
-                <div className="flex justify-between border-t border-slate-200 pt-1 mt-1">
-                  <span className="text-slate-500">عدد الفواتير المنفذة:</span>
-                  <span className="font-black text-indigo-600">{zReport.salesCount} فاتورة</span>
+                <div className="flex justify-between border-t border-slate-200 dark:border-slate-700 print:border-black pt-1 mt-1">
+                  <span className="text-slate-500 dark:text-slate-400 print:text-black">
+                    عدد الفواتير المنفذة:
+                  </span>
+                  <span className="font-black text-indigo-600 dark:text-indigo-400 print:text-black">
+                    {zReport.salesCount} فاتورة
+                  </span>
                 </div>
               </div>
             </div>
 
             {/* بطاقة 1: موازنة صندوق الدرج الحسابية (Réconciliation de Caisse) */}
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
-                <h3 className="font-black text-sm text-slate-800 flex items-center gap-1.5">
-                  <Wallet size={16} className="text-indigo-600" />
+            <div className="bg-slate-50 dark:bg-slate-800/60 print:bg-white p-4 rounded-2xl border border-slate-200 dark:border-slate-700 print:border-black space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-700 print:border-black pb-2">
+                <h3 className="font-black text-sm text-slate-800 dark:text-slate-100 print:text-black flex items-center gap-1.5">
+                  <Wallet
+                    size={16}
+                    className="text-indigo-600 dark:text-indigo-400 print:text-black"
+                  />
                   <span>موازنة الدرج النقدي (Réconciliation du Tiroir)</span>
                 </h3>
-                <span className="text-[11px] font-bold text-slate-500">حركة النقدية الفعلية</span>
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 print:text-black">
+                  حركة النقدية الفعلية
+                </span>
               </div>
 
               <div className="space-y-2 text-xs">
                 {/* رصيد الافتتاح */}
-                <div className="flex justify-between items-center py-1 border-b border-slate-100">
-                  <span className="text-slate-600 font-bold">رصيد البداية (Fond de caisse):</span>
-                  <span className="font-mono font-bold text-slate-900">
+                <div className="flex justify-between items-center py-1 border-b border-slate-100 dark:border-slate-700/60 print:border-black">
+                  <span className="text-slate-600 dark:text-slate-300 print:text-black font-bold">
+                    رصيد البداية (Fond de caisse):
+                  </span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100 print:text-black">
                     {formatDZD(b.openingCashCents)}
                   </span>
                 </div>
 
                 {/* المبيعات النقدية */}
                 <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-600 flex items-center gap-1">
-                    <ArrowDownLeft size={13} className="text-emerald-600" />
+                  <span className="text-slate-600 dark:text-slate-300 print:text-black flex items-center gap-1">
+                    <ArrowDownLeft
+                      size={13}
+                      className="text-emerald-600 dark:text-emerald-400 print:text-black"
+                    />
                     <span>(+) مبيعات نقدية مقبوضة:</span>
                   </span>
-                  <span className="font-mono font-bold text-emerald-600">
+                  <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 print:text-black">
                     +{formatDZD(b.cashSalesCents)}
                   </span>
                 </div>
@@ -294,11 +330,14 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
                 {/* سداد ديون الزبائن نقداً */}
                 {b.customerPaymentsCents > 0 && (
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-slate-600 flex items-center gap-1">
-                      <ArrowDownLeft size={13} className="text-emerald-600" />
+                    <span className="text-slate-600 dark:text-slate-300 print:text-black flex items-center gap-1">
+                      <ArrowDownLeft
+                        size={13}
+                        className="text-emerald-600 dark:text-emerald-400 print:text-black"
+                      />
                       <span>(+) تحصيل ديون الزبائن (كريدي):</span>
                     </span>
-                    <span className="font-mono font-bold text-emerald-600">
+                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 print:text-black">
                       +{formatDZD(b.customerPaymentsCents)}
                     </span>
                   </div>
@@ -307,11 +346,14 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
                 {/* إيداعات نقدية إضافية */}
                 {b.cashInEventsCents > 0 && (
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-slate-600 flex items-center gap-1">
-                      <ArrowDownLeft size={13} className="text-emerald-600" />
+                    <span className="text-slate-600 dark:text-slate-300 print:text-black flex items-center gap-1">
+                      <ArrowDownLeft
+                        size={13}
+                        className="text-emerald-600 dark:text-emerald-400 print:text-black"
+                      />
                       <span>(+) إيداعات نقدية بالصندوق:</span>
                     </span>
-                    <span className="font-mono font-bold text-emerald-600">
+                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 print:text-black">
                       +{formatDZD(b.cashInEventsCents)}
                     </span>
                   </div>
@@ -320,11 +362,14 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
                 {/* مصاريف ونثريات */}
                 {b.expensesCents > 0 && (
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-slate-600 flex items-center gap-1">
-                      <ArrowUpRight size={13} className="text-rose-500" />
+                    <span className="text-slate-600 dark:text-slate-300 print:text-black flex items-center gap-1">
+                      <ArrowUpRight
+                        size={13}
+                        className="text-rose-500 dark:text-rose-400 print:text-black"
+                      />
                       <span>(-) مصاريف ونثريات الصندوق:</span>
                     </span>
-                    <span className="font-mono font-bold text-rose-600">
+                    <span className="font-mono font-bold text-rose-600 dark:text-rose-400 print:text-black">
                       -{formatDZD(b.expensesCents)}
                     </span>
                   </div>
@@ -332,12 +377,15 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
 
                 {/* دفعات الموردين من الصندوق */}
                 {b.supplierPaymentsCents > 0 && (
-                  <div className="flex justify-between items-center py-1 bg-amber-50/60 p-1.5 rounded-lg border border-amber-200/60">
-                    <span className="text-amber-900 font-bold flex items-center gap-1">
-                      <Truck size={13} className="text-amber-600" />
+                  <div className="flex justify-between items-center py-1 bg-amber-50/60 dark:bg-amber-950/30 print:bg-white p-1.5 rounded-lg border border-amber-200/60 dark:border-amber-800/60 print:border-black">
+                    <span className="text-amber-900 dark:text-amber-200 print:text-black font-bold flex items-center gap-1">
+                      <Truck
+                        size={13}
+                        className="text-amber-600 dark:text-amber-400 print:text-black"
+                      />
                       <span>(-) سحب دفعات الموردين (Décaissements):</span>
                     </span>
-                    <span className="font-mono font-black text-amber-800">
+                    <span className="font-mono font-black text-amber-800 dark:text-amber-300 print:text-black">
                       -{formatDZD(b.supplierPaymentsCents)}
                     </span>
                   </div>
@@ -346,49 +394,63 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
                 {/* مرجوعات نقدية */}
                 {b.cashReturnsCents > 0 && (
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-slate-600 flex items-center gap-1">
-                      <ArrowUpRight size={13} className="text-rose-500" />
+                    <span className="text-slate-600 dark:text-slate-300 print:text-black flex items-center gap-1">
+                      <ArrowUpRight
+                        size={13}
+                        className="text-rose-500 dark:text-rose-400 print:text-black"
+                      />
                       <span>(-) مرجوعات مبيعات نقدية للزبائن:</span>
                     </span>
-                    <span className="font-mono font-bold text-rose-600">
+                    <span className="font-mono font-bold text-rose-600 dark:text-rose-400 print:text-black">
                       -{formatDZD(b.cashReturnsCents)}
                     </span>
                   </div>
                 )}
 
                 {/* النقد المتوقع */}
-                <div className="border-t-2 border-slate-200 pt-2 flex justify-between items-center">
-                  <span className="font-black text-slate-800">المبلغ النظري المتوقع بالدرج:</span>
-                  <span className="font-mono font-black text-slate-900 text-sm">
+                <div className="border-t-2 border-slate-200 dark:border-slate-700 print:border-black pt-2 flex justify-between items-center">
+                  <span className="font-black text-slate-800 dark:text-slate-100 print:text-black">
+                    المبلغ النظري المتوقع بالدرج:
+                  </span>
+                  <span className="font-mono font-black text-slate-900 dark:text-white print:text-black text-sm">
                     {formatDZD(zReport.expectedCashCents)}
                   </span>
                 </div>
 
                 {/* النقد الفعلي المدخل */}
-                <div className="flex justify-between items-center py-1 bg-white p-2 rounded-xl border border-slate-200">
-                  <span className="font-bold text-slate-700">النقد الفعلي المحسوب (الجرد):</span>
-                  <span className="font-mono font-black text-slate-900 text-sm">
+                <div className="flex justify-between items-center py-1 bg-white dark:bg-slate-800 print:bg-white p-2 rounded-xl border border-slate-200 dark:border-slate-700 print:border-black">
+                  <span className="font-bold text-slate-700 dark:text-slate-200 print:text-black">
+                    النقد الفعلي المحسوب (الجرد):
+                  </span>
+                  <span className="font-mono font-black text-slate-900 dark:text-white print:text-black text-sm">
                     {formatDZD(zReport.closingCashCents)}
                   </span>
                 </div>
 
                 {/* شارة الفارق */}
                 <div
-                  className={`flex justify-between items-center p-3 rounded-xl border ${
+                  className={`flex justify-between items-center p-3 rounded-xl border print:border-black ${
                     isShortage
-                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 print:bg-white print:text-black'
                       : isOverage
-                        ? 'bg-amber-50 border-amber-200 text-amber-800'
-                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 print:bg-white print:text-black'
+                        : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 print:bg-white print:text-black'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 font-bold">
                     {isShortage ? (
-                      <AlertCircle size={16} className="text-rose-600" />
+                      <AlertCircle
+                        size={16}
+                        className="text-rose-600 dark:text-rose-400 print:text-black"
+                      />
                     ) : (
                       <CheckCircle2
                         size={16}
-                        className={isOverage ? 'text-amber-600' : 'text-emerald-600'}
+                        className={
+                          isOverage
+                            ? 'text-amber-600 dark:text-amber-400 print:text-black'
+                            : 'text-emerald-600 dark:text-emerald-400 print:text-black'
+                        }
                       />
                     )}
                     <span>
@@ -408,68 +470,78 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
 
             {/* بطاقة 2: الفائدة الصافية لليوم (Bénéfice Net du Jour) */}
             {p ? (
-              <div className="bg-gradient-to-br from-indigo-50/80 to-slate-50 p-4 rounded-2xl border border-indigo-100 space-y-3">
-                <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
-                  <h3 className="font-black text-sm text-indigo-950 flex items-center gap-1.5">
-                    <TrendingUp size={16} className="text-indigo-600" />
+              <div className="bg-gradient-to-br from-indigo-50/80 to-slate-50 dark:from-slate-800/80 dark:to-slate-800/40 print:bg-white p-4 rounded-2xl border border-indigo-100 dark:border-slate-700 print:border-black space-y-3">
+                <div className="flex items-center justify-between border-b border-indigo-100 dark:border-slate-700 print:border-black pb-2">
+                  <h3 className="font-black text-sm text-indigo-950 dark:text-indigo-200 print:text-black flex items-center gap-1.5">
+                    <TrendingUp
+                      size={16}
+                      className="text-indigo-600 dark:text-indigo-400 print:text-black"
+                    />
                     <span>بطاقة الفائدة الصافية (Bénéfice Net)</span>
                   </h3>
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black">
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/80 print:bg-white text-indigo-800 dark:text-indigo-300 print:text-black print:border print:border-black text-[10px] font-black">
                     هامش صافي: {p.netMarginPercent}%
                   </span>
                 </div>
 
                 <div className="space-y-1.5 text-xs">
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-slate-600">إجمالي المبيعات الصافية (رقم الأعمال):</span>
-                    <span className="font-mono font-bold text-slate-900">
+                    <span className="text-slate-600 dark:text-slate-300 print:text-black">
+                      إجمالي المبيعات الصافية (رقم الأعمال):
+                    </span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100 print:text-black">
                       {formatDZD(p.revenueCents)}
                     </span>
                   </div>
 
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-slate-600">
+                    <span className="text-slate-600 dark:text-slate-300 print:text-black">
                       تكلفة البضاعة المباعة (سعر الشراء / COGS):
                     </span>
-                    <span className="font-mono font-bold text-slate-600">
+                    <span className="font-mono font-bold text-slate-600 dark:text-slate-400 print:text-black">
                       -{formatDZD(p.cogsCents)}
                     </span>
                   </div>
 
-                  <div className="flex justify-between items-center py-1 border-t border-indigo-100/70 pt-1.5">
-                    <span className="text-indigo-900 font-bold">
+                  <div className="flex justify-between items-center py-1 border-t border-indigo-100/70 dark:border-slate-700 print:border-black pt-1.5">
+                    <span className="text-indigo-900 dark:text-indigo-300 print:text-black font-bold">
                       مجمل الربح الخام (Marge Brute):
                     </span>
-                    <span className="font-mono font-black text-indigo-700">
+                    <span className="font-mono font-black text-indigo-700 dark:text-indigo-400 print:text-black">
                       +{formatDZD(p.grossProfitCents)}
                     </span>
                   </div>
 
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-slate-600">مصاريف ونثريات الوردية المدفوعة:</span>
-                    <span className="font-mono font-bold text-rose-600">
+                    <span className="text-slate-600 dark:text-slate-300 print:text-black">
+                      مصاريف ونثريات الوردية المدفوعة:
+                    </span>
+                    <span className="font-mono font-bold text-rose-600 dark:text-rose-400 print:text-black">
                       -{formatDZD(p.expensesCents)}
                     </span>
                   </div>
 
                   {/* صافي الفائدة النهائي */}
-                  <div className="mt-2 p-3 bg-emerald-500 text-white rounded-xl flex justify-between items-center shadow-md shadow-emerald-500/20">
+                  <div className="mt-2 p-3 bg-emerald-500 print:bg-white text-white print:text-black print:border-2 print:border-black rounded-xl flex justify-between items-center shadow-md shadow-emerald-500/20 print:shadow-none">
                     <div>
-                      <div className="text-[11px] font-bold text-emerald-100">
+                      <div className="text-[11px] font-bold text-emerald-100 print:text-black">
                         صافي الفائدة النهائي للوردية (Bénéfice Net)
                       </div>
-                      <div className="text-xs text-emerald-100">
+                      <div className="text-xs text-emerald-100 print:text-black">
                         بعد خصم تكلفة السلعة وكافة المصاريف
                       </div>
                     </div>
-                    <div className="font-mono font-black text-lg text-white" dir="ltr">
+                    <div
+                      className="font-mono font-black text-lg text-white print:text-black"
+                      dir="ltr"
+                    >
                       {formatDZD(p.netProfitCents)}
                     </div>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
+              <div className="bg-slate-50 dark:bg-slate-800/60 print:bg-white p-4 rounded-2xl border border-slate-200 dark:border-slate-700 print:border-black text-xs text-slate-500 dark:text-slate-400 print:text-black flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <TrendingUp size={16} className="text-slate-400" />
                   <span>بيانات الربحية وتكلفة البضاعة غير متوفرة لهذه الوردية</span>
@@ -480,17 +552,17 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
               </div>
             )}
 
-            <div className="text-center text-[11px] text-slate-400 pt-3 border-t border-slate-100">
+            <div className="text-center text-[11px] text-slate-400 dark:text-slate-500 print:text-black pt-3 border-t border-slate-100 dark:border-slate-800 print:border-black">
               <p>تم إغلاق الوردية واعتماد التسوية المحاسبية بنجاح - SuperPOS</p>
             </div>
           </div>
         </div>
 
         {/* Footer Actions */}
-        <div className="p-4 sm:p-5 border-t border-slate-100 bg-slate-50 flex gap-3 rounded-b-3xl shrink-0">
+        <div className="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 flex gap-3 rounded-b-3xl shrink-0">
           <button
             onClick={handlePrint}
-            className="flex-1 bg-slate-900 hover:bg-black text-white font-black h-12 sm:h-13 rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-slate-900/20 text-sm"
+            className="flex-1 bg-slate-900 hover:bg-black dark:bg-indigo-600 dark:hover:bg-indigo-700 text-white font-black h-12 sm:h-13 rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-slate-900/20 text-sm"
           >
             <Printer size={18} />
             <span>طباعة التقرير (Print Z-Report)</span>
@@ -506,7 +578,7 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
           </button>
           <button
             onClick={onClose}
-            className="px-6 bg-white border border-slate-200 text-slate-700 font-bold h-12 sm:h-13 rounded-2xl hover:bg-slate-100 transition-all active:scale-[0.98] text-sm"
+            className="px-6 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold h-12 sm:h-13 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-700 transition-all active:scale-[0.98] text-sm"
           >
             إنهاء
           </button>

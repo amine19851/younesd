@@ -111,11 +111,13 @@ const CartItemRow = React.memo(
               className="hover:text-indigo-600 hover:underline font-mono tabular-nums inline-flex items-center gap-1 font-bold"
             >
               {item.sellPrice && itemPrice !== toInt(item.sellPrice) && (
-                <span className="line-through text-slate-400 text-[11px]">
+                <span className="line-through text-slate-400 dark:text-slate-500 text-[11px]">
                   {formatDZDPlain(toInt(item.sellPrice))}
                 </span>
               )}
-              <span className="text-slate-700">{formatDZDPlain(itemPrice)} دج</span>
+              <span className="text-slate-700 dark:text-slate-300">
+                {formatDZDPlain(itemPrice)} دج
+              </span>
             </button>
             {toggleItemPriceMode && (
               <button
@@ -133,12 +135,12 @@ const CartItemRow = React.memo(
                 aria-label={`تبديل وضع السعر لـ ${item.name}`}
                 className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
                   item.isWholesale
-                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                    ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-700'
                     : item.isSemiWholesale
-                      ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                      ? 'bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-700'
                       : item.isManualPrice
-                        ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                        : 'bg-slate-200/70 text-slate-600 hover:bg-slate-300'
+                        ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-700'
+                        : 'bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600'
                 }`}
               >
                 {item.isWholesale
