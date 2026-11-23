@@ -10,10 +10,12 @@ import {
   Truck,
   CheckCircle2,
   AlertCircle,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useStore } from '../../../../store/useStore';
 import { escapeHtml } from '../../../../shared/utils/escapeHtml';
 import { notify } from '../../../../shared/notify';
+import { exportShiftZReportToCsv } from '../utils/exportShiftZReportCsv';
 
 export interface ZReportBreakdown {
   openingCashCents: number;
@@ -492,6 +494,15 @@ export const ZReportModal = ({ isOpen, onClose, zReport }: ZReportModalProps) =>
           >
             <Printer size={18} />
             <span>طباعة التقرير (Print Z-Report)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => exportShiftZReportToCsv(zReport, storeName)}
+            className="px-4 sm:px-5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-12 sm:h-13 rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-md shadow-emerald-600/20 text-sm"
+            title="تصدير تقرير الوردية كملف CSV محاسبي مؤمن"
+          >
+            <FileSpreadsheet size={18} />
+            <span>تصدير CSV</span>
           </button>
           <button
             onClick={onClose}
