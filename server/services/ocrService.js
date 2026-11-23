@@ -3,9 +3,13 @@
 // Multi-Touchpoint Vision & Intelligent Extraction Engine
 // ==========================================
 
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { db } = require('../db');
 const { GEMINI_API_KEY } = require('../config/env');
+const { uploadsDir } = require('../config/paths');
 const { getGeminiModelName, trackAiUsage } = require('./aiService');
 
 // Verified official models for high resilience fallback chain
@@ -184,6 +188,63 @@ function enrichItemsAndValidateMath(rawProducts, meta = {}) {
 }
 
 /**
+ * Matches an extracted raw supplier name against the database.
+ * Order of matching: supplier_aliases -> Exact suppliers (name/company) -> Fuzzy suppliers.
+ */
+function matchSupplier(rawSupplierName) {
+  if (!rawSupplierName || typeof rawSupplierName !== 'string') return null;
+  const clean = rawSupplierName.trim();
+  if (clean.length === 0) return null;
+
+  try {
+    // 1. Alias match
+    const aliasStmt = db.prepare(`
+      SELECT s.id, s.name, s.company, s.phone, s.balanceCents
+      FROM supplier_aliases a
+      JOIN suppliers s ON a.internal_supplier_id = s.id
+      WHERE a.raw_supplier_name = ? COLLATE NOCASE
+      LIMIT 1
+    `);
+    const aliasMatch = aliasStmt.get(clean);
+    if (aliasMatch) {
+      return { ...aliasMatch, matchType: 'alias' };
+    }
+
+    // 2. Exact match on name or company
+    const exactStmt = db.prepare(`
+      SELECT id, name, company, phone, balanceCents
+      FROM suppliers
+      WHERE name = ? COLLATE NOCASE OR company = ? COLLATE NOCASE
+      LIMIT 1
+    `);
+    const exactMatch = exactStmt.get(clean, clean);
+    if (exactMatch) {
+      return { ...exactMatch, matchType: 'exact' };
+    }
+
+    // 3. Fuzzy search
+    const words = clean.split(/\s+/).filter(Boolean);
+    const searchPattern = words.length > 1 ? `%${words[0]} ${words[1]}%` : `%${words[0] || ''}%`;
+    const fuzzyStmt = db.prepare(`
+      SELECT id, name, company, phone, balanceCents
+      FROM suppliers
+      WHERE name LIKE ? OR company LIKE ?
+      LIMIT 1
+    `);
+    const fuzzyMatch = words.length > 0 ? fuzzyStmt.get(searchPattern, searchPattern) : null;
+    if (fuzzyMatch) {
+      return { ...fuzzyMatch, matchType: 'fuzzy' };
+    }
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn('Supplier matching error:', clean, err);
+    }
+  }
+
+  return null;
+}
+
+/**
  * Persists an item alias mapping in the database to power continuous self-learning.
  */
 function saveItemAlias(supplierItemName, internalProductId) {
@@ -195,6 +256,21 @@ function saveItemAlias(supplierItemName, internalProductId) {
     'INSERT OR IGNORE INTO item_aliases (supplier_item_name, internal_product_id) VALUES (?, ?)'
   );
   const info = insertAlias.run(cleanName, internalProductId);
+  return { success: true, changes: info.changes };
+}
+
+/**
+ * Persists a supplier alias mapping in the database to power continuous self-learning.
+ */
+function saveSupplierAlias(rawSupplierName, internalSupplierId) {
+  if (!rawSupplierName || !internalSupplierId) {
+    throw new Error('rawSupplierName and internalSupplierId are required');
+  }
+  const cleanName = String(rawSupplierName).trim();
+  const insertAlias = db.prepare(
+    'INSERT OR IGNORE INTO supplier_aliases (raw_supplier_name, internal_supplier_id) VALUES (?, ?)'
+  );
+  const info = insertAlias.run(cleanName, String(internalSupplierId).trim());
   return { success: true, changes: info.changes };
 }
 
@@ -297,11 +373,315 @@ Return ONLY valid JSON. Nothing else.`;
 
   const enrichedResult = enrichItemsAndValidateMath(parsedData.products, parsedData.meta);
 
+  // Auto-match supplier if available
+  if (enrichedResult.meta?.supplierName) {
+    const matched = matchSupplier(enrichedResult.meta.supplierName);
+    if (matched) {
+      enrichedResult.meta.matchedSupplier = matched;
+    }
+  }
+
   return {
     success: true,
     meta: enrichedResult.meta,
     products: enrichedResult.products,
     status: 'draft',
+    usedModel,
+  };
+}
+
+/**
+ * Scans an expense receipt / utility bill (Sonelgaz, Rent, Fuel, Maintenance, etc.).
+ */
+async function scanExpenseReceipt({ image, mimeType, customApiKey }) {
+  if (!image) {
+    throw new Error('لا توجد صورة لمسح إيصال المصروف.');
+  }
+
+  const apiKey = customApiKey || getActiveApiKey();
+  if (!apiKey) {
+    const error = new Error('لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.');
+    error.status = 401;
+    throw error;
+  }
+
+  const dynamicGenAI = new GoogleGenerativeAI(apiKey);
+  const fallbackModels = getValidFallbackModels();
+
+  trackAiUsage();
+
+  const prompt = `You are an expert OCR accountant specialized in Algerian commercial receipts and utility invoices (Sonelgaz, Rent, Fuel, Maintenance, Telecom, Office Supplies, Salaries).
+Extract the expense receipt details from the image.
+Return a strict JSON object with this exact structure:
+{
+  "recipient": "String or empty",
+  "date": "YYYY-MM-DD or empty",
+  "amount": Number (total amount paid in DZD),
+  "category": "String (one of: فواتير وخدمات, إيجار, وقود ومواصلات, صيانة ونظافة, رواتب ومكافآت, أدوات ومستلزمات, مصاريف عامة)",
+  "invoiceNumber": "String or empty",
+  "notes": "String brief summary or description"
+}
+Return ONLY valid JSON. Nothing else.`;
+
+  const imagePart = {
+    inlineData: {
+      data: image,
+      mimeType: mimeType || 'image/jpeg',
+    },
+  };
+
+  let result;
+  let lastError;
+  let usedModel;
+
+  for (const m of fallbackModels) {
+    try {
+      const model = dynamicGenAI.getGenerativeModel({
+        model: m,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'object',
+            properties: {
+              recipient: { type: 'string' },
+              date: { type: 'string' },
+              amount: { type: 'number' },
+              category: { type: 'string' },
+              invoiceNumber: { type: 'string' },
+              notes: { type: 'string' },
+            },
+          },
+        },
+      });
+
+      result = await model.generateContent([prompt, imagePart]);
+      usedModel = m;
+      break;
+    } catch (e) {
+      lastError = e;
+    }
+  }
+
+  if (!result) {
+    const error = new Error('فشل مسح إيصال المصروف.');
+    error.details = lastError?.message;
+    throw error;
+  }
+
+  const cleanJson = result.response
+    .text()
+    .replace(/```json/g, '')
+    .replace(/```/g, '')
+    .trim();
+
+  const parsed = JSON.parse(cleanJson);
+  const rawAmount = Number(parsed.amount) || 0;
+  // Whole Dinar parity: round amount to nearest integer
+  const cleanAmount = Math.max(0, Math.round(rawAmount));
+
+  return {
+    success: true,
+    data: {
+      recipient: String(parsed.recipient || '').trim(),
+      date: parsed.date || new Date().toISOString().split('T')[0],
+      amount: cleanAmount,
+      category: parsed.category || 'مصاريف عامة',
+      invoiceNumber: String(parsed.invoiceNumber || '').trim(),
+      notes: String(parsed.notes || '').trim(),
+    },
+    usedModel,
+  };
+}
+
+/**
+ * Scans a product label / packaging (commercial goods, barcode, expiry, batch).
+ */
+async function scanProductLabel({ image, mimeType, customApiKey }) {
+  if (!image) {
+    throw new Error('لا توجد صورة لمسح ملصق المنتج.');
+  }
+
+  const apiKey = customApiKey || getActiveApiKey();
+  if (!apiKey) {
+    const error = new Error('لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.');
+    error.status = 401;
+    throw error;
+  }
+
+  const dynamicGenAI = new GoogleGenerativeAI(apiKey);
+  const fallbackModels = getValidFallbackModels();
+
+  trackAiUsage();
+
+  const prompt = `You are an expert product cataloger.
+Extract product packaging details from this item label image (commercial food, beverage, cosmetics, household items).
+Return a strict JSON object with this exact structure:
+{
+  "productName": "String in Arabic or French as printed",
+  "barcode": "String (EAN-13, UPC, or null if not readable)",
+  "expiryDate": "YYYY-MM-DD or null",
+  "batchNumber": "String or null",
+  "netWeightOrVolume": "String (e.g. 500g, 1L, 250ml or null)",
+  "suggestedCategory": "String (e.g. مواد غذائية, مشروبات, تنظيف, عناية شخصية, عام)"
+}
+Return ONLY valid JSON. Nothing else.`;
+
+  const imagePart = {
+    inlineData: {
+      data: image,
+      mimeType: mimeType || 'image/jpeg',
+    },
+  };
+
+  let result;
+  let lastError;
+  let usedModel;
+
+  for (const m of fallbackModels) {
+    try {
+      const model = dynamicGenAI.getGenerativeModel({
+        model: m,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'object',
+            properties: {
+              productName: { type: 'string' },
+              barcode: { type: 'string', nullable: true },
+              expiryDate: { type: 'string', nullable: true },
+              batchNumber: { type: 'string', nullable: true },
+              netWeightOrVolume: { type: 'string', nullable: true },
+              suggestedCategory: { type: 'string' },
+            },
+          },
+        },
+      });
+
+      result = await model.generateContent([prompt, imagePart]);
+      usedModel = m;
+      break;
+    } catch (e) {
+      lastError = e;
+    }
+  }
+
+  if (!result) {
+    const error = new Error('فشل مسح ملصق المنتج.');
+    error.details = lastError?.message;
+    throw error;
+  }
+
+  const cleanJson = result.response
+    .text()
+    .replace(/```json/g, '')
+    .replace(/```/g, '')
+    .trim();
+
+  return {
+    success: true,
+    data: JSON.parse(cleanJson),
+    usedModel,
+  };
+}
+
+/**
+ * Scans a payment slip / transfer screenshot (BaridiMob, CCP, Bank Check).
+ */
+async function scanPaymentSlip({ image, mimeType, customApiKey }) {
+  if (!image) {
+    throw new Error('لا توجد صورة لمسح سند التحصيل.');
+  }
+
+  const apiKey = customApiKey || getActiveApiKey();
+  if (!apiKey) {
+    const error = new Error('لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.');
+    error.status = 401;
+    throw error;
+  }
+
+  const dynamicGenAI = new GoogleGenerativeAI(apiKey);
+  const fallbackModels = getValidFallbackModels();
+
+  trackAiUsage();
+
+  const prompt = `You are a financial auditor specialized in Algerian payment receipts (BaridiMob transfer screenshots, CCP receipt slips, Bank checks, Bank transfer vouchers).
+Extract payment slip details from this image.
+Return a strict JSON object with this exact structure:
+{
+  "transactionId": "String (transfer ID, reference number, check number or empty)",
+  "date": "YYYY-MM-DD or empty",
+  "amount": Number (transferred/paid amount in DZD),
+  "senderName": "String or empty",
+  "recipientAccount": "String or empty (e.g. RIP, CCP number, or BaridiMob account)",
+  "paymentMethod": "String (one of: BaridiMob, CCP, Chèque, Virement)"
+}
+Return ONLY valid JSON. Nothing else.`;
+
+  const imagePart = {
+    inlineData: {
+      data: image,
+      mimeType: mimeType || 'image/jpeg',
+    },
+  };
+
+  let result;
+  let lastError;
+  let usedModel;
+
+  for (const m of fallbackModels) {
+    try {
+      const model = dynamicGenAI.getGenerativeModel({
+        model: m,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'object',
+            properties: {
+              transactionId: { type: 'string' },
+              date: { type: 'string' },
+              amount: { type: 'number' },
+              senderName: { type: 'string' },
+              recipientAccount: { type: 'string' },
+              paymentMethod: { type: 'string' },
+            },
+          },
+        },
+      });
+
+      result = await model.generateContent([prompt, imagePart]);
+      usedModel = m;
+      break;
+    } catch (e) {
+      lastError = e;
+    }
+  }
+
+  if (!result) {
+    const error = new Error('فشل مسح سند التحصيل.');
+    error.details = lastError?.message;
+    throw error;
+  }
+
+  const cleanJson = result.response
+    .text()
+    .replace(/```json/g, '')
+    .replace(/```/g, '')
+    .trim();
+
+  const parsed = JSON.parse(cleanJson);
+  const rawAmount = Number(parsed.amount) || 0;
+  const cleanAmount = Math.max(0, Math.round(rawAmount));
+
+  return {
+    success: true,
+    data: {
+      transactionId: String(parsed.transactionId || '').trim(),
+      date: parsed.date || new Date().toISOString().split('T')[0],
+      amount: cleanAmount,
+      senderName: String(parsed.senderName || '').trim(),
+      recipientAccount: String(parsed.recipientAccount || '').trim(),
+      paymentMethod: parsed.paymentMethod || 'BaridiMob',
+    },
     usedModel,
   };
 }
@@ -378,12 +758,119 @@ If expiry date is not found or unreadable, return {"expiryDate": null, "batchNum
   return JSON.parse(jsonStr);
 }
 
+/**
+ * Saves a scanned digital document image to the filesystem and persists its audit record.
+ */
+function saveDocumentAttachment({ entityType, entityId, imageBase64, mimeType = 'image/jpeg' }) {
+  if (!entityType || !entityId || !imageBase64) {
+    throw new Error('entityType, entityId, and imageBase64 are required');
+  }
+
+  const rawBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+  const buffer = Buffer.from(rawBase64 || '', 'base64');
+  if (buffer.length === 0) {
+    throw new Error('بيانات الصورة غير صالحة.');
+  }
+
+  const fileHash = crypto.createHash('sha256').update(buffer).digest('hex');
+  const attachmentId = crypto.randomUUID();
+
+  // Determine file extension
+  let ext = 'jpg';
+  if (mimeType.includes('png')) ext = 'png';
+  else if (mimeType.includes('webp')) ext = 'webp';
+  else if (mimeType.includes('pdf')) ext = 'pdf';
+
+  const fileName = `${attachmentId}.${ext}`;
+  const targetDir = path.join(uploadsDir, 'attachments');
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+
+  const relativePath = path.join('attachments', fileName).replace(/\\/g, '/');
+  const fullPath = path.join(targetDir, fileName);
+
+  fs.writeFileSync(fullPath, buffer);
+
+  const insertStmt = db.prepare(`
+    INSERT INTO document_attachments (
+      id, entity_type, entity_id, file_path, file_hash, mime_type, file_size
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  insertStmt.run(
+    attachmentId,
+    String(entityType).trim(),
+    String(entityId).trim(),
+    relativePath,
+    fileHash,
+    mimeType,
+    buffer.length
+  );
+
+  return {
+    id: attachmentId,
+    entityType,
+    entityId,
+    filePath: relativePath,
+    fileHash,
+    fileSize: buffer.length,
+    mimeType,
+  };
+}
+
+/**
+ * Retrieves all digital attachments associated with a specific entity.
+ */
+function getDocumentAttachments(entityType, entityId) {
+  if (!entityType || !entityId) return [];
+  const stmt = db.prepare(`
+    SELECT id, entity_type, entity_id, file_path, file_hash, mime_type, file_size, created_at
+    FROM document_attachments
+    WHERE entity_type = ? AND entity_id = ?
+    ORDER BY created_at DESC
+  `);
+  return stmt.all(String(entityType).trim(), String(entityId).trim());
+}
+
+/**
+ * Deletes a digital attachment and cleans up its file on disk.
+ */
+function deleteDocumentAttachment(attachmentId) {
+  if (!attachmentId) return { success: false };
+  const getStmt = db.prepare('SELECT file_path FROM document_attachments WHERE id = ?');
+  const row = getStmt.get(attachmentId);
+  if (!row) return { success: false, error: 'المرفق غير موجود' };
+
+  try {
+    const fullPath = path.join(uploadsDir, row.file_path);
+    if (fs.existsSync(fullPath)) {
+      fs.unlinkSync(fullPath);
+    }
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn('Failed to delete attachment file from disk:', row.file_path, err);
+    }
+  }
+
+  db.prepare('DELETE FROM document_attachments WHERE id = ?').run(attachmentId);
+  return { success: true };
+}
+
 module.exports = {
   OFFICIAL_FALLBACK_MODELS,
   getActiveApiKey,
   getValidFallbackModels,
   enrichItemsAndValidateMath,
+  matchSupplier,
   saveItemAlias,
+  saveSupplierAlias,
   scanSupplierInvoice,
+  scanExpenseReceipt,
+  scanProductLabel,
+  scanPaymentSlip,
   extractExpiryDate,
+  saveDocumentAttachment,
+  getDocumentAttachments,
+  deleteDocumentAttachment,
 };

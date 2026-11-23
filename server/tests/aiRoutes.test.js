@@ -99,6 +99,21 @@ describe('AI Routes Hardening & Auth', () => {
     { method: 'POST', path: '/api/ocr/scan-invoice', body: { image: 'test' } }, // fixed body to image
     { method: 'GET', path: '/api/predictive-restock' },
     { method: 'POST', path: '/api/ocr/extract-date', body: { text: 'test' } },
+    { method: 'POST', path: '/api/ocr/scan-expense', body: { image: 'test' } },
+    { method: 'POST', path: '/api/ocr/scan-product-label', body: { image: 'test' } },
+    { method: 'POST', path: '/api/ocr/scan-payment-slip', body: { image: 'test' } },
+    {
+      method: 'POST',
+      path: '/api/ocr/save-supplier-alias',
+      body: { rawSupplierName: 'test', internalSupplierId: '1' },
+    },
+    {
+      method: 'POST',
+      path: '/api/ocr/attach-document',
+      body: { entityType: 'expense', entityId: '1', imageBase64: 'test' },
+    },
+    { method: 'GET', path: '/api/ocr/attachments/expense/1' },
+    { method: 'DELETE', path: '/api/ocr/attachments/1' },
     { method: 'POST', path: '/api/voice-command', body: { audioBase64: 'test' } },
     { method: 'POST', path: '/api/products/bulk-auto-categorize', body: { products: [] } },
     { method: 'GET', path: '/api/ai/financial-insights' },
