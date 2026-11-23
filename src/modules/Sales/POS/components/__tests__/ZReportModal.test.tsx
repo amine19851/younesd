@@ -83,4 +83,14 @@ describe('ZReportModal Component', () => {
     expect(mockDocumentWrite).toHaveBeenCalled();
     expect(mockPrint).toHaveBeenCalled();
   });
+
+  it('renders export CSV button and triggers export', () => {
+    const { getByText } = render(
+      <ZReportModal isOpen={true} onClose={vi.fn()} zReport={mockReport} />
+    );
+
+    const exportBtn = getByText('تصدير CSV');
+    expect(exportBtn).toBeTruthy();
+    expect(() => fireEvent.click(exportBtn)).not.toThrow();
+  });
 });
