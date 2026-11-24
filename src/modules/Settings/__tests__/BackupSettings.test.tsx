@@ -244,4 +244,40 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
       'النظام جاهز تماماً للتحديث الآمن'
     );
   });
+
+  it('Restore Database: shows info toast when electron is not present (browser mode)', () => {
+    delete (window as unknown as { electron?: unknown }).electron;
+    render(<BackupSettings />);
+
+    const restoreBtn = screen.getByTestId('restore-backup-btn');
+    fireEvent.click(restoreBtn);
+
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('تطبيق سطح المكتب'));
+  });
+
+  it('Restore Database: invokes selectBackupFile and restoreBackup in Electron environment', async () => {
+    const selectMock = vi.fn().mockResolvedValue('C:\\backups\\superpos-2026.db');
+    const restoreMock = vi.fn().mockResolvedValue({ success: true });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    (
+      window as unknown as {
+        electron: { selectBackupFile: typeof selectMock; restoreBackup: typeof restoreMock };
+      }
+    ).electron = {
+      selectBackupFile: selectMock,
+      restoreBackup: restoreMock,
+    };
+
+    render(<BackupSettings />);
+
+    const restoreBtn = screen.getByTestId('restore-backup-btn');
+    fireEvent.click(restoreBtn);
+
+    await waitFor(() => {
+      expect(selectMock).toHaveBeenCalled();
+      expect(restoreMock).toHaveBeenCalledWith('C:\\backups\\superpos-2026.db');
+      expect(toast.success).toHaveBeenCalledWith('تمت استعادة قاعدة البيانات بنجاح!');
+    });
+  });
 });

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Activity,
   Info,
+  Upload,
 } from 'lucide-react';
 import { SystemAPI, type PreUpdateCheckResponse } from '../../../api/client';
 import { useUnsentCount } from '../../../db/outbox';
@@ -101,6 +102,53 @@ export default function BackupSettings() {
     setTimeout(() => setCopiedPath(false), 2500);
   };
 
+  const [isRestoring, setIsRestoring] = useState(false);
+
+  const handleRestoreDatabase = async () => {
+    const electronApi = (
+      window as unknown as {
+        electron?: {
+          selectBackupFile?: () => Promise<string | null>;
+          restoreBackup?: (path: string) => Promise<{ success: boolean; error?: string }>;
+        };
+      }
+    ).electron;
+
+    if (
+      !electronApi ||
+      typeof electronApi.selectBackupFile !== 'function' ||
+      typeof electronApi.restoreBackup !== 'function'
+    ) {
+      toast.error(
+        'ميزة الاستعادة المباشرة بنقرة واحدة متاحة حصراً في تطبيق سطح المكتب (Desktop App). للاستعادة في بيئة المتصفح، يرجى استخدام التطبيق المكتبي أو تفعيل سطر الأوامر.'
+      );
+      return;
+    }
+
+    try {
+      const selectedFile = await electronApi.selectBackupFile();
+      if (!selectedFile) return;
+
+      const confirmed = window.confirm(
+        `تنبيه شديد الأهمية:\n\nهل أنت متأكد من استعادة قاعدة البيانات من الملف التالي؟\n${selectedFile}\n\nسيتم حفظ نسخة أمان تلقائية للبيانات الحالية، ثم استبدال قاعدة البيانات وإعادة تشغيل الخادم والواجهة.`
+      );
+      if (!confirmed) return;
+
+      setIsRestoring(true);
+      const res = await electronApi.restoreBackup(selectedFile);
+      if (res && res.success) {
+        toast.success('تمت استعادة قاعدة البيانات بنجاح!');
+      } else {
+        throw new Error(res?.error || 'فشلت عملية الاستعادة');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'فشلت استعادة النسخة الاحتياطية';
+      toast.error(msg);
+    } finally {
+      setIsRestoring(false);
+    }
+  };
+
   return (
     <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6" dir="rtl">
       <div className="mb-6 border-b border-slate-100 pb-4 flex justify-between items-start">
@@ -147,11 +195,11 @@ export default function BackupSettings() {
             </label>
 
             <div className="pt-4 border-t border-slate-100 flex flex-col gap-3">
-              <div>
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={handleManualBackup}
-                  disabled={isBackingUp}
+                  disabled={isBackingUp || isRestoring}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-sm font-bold rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isBackingUp ? (
@@ -160,6 +208,21 @@ export default function BackupSettings() {
                     <Download className="w-4 h-4" />
                   )}
                   {isBackingUp ? 'جاري إنشاء النسخة في الخادم...' : 'أخذ نسخة احتياطية الآن'}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="restore-backup-btn"
+                  onClick={handleRestoreDatabase}
+                  disabled={isRestoring || isBackingUp}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 text-sm font-bold rounded-lg transition-colors disabled:opacity-50 border border-amber-200"
+                >
+                  {isRestoring ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4 text-amber-600" />
+                  )}
+                  {isRestoring ? 'جاري الاستعادة...' : 'استعادة نسخة احتياطية (Restore)'}
                 </button>
               </div>
 

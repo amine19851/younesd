@@ -58,7 +58,7 @@ router.post('/auth/login', async (req, res) => {
       )
       .get(String(username).trim());
 
-    if (!user || user.is_active !== 1) {
+    if (!user || user.is_active !== 1 || !user.password_hash) {
       recordFailedAttempt(db, throttleKey, req.ip);
       return res.status(401).json({ error: 'invalid credentials' });
     }
@@ -67,6 +67,12 @@ router.post('/auth/login', async (req, res) => {
     if (!ok) {
       recordFailedAttempt(db, throttleKey, req.ip);
       return res.status(401).json({ error: 'invalid credentials' });
+    }
+
+    // Reject initial default password if system setup has already been completed
+    if (password === 'admin123' && user.must_change_credentials === 0) {
+      recordFailedAttempt(db, throttleKey, req.ip);
+      return res.status(401).json({ error: 'default credentials expired' });
     }
 
     clearAttempts(db, throttleKey, req.ip);

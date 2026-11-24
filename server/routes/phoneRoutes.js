@@ -191,7 +191,7 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
     const lowStock = products.filter(p => p.shopStock + p.warehouseStock <= 10).slice(0, 10);
     const stats = getLiveTickerData();
 
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+    const model = genAI.getGenerativeModel({ model: getGeminiModelName() });
     const prompt = `أنت الخبير المالي ومساعد المدير الذكي لمتجر YounesPOS. 
     قم بالإجابة على سؤال المدير التالي باللغة العربية بذكاء واختصار وبطريقة مهنية بناءً على بيانات المتجر الحالية:
     

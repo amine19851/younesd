@@ -13,7 +13,12 @@ const { uploadsDir } = require('../config/paths');
 const { getGeminiModelName, trackAiUsage } = require('./aiService');
 
 // Verified official models for high resilience fallback chain
-const OFFICIAL_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash-exp', 'gemini-1.5-flash'];
+const OFFICIAL_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash-exp',
+  'gemini-1.5-flash',
+];
 
 /**
  * Resolves the active Gemini API key from database settings or environment variables.
@@ -40,7 +45,7 @@ function getValidFallbackModels(preferredModel) {
   // Filter out invalid/fictional model names
   const isCandidateValid =
     candidate.length > 0 &&
-    !candidate.includes('3.5') &&
+    candidate !== 'gemini-3.5-flash' &&
     !candidate.includes('preview') &&
     !candidate.includes('latest');
 

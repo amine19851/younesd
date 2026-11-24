@@ -19,6 +19,8 @@ import ShiftsSettings from './pages/ShiftsSettings';
 import UsersSettings from './pages/UsersSettings';
 import BackupSettings from './pages/BackupSettings';
 import ImportCenterSettings from './pages/ImportCenterSettings';
+import AiSettings from './pages/AiSettings';
+import { Brain } from 'lucide-react';
 
 const NAV_ITEMS = [
   { id: 'profile', label: 'إعدادات المتجر', icon: Store },
@@ -27,6 +29,7 @@ const NAV_ITEMS = [
   { id: 'hardware', label: 'الأجهزة والطابعات', icon: Printer },
   { id: 'shifts', label: 'الورديات والصلاحيات', icon: Clock },
   { id: 'users', label: 'المستخدمون والصلاحيات', icon: Users },
+  { id: 'ai', label: 'الذكاء الاصطناعي و OCR', icon: Brain },
   { id: 'backup', label: 'النسخ الاحتياطي', icon: HardDrive },
   { id: 'import', label: 'مركز الاستيراد', icon: FileUp },
 ];
@@ -57,6 +60,8 @@ export function SettingsLayout() {
         return <ShiftsSettings />;
       case 'users':
         return <UsersSettings />;
+      case 'ai':
+        return <AiSettings />;
       case 'backup':
         return <BackupSettings />;
       case 'import':

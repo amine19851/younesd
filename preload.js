@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('electron', {
   setWindowMode: mode => {
     ipcRenderer.send('window:set-mode', String(mode));
   },
+  selectBackupFile: () => ipcRenderer.invoke('dialog:select-backup-file'),
+  restoreBackup: filePath => ipcRenderer.invoke('database:restore', filePath),
   // Basic environment info
   versions: {
     node: () => process.versions.node,

@@ -1,13 +1,40 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { GEMINI_API_KEY } = require('../config/env');
 const { db } = require('../db');
-const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
+
+function getGeminiApiKey() {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey');
+    if (row && row.value && row.value.trim().length > 0) {
+      return row.value.trim();
+    }
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn('Failed to read geminiApiKey from settings:', err);
+    }
+  }
+  return GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
+}
+
+function getGenAI() {
+  const key = getGeminiApiKey();
+  return new GoogleGenerativeAI(key || 'dummy-key');
+}
+
+const genAI = {
+  getGenerativeModel: (...args) => getGenAI().getGenerativeModel(...args),
+};
 
 function getGeminiModelName() {
-  return (
-    db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiModel')?.value ||
-    'gemini-1.5-flash'
-  );
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiModel');
+    if (row?.value && row.value.trim().length > 0) {
+      return row.value.trim();
+    }
+  } catch {
+    /* fallback to default model */
+  }
+  return 'gemini-3.8-flash';
 }
 
 function trackAiUsage() {
@@ -44,4 +71,4 @@ function trackAiUsage() {
   }
 }
 
-module.exports = { genAI, getGeminiModelName, trackAiUsage };
+module.exports = { genAI, getGenAI, getGeminiApiKey, getGeminiModelName, trackAiUsage };

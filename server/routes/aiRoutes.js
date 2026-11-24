@@ -11,11 +11,10 @@ const net = require('net');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const { db } = require('../db');
-const { genAI, getGeminiModelName } = require('../services/aiService');
+const { genAI, getGeminiModelName, getGeminiApiKey } = require('../services/aiService');
 const { upload } = require('../middleware/upload');
 const { processImage } = require('../services/imageService');
 const { stringSimilarity } = require('../utils/stringSimilarity');
-const { GEMINI_API_KEY } = require('../config/env');
 const { uploadsDir } = require('../config/paths');
 const ocrService = require('../services/ocrService');
 
@@ -361,9 +360,10 @@ router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) =>
   try {
     const { prompt } = req.body;
     if (!prompt) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
-    if (!GEMINI_API_KEY)
+    const apiKey = getGeminiApiKey();
+    if (!apiKey)
       return res.status(401).json({ success: false, error: 'مفتاح Gemini مفقود في الخادم.' });
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+    const model = genAI.getGenerativeModel({ model: getGeminiModelName() });
     const result = await model.generateContent(prompt);
     res.json({ success: true, text: result.response.text().trim() });
   } catch (e) {
@@ -542,6 +542,30 @@ router.delete('/ocr/attachments/:id', requireRole('admin', 'manager'), (req, res
   }
 });
 
+router.get('/ocr/attachments/:id/file', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const row = db
+      .prepare('SELECT file_path, file_name, mime_type FROM document_attachments WHERE id = ?')
+      .get(req.params.id);
+    if (!row) {
+      return res.status(404).json({ success: false, error: 'Attachment not found' });
+    }
+    const safePath = path.resolve(uploadsDir, row.file_path);
+    if (!safePath.startsWith(path.resolve(uploadsDir))) {
+      return res.status(403).json({ success: false, error: 'Path traversal denied' });
+    }
+    if (!fs.existsSync(safePath)) {
+      return res.status(404).json({ success: false, error: 'File on disk not found' });
+    }
+    res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(row.file_name)}"`);
+    fs.createReadStream(safePath).pipe(res);
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') console.error('Get Attachment File Error:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // Phase 2.3: Predictive Restocking Engine
 router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, res) => {
   try {
@@ -637,36 +661,28 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
     if (!text) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
 
     const model = genAI.getGenerativeModel({
-      model: 'gemini-1.5-pro',
+      model: getGeminiModelName(),
       generationConfig: {
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'object',
           properties: {
-            meta: {
-              type: 'object',
-              properties: {
-                supplierName: { type: 'string' },
-                invoiceNumber: { type: 'string' },
-                date: { type: 'string' },
-                subtotal: { type: 'number' },
-                discount: { type: 'number' },
-                totalTTC: { type: 'number' },
-              },
-            },
-            products: {
+            action: { type: 'string', enum: ['add_to_cart', 'checkout', 'set_customer'] },
+            items: {
               type: 'array',
               items: {
                 type: 'object',
                 properties: {
-                  productName: { type: 'string' },
+                  name: { type: 'string' },
                   qty: { type: 'number' },
-                  buyPrice: { type: 'number' },
-                  total: { type: 'number' },
                 },
+                required: ['name', 'qty'],
               },
             },
+            customerName: { type: 'string' },
+            paymentMethod: { type: 'string', enum: ['cash', 'credit'] },
           },
+          required: ['action'],
         },
       },
     });
@@ -1069,9 +1085,7 @@ ${JSON.stringify(chunk)}
             const geminiApiKey =
               db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey')?.value ||
               process.env.GEMINI_API_KEY;
-            const geminiModelName =
-              db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiModel')?.value ||
-              'gemini-flash-latest';
+            const geminiModelName = getGeminiModelName();
 
             if (!geminiApiKey) {
               throw new Error('API Key is missing. Please configure it in settings.');
@@ -1212,9 +1226,7 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
 
     const { GoogleGenerativeAI } = require('@google/generative-ai');
     const dynamicGenAI = new GoogleGenerativeAI(geminiApiKey);
-    const geminiModelName =
-      db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiModel')?.value ||
-      'gemini-flash-latest';
+    const geminiModelName = getGeminiModelName();
 
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);

@@ -37,6 +37,11 @@ export interface AppSettings {
   taxPercent: number;
   creditMarkupPct: number;
 
+  // AI & OCR
+  geminiApiKey: string;
+  geminiModel: string;
+  geminiTemperature: number;
+
   // Secondary / Optional
   defaultMinStock: number;
   barcodeSound: boolean;
@@ -72,6 +77,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultMinStock: 5,
   barcodeSound: true,
   showLogoOnInvoice: false,
+  geminiApiKey: '',
+  geminiModel: 'gemini-3.8-flash',
+  geminiTemperature: 0.2,
 };
 
 const TRUE_TOKENS = new Set<unknown>([true, 1, 'true', '1']);
@@ -108,6 +116,8 @@ const STRING_KEYS: Array<keyof AppSettings> = [
   'currency',
   'printerIp',
   'lockDate',
+  'geminiApiKey',
+  'geminiModel',
 ];
 
 export const ALLOWLISTED_KEYS = new Set([
@@ -137,6 +147,9 @@ export const ALLOWLISTED_KEYS = new Set([
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
+  'geminiApiKey',
+  'geminiModel',
+  'geminiTemperature',
 ]);
 
 const BOOLEAN_KEYS = new Set([
@@ -153,7 +166,13 @@ const BOOLEAN_KEYS = new Set([
   'barcodeSound',
 ]);
 
-const NUMBER_KEYS = new Set(['taxPercent', 'creditMarkupPct', 'printerPort', 'defaultMinStock']);
+const NUMBER_KEYS = new Set([
+  'taxPercent',
+  'creditMarkupPct',
+  'printerPort',
+  'defaultMinStock',
+  'geminiTemperature',
+]);
 
 export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {
   if (!raw || typeof raw !== 'object') {
