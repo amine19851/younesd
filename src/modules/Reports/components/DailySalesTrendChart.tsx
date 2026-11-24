@@ -13,6 +13,13 @@ import {
 import { TrendingUp } from 'lucide-react';
 import { formatDZD } from '../../../shared/utils/format';
 import type { ErpDocument } from '../../../shared/types';
+import { getAlgiersDateKey } from '../utils/algiersDateRanges';
+import {
+  getDocumentDinarAmount,
+  isCancelledDocument,
+  isCustomerReturnDocument,
+  isSaleDocument,
+} from '../utils/reportDocUtils';
 
 interface DailySalesTrendChartProps {
   documents: ErpDocument[];
@@ -24,20 +31,21 @@ export function DailySalesTrendChart({ documents, isLoading }: DailySalesTrendCh
     const dayMap = new Map<string, { date: string; revenue: number; count: number }>();
 
     for (const doc of documents) {
-      const isCancelled =
-        doc.status === 'cancelled' || doc.status === 'ملغاة' || doc.isVoided === true;
-      if (isCancelled) continue;
+      if (isCancelledDocument(doc)) continue;
+      const isSale = isSaleDocument(doc);
+      const isReturn = isCustomerReturnDocument(doc);
+      if (!isSale && !isReturn) continue;
 
-      const dayStr = (doc.date || '').slice(0, 10);
+      const dayStr = getAlgiersDateKey(doc.date);
       if (!dayStr) continue;
 
-      const amt = Number(doc.amount || 0);
+      const amt = Math.abs(getDocumentDinarAmount(doc));
       const entry = dayMap.get(dayStr) || { date: dayStr, revenue: 0, count: 0 };
 
-      if (doc.type === 'return') {
-        entry.revenue -= Math.abs(amt);
+      if (isReturn) {
+        entry.revenue -= amt;
       } else {
-        entry.revenue += Math.abs(amt);
+        entry.revenue += amt;
         entry.count++;
       }
 

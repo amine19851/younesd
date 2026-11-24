@@ -10,6 +10,7 @@ import {
 import { formatDZD } from '../../../shared/utils/format';
 import { useStore, type AppState } from '../../../store/useStore';
 import type { Expense } from '../../../shared/types/treasury';
+import { getAlgiersDateKey } from '../utils/algiersDateRanges';
 
 interface ExpenseBreakdownCardProps {
   grossProfit?: number;
@@ -31,10 +32,10 @@ export function ExpenseBreakdownCard({
     const fromStr = filters?.from || '';
     const toStr = filters?.to || '';
 
-    // Filter by date range
+    // Filter by date range in Africa/Algiers timezone
     const filtered = list.filter(exp => {
       if (!exp.date) return false;
-      const day = exp.date.slice(0, 10);
+      const day = getAlgiersDateKey(exp.date);
       if (fromStr && toStr) {
         return day >= fromStr && day <= toStr;
       }

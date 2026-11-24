@@ -19,19 +19,18 @@ import {
 import type { ErpDocument, Product } from '../../../shared/types';
 import { useStore, type AppState } from '../../../store/useStore';
 import { Modal } from '../../../shared/components/Modal';
+import { fromCents, mulCents, subCents, toCents } from '../../../core/financial/money';
+import {
+  extractDocumentItems,
+  extractPaymentInfo,
+  getDocumentDinarAmount,
+  isCancelledDocument,
+  safeParseJsonObject,
+  type ParsedDocumentItem,
+} from '../utils/reportDocUtils';
 import toast from 'react-hot-toast';
 
-type InvoiceDetailItem = {
-  id?: string | number;
-  name?: string;
-  qty?: number;
-  price?: number;
-  cost?: number;
-  discount?: number;
-};
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
+type InvoiceDetailItem = ParsedDocumentItem;
 
 export interface InvoiceDetailsModalProps {
   isOpen: boolean;
@@ -99,74 +98,140 @@ export function InvoiceDetailsModal({
 
   if (!isOpen || !document) return null;
 
-  // Parse Metadata for extra info
-  let meta: unknown = {};
-  try {
-    meta =
-      typeof document.metadata === 'string'
-        ? JSON.parse(document.metadata)
-        : document.metadata || {};
-  } catch {
-    meta = {};
-  }
+  // Parse Metadata & Details objects
+  const metaRecord = safeParseJsonObject(document.metadata);
+  const detailsObj = safeParseJsonObject(document.details);
 
-  // Parse Details for cart items
-  let details: InvoiceDetailItem[] = [];
-  try {
-    const parsedDetails =
-      typeof document.details === 'string' ? JSON.parse(document.details) : document.details || [];
-    details = Array.isArray(parsedDetails) ? (parsedDetails as InvoiceDetailItem[]) : [];
-  } catch {
-    details = [];
-  }
+  // Parse Details items (supports both `{ cart: [...] }` and `[...]` array shapes)
+  const details: InvoiceDetailItem[] = extractDocumentItems(document);
 
   const isReturn = document.type === 'return';
-  const isCancelled =
-    document.status === 'ملغاة' || document.status === 'cancelled' || document.isVoided === true;
+  const isCancelled = isCancelledDocument(document);
 
-  const metaRecord = isRecord(meta) ? meta : {};
-  const paymentMethod =
-    typeof metaRecord.paymentMethod === 'string' ? metaRecord.paymentMethod : 'cash';
+  const { paymentMethod } = extractPaymentInfo(document);
   const customerPhone =
     typeof metaRecord.customerPhone === 'string' ? metaRecord.customerPhone : '';
   const discountTotal =
-    typeof metaRecord.discount === 'number'
-      ? metaRecord.discount
-      : typeof metaRecord.discountTotal === 'number'
-        ? metaRecord.discountTotal
-        : 0;
+    typeof detailsObj.discountCents === 'number'
+      ? fromCents(detailsObj.discountCents)
+      : typeof detailsObj.globalDiscountCents === 'number'
+        ? fromCents(detailsObj.globalDiscountCents)
+        : typeof detailsObj.globalDiscount === 'number'
+          ? detailsObj.globalDiscount
+          : typeof detailsObj.discount === 'number'
+            ? detailsObj.discount
+            : typeof metaRecord.discount === 'number'
+              ? metaRecord.discount
+              : typeof metaRecord.discountTotal === 'number'
+                ? metaRecord.discountTotal
+                : 0;
 
-  const calculateItemProfit = (item: InvoiceDetailItem) => {
-    const product = products.find((p: Product) => p.id === item.id);
-    const itemCost = item.cost !== undefined ? Number(item.cost) : undefined;
-    const cost = itemCost ?? (product ? Number(product.buyPrice || 0) : 0);
-    const hasKnownCost = itemCost !== undefined || (product && product.buyPrice !== undefined);
+  const hasPerLineTotals =
+    details.length > 0 &&
+    details.every(
+      item =>
+        (item.effectiveLineTotalCents != null && Number.isFinite(item.effectiveLineTotalCents)) ||
+        item.discountAllocCents != null ||
+        item.discountCents != null ||
+        item.discount != null ||
+        item.lineRefundCents != null
+    );
 
-    const price = Number(item.price || 0);
-    const qty = Math.abs(Number(item.qty || 0));
-    const profit = (price - cost) * qty;
+  const calculateItemMetrics = (item: InvoiceDetailItem) => {
+    const product = products.find(
+      (p: Product) => String(p.id) === String(item.productId ?? item.id ?? '')
+    );
+    const qty = Math.abs(Number(item.returnQty ?? item.qty ?? 0));
+    const priceCents =
+      typeof item.priceCents === 'number' && Number.isFinite(item.priceCents)
+        ? item.priceCents
+        : toCents(Number(item.price || 0));
+    const hasItemCost =
+      (typeof item.costCents === 'number' &&
+        Number.isFinite(item.costCents) &&
+        item.costCents > 0) ||
+      (item.cost !== undefined && Number(item.cost) > 0);
+    const hasProductCost =
+      product &&
+      ((typeof product.buyPriceCents === 'number' && product.buyPriceCents > 0) ||
+        (product.buyPrice !== undefined && Number(product.buyPrice) >= 0));
+    const costCents =
+      typeof item.costCents === 'number' && Number.isFinite(item.costCents)
+        ? item.costCents
+        : item.cost !== undefined
+          ? toCents(Number(item.cost))
+          : product
+            ? typeof product.buyPriceCents === 'number'
+              ? product.buyPriceCents
+              : toCents(Number(product.buyPrice || 0))
+            : 0;
+    const hasKnownCost = hasItemCost || Boolean(hasProductCost);
+
+    let lineTotalCents: number;
+    if (
+      isReturn &&
+      typeof item.lineRefundCents === 'number' &&
+      Number.isFinite(item.lineRefundCents)
+    ) {
+      lineTotalCents = item.lineRefundCents;
+    } else if (
+      typeof item.effectiveLineTotalCents === 'number' &&
+      Number.isFinite(item.effectiveLineTotalCents)
+    ) {
+      lineTotalCents = item.effectiveLineTotalCents;
+    } else {
+      const grossCents = mulCents(priceCents, qty);
+      const lineDiscCents =
+        typeof item.discountAllocCents === 'number'
+          ? item.discountAllocCents
+          : typeof item.discountCents === 'number'
+            ? item.discountCents
+            : toCents(Number(item.discount || 0));
+      lineTotalCents = subCents(grossCents, lineDiscCents);
+    }
+
+    const lineCogsCents =
+      isReturn && typeof item.lineCogsCents === 'number' && Number.isFinite(item.lineCogsCents)
+        ? item.lineCogsCents
+        : mulCents(costCents, qty);
+
+    const rawProfitCents = subCents(lineTotalCents, lineCogsCents);
+    const profit = fromCents(isReturn ? -rawProfitCents : rawProfitCents);
 
     return {
       profit,
+      profitCents: isReturn ? -rawProfitCents : rawProfitCents,
+      lineTotal: fromCents(lineTotalCents),
       hasKnownCost,
-      cost,
+      cost: fromCents(costCents),
     };
   };
 
   // Financial summary
-  const totalAmount = Math.abs(Number(document.amount || 0));
-  let totalProfit = 0;
+  const totalAmount = Math.abs(getDocumentDinarAmount(document));
+  let totalProfitCents = 0;
   let hasUnknownCostItems = false;
 
   for (const item of details) {
-    const { profit, hasKnownCost } = calculateItemProfit(item);
-    totalProfit += profit;
+    const { profitCents, hasKnownCost } = calculateItemMetrics(item);
+    totalProfitCents += profitCents;
     if (!hasKnownCost) {
       hasUnknownCostItems = true;
     }
   }
+  if (!hasPerLineTotals && discountTotal > 0 && !isReturn) {
+    totalProfitCents = subCents(totalProfitCents, toCents(discountTotal));
+  }
+  const totalProfit = fromCents(totalProfitCents);
 
   const getPaymentBadge = () => {
+    if (paymentMethod === 'split') {
+      return {
+        label: 'مختلط (نقد + بطاقة)',
+        icon: CreditCard,
+        bg: 'bg-purple-50 text-purple-700 border-purple-200',
+      };
+    }
     if (paymentMethod === 'card') {
       return {
         label: 'بطاقة بنكية',
@@ -387,10 +452,9 @@ export function InvoiceDetailsModal({
                     </tr>
                   ) : (
                     details.map((item, idx) => {
-                      const qty = Math.abs(Number(item.qty || 1));
+                      const qty = Math.abs(Number(item.returnQty ?? item.qty ?? 1));
                       const price = Number(item.price || 0);
-                      const lineTotal = qty * price;
-                      const { profit, hasKnownCost } = calculateItemProfit(item);
+                      const { profit, lineTotal, hasKnownCost } = calculateItemMetrics(item);
 
                       return (
                         <tr
@@ -401,7 +465,7 @@ export function InvoiceDetailsModal({
                             {idx + 1}
                           </td>
                           <td className="px-3.5 py-2 font-bold text-slate-800 dark:text-slate-200">
-                            {item.name}
+                            {item.name || item.productName}
                           </td>
                           <td className="px-3.5 py-2 text-center font-mono font-bold text-slate-700 dark:text-slate-300">
                             {qty}
@@ -414,8 +478,14 @@ export function InvoiceDetailsModal({
                           </td>
                           <td className="px-3.5 py-2 font-bold font-mono">
                             {hasKnownCost ? (
-                              <span className="text-emerald-600 dark:text-emerald-400">
-                                +{formatDZD(profit)}
+                              <span
+                                className={
+                                  profit >= 0
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
+                                }
+                              >
+                                {profit >= 0 ? `+${formatDZD(profit)}` : formatDZD(profit)}
                               </span>
                             ) : (
                               <span className="text-slate-400 dark:text-slate-500 text-[11px] font-normal">
@@ -457,8 +527,14 @@ export function InvoiceDetailsModal({
                 <p className="text-[10px] font-bold text-slate-400 dark:text-slate-400 mb-0.5">
                   الربح الصافي المقدر
                 </p>
-                <p className="font-black text-emerald-600 dark:text-emerald-400 text-sm font-mono">
-                  +{formatDZD(totalProfit)}
+                <p
+                  className={`font-black text-sm font-mono ${
+                    totalProfit >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {totalProfit >= 0 ? `+${formatDZD(totalProfit)}` : formatDZD(totalProfit)}
                 </p>
               </div>
             </div>
@@ -525,10 +601,12 @@ export function InvoiceDetailsModal({
             <tbody className="divide-y divide-slate-200">
               {details.map((item, idx) => (
                 <tr key={idx}>
-                  <td className="py-1 font-bold">{item.name}</td>
-                  <td className="py-1 text-center">{Math.abs(Number(item.qty || 1))}</td>
+                  <td className="py-1 font-bold">{item.name || item.productName}</td>
+                  <td className="py-1 text-center">
+                    {Math.abs(Number(item.returnQty ?? item.qty ?? 1))}
+                  </td>
                   <td className="py-1 text-left font-bold font-mono">
-                    {formatDZD(Math.abs(Number(item.qty || 1)) * Number(item.price || 0))}
+                    {formatDZD(calculateItemMetrics(item).lineTotal)}
                   </td>
                 </tr>
               ))}

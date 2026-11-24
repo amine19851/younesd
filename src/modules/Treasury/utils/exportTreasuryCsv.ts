@@ -101,15 +101,15 @@ export function generateTreasuryHistoryCsv(
     const typeLabel = typeLabelMap[doc.type] || doc.type;
     const details = String(doc.details || doc.reference || 'تحويل مالي');
     const row = [
-      idx + 1,
+      escapeCsvField(idx + 1),
       escapeNumericId(doc.id),
-      doc.date || '—',
-      typeLabel,
-      doc.amount ?? 0,
-      details,
-      doc.status || 'مكتملة',
+      escapeCsvField(doc.date || '—'),
+      escapeCsvField(typeLabel),
+      escapeCsvField(doc.amount ?? 0),
+      escapeCsvField(details),
+      escapeCsvField(doc.status || 'مكتملة'),
     ];
-    lines.push(row.map(escapeCsvField).join(','));
+    lines.push(row.join(','));
   });
 
   // إضافة UTF-8 BOM للأحرف العربية

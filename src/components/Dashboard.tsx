@@ -30,11 +30,14 @@ import type { LedgerEntry, Product } from '../shared/types';
 import { formatDZD } from '../shared/utils/format';
 import { useReport } from '../hooks/useReport';
 import { fetchSummary } from '../api/reports';
+import { getAlgiersDateKey, getAlgiersYMD } from '../modules/Reports/utils/algiersDateRanges';
+import { fromCents, toCents } from '../core/financial/money';
 
 type DashboardCustomer = {
   id: string | number;
   name: string;
   debt: number;
+  currentDebtCents?: number;
   creditLimit: number | null;
   blacklist?: boolean;
   category?: string | null;
@@ -51,13 +54,6 @@ type SalesDocument = {
   items?: Array<{ name: string; qty: number; price: number }>;
 };
 
-function formatLocalYMD(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
 export default function Dashboard({
   lang = 'ar',
   setActiveTab,
@@ -70,7 +66,7 @@ export default function Dashboard({
   const customers = useStore((state: AppState) => state.customers);
   const documents = useStore((state: AppState) => state.documents as SalesDocument[]);
 
-  const todayStr = formatLocalYMD(new Date());
+  const todayStr = getAlgiersYMD(new Date());
 
   const cancelledDocIds = useMemo(
     () =>
@@ -85,37 +81,45 @@ export default function Dashboard({
     [documents]
   );
 
-  // 🚀 تحسين الأداء 1: عزل الفلترة اليومية لعدم إرهاق المعالج
+  // 🚀 تحسين الأداء 1: عزل الفلترة اليومية بتوقيت الجزائر
   const todayEntries = useMemo(() => {
     return ledger.filter(
       (e: LedgerEntry) =>
-        e.date && e.date.split(' ')[0] === todayStr && !cancelledDocIds.has(e.documentRef || '')
+        e.date &&
+        getAlgiersDateKey(e.date) === todayStr &&
+        !cancelledDocIds.has(e.documentRef || '')
     );
   }, [ledger, todayStr, cancelledDocIds]);
 
-  // 🚀 تحسين الأداء 2: حساب المؤشرات المالية مرة واحدة فقط عند تغير القيود
+  // 🚀 تحسين الأداء 2: حساب المؤشرات المالية بالسنتيم بدقة (SalesRevenue + CreditMarkup - COGS)
   const { todaySales, todayProfit, todayInvoices } = useMemo(() => {
-    let sales = 0,
-      cogs = 0,
-      scrap = 0;
+    let salesCents = 0;
+    let cogsCents = 0;
+    let scrapCents = 0;
     const invoices = new Set<string>();
 
     todayEntries.forEach((e: LedgerEntry) => {
-      if (e.account === 'revenue') {
-        sales += e.credit - e.debit;
-        invoices.add(e.documentRef || '');
-      } else if (e.account === 'cogs') {
-        cogs += e.debit - e.credit;
-      } else if (e.account === 'scrap_expense') {
-        scrap += e.debit - e.credit;
+      const acc = (e.account || '').toLowerCase();
+      const debitCents =
+        typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit || 0));
+      const creditCents =
+        typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit || 0));
+
+      if (acc === 'salesrevenue' || acc === 'creditmarkup' || acc === 'revenue') {
+        salesCents += creditCents - debitCents;
+        if (e.documentRef) invoices.add(e.documentRef);
+      } else if (acc === 'cogs') {
+        cogsCents += debitCents - creditCents;
+      } else if (acc === 'scrap_expense' || acc === 'depreciation_expense') {
+        scrapCents += debitCents - creditCents;
       }
     });
 
     return {
-      todaySales: sales,
-      todayCogs: cogs,
-      todayScrap: scrap,
-      todayProfit: sales - cogs - scrap,
+      todaySales: fromCents(salesCents),
+      todayCogs: fromCents(cogsCents),
+      todayScrap: fromCents(scrapCents),
+      todayProfit: fromCents(salesCents - cogsCents - scrapCents),
       todayInvoices: invoices.size,
     };
   }, [todayEntries]);
@@ -126,17 +130,23 @@ export default function Dashboard({
   );
 
   const reportFilters = useMemo(() => {
-    const to = new Date();
-    const from = new Date();
+    const now = new Date();
+    const todayYmd = getAlgiersYMD(now);
+    const [y, m, d] = todayYmd.split('-').map(Number);
+    const utcMid = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1, d ?? 1, 12, 0, 0));
     if (periodPreset === 'yesterday') {
-      from.setDate(from.getDate() - 1);
-      to.setDate(to.getDate() - 1);
-    } else if (periodPreset === 'week') {
-      from.setDate(from.getDate() - 6);
-    } else if (periodPreset === 'month') {
-      from.setDate(1);
+      utcMid.setUTCDate(utcMid.getUTCDate() - 1);
+      const yStr = getAlgiersYMD(utcMid);
+      return { from: yStr, to: yStr };
     }
-    return { from: formatLocalYMD(from), to: formatLocalYMD(to) };
+    if (periodPreset === 'week') {
+      utcMid.setUTCDate(utcMid.getUTCDate() - 6);
+      return { from: getAlgiersYMD(utcMid), to: todayYmd };
+    }
+    if (periodPreset === 'month') {
+      return { from: `${y}-${String(m).padStart(2, '0')}-01`, to: todayYmd };
+    }
+    return { from: todayYmd, to: todayYmd };
   }, [periodPreset]);
 
   const summaryReport = useReport(fetchSummary, reportFilters);
@@ -219,51 +229,74 @@ export default function Dashboard({
     return alerts.sort((a, b) => Number(b.isExpiry) - Number(a.isExpiry)).slice(0, 6);
   }, [products]);
 
-  // 🚀 تحسين الأداء 4: حساب ديون الزبائن
+  // 🚀 تحسين الأداء 4: حساب ديون الزبائن بالسنتيم الصحيح
   const { totalDebt, blacklisted, topDebtors } = useMemo(() => {
-    let debt = 0,
+    let debtCents = 0,
       blocked = 0,
       near = 0;
     const debtors: DashboardCustomer[] = [];
 
     customers.forEach((c: DashboardCustomer) => {
-      debt += c.debt;
+      const cDebtCents =
+        typeof c.currentDebtCents === 'number' ? c.currentDebtCents : toCents(Number(c.debt || 0));
+      debtCents += cDebtCents;
       if (c.blacklist) blocked++;
       else if (c.creditLimit !== null && c.creditLimit > 0 && c.debt / c.creditLimit >= 0.85)
         near++;
 
-      if (c.debt > 0) debtors.push(c);
+      if (cDebtCents > 0) debtors.push(c);
     });
 
     return {
-      totalDebt: debt,
+      totalDebt: fromCents(debtCents),
       blacklisted: blocked,
       nearLimit: near,
       topDebtors: debtors.sort((a, b) => b.debt - a.debt).slice(0, 4),
     };
   }, [customers]);
 
-  // 🚀 تحسين الأداء 5: بيانات الرسوم البيانية (مبيعات آخر 7 أيام)
+  // 🚀 تحسين الأداء 5: بيانات الرسوم البيانية (مبيعات آخر 7 أيام بتمريرة واحدة O(N) وبتوقيت الجزائر)
   const last7DaysSalesData = useMemo(() => {
+    const byDate = new Map<string, { salesCents: number; cogsCents: number }>();
+
+    for (const e of ledger) {
+      if (!e.date || cancelledDocIds.has(e.documentRef || '')) continue;
+      const dateKey = getAlgiersDateKey(e.date);
+      if (!dateKey) continue;
+
+      const acc = (e.account || '').toLowerCase();
+      const isRev = acc === 'salesrevenue' || acc === 'creditmarkup' || acc === 'revenue';
+      const isCogs = acc === 'cogs';
+      if (!isRev && !isCogs) continue;
+
+      const debitCents =
+        typeof e.debitCents === 'number' ? e.debitCents : toCents(Number(e.debit || 0));
+      const creditCents =
+        typeof e.creditCents === 'number' ? e.creditCents : toCents(Number(e.credit || 0));
+
+      const bucket = byDate.get(dateKey) || { salesCents: 0, cogsCents: 0 };
+      if (isRev) bucket.salesCents += creditCents - debitCents;
+      if (isCogs) bucket.cogsCents += debitCents - creditCents;
+      byDate.set(dateKey, bucket);
+    }
+
+    const todayYmd = getAlgiersYMD(new Date());
+    const [y, m, dayNum] = todayYmd.split('-').map(Number);
+
     const data = [];
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const dateStr = formatLocalYMD(d);
-      const dayEntries = ledger.filter(
-        (e: LedgerEntry) =>
-          e.date && e.date.split(' ')[0] === dateStr && !cancelledDocIds.has(e.documentRef || '')
-      );
-      let sales = 0;
-      let profit = 0;
-      dayEntries.forEach((e: LedgerEntry) => {
-        if (e.account === 'revenue') sales += e.credit - e.debit;
-        if (e.account === 'cogs') profit -= e.debit - e.credit; // cogs debit reduces profit
+      const utcMid = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1, (dayNum ?? 1) - i, 12, 0, 0));
+      const dateStr = getAlgiersYMD(utcMid);
+      const bucket = byDate.get(dateStr) || { salesCents: 0, cogsCents: 0 };
+      const dayName = new Intl.DateTimeFormat('ar-DZ', {
+        timeZone: 'Africa/Algiers',
+        weekday: 'short',
+      }).format(utcMid);
+      data.push({
+        name: dayName,
+        sales: fromCents(bucket.salesCents),
+        profit: fromCents(bucket.salesCents - bucket.cogsCents),
       });
-      profit += sales; // Profit = Sales - COGS
-
-      const dayName = new Intl.DateTimeFormat('ar-DZ', { weekday: 'short' }).format(d);
-      data.push({ name: dayName, sales, profit });
     }
     return data;
   }, [ledger, cancelledDocIds]);

@@ -19,6 +19,7 @@ export interface ReportFilterBarProps {
   description?: string;
   activeTab?: 'reports' | 'invoices' | 'lowStock' | 'audit' | 'ai';
   setActiveTab?: (tab: 'reports' | 'invoices' | 'lowStock' | 'audit' | 'ai') => void;
+  canViewAudit?: boolean;
   lowStockCount?: number;
   dateRange: string;
   setDateRange: (range: string) => void;
@@ -41,6 +42,7 @@ export const ReportFilterBar = ({
   description,
   activeTab,
   setActiveTab,
+  canViewAudit = true,
   lowStockCount = 0,
   dateRange,
   setDateRange,
@@ -116,18 +118,20 @@ export const ReportFilterBar = ({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('audit')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
-                activeTab === 'audit'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>سجل النشاطات (Audit)</span>
-            </button>
+            {canViewAudit && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('audit')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap active:scale-95 ${
+                  activeTab === 'audit'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span>سجل النشاطات</span>
+              </button>
+            )}
 
             {/* AI tab hidden per REPORTS-FIX-1 (hide UI only; do not delete code) */}
             {import.meta.env.VITE_SHOW_AI_REPORTS === 'true' && (

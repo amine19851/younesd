@@ -39,8 +39,13 @@ export const fetchTopProducts = async (f: ReportFilters) =>
 export const fetchLowStock = async () =>
   LowStockResponseSchema.parse(await apiFetch('/api/reports/low-stock'));
 
-export const fetchErpDocuments = async (_f?: ReportFilters): Promise<ErpDocument[]> => {
-  const serverDocs = await apiFetch<ErpDocument[]>('/api/documents').catch(() => []);
+export const fetchErpDocuments = async (f?: ReportFilters): Promise<ErpDocument[]> => {
+  const params = new URLSearchParams({ excludeCarts: '1', limit: '5000' });
+  if (f?.from) params.set('from', f.from);
+  if (f?.to) params.set('to', f.to);
+  const serverDocs = await apiFetch<ErpDocument[]>(`/api/documents?${params.toString()}`).catch(
+    () => []
+  );
   let localDocs: ErpDocument[] = [];
   try {
     localDocs = await db.documents.toArray();

@@ -4,6 +4,8 @@ import { PackageX, AlertOctagon, Sparkles } from 'lucide-react';
 import { formatDZD, num } from '../../../shared/utils/format';
 import { useStore, type AppState } from '../../../store/useStore';
 import type { Product, ErpDocument } from '../../../shared/types';
+import { fromCents, mulCents, toCents } from '../../../core/financial/money';
+import { extractDocumentItems, isCancelledDocument, isSaleDocument } from '../utils/reportDocUtils';
 
 interface DeadStockCardProps {
   documents: ErpDocument[];
@@ -16,43 +18,22 @@ export function DeadStockCard({ documents }: DeadStockCardProps) {
   const { deadProducts, totalFrozenValue, totalFrozenUnits } = useMemo(() => {
     const allProds = Array.isArray(products) ? products : [];
 
-    // Collect IDs of all products sold in the given period
+    // Collect IDs of all products sold in active sale documents during the given period
     const soldProductIds = new Set<string>();
 
     for (const doc of documents) {
-      const isCancelled =
-        doc.status === 'cancelled' || doc.status === 'ملغاة' || doc.isVoided === true;
-      if (isCancelled || doc.type === 'return') continue;
+      if (isCancelledDocument(doc) || !isSaleDocument(doc)) continue;
 
-      let detailsObj: Record<string, unknown> = {};
-      if (typeof doc.details === 'string') {
-        try {
-          detailsObj = JSON.parse(doc.details);
-        } catch {
-          /* ignore */
-        }
-      } else if (doc.details && typeof doc.details === 'object') {
-        detailsObj = doc.details as Record<string, unknown>;
-      }
-
-      const cart = Array.isArray(detailsObj.cart)
-        ? detailsObj.cart
-        : Array.isArray(doc.details)
-          ? doc.details
-          : [];
-
+      const cart = extractDocumentItems(doc);
       for (const item of cart) {
-        if (item && typeof item === 'object') {
-          const rec = item as Record<string, unknown>;
-          const pid = rec.productId != null ? String(rec.productId) : String(rec.id || '');
-          if (pid) {
-            soldProductIds.add(pid);
-          }
+        const pid = item.productId != null ? String(item.productId) : String(item.id || '');
+        if (pid) {
+          soldProductIds.add(pid);
         }
       }
     }
 
-    // Find products with positive stock that had zero sales in this period
+    // Find active products with positive stock (shop + warehouse) that had zero sales in this period
     const dead: Array<{
       id: string | number;
       name: string;
@@ -61,30 +42,35 @@ export function DeadStockCard({ documents }: DeadStockCardProps) {
       frozenValue: number;
     }> = [];
 
-    let totalVal = 0;
+    let totalValCents = 0;
     let totalUnits = 0;
 
     for (const p of allProds) {
-      const currentStock = Number(p.shopStock ?? p.warehouseStock ?? 0);
+      if (p.status === 'archived' || p.status === 'deleted') continue;
+
+      const currentStock = Math.max(
+        0,
+        (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0)
+      );
       if (currentStock <= 0) continue;
 
       const pIdStr = String(p.id);
       if (!soldProductIds.has(pIdStr)) {
-        // Unsold product with positive stock
-        const cost = Number(
-          p.buyPrice ?? (p.sellPrice ? p.sellPrice * 0.7 : p.price ? p.price * 0.7 : 0)
-        );
-        const frozen = currentStock * cost;
+        const costCents =
+          typeof p.buyPriceCents === 'number' && Number.isFinite(p.buyPriceCents)
+            ? p.buyPriceCents
+            : toCents(Number(p.buyPrice || 0));
+        const frozenCents = mulCents(costCents, currentStock);
 
         dead.push({
           id: p.id,
           name: p.name || 'منتج غير معروف',
           stock: currentStock,
-          cost,
-          frozenValue: frozen,
+          cost: fromCents(costCents),
+          frozenValue: fromCents(frozenCents),
         });
 
-        totalVal += frozen;
+        totalValCents += frozenCents;
         totalUnits += currentStock;
       }
     }
@@ -94,7 +80,7 @@ export function DeadStockCard({ documents }: DeadStockCardProps) {
 
     return {
       deadProducts: dead,
-      totalFrozenValue: totalVal,
+      totalFrozenValue: fromCents(totalValCents),
       totalFrozenUnits: totalUnits,
     };
   }, [products, documents]);

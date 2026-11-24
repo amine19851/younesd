@@ -1,15 +1,67 @@
 const ALGIERS_TZ = 'Africa/Algiers';
 
+const algiersDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: ALGIERS_TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const algiersHourFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: ALGIERS_TZ,
+  hour: 'numeric',
+  hour12: false,
+});
+
+function parseTimestampAsUtcOrOffset(dateStr: string): Date | null {
+  const str = dateStr.trim();
+  if (!str) return null;
+  let iso = str;
+  if (!iso.includes('T') && iso.includes(' ')) {
+    iso = iso.replace(' ', 'T');
+  }
+  if (!iso.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(iso)) {
+    iso += 'Z';
+  }
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 /**
  * Returns YYYY-MM-DD string for a given Date in Africa/Algiers timezone.
  */
 export function getAlgiersYMD(date: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: ALGIERS_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
+  return algiersDateFormatter.format(date);
+}
+
+/**
+ * Converts any stored date/timestamp string to YYYY-MM-DD in Africa/Algiers timezone,
+ * matching server profitService.js getAlgiersDate().
+ */
+export function getAlgiersDateKey(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const str = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return str;
+  }
+  const parsed = parseTimestampAsUtcOrOffset(str);
+  if (!parsed) {
+    return /^\d{4}-\d{2}-\d{2}/.test(str) ? str.slice(0, 10) : '';
+  }
+  return algiersDateFormatter.format(parsed);
+}
+
+/**
+ * Extracts local hour (0-23) in Africa/Algiers timezone from a stored timestamp string.
+ */
+export function getAlgiersHour(dateStr?: string | null): number {
+  if (!dateStr) return -1;
+  const parsed = parseTimestampAsUtcOrOffset(String(dateStr));
+  if (!parsed) return -1;
+  const hourStr = algiersHourFormatter.format(parsed);
+  const h = parseInt(hourStr, 10);
+  if (!Number.isFinite(h)) return -1;
+  return h === 24 ? 0 : h;
 }
 
 /**
