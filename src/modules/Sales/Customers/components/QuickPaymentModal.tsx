@@ -322,7 +322,7 @@ export const QuickPaymentModal = ({
                       : 'مسح إشعار التحويل / الشيك (OCR)'}
                   </span>
                   <span className="text-[10px] bg-violet-200/70 dark:bg-violet-900/60 px-1.5 py-0.5 rounded text-violet-800 dark:text-violet-200 font-normal">
-                    BaridiMob / CCP / Chèque
+                    بريدي موب • CCP • شيك بنكي
                   </span>
                 </button>
               )}
