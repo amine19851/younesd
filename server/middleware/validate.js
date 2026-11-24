@@ -156,6 +156,31 @@ function validateLoan(req, res, next) {
   next();
 }
 
+/** POST /api/assets body guard */
+const AssetSchema = z
+  .object({
+    idempotencyKey: z
+      .string({ required_error: 'Missing required field: idempotencyKey' })
+      .min(1, 'must be a non-empty string ID'),
+    name: z
+      .string({ required_error: 'Missing required field: name' })
+      .min(1, 'must be a non-empty string'),
+    purchaseValue: z
+      .number({ required_error: 'Missing required field: purchaseValue' })
+      .min(1, 'must be a positive number'),
+    salvageValue: z.number().min(0, 'must be non-negative').optional(),
+    usefulLifeMonths: z.number().int().min(1, 'must be at least 1 month').optional(),
+    paymentSource: z.enum(['cash', 'safe', 'bank']).optional(),
+  })
+  .passthrough();
+
+function validateAsset(req, res, next) {
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = AssetSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
+  next();
+}
+
 module.exports = {
   validateCheckout,
   validateProduct,
@@ -163,4 +188,5 @@ module.exports = {
   validateCustomerUpdate,
   validateExpense,
   validateLoan,
+  validateAsset,
 };

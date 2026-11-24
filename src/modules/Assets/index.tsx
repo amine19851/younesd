@@ -10,6 +10,20 @@ import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
 import { notify } from '../../shared/notify';
 
+type PaymentSource = 'cash' | 'safe' | 'bank';
+
+const PAYMENT_SOURCE_LABELS: Record<PaymentSource, string> = {
+  cash: 'صندوق الكاشير',
+  safe: 'الخزنة الرئيسية',
+  bank: 'الحساب البنكي',
+};
+
+const PAYMENT_SOURCE_ACCOUNTS: Record<PaymentSource, string> = {
+  cash: 'cash',
+  safe: 'safe',
+  bank: 'bank',
+};
+
 export default function Assets() {
   const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
   const setLedger = useStore((state: AppState) => state.setLedger);
@@ -21,6 +35,7 @@ export default function Assets() {
   const setFixedAssets = useStore((state: AppState) => state.setFixedAssets);
 
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [assetForm, setAssetForm] = useState({
     name: '',
     category: 'معدات وأجهزة',
@@ -28,6 +43,7 @@ export default function Assets() {
     purchaseValue: '',
     salvageValue: '0',
     usefulLifeMonths: '60',
+    paymentSource: 'cash' as PaymentSource,
   });
 
   const totalAssetsValue = useMemo(
@@ -41,6 +57,7 @@ export default function Assets() {
   const netBookValue = totalAssetsValue - totalDepreciation;
 
   const handleRecordAsset = () => {
+    if (isSubmitting) return;
     if (!assetForm.name.trim() || !assetForm.purchaseValue) return;
     const valueNum = Number(assetForm.purchaseValue);
     const salvageNum = Number(assetForm.salvageValue || 0);
@@ -71,6 +88,10 @@ export default function Assets() {
       return;
     }
 
+    setIsSubmitting(true);
+    const source = assetForm.paymentSource;
+    const creditAccount = PAYMENT_SOURCE_ACCOUNTS[source];
+
     const docId = `AST-tmp_${uuid()}`;
     const newDoc: ErpDocument = {
       id: docId,
@@ -96,10 +117,10 @@ export default function Assets() {
       {
         id: `tmp_${uuid()}`,
         date: assetForm.purchaseDate,
-        account: 'cash',
+        account: creditAccount,
         debit: 0,
         credit: valueNum,
-        description: `سداد قيمة شراء أصل: ${assetForm.name}`,
+        description: `سداد قيمة شراء أصل: ${assetForm.name} من ${PAYMENT_SOURCE_LABELS[source]}`,
         documentRef: docId,
       },
     ];
@@ -129,12 +150,14 @@ export default function Assets() {
         purchaseValue: valueNum,
         salvageValue: salvageNum,
         accumulatedDepreciation: 0,
+        paymentSource: source,
         idempotencyKey: docId,
         newDoc,
         entries: newLedgerEntries,
       },
     });
 
+    setIsSubmitting(false);
     setIsRecordModalOpen(false);
     setAssetForm({
       name: '',
@@ -143,16 +166,26 @@ export default function Assets() {
       purchaseValue: '',
       salvageValue: '0',
       usefulLifeMonths: '60',
+      paymentSource: 'cash',
     });
     notify.success('تم تسجيل الأصل بنجاح.');
   };
 
   const handleRunDepreciation = async () => {
+    if (isSubmitting) return;
     const today = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
     if (isDateLocked(today)) {
       notify.warning('اليوم يقع في فترة مقفلة محاسبياً، لا يمكن حساب الإهلاك.');
       return;
     }
+
+    // Build per-asset depreciation deltas
+    const depreciationItems: Array<{
+      assetId: string;
+      depreciationForPeriod: number;
+      newAccumulated: number;
+      newStatus: 'active' | 'disposed';
+    }> = [];
 
     let totalDepreciationAmount = 0;
     const updatedAssets = assets.map((asset: FixedAsset) => {
@@ -160,10 +193,10 @@ export default function Assets() {
 
       const lastDate = new Date(asset.lastDepreciationDate);
       const currentDate = new Date();
-      // Calculate months passed
-      const monthsPassed =
-        (currentDate.getFullYear() - lastDate.getFullYear()) * 12 +
-        (currentDate.getMonth() - lastDate.getMonth());
+      // Phase-4 fix: use full calendar months (year * 12 + month) for accuracy
+      const lastYM = lastDate.getFullYear() * 12 + lastDate.getMonth();
+      const nowYM = currentDate.getFullYear() * 12 + currentDate.getMonth();
+      const monthsPassed = nowYM - lastYM;
 
       if (
         monthsPassed > 0 &&
@@ -172,24 +205,30 @@ export default function Assets() {
       ) {
         const depreciableAmount = asset.purchaseValue - asset.salvageValue;
         const monthlyDepreciation = depreciableAmount / asset.usefulLifeMonths;
-        // Don't depreciate more than book value, and round to whole dinars
-        const maxAllowed = Math.max(
+        // Don't depreciate more than remaining book value; round to whole dinars
+        const remainingDepreciable = Math.max(
           0,
-          Math.round(asset.purchaseValue - asset.accumulatedDepreciation - asset.salvageValue)
+          asset.purchaseValue - asset.accumulatedDepreciation - asset.salvageValue
         );
         const rawPeriodDepreciation = Math.round(monthlyDepreciation * monthsPassed);
-        const depreciationForPeriod = Math.min(rawPeriodDepreciation, maxAllowed);
+        const depreciationForPeriod = Math.min(rawPeriodDepreciation, remainingDepreciable);
 
         if (depreciationForPeriod > 0) {
+          const newAccumulated = asset.accumulatedDepreciation + depreciationForPeriod;
+          const newStatus: 'active' | 'disposed' =
+            newAccumulated >= depreciableAmount ? 'disposed' : 'active';
           totalDepreciationAmount += depreciationForPeriod;
+          depreciationItems.push({
+            assetId: asset.id,
+            depreciationForPeriod,
+            newAccumulated,
+            newStatus,
+          });
           return {
             ...asset,
-            accumulatedDepreciation: asset.accumulatedDepreciation + depreciationForPeriod,
+            accumulatedDepreciation: newAccumulated,
             lastDepreciationDate: today,
-            status: (asset.accumulatedDepreciation + depreciationForPeriod >=
-            asset.purchaseValue - asset.salvageValue
-              ? 'disposed'
-              : 'active') as 'active' | 'disposed',
+            status: newStatus,
           };
         }
       }
@@ -203,17 +242,16 @@ export default function Assets() {
 
     if (
       await notify.confirm(
-        `سيتم تسجيل قسط إهلاك بقيمة ${formatDZD(totalDepreciationAmount)}. هل توافق؟`
+        `سيتم تسجيل قسط إهلاك بقيمة ${formatDZD(totalDepreciationAmount)} لـ${depreciationItems.length} أصل. هل توافق؟`
       )
     ) {
+      setIsSubmitting(true);
       const docId = `DEP-tmp_${uuid()}`;
-      // Value is already in float (DZD)
-      const floatAmount = totalDepreciationAmount;
       const newDoc: ErpDocument = {
         id: docId,
         type: 'depreciation',
         date: today,
-        amount: floatAmount,
+        amount: totalDepreciationAmount,
         status: 'posted',
         reference: `إهلاك الأصول الثابتة حتى تاريخ ${today}`,
       };
@@ -225,7 +263,7 @@ export default function Assets() {
           id: `tmp_${uuid()}`,
           date: today,
           account: 'depreciation_expense',
-          debit: floatAmount,
+          debit: totalDepreciationAmount,
           credit: 0,
           description: `مصروف إهلاك الأصول الثابتة`,
           documentRef: docId,
@@ -235,7 +273,7 @@ export default function Assets() {
           date: today,
           account: 'fixed_assets',
           debit: 0,
-          credit: floatAmount,
+          credit: totalDepreciationAmount,
           description: `مجمع إهلاك الأصول الثابتة`,
           documentRef: docId,
         },
@@ -243,26 +281,22 @@ export default function Assets() {
 
       setLedger([...ledger, ...newLedgerEntries]);
       setFixedAssets(updatedAssets);
-      // Attach the shared depreciation document and ledger entries only once across the batch.
-      let journalAttached = false;
-      updatedAssets.forEach((a: FixedAsset) => {
-        if (a.lastDepreciationDate === today) {
-          const payload = {
-            ...a,
-            purchaseValue: a.purchaseValue,
-            salvageValue: a.salvageValue,
-            accumulatedDepreciation: a.accumulatedDepreciation,
-            idempotencyKey: `DEP-${a.id}-${today}`,
-            ...(journalAttached ? {} : { newDoc, entries: newLedgerEntries }),
-          };
-          journalAttached = true;
-          enqueue({
-            endpoint: '/api/assets',
-            method: 'POST',
-            payload,
-          });
-        }
+
+      // Phase-4: Send ONE atomic batch request instead of N individual requests
+      enqueue({
+        endpoint: '/api/assets/depreciation/batch',
+        method: 'POST',
+        payload: {
+          idempotencyKey: docId,
+          date: today,
+          totalDepreciationAmount,
+          items: depreciationItems,
+          newDoc,
+          entries: newLedgerEntries,
+        },
       });
+
+      setIsSubmitting(false);
       notify.success('تم اعتماد الإهلاك بنجاح وتحديث قيمة الأصول.');
     }
   };
@@ -479,12 +513,31 @@ export default function Assets() {
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
                     />
                   </div>
+                  <div className="col-span-2">
+                    <label className="block text-sm font-bold mb-1">مصدر الدفع *</label>
+                    <select
+                      value={assetForm.paymentSource}
+                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                        setAssetForm({
+                          ...assetForm,
+                          paymentSource: e.target.value as PaymentSource,
+                        })
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
+                    >
+                      {(Object.keys(PAYMENT_SOURCE_LABELS) as PaymentSource[]).map(src => (
+                        <option key={src} value={src}>
+                          {PAYMENT_SOURCE_LABELS[src]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
               <div className="flex gap-3 mt-6">
                 <button
                   onClick={handleRecordAsset}
-                  disabled={!assetForm.name || !assetForm.purchaseValue}
+                  disabled={isSubmitting || !assetForm.name || !assetForm.purchaseValue}
                   className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold py-3 rounded-xl transition-colors"
                 >
                   تسجيل وخصم القيمة من الصندوق
