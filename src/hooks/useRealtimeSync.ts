@@ -523,7 +523,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       if (Array.isArray(updatedLedger)) {
         await setLedger(updatedLedger);
         scheduleSyncTrigger();
-      } else if (userRole !== 'cashier' && userRole !== 'manager') {
+      } else if (userRole !== 'cashier') {
         try {
           const token = getApiToken();
           const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};

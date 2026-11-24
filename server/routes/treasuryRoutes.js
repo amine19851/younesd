@@ -136,6 +136,73 @@ function validateFinancials(domainAmount, newDoc, entries) {
   return { valid: true };
 }
 
+// ==========================================
+// GET /api/treasury/balances
+// ==========================================
+router.get(
+  '/treasury/balances',
+  requireRole('admin', 'manager'),
+  asyncHandler(async (req, res) => {
+    const tableExists = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ledger'")
+      .get();
+    if (!tableExists) {
+      return res.json({
+        success: true,
+        balances: {
+          cash: { balanceCents: 0, balance: 0 },
+          safe: { balanceCents: 0, balance: 0 },
+          bank: { balanceCents: 0, balance: 0 },
+        },
+        totalLiquidityCents: 0,
+        totalLiquidity: 0,
+        accounts: {},
+      });
+    }
+
+    const { hasColumn } = require('../services/inventoryAdjustmentLedger');
+    const hasCents = hasColumn(db, 'ledger', 'debitCents');
+    const sumExpr = hasCents
+      ? 'SUM(COALESCE(debitCents, CAST(ROUND(COALESCE(debit, 0) * 100) AS INTEGER)) - COALESCE(creditCents, CAST(ROUND(COALESCE(credit, 0) * 100) AS INTEGER)))'
+      : 'SUM(CAST(ROUND(COALESCE(debit, 0) * 100) AS INTEGER) - CAST(ROUND(COALESCE(credit, 0) * 100) AS INTEGER))';
+
+    const rows = db
+      .prepare(
+        `SELECT LOWER(account) AS account, CAST(COALESCE(${sumExpr}, 0) AS INTEGER) AS balanceCents
+         FROM ledger
+         GROUP BY LOWER(account)`
+      )
+      .all();
+
+    const accounts = {};
+    for (const r of rows) {
+      if (r.account) {
+        accounts[r.account] = {
+          balanceCents: r.balanceCents,
+          balance: r.balanceCents / 100,
+        };
+      }
+    }
+
+    const cashCents = accounts.cash?.balanceCents || 0;
+    const safeCents = accounts.safe?.balanceCents || 0;
+    const bankCents = accounts.bank?.balanceCents || 0;
+    const totalLiquidityCents = cashCents + safeCents + bankCents;
+
+    res.json({
+      success: true,
+      balances: {
+        cash: { balanceCents: cashCents, balance: cashCents / 100 },
+        safe: { balanceCents: safeCents, balance: safeCents / 100 },
+        bank: { balanceCents: bankCents, balance: bankCents / 100 },
+      },
+      totalLiquidityCents,
+      totalLiquidity: totalLiquidityCents / 100,
+      accounts,
+    });
+  })
+);
+
 // Fixed Assets
 router.get(
   '/assets',

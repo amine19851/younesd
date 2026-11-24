@@ -50,7 +50,7 @@ export const createTreasurySlice: StateCreator<
         if (idx !== -1) next[idx] = entry;
         else next.unshift(entry);
       }
-      return { ledger: next };
+      return { ledger: next.length > 1000 ? next.slice(0, 1000) : next };
     });
     await safeBulkPut(db.ledger, parsed, 'merging ledger delta to Dexie');
   },
