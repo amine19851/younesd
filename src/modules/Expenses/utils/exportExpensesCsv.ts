@@ -96,17 +96,17 @@ export function generateExpensesListCsv(
   expenses.forEach((exp, idx) => {
     const sourceLabel = paymentSourceMap[exp.paymentSource || 'cash'] || 'صندوق الوردية';
     const row = [
-      idx + 1,
+      escapeCsvField(idx + 1),
       escapeNumericId(exp.id),
-      exp.date || '—',
-      exp.category || 'عام',
-      sourceLabel,
-      exp.recipient || '—',
-      exp.reference || '—',
-      exp.notes || '—',
-      exp.amount ?? 0,
+      escapeCsvField(exp.date || '—'),
+      escapeCsvField(exp.category || 'عام'),
+      escapeCsvField(sourceLabel),
+      escapeCsvField(exp.recipient || '—'),
+      escapeCsvField(exp.reference || '—'),
+      escapeCsvField(exp.notes || '—'),
+      escapeCsvField(exp.amount ?? 0),
     ];
-    lines.push(row.map(escapeCsvField).join(','));
+    lines.push(row.join(','));
   });
 
   // إضافة UTF-8 BOM للأحرف العربية

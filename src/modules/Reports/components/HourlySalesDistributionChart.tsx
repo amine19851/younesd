@@ -13,6 +13,12 @@ import {
 import { Clock, Flame, Users, DollarSign } from 'lucide-react';
 import { formatDZD, num } from '../../../shared/utils/format';
 import type { ErpDocument } from '../../../shared/types';
+import { getAlgiersHour } from '../utils/algiersDateRanges';
+import {
+  getDocumentDinarAmount,
+  isCancelledDocument,
+  isSaleDocument,
+} from '../utils/reportDocUtils';
 
 interface HourlySalesDistributionChartProps {
   documents: ErpDocument[];
@@ -37,16 +43,12 @@ export function HourlySalesDistributionChart({
     let totalCnt = 0;
 
     for (const doc of documents) {
-      const isCancelled =
-        doc.status === 'cancelled' || doc.status === 'ملغاة' || doc.isVoided === true;
-      if (isCancelled || doc.type === 'return') continue;
+      if (isCancelledDocument(doc) || !isSaleDocument(doc)) continue;
 
-      if (!doc.date) continue;
-      const d = new Date(doc.date);
-      const hour = isNaN(d.getTime()) ? -1 : d.getHours();
+      const hour = getAlgiersHour(doc.date);
       if (hour < 0 || hour > 23) continue;
 
-      const amt = Number(doc.amount || 0);
+      const amt = Math.abs(getDocumentDinarAmount(doc));
       const entry = hoursMap.get(hour)!;
       entry.revenue += amt;
       entry.count += 1;

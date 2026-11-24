@@ -22,6 +22,15 @@ import { db } from '../../../db/database';
 import { Card } from '../../../shared/components/ui/Card';
 import { InvoiceDetailsModal } from './InvoiceDetailsModal';
 import { exportInvoicesListToCsv } from '../utils/exportInvoicesCsv';
+import { getAlgiersDateKey } from '../utils/algiersDateRanges';
+import {
+  extractPaymentInfo,
+  getDocumentDinarAmount,
+  isCancelledDocument,
+  isCustomerReturnDocument,
+  isSaleDocument,
+  isSalesOrCustomerReturn,
+} from '../utils/reportDocUtils';
 import { useStore } from '../../../store/useStore';
 import toast from 'react-hot-toast';
 
@@ -77,12 +86,18 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     }
   }
 
+  const filterFrom = filters?.from;
+  const filterTo = filters?.to;
+
   const fetchDocuments = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      // 1. Fetch server documents
-      const serverDocs = await apiFetch<ErpDocument[]>('/api/documents?excludeCarts=1').catch(
+      // 1. Fetch server documents (passing date window when present to prevent silent 2000 truncation)
+      const params = new URLSearchParams({ excludeCarts: '1', limit: '5000' });
+      if (filterFrom) params.set('from', filterFrom);
+      if (filterTo) params.set('to', filterTo);
+      const serverDocs = await apiFetch<ErpDocument[]>(`/api/documents?${params.toString()}`).catch(
         () => []
       );
 
@@ -100,9 +115,12 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
 
       const mergedMap = new Map<string, ErpDocument>();
       for (const doc of serverDocs) {
-        mergedMap.set(doc.id, doc);
+        if (isSalesOrCustomerReturn(doc)) {
+          mergedMap.set(doc.id, doc);
+        }
       }
       for (const doc of localDocs) {
+        if (!isSalesOrCustomerReturn(doc)) continue;
         if (!serverIds.has(doc.id)) {
           offlineIds.add(doc.id);
         }
@@ -122,7 +140,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [filterFrom, filterTo]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -141,9 +159,9 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
   // Filtered documents
   const filteredDocuments = useMemo(() => {
     return documents.filter(doc => {
-      // Date filter
+      // Date filter in Africa/Algiers timezone
       if (filters?.from && filters?.to) {
-        const docDateStr = (doc.date || '').slice(0, 10);
+        const docDateStr = getAlgiersDateKey(doc.date);
         if (docDateStr) {
           if (docDateStr < filters.from || docDateStr > filters.to) {
             return false;
@@ -153,14 +171,13 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
 
       // Type filter
       if (typeFilter !== 'all') {
-        if (typeFilter === 'sale' && doc.type !== 'sale') return false;
-        if (typeFilter === 'return' && doc.type !== 'return') return false;
+        if (typeFilter === 'sale' && !isSaleDocument(doc)) return false;
+        if (typeFilter === 'return' && !isCustomerReturnDocument(doc)) return false;
       }
 
       // Status filter
       if (statusFilter !== 'all') {
-        const isCancelled =
-          doc.status === 'cancelled' || doc.status === 'ملغاة' || doc.isVoided === true;
+        const isCancelled = isCancelledDocument(doc);
         if (statusFilter === 'posted' && isCancelled) return false;
         if (statusFilter === 'cancelled' && !isCancelled) return false;
       }
@@ -177,7 +194,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     });
   }, [documents, filters, typeFilter, statusFilter, effectiveSearch, searchIndexMap]);
 
-  // Financial KPIs for filtered set
+  // Financial KPIs for filtered set (strictly customer sales and returns)
   const stats = useMemo(() => {
     let salesTotal = 0;
     let returnsTotal = 0;
@@ -185,15 +202,14 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
     let countReturns = 0;
 
     for (const d of filteredDocuments) {
-      const isCancelled = d.status === 'cancelled' || d.status === 'ملغاة' || d.isVoided === true;
-      if (isCancelled) continue;
+      if (isCancelledDocument(d)) continue;
 
-      const amt = Number(d.amount || 0);
-      if (d.type === 'return') {
-        returnsTotal += Math.abs(amt);
+      const amt = Math.abs(getDocumentDinarAmount(d));
+      if (isCustomerReturnDocument(d)) {
+        returnsTotal += amt;
         countReturns++;
-      } else {
-        salesTotal += Math.abs(amt);
+      } else if (isSaleDocument(d)) {
+        salesTotal += amt;
         countSales++;
       }
     }
@@ -238,21 +254,15 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
   };
 
   const getPaymentMethodInfo = (doc: ErpDocument) => {
-    let method = 'cash';
-    if (doc.metadata) {
-      try {
-        const meta =
-          typeof doc.metadata === 'string'
-            ? JSON.parse(doc.metadata)
-            : (doc.metadata as Record<string, unknown>);
-        if (meta?.paymentMethod) {
-          method = String(meta.paymentMethod);
-        }
-      } catch {
-        // ignore
-      }
-    }
+    const { paymentMethod: method } = extractPaymentInfo(doc);
 
+    if (method === 'split') {
+      return {
+        label: 'مختلط (نقد + بطاقة)',
+        icon: CreditCard,
+        color: 'text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40',
+      };
+    }
     if (method === 'card') {
       return {
         label: 'بطاقة',

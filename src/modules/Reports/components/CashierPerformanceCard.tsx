@@ -3,6 +3,12 @@ import { Card } from '../../../shared/components/ui/Card';
 import { Users, ShoppingBag } from 'lucide-react';
 import { formatDZD, num } from '../../../shared/utils/format';
 import type { ErpDocument } from '../../../shared/types';
+import {
+  getDocumentDinarAmount,
+  isCancelledDocument,
+  isCustomerReturnDocument,
+  isSaleDocument,
+} from '../utils/reportDocUtils';
 
 interface CashierPerformanceCardProps {
   documents: ErpDocument[];
@@ -19,22 +25,23 @@ export function CashierPerformanceCard({ documents, isLoading }: CashierPerforma
     let totalAllRevenue = 0;
 
     for (const doc of documents) {
-      const isCancelled =
-        doc.status === 'cancelled' || doc.status === 'ملغاة' || doc.isVoided === true;
-      if (isCancelled) continue;
+      if (isCancelledDocument(doc)) continue;
+      const isSale = isSaleDocument(doc);
+      const isReturn = isCustomerReturnDocument(doc);
+      if (!isSale && !isReturn) continue;
 
-      const name = doc.cashier || 'Admin';
+      const name = doc.cashier || 'المدير';
       const entry = map.get(name) || { cashier: name, revenue: 0, salesCount: 0, returnsCount: 0 };
-      const amt = Number(doc.amount || 0);
+      const amt = Math.abs(getDocumentDinarAmount(doc));
 
-      if (doc.type === 'return') {
+      if (isReturn) {
         entry.returnsCount++;
-        entry.revenue -= Math.abs(amt);
-        totalAllRevenue -= Math.abs(amt);
+        entry.revenue -= amt;
+        totalAllRevenue -= amt;
       } else {
         entry.salesCount++;
-        entry.revenue += Math.abs(amt);
-        totalAllRevenue += Math.abs(amt);
+        entry.revenue += amt;
+        totalAllRevenue += amt;
       }
 
       map.set(name, entry);

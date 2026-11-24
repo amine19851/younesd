@@ -4,6 +4,13 @@ import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import { CreditCard, Banknote, History, Wallet } from 'lucide-react';
 import { formatDZD } from '../../../shared/utils/format';
 import type { ErpDocument } from '../../../shared/types';
+import {
+  extractPaymentInfo,
+  getDocumentDinarAmount,
+  isCancelledDocument,
+  isCustomerReturnDocument,
+  isSaleDocument,
+} from '../utils/reportDocUtils';
 
 interface PaymentMethodsChartProps {
   documents: ErpDocument[];
@@ -23,37 +30,26 @@ export function PaymentMethodsChart({ documents, isLoading }: PaymentMethodsChar
     let creditTotal = 0;
 
     for (const doc of documents) {
-      const isCancelled =
-        doc.status === 'cancelled' || doc.status === 'ملغاة' || doc.isVoided === true;
-      if (isCancelled) continue;
+      if (isCancelledDocument(doc)) continue;
+      const isSale = isSaleDocument(doc);
+      const isReturn = isCustomerReturnDocument(doc);
+      if (!isSale && !isReturn) continue;
 
-      let method = 'cash';
-      if (doc.metadata) {
-        try {
-          const meta =
-            typeof doc.metadata === 'string'
-              ? JSON.parse(doc.metadata)
-              : (doc.metadata as Record<string, unknown>);
-          if (meta?.paymentMethod) {
-            method = String(meta.paymentMethod).toLowerCase();
-          }
-        } catch {
-          // fallback
-        }
-      }
+      const payInfo = extractPaymentInfo(doc);
+      const amt = Math.abs(getDocumentDinarAmount(doc));
 
-      const amt = Math.abs(Number(doc.amount || 0));
-      if (doc.type === 'return') {
-        // Decrement from cash or respective
-        cashTotal -= amt;
-      } else {
-        if (method === 'card') {
-          cardTotal += amt;
-        } else if (method === 'credit' || method === 'debt') {
-          creditTotal += amt;
+      if (isReturn) {
+        if (payInfo.paymentMethod === 'card') {
+          cardTotal -= amt;
+        } else if (payInfo.paymentMethod === 'credit') {
+          creditTotal -= amt;
         } else {
-          cashTotal += amt;
+          cashTotal -= amt;
         }
+      } else {
+        cashTotal += payInfo.cashAmount;
+        cardTotal += payInfo.cardAmount;
+        creditTotal += payInfo.creditAmount;
       }
     }
 

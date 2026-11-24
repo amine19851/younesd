@@ -93,8 +93,22 @@ router.get('/reports/valuation', requireRole('admin', 'manager'), (req, res) => 
 router.get('/reports/movements', requireRole('admin', 'manager'), (req, res) => {
   try {
     const { from, to } = getRange(req);
+    let fromDate = from ? getAlgiersDate(from) || from : getTodayAlgiers();
+    let toDate = to ? getAlgiersDate(to) || to : getTodayAlgiers();
+    if (fromDate > toDate) {
+      const tmp = fromDate;
+      fromDate = toDate;
+      toDate = tmp;
+    }
+    const prevDate = new Date(`${fromDate}T00:00:00Z`);
+    const nextDate = new Date(`${toDate}T00:00:00Z`);
+    prevDate.setUTCDate(prevDate.getUTCDate() - 1);
+    nextDate.setUTCDate(nextDate.getUTCDate() + 2);
+    const candidateFrom = prevDate.toISOString().split('T')[0];
+    const candidateTo = nextDate.toISOString().split('T')[0];
+
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
-    const rows = db
+    const candidateRows = db
       .prepare(
         `
       SELECT sl.id, sl.product_id, p.name AS productName, p.barcode,
@@ -102,39 +116,45 @@ router.get('/reports/movements', requireRole('admin', 'manager'), (req, res) => 
              sl.voucher_type, sl.voucher_ref, sl.created_by
       FROM stock_ledger sl
       JOIN products p ON p.id = sl.product_id
-      WHERE date(sl.posting_date) BETWEEN ? AND ?
+      WHERE sl.posting_date >= ? AND sl.posting_date < ?
       ORDER BY sl.posting_date DESC, sl.id DESC
-      LIMIT ?
     `
       )
-      .all(from, to, limit);
-    let totalIn = 0,
-      totalOut = 0;
-    for (const r of rows) {
-      if (r.qty_change >= 0) totalIn += r.qty_change;
-      else totalOut += Math.abs(r.qty_change);
+      .all(candidateFrom, candidateTo);
+
+    const filteredRows = candidateRows.filter(r => {
+      const d = getAlgiersDate(r.posting_date);
+      return Boolean(d && d >= fromDate && d <= toDate);
+    });
+
+    const rows = filteredRows.slice(0, limit);
+    let totalIn = 0;
+    let totalOut = 0;
+    const aggMap = new Map();
+    for (const r of filteredRows) {
+      const qtyChange = Number(r.qty_change || 0);
+      if (qtyChange >= 0) totalIn += qtyChange;
+      else totalOut += Math.abs(qtyChange);
+
+      const key = String(r.product_id);
+      const entry = aggMap.get(key) || {
+        product_id: r.product_id,
+        productName: r.productName,
+        qty_change: 0,
+        total_movement: 0,
+      };
+      entry.qty_change += qtyChange;
+      entry.total_movement += Math.abs(qtyChange);
+      aggMap.set(key, entry);
     }
 
-    // Top 10 products aggregated over the WHOLE selected range
-    const aggregatedProducts = db
-      .prepare(
-        `
-      SELECT sl.product_id, p.name AS productName,
-             SUM(sl.qty_change) AS qty_change,
-             SUM(ABS(sl.qty_change)) AS total_movement
-      FROM stock_ledger sl
-      JOIN products p ON p.id = sl.product_id
-      WHERE date(sl.posting_date) BETWEEN ? AND ?
-      GROUP BY sl.product_id, p.name
-      ORDER BY total_movement DESC
-      LIMIT 10
-    `
-      )
-      .all(from, to);
+    const aggregatedProducts = Array.from(aggMap.values())
+      .sort((a, b) => b.total_movement - a.total_movement)
+      .slice(0, 10);
 
     res.json({
-      from,
-      to,
+      from: fromDate,
+      to: toDate,
       totalIn,
       totalOut,
       count: rows.length,

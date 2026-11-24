@@ -37,7 +37,7 @@ import {
 } from '../../api/reports';
 import type { TopProducts, Valuation } from '../../schemas/reports';
 import { exportToExcel, exportToPDF } from './utils/exportReports';
-import { computeAlgiersQuickRange } from './utils/algiersDateRanges';
+import { computeAlgiersQuickRange, getAlgiersDateKey } from './utils/algiersDateRanges';
 import { useStore } from '../../store/useStore';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../db/database';
@@ -189,7 +189,7 @@ export default function ReportsPage({
     if (!Array.isArray(documents)) return [];
     if (!filters?.from || !filters?.to) return documents;
     return documents.filter(d => {
-      const day = (d.date || '').slice(0, 10);
+      const day = getAlgiersDateKey(d.date);
       return day >= filters.from && day <= filters.to;
     });
   }, [documents, filters]);
@@ -285,6 +285,7 @@ export default function ReportsPage({
       <ReportFilterBar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        canViewAudit={roleName === 'admin'}
         lowStockCount={lowStock.data?.items?.length || 0}
         dateRange={datePreset}
         setDateRange={setDatePreset}

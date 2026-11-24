@@ -126,15 +126,43 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
 
     salesCount++;
 
-    // Track credit (debt) sales (profit recognized at sale time)
-    const isCredit =
-      details.paymentMethod === 'credit' ||
-      details.paymentMethod === 'debt' ||
-      (details.effectiveTotalCents > 0 && details.amountPaidCents === 0);
-    if (isCredit) {
-      creditSalesCount++;
-      creditSalesAmountCents +=
+    // Track credit (debt) sales accurately (supports pure credit, split, and partial payments)
+    let creditAmountCents = 0;
+    if (details.newDebtCents != null && Number.isFinite(Number(details.newDebtCents))) {
+      creditAmountCents = Math.max(0, Math.round(Number(details.newDebtCents)));
+    } else if (
+      details.newDebtFromSale != null &&
+      Number.isFinite(Number(details.newDebtFromSale))
+    ) {
+      creditAmountCents = Math.max(0, toCents(Number(details.newDebtFromSale)));
+    } else if (details.effectiveTotalCents != null && details.amountPaidCents != null) {
+      const usedCreditCents = Number(details.usedCreditBalanceCents || 0);
+      creditAmountCents = Math.max(
+        0,
+        Number(details.effectiveTotalCents) - Number(details.amountPaidCents) - usedCreditCents
+      );
+    } else if (details.paymentMethod === 'split') {
+      try {
+        const arRow = targetDb
+          .prepare(
+            "SELECT COALESCE(debitCents, CAST(ROUND(COALESCE(debit, 0) * 100) AS INTEGER)) AS arCents FROM ledger WHERE documentRef = ? AND LOWER(account) = 'accountsreceivable' AND (debitCents > 0 OR debit > 0) LIMIT 1"
+          )
+          .get(row.id);
+        creditAmountCents = arRow ? Math.max(0, Number(arRow.arCents || 0)) : 0;
+      } catch {
+        creditAmountCents = 0;
+      }
+    } else if (details.paymentMethod === 'credit' || details.paymentMethod === 'debt') {
+      creditAmountCents =
         row.amountCents || details.effectiveTotalCents || toCents(row.amount || 0);
+    }
+    if (
+      creditAmountCents > 0 ||
+      details.paymentMethod === 'credit' ||
+      details.paymentMethod === 'debt'
+    ) {
+      creditSalesCount++;
+      creditSalesAmountCents += creditAmountCents;
     }
 
     // Check if lines already carry authoritative effectiveLineTotalCents (post-M2/M4 checkout)
@@ -290,6 +318,40 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
   } catch {
     // ignore if table not present in test db
   }
+
+  // 3b. Operating depreciation & scrap/shrinkage expenses recorded in ledger
+  let ledgerOperatingExpensesCents = 0;
+  try {
+    const ledgerExpRows = targetDb
+      .prepare(
+        `SELECT l.date, l.debit, l.credit, l.debitCents, l.creditCents
+         FROM ledger l
+         LEFT JOIN documents d ON d.id = l.documentRef
+         WHERE LOWER(l.account) IN ('depreciation_expense', 'scrap_expense')
+           AND (d.id IS NULL OR ((d.status IS NULL OR (d.status != 'cancelled' AND d.status != 'ملغاة')) AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)))
+           AND l.date >= ? AND l.date < ?`
+      )
+      .all(candidateFrom, candidateTo);
+
+    for (const lRow of ledgerExpRows) {
+      const algiersDate = getAlgiersDate(lRow.date);
+      if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
+        continue;
+      }
+      const dCents =
+        lRow.debitCents != null && lRow.debitCents !== 0
+          ? lRow.debitCents
+          : toCents(lRow.debit || 0);
+      const cCents =
+        lRow.creditCents != null && lRow.creditCents !== 0
+          ? lRow.creditCents
+          : toCents(lRow.credit || 0);
+      ledgerOperatingExpensesCents += dCents - cCents;
+    }
+  } catch {
+    // ignore if ledger table not present in test db
+  }
+  totalExpensesCents += ledgerOperatingExpensesCents;
 
   // 4. Purchases in the period (for cash flow reference)
   let totalPurchasesCents = 0;

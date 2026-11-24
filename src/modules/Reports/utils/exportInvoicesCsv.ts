@@ -63,6 +63,7 @@ const paymentMethodLabels: Record<string, string> = {
   cash: 'نقدي',
   card: 'بطاقة بنكية',
   credit: 'دين (آجل)',
+  split: 'مختلط (نقد + بطاقة)',
 };
 
 const refundMethodLabels: Record<string, string> = {
@@ -79,10 +80,23 @@ const returnReasonLabels: Record<string, string> = {
 };
 
 /**
- * استخراج طريقة الدفع من بيانات المستند
+ * استخراج طريقة الدفع من بيانات المستند (يدعم metadata و details)
  */
 function extractPaymentMethod(doc: ErpDocument): string {
   let method = 'cash';
+  if (doc.details) {
+    try {
+      const det =
+        typeof doc.details === 'string'
+          ? JSON.parse(doc.details)
+          : (doc.details as Record<string, unknown>);
+      if (det && !Array.isArray(det) && det.paymentMethod) {
+        method = String(det.paymentMethod).toLowerCase();
+      }
+    } catch {
+      // ignore
+    }
+  }
   if (doc.metadata) {
     try {
       const meta =
@@ -90,7 +104,7 @@ function extractPaymentMethod(doc: ErpDocument): string {
           ? JSON.parse(doc.metadata)
           : (doc.metadata as Record<string, unknown>);
       if (meta?.paymentMethod) {
-        method = String(meta.paymentMethod);
+        method = String(meta.paymentMethod).toLowerCase();
       }
     } catch {
       // ignore
@@ -180,18 +194,18 @@ export function generateInvoicesListCsv(
     const amountVal = getDocumentAmount(doc);
 
     const row = [
-      idx + 1,
+      escapeCsvField(idx + 1),
       escapeNumericId(doc.id),
-      doc.date || '—',
-      typeLabel,
-      statusLabel,
-      doc.customerName || 'زبون عام (نقدي)',
-      paymentLabel,
-      amountVal,
-      doc.cashier || '—',
-      doc.cancelReason || (doc.isVoided ? 'تم إلغاء المستند' : '—'),
+      escapeCsvField(doc.date || '—'),
+      escapeCsvField(typeLabel),
+      escapeCsvField(statusLabel),
+      escapeCsvField(doc.customerName || 'زبون عام (نقدي)'),
+      escapeCsvField(paymentLabel),
+      escapeCsvField(amountVal),
+      escapeCsvField(doc.cashier || '—'),
+      escapeCsvField(doc.cancelReason || (doc.isVoided ? 'تم إلغاء المستند' : '—')),
     ];
-    lines.push(row.map(escapeCsvField).join(','));
+    lines.push(row.join(','));
   });
 
   return '\uFEFF' + lines.join('\r\n');
@@ -252,17 +266,17 @@ export function generateReturnsListCsv(
     const reasonLabel = returnReasonLabels[ret.reason || ''] || ret.reason || '—';
 
     const row = [
-      idx + 1,
+      escapeCsvField(idx + 1),
       escapeNumericId(ret.id),
       escapeNumericId(ret.originalDocId),
-      ret.date || '—',
-      ret.customerName || 'زبون عام (نقدي)',
-      refundLabel,
-      reasonLabel,
-      ret.itemsCount ?? ret.items?.length ?? 0,
-      ret.amount ?? 0,
+      escapeCsvField(ret.date || '—'),
+      escapeCsvField(ret.customerName || 'زبون عام (نقدي)'),
+      escapeCsvField(refundLabel),
+      escapeCsvField(reasonLabel),
+      escapeCsvField(ret.itemsCount ?? ret.items?.length ?? 0),
+      escapeCsvField(ret.amount ?? 0),
     ];
-    lines.push(row.map(escapeCsvField).join(','));
+    lines.push(row.join(','));
   });
 
   return '\uFEFF' + lines.join('\r\n');

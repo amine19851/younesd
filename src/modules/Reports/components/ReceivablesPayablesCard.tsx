@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { CustomersAPI, apiFetch } from '../../../api/client';
 import { formatDZD } from '../../../shared/utils/format';
-import { fromCents } from '../../../core/financial/money';
+import { fromCents, toCents } from '../../../core/financial/money';
 import type { Customer } from '../../../shared/types';
 import type { Supplier } from '../../../data/procurementTypes';
 
@@ -35,12 +35,19 @@ export function ReceivablesPayablesCard() {
       try {
         const [custData, suppData] = await Promise.all([
           CustomersAPI.getAll().catch(() => []),
-          apiFetch<Supplier[]>('/api/suppliers').catch(() => []),
+          apiFetch<Supplier[] | { success?: boolean; suppliers?: Supplier[] }>(
+            '/api/suppliers'
+          ).catch(() => []),
         ]);
 
         if (isCancelled) return;
         setCustomers(Array.isArray(custData) ? custData : []);
-        setSuppliers(Array.isArray(suppData) ? suppData : []);
+        const suppList = Array.isArray(suppData)
+          ? suppData
+          : Array.isArray(suppData?.suppliers)
+            ? suppData.suppliers
+            : [];
+        setSuppliers(suppList);
       } catch (err) {
         if (!isCancelled) {
           setError(err instanceof Error ? err.message : 'تعذر تحميل بيانات الذمم والمديونيات');
@@ -58,31 +65,38 @@ export function ReceivablesPayablesCard() {
   }, [refreshToken]);
 
   const stats = useMemo(() => {
-    let totalRec = 0;
+    let totalRecCents = 0;
     let debtors = 0;
 
     for (const c of customers) {
-      const debt =
-        c.currentDebtCents != null ? fromCents(c.currentDebtCents) : Number(c.currentDebt || 0);
-      if (debt > 0) {
-        totalRec += debt;
+      const debtCents =
+        c.currentDebtCents != null
+          ? Number(c.currentDebtCents)
+          : toCents(Number(c.currentDebt || 0));
+      if (debtCents > 0) {
+        totalRecCents += debtCents;
         debtors += 1;
       }
     }
 
-    let totalPay = 0;
+    let totalPayCents = 0;
     let creditors = 0;
 
     for (const s of suppliers) {
       const rec = s as unknown as Record<string, unknown>;
-      const debt = Number(s.outstandingBalance ?? s.debt ?? rec.balance ?? 0);
-      if (debt > 0) {
-        totalPay += debt;
+      const payCents =
+        typeof rec.balanceCents === 'number' && Number.isFinite(rec.balanceCents)
+          ? rec.balanceCents
+          : toCents(Number(s.outstandingBalance ?? s.debt ?? rec.balance ?? 0));
+      if (payCents > 0) {
+        totalPayCents += payCents;
         creditors += 1;
       }
     }
 
-    const net = totalRec - totalPay;
+    const totalRec = fromCents(totalRecCents);
+    const totalPay = fromCents(totalPayCents);
+    const net = fromCents(totalRecCents - totalPayCents);
 
     return {
       receivables: totalRec,

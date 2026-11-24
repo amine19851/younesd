@@ -115,8 +115,9 @@ describe('Invoices & Returns CSV Export Utilities (Phase 2)', () => {
       expect(csv).toContain('نوع المستند');
       expect(csv).toContain('صافي المبيعات (د.ج)');
       expect(csv).toContain('"1000"');
-      // Verify row items
-      expect(csv).toContain('DOC-SALE-001');
+      // Verify row items and ensure numeric ID is NOT double-escaped
+      expect(csv).toContain(',"=""DOC-SALE-001""",');
+      expect(csv).not.toContain('"""=""DOC-SALE-001"""""');
       expect(csv).toContain('محمد أمين');
       expect(csv).toContain('فاتورة بيع');
       expect(csv).toContain('مرتجع مبيعات');

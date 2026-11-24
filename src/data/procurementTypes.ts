@@ -25,6 +25,7 @@ export interface Supplier {
   communicationMethod: string;
   email?: string;
   outstandingBalance: number;
+  balanceCents?: number;
   tags?: string[];
   isArchived?: boolean;
   recentInvoices?: unknown[];
