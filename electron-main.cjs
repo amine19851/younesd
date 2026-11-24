@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, shell, session, dialog } = require('electron');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
@@ -247,6 +247,95 @@ if (ipcMain && typeof ipcMain.on === 'function') {
       mainWindow.setSize(1200, 800);
       mainWindow.center();
     }
+  });
+
+  ipcMain.handle('dialog:select-backup-file', async event => {
+    if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'اختر ملف النسخة الاحتياطية لاستعادتها',
+      filters: [
+        { name: 'SQLite Database Backup (*.db)', extensions: ['db', 'sqlite', 'sqlite3'] },
+        { name: 'All Files (*.*)', extensions: ['*'] },
+      ],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths || filePaths.length === 0) return null;
+    return filePaths[0];
+  });
+
+  ipcMain.handle('database:restore', async (event, backupFilePath) => {
+    if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    if (!backupFilePath || typeof backupFilePath !== 'string') {
+      throw new Error('مسار ملف النسخة الاحتياطية غير صالح');
+    }
+    if (!fs.existsSync(backupFilePath)) {
+      throw new Error('ملف النسخة الاحتياطية المحدد غير موجود');
+    }
+
+    // Verify backup integrity with better-sqlite3 before touching live DB
+    const Database = require('better-sqlite3');
+    const testDb = new Database(backupFilePath, { readonly: true });
+    try {
+      const integrity = testDb.pragma('integrity_check', { simple: true });
+      if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') {
+        throw new Error('فحص سلامة النسخة الاحتياطية فشل: الملف تالف أو غير صالح');
+      }
+    } finally {
+      testDb.close();
+    }
+
+    // Stop backend server
+    await stopBackendGracefully();
+
+    const serverDir = path.join(__dirname, 'server');
+    const userDataDir = path.join(app.getPath('userData'), 'data');
+    const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
+    const targetDb = path.join(dbDir, 'superpos.db');
+
+    // Create an automatic safety backup of current live DB before overwriting
+    if (fs.existsSync(targetDb)) {
+      const safetyBackup = path.join(dbDir, `superpos-pre-restore-${Date.now()}.db`);
+      fs.copyFileSync(targetDb, safetyBackup);
+    }
+
+    // Copy backup over live DB
+    fs.copyFileSync(backupFilePath, targetDb);
+    try {
+      fs.unlinkSync(targetDb + '-wal');
+    } catch {
+      /* ignore */
+    }
+    try {
+      fs.unlinkSync(targetDb + '-shm');
+    } catch {
+      /* ignore */
+    }
+
+    // Restore companion attachments if present
+    const attDir = backupFilePath + '.attachments';
+    if (fs.existsSync(attDir)) {
+      const targetAttDir = path.join(userDataDir, 'uploads', 'attachments');
+      if (!fs.existsSync(targetAttDir)) {
+        fs.mkdirSync(targetAttDir, { recursive: true });
+      }
+      const files = fs.readdirSync(attDir);
+      for (const f of files) {
+        fs.copyFileSync(path.join(attDir, f), path.join(targetAttDir, f));
+      }
+    }
+
+    // Restart backend server
+    startBackend();
+    const ready = await waitForServer(BACKEND_PORT);
+    if (!ready) {
+      throw new Error('تعذر إعادة تشغيل الخادم بعد الاستعادة');
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.reload();
+    }
+
+    return { success: true };
   });
 }
 

@@ -131,6 +131,12 @@ function runMigrations(db, opts = {}) {
       if (!opts.isRemote && !process.env.TURSO_DATABASE_URL) {
         db.pragma(`user_version = ${version}`);
       }
+      const fkViolations = db.pragma('foreign_key_check');
+      if (Array.isArray(fkViolations) && fkViolations.length > 0) {
+        throw new Error(
+          `Migration ${file} failed foreign_key_check with ${fkViolations.length} violations: ${JSON.stringify(fkViolations.slice(0, 5))}`
+        );
+      }
       db.exec('COMMIT; PRAGMA foreign_keys = ON;');
       maxAppliedVersion = Math.max(maxAppliedVersion, version);
     } catch (err) {

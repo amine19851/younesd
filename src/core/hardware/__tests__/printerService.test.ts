@@ -153,4 +153,71 @@ describe('PrinterService', () => {
       })
     );
   });
+
+  it('renders and dispatches arabic raster ESC/POS image when arabicRasterMode is enabled', async () => {
+    const apiSpy = vi.spyOn(apiClient, 'apiFetch').mockResolvedValue({
+      success: true,
+      message: 'Print job sent successfully',
+    });
+
+    const result = await printerService.printReceipt(dummyReceipt, {
+      printMode: 'escpos_network',
+      printerIp: '192.168.1.50',
+      printerPort: 9100,
+      arabicRasterMode: true,
+      storeName: 'سوبرماركت البركة',
+      showLogoOnInvoice: true,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.mode).toBe('escpos_network');
+    expect(apiSpy).toHaveBeenCalledWith(
+      '/api/hardware/print',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.stringContaining('"encoding":"base64"'),
+      })
+    );
+  });
+
+  it('renderReceiptRaster returns an EscposBuilder with raster GS v 0 commands when 2D canvas is available', () => {
+    const mockCtx = {
+      fillStyle: '',
+      fillRect: vi.fn(),
+      textBaseline: '',
+      direction: '',
+      textAlign: '',
+      font: '',
+      fillText: vi.fn(),
+      strokeRect: vi.fn(),
+      strokeStyle: '',
+      lineWidth: 0,
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      getImageData: vi.fn().mockReturnValue({
+        data: new Uint8ClampedArray(576 * 100 * 4),
+        width: 576,
+        height: 100,
+      }),
+    };
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx as never);
+
+    const builder = printerService.renderReceiptRaster(dummyReceipt, {
+      paperSize: '80mm',
+      storeName: 'سوبرماركت النور',
+      currency: 'د.ج',
+      autoOpenDrawer: true,
+    });
+
+    expect(builder).not.toBeNull();
+    const bytes = builder!.build();
+    // Check for GS v 0 command (0x1D, 0x76, 0x30, 0x00)
+    expect(bytes).toContain(0x1d);
+    expect(bytes).toContain(0x76);
+    expect(bytes).toContain(0x30);
+  });
 });

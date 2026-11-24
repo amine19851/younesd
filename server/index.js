@@ -67,6 +67,10 @@ const aiLimiter = rateLimit({
 app.use('/api', globalLimiter);
 app.use(['/api/ai', '/api/ocr', '/api/voice-command', '/api/predictive-restock'], aiLimiter);
 const { uploadsDir } = require('./config/paths');
+// Block public unauthenticated access to sensitive financial invoice scans & attachments
+app.use('/uploads/attachments', (req, res) => {
+  res.status(403).json({ error: 'forbidden: attachments require authentication' });
+});
 app.use('/uploads', express.static(uploadsDir));
 const legacyUploadsDir = path.join(__dirname, '../public/uploads');
 if (legacyUploadsDir !== uploadsDir && fs.existsSync(legacyUploadsDir)) {

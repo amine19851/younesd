@@ -296,9 +296,10 @@ router.post('/settings', requireRole('admin'), (req, res) => {
 // 2b. Domain-scoped settings (Modular Settings Architecture)
 // 3. Test Gemini API Key
 router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
-  const { modelName } = req.body;
-  // Load the key strictly from server config/settings
+  const { modelName, apiKey: clientApiKey } = req.body || {};
+  // Load the key from client payload if provided, otherwise from server DB settings or env
   const apiKey =
+    (clientApiKey && String(clientApiKey).trim()) ||
     db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey')?.value ||
     process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -306,7 +307,13 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   }
   try {
     const testGenAI = new GoogleGenerativeAI(apiKey);
-    const fallbackModels = [modelName, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+    const fallbackModels = [
+      modelName,
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-1.5-flash',
+    ];
 
     let result;
     let lastError;
@@ -327,22 +334,34 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
     }
 
     if (!result) {
-      throw lastError || new Error('All Gemini models failed.');
+      throw lastError || new Error('فشلت جميع نماذج Gemini في الاستجابة.');
     }
 
     const text = result.response.text().trim();
     if (text.includes('OK') || text.includes('ok')) {
       res.json({
         success: true,
-        message: 'Connection Successful! (Used: ' + successfulModel + ')',
+        message: 'تم الاتصال بنجاح! النموذج المستخدم: ' + successfulModel,
       });
     } else {
-      res.json({ success: true, message: 'Connected, but received unexpected response: ' + text });
+      res.json({
+        success: true,
+        message: 'تم الاتصال بالخادم، لكن وردت استجابة غير متوقعة: ' + text,
+      });
     }
   } catch (error) {
     console.error('Gemini Test Error:', error);
-    res.json({ success: false, message: error.message });
+    res.json({ success: false, message: 'فشل الاتصال: ' + error.message });
   }
+});
+
+router.delete('/settings/secret/:key', requireRole('admin'), (req, res) => {
+  const { key } = req.params;
+  if (!SETTINGS_KEY_ALLOWLIST.has(key) || !isSecretSettingKey(key)) {
+    return res.status(400).json({ success: false, error: 'مفتاح غير مصرح به للحذف' });
+  }
+  db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+  res.json({ success: true, message: `تم حذف ${key} بنجاح` });
 });
 
 router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {

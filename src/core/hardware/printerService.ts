@@ -71,8 +71,8 @@ export class PrinterService {
     }
 
     try {
+      const bytes = this.buildReceiptBytes(receipt, config);
       const builder = new EscposBuilder();
-      const bytes = buildReceiptEscpos(receipt, config);
       builder.raw(bytes);
       const base64Data = builder.toBase64();
 
@@ -123,7 +123,7 @@ export class PrinterService {
       }
 
       // For paired WebUSB devices, build the payload and send to bulk out endpoint
-      const bytes = buildReceiptEscpos(receipt, config);
+      const bytes = this.buildReceiptBytes(receipt, config);
       const dev = devices[0] as {
         opened?: boolean;
         open?: () => Promise<void>;
@@ -255,6 +255,11 @@ export class PrinterService {
             ${
               receipt.isTrainingMode
                 ? '<div style="font-weight:900;border:1px solid #000;padding:2px 4px;margin-bottom:4px;">نسخة تدريبية / TRAINING</div>'
+                : ''
+            }
+            ${
+              config.showLogoOnInvoice
+                ? '<div style="margin-bottom:4px;"><img src="/uploads/logo.png" style="max-height:48px;max-width:140px;object-fit:contain;margin:0 auto;" onerror="this.style.display=\'none\'" /></div>'
                 : ''
             }
             <div style="font-size:16px;font-weight:900;">${escapeHtml(config.storeName || 'SuperPOS')}</div>
@@ -429,6 +434,292 @@ export class PrinterService {
         error: err instanceof Error ? err.message : String(err),
       };
     }
+  }
+
+  /**
+   * Build ESC/POS bytes for receipt, rendering high-resolution Arabic raster
+   * if config.arabicRasterMode is enabled and running in an environment with Canvas.
+   */
+  buildReceiptBytes(receipt: ReceiptData, config: PrinterConfig): Uint8Array {
+    if (config.arabicRasterMode && typeof document !== 'undefined') {
+      try {
+        const rasterBuilder = this.renderReceiptRaster(receipt, config);
+        if (rasterBuilder) {
+          return rasterBuilder.build();
+        }
+      } catch (err) {
+        logger.warn(
+          'Failed to render Arabic raster receipt, falling back to standard ESC/POS:',
+          err
+        );
+      }
+    }
+    return buildReceiptEscpos(receipt, config);
+  }
+
+  /**
+   * Render complete receipt on an offscreen HTML Canvas and encode as monochrome ESC/POS raster bitmap.
+   * This provides 100% accurate, high-definition Arabic shaping, RTL alignment, and custom styling on ANY ESC/POS thermal printer.
+   */
+  renderReceiptRaster(receipt: ReceiptData, config: PrinterConfig): EscposBuilder | null {
+    if (typeof document === 'undefined') return null;
+
+    const is58mm = config.paperSize === '58mm';
+    const width = is58mm ? 384 : 576; // 384px for 58mm, 576px for 80mm
+    const paddingX = is58mm ? 12 : 24;
+    const contentWidth = width - paddingX * 2;
+
+    // Estimate canvas height dynamically
+    const headerHeight =
+      110 + (config.storeAddress ? 24 : 0) + (config.storePhone ? 24 : 0) + (config.taxId ? 22 : 0);
+    const metaHeight = 90 + (receipt.cashierName ? 22 : 0) + (receipt.customerName ? 22 : 0);
+    const itemsHeight = 40 + receipt.items.length * 28;
+    const totalsHeight = 100 + ((receipt.discountCents ?? 0) > 0 ? 26 : 0);
+    const paymentsHeight = receipt.payments ? 110 : 0;
+    const debtHeight = (receipt.remainingDebtCents ?? 0) > 0 ? 30 : 0;
+    const footerHeight = 70;
+    const totalHeight =
+      headerHeight +
+      metaHeight +
+      itemsHeight +
+      totalsHeight +
+      paymentsHeight +
+      debtHeight +
+      footerHeight +
+      40;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = totalHeight;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // Background: White
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, totalHeight);
+
+    // Foreground: Black
+    ctx.fillStyle = '#000000';
+    ctx.textBaseline = 'top';
+    ctx.direction = 'rtl';
+
+    let y = 15;
+    const currency = config.currency || 'د.ج';
+
+    // Training mode indicator
+    if (receipt.isTrainingMode) {
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 16px Tahoma, Arial, sans-serif';
+      ctx.strokeRect(paddingX, y, contentWidth, 28);
+      ctx.fillText('*** نسخة تدريبية / TRAINING ***', width / 2, y + 5);
+      y += 36;
+    }
+
+    // Store Name
+    ctx.textAlign = 'center';
+    ctx.font = is58mm
+      ? 'bold 20px Tahoma, Arial, sans-serif'
+      : 'bold 24px Tahoma, Arial, sans-serif';
+    ctx.fillText(config.storeName || 'SuperPOS', width / 2, y);
+    y += is58mm ? 28 : 34;
+
+    // Store Info
+    ctx.font = '13px Tahoma, Arial, sans-serif';
+    if (config.storeAddress) {
+      ctx.fillText(config.storeAddress, width / 2, y);
+      y += 20;
+    }
+    if (config.storePhone) {
+      ctx.fillText(`هاتف: ${config.storePhone}`, width / 2, y);
+      y += 20;
+    }
+    if (config.taxId) {
+      ctx.fillText(`NIF / RC: ${config.taxId}`, width / 2, y);
+      y += 20;
+    }
+
+    // Separator line
+    y += 6;
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(paddingX, y);
+    ctx.lineTo(width - paddingX, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    y += 10;
+
+    // Invoice Meta (RTL text)
+    ctx.font = '13px Tahoma, Arial, sans-serif';
+    ctx.textAlign = 'right';
+
+    ctx.fillText(`رقم الفاتورة: ${receipt.invoiceNumber}`, width - paddingX, y);
+    y += 20;
+
+    const dateStr = receipt.date
+      ? new Date(receipt.date).toLocaleString('ar-DZ', { dateStyle: 'short', timeStyle: 'short' })
+      : new Date().toLocaleString('ar-DZ', { dateStyle: 'short', timeStyle: 'short' });
+    ctx.fillText(`التاريخ: ${dateStr}`, width - paddingX, y);
+    y += 20;
+
+    if (receipt.cashierName) {
+      ctx.fillText(`البائع: ${receipt.cashierName}`, width - paddingX, y);
+      y += 20;
+    }
+    if (receipt.customerName) {
+      ctx.fillText(`الزبون: ${receipt.customerName}`, width - paddingX, y);
+      y += 20;
+    }
+
+    // Table Header
+    y += 6;
+    ctx.beginPath();
+    ctx.moveTo(paddingX, y);
+    ctx.lineTo(width - paddingX, y);
+    ctx.stroke();
+    y += 6;
+
+    ctx.font = 'bold 13px Tahoma, Arial, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('السلعة / البيان', width - paddingX, y);
+    ctx.textAlign = 'center';
+    ctx.fillText('الكمية', paddingX + contentWidth * 0.42, y);
+    ctx.textAlign = 'left';
+    ctx.fillText('المجموع', paddingX, y);
+    y += 22;
+
+    ctx.beginPath();
+    ctx.moveTo(paddingX, y);
+    ctx.lineTo(width - paddingX, y);
+    ctx.stroke();
+    y += 8;
+
+    // Items
+    ctx.font = '13px Tahoma, Arial, sans-serif';
+    for (const item of receipt.items) {
+      ctx.textAlign = 'right';
+      const maxItemChars = is58mm ? 16 : 24;
+      const itemName =
+        item.name.length > maxItemChars ? item.name.slice(0, maxItemChars) + '..' : item.name;
+      ctx.fillText(itemName, width - paddingX, y);
+
+      ctx.textAlign = 'center';
+      ctx.fillText(String(item.quantity), paddingX + contentWidth * 0.42, y);
+
+      ctx.textAlign = 'left';
+      ctx.fillText(formatReceiptMoney(item.totalCents, currency), paddingX, y);
+      y += 24;
+    }
+
+    // Separator line
+    y += 6;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(paddingX, y);
+    ctx.lineTo(width - paddingX, y);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    y += 10;
+
+    // Totals
+    if ((receipt.discountCents ?? 0) > 0) {
+      ctx.font = '13px Tahoma, Arial, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('التخفيض:', width - paddingX, y);
+      ctx.textAlign = 'left';
+      ctx.fillText(`-${formatReceiptMoney(receipt.discountCents ?? 0, currency)}`, paddingX, y);
+      y += 22;
+    }
+
+    ctx.font = is58mm
+      ? 'bold 16px Tahoma, Arial, sans-serif'
+      : 'bold 18px Tahoma, Arial, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('المجموع النهائي:', width - paddingX, y);
+    ctx.textAlign = 'left';
+    ctx.fillText(formatReceiptMoney(receipt.totalCents, currency), paddingX, y);
+    y += is58mm ? 26 : 30;
+
+    // Payments
+    if (receipt.payments) {
+      ctx.font = '12px Tahoma, Arial, sans-serif';
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(paddingX, y);
+      ctx.lineTo(width - paddingX, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      y += 8;
+
+      const { cashCents = 0, cardCents = 0, creditCents = 0, changeCents = 0 } = receipt.payments;
+      if (cashCents > 0) {
+        ctx.textAlign = 'right';
+        ctx.fillText('المدفوع نقداً:', width - paddingX, y);
+        ctx.textAlign = 'left';
+        ctx.fillText(formatReceiptMoney(cashCents, currency), paddingX, y);
+        y += 20;
+      }
+      if (cardCents > 0) {
+        ctx.textAlign = 'right';
+        ctx.fillText('بطاقة بنكية:', width - paddingX, y);
+        ctx.textAlign = 'left';
+        ctx.fillText(formatReceiptMoney(cardCents, currency), paddingX, y);
+        y += 20;
+      }
+      if (creditCents > 0) {
+        ctx.textAlign = 'right';
+        ctx.fillText('آجل (دين):', width - paddingX, y);
+        ctx.textAlign = 'left';
+        ctx.fillText(formatReceiptMoney(creditCents, currency), paddingX, y);
+        y += 20;
+      }
+      if (changeCents > 0) {
+        ctx.textAlign = 'right';
+        ctx.fillText('المتبقي (الصرف):', width - paddingX, y);
+        ctx.textAlign = 'left';
+        ctx.fillText(formatReceiptMoney(changeCents, currency), paddingX, y);
+        y += 20;
+      }
+    }
+
+    if ((receipt.remainingDebtCents ?? 0) > 0) {
+      ctx.font = 'bold 13px Tahoma, Arial, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('مجموع الدين المتبقي:', width - paddingX, y);
+      ctx.textAlign = 'left';
+      ctx.fillText(formatReceiptMoney(receipt.remainingDebtCents ?? 0, currency), paddingX, y);
+      y += 22;
+    }
+
+    // Footer
+    y += 10;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(paddingX, y);
+    ctx.lineTo(width - paddingX, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    y += 12;
+
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 12px Tahoma, Arial, sans-serif';
+    ctx.fillText(config.invoiceFooter || 'شكراً لتعاملكم معنا ونسعد بزيارتكم مجدداً', width / 2, y);
+    y += 30;
+
+    // Convert drawn canvas to 1-bit monochrome ESC/POS raster command
+    const actualHeight = Math.min(y, totalHeight);
+    const imgData = ctx.getImageData(0, 0, width, actualHeight);
+
+    const builder = new EscposBuilder();
+    builder.init();
+    if (config.autoOpenDrawer) {
+      builder.drawerKick(2);
+    }
+    builder.fromRgba(imgData.data, width, actualHeight);
+    builder.cut(false);
+    return builder;
   }
 }
 

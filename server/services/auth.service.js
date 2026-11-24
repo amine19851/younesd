@@ -88,8 +88,16 @@ async function loginWithPin(db, userId, pin) {
 
   if (!user) return { ok: false, code: 'USER_NOT_FOUND' };
   if (!user.isActive) return { ok: false, code: 'USER_INACTIVE' };
+  if (!user.pinHash || typeof user.pinHash !== 'string' || !user.pinHash.startsWith('$argon2')) {
+    return { ok: false, code: 'INVALID_PIN' };
+  }
 
-  const valid = await argon2.verify(user.pinHash, pin);
+  let valid = false;
+  try {
+    valid = await argon2.verify(user.pinHash, pin);
+  } catch {
+    return { ok: false, code: 'INVALID_PIN' };
+  }
   if (!valid) return { ok: false, code: 'INVALID_PIN' };
 
   let mustChangeCredentials = user.mustChangeCredentials;
@@ -139,18 +147,47 @@ async function changePin(
   let newSession = null;
   const tx = db.transaction(() => {
     // 1. Re-validate exact credential snapshot inside transaction
-    const currentUser = db
-      .prepare('SELECT pin_hash, is_active FROM users WHERE id = ?')
-      .get(userId);
+    const hasPasswordHash = hasColumn(db, 'users', 'password_hash');
+    const selectCols = hasPasswordHash
+      ? 'pin_hash, password_hash, must_change_credentials, is_active'
+      : 'pin_hash, must_change_credentials, is_active';
+    const currentUser = db.prepare(`SELECT ${selectCols} FROM users WHERE id = ?`).get(userId);
 
     if (!currentUser || !currentUser.is_active || currentUser.pin_hash !== expectedPinHash) {
       throw new Error('STALE_CREDENTIALS');
     }
 
-    const updateSql = hasColumn(db, 'users', 'token_version')
-      ? 'UPDATE users SET pin_hash = ?, must_change_credentials = 0, token_version = COALESCE(token_version, 1) + 1 WHERE id = ? AND is_active = 1'
-      : 'UPDATE users SET pin_hash = ?, must_change_credentials = 0 WHERE id = ? AND is_active = 1';
-    const updateRes = db.prepare(updateSql).run(newHash, userId);
+    // Invalidate default initial password backdoor if set or if must_change_credentials was true
+    let shouldClearPassword = false;
+    if (hasPasswordHash && currentUser.password_hash) {
+      const bcrypt = require('bcryptjs');
+      if (
+        currentUser.password_hash.startsWith('$2') &&
+        (bcrypt.compareSync('admin123', currentUser.password_hash) ||
+          currentUser.must_change_credentials === 1)
+      ) {
+        shouldClearPassword = true;
+      }
+    }
+
+    const hasTokenVersion = hasColumn(db, 'users', 'token_version');
+    let updateSql = 'UPDATE users SET pin_hash = ?';
+    if (hasPasswordHash) {
+      updateSql += ', password_hash = CASE WHEN ? = 1 THEN NULL ELSE password_hash END';
+    }
+    updateSql += ', must_change_credentials = 0';
+    if (hasTokenVersion) {
+      updateSql += ', token_version = COALESCE(token_version, 1) + 1';
+    }
+    updateSql += ' WHERE id = ? AND is_active = 1';
+
+    const params = [newHash];
+    if (hasPasswordHash) {
+      params.push(shouldClearPassword ? 1 : 0);
+    }
+    params.push(userId);
+
+    const updateRes = db.prepare(updateSql).run(...params);
 
     if (updateRes.changes !== 1) {
       throw new Error('STALE_CREDENTIALS');

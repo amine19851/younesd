@@ -296,6 +296,8 @@ export interface ReceiptStoreInfo {
   currency?: string;
   paperSize?: '58mm' | '80mm' | 'A4';
   autoOpenDrawer?: boolean;
+  showLogoOnInvoice?: boolean;
+  arabicRasterMode?: boolean;
 }
 
 /**

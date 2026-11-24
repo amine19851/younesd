@@ -122,6 +122,32 @@ function executeBackupOnce(isManual, overrideDest, options) {
 
         fs.renameSync(partialPath, destPath);
 
+        let attachmentsMeta = null;
+        try {
+          const { uploadsDir } = require('../config/paths');
+          const attachmentsSource = path.join(uploadsDir, 'attachments');
+          if (fs.existsSync(attachmentsSource)) {
+            const files = fs.readdirSync(attachmentsSource);
+            if (files.length > 0) {
+              const targetDir = destPath + '.attachments';
+              if (!fs.existsSync(targetDir)) {
+                fs.mkdirSync(targetDir, { recursive: true });
+              }
+              let copiedCount = 0;
+              for (const f of files) {
+                const srcFile = path.join(attachmentsSource, f);
+                if (fs.statSync(srcFile).isFile()) {
+                  fs.copyFileSync(srcFile, path.join(targetDir, f));
+                  copiedCount++;
+                }
+              }
+              attachmentsMeta = { path: targetDir, fileCount: copiedCount };
+            }
+          }
+        } catch (attErr) {
+          logError('BackupAttachments', attErr);
+        }
+
         const manifest = {
           createdAt: now.toISOString(),
           destPath,
@@ -130,6 +156,7 @@ function executeBackupOnce(isManual, overrideDest, options) {
           user_version: verifyResult.user_version,
           rowCounts: verifyResult.rowCounts,
           integrity: verifyResult.integrity,
+          attachments: attachmentsMeta,
         };
         fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
@@ -542,6 +569,14 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
       }
       try {
         fs.unlinkSync(path.join(targetDir, f + '-shm'));
+      } catch {
+        /* ignore */
+      }
+      try {
+        const attDir = path.join(targetDir, f + '.attachments');
+        if (fs.existsSync(attDir)) {
+          fs.rmSync(attDir, { recursive: true, force: true });
+        }
       } catch {
         /* ignore */
       }

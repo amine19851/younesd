@@ -1,0 +1,165 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import '@testing-library/jest-dom';
+import React from 'react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import AiSettings from '../AiSettings';
+import { useStore } from '../../../../store/useStore';
+import { apiFetch } from '../../../../api/client';
+import toast from 'react-hot-toast';
+
+import { DEFAULT_SETTINGS } from '../../parseSettings';
+
+vi.mock('../../../../api/client', () => ({
+  apiFetch: vi.fn(),
+}));
+
+vi.mock('react-hot-toast', () => {
+  const toastFn = vi.fn();
+  (
+    toastFn as unknown as { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> }
+  ).success = vi.fn();
+  (
+    toastFn as unknown as { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> }
+  ).error = vi.fn();
+  return {
+    default: toastFn,
+  };
+});
+
+describe('AiSettings Component', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        geminiModel: 'gemini-3.8-flash',
+        _secrets: { geminiApiKey_set: true },
+      },
+      saveSettings: vi.fn().mockResolvedValue({ success: true }),
+    });
+
+    vi.mocked(apiFetch).mockImplementation(async (url: string) => {
+      if (url === '/api/settings/ai-usage') {
+        return { success: true, count: 42, limit: 1500 };
+      }
+      if (url === '/api/settings/test-gemini') {
+        return { success: true, message: 'تم الاتصال بنجاح! النموذج المستخدم: gemini-3.8-flash' };
+      }
+      return { success: true };
+    });
+  });
+
+  const renderComponent = async () => {
+    let view: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<AiSettings />);
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/42 \/ 1500/i)).toBeInTheDocument();
+    });
+    return view!;
+  };
+
+  it('renders title, key status indicator, and models list', async () => {
+    await renderComponent();
+
+    expect(screen.getByText(/محرك الذكاء الاصطناعي والمسح الضوئي/i)).toBeInTheDocument();
+    expect(screen.getByText(/المفتاح مثبت ونشط في الخادم/i)).toBeInTheDocument();
+    expect(screen.getByText(/Gemini 3.8 Flash/i)).toBeInTheDocument();
+    expect(screen.getByText(/Gemini 3.5 Flash-Lite/i)).toBeInTheDocument();
+  });
+
+  it('allows typing new API key and toggles password visibility', async () => {
+    await renderComponent();
+
+    const input = screen.getByTestId('gemini-api-key-input') as HTMLInputElement;
+    expect(input.type).toBe('password');
+
+    fireEvent.change(input, { target: { value: 'AIzaSyTestKey12345' } });
+    expect(input.value).toBe('AIzaSyTestKey12345');
+
+    const toggleBtn = screen.getByLabelText('إظهار المفتاح');
+    fireEvent.click(toggleBtn);
+    expect(input.type).toBe('text');
+
+    const hideBtn = screen.getByLabelText('إخفاء المفتاح');
+    fireEvent.click(hideBtn);
+    expect(input.type).toBe('password');
+  });
+
+  it('triggers test connection and shows success banner', async () => {
+    await renderComponent();
+
+    const testBtn = screen.getByTestId('test-gemini-btn');
+    await act(async () => {
+      fireEvent.click(testBtn);
+    });
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/api/settings/test-gemini',
+        expect.objectContaining({
+          method: 'POST',
+        })
+      );
+      expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('تم الاتصال بنجاح'));
+    });
+  });
+
+  it('saves new settings through saveSettings store action', async () => {
+    const saveMock = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({ saveSettings: saveMock });
+
+    await renderComponent();
+
+    const input = screen.getByTestId('gemini-api-key-input');
+    fireEvent.change(input, { target: { value: 'AIzaSyUpdatedKey' } });
+
+    // Select Gemini 3.5 Flash-Lite
+    const liteModelCard = screen.getByText(/Gemini 3.5 Flash-Lite/i);
+    fireEvent.click(liteModelCard);
+
+    const submitBtn = screen.getByTestId('save-ai-settings-btn');
+    await act(async () => {
+      fireEvent.click(submitBtn);
+    });
+
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalledWith({
+        geminiModel: 'gemini-3.5-flash-lite',
+        geminiApiKey: 'AIzaSyUpdatedKey',
+      });
+      expect(toast.success).toHaveBeenCalledWith('تم حفظ إعدادات الذكاء الاصطناعي بنجاح');
+    });
+  });
+
+  it('clears API key via delete endpoint when confirmed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(apiFetch).mockImplementation(async (url: string) => {
+      if (url === '/api/settings/ai-usage') {
+        return { success: true, count: 42, limit: 1500 };
+      }
+      if (url === '/api/settings/secret/geminiApiKey') {
+        return { success: true, message: 'deleted' };
+      }
+      return { success: true };
+    });
+
+    await renderComponent();
+
+    const clearBtn = screen.getByTestId('clear-gemini-key-btn');
+    await act(async () => {
+      fireEvent.click(clearBtn);
+    });
+
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/api/settings/secret/geminiApiKey',
+        expect.objectContaining({
+          method: 'DELETE',
+        })
+      );
+      expect(toast.success).toHaveBeenCalledWith('تم حذف مفتاح الذكاء الاصطناعي بنجاح');
+    });
+  });
+});

@@ -212,28 +212,39 @@ function App() {
   const [forceCrash, setForceCrash] = useState(window.location.hash === '#/__crashtest');
 
   // Tab Routing Logic (Wave 10)
+  const isCashier = user?.role?.name === 'cashier';
+
   const [activeTab, setActiveTabState] = useState<string>(() => {
     const hash = window.location.hash.replace('#/', '');
-    if (hash && hash !== '__crashtest') return hash;
-
-    const urlParams = new URLSearchParams(window.location.search);
-    const tabParam = urlParams.get('tab');
-    if (tabParam) return tabParam;
-
-    try {
-      const stored = localStorage.getItem('younes_activeTab');
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // ignore parse errors
+    let candidate = 'pos';
+    if (hash && hash !== '__crashtest') {
+      candidate = hash;
+    } else {
+      const urlParams = new URLSearchParams(window.location.search);
+      const tabParam = urlParams.get('tab');
+      if (tabParam) {
+        candidate = tabParam;
+      } else {
+        try {
+          const stored = localStorage.getItem('younes_activeTab');
+          if (stored) candidate = JSON.parse(stored);
+        } catch {
+          // ignore parse errors
+        }
+      }
     }
-    return 'pos';
+    return isCashier && !['pos', 'dashboard'].includes(candidate) ? 'pos' : candidate;
   });
 
-  const setActiveTab = useCallback((tab: string) => {
-    setActiveTabState(tab);
-    window.location.hash = `/${tab}`;
-    localStorage.setItem('younes_activeTab', JSON.stringify(tab));
-  }, []);
+  const setActiveTab = useCallback(
+    (tab: string) => {
+      const targetTab = isCashier && !['pos', 'dashboard'].includes(tab) ? 'pos' : tab;
+      setActiveTabState(targetTab);
+      window.location.hash = `/${targetTab}`;
+      localStorage.setItem('younes_activeTab', JSON.stringify(targetTab));
+    },
+    [isCashier]
+  );
 
   useEffect(() => {
     // 1. Clean up query param if present
@@ -257,13 +268,17 @@ function App() {
 
       const newTab = currentHash.replace('#/', '');
       if (newTab && newTab !== activeTab) {
+        if (isCashier && !['pos', 'dashboard'].includes(newTab)) {
+          setActiveTab('pos');
+          return;
+        }
         setActiveTabState(newTab);
         localStorage.setItem('younes_activeTab', JSON.stringify(newTab));
       }
     };
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
-  }, [activeTab, setForceCrash]);
+  }, [activeTab, isCashier, setActiveTab, setForceCrash]);
 
   if (import.meta.env.DEV && forceCrash) {
     throw new Error('Test Crash');
@@ -643,7 +658,9 @@ function App() {
             }
           >
             {(() => {
-              switch (activeTab) {
+              const effectiveTab =
+                isCashier && !['pos', 'dashboard'].includes(activeTab) ? 'pos' : activeTab;
+              switch (effectiveTab) {
                 case 'dashboard':
                   return <Dashboard lang={lang} setActiveTab={handleNavigate} />;
                 case 'pos':

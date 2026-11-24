@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { cn } from '../shared/utils/cn';
+import { useStore } from '../store/useStore';
 
 interface CommandItem {
   id: string;
@@ -114,21 +115,31 @@ const COMMAND_ITEMS: CommandItem[] = [
 ];
 
 export const CommandPalette: React.FC = () => {
+  const currentUser = useStore(state => state.currentUser);
+  const isCashier = currentUser?.role?.name === 'cashier';
+
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const [query, setQuery] = useState<string>('');
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
 
+  const baseItems = useMemo(() => {
+    if (isCashier) {
+      return COMMAND_ITEMS.filter(item => ['pos', 'drawer', 'dashboard'].includes(item.id));
+    }
+    return COMMAND_ITEMS;
+  }, [isCashier]);
+
   const filteredItems = useMemo(() => {
     const q = (query || '').trim().toLowerCase();
-    if (!q) return COMMAND_ITEMS;
-    return COMMAND_ITEMS.filter(
+    if (!q) return baseItems;
+    return baseItems.filter(
       item =>
         item.title.toLowerCase().includes(q) ||
         item.id.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q) ||
         item.keywords?.some(k => k.toLowerCase().includes(q))
     );
-  }, [query]);
+  }, [baseItems, query]);
 
   const executeItem = useCallback((item: CommandItem) => {
     item.action();
