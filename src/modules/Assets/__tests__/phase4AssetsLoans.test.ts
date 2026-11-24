@@ -142,7 +142,7 @@ describe('Phase-4 — validateAsset schema (server)', () => {
   function validateAssetBody(body: Record<string, unknown>) {
     if (!body.idempotencyKey || typeof body.idempotencyKey !== 'string') return false;
     if (!body.name || typeof body.name !== 'string') return false;
-    if (typeof body.purchaseValue !== 'number' || body.purchaseValue < 1) return false;
+    if (typeof body.purchaseValue !== 'number' || body.purchaseValue < 0) return false;
     return true;
   }
 
@@ -160,7 +160,9 @@ describe('Phase-4 — validateAsset schema (server)', () => {
     expect(validateAssetBody({ idempotencyKey: 'k1', purchaseValue: 50_000 })).toBe(false);
   });
 
-  it('rejects zero purchaseValue', () => {
-    expect(validateAssetBody({ idempotencyKey: 'k1', name: 'جهاز', purchaseValue: 0 })).toBe(false);
+  it('rejects negative purchaseValue', () => {
+    expect(validateAssetBody({ idempotencyKey: 'k1', name: 'جهاز', purchaseValue: -5 })).toBe(
+      false
+    );
   });
 });

@@ -167,7 +167,7 @@ const AssetSchema = z
       .min(1, 'must be a non-empty string'),
     purchaseValue: z
       .number({ required_error: 'Missing required field: purchaseValue' })
-      .min(1, 'must be a positive number'),
+      .min(0, 'must be a non-negative number'),
     salvageValue: z.number().min(0, 'must be non-negative').optional(),
     usefulLifeMonths: z.number().int().min(1, 'must be at least 1 month').optional(),
     paymentSource: z.enum(['cash', 'safe', 'bank']).optional(),
