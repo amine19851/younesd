@@ -1,4 +1,5 @@
 import { db } from '../../db/database';
+import { flushOutbox } from '../../db/outbox';
 import { logger } from '../../shared/utils/logger';
 import { useStore } from '../../store/useStore';
 import { parseCustomer, parseDocument, parseSupplier } from '../../shared/utils/parseProduct';
@@ -43,7 +44,6 @@ class SyncEngine {
     if (this.isSyncing) return;
     this.isSyncing = true;
     try {
-      const { flushOutbox } = await import('../../db/outbox');
       await flushOutbox();
     } catch (err) {
       logger.error('❌ SyncEngine critical error during flushOutbox:', err);
@@ -92,7 +92,24 @@ class SyncEngine {
       return obj;
     };
 
-    const touches = (record: unknown) => {
+    const touches = (record: unknown): boolean => {
+      if (record === null || record === undefined) return false;
+      if (typeof record === 'string') return tmpIds.some(t => record.includes(t));
+      if (typeof record === 'object') {
+        const r = record as Record<string, string | number | boolean | null | undefined>;
+        for (const t of tmpIds) {
+          if (
+            r.id === t ||
+            r.documentRef === t ||
+            r.customerId === t ||
+            r.supplierId === t ||
+            r.productId === t ||
+            r.reference === t
+          ) {
+            return true;
+          }
+        }
+      }
       const s = JSON.stringify(record);
       return tmpIds.some(t => s.includes(t));
     };
@@ -231,28 +248,33 @@ class SyncEngine {
             return dedupedList;
           };
 
+          const hasAnyTmp = (list: unknown[] | undefined): boolean => {
+            if (!Array.isArray(list) || list.length === 0) return false;
+            return list.some(item => touches(item));
+          };
+
           useStore.setState({
-            products: touches(state.products) ? rewriteList(state.products) : state.products,
-            customers: touches(state.customers) ? rewriteList(state.customers) : state.customers,
-            suppliers: touches(state.suppliers) ? rewriteList(state.suppliers) : state.suppliers,
-            documents: touches(state.documents) ? rewriteList(state.documents) : state.documents,
-            purchaseOrders: touches(state.purchaseOrders)
+            products: hasAnyTmp(state.products) ? rewriteList(state.products) : state.products,
+            customers: hasAnyTmp(state.customers) ? rewriteList(state.customers) : state.customers,
+            suppliers: hasAnyTmp(state.suppliers) ? rewriteList(state.suppliers) : state.suppliers,
+            documents: hasAnyTmp(state.documents) ? rewriteList(state.documents) : state.documents,
+            purchaseOrders: hasAnyTmp(state.purchaseOrders)
               ? rewriteList(state.purchaseOrders)
               : state.purchaseOrders,
-            supplierInvoices: touches(state.supplierInvoices)
+            supplierInvoices: hasAnyTmp(state.supplierInvoices)
               ? rewriteList(state.supplierInvoices)
               : state.supplierInvoices,
-            transactions: touches(state.transactions)
+            transactions: hasAnyTmp(state.transactions)
               ? rewriteList(state.transactions)
               : state.transactions,
-            ledger: touches(state.ledger) ? rewriteList(state.ledger) : state.ledger,
-            heldCarts: touches(state.heldCarts) ? rewriteList(state.heldCarts) : state.heldCarts,
-            fixedAssets: touches(state.fixedAssets)
+            ledger: hasAnyTmp(state.ledger) ? rewriteList(state.ledger) : state.ledger,
+            heldCarts: hasAnyTmp(state.heldCarts) ? rewriteList(state.heldCarts) : state.heldCarts,
+            fixedAssets: hasAnyTmp(state.fixedAssets)
               ? rewriteList(state.fixedAssets)
               : state.fixedAssets,
-            loans: touches(state.loans) ? rewriteList(state.loans) : state.loans,
-            expenses: touches(state.expenses) ? rewriteList(state.expenses) : state.expenses,
-            expenseTemplates: touches(state.expenseTemplates)
+            loans: hasAnyTmp(state.loans) ? rewriteList(state.loans) : state.loans,
+            expenses: hasAnyTmp(state.expenses) ? rewriteList(state.expenses) : state.expenses,
+            expenseTemplates: hasAnyTmp(state.expenseTemplates)
               ? rewriteList(state.expenseTemplates)
               : state.expenseTemplates,
           });

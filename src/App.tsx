@@ -412,7 +412,7 @@ function App() {
 
       const roleName = user.role?.name || '';
       const canReadDocuments = roleName === 'admin' || roleName === 'manager';
-      const canReadLedger = roleName === 'admin';
+      const canReadLedger = roleName === 'admin' || roleName === 'manager';
 
       try {
         const [custRes, ledgerData, docData, settingsRes, prodRes] = await Promise.all([

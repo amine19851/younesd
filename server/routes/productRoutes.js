@@ -125,7 +125,11 @@ router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) =
         });
       }
 
-      const sales = db.prepare('SELECT productId, date, qty FROM product_daily_sales').all();
+      const sales = db
+        .prepare(
+          "SELECT productId, date, qty FROM product_daily_sales WHERE date >= date('now', '-30 days')"
+        )
+        .all();
       const salesByProd = {};
       for (const s of sales) {
         if (!salesByProd[s.productId]) salesByProd[s.productId] = [];

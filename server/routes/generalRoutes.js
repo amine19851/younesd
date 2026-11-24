@@ -23,7 +23,7 @@ function resolveSafeLimit(raw, defaultLimit, maxLimit = 5000) {
 // ==========================================
 // GET /api/ledger
 // ==========================================
-router.get('/ledger', requireRole('admin'), (req, res) => {
+router.get('/ledger', requireRole('admin', 'manager'), (req, res) => {
   try {
     const tableExists = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ledger'")

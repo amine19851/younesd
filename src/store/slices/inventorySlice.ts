@@ -124,7 +124,7 @@ export const createInventorySlice: StateCreator<
         if (idx !== -1) next[idx] = doc;
         else next.unshift(doc);
       }
-      return { documents: next };
+      return { documents: next.length > 2000 ? next.slice(0, 2000) : next };
     });
     await safeBulkPut(db.documents, parsed, 'merging documents delta to Dexie');
   },

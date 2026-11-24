@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useStore, type AppState } from '../../store/useStore';
 import {
   Building2,
@@ -17,6 +17,7 @@ import { toCents, fromCents, addCents, subCents } from '../../core/financial/mon
 import { uuid } from '../../lib/uuid';
 import { notify } from '../../shared/notify';
 import { enqueue } from '../../db/outbox';
+import { apiFetch } from '../../api/client';
 import { TreasuryTransferModal } from './components/TreasuryTransferModal';
 import { exportTreasuryHistoryToCsv } from './utils/exportTreasuryCsv';
 
@@ -30,9 +31,109 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const [filterPeriod, setFilterPeriod] = useState<'all' | 'today' | 'week' | 'month'>('all');
   const [filterType, setFilterType] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [serverBalances, setServerBalances] = useState<{
+    cashBalance: number;
+    safeBalance: number;
+    bankBalance: number;
+    totalLiquidity: number;
+  } | null>(null);
 
-  // 1. Calculate balances using strict integer cents for Cash, Safe, and Bank
+  const fetchBalances = useCallback(() => {
+    void apiFetch<{
+      success: boolean;
+      balances: {
+        cash: { balance: number; balanceCents: number };
+        safe: { balance: number; balanceCents: number };
+        bank: { balance: number; balanceCents: number };
+      };
+      totalLiquidity: number;
+      totalLiquidityCents: number;
+    }>('/api/treasury/balances')
+      .then(res => {
+        if (res?.success && res.balances) {
+          setServerBalances({
+            cashBalance: res.balances.cash?.balance ?? 0,
+            safeBalance: res.balances.safe?.balance ?? 0,
+            bankBalance: res.balances.bank?.balance ?? 0,
+            totalLiquidity: res.totalLiquidity ?? 0,
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void apiFetch<{
+      success: boolean;
+      balances: {
+        cash: { balance: number; balanceCents: number };
+        safe: { balance: number; balanceCents: number };
+        bank: { balance: number; balanceCents: number };
+      };
+      totalLiquidity: number;
+      totalLiquidityCents: number;
+    }>('/api/treasury/balances')
+      .then(res => {
+        if (active && res?.success && res.balances) {
+          setServerBalances({
+            cashBalance: res.balances.cash?.balance ?? 0,
+            safeBalance: res.balances.safe?.balance ?? 0,
+            bankBalance: res.balances.bank?.balance ?? 0,
+            totalLiquidity: res.totalLiquidity ?? 0,
+          });
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 1. Calculate balances: Prefer authoritative server totals, adjusting optimistically for any local unsynced entries
   const { cashBalance, safeBalance, bankBalance, totalLiquidity } = useMemo(() => {
+    if (serverBalances) {
+      let localUnsyncedCashCents = 0;
+      let localUnsyncedSafeCents = 0;
+      let localUnsyncedBankCents = 0;
+
+      ledger.forEach((entry: LedgerEntry) => {
+        const idStr = String(entry.id || '');
+        const docRefStr = String(entry.documentRef || '');
+        const isTemporary = idStr.includes('tmp_') || docRefStr.includes('tmp_');
+        if (!isTemporary) return;
+
+        const acc = (entry.account || '').toLowerCase();
+        const debitCents =
+          typeof entry.debitCents === 'number'
+            ? entry.debitCents
+            : toCents(Number(entry.debit) || 0);
+        const creditCents =
+          typeof entry.creditCents === 'number'
+            ? entry.creditCents
+            : toCents(Number(entry.credit) || 0);
+        const netMovement = subCents(debitCents, creditCents);
+
+        if (acc === 'cash') localUnsyncedCashCents = addCents(localUnsyncedCashCents, netMovement);
+        else if (acc === 'safe')
+          localUnsyncedSafeCents = addCents(localUnsyncedSafeCents, netMovement);
+        else if (acc === 'bank')
+          localUnsyncedBankCents = addCents(localUnsyncedBankCents, netMovement);
+      });
+
+      const cash = serverBalances.cashBalance + fromCents(localUnsyncedCashCents);
+      const safe = serverBalances.safeBalance + fromCents(localUnsyncedSafeCents);
+      const bank = serverBalances.bankBalance + fromCents(localUnsyncedBankCents);
+
+      return {
+        cashBalance: cash,
+        safeBalance: safe,
+        bankBalance: bank,
+        totalLiquidity: cash + safe + bank,
+      };
+    }
+
     let cashCents = 0;
     let safeCents = 0;
     let bankCents = 0;
@@ -67,7 +168,7 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       bankBalance: bank,
       totalLiquidity: cash + safe + bank,
     };
-  }, [ledger]);
+  }, [ledger, serverBalances]);
 
   // 2. Filter treasury documents
   const allTreasuryDocs = useMemo(() => {
@@ -207,6 +308,8 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         },
         idempotencyKey: docId,
       });
+
+      void fetchBalances();
 
       notify.success('تم تسجيل التحويل المالي وتحديث دفاتر الأستاذ بنجاح.');
     } catch (err) {
