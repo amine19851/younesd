@@ -1,11 +1,15 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import Loans from '../index';
 import type { Loan } from '../../../shared/types/treasury';
 import { notify } from '../../../shared/notify';
 import { enqueue } from '../../../db/outbox';
+
+vi.mock('../../../api/client', () => ({
+  apiFetch: vi.fn().mockResolvedValue({ success: true, payments: [] }),
+}));
 
 vi.mock('../../../shared/notify', () => ({
   notify: {
@@ -83,7 +87,7 @@ describe('Loans Module', () => {
     expect(screen.getByText('الرصيد المتبقي (الذمم)')).toBeInTheDocument();
   });
 
-  it('يفتح نموذج صرف سلفة جديدة ويحفظها بنجاح', () => {
+  it('يفتح نموذج صرف سلفة جديدة ويحفظها بنجاح مع حقول السنتيم', async () => {
     render(<Loans />);
 
     fireEvent.click(screen.getByRole('button', { name: /صرف سلفة جديدة/i }));
@@ -98,10 +102,24 @@ describe('Loans Module', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد صرف السلفة' }));
 
+    await waitFor(() => {
+      expect(enqueue).toHaveBeenCalled();
+    });
     expect(mockSetDocuments).toHaveBeenCalled();
     expect(mockSetLedger).toHaveBeenCalled();
     expect(mockSetLoans).toHaveBeenCalled();
-    expect(enqueue).toHaveBeenCalled();
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: '/api/loans',
+        idempotencyKey: 'LNI-tmp_loan-uuid-222',
+        payload: expect.objectContaining({
+          totalAmountCents: 2500000,
+          paidAmountCents: 0,
+          paymentSource: 'cash',
+          newDoc: expect.objectContaining({ amountCents: 2500000 }),
+        }),
+      })
+    );
     expect(notify.success).toHaveBeenCalledWith('تم صرف السلفة وخصم المبلغ من الصندوق بنجاح.');
   });
 
@@ -143,7 +161,7 @@ describe('Loans Module', () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
-  it('يفتح نموذج استرداد سلفة ويسجل السداد بنجاح', () => {
+  it('يفتح نموذج استرداد سلفة ويسجل السداد بنجاح', async () => {
     render(<Loans />);
 
     fireEvent.click(screen.getByRole('button', { name: 'تسجيل سداد' }));
@@ -151,10 +169,47 @@ describe('Loans Module', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'تأكيد دخول المبلغ للصندوق' }));
 
+    await waitFor(() => {
+      expect(enqueue).toHaveBeenCalled();
+    });
     expect(mockSetDocuments).toHaveBeenCalled();
     expect(mockSetLedger).toHaveBeenCalled();
     expect(mockSetLoans).toHaveBeenCalled();
-    expect(enqueue).toHaveBeenCalled();
     expect(notify.success).toHaveBeenCalledWith('تم تسجيل السداد وإضافة المبلغ للصندوق بنجاح.');
+  });
+
+  it('يرحل السلفة إلى الخزنة الرئيسية ويعرض رسالة المصدر الصحيحة ويصفي الجدول بالبحث', async () => {
+    render(<Loans />);
+
+    const searchInput = screen.getByPlaceholderText(/ابحث باسم الموظف/i);
+    fireEvent.change(searchInput, { target: { value: 'غير موجود' } });
+    expect(screen.getByText('لا توجد نتائج مطابقة لمعايير البحث')).toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: '' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /صرف سلفة جديدة/i }));
+    fireEvent.change(screen.getByPlaceholderText('مثال: أحمد محمد'), {
+      target: { value: 'سفيان فيغولي' },
+    });
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '12000' } });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'safe' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد صرف السلفة' }));
+
+    await waitFor(() => {
+      expect(enqueue).toHaveBeenCalled();
+    });
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          paymentSource: 'safe',
+          entries: expect.arrayContaining([
+            expect.objectContaining({ account: 'safe', creditCents: 1200000 }),
+          ]),
+        }),
+      })
+    );
+    expect(notify.success).toHaveBeenCalledWith(
+      'تم صرف السلفة وخصم المبلغ من الخزنة الرئيسية بنجاح.'
+    );
   });
 });

@@ -256,7 +256,24 @@ describe('useRealtimeSync - Suppliers Realtime Sync', () => {
     await act(async () => {
       socketHandlers['treasury_delta']!({
         type: 'asset',
-        data: { id: 'AST-1', name: 'رف', purchaseValue: 1000 },
+        data: { id: 'AST-1', name: 'رف', purchaseValue: 1000, status: 'active' },
+      });
+      socketHandlers['treasury_delta']!({
+        type: 'depreciation_batch',
+        data: {
+          date: '2026-11-25',
+          totalDepreciationAmount: 200,
+          count: 1,
+          assets: [
+            {
+              id: 'AST-1',
+              name: 'رف',
+              purchaseValue: 1000,
+              accumulatedDepreciation: 200,
+              status: 'active',
+            },
+          ],
+        },
       });
       socketHandlers['treasury_delta']!({
         type: 'loan',
@@ -275,6 +292,7 @@ describe('useRealtimeSync - Suppliers Realtime Sync', () => {
     });
 
     expect(useStore.getState().fixedAssets).toHaveLength(1);
+    expect(useStore.getState().fixedAssets[0]?.accumulatedDepreciation).toBe(200);
     expect(useStore.getState().loans).toHaveLength(1);
     expect(useStore.getState().expenses).toHaveLength(1);
     expect(useStore.getState().expenseTemplates).toHaveLength(1);

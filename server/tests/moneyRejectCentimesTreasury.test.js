@@ -56,12 +56,15 @@ describe('MONEY-REJECT-CENTIMES-01 treasury boundary', () => {
 
   it('wires the rejection into every treasury POST that carries an amount', () => {
     expect(source).toContain("code: 'NON_WHOLE_DINARS'");
-    expect(source.match(/const rejected = rejectNonWholeDinars\(res, \{/g)).toHaveLength(5);
+    expect(source.match(/const rejected = rejectNonWholeDinars\(res, \{/g)).toHaveLength(6);
+    expect(source).toContain('rejectNonWholeDinars(res, dinarFields)');
     expect(source).toContain('purchaseValue: asset.purchaseValue,');
     expect(source).toContain('totalAmount: loan.totalAmount,');
     expect(source).toContain("'payment.amount': payment?.amount,");
     expect(source).toContain('amount: expense.amount,');
     expect(source).toContain('amount: template.amount,');
+    expect(source).toContain('writeOffAmount');
+    expect(source).toContain('totalDepreciationAmount');
   });
 
   it('does not silently round: no rounding helper is applied to the payload', () => {

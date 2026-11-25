@@ -2,7 +2,13 @@ import { StateCreator } from 'zustand';
 import { AppState, ArrayUpdater } from '../storeTypes';
 import { LedgerEntry } from '../../shared/types';
 import { FixedAsset, Loan, Expense, ExpenseTemplate } from '../../shared/types/treasury';
-import { parseLedgerEntry } from '../../shared/utils/parseProduct';
+import {
+  parseLedgerEntry,
+  parseFixedAsset,
+  parseLoan,
+  parseExpense,
+  parseExpenseTemplate,
+} from '../../shared/utils/parseProduct';
 import { safeBulkPut } from '../../db/repositories/repository';
 import { db } from '../../db/database';
 
@@ -57,25 +63,29 @@ export const createTreasurySlice: StateCreator<
 
   setFixedAssets: async (updater: ArrayUpdater<FixedAsset>) => {
     const next = typeof updater === 'function' ? updater(get().fixedAssets) : updater;
-    set({ fixedAssets: next });
-    await safeBulkPut(db.fixedAssets, next, 'writing fixed assets to Dexie');
+    const parsed = next.map(parseFixedAsset);
+    set({ fixedAssets: parsed });
+    await safeBulkPut(db.fixedAssets, parsed, 'writing fixed assets to Dexie');
   },
 
   setLoans: async (updater: ArrayUpdater<Loan>) => {
     const next = typeof updater === 'function' ? updater(get().loans) : updater;
-    set({ loans: next });
-    await safeBulkPut(db.loans, next, 'writing loans to Dexie');
+    const parsed = next.map(parseLoan);
+    set({ loans: parsed });
+    await safeBulkPut(db.loans, parsed, 'writing loans to Dexie');
   },
 
   setExpenses: async (updater: ArrayUpdater<Expense>) => {
     const next = typeof updater === 'function' ? updater(get().expenses) : updater;
-    set({ expenses: next });
-    await safeBulkPut(db.expenses, next, 'writing expenses to Dexie');
+    const parsed = next.map(parseExpense);
+    set({ expenses: parsed });
+    await safeBulkPut(db.expenses, parsed, 'writing expenses to Dexie');
   },
 
   setExpenseTemplates: async (updater: ArrayUpdater<ExpenseTemplate>) => {
     const next = typeof updater === 'function' ? updater(get().expenseTemplates) : updater;
-    set({ expenseTemplates: next });
-    await safeBulkPut(db.expenseTemplates, next, 'writing expense templates to Dexie');
+    const parsed = next.map(parseExpenseTemplate);
+    set({ expenseTemplates: parsed });
+    await safeBulkPut(db.expenseTemplates, parsed, 'writing expense templates to Dexie');
   },
 });

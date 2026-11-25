@@ -142,10 +142,12 @@ const LoanSchema = z
       .min(1, 'must be a non-empty string ID'),
     employeeName: z
       .string({ required_error: 'Missing required field: employeeName' })
-      .min(1, 'must be a string'),
+      .trim()
+      .min(1, 'must be a non-empty string'),
     totalAmount: z
       .number({ required_error: 'Missing required field: totalAmount' })
       .min(0, 'must be a non-negative number'),
+    paymentSource: z.enum(['cash', 'safe', 'bank']).optional(),
   })
   .passthrough();
 
@@ -164,19 +166,75 @@ const AssetSchema = z
       .min(1, 'must be a non-empty string ID'),
     name: z
       .string({ required_error: 'Missing required field: name' })
+      .trim()
       .min(1, 'must be a non-empty string'),
     purchaseValue: z
       .number({ required_error: 'Missing required field: purchaseValue' })
       .min(0, 'must be a non-negative number'),
-    salvageValue: z.number().min(0, 'must be non-negative').optional(),
+    salvageValue: z.number().min(0, 'must be a non-negative number').optional(),
     usefulLifeMonths: z.number().int().min(1, 'must be at least 1 month').optional(),
     paymentSource: z.enum(['cash', 'safe', 'bank']).optional(),
   })
-  .passthrough();
+  .passthrough()
+  .refine(data => data.salvageValue === undefined || data.salvageValue <= data.purchaseValue, {
+    message: 'salvageValue cannot exceed purchaseValue',
+    path: ['salvageValue'],
+  });
 
 function validateAsset(req, res, next) {
   if (!req.body) return reject(res, { message: 'Request body is required' });
   const parsed = AssetSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
+  next();
+}
+
+/** POST /api/assets/depreciation/batch body guard */
+const DepreciationBatchSchema = z
+  .object({
+    idempotencyKey: z
+      .string({ required_error: 'Missing required field: idempotencyKey' })
+      .min(1, 'must be a non-empty string ID'),
+    date: z
+      .string({ required_error: 'Missing required field: date' })
+      .min(1, 'must be a valid date string'),
+    totalDepreciationAmount: z
+      .number({ required_error: 'Missing required field: totalDepreciationAmount' })
+      .positive('must be a positive number'),
+    items: z
+      .array(
+        z.object({
+          assetId: z.string().min(1, 'assetId required'),
+          depreciationForPeriod: z.number().positive('must be positive'),
+          newAccumulated: z.number().min(0, 'must be non-negative'),
+          newStatus: z.enum(['active', 'disposed']),
+        })
+      )
+      .min(1, 'at least one depreciation item required'),
+  })
+  .passthrough();
+
+function validateDepreciationBatch(req, res, next) {
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = DepreciationBatchSchema.safeParse(req.body);
+  if (!parsed.success) return reject(res, parsed.error);
+  next();
+}
+
+/** POST /api/assets/:id/dispose body guard */
+const AssetDisposeSchema = z
+  .object({
+    idempotencyKey: z
+      .string({ required_error: 'Missing required field: idempotencyKey' })
+      .min(1, 'must be a non-empty string ID'),
+    date: z.string().min(1, 'date is required').optional(),
+    reason: z.string().optional(),
+    writeOffAmount: z.number().min(0).optional(),
+  })
+  .passthrough();
+
+function validateAssetDispose(req, res, next) {
+  if (!req.body) return reject(res, { message: 'Request body is required' });
+  const parsed = AssetDisposeSchema.safeParse(req.body);
   if (!parsed.success) return reject(res, parsed.error);
   next();
 }
@@ -189,4 +247,6 @@ module.exports = {
   validateExpense,
   validateLoan,
   validateAsset,
+  validateDepreciationBatch,
+  validateAssetDispose,
 };

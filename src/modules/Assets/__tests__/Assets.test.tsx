@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import Assets from '../index';
@@ -88,7 +88,7 @@ describe('Assets Module', () => {
     expect(screen.getByText('صافي القيمة الدفترية')).toBeInTheDocument();
   });
 
-  it('يفتح نموذج تسجيل أصل ثابت جديد ويضيفه بنجاح', async () => {
+  it('يفتح نموذج تسجيل أصل ثابت جديد ويضيفه بنجاح مع حقول السنتيم', async () => {
     render(<Assets />);
 
     fireEvent.click(screen.getByRole('button', { name: /تسجيل أصل جديد/i }));
@@ -105,11 +105,50 @@ describe('Assets Module', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'تسجيل وخصم القيمة من الصندوق' }));
 
+    await waitFor(() => {
+      expect(enqueue).toHaveBeenCalled();
+    });
     expect(mockSetDocuments).toHaveBeenCalled();
     expect(mockSetLedger).toHaveBeenCalled();
     expect(mockSetFixedAssets).toHaveBeenCalled();
-    expect(enqueue).toHaveBeenCalled();
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: '/api/assets',
+        idempotencyKey: 'AST-tmp_fixed-uuid-111',
+        payload: expect.objectContaining({
+          purchaseValueCents: 4500000,
+          newDoc: expect.objectContaining({ amountCents: 4500000 }),
+        }),
+      })
+    );
     expect(notify.success).toHaveBeenCalledWith('تم تسجيل الأصل بنجاح.');
+  });
+
+  it('يتيح استبعاد وتكهين أصل نشط ويرسل طلب الاستبعاد ذرياً', async () => {
+    render(<Assets />);
+
+    fireEvent.click(screen.getByRole('button', { name: /استبعاد/i }));
+    expect(screen.getByText('استبعاد وتكهين أصل ثابت')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/تلف نهائي/i), {
+      target: { value: 'عطل في الضاغط' },
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'تأكيد الاستبعاد' }));
+
+    await waitFor(() => {
+      expect(enqueue).toHaveBeenCalled();
+    });
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: '/api/assets/asset-1/dispose',
+        method: 'POST',
+        payload: expect.objectContaining({
+          reason: 'عطل في الضاغط',
+          writeOffAmount: 70000,
+        }),
+      })
+    );
   });
 
   it('يرفض تسجيل الأصل إذا كان التاريخ يقع في فترة مقفلة محاسبياً', () => {

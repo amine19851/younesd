@@ -1,168 +1,165 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import {
+  parseYearMonth,
+  computeAssetDepreciation,
+  estimateMonthlyDepreciation,
+  buildBatchDepreciationPlan,
+} from '../utils/depreciationEngine';
+import {
+  parseLoan,
+  parseFixedAsset,
+  parseDocument,
+  parseLedgerEntry,
+  parseExpense,
+} from '../../../shared/utils/parseProduct';
+import type { FixedAsset } from '../../../shared/types/treasury';
 
-// ─── helpers ─────────────────────────────────────────────────────────────────
-/** Build a minimal FixedAsset-like object */
-function makeAsset(overrides = {}) {
+function makeAsset(overrides: Partial<FixedAsset> = {}): FixedAsset {
   return {
     id: 'AST-001',
     name: 'آلة قهوة',
     category: 'معدات وأجهزة',
     purchaseDate: '2024-01-01',
     purchaseValue: 120_000,
+    purchaseValueCents: 12_000_000,
     salvageValue: 0,
+    salvageValueCents: 0,
     usefulLifeMonths: 60,
     accumulatedDepreciation: 0,
+    accumulatedDepreciationCents: 0,
     lastDepreciationDate: '2024-01-01',
-    status: 'active' as const,
+    status: 'active',
     ...overrides,
   };
 }
 
-/** Compute depreciation delta the same way Assets/index.tsx does post-Phase-4 */
-function computeDepreciation(asset: ReturnType<typeof makeAsset>, referenceDate: Date) {
-  if (asset.status !== 'active') return 0;
-  const lastDate = new Date(asset.lastDepreciationDate);
-  const lastYM = lastDate.getFullYear() * 12 + lastDate.getMonth();
-  const nowYM = referenceDate.getFullYear() * 12 + referenceDate.getMonth();
-  const monthsPassed = nowYM - lastYM;
-  if (monthsPassed <= 0) return 0;
-  if (asset.usefulLifeMonths <= 0 || asset.purchaseValue <= asset.salvageValue) return 0;
+describe('Phase-4 Enhanced — Real Depreciation Engine (depreciationEngine.ts)', () => {
+  it('parses YYYY-MM-DD directly into calendar month index without timezone drift', () => {
+    expect(parseYearMonth('2025-01-01')).toBe(2025 * 12 + 0);
+    expect(parseYearMonth('2025-01-31')).toBe(2025 * 12 + 0);
+    expect(parseYearMonth('2025-12-31')).toBe(2025 * 12 + 11);
+    expect(parseYearMonth('')).toBeNull();
+    expect(parseYearMonth('invalid')).toBeNull();
+  });
 
-  const depreciableAmount = asset.purchaseValue - asset.salvageValue;
-  const monthlyDep = depreciableAmount / asset.usefulLifeMonths;
-  const remainingDepreciable = Math.max(
-    0,
-    asset.purchaseValue - asset.accumulatedDepreciation - asset.salvageValue
-  );
-  const rawPeriod = Math.round(monthlyDep * monthsPassed);
-  return Math.min(rawPeriod, remainingDepreciable);
-}
-
-// ─── Tests ────────────────────────────────────────────────────────────────────
-describe('Phase-4 — Assets depreciation engine', () => {
-  it('computes correct monthly depreciation for a 5-year asset', () => {
-    // 120_000 DZD / 60 months = 2_000 DZD/month
+  it('computes exact monthly depreciation for a 5-year asset', () => {
     const asset = makeAsset({ purchaseValue: 120_000, usefulLifeMonths: 60 });
-    const ref = new Date('2025-01-01'); // exactly 12 months after purchase
-    const dep = computeDepreciation(asset, ref);
-    expect(dep).toBe(24_000); // 12 * 2_000
+    const res = computeAssetDepreciation(asset, '2025-01-01');
+    expect(res.monthsPassed).toBe(12);
+    expect(res.depreciationForPeriod).toBe(24_000);
+    expect(res.newAccumulated).toBe(24_000);
+    expect(res.newStatus).toBe('active');
   });
 
-  it('never depreciates more than remaining book value', () => {
-    // Already accumulated 110_000 out of 120_000 — only 10_000 left
-    const asset = makeAsset({ accumulatedDepreciation: 110_000 });
-    const ref = new Date('2030-01-01'); // 72 months later = huge raw amount
-    const dep = computeDepreciation(asset, ref);
-    expect(dep).toBe(10_000);
-  });
-
-  it('returns 0 for a disposed asset', () => {
-    const asset = makeAsset({ status: 'disposed' as const });
-    const ref = new Date('2025-01-01');
-    expect(computeDepreciation(asset, ref)).toBe(0);
-  });
-
-  it('returns 0 when no months have passed (same month)', () => {
-    const asset = makeAsset({ lastDepreciationDate: '2025-06-15' });
-    const ref = new Date('2025-06-28'); // same YM
-    expect(computeDepreciation(asset, ref)).toBe(0);
-  });
-
-  it('returns 0 when purchaseValue equals salvageValue', () => {
-    const asset = makeAsset({ purchaseValue: 50_000, salvageValue: 50_000 });
-    const ref = new Date('2026-01-01');
-    expect(computeDepreciation(asset, ref)).toBe(0);
-  });
-
-  it('computes correct depreciation with non-zero salvage value', () => {
-    // (100_000 - 10_000) / 60 = 1_500/month
-    const asset = makeAsset({ purchaseValue: 100_000, salvageValue: 10_000, usefulLifeMonths: 60 });
-    const ref = new Date('2025-01-01'); // 12 months
-    const dep = computeDepreciation(asset, ref);
-    expect(dep).toBe(18_000); // 12 * 1_500
-  });
-});
-
-describe('Phase-4 — settingsSlice offline hydration (loans + fixedAssets)', () => {
-  it('loadBackgroundData signature includes loans and fixedAssets keys', () => {
-    // Structural test: verify the state keys exist in the set() call
-    // by inspecting the module. We mock db and check the set invocation.
-    const loans = [
-      {
-        id: 'LN-1',
-        employeeName: 'علي',
-        totalAmount: 5000,
-        paidAmount: 0,
-        status: 'active',
-        issueDate: '2025-01-01',
-        notes: '',
-      },
-    ];
-    const assets = [makeAsset()];
-
-    // Simulate the state merge that loadBackgroundData performs
-    const mockSet = vi.fn();
-    // Directly call the state builder (white-box)
-    mockSet({
-      transactions: [],
-      ledger: [],
-      documents: [],
-      suppliers: [],
-      purchaseOrders: [],
-      supplierInvoices: [],
-      draftInvoices: [],
-      loans,
-      fixedAssets: assets,
-      isHydrated: true,
+  it('closes out rounding residual dinars when full useful life elapses', () => {
+    // 100,000 / 12 = 8,333.33... month; if 91,667 accumulated after 11 months, 12th month closes remaining 8,333
+    const asset = makeAsset({
+      purchaseDate: '2025-01-01',
+      purchaseValue: 100_000,
+      salvageValue: 0,
+      usefulLifeMonths: 12,
+      accumulatedDepreciation: 91_667,
+      lastDepreciationDate: '2025-12-01',
     });
+    const res = computeAssetDepreciation(asset, '2026-01-05'); // 12 months from purchaseDate
+    expect(res.depreciationForPeriod).toBe(8_333);
+    expect(res.newAccumulated).toBe(100_000);
+    expect(res.newStatus).toBe('disposed');
+  });
 
-    const callArg = mockSet.mock.calls[0]![0];
-    expect(callArg).toHaveProperty('loans');
-    expect(callArg).toHaveProperty('fixedAssets');
-    expect(callArg.loans).toHaveLength(1);
-    expect(callArg.fixedAssets).toHaveLength(1);
-    expect(callArg.isHydrated).toBe(true);
+  it('never depreciates more than remaining book value and marks asset disposed', () => {
+    const asset = makeAsset({ accumulatedDepreciation: 110_000 });
+    const res = computeAssetDepreciation(asset, '2030-01-01');
+    expect(res.depreciationForPeriod).toBe(10_000);
+    expect(res.newAccumulated).toBe(120_000);
+    expect(res.newStatus).toBe('disposed');
+  });
+
+  it('returns 0 for a disposed asset, same-month check, or equal salvage/purchase values', () => {
+    expect(
+      computeAssetDepreciation(makeAsset({ status: 'disposed' }), '2025-01-01')
+        .depreciationForPeriod
+    ).toBe(0);
+    expect(
+      computeAssetDepreciation(makeAsset({ lastDepreciationDate: '2025-06-01' }), '2025-06-28')
+        .depreciationForPeriod
+    ).toBe(0);
+    expect(
+      computeAssetDepreciation(
+        makeAsset({ purchaseValue: 50_000, salvageValue: 50_000 }),
+        '2026-01-01'
+      ).depreciationForPeriod
+    ).toBe(0);
+  });
+
+  it('builds batch depreciation plan with exact Cents totals', () => {
+    const a1 = makeAsset({ id: 'AST-1', purchaseValue: 120_000, usefulLifeMonths: 60 });
+    const a2 = makeAsset({ id: 'AST-2', purchaseValue: 60_000, usefulLifeMonths: 60 });
+    const a3 = makeAsset({ id: 'AST-3', status: 'disposed' });
+
+    const plan = buildBatchDepreciationPlan([a1, a2, a3], '2025-01-15');
+    expect(plan.today).toBe('2025-01-15');
+    expect(plan.items).toHaveLength(2);
+    expect(plan.totalDepreciationAmount).toBe(36_000); // 24,000 + 12,000
+    expect(plan.totalDepreciationAmountCents).toBe(3_600_000);
+    expect(plan.updatedAssets[0]?.accumulatedDepreciationCents).toBe(2_400_000);
+    expect(plan.updatedAssets[2]?.status).toBe('disposed');
+    expect(estimateMonthlyDepreciation(a1)).toBe(2_000);
   });
 });
 
-describe('Phase-4 — Loans paymentSource routing', () => {
-  const ACCOUNTS: Record<string, string> = { cash: 'cash', safe: 'safe', bank: 'bank' };
+describe('Phase-4 Enhanced — Authoritative Cents Parsing (parseLoan / parseFixedAsset / parseExpense)', () => {
+  it('derives Dinar values from Cents and preserves fallback amounts safely', () => {
+    const loan = parseLoan({
+      id: 'LN-1',
+      employeeName: 'كريم',
+      issueDate: '2026-01-01',
+      totalAmount: 1, // stale float ignored when Cents present
+      totalAmountCents: 2_500_000,
+      paidAmountCents: 2_500_000,
+    });
+    expect(loan.totalAmount).toBe(25_000);
+    expect(loan.paidAmount).toBe(25_000);
+    expect(loan.status).toBe('paid');
 
-  it.each([
-    ['cash', 'cash'],
-    ['safe', 'safe'],
-    ['bank', 'bank'],
-  ] as const)('routes %s to account %s', (src, expected) => {
-    expect(ACCOUNTS[src]).toBe(expected);
-  });
-});
+    const asset = parseFixedAsset({
+      id: 'AST-1',
+      name: 'رفوف',
+      purchaseValueCents: 8_000_000,
+      salvageValueCents: 500_000,
+      accumulatedDepreciationCents: 1_000_000,
+    });
+    expect(asset.purchaseValue).toBe(80_000);
+    expect(asset.salvageValue).toBe(5_000);
+    expect(asset.accumulatedDepreciation).toBe(10_000);
 
-describe('Phase-4 — validateAsset schema (server)', () => {
-  // Mirror the Zod schema logic without importing server code
-  function validateAssetBody(body: Record<string, unknown>) {
-    if (!body.idempotencyKey || typeof body.idempotencyKey !== 'string') return false;
-    if (!body.name || typeof body.name !== 'string') return false;
-    if (typeof body.purchaseValue !== 'number' || body.purchaseValue < 0) return false;
-    return true;
-  }
+    const docFallback = parseDocument({
+      id: 'DOC-1',
+      type: 'loan_issue',
+      date: '2026-01-01',
+      amount: 15_000,
+    });
+    expect(docFallback.amount).toBe(15_000);
+    expect(docFallback.amountCents).toBe(1_500_000);
 
-  it('accepts valid asset body', () => {
-    expect(validateAssetBody({ idempotencyKey: 'k1', name: 'جهاز', purchaseValue: 50_000 })).toBe(
-      true
-    );
-  });
+    const ledgerFallback = parseLedgerEntry({
+      id: 'LED-1',
+      date: '2026-01-01',
+      account: 'safe',
+      debit: 5_000,
+      credit: 0,
+      description: 'test',
+    });
+    expect(ledgerFallback.debit).toBe(5_000);
+    expect(ledgerFallback.debitCents).toBe(500_000);
 
-  it('rejects missing idempotencyKey', () => {
-    expect(validateAssetBody({ name: 'جهاز', purchaseValue: 50_000 })).toBe(false);
-  });
-
-  it('rejects missing name', () => {
-    expect(validateAssetBody({ idempotencyKey: 'k1', purchaseValue: 50_000 })).toBe(false);
-  });
-
-  it('rejects negative purchaseValue', () => {
-    expect(validateAssetBody({ idempotencyKey: 'k1', name: 'جهاز', purchaseValue: -5 })).toBe(
-      false
-    );
+    const exp = parseExpense({
+      id: 'EXP-1',
+      amountCents: 150_000,
+      date: '2026-01-01',
+      paymentSource: 'bank',
+    });
+    expect(exp.amount).toBe(1_500);
+    expect(exp.paymentSource).toBe('bank');
   });
 });
