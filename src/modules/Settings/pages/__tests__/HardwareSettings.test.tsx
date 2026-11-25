@@ -175,4 +175,44 @@ describe('HardwareSettings', () => {
 
     windowOpenSpy.mockRestore();
   });
+
+  it('renders scale settings and decodes scale test barcode correctly', () => {
+    useStore.setState({
+      products: [
+        {
+          id: 'prod-scale-cheese',
+          barcode: '00123',
+          name: 'جبن ميزان تجريبي',
+          buyPrice: 500,
+          sellPrice: 1000,
+          minStock: 5,
+          shopStock: 10,
+          warehouseStock: 0,
+          category: 'أجبان',
+        },
+      ],
+      settings: {
+        ...DEFAULT_SETTINGS,
+        scaleWeightPrefixes: '20,21',
+        scalePricePrefixes: '22,23',
+        scaleValidateChecksum: false,
+        allowLan: false,
+      },
+    });
+
+    render(<HardwareSettings />);
+
+    expect(screen.getByText(/الميزان الإلكتروني وباركود الوزن والسعر/i)).toBeInTheDocument();
+    expect(screen.getByText(/الاتصال الشبكي المحلي \(LAN Mode\)/i)).toBeInTheDocument();
+
+    const testInput = screen.getByPlaceholderText(/أدخل باركود ميزان/i);
+    const decodeBtn = screen.getByRole('button', { name: 'تفكيك' });
+
+    // Test with barcode 2100123005000 (item 00123, 500g = 0.5kg)
+    fireEvent.change(testInput, { target: { value: '2100123005000' } });
+    fireEvent.click(decodeBtn);
+
+    expect(screen.getByText(/نجاح التفكيك/i)).toBeInTheDocument();
+    expect(screen.getByText(/جبن ميزان تجريبي/i)).toBeInTheDocument();
+  });
 });

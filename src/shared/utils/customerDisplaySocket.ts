@@ -22,16 +22,30 @@ export type ConnectionStatus = 'connected_lan' | 'connected_local' | 'connecting
 
 let sharedPosSocket: Socket | null = null;
 
+function getTerminalId(): string {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return localStorage.getItem('pos_terminal_id') || 'term_1';
+    }
+  } catch {
+    /* ignore */
+  }
+  return 'term_1';
+}
+
 export function getCustomerDisplayPosSocket(): Socket | null {
   if (typeof window === 'undefined') return null;
   if (!sharedPosSocket) {
     try {
       const apiBase = getApiBase();
       const token = getApiToken();
+      const terminalId = getTerminalId();
       sharedPosSocket = io(apiBase, {
         reconnectionAttempts: 5,
         reconnectionDelay: 2000,
-        auth: token ? { token } : { isCustomerDisplay: false },
+        withCredentials: true,
+        auth: token ? { token, terminalId } : { isCustomerDisplay: false, terminalId },
+        query: { terminalId },
         autoConnect: true,
       });
       sharedPosSocket.on('connect_error', err => {
@@ -145,11 +159,13 @@ export function subscribeToCustomerDisplay(
   try {
     if (onStatusChange) onStatusChange('connecting');
     const apiBase = getApiBase();
+    const terminalId = getTerminalId();
     socketInstance = io(apiBase, {
       reconnectionAttempts: 10,
       reconnectionDelay: 1500,
-      auth: { isCustomerDisplay: true },
-      query: { role: 'customer_display' },
+      withCredentials: true,
+      auth: { isCustomerDisplay: true, terminalId },
+      query: { role: 'customer_display', terminalId },
     });
 
     socketInstance.on('connect', () => {

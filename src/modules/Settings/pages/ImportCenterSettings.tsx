@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   UploadCloud,
   FileSpreadsheet,
@@ -10,11 +10,12 @@ import {
   Download,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import * as XLSX from '@e965/xlsx';
 import { parseCSV } from '../../../shared/utils/csvParser';
 import { apiFetch, ProductsAPI, CustomersAPI } from '../../../api/client';
 import { useStore } from '../../../store/useStore';
 
-const MAX_CSV_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
 interface PreviewRow {
   row: number;
@@ -26,109 +27,226 @@ interface PreviewRow {
   stock?: number;
   phone?: string;
   address?: string;
+  debt?: number;
+  creditLimit?: number;
   status: string;
   error?: string;
 }
 
 export default function ImportCenterSettings() {
+  const existingProducts = useStore(state => state.products);
   const [activeTab, setActiveTab] = useState<'products' | 'customers'>('products');
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [roundTo5, setRoundTo5] = useState(true);
   const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const processFile = (selected: File) => {
-    if (!selected.name.toLowerCase().endsWith('.csv')) {
-      toast.error('الرجاء اختيار ملف CSV صالح');
+  const existingBarcodeSet = useMemo(
+    () => new Set(existingProducts.map(p => (p.barcode || '').trim()).filter(Boolean)),
+    [existingProducts]
+  );
+
+  const parseRawRows = (parsed: Record<string, string>[]): PreviewRow[] => {
+    const seenBarcodes = new Set<string>();
+    const seenPhones = new Set<string>();
+
+    return parsed.map((row, idx) => {
+      if (activeTab === 'products') {
+        const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
+        const barcode = (row['barcode'] || row['باركود'] || row['الباركود'] || '').trim();
+        const price = parseFloat(row['price'] || row['سعر'] || row['السعر'] || '0');
+        const category = (
+          row['category'] ||
+          row['التصنيف'] ||
+          row['تصنيف'] ||
+          row['الفئة'] ||
+          ''
+        ).trim();
+        const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'];
+        const cost =
+          rawCost !== undefined && String(rawCost).trim() !== ''
+            ? parseFloat(String(rawCost))
+            : undefined;
+        const rawStock = row['stock'] ?? row['الكمية'] ?? row['المخزون'];
+        const stock =
+          rawStock !== undefined && String(rawStock).trim() !== ''
+            ? parseFloat(String(rawStock))
+            : undefined;
+
+        const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
+        const hasValidStock = stock === undefined || (Number.isFinite(stock) && stock >= 0);
+
+        let isValid =
+          name.length > 0 &&
+          barcode.length > 0 &&
+          Number.isFinite(price) &&
+          price > 0 &&
+          hasValidCost &&
+          hasValidStock;
+
+        let error: string | undefined = undefined;
+        if (!name.length) {
+          error = 'اسم المنتج مفقود';
+        } else if (!barcode.length) {
+          error = 'الباركود مفقود';
+        } else if (seenBarcodes.has(barcode)) {
+          isValid = false;
+          error = 'الباركود مكرر داخل نفس الملف';
+        } else if (existingBarcodeSet.has(barcode)) {
+          isValid = false;
+          error = 'الباركود موجود مسبقاً في المتجر';
+        } else if (!Number.isFinite(price) || price <= 0) {
+          error = 'السعر غير صالح';
+        } else if (!hasValidCost || !hasValidStock) {
+          error = 'التكلفة أو المخزون غير صالحين';
+        }
+
+        if (barcode.length > 0) {
+          seenBarcodes.add(barcode);
+        }
+
+        return {
+          row: idx + 2,
+          name,
+          barcode,
+          price: Number.isFinite(price) ? price : 0,
+          ...(category ? { category } : {}),
+          ...(cost !== undefined && Number.isFinite(cost) ? { cost } : {}),
+          ...(stock !== undefined && Number.isFinite(stock) ? { stock } : {}),
+          status: isValid ? 'valid' : 'error',
+          error,
+        };
+      } else {
+        const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
+        const phone = (row['phone'] || row['هاتف'] || row['رقم الهاتف'] || '').trim();
+        const address = (row['address'] || row['عنوان'] || row['العنوان'] || '').trim();
+        const rawDebt =
+          row['debt'] ?? row['دين'] ?? row['الدين'] ?? row['الرصيد'] ?? row['الرصيد الافتتاحي'];
+        const debt =
+          rawDebt !== undefined && String(rawDebt).trim() !== ''
+            ? parseFloat(String(rawDebt))
+            : undefined;
+        const rawCredit = row['creditlimit'] ?? row['سقف الائتمان'] ?? row['حد الائتمان'];
+        const creditLimit =
+          rawCredit !== undefined && String(rawCredit).trim() !== ''
+            ? parseFloat(String(rawCredit))
+            : undefined;
+
+        const hasValidDebt = debt === undefined || (Number.isFinite(debt) && debt >= 0);
+        const hasValidCredit =
+          creditLimit === undefined || (Number.isFinite(creditLimit) && creditLimit >= 0);
+
+        let isValid = name.length > 0 && hasValidDebt && hasValidCredit;
+        let error: string | undefined = undefined;
+
+        if (!name.length) {
+          error = 'الاسم مفقود';
+        } else if (!hasValidDebt || !hasValidCredit) {
+          error = 'قيمة الدين أو سقف الائتمان غير صالحة';
+        } else if (phone && seenPhones.has(phone)) {
+          isValid = false;
+          error = 'رقم الهاتف مكرر داخل نفس الملف';
+        }
+
+        if (phone) {
+          seenPhones.add(phone);
+        }
+
+        return {
+          row: idx + 2,
+          name,
+          barcode: phone,
+          price: 0,
+          phone,
+          address,
+          ...(debt !== undefined && Number.isFinite(debt) ? { debt } : {}),
+          ...(creditLimit !== undefined && Number.isFinite(creditLimit) ? { creditLimit } : {}),
+          status: isValid ? 'valid' : 'error',
+          error,
+        };
+      }
+    });
+  };
+
+  const processFile = async (selected: File) => {
+    const isExcel =
+      selected.name.toLowerCase().endsWith('.xlsx') || selected.name.toLowerCase().endsWith('.xls');
+    const isCsv = selected.name.toLowerCase().endsWith('.csv');
+
+    if (!isExcel && !isCsv) {
+      toast.error('الرجاء اختيار ملف Excel (.xlsx, .xls) أو CSV صالح');
       return;
     }
-    if (selected.size > MAX_CSV_SIZE_BYTES) {
-      toast.error('حجم الملف يتجاوز الحد الأقصى المسموح به (5MB)');
+    if (selected.size > MAX_FILE_SIZE_BYTES) {
+      toast.error('حجم الملف يتجاوز الحد الأقصى المسموح به (10MB)');
       return;
     }
+
     setImportErrors([]);
     setFile(selected);
     setIsProcessing(true);
 
-    const reader = new FileReader();
-    reader.onload = event => {
-      try {
-        const text = event.target?.result as string;
-        const parsed = parseCSV(text);
-
-        // Map to our internal preview format
-        const mapped: PreviewRow[] = parsed.map((row, idx) => {
-          if (activeTab === 'products') {
-            const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
-            const barcode = (row['barcode'] || row['باركود'] || row['الباركود'] || '').trim();
-            const price = parseFloat(row['price'] || row['سعر'] || row['السعر'] || '0');
-            const category = (
-              row['category'] ||
-              row['التصنيف'] ||
-              row['تصنيف'] ||
-              row['الفئة'] ||
-              ''
-            ).trim();
-            const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'];
-            const cost =
-              rawCost !== undefined && rawCost.trim() !== '' ? parseFloat(rawCost) : undefined;
-            const rawStock = row['stock'] ?? row['الكمية'] ?? row['المخزون'];
-            const stock =
-              rawStock !== undefined && rawStock.trim() !== '' ? parseFloat(rawStock) : undefined;
-
-            const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
-            const hasValidStock = stock === undefined || (Number.isFinite(stock) && stock >= 0);
-            const isValid =
-              name.length > 0 &&
-              barcode.length > 0 &&
-              Number.isFinite(price) &&
-              price > 0 &&
-              hasValidCost &&
-              hasValidStock;
-
-            return {
-              row: idx + 2,
-              name,
-              barcode,
-              price: Number.isFinite(price) ? price : 0,
-              ...(category ? { category } : {}),
-              ...(cost !== undefined && Number.isFinite(cost) ? { cost } : {}),
-              ...(stock !== undefined && Number.isFinite(stock) ? { stock } : {}),
-              status: isValid ? 'valid' : 'error',
-              error: !isValid ? 'بيانات ناقصة أو غير صالحة (الاسم، الباركود أو السعر)' : undefined,
-            };
-          } else {
-            const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
-            const phone = (row['phone'] || row['هاتف'] || row['رقم الهاتف'] || '').trim();
-            const address = (row['address'] || row['عنوان'] || row['العنوان'] || '').trim();
-
-            const isValid = name.length > 0;
-            return {
-              row: idx + 2,
-              name,
-              barcode: phone,
-              price: 0,
-              phone,
-              address,
-              status: isValid ? 'valid' : 'error',
-              error: !isValid ? 'الاسم مفقود' : undefined,
-            };
-          }
+    try {
+      if (isExcel) {
+        const buffer = await selected.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: 'array' });
+        const firstSheetName = workbook.SheetNames[0];
+        if (!firstSheetName) {
+          toast.error('ملف Excel فارغ ولا يحتوي على أي صفحة بيانات');
+          setIsProcessing(false);
+          return;
+        }
+        const worksheet = workbook.Sheets[firstSheetName];
+        if (!worksheet) {
+          toast.error('صفحة البيانات في ملف Excel غير صالحة أو فارغة');
+          setIsProcessing(false);
+          return;
+        }
+        const rawJson = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
+          defval: '',
         });
 
+        const normalizedRows = rawJson.map(row => {
+          const cleanObj: Record<string, string> = {};
+          for (const [k, v] of Object.entries(row)) {
+            cleanObj[k.trim().toLowerCase()] = String(v ?? '').trim();
+          }
+          return cleanObj;
+        });
+
+        const mapped = parseRawRows(normalizedRows);
         setPreviewData(mapped);
-      } catch {
-        toast.error('حدث خطأ أثناء قراءة الملف');
-      } finally {
+      } else {
+        const reader = new FileReader();
+        reader.onload = event => {
+          try {
+            const text = event.target?.result as string;
+            const parsed = parseCSV(text);
+            const mapped = parseRawRows(parsed);
+            setPreviewData(mapped);
+          } catch {
+            toast.error('حدث خطأ أثناء قراءة ملف CSV');
+          } finally {
+            setIsProcessing(false);
+          }
+        };
+        reader.onerror = () => {
+          toast.error('تعذر قراءة الملف');
+          setIsProcessing(false);
+        };
+        reader.readAsText(selected, 'UTF-8');
+        return;
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر قراءة الملف';
+      toast.error(`حدث خطأ أثناء قراءة الملف: ${msg}`);
+    } finally {
+      if (!isCsv) {
         setIsProcessing(false);
       }
-    };
-    reader.onerror = () => {
-      toast.error('تعذر قراءة الملف');
-      setIsProcessing(false);
-    };
-    reader.readAsText(selected, 'UTF-8');
+    }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -185,7 +303,14 @@ export default function ImportCenterSettings() {
               name: r.name,
               phone: r.phone || '',
               ...(r.address ? { address: r.address } : {}),
+              ...(r.debt !== undefined ? { debt: r.debt } : {}),
+              ...(r.creditLimit !== undefined ? { creditLimit: r.creditLimit } : {}),
             }));
+
+      const payloadBody =
+        activeTab === 'products'
+          ? { [payloadKey]: payloadRows, roundTo5 }
+          : { [payloadKey]: payloadRows };
 
       const data = await apiFetch<{
         imported?: number;
@@ -193,7 +318,7 @@ export default function ImportCenterSettings() {
         errors?: unknown[];
       }>(endpoint, {
         method: 'POST',
-        body: JSON.stringify({ [payloadKey]: payloadRows }),
+        body: JSON.stringify(payloadBody),
       });
 
       toast.success(`تم استيراد ${data.imported ?? 0} بنجاح! تم تخطي ${data.skipped ?? 0}`);
@@ -253,10 +378,10 @@ export default function ImportCenterSettings() {
         'حليب كانديا 1 لتر,6130001001,150,130,50,ألبان وأجبان\n' +
         'زيت إيليو 5 لتر,6130001002,650,600,30,مواد غذائية\n' +
         'سكر بلوري 1 كغ,6130001003,95,85,100,مواد جافة\n'
-      : '\uFEFFالاسم,رقم الهاتف,العنوان\n' +
-        'محمد بن علي,0550123456,حي 5 جويلية باب الزوار\n' +
-        'أحمد قاسمي,0661987654,شارع ديدوش مراد الجزائر\n' +
-        'مؤسسة النور,0770334455,المنطقة الصناعية الرويبة\n';
+      : '\uFEFFالاسم,رقم الهاتف,العنوان,الدين الافتتاحي,سقف الائتمان\n' +
+        'محمد بن علي,0550123456,حي 5 جويلية باب الزوار,0,20000\n' +
+        'أحمد قاسمي,0661987654,شارع ديدوش مراد الجزائر,15000,30000\n' +
+        'مؤسسة النور,0770334455,المنطقة الصناعية الرويبة,0,50000\n';
 
     const filename = isProducts
       ? 'superpos_products_template.csv'
@@ -278,7 +403,7 @@ export default function ImportCenterSettings() {
       <div className="mb-6 border-b border-slate-100 pb-4">
         <h2 className="text-xl font-black text-slate-800 mb-2">مركز الاستيراد</h2>
         <p className="text-slate-500 text-sm leading-relaxed">
-          قم باستيراد المنتجات والزبائن دفعة واحدة عبر ملفات CSV.
+          قم باستيراد المنتجات والزبائن دفعة واحدة عبر ملفات Excel (.xlsx / .xls) أو ملفات CSV.
         </p>
       </div>
 
@@ -350,9 +475,9 @@ export default function ImportCenterSettings() {
           <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-sm mb-4">
             <UploadCloud className="w-8 h-8 text-indigo-500" />
           </div>
-          <h3 className="text-lg font-bold text-slate-800 mb-1">اسحب وأفلت ملف الـ CSV هنا</h3>
+          <h3 className="text-lg font-bold text-slate-800 mb-1">اسحب وأفلت ملف Excel أو CSV هنا</h3>
           <p className="text-sm text-slate-500 mb-6">
-            أو انقر لاختيار ملف من جهازك. الحد الأقصى لحجم الملف هو 5MB.
+            أو انقر لاختيار ملف (.xlsx, .xls, .csv) من جهازك. الحد الأقصى لحجم الملف هو 10MB.
           </p>
           <button
             type="button"
@@ -362,7 +487,7 @@ export default function ImportCenterSettings() {
           </button>
           <input
             type="file"
-            accept=".csv"
+            accept=".csv, .xlsx, .xls"
             className="hidden"
             ref={fileInputRef}
             onChange={handleFileChange}
@@ -392,56 +517,94 @@ export default function ImportCenterSettings() {
               <p className="font-medium text-sm">جاري قراءة الملف وتحليل البيانات...</p>
             </div>
           ) : (
-            <div className="border border-slate-200 rounded-xl overflow-hidden">
-              <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
-                <h3 className="font-bold text-slate-800 text-sm">معاينة البيانات (Dry-Run)</h3>
-                <span className="bg-emerald-100 text-emerald-800 text-xs font-bold px-2.5 py-1 rounded-full">
-                  {previewData.filter(d => d.status === 'valid').length} صف صالح
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-right">
-                  <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
-                    <tr>
-                      <th className="px-4 py-3">#</th>
-                      <th className="px-4 py-3">الاسم</th>
-                      <th className="px-4 py-3">
-                        {activeTab === 'products' ? 'الباركود' : 'رقم الهاتف'}
-                      </th>
-                      <th className="px-4 py-3">
-                        {activeTab === 'products' ? 'السعر' : 'العنوان'}
-                      </th>
-                      <th className="px-4 py-3">الحالة</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {previewData.map((row, idx) => (
-                      <tr key={idx} className={row.status === 'error' ? 'bg-red-50' : 'bg-white'}>
-                        <td className="px-4 py-3 text-slate-500">{row.row}</td>
-                        <td className="px-4 py-3 font-medium text-slate-800">{row.name || '-'}</td>
-                        <td className="px-4 py-3 text-slate-600" dir="ltr">
-                          {activeTab === 'products' ? row.barcode || '-' : row.phone || '-'}
-                        </td>
-                        <td className="px-4 py-3 text-slate-600">
-                          {activeTab === 'products' ? `${row.price} د.ج` : row.address || '-'}
-                        </td>
-                        <td className="px-4 py-3">
-                          {row.status === 'error' ? (
-                            <div className="flex items-center gap-1.5 text-red-600 text-xs font-bold">
-                              <AlertCircle className="w-4 h-4" />
-                              {row.error}
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1.5 text-emerald-600 text-xs font-bold">
-                              <CheckCircle2 className="w-4 h-4" />
-                              صالح
-                            </div>
-                          )}
-                        </td>
+            <div className="space-y-4">
+              {activeTab === 'products' && (
+                <div className="flex items-center gap-2.5 p-3.5 bg-indigo-50/70 border border-indigo-100 rounded-xl">
+                  <input
+                    id="roundTo5Checkbox"
+                    type="checkbox"
+                    checked={roundTo5}
+                    onChange={e => setRoundTo5(e.target.checked)}
+                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
+                  />
+                  <label
+                    htmlFor="roundTo5Checkbox"
+                    className="text-xs font-bold text-indigo-900 cursor-pointer select-none"
+                  >
+                    تقريب أسعار البيع تلقائياً إلى أقرب 5 د.ج (لتفادي الكسور النقدية وتسهيل الصرف في
+                    نقاط البيع)
+                  </label>
+                </div>
+              )}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
+                  <h3 className="font-bold text-slate-800 text-sm">معاينة البيانات (Dry-Run)</h3>
+                  <span className="bg-emerald-100 text-emerald-800 text-xs font-bold px-2.5 py-1 rounded-full">
+                    {previewData.filter(d => d.status === 'valid').length} صف صالح
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-right">
+                    <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">#</th>
+                        <th className="px-4 py-3">الاسم</th>
+                        <th className="px-4 py-3">
+                          {activeTab === 'products' ? 'الباركود' : 'رقم الهاتف'}
+                        </th>
+                        <th className="px-4 py-3">
+                          {activeTab === 'products' ? 'السعر' : 'العنوان'}
+                        </th>
+                        {activeTab === 'customers' && (
+                          <>
+                            <th className="px-4 py-3">الدين الافتتاحي</th>
+                            <th className="px-4 py-3">سقف الائتمان</th>
+                          </>
+                        )}
+                        <th className="px-4 py-3">الحالة</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {previewData.map((row, idx) => (
+                        <tr key={idx} className={row.status === 'error' ? 'bg-red-50' : 'bg-white'}>
+                          <td className="px-4 py-3 text-slate-500">{row.row}</td>
+                          <td className="px-4 py-3 font-medium text-slate-800">
+                            {row.name || '-'}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600" dir="ltr">
+                            {activeTab === 'products' ? row.barcode || '-' : row.phone || '-'}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600">
+                            {activeTab === 'products' ? `${row.price} د.ج` : row.address || '-'}
+                          </td>
+                          {activeTab === 'customers' && (
+                            <>
+                              <td className="px-4 py-3 text-slate-600 font-mono">
+                                {row.debt !== undefined ? `${row.debt} د.ج` : '-'}
+                              </td>
+                              <td className="px-4 py-3 text-slate-600 font-mono">
+                                {row.creditLimit !== undefined ? `${row.creditLimit} د.ج` : '-'}
+                              </td>
+                            </>
+                          )}
+                          <td className="px-4 py-3">
+                            {row.status === 'error' ? (
+                              <div className="flex items-center gap-1.5 text-red-600 text-xs font-bold">
+                                <AlertCircle className="w-4 h-4" />
+                                {row.error}
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5 text-emerald-600 text-xs font-bold">
+                                <CheckCircle2 className="w-4 h-4" />
+                                صالح
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}

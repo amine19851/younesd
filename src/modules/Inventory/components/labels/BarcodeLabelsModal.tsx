@@ -604,8 +604,8 @@ export const BarcodeLabelsModal: React.FC<BarcodeLabelsModalProps> = ({
                 <div
                   key={`print-${product.id}-${idx}`}
                   style={{
-                    pageBreakAfter: 'always',
-                    breakAfter: 'page',
+                    pageBreakAfter: idx < labelQueue.length - 1 ? 'always' : 'auto',
+                    breakAfter: idx < labelQueue.length - 1 ? 'page' : 'auto',
                   }}
                 >
                   <ShelfLabel

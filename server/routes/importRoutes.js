@@ -1,5 +1,6 @@
 const express = require('express');
 const { requireRole } = require('../middleware/auth');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
 const dbModule = require('../db');
 const { db } = dbModule;
 const { logAudit } = require('../services/auditService');
@@ -24,8 +25,9 @@ const router = express.Router();
 /**
  * Bulk import products
  */
-router.post('/products', requireRole('admin'), (req, res) => {
-  const { products } = req.body;
+router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
+  const { products, roundTo5 } = req.body;
+  const shouldRoundTo5 = roundTo5 !== false;
   if (!Array.isArray(products) || products.length === 0) {
     return res.status(400).json({ error: 'مصفوفة المنتجات فارغة أو غير صالحة' });
   }
@@ -63,7 +65,8 @@ router.post('/products', requireRole('admin'), (req, res) => {
             continue;
           }
 
-          const sellPrice = normalizeSalePriceDinars(Number(p.price) || 0);
+          const rawPrice = Number(p.price) || 0;
+          const sellPrice = shouldRoundTo5 ? normalizeSalePriceDinars(rawPrice) : rawPrice;
           const buyPrice = Number(p.cost) || 0; // if cost provided
           const sellPriceCents = toCents(sellPrice);
           const buyPriceCents = toCents(buyPrice);
@@ -181,7 +184,7 @@ router.post('/products', requireRole('admin'), (req, res) => {
 /**
  * Bulk import customers
  */
-router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
+router.post('/customers', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   const { customers } = req.body;
   if (!Array.isArray(customers) || customers.length === 0) {
     return res.status(400).json({ error: 'مصفوفة الزبائن فارغة أو غير صالحة' });
@@ -273,6 +276,10 @@ router.post('/customers', requireRole('admin', 'manager'), (req, res) => {
     for (const docId of result.openingDocIds) {
       emitLedgerDelta(io, db, docId);
     }
+  }
+
+  if (result.imported > 0) {
+    io.emit('customers_updated', { refresh: true });
   }
 
   res.json({

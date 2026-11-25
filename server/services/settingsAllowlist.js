@@ -44,6 +44,11 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
+  'allowLan',
+  'scaleWeightPrefixes',
+  'scalePricePrefixes',
+  'scaleValidateChecksum',
+  'importRoundTo5',
 ]);
 
 const { isTestEnvironment } = require('../lib/isTestEnvironment');

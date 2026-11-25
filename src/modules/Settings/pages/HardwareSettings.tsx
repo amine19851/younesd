@@ -17,6 +17,8 @@ import { EscposBuilder } from '../../../core/hardware/escpos';
 import { printerService, type ReceiptData } from '../../../core/hardware/printerService';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { CustomerDisplayPairModal } from '../../Sales/POS/components/CustomerDisplayPairModal';
+import { parseBarcodeOrScale, validateEan13Checksum } from '../../../shared/utils/scaleBarcode';
+import { Scale, Network } from 'lucide-react';
 
 export default function HardwareSettings() {
   const settings = useStore(state => state.settings);
@@ -28,6 +30,9 @@ export default function HardwareSettings() {
   const [testingConn, setTestingConn] = useState(false);
   const [showPairModal, setShowPairModal] = useState(false);
 
+  const [scaleTestBarcode, setScaleTestBarcode] = useState('');
+  const [scaleTestResult, setScaleTestResult] = useState<string | null>(null);
+
   const [form, setForm] = useState({
     paperSize: (settings.paperSize as '58mm' | '80mm' | 'A4') || '80mm',
     printMode: (settings.printMode as 'browser' | 'escpos_network' | 'escpos_usb') || 'browser',
@@ -37,7 +42,44 @@ export default function HardwareSettings() {
     autoOpenDrawer: Boolean(settings.autoOpenDrawer),
     arabicRasterMode: Boolean(settings.arabicRasterMode),
     barcodeSound: Boolean(settings.barcodeSound ?? true),
+    scaleWeightPrefixes: (settings.scaleWeightPrefixes as string) || '20,21,24,25,26,27,28,29',
+    scalePricePrefixes: (settings.scalePricePrefixes as string) || '22,23',
+    scaleValidateChecksum: Boolean(settings.scaleValidateChecksum),
+    allowLan: Boolean(settings.allowLan),
   });
+
+  const handleTestScaleBarcode = () => {
+    const code = scaleTestBarcode.trim();
+    if (!code) {
+      setScaleTestResult('يرجى إدخال باركود ميزان للتجربة');
+      return;
+    }
+    const weightPrefixes = form.scaleWeightPrefixes
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    const pricePrefixes = form.scalePricePrefixes
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    const allProds = useStore.getState().products;
+    const parsed = parseBarcodeOrScale(code, allProds, {
+      weightPrefixes,
+      pricePrefixes,
+      validateChecksum: form.scaleValidateChecksum,
+    });
+    if (parsed) {
+      setScaleTestResult(
+        `✅ نجاح التفكيك: منتج [${parsed.product.name}] - الكمية المحسوبة: [${parsed.qty} ${parsed.isScale ? (parsed.totalPrice ? 'د.ج' : 'كغ') : 'قطعة'}]`
+      );
+    } else {
+      const isEan13 = /^\d{13}$/.test(code);
+      const validCheck = isEan13 ? validateEan13Checksum(code) : false;
+      setScaleTestResult(
+        `❌ تعذر مطابقة الباركود مع أي منتج أو بادئة ميزان. (صحة رقم التحقق EAN-13 Checksum: ${validCheck ? 'سليم' : 'معيب/غير صالح'})`
+      );
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,6 +97,10 @@ export default function HardwareSettings() {
         autoOpenDrawer: Boolean(settings.autoOpenDrawer),
         arabicRasterMode: Boolean(settings.arabicRasterMode),
         barcodeSound: Boolean(settings.barcodeSound ?? true),
+        scaleWeightPrefixes: (settings.scaleWeightPrefixes as string) || '20,21,24,25,26,27,28,29',
+        scalePricePrefixes: (settings.scalePricePrefixes as string) || '22,23',
+        scaleValidateChecksum: Boolean(settings.scaleValidateChecksum),
+        allowLan: Boolean(settings.allowLan),
       });
     }
     setIsSaving(false);
@@ -345,6 +391,141 @@ export default function HardwareSettings() {
               إقران جهاز لوحي / هاتف (QR Code)
             </button>
           </div>
+        </div>
+
+        {/* ── Electronic Scale & Weight/Price Barcodes ── */}
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-indigo-100 text-indigo-700 rounded-xl">
+              <Scale className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-800 text-sm">
+                الميزان الإلكتروني وباركود الوزن والسعر
+              </h3>
+              <p className="text-xs text-slate-500">
+                ضبط بادئات الباركود المتغير الصادر من موازين الباركود EAN-13 وقواعد التحقق.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                بادئات الوزن (بالغرام)
+              </label>
+              <input
+                type="text"
+                value={form.scaleWeightPrefixes}
+                onChange={e => setForm(prev => ({ ...prev, scaleWeightPrefixes: e.target.value }))}
+                placeholder="20,21,24,25,26,27,28,29"
+                className="w-full text-xs font-mono px-3 py-2 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none"
+                dir="ltr"
+              />
+              <span className="text-[10px] text-slate-400 mt-1 block">
+                مفصولة بفواصل، مثال: 20, 21 (الكمية = الوزن / 1000)
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                بادئات السعر المضمن (بالدينار)
+              </label>
+              <input
+                type="text"
+                value={form.scalePricePrefixes}
+                onChange={e => setForm(prev => ({ ...prev, scalePricePrefixes: e.target.value }))}
+                placeholder="22,23"
+                className="w-full text-xs font-mono px-3 py-2 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none"
+                dir="ltr"
+              />
+              <span className="text-[10px] text-slate-400 mt-1 block">
+                مفصولة بفواصل، مثال: 22, 23 (الكمية = القيمة / سعر الوحدة)
+              </span>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-3 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={form.scaleValidateChecksum}
+              onChange={e =>
+                setForm(prev => ({ ...prev, scaleValidateChecksum: e.target.checked }))
+              }
+              className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+            />
+            <div>
+              <span className="text-xs font-bold text-slate-700">
+                التحقق الصارم من رقم التحقق (EAN-13 Checksum)
+              </span>
+              <p className="text-[11px] text-slate-400">
+                رفض القراءات المشوشة أو الناقصة من الماسح الضوئي لحماية دقة الوزن والأسعار.
+              </p>
+            </div>
+          </label>
+
+          {/* Quick Barcode Inspector / Tester */}
+          <div className="p-3 bg-white border border-slate-200/80 rounded-xl space-y-2">
+            <span className="text-xs font-bold text-slate-700 block">
+              فحص وتجربة باركود ميزان تجريبي
+            </span>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={scaleTestBarcode}
+                onChange={e => setScaleTestBarcode(e.target.value)}
+                placeholder="أدخل باركود ميزان مثلاً: 2100123005000"
+                className="flex-1 text-xs font-mono px-3 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-600"
+                dir="ltr"
+              />
+              <button
+                type="button"
+                onClick={handleTestScaleBarcode}
+                className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200 transition-colors"
+              >
+                تفكيك
+              </button>
+            </div>
+            {scaleTestResult && (
+              <p className="text-xs font-medium text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                {scaleTestResult}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* ── LAN & Network Access ── */}
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
+              <Network className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-800 text-sm">الاتصال الشبكي المحلي (LAN Mode)</h3>
+              <p className="text-xs text-slate-500">
+                السماح للهواتف وأجهزة التابلت وشاشات العرض بالاتصال بالبرنامج عبر شبكة المتجر
+                (Wi-Fi).
+              </p>
+            </div>
+          </div>
+
+          <label className="flex items-start gap-3 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={form.allowLan}
+              onChange={e => setForm(prev => ({ ...prev, allowLan: e.target.checked }))}
+              className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
+            />
+            <div>
+              <span className="text-xs font-bold text-slate-800">
+                تفعيل الاستماع على الشبكة المحلية (0.0.0.0 / LAN)
+              </span>
+              <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                عند التفعيل، يمكن لأجهزة نقاط البيع الفرعية وماسح الهاتف المساعد وتطبيق شاشة الزبون
+                الاتصال مباشرة بعنوان IP الخاص بهذا الجهاز.
+              </p>
+            </div>
+          </label>
         </div>
 
         {/* Switches */}

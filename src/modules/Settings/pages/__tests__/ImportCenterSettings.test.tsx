@@ -128,13 +128,13 @@ describe('ImportCenterSettings (AF-01)', () => {
     });
   });
 
-  it('rejects files larger than 5MB, renders customer-specific preview columns, and forwards optional CSV fields', async () => {
+  it('rejects files larger than 10MB, renders customer-specific preview columns, and forwards optional CSV fields', async () => {
     render(<ImportCenterSettings />);
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     const oversizedFile = new File(['x'.repeat(100)], 'huge.csv', { type: 'text/csv' });
     Object.defineProperty(oversizedFile, 'size', {
-      value: 6 * 1024 * 1024,
+      value: 11 * 1024 * 1024,
       configurable: true,
     });
     Object.defineProperty(input, 'files', {
@@ -143,7 +143,7 @@ describe('ImportCenterSettings (AF-01)', () => {
     });
     fireEvent.change(input);
 
-    expect(toast.error).toHaveBeenCalledWith('حجم الملف يتجاوز الحد الأقصى المسموح به (5MB)');
+    expect(toast.error).toHaveBeenCalledWith('حجم الملف يتجاوز الحد الأقصى المسموح به (10MB)');
     expect(screen.queryByText('معاينة البيانات (Dry-Run)')).toBeNull();
 
     // Switch to customers tab
