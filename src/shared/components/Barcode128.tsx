@@ -22,7 +22,7 @@ export const Barcode128: React.FC<Barcode128Props> = ({
   barColor = '#000000',
   bgColor = 'transparent',
   textClassName = 'text-[10px] font-mono tracking-wider text-slate-900 text-center font-bold mt-0.5',
-  preserveAspectRatio = 'none',
+  preserveAspectRatio = 'xMidYMid meet',
 }) => {
   const { totalModules, bars, text } = useMemo(() => encodeCode128(value), [value]);
 
