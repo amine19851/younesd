@@ -292,6 +292,20 @@ export async function flushOutbox(): Promise<void> {
             if (responseData.supplier && typeof syncEngine?.reconcileSupplier === 'function') {
               await syncEngine.reconcileSupplier(responseData.supplier).catch(console.error);
             }
+            if (responseData.loan && typeof syncEngine?.reconcileLoan === 'function') {
+              await syncEngine.reconcileLoan(responseData.loan).catch(console.error);
+            }
+            if (responseData.asset && typeof syncEngine?.reconcileFixedAsset === 'function') {
+              await syncEngine.reconcileFixedAsset(responseData.asset).catch(console.error);
+            }
+            if (
+              Array.isArray(responseData.updatedAssets) &&
+              typeof syncEngine?.reconcileFixedAssetsBatch === 'function'
+            ) {
+              await syncEngine
+                .reconcileFixedAssetsBatch(responseData.updatedAssets)
+                .catch(console.error);
+            }
           }
           await db.outbox.delete(freshItem.id!); // success
         } catch (err) {

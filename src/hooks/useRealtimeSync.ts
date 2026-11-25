@@ -25,6 +25,15 @@ type TreasuryDeltaPayload =
       type: 'asset' | 'loan' | 'expense' | 'expense_template';
       data: FixedAsset | Loan | Expense | ExpenseTemplate;
     }
+  | {
+      type: 'depreciation_batch';
+      data: {
+        date?: string;
+        totalDepreciationAmount?: number;
+        count?: number;
+        assets?: FixedAsset[];
+      };
+    }
   | { type: 'expense_template_deleted'; data: { id: string } };
 
 type DeltaPayload<T> = { upsert?: T[]; deletedIds?: Array<string | number> };
@@ -296,6 +305,41 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             if (data && Array.isArray(data.suppliers)) {
               await setSuppliers(data.suppliers);
             }
+          }
+        }
+
+        // Phase-4: Refresh treasury entities (assets, loans, expenses, templates) on reconnect for non-cashier users
+        if (!isCashierOnly) {
+          const [assetsRes, loansRes, expRes, tplRes] = await Promise.all([
+            fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }).catch(
+              () => null
+            ),
+            fetch(getApiBase() + '/api/loans', { headers, credentials: 'include' }).catch(
+              () => null
+            ),
+            fetch(getApiBase() + '/api/expenses', { headers, credentials: 'include' }).catch(
+              () => null
+            ),
+            fetch(getApiBase() + '/api/expense-templates', {
+              headers,
+              credentials: 'include',
+            }).catch(() => null),
+          ]);
+          if (assetsRes && assetsRes.ok) {
+            const payload = (await assetsRes.json().catch(() => null)) as TreasuryBootstrap | null;
+            if (payload && Array.isArray(payload.assets)) setFixedAssets(payload.assets);
+          }
+          if (loansRes && loansRes.ok) {
+            const payload = (await loansRes.json().catch(() => null)) as TreasuryBootstrap | null;
+            if (payload && Array.isArray(payload.loans)) setLoans(payload.loans);
+          }
+          if (expRes && expRes.ok) {
+            const payload = (await expRes.json().catch(() => null)) as TreasuryBootstrap | null;
+            if (payload && Array.isArray(payload.expenses)) setExpenses(payload.expenses);
+          }
+          if (tplRes && tplRes.ok) {
+            const payload = (await tplRes.json().catch(() => null)) as TreasuryBootstrap | null;
+            if (payload && Array.isArray(payload.templates)) setExpenseTemplates(payload.templates);
           }
         }
       } catch (err) {
@@ -580,6 +624,21 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             );
           return [...prev, template];
         });
+      } else if (type === 'depreciation_batch') {
+        const batchAssets = (data as { assets?: FixedAsset[] })?.assets;
+        if (Array.isArray(batchAssets) && batchAssets.length > 0) {
+          const byId = new Map(batchAssets.map(a => [String(a.id), a]));
+          setFixedAssets((prev: FixedAsset[]) => prev.map(a => byId.get(String(a.id)) ?? a));
+        } else if (!isCashierOnly) {
+          const token = getApiToken();
+          const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+          void fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' })
+            .then(r => (r.ok ? r.json() : null))
+            .then((payload: TreasuryBootstrap | null) => {
+              if (payload && Array.isArray(payload.assets)) setFixedAssets(payload.assets);
+            })
+            .catch(() => {});
+        }
       } else if (type === 'expense_template_deleted') {
         const deletedId = String((data as { id?: string | number })?.id ?? '');
         if (deletedId) {

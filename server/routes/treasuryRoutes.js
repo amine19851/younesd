@@ -5,7 +5,13 @@ const { idem } = require('../services/idempotencyService');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { toCents, addCents, isWholeDinars } = require('../money');
-const { validateExpense, validateLoan, validateAsset } = require('../middleware/validate');
+const {
+  validateExpense,
+  validateLoan,
+  validateAsset,
+  validateDepreciationBatch,
+  validateAssetDispose,
+} = require('../middleware/validate');
 const { logAudit } = require('../services/auditService');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
@@ -277,15 +283,19 @@ router.post(
             ? newDoc.amountCents
             : toCents(Number(newDoc.amount) || 0);
         const touchesCash =
-          Array.isArray(entries) &&
-          entries.some(e => String(e.account || '').toLowerCase() === 'cash');
+          Array.isArray(entries) && entries.length > 0
+            ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
+            : (asset.paymentSource || 'cash') === 'cash';
         const shift =
           touchesCash && req && (req.user?.id || req.user?.uid)
             ? new (require('../repositories/shifts.repository').ShiftsRepository)(
                 db
               ).findOpenShiftForCashier(req.user.id || req.user.uid)
             : undefined;
-        const assetMetadata = { assetId: asset.id };
+        const assetMetadata = {
+          assetId: asset.id,
+          paymentSource: asset.paymentSource || 'cash',
+        };
         if (shift) assetMetadata.shiftId = shift.id;
         if (req.user?.id || req.user?.uid) assetMetadata.recordedBy = req.user.id || req.user.uid;
         db.prepare(
@@ -305,16 +315,153 @@ router.post(
       // 3. Insert Ledger if provided
       insertTreasuryLedgerEntries(entries);
 
+      logAudit(
+        req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+        'UPSERT_FIXED_ASSET',
+        'fixed_asset',
+        asset.id,
+        {
+          name: asset.name,
+          purchaseValue: asset.purchaseValue,
+          paymentSource: asset.paymentSource || 'cash',
+        },
+        req.ip
+      );
+
       idem.record(idempotencyKey, asset.id);
     })();
 
+    const savedAsset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get(asset.id) || asset;
+
     if (io) {
-      io.emit('treasury_delta', { type: 'asset', data: asset });
+      io.emit('treasury_delta', { type: 'asset', data: savedAsset });
       if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
       if (entries && entries.length > 0) emitLedgerDelta(io, entries);
     }
 
-    res.json({ success: true, duplicate: false, asset });
+    res.json({ success: true, duplicate: false, asset: savedAsset });
+  })
+);
+
+// Dispose / write-off an active fixed asset atomically
+router.post(
+  '/assets/:id/dispose',
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  validateAssetDispose,
+  asyncHandler(async (req, res) => {
+    const assetId = String(req.params.id || '').trim();
+    const { idempotencyKey, date, reason, writeOffAmount, newDoc, entries } = req.body;
+    if (!assetId) return res.status(400).json({ error: 'Asset ID is required' });
+
+    const seen = idem.find(idempotencyKey);
+    if (seen) return res.json({ success: true, duplicate: true, asset: null });
+
+    const effectiveDate = date || new Date().toISOString().split('T')[0];
+
+    const rejected = rejectNonWholeDinars(res, {
+      ...(writeOffAmount !== undefined ? { writeOffAmount } : {}),
+      ...ledgerAmountFields(newDoc, entries),
+    });
+    if (rejected) return;
+
+    if (newDoc || (Array.isArray(entries) && entries.length > 0)) {
+      const targetDomain = Number(writeOffAmount ?? newDoc?.amount ?? 0);
+      const val = validateFinancials(targetDomain, newDoc, entries);
+      if (!val.valid) return res.status(400).json({ error: val.error });
+    }
+
+    let updatedAsset = null;
+    try {
+      db.transaction(() => {
+        const existing = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get(assetId);
+        if (!existing) {
+          const err = new Error('الأصل الثابت غير موجود');
+          err.status = 404;
+          err.code = 'ASSET_NOT_FOUND';
+          throw err;
+        }
+        if (existing.status === 'disposed') {
+          const err = new Error('هذا الأصل مستبعد أو مستهلك بالكامل مسبقاً');
+          err.status = 409;
+          err.code = 'ASSET_ALREADY_DISPOSED';
+          throw err;
+        }
+
+        const writeOffVal = Number(writeOffAmount) || 0;
+        const writeOffCents = toCents(writeOffVal);
+        const currentAccCents =
+          existing.accumulatedDepreciationCents ??
+          toCents(Number(existing.accumulatedDepreciation) || 0);
+        const nextAccCents = currentAccCents + writeOffCents;
+        const purchaseValCents =
+          existing.purchaseValueCents ?? toCents(Number(existing.purchaseValue) || 0);
+        if (nextAccCents > purchaseValCents) {
+          const err = new Error('قيمة التكهين تتجاوز القيمة الدفترية المتبقية للأصل');
+          err.status = 400;
+          err.code = 'WRITEOFF_EXCEEDS_BOOK_VALUE';
+          throw err;
+        }
+
+        db.prepare(
+          `UPDATE fixed_assets
+           SET status = 'disposed',
+               accumulatedDepreciation = ?,
+               accumulatedDepreciationCents = ?,
+               lastDepreciationDate = ?
+           WHERE id = ?`
+        ).run(nextAccCents / 100, nextAccCents, effectiveDate, assetId);
+
+        if (newDoc && writeOffCents > 0) {
+          const docAmountCents =
+            typeof newDoc.amountCents === 'number'
+              ? newDoc.amountCents
+              : toCents(Number(newDoc.amount) || 0);
+          db.prepare(
+            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(
+            newDoc.id,
+            newDoc.type || 'depreciation',
+            newDoc.date || effectiveDate,
+            newDoc.amount ?? writeOffVal,
+            docAmountCents,
+            newDoc.status || 'posted',
+            newDoc.reference || reason || `استبعاد وتكهين أصل ثابت: ${existing.name}`,
+            JSON.stringify({
+              assetId,
+              disposalReason: reason || '',
+              recordedBy: req.user?.id || req.user?.uid || 'system',
+            })
+          );
+        }
+
+        insertTreasuryLedgerEntries(entries);
+
+        updatedAsset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?').get(assetId);
+        logAudit(
+          req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+          'DISPOSE_FIXED_ASSET',
+          'fixed_asset',
+          assetId,
+          { reason: reason || '', writeOffAmount: writeOffVal, date: effectiveDate },
+          req.ip
+        );
+        idem.record(idempotencyKey, assetId);
+      })();
+    } catch (err) {
+      if (err.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+
+    if (io && updatedAsset) {
+      io.emit('treasury_delta', { type: 'asset', data: updatedAsset });
+      if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
+      if (entries && entries.length > 0) emitLedgerDelta(io, entries);
+    }
+
+    res.json({ success: true, duplicate: false, asset: updatedAsset });
   })
 );
 
@@ -323,75 +470,150 @@ router.post(
   '/assets/depreciation/batch',
   requireRole('admin', 'manager'),
   lockDateGuard,
+  validateDepreciationBatch,
   asyncHandler(async (req, res) => {
     const { idempotencyKey, date, totalDepreciationAmount, items, newDoc, entries } = req.body;
-    if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
-    if (!Array.isArray(items) || items.length === 0)
-      return res.status(400).json({ error: 'items array required', code: 'INVALID_ITEMS' });
-    if (!Number.isFinite(Number(totalDepreciationAmount)) || Number(totalDepreciationAmount) <= 0)
-      return res
-        .status(400)
-        .json({ error: 'totalDepreciationAmount must be positive', code: 'INVALID_AMOUNT' });
 
     const seen = idem.find(idempotencyKey);
-    if (seen) return res.json({ success: true, duplicate: true });
+    if (seen) return res.json({ success: true, duplicate: true, updatedAssets: [] });
 
-    db.transaction(() => {
-      // 1. Update each affected asset atomically
-      const updateAsset = db.prepare(
-        `UPDATE fixed_assets
-         SET accumulatedDepreciation = ?,
-             accumulatedDepreciationCents = ?,
-             lastDepreciationDate = ?,
-             status = ?
-         WHERE id = ?`
+    const dinarFields = {
+      totalDepreciationAmount,
+      ...ledgerAmountFields(newDoc, entries),
+    };
+    items.forEach((item, idx) => {
+      dinarFields[`items[${idx}].depreciationForPeriod`] = item.depreciationForPeriod;
+      dinarFields[`items[${idx}].newAccumulated`] = item.newAccumulated;
+    });
+    if (rejectNonWholeDinars(res, dinarFields)) return;
+
+    const val = validateFinancials(totalDepreciationAmount, newDoc, entries);
+    if (!val.valid) return res.status(400).json({ error: val.error });
+
+    const totalBatchCents = toCents(Number(totalDepreciationAmount) || 0);
+    let sumItemDeltasCents = 0;
+    for (const item of items) {
+      sumItemDeltasCents = addCents(
+        sumItemDeltasCents,
+        toCents(Number(item.depreciationForPeriod) || 0)
       );
-      for (const item of items) {
-        updateAsset.run(
-          item.newAccumulated,
-          toCents(Number(item.newAccumulated) || 0),
+    }
+    if (sumItemDeltasCents !== totalBatchCents) {
+      return res.status(400).json({
+        error: 'مجموع أقساط إهلاك الأصول لا يطابق الإجمالي المطلوب اعتماده',
+        code: 'BATCH_TOTAL_MISMATCH',
+      });
+    }
+
+    const updatedAssets = [];
+    try {
+      db.transaction(() => {
+        const selectAsset = db.prepare('SELECT * FROM fixed_assets WHERE id = ?');
+        const updateAsset = db.prepare(
+          `UPDATE fixed_assets
+           SET accumulatedDepreciation = ?,
+               accumulatedDepreciationCents = ?,
+               lastDepreciationDate = ?,
+               status = ?
+           WHERE id = ?`
+        );
+
+        for (const item of items) {
+          const existing = selectAsset.get(item.assetId);
+          if (!existing) {
+            const err = new Error(`الأصل غير موجود: ${item.assetId}`);
+            err.status = 404;
+            err.code = 'ASSET_NOT_FOUND';
+            throw err;
+          }
+          if (existing.status === 'disposed') {
+            const err = new Error(`الأصل مستبعد مسبقاً: ${existing.name}`);
+            err.status = 409;
+            err.code = 'ASSET_ALREADY_DISPOSED';
+            throw err;
+          }
+
+          const purchaseCents =
+            existing.purchaseValueCents ?? toCents(Number(existing.purchaseValue) || 0);
+          const salvageCents =
+            existing.salvageValueCents ?? toCents(Number(existing.salvageValue) || 0);
+          const currentAccCents =
+            existing.accumulatedDepreciationCents ??
+            toCents(Number(existing.accumulatedDepreciation) || 0);
+          const periodCents = toCents(Number(item.depreciationForPeriod) || 0);
+          const maxDepCents = Math.max(0, purchaseCents - salvageCents);
+          const nextAccCents = currentAccCents + periodCents;
+
+          if (nextAccCents > maxDepCents) {
+            const err = new Error(
+              `قسط الإهلاك للأصل (${existing.name}) يتجاوز القيمة القابلة للإهلاك المتبقية`
+            );
+            err.status = 400;
+            err.code = 'DEPRECIATION_EXCEEDS_BOOK_VALUE';
+            throw err;
+          }
+
+          const finalStatus = nextAccCents >= maxDepCents ? 'disposed' : item.newStatus;
+
+          updateAsset.run(nextAccCents / 100, nextAccCents, date, finalStatus, item.assetId);
+          updatedAssets.push(selectAsset.get(item.assetId));
+        }
+
+        // 2. Insert single depreciation document
+        if (newDoc) {
+          const docAmountCents =
+            typeof newDoc.amountCents === 'number'
+              ? newDoc.amountCents
+              : toCents(Number(newDoc.amount) || 0);
+          db.prepare(
+            'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(
+            newDoc.id,
+            newDoc.type,
+            newDoc.date,
+            newDoc.amount,
+            docAmountCents,
+            newDoc.status,
+            newDoc.reference || '',
+            JSON.stringify({
+              batchDepreciation: true,
+              assetCount: items.length,
+              recordedBy: req.user?.id || req.user?.uid || 'system',
+            })
+          );
+        }
+
+        // 3. Insert shared ledger entries
+        insertTreasuryLedgerEntries(entries);
+
+        logAudit(
+          req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+          'BATCH_DEPRECIATION',
+          'fixed_asset',
           date,
-          item.newStatus,
-          item.assetId
+          { totalDepreciationAmount, count: items.length },
+          req.ip
         );
+
+        idem.record(idempotencyKey, `batch-${date}`);
+      })();
+    } catch (err) {
+      if (err.status) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
       }
-
-      // 2. Insert single depreciation document
-      if (newDoc) {
-        const docAmountCents =
-          typeof newDoc.amountCents === 'number'
-            ? newDoc.amountCents
-            : toCents(Number(newDoc.amount) || 0);
-        db.prepare(
-          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        ).run(
-          newDoc.id,
-          newDoc.type,
-          newDoc.date,
-          newDoc.amount,
-          docAmountCents,
-          newDoc.status,
-          newDoc.reference || '',
-          JSON.stringify({ batchDepreciation: true, assetCount: items.length })
-        );
-      }
-
-      // 3. Insert shared ledger entries
-      insertTreasuryLedgerEntries(entries);
-
-      idem.record(idempotencyKey, `batch-${date}`);
-    })();
+      throw err;
+    }
 
     if (io) {
       io.emit('treasury_delta', {
         type: 'depreciation_batch',
-        data: { date, totalDepreciationAmount, count: items.length },
+        data: { date, totalDepreciationAmount, count: items.length, assets: updatedAssets },
       });
       if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
       if (entries && entries.length > 0) emitLedgerDelta(io, entries);
     }
 
-    res.json({ success: true, duplicate: false, count: items.length });
+    res.json({ success: true, duplicate: false, count: items.length, updatedAssets });
   })
 );
 
@@ -400,8 +622,24 @@ router.get(
   '/loans',
   requireRole('admin', 'manager'),
   asyncHandler(async (req, res) => {
-    const loans = db.prepare('SELECT * FROM loans').all();
+    const loans = db.prepare('SELECT * FROM loans ORDER BY issueDate DESC, id DESC').all();
     res.json({ success: true, loans });
+  })
+);
+
+router.get(
+  '/loans/:id/payments',
+  requireRole('admin', 'manager'),
+  asyncHandler(async (req, res) => {
+    const loanId = String(req.params.id || '').trim();
+    const loan = db.prepare('SELECT * FROM loans WHERE id = ?').get(loanId);
+    if (!loan) {
+      return res.status(404).json({ error: 'السلفة غير موجودة', code: 'LOAN_NOT_FOUND' });
+    }
+    const payments = db
+      .prepare('SELECT * FROM loan_payments WHERE loan_id = ? ORDER BY date DESC, id DESC')
+      .all(loanId);
+    res.json({ success: true, loan, payments });
   })
 );
 
@@ -411,7 +649,7 @@ router.post(
   lockDateGuard,
   validateLoan,
   asyncHandler(async (req, res) => {
-    const { idempotencyKey, newDoc, entries, ...loan } = req.body;
+    const { idempotencyKey, newDoc, entries, paymentSource, ...loan } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
 
     const seen = idem.find(idempotencyKey);
@@ -426,6 +664,8 @@ router.post(
 
     const val = validateFinancials(loan.totalAmount, newDoc, entries);
     if (!val.valid) return res.status(400).json({ error: val.error });
+
+    const effectiveSource = paymentSource || loan.paymentSource || 'cash';
 
     db.transaction(() => {
       db.prepare(
@@ -452,16 +692,23 @@ router.post(
 
       if (newDoc) {
         const loanCents = toCents(Number(loan.totalAmount) || 0);
+        const touchesCash =
+          Array.isArray(entries) && entries.length > 0
+            ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
+            : effectiveSource === 'cash';
         const shift =
-          req && (req.user?.id || req.user?.uid)
+          touchesCash && req && (req.user?.id || req.user?.uid)
             ? new (require('../repositories/shifts.repository').ShiftsRepository)(
                 db
               ).findOpenShiftForCashier(req.user.id || req.user.uid)
             : undefined;
 
-        const docMetadata = { loanId: loan.id };
+        const docMetadata = {
+          loanId: loan.id,
+          paymentSource: effectiveSource,
+        };
         if (shift) docMetadata.shiftId = shift.id;
-        if (req.user?.id) docMetadata.recordedBy = req.user.id;
+        if (req.user?.id || req.user?.uid) docMetadata.recordedBy = req.user.id || req.user.uid;
 
         db.prepare(
           'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -479,16 +726,31 @@ router.post(
 
       insertTreasuryLedgerEntries(entries);
 
+      logAudit(
+        req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+        'ISSUE_LOAN',
+        'loan',
+        loan.id,
+        {
+          employeeName: loan.employeeName,
+          totalAmount: loan.totalAmount,
+          paymentSource: effectiveSource,
+        },
+        req.ip
+      );
+
       idem.record(idempotencyKey, loan.id);
     })();
 
+    const savedLoan = db.prepare('SELECT * FROM loans WHERE id = ?').get(loan.id) || loan;
+
     if (io) {
-      io.emit('treasury_delta', { type: 'loan', data: loan });
+      io.emit('treasury_delta', { type: 'loan', data: savedLoan });
       if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
       if (entries && entries.length > 0) emitLedgerDelta(io, entries);
     }
 
-    res.json({ success: true, duplicate: false, loan });
+    res.json({ success: true, duplicate: false, loan: savedLoan });
   })
 );
 
@@ -498,7 +760,7 @@ router.post(
   lockDateGuard,
   asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const { idempotencyKey, newDoc, entries, payment } = req.body;
+    const { idempotencyKey, newDoc, entries, payment, paymentSource } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
 
     const seen = idem.find(idempotencyKey);
@@ -541,6 +803,9 @@ router.post(
         remainingCents,
       });
     }
+
+    const effectiveSource =
+      paymentSource === 'safe' || paymentSource === 'bank' ? paymentSource : 'cash';
 
     let updatedLoan = null;
     let paymentApplied = false;
@@ -598,14 +863,23 @@ router.post(
       const docAmount = newDoc?.amount ?? numAmount;
       const docAmountCents = toCents(docAmount);
 
+      const touchesCash =
+        Array.isArray(entries) && entries.length > 0
+          ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
+          : effectiveSource === 'cash';
+
       const shift =
-        req && (req.user?.id || req.user?.uid)
+        touchesCash && req && (req.user?.id || req.user?.uid)
           ? new (require('../repositories/shifts.repository').ShiftsRepository)(
               db
             ).findOpenShiftForCashier(req.user.id || req.user.uid)
           : undefined;
-      const loanMetadata = { loanId: id };
+      const loanMetadata = {
+        loanId: id,
+        paymentSource: effectiveSource,
+      };
       if (shift) loanMetadata.shiftId = shift.id;
+      if (req.user?.id || req.user?.uid) loanMetadata.recordedBy = req.user.id || req.user.uid;
 
       db.prepare(
         'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -623,14 +897,15 @@ router.post(
       if (entries && Array.isArray(entries) && entries.length > 0) {
         insertTreasuryLedgerEntries(entries);
       } else if (paymentApplied) {
-        // Auto-generate balanced entries to keep ledger in sync
+        // Auto-generate balanced entries to keep ledger in sync while respecting paymentSource
+        const debitAccount = effectiveSource === 'cash' ? 'Cash' : effectiveSource;
         const insertLedger = db.prepare(
           'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         insertLedger.run(
           `LED-${docId}-1`,
           docDate,
-          'Cash',
+          debitAccount,
           docAmount,
           0,
           docAmountCents,
@@ -648,6 +923,17 @@ router.post(
           docAmountCents,
           `سداد سلفة: ${existingLoan.employeeName}`,
           docId
+        );
+      }
+
+      if (paymentApplied) {
+        logAudit(
+          req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
+          'LOAN_PAYMENT',
+          'loan',
+          id,
+          { amount: numAmount, paymentSource: effectiveSource, paymentId: payment.id },
+          req.ip
         );
       }
 

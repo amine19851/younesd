@@ -6,6 +6,10 @@ import {
   parseCustomer,
   parseLedgerEntry,
   parseDocument,
+  parseLoan,
+  parseFixedAsset,
+  parseExpense,
+  parseExpenseTemplate,
 } from '../../shared/utils/parseProduct';
 import { db } from '../../db/database';
 import { logger } from '../../shared/utils/logger';
@@ -141,6 +145,8 @@ export const createSettingsSlice: StateCreator<
         draftInvoices,
         loans,
         fixedAssets,
+        expenses,
+        expenseTemplates,
       ] = await Promise.all([
         db.transactions.toArray(),
         db.ledger.toArray(),
@@ -150,9 +156,11 @@ export const createSettingsSlice: StateCreator<
         db.supplier_invoices.toArray(),
         // @ts-expect-error - draft_invoices is added in v3
         db.draft_invoices ? db.draft_invoices.toArray() : Promise.resolve([]),
-        // Phase-4: load loans and fixed assets from Dexie for offline availability
+        // Phase-4: load loans, fixed assets, expenses and templates from Dexie for offline availability
         db.loans ? db.loans.toArray() : Promise.resolve([]),
         db.fixedAssets ? db.fixedAssets.toArray() : Promise.resolve([]),
+        db.expenses ? db.expenses.toArray() : Promise.resolve([]),
+        db.expenseTemplates ? db.expenseTemplates.toArray() : Promise.resolve([]),
       ]);
 
       set({
@@ -163,8 +171,10 @@ export const createSettingsSlice: StateCreator<
         purchaseOrders,
         supplierInvoices,
         draftInvoices,
-        loans,
-        fixedAssets,
+        loans: loans.map(parseLoan),
+        fixedAssets: fixedAssets.map(parseFixedAsset),
+        expenses: expenses.map(parseExpense),
+        expenseTemplates: expenseTemplates.map(parseExpenseTemplate),
         isHydrated: true,
       });
     } catch (error) {

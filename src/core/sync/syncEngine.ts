@@ -2,8 +2,15 @@ import { db } from '../../db/database';
 import { flushOutbox } from '../../db/outbox';
 import { logger } from '../../shared/utils/logger';
 import { useStore } from '../../store/useStore';
-import { parseCustomer, parseDocument, parseSupplier } from '../../shared/utils/parseProduct';
+import {
+  parseCustomer,
+  parseDocument,
+  parseSupplier,
+  parseLoan,
+  parseFixedAsset,
+} from '../../shared/utils/parseProduct';
 import type { Customer, ErpDocument, Product } from '../../shared/types';
+import type { FixedAsset, Loan } from '../../shared/types/treasury';
 import type { Supplier } from '../../data/procurementTypes';
 
 function resolveEntityId(val: string | number): string | number {
@@ -361,6 +368,60 @@ class SyncEngine {
       next[idx] = doc;
       return next;
     });
+  }
+
+  async reconcileLoan(rawLoan: unknown): Promise<void> {
+    if (!rawLoan || typeof rawLoan !== 'object') return;
+    const loan = parseLoan(rawLoan);
+    if (!loan.id) return;
+    if (db.loans && typeof db.loans.put === 'function') {
+      await db.loans.put(loan as never);
+    }
+    const state = useStore.getState();
+    if (typeof state.setLoans === 'function') {
+      await state.setLoans((prev: Loan[]) => {
+        const idx = prev.findIndex(l => String(l.id) === String(loan.id));
+        if (idx === -1) return [...prev, loan];
+        const next = [...prev];
+        next[idx] = loan;
+        return next;
+      });
+    }
+  }
+
+  async reconcileFixedAsset(rawAsset: unknown): Promise<void> {
+    if (!rawAsset || typeof rawAsset !== 'object') return;
+    const asset = parseFixedAsset(rawAsset);
+    if (!asset.id) return;
+    if (db.fixedAssets && typeof db.fixedAssets.put === 'function') {
+      await db.fixedAssets.put(asset as never);
+    }
+    const state = useStore.getState();
+    if (typeof state.setFixedAssets === 'function') {
+      await state.setFixedAssets((prev: FixedAsset[]) => {
+        const idx = prev.findIndex(a => String(a.id) === String(asset.id));
+        if (idx === -1) return [...prev, asset];
+        const next = [...prev];
+        next[idx] = asset;
+        return next;
+      });
+    }
+  }
+
+  async reconcileFixedAssetsBatch(rawAssets: unknown[]): Promise<void> {
+    if (!Array.isArray(rawAssets) || rawAssets.length === 0) return;
+    const parsedList = rawAssets.map(parseFixedAsset).filter(a => Boolean(a.id));
+    if (parsedList.length === 0) return;
+    const byId = new Map(parsedList.map(a => [String(a.id), a]));
+    if (db.fixedAssets && typeof db.fixedAssets.bulkPut === 'function') {
+      await db.fixedAssets.bulkPut(parsedList as never[]);
+    }
+    const state = useStore.getState();
+    if (typeof state.setFixedAssets === 'function') {
+      await state.setFixedAssets((prev: FixedAsset[]) =>
+        prev.map(a => byId.get(String(a.id)) ?? a)
+      );
+    }
   }
 
   async rollbackOutboxItem(item: { rollback?: unknown }): Promise<void> {

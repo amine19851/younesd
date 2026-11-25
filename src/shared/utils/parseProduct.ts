@@ -1,5 +1,7 @@
 import type { Customer, ErpDocument, LedgerEntry, Product } from '../types';
+import type { Expense, ExpenseTemplate, FixedAsset, Loan } from '../types/treasury';
 import type { Supplier } from '../../data/procurementTypes';
+import { toCents } from '../../core/financial/money';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -82,12 +84,21 @@ export const parseCustomer = (c: unknown): Customer => {
 
 export const parseDocument = (d: unknown): ErpDocument => {
   const base = toObj(d);
+  const amount =
+    typeof base.amountCents === 'number'
+      ? toSafeDinar(base.amountCents)
+      : typeof base.amount === 'number' && Number.isFinite(base.amount)
+        ? base.amount
+        : 0;
+  const amountCents = typeof base.amountCents === 'number' ? base.amountCents : toCents(amount);
+
   return {
     ...base,
     id: typeof base.id === 'string' ? base.id : '',
     type: typeof base.type === 'string' ? base.type : '',
     date: typeof base.date === 'string' ? base.date : '',
-    amount: toSafeDinar(base.amountCents),
+    amount,
+    amountCents,
     details: toArr(base.details),
     metadata: toObj(base.metadata),
   };
@@ -134,15 +145,166 @@ export const parseSupplier = (s: unknown): Supplier => {
 
 export const parseLedgerEntry = (e: unknown): LedgerEntry => {
   const base = toObj(e);
+  const debit =
+    typeof base.debitCents === 'number'
+      ? toSafeDinar(base.debitCents)
+      : typeof base.debit === 'number' && Number.isFinite(base.debit)
+        ? base.debit
+        : 0;
+  const credit =
+    typeof base.creditCents === 'number'
+      ? toSafeDinar(base.creditCents)
+      : typeof base.credit === 'number' && Number.isFinite(base.credit)
+        ? base.credit
+        : 0;
+  const debitCents = typeof base.debitCents === 'number' ? base.debitCents : toCents(debit);
+  const creditCents = typeof base.creditCents === 'number' ? base.creditCents : toCents(credit);
+
   const res: Record<string, unknown> = {
     ...base,
     id: typeof base.id === 'string' ? base.id : '',
     date: typeof base.date === 'string' ? base.date : '',
     account: typeof base.account === 'string' ? base.account : '',
-    debit: toSafeDinar(base.debitCents),
-    credit: toSafeDinar(base.creditCents),
+    debit,
+    debitCents,
+    credit,
+    creditCents,
     description: typeof base.description === 'string' ? base.description : '',
   };
   if ('details' in base) res.details = toArr(base.details);
   return res as unknown as LedgerEntry;
+};
+
+export const parseLoan = (l: unknown): Loan => {
+  const base = toObj(l);
+  const totalAmount =
+    typeof base.totalAmountCents === 'number'
+      ? toSafeDinar(base.totalAmountCents)
+      : typeof base.totalAmount === 'number' && Number.isFinite(base.totalAmount)
+        ? base.totalAmount
+        : Number(base.totalAmount) || 0;
+  const paidAmount =
+    typeof base.paidAmountCents === 'number'
+      ? toSafeDinar(base.paidAmountCents)
+      : typeof base.paidAmount === 'number' && Number.isFinite(base.paidAmount)
+        ? base.paidAmount
+        : Number(base.paidAmount) || 0;
+  const totalAmountCents =
+    typeof base.totalAmountCents === 'number' ? base.totalAmountCents : toCents(totalAmount);
+  const paidAmountCents =
+    typeof base.paidAmountCents === 'number' ? base.paidAmountCents : toCents(paidAmount);
+
+  return {
+    id: typeof base.id === 'string' ? base.id : String(base.id ?? ''),
+    employeeName: typeof base.employeeName === 'string' ? base.employeeName : '',
+    issueDate: typeof base.issueDate === 'string' ? base.issueDate : '',
+    totalAmount,
+    totalAmountCents,
+    paidAmount,
+    paidAmountCents,
+    status:
+      base.status === 'paid' || (paidAmountCents >= totalAmountCents && totalAmountCents > 0)
+        ? 'paid'
+        : 'active',
+    notes: typeof base.notes === 'string' ? base.notes : '',
+  };
+};
+
+export const parseFixedAsset = (a: unknown): FixedAsset => {
+  const base = toObj(a);
+  const purchaseValue =
+    typeof base.purchaseValueCents === 'number'
+      ? toSafeDinar(base.purchaseValueCents)
+      : typeof base.purchaseValue === 'number' && Number.isFinite(base.purchaseValue)
+        ? base.purchaseValue
+        : Number(base.purchaseValue) || 0;
+  const salvageValue =
+    typeof base.salvageValueCents === 'number'
+      ? toSafeDinar(base.salvageValueCents)
+      : typeof base.salvageValue === 'number' && Number.isFinite(base.salvageValue)
+        ? base.salvageValue
+        : Number(base.salvageValue) || 0;
+  const accumulatedDepreciation =
+    typeof base.accumulatedDepreciationCents === 'number'
+      ? toSafeDinar(base.accumulatedDepreciationCents)
+      : typeof base.accumulatedDepreciation === 'number' &&
+          Number.isFinite(base.accumulatedDepreciation)
+        ? base.accumulatedDepreciation
+        : Number(base.accumulatedDepreciation) || 0;
+
+  return {
+    id: typeof base.id === 'string' ? base.id : String(base.id ?? ''),
+    name: typeof base.name === 'string' ? base.name : '',
+    category: typeof base.category === 'string' ? base.category : 'معدات وأجهزة',
+    purchaseDate: typeof base.purchaseDate === 'string' ? base.purchaseDate : '',
+    purchaseValue,
+    purchaseValueCents:
+      typeof base.purchaseValueCents === 'number'
+        ? base.purchaseValueCents
+        : toCents(purchaseValue),
+    salvageValue,
+    salvageValueCents:
+      typeof base.salvageValueCents === 'number' ? base.salvageValueCents : toCents(salvageValue),
+    usefulLifeMonths:
+      typeof base.usefulLifeMonths === 'number' && Number.isFinite(base.usefulLifeMonths)
+        ? base.usefulLifeMonths
+        : Number(base.usefulLifeMonths) || 60,
+    accumulatedDepreciation,
+    accumulatedDepreciationCents:
+      typeof base.accumulatedDepreciationCents === 'number'
+        ? base.accumulatedDepreciationCents
+        : toCents(accumulatedDepreciation),
+    lastDepreciationDate:
+      typeof base.lastDepreciationDate === 'string'
+        ? base.lastDepreciationDate
+        : typeof base.purchaseDate === 'string'
+          ? base.purchaseDate
+          : '',
+    status: base.status === 'disposed' ? 'disposed' : 'active',
+  };
+};
+
+export const parseExpense = (e: unknown): Expense => {
+  const base = toObj(e);
+  const amount =
+    typeof base.amountCents === 'number'
+      ? toSafeDinar(base.amountCents)
+      : typeof base.amount === 'number' && Number.isFinite(base.amount)
+        ? base.amount
+        : Number(base.amount) || 0;
+  const amountCents = typeof base.amountCents === 'number' ? base.amountCents : toCents(amount);
+
+  return {
+    id: typeof base.id === 'string' ? base.id : String(base.id ?? ''),
+    amount,
+    amountCents,
+    date: typeof base.date === 'string' ? base.date : '',
+    notes: typeof base.notes === 'string' ? base.notes : '',
+    category: typeof base.category === 'string' ? base.category : '',
+    reference: typeof base.reference === 'string' ? base.reference : '',
+    paymentSource:
+      base.paymentSource === 'safe' || base.paymentSource === 'bank' ? base.paymentSource : 'cash',
+    recipient: typeof base.recipient === 'string' ? base.recipient : undefined,
+  };
+};
+
+export const parseExpenseTemplate = (t: unknown): ExpenseTemplate => {
+  const base = toObj(t);
+  const amount =
+    typeof base.amountCents === 'number'
+      ? toSafeDinar(base.amountCents)
+      : typeof base.amount === 'number' && Number.isFinite(base.amount)
+        ? base.amount
+        : Number(base.amount) || 0;
+  const amountCents = typeof base.amountCents === 'number' ? base.amountCents : toCents(amount);
+
+  return {
+    id: typeof base.id === 'string' ? base.id : String(base.id ?? ''),
+    name: typeof base.name === 'string' ? base.name : '',
+    amount,
+    amountCents,
+    category: typeof base.category === 'string' ? base.category : '',
+    frequency: typeof base.frequency === 'string' ? base.frequency : 'adhoc',
+    isFixed: Boolean(base.isFixed),
+  };
 };
