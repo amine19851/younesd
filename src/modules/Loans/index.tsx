@@ -10,6 +10,20 @@ import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
 import { notify } from '../../shared/notify';
 
+type PaymentSource = 'cash' | 'safe' | 'bank';
+
+const PAYMENT_SOURCE_LABELS: Record<PaymentSource, string> = {
+  cash: 'صندوق الكاشير',
+  safe: 'الخزنة الرئيسية',
+  bank: 'الحساب البنكي',
+};
+
+const PAYMENT_SOURCE_ACCOUNTS: Record<PaymentSource, string> = {
+  cash: 'cash',
+  safe: 'safe',
+  bank: 'bank',
+};
+
 export default function Loans() {
   const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
   const setLedger = useStore((state: AppState) => state.setLedger);
@@ -23,18 +37,21 @@ export default function Loans() {
   const [isIssueModalOpen, setIsIssueModalOpen] = useState(false);
   const [isPayModalOpen, setIsPayModalOpen] = useState(false);
   const [selectedLoan, setSelectedLoan] = useState<Loan | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [issueForm, setIssueForm] = useState({
     employeeName: '',
     issueDate: new Date().toISOString().split('T')[0] as string,
     amount: '',
     notes: '',
+    paymentSource: 'cash' as PaymentSource,
   });
 
   const [payForm, setPayForm] = useState({
     date: new Date().toISOString().split('T')[0] as string,
     amount: '',
     notes: '',
+    paymentSource: 'cash' as PaymentSource,
   });
 
   const { totalIssued, totalPaid, totalOutstanding } = useMemo(() => {
@@ -49,6 +66,7 @@ export default function Loans() {
   }, [loans]);
 
   const handleIssueLoan = () => {
+    if (isSubmitting) return;
     const amountNum = Number(issueForm.amount);
     if (!issueForm.employeeName || amountNum <= 0) return;
     if (!Number.isInteger(amountNum)) {
@@ -60,6 +78,10 @@ export default function Loans() {
       notify.warning('لا يمكن منح سلفة في تاريخ مقفل محاسبياً.');
       return;
     }
+
+    setIsSubmitting(true);
+    const source = issueForm.paymentSource;
+    const creditAccount = PAYMENT_SOURCE_ACCOUNTS[source];
 
     const docId = `LNI-tmp_${uuid()}`;
     const newDoc: ErpDocument = {
@@ -86,10 +108,10 @@ export default function Loans() {
       {
         id: `tmp_${uuid()}`,
         date: issueForm.issueDate,
-        account: 'cash',
+        account: creditAccount,
         debit: 0,
         credit: amountNum,
-        description: `خروج نقدية لسلفة: ${issueForm.employeeName}`,
+        description: `خروج نقدية لسلفة: ${issueForm.employeeName} من ${PAYMENT_SOURCE_LABELS[source]}`,
         documentRef: docId,
       },
     ];
@@ -115,23 +137,27 @@ export default function Loans() {
         ...newLoan,
         totalAmount: amountNum,
         paidAmount: 0,
+        paymentSource: source,
         idempotencyKey: docId,
         newDoc,
         entries: newLedgerEntries,
       },
     });
 
+    setIsSubmitting(false);
     setIsIssueModalOpen(false);
     setIssueForm({
       employeeName: '',
       issueDate: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
       amount: '',
       notes: '',
+      paymentSource: 'cash',
     });
     notify.success('تم صرف السلفة وخصم المبلغ من الصندوق بنجاح.');
   };
 
   const handlePayLoan = () => {
+    if (isSubmitting) return;
     if (!selectedLoan) return;
     const amountNum = Number(payForm.amount);
     if (amountNum <= 0 || amountNum > selectedLoan.totalAmount - selectedLoan.paidAmount) {
@@ -147,6 +173,10 @@ export default function Loans() {
       notify.warning('لا يمكن تسجيل سداد سلفة في تاريخ مقفل محاسبياً.');
       return;
     }
+
+    setIsSubmitting(true);
+    const source = payForm.paymentSource;
+    const debitAccount = PAYMENT_SOURCE_ACCOUNTS[source];
 
     const docId = `LNP-tmp_${uuid()}`;
     const newDoc: ErpDocument = {
@@ -164,10 +194,10 @@ export default function Loans() {
       {
         id: `tmp_${uuid()}`,
         date: payForm.date,
-        account: 'cash',
+        account: debitAccount,
         debit: amountNum,
         credit: 0,
-        description: `دخول نقدية سداد سلفة: ${selectedLoan.employeeName} - ${payForm.notes}`,
+        description: `دخول نقدية سداد سلفة: ${selectedLoan.employeeName} إلى ${PAYMENT_SOURCE_LABELS[source]} - ${payForm.notes}`,
         documentRef: docId,
       },
       {
@@ -207,15 +237,22 @@ export default function Loans() {
           amount: amountNum,
           notes: payForm.notes,
         },
+        paymentSource: source,
         idempotencyKey: docId,
         newDoc,
         entries: newLedgerEntries,
       },
     });
 
+    setIsSubmitting(false);
     setIsPayModalOpen(false);
     setSelectedLoan(null);
-    setPayForm({ date: new Date().toISOString().split('T')[0] as string, amount: '', notes: '' });
+    setPayForm({
+      date: new Date().toISOString().split('T')[0] as string,
+      amount: '',
+      notes: '',
+      paymentSource: 'cash',
+    });
     notify.success('تم تسجيل السداد وإضافة المبلغ للصندوق بنجاح.');
   };
 
@@ -324,10 +361,17 @@ export default function Loans() {
                         <button
                           onClick={() => {
                             setSelectedLoan(loan);
-                            setPayForm((prev: { date: string; amount: string; notes: string }) => ({
-                              ...prev,
-                              amount: String(remaining),
-                            }));
+                            setPayForm(
+                              (prev: {
+                                date: string;
+                                amount: string;
+                                notes: string;
+                                paymentSource: PaymentSource;
+                              }) => ({
+                                ...prev,
+                                amount: String(remaining),
+                              })
+                            );
                             setIsPayModalOpen(true);
                           }}
                           className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
@@ -409,11 +453,27 @@ export default function Loans() {
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
                   />
                 </div>
+                <div>
+                  <label className="block text-sm font-bold mb-1">مصدر الصرف *</label>
+                  <select
+                    value={issueForm.paymentSource}
+                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                      setIssueForm({ ...issueForm, paymentSource: e.target.value as PaymentSource })
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
+                  >
+                    {(Object.keys(PAYMENT_SOURCE_LABELS) as PaymentSource[]).map(src => (
+                      <option key={src} value={src}>
+                        {PAYMENT_SOURCE_LABELS[src]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div className="flex gap-3 mt-6">
                 <button
                   onClick={handleIssueLoan}
-                  disabled={!issueForm.employeeName || !issueForm.amount}
+                  disabled={isSubmitting || !issueForm.employeeName || !issueForm.amount}
                   className="flex-1 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold py-3 rounded-xl transition-colors"
                 >
                   تأكيد صرف السلفة
@@ -487,11 +547,27 @@ export default function Loans() {
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
                   />
                 </div>
+                <div>
+                  <label className="block text-sm font-bold mb-1">وجهة الاسترداد *</label>
+                  <select
+                    value={payForm.paymentSource}
+                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                      setPayForm({ ...payForm, paymentSource: e.target.value as PaymentSource })
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2"
+                  >
+                    {(Object.keys(PAYMENT_SOURCE_LABELS) as PaymentSource[]).map(src => (
+                      <option key={src} value={src}>
+                        {PAYMENT_SOURCE_LABELS[src]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div className="flex gap-3 mt-6">
                 <button
                   onClick={handlePayLoan}
-                  disabled={!payForm.amount}
+                  disabled={isSubmitting || !payForm.amount}
                   className="flex-1 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white font-bold py-3 rounded-xl transition-colors"
                 >
                   تأكيد دخول المبلغ للصندوق

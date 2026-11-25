@@ -5,7 +5,7 @@ const { idem } = require('../services/idempotencyService');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { toCents, addCents, isWholeDinars } = require('../money');
-const { validateExpense, validateLoan } = require('../middleware/validate');
+const { validateExpense, validateLoan, validateAsset } = require('../middleware/validate');
 const { logAudit } = require('../services/auditService');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
@@ -217,6 +217,7 @@ router.post(
   '/assets',
   requireRole('admin', 'manager'),
   lockDateGuard,
+  validateAsset,
   asyncHandler(async (req, res) => {
     const { idempotencyKey, newDoc, entries, ...asset } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
@@ -314,6 +315,83 @@ router.post(
     }
 
     res.json({ success: true, duplicate: false, asset });
+  })
+);
+
+// Depreciation batch — atomic: update N assets + insert 1 document + 2 ledger entries
+router.post(
+  '/assets/depreciation/batch',
+  requireRole('admin', 'manager'),
+  lockDateGuard,
+  asyncHandler(async (req, res) => {
+    const { idempotencyKey, date, totalDepreciationAmount, items, newDoc, entries } = req.body;
+    if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+    if (!Array.isArray(items) || items.length === 0)
+      return res.status(400).json({ error: 'items array required', code: 'INVALID_ITEMS' });
+    if (!Number.isFinite(Number(totalDepreciationAmount)) || Number(totalDepreciationAmount) <= 0)
+      return res
+        .status(400)
+        .json({ error: 'totalDepreciationAmount must be positive', code: 'INVALID_AMOUNT' });
+
+    const seen = idem.find(idempotencyKey);
+    if (seen) return res.json({ success: true, duplicate: true });
+
+    db.transaction(() => {
+      // 1. Update each affected asset atomically
+      const updateAsset = db.prepare(
+        `UPDATE fixed_assets
+         SET accumulatedDepreciation = ?,
+             accumulatedDepreciationCents = ?,
+             lastDepreciationDate = ?,
+             status = ?
+         WHERE id = ?`
+      );
+      for (const item of items) {
+        updateAsset.run(
+          item.newAccumulated,
+          toCents(Number(item.newAccumulated) || 0),
+          date,
+          item.newStatus,
+          item.assetId
+        );
+      }
+
+      // 2. Insert single depreciation document
+      if (newDoc) {
+        const docAmountCents =
+          typeof newDoc.amountCents === 'number'
+            ? newDoc.amountCents
+            : toCents(Number(newDoc.amount) || 0);
+        db.prepare(
+          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          newDoc.id,
+          newDoc.type,
+          newDoc.date,
+          newDoc.amount,
+          docAmountCents,
+          newDoc.status,
+          newDoc.reference || '',
+          JSON.stringify({ batchDepreciation: true, assetCount: items.length })
+        );
+      }
+
+      // 3. Insert shared ledger entries
+      insertTreasuryLedgerEntries(entries);
+
+      idem.record(idempotencyKey, `batch-${date}`);
+    })();
+
+    if (io) {
+      io.emit('treasury_delta', {
+        type: 'depreciation_batch',
+        data: { date, totalDepreciationAmount, count: items.length },
+      });
+      if (newDoc?.id) emitDocumentsDelta(io, db, [newDoc.id]);
+      if (entries && entries.length > 0) emitLedgerDelta(io, entries);
+    }
+
+    res.json({ success: true, duplicate: false, count: items.length });
   })
 );
 

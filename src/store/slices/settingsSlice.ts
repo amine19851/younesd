@@ -139,6 +139,8 @@ export const createSettingsSlice: StateCreator<
         purchaseOrders,
         supplierInvoices,
         draftInvoices,
+        loans,
+        fixedAssets,
       ] = await Promise.all([
         db.transactions.toArray(),
         db.ledger.toArray(),
@@ -148,6 +150,9 @@ export const createSettingsSlice: StateCreator<
         db.supplier_invoices.toArray(),
         // @ts-expect-error - draft_invoices is added in v3
         db.draft_invoices ? db.draft_invoices.toArray() : Promise.resolve([]),
+        // Phase-4: load loans and fixed assets from Dexie for offline availability
+        db.loans ? db.loans.toArray() : Promise.resolve([]),
+        db.fixedAssets ? db.fixedAssets.toArray() : Promise.resolve([]),
       ]);
 
       set({
@@ -158,6 +163,8 @@ export const createSettingsSlice: StateCreator<
         purchaseOrders,
         supplierInvoices,
         draftInvoices,
+        loans,
+        fixedAssets,
         isHydrated: true,
       });
     } catch (error) {
