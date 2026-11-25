@@ -22,6 +22,17 @@ export interface AppSettings {
   autoOpenDrawer: boolean;
   arabicRasterMode: boolean;
 
+  // Electronic Scale & Barcodes
+  scaleWeightPrefixes: string;
+  scalePricePrefixes: string;
+  scaleValidateChecksum: boolean;
+
+  // Network & LAN
+  allowLan: boolean;
+
+  // Import Center
+  importRoundTo5: boolean;
+
   // Backup & Sync
   autoBackupLocal: boolean;
   autoSyncCloud: boolean;
@@ -80,6 +91,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   geminiApiKey: '',
   geminiModel: 'gemini-3.8-flash',
   geminiTemperature: 0.2,
+  scaleWeightPrefixes: '20,21,24,25,26,27,28,29',
+  scalePricePrefixes: '22,23',
+  scaleValidateChecksum: false,
+  allowLan: false,
+  importRoundTo5: true,
 };
 
 const TRUE_TOKENS = new Set<unknown>([true, 1, 'true', '1']);
@@ -118,6 +134,8 @@ const STRING_KEYS: Array<keyof AppSettings> = [
   'lockDate',
   'geminiApiKey',
   'geminiModel',
+  'scaleWeightPrefixes',
+  'scalePricePrefixes',
 ];
 
 export const ALLOWLISTED_KEYS = new Set([
@@ -141,6 +159,11 @@ export const ALLOWLISTED_KEYS = new Set([
   'autoOpenDrawer',
   'autoPrintInvoice',
   'arabicRasterMode',
+  'scaleWeightPrefixes',
+  'scalePricePrefixes',
+  'scaleValidateChecksum',
+  'allowLan',
+  'importRoundTo5',
   'storeFooter',
   'autoBackupLocal',
   'autoSyncCloud',
@@ -156,6 +179,9 @@ const BOOLEAN_KEYS = new Set([
   'autoPrintInvoice',
   'autoOpenDrawer',
   'arabicRasterMode',
+  'scaleValidateChecksum',
+  'allowLan',
+  'importRoundTo5',
   'autoBackupLocal',
   'autoSyncCloud',
   'requirePinForVoid',

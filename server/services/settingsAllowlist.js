@@ -23,6 +23,11 @@ const PUBLIC_SETTING_KEYS = new Set([
   'autoOpenDrawer',
   'autoPrintInvoice',
   'arabicRasterMode',
+  'allowLan',
+  'scaleWeightPrefixes',
+  'scalePricePrefixes',
+  'scaleValidateChecksum',
+  'importRoundTo5',
 ]);
 
 const SETTINGS_KEY_ALLOWLIST = new Set([
