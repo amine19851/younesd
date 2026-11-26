@@ -153,19 +153,21 @@ router.post('/orders', requireRole('admin', 'manager', 'cashier'), (req, res) =>
 // GET /api/mobile/inventory/:barcode — fast stock/price lookup for scanning
 router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
-    const { barcode } = req.params;
+    const rawBarcode = req.params.barcode;
+    const barcode = typeof rawBarcode === 'string' ? rawBarcode.trim() : '';
     let product = db
       .prepare(
         `SELECT id, name, barcode, shopStock, warehouseStock, sellPriceCents, wholesalePriceCents
-         FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1`
+         FROM products WHERE (status IS NULL OR status != 'deleted') AND (barcode = ? OR wholesaleBarcode = ?) LIMIT 1`
       )
       .get(barcode, barcode);
+    let scaleParsed = null;
 
     if (!product && barcode) {
       const candidates = db
         .prepare(
           `SELECT id, name, barcode, shopStock, warehouseStock, sellPriceCents, wholesalePriceCents, metadata
-           FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 15`
+           FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 15`
         )
         .all(`%"${barcode}"%`);
       for (const cand of candidates) {
@@ -185,6 +187,19 @@ router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (r
       }
     }
 
+    if (!product && barcode) {
+      const { parseScaleBarcodeWithDb } = require('../utils/scaleBarcode');
+      const scaleMatch = parseScaleBarcodeWithDb(db, barcode);
+      if (scaleMatch?.product) {
+        product = scaleMatch.product;
+        scaleParsed = {
+          qty: scaleMatch.qty,
+          totalPrice: scaleMatch.totalPrice,
+          isScale: true,
+        };
+      }
+    }
+
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
     res.json({
@@ -195,6 +210,7 @@ router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (r
       warehouseStock: product.warehouseStock,
       sellPriceCents: product.sellPriceCents ?? 0,
       wholesalePriceCents: product.wholesalePriceCents ?? 0,
+      ...(scaleParsed ? { scaleParsed } : {}),
     });
   } catch (err) {
     console.error('[mobileRoutes] inventory check failed:', err?.message);

@@ -69,8 +69,11 @@ export default function HardwareSettings() {
       validateChecksum: form.scaleValidateChecksum,
     });
     if (parsed) {
+      const unitDesc = parsed.totalPrice
+        ? `${parsed.qty} كغ (السعر: ${parsed.totalPrice} د.ج)`
+        : `${parsed.qty} ${parsed.isScale ? 'كغ' : 'قطعة'}`;
       setScaleTestResult(
-        `✅ نجاح التفكيك: منتج [${parsed.product.name}] - الكمية المحسوبة: [${parsed.qty} ${parsed.isScale ? (parsed.totalPrice ? 'د.ج' : 'كغ') : 'قطعة'}]`
+        `✅ نجاح التفكيك: منتج [${parsed.product.name}] - الكمية المحسوبة: [${unitDesc}]`
       );
     } else {
       const isEan13 = /^\d{13}$/.test(code);
@@ -86,8 +89,39 @@ export default function HardwareSettings() {
     if (isSaving) return;
     setIsSaving(true);
 
+    const prevAllowLan = Boolean(settings.allowLan);
     const res = await saveSettings(form);
-    if (!res.success) {
+    if (res.success && prevAllowLan !== form.allowLan) {
+      const electronApi = (
+        window as unknown as {
+          electron?: {
+            setNetworkConfig?: (cfg: {
+              allowLan: boolean;
+              restartBackend?: boolean;
+            }) => Promise<{ success?: boolean; restarted?: boolean; ready?: boolean }>;
+          };
+        }
+      ).electron;
+      if (electronApi && typeof electronApi.setNetworkConfig === 'function') {
+        try {
+          const netRes = await electronApi.setNetworkConfig({
+            allowLan: form.allowLan,
+            restartBackend: true,
+          });
+          if (netRes?.restarted) {
+            toast.success(
+              form.allowLan
+                ? 'تم تفعيل الاتصال الشبكي (LAN) وإعادة ربط الخادم بنجاح'
+                : 'تم تقييد الاتصال محلياً (127.0.0.1) وإعادة ربط الخادم بنجاح'
+            );
+          }
+        } catch {
+          toast('يرجى إعادة تشغيل التطبيق لتطبيق إعداد الشبكة المحلية (LAN)');
+        }
+      } else {
+        toast('يرجى إعادة تشغيل الخادم لتفعيل تغيير وضع الشبكة المحلية (LAN)');
+      }
+    } else if (!res.success) {
       setForm({
         paperSize: (settings.paperSize as '58mm' | '80mm' | 'A4') || '80mm',
         printMode: (settings.printMode as 'browser' | 'escpos_network' | 'escpos_usb') || 'browser',

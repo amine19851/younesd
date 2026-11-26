@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { toCents, fromCents, mulCents } = require('../money');
 const { ceilToDinarCents } = require('../settlementRounding');
+const { getNowAlgiersStamp } = require('../utils/time');
 
 function hasTable(db, name) {
   try {
@@ -62,7 +63,7 @@ function recordInventoryVarianceDocAndLedger(
   const absDzd = fromCents(wholeDinarAbsCents);
   const isGain = rawValueCents > 0;
   const docId = `${docPrefix}-${crypto.randomUUID()}`;
-  const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+  const nowStr = getNowAlgiersStamp();
 
   const detailsObj = {
     source: voucherType,

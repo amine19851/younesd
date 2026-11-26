@@ -150,7 +150,10 @@ function validatePricing(buyPrice, salePrices) {
   for (const [field, value] of Object.entries(salePrices)) {
     if (value !== undefined && value !== null && value !== '') {
       const sPriceCents = toCents(Number(value) || 0);
-      if (sPriceCents > 0 && sPriceCents < bPriceCents) {
+      if (
+        (sPriceCents > 0 && sPriceCents < bPriceCents) ||
+        (field === 'sellPrice' && sPriceCents <= 0 && bPriceCents > 0)
+      ) {
         return {
           valid: false,
           field,

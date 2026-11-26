@@ -46,4 +46,12 @@ describe('csvParser', () => {
     expect(result).toHaveLength(1);
     expect(result[0]).toEqual({ name: 'Milk', category: 'Dairy', price: '100' });
   });
+
+  it('preserves empty leading/trailing TSV columns and literal inch quotes inside fields', () => {
+    const tsv = 'name\tcategory\tprice\n\tDairy\t100\nScreen 15"\tTech\t';
+    const result = parseCSV(tsv);
+    expect(result).toHaveLength(2);
+    expect(result[0]).toEqual({ name: '', category: 'Dairy', price: '100' });
+    expect(result[1]).toEqual({ name: 'Screen 15"', category: 'Tech', price: '' });
+  });
 });

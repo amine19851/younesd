@@ -16,14 +16,29 @@ export type CustomerDisplayPayload = {
   isReturnMode: boolean;
   discount: number;
   updatedAt?: number;
+  terminalId?: string;
+  storeName?: string;
 };
 
 export type ConnectionStatus = 'connected_lan' | 'connected_local' | 'connecting' | 'disconnected';
 
 let sharedPosSocket: Socket | null = null;
 
-function getTerminalId(): string {
+export function getTerminalId(): string {
   try {
+    if (typeof window !== 'undefined' && window.location?.search) {
+      const params = new URLSearchParams(window.location.search);
+      const urlTid = params.get('terminalId')?.trim();
+      if (urlTid) {
+        const clean = urlTid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+        if (clean) {
+          if (window.localStorage) {
+            localStorage.setItem('pos_terminal_id', clean);
+          }
+          return clean;
+        }
+      }
+    }
     if (typeof window !== 'undefined' && window.localStorage) {
       return localStorage.getItem('pos_terminal_id') || 'term_1';
     }
@@ -74,15 +89,17 @@ export function resetCustomerDisplaySocket(): void {
  * and over network via Socket.IO for external tablets/screens.
  */
 export function broadcastCartToCustomerDisplay(payload: CustomerDisplayPayload): void {
+  const terminalId = payload.terminalId || getTerminalId();
   const enrichedPayload: CustomerDisplayPayload = {
     ...payload,
+    terminalId,
     updatedAt: payload.updatedAt || Date.now(),
   };
 
-  // 1. Local BroadcastChannel (Secondary screen on same computer)
+  // 1. Local BroadcastChannel (Secondary screen on same computer, isolated per terminalId)
   try {
     if (typeof BroadcastChannel !== 'undefined') {
-      const bc = new BroadcastChannel('pos_cart_channel');
+      const bc = new BroadcastChannel(`pos_cart_channel_${terminalId}`);
       bc.postMessage(enrichedPayload);
       bc.close();
     }
@@ -140,10 +157,12 @@ export function subscribeToCustomerDisplay(
     onData(incoming);
   };
 
-  // 1. Subscribe to local BroadcastChannel
+  const terminalId = getTerminalId();
+
+  // 1. Subscribe to local BroadcastChannel (isolated by terminalId)
   try {
     if (typeof BroadcastChannel !== 'undefined') {
-      bc = new BroadcastChannel('pos_cart_channel');
+      bc = new BroadcastChannel(`pos_cart_channel_${terminalId}`);
       bc.onmessage = event => {
         if (event && event.data) {
           hasLocalConnection = true;
@@ -159,7 +178,6 @@ export function subscribeToCustomerDisplay(
   try {
     if (onStatusChange) onStatusChange('connecting');
     const apiBase = getApiBase();
-    const terminalId = getTerminalId();
     socketInstance = io(apiBase, {
       reconnectionAttempts: 10,
       reconnectionDelay: 1500,
@@ -171,7 +189,7 @@ export function subscribeToCustomerDisplay(
     socketInstance.on('connect', () => {
       hasLanConnection = true;
       updateStatus();
-      socketInstance?.emit('customer_display:join');
+      socketInstance?.emit('customer_display:join', { terminalId });
     });
 
     socketInstance.on('disconnect', () => {

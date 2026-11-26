@@ -3,6 +3,7 @@ import { Copy, Check, ExternalLink, Tablet, Wifi, QrCode } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Modal } from '../../../../shared/components/Modal';
 import { posSounds } from '../../../../shared/utils/audioUtils';
+import { getTerminalId } from '../../../../shared/utils/customerDisplaySocket';
 import { apiFetch } from '../../../../api/client';
 import toast from 'react-hot-toast';
 
@@ -16,21 +17,30 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
   onClose,
 }) => {
   const [lanIp, setLanIp] = useState<string>('localhost');
+  const [lanPort, setLanPort] = useState<string>('');
+  const [lanAllowed, setLanAllowed] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
 
     let isMounted = true;
-    apiFetch<{ ip: string }>('/api/system/network')
+    apiFetch<{ ip: string; port?: number; allowLan?: boolean; boundHost?: string }>(
+      '/api/system/network'
+    )
       .then(res => {
-        if (isMounted && res?.ip && res.ip !== 'localhost' && res.ip !== '127.0.0.1') {
+        if (!isMounted) return;
+        if (typeof res?.allowLan === 'boolean') {
+          setLanAllowed(res.allowLan && res.boundHost !== '127.0.0.1');
+        } else if (res?.boundHost) {
+          setLanAllowed(res.boundHost !== '127.0.0.1');
+        }
+        if (typeof res?.port === 'number' && res.port > 0 && !window.location.port) {
+          setLanPort(`:${res.port}`);
+        }
+        if (res?.ip && res.ip !== 'localhost' && res.ip !== '127.0.0.1') {
           setLanIp(res.ip);
-        } else if (
-          isMounted &&
-          window.location.hostname &&
-          window.location.hostname !== 'localhost'
-        ) {
+        } else if (window.location.hostname && window.location.hostname !== 'localhost') {
           setLanIp(window.location.hostname);
         }
       })
@@ -45,9 +55,10 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
     };
   }, [isOpen]);
 
-  const port = window.location.port ? `:${window.location.port}` : '';
+  const terminalId = getTerminalId();
+  const port = window.location.port ? `:${window.location.port}` : lanPort;
   const protocol = window.location.protocol || 'http:';
-  const displayUrl = `${protocol}//${lanIp}${port}/customer-display`;
+  const displayUrl = `${protocol}//${lanIp}${port}/customer-display?terminalId=${encodeURIComponent(terminalId)}`;
 
   const handleCopy = useCallback(async () => {
     try {
@@ -65,11 +76,11 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
 
   const handleOpenLocalWindow = () => {
     posSounds.playAdd();
-    window.open(
-      '/customer-display',
-      'CustomerDisplay',
-      'width=1024,height=768,menubar=no,toolbar=no'
-    );
+    const localUrl =
+      terminalId && terminalId !== 'term_1'
+        ? `/customer-display?terminalId=${encodeURIComponent(terminalId)}`
+        : '/customer-display';
+    window.open(localUrl, 'CustomerDisplay', 'width=1024,height=768,menubar=no,toolbar=no');
   };
 
   return (
@@ -138,6 +149,14 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
             </button>
           </div>
         </div>
+
+        {/* LAN disabled warning */}
+        {lanAllowed === false && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 font-bold leading-relaxed">
+            ⚠️ وضع الشبكة المحلية (LAN) معطل حالياً والخادم مرتبط بالعنوان المحلي 127.0.0.1. لتشغيل
+            شاشة التابلت عبر Wi-Fi، فعّل خيار الشبكة المحلية في إعدادات الأجهزة ثم أعد تشغيل الخادم.
+          </div>
+        )}
 
         {/* Explanatory Info Card */}
         <div className="p-3.5 bg-blue-50/70 border border-blue-100/80 rounded-2xl text-xs text-blue-900 leading-relaxed font-bold space-y-1">

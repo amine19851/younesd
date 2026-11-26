@@ -47,6 +47,11 @@ export default function CustomerDisplay() {
             <Monitor className="w-3.5 h-3.5 text-blue-400" />
             <span className="text-blue-100">شاشة محلية</span>
           </>
+        ) : connectionStatus === 'disconnected' ? (
+          <>
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-400" />
+            <span className="text-rose-100">انقطع الاتصال — جاري إعادة المحاولة...</span>
+          </>
         ) : (
           <>
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
@@ -71,7 +76,7 @@ export default function CustomerDisplay() {
             <ShoppingBag className="w-24 h-24 text-indigo-200" />
           </div>
           <h1 className="text-6xl font-black mb-6 text-transparent bg-clip-text bg-gradient-to-r from-white to-indigo-200">
-            مرحباً بك في سوبر ماركت المستقبل
+            مرحباً بك في {cartState.storeName || 'سوبر ماركت المستقبل'}
           </h1>
           <p className="text-2xl font-bold text-indigo-200/80 max-w-2xl mx-auto leading-relaxed">
             نسعد بخدمتكم. نقدم لكم أفضل المنتجات بأفضل الأسعار.

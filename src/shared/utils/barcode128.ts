@@ -128,22 +128,67 @@ export interface Barcode128Result {
 }
 
 /**
- * Generate standard Code-128B barcode bars.
+ * Generate standard ISO/IEC 15417 Code-128 barcode bars.
+ * Uses Code 128C double-density numeric encoding for consecutive digit runs (>= 4 digits)
+ * and switches smoothly with Code 128B for remaining ASCII characters.
  */
 export function encodeCode128(text: string): Barcode128Result {
   const safeText = text || '000000';
-  const codes: number[] = [104]; // Start B
+  const toCodeBVal = (ch: string): number => {
+    const codePoint = ch.charCodeAt(0) - 32;
+    return codePoint >= 0 && codePoint <= 94 ? codePoint : 0;
+  };
+  const isDigitPair = (str: string, idx: number): boolean =>
+    idx + 1 < str.length &&
+    str.charCodeAt(idx) >= 48 &&
+    str.charCodeAt(idx) <= 57 &&
+    str.charCodeAt(idx + 1) >= 48 &&
+    str.charCodeAt(idx + 1) <= 57;
 
-  let checksum = 104;
-  for (let i = 0; i < safeText.length; i++) {
-    const codePoint = safeText.charCodeAt(i);
-    // Code 128B maps ASCII 32 (' ') to 126 ('~') to 0..94
-    let val = codePoint - 32;
-    if (val < 0 || val > 94) {
-      val = 0; // safe space fallback for out-of-range
+  const countDigitsFrom = (str: string, idx: number): number => {
+    let n = 0;
+    while (idx + n < str.length && str.charCodeAt(idx + n) >= 48 && str.charCodeAt(idx + n) <= 57) {
+      n++;
     }
-    codes.push(val);
-    checksum += val * (i + 1);
+    return n;
+  };
+
+  let i = 0;
+  let mode: 'B' | 'C' = countDigitsFrom(safeText, 0) >= 4 ? 'C' : 'B';
+  const startCode = mode === 'C' ? 105 : 104;
+  const codes: number[] = [startCode];
+
+  while (i < safeText.length) {
+    if (mode === 'C') {
+      if (isDigitPair(safeText, i)) {
+        codes.push(parseInt(safeText.slice(i, i + 2), 10));
+        i += 2;
+      } else {
+        codes.push(100); // Switch to Code B
+        mode = 'B';
+      }
+    } else {
+      const remDigits = countDigitsFrom(safeText, i);
+      // Switching to Code C saves space when at least 4 consecutive digits remain
+      if (remDigits >= 4 && remDigits % 2 === 0) {
+        codes.push(99); // Switch to Code C
+        mode = 'C';
+      } else if (remDigits >= 5) {
+        // Encode single digit in B first so remaining even run is maximal
+        codes.push(toCodeBVal(safeText[i]!));
+        i += 1;
+        codes.push(99);
+        mode = 'C';
+      } else {
+        codes.push(toCodeBVal(safeText[i]!));
+        i += 1;
+      }
+    }
+  }
+
+  let checksum = codes[0]!;
+  for (let idx = 1; idx < codes.length; idx++) {
+    checksum += codes[idx]! * idx;
   }
 
   const checkDigit = checksum % 103;

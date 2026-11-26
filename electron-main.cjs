@@ -53,7 +53,9 @@ function resolveBackendHost() {
     const configPath = path.join(app.getPath('userData'), 'network-config.json');
     if (fs.existsSync(configPath)) {
       const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-      if (cfg && cfg.allowLan === true) return '0.0.0.0';
+      if (cfg && typeof cfg.allowLan === 'boolean') {
+        return cfg.allowLan ? '0.0.0.0' : '127.0.0.1';
+      }
     }
   } catch {
     /* ignore invalid network config */
@@ -336,6 +338,30 @@ if (ipcMain && typeof ipcMain.on === 'function') {
     }
 
     return { success: true };
+  });
+
+  ipcMain.handle('system:set-network-config', async (event, config) => {
+    if (!isTrustedIpcSender(event)) {
+      throw new Error('Unauthorized IPC sender');
+    }
+    const allowLan = Boolean(config && config.allowLan);
+    const restartBackend = config?.restartBackend !== false;
+    const cfgPath = path.join(app.getPath('userData'), 'network-config.json');
+    const tmpPath = `${cfgPath}.tmp`;
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.writeFileSync(tmpPath, JSON.stringify({ allowLan }, null, 2), 'utf8');
+    fs.renameSync(tmpPath, cfgPath);
+
+    let restarted = false;
+    let ready = true;
+    if (restartBackend) {
+      await stopBackendGracefully();
+      startBackend();
+      ready = await waitForServer(BACKEND_PORT);
+      restarted = true;
+    }
+
+    return { success: true, allowLan, restarted, ready };
   });
 }
 

@@ -75,13 +75,21 @@ describe('Barcode & Shelf Labels Module (P3)', () => {
       expect(result.bars.length).toBeGreaterThan(0);
     });
 
-    it('renders Barcode128 SVG component with crisp rendering', () => {
+    it('renders Barcode128 SVG component with crisp rendering and quiet zone', () => {
       const { container } = render(<Barcode128 value="6130123456789" height={30} />);
       const svg = container.querySelector('svg');
       expect(svg).toBeDefined();
       expect(svg?.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
+      expect(svg?.getAttribute('viewBox')).toMatch(/^-10 0 \d+ 30$/);
       expect(svg?.querySelectorAll('rect').length).toBeGreaterThan(10);
       expect(screen.getByText('6130123456789')).toBeDefined();
+    });
+
+    it('uses compact Code 128C pairs for numeric barcodes', () => {
+      const numeric = encodeCode128('6130123456789');
+      expect(numeric.text).toBe('6130123456789');
+      // Pure Code 128B for 13 chars is 178 modules; Code 128C lowers it to ~112 modules
+      expect(numeric.totalModules).toBeLessThan(130);
     });
   });
 

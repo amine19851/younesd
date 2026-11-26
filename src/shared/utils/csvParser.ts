@@ -15,25 +15,60 @@ export function parseCSV(csvText: string): Record<string, string>[] {
   const lines: string[] = [];
   let currentLine = '';
   let inQuotes = false;
+  let atFieldStart = true;
 
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (char === '"') {
-      inQuotes = !inQuotes;
+      if (inQuotes) {
+        if (text[i + 1] === '"') {
+          currentLine += '"';
+          i++;
+        } else {
+          const nextChar = text[i + 1];
+          if (
+            nextChar === undefined ||
+            nextChar === ',' ||
+            nextChar === ';' ||
+            nextChar === '\t' ||
+            nextChar === '\n' ||
+            nextChar === '\r'
+          ) {
+            inQuotes = false;
+          }
+        }
+      } else if (atFieldStart) {
+        inQuotes = true;
+      }
+      atFieldStart = false;
     } else if ((char === '\n' || char === '\r') && !inQuotes) {
       if (char === '\r' && text[i + 1] === '\n') {
         i++; // skip \r\n
       }
-      if (currentLine.trim()) {
-        lines.push(currentLine.trim());
+      // Preserve leading/trailing tabs for empty columns in TSV files while skipping blank lines
+      const hasData = currentLine.includes('\t')
+        ? currentLine.length > 0
+        : currentLine.trim().length > 0;
+      if (hasData) {
+        lines.push(currentLine);
       }
       currentLine = '';
+      atFieldStart = true;
       continue;
+    } else {
+      if (!inQuotes && (char === ',' || char === ';' || char === '\t')) {
+        atFieldStart = true;
+      } else if (atFieldStart && char !== ' ') {
+        atFieldStart = false;
+      }
     }
     currentLine += char;
   }
-  if (currentLine.trim()) {
-    lines.push(currentLine.trim());
+  const hasTrailingData = currentLine.includes('\t')
+    ? currentLine.length > 0
+    : currentLine.trim().length > 0;
+  if (hasTrailingData) {
+    lines.push(currentLine);
   }
 
   if (lines.length === 0) return [];
@@ -88,6 +123,7 @@ function parseCSVRow(row: string, delimiter: string = ','): string[] {
   const values: string[] = [];
   let currentValue = '';
   let inQuotes = false;
+  let atFieldStart = true;
 
   for (let i = 0; i < row.length; i++) {
     const char = row[i];
@@ -95,14 +131,28 @@ function parseCSVRow(row: string, delimiter: string = ','): string[] {
       if (inQuotes && row[i + 1] === '"') {
         currentValue += '"'; // Escaped quote
         i++;
+      } else if (inQuotes) {
+        const nextChar = row[i + 1];
+        if (nextChar === undefined || nextChar === delimiter || nextChar === ' ') {
+          inQuotes = false;
+        } else {
+          currentValue += char;
+        }
+      } else if (atFieldStart) {
+        inQuotes = true;
       } else {
-        inQuotes = !inQuotes;
+        currentValue += char;
       }
+      atFieldStart = false;
     } else if (char === delimiter && !inQuotes) {
       values.push(currentValue.trim());
       currentValue = '';
+      atFieldStart = true;
     } else {
       currentValue += char;
+      if (atFieldStart && char !== ' ') {
+        atFieldStart = false;
+      }
     }
   }
   values.push(currentValue.trim());

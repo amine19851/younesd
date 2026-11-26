@@ -513,4 +513,52 @@ describe('ProductGrid', () => {
     expect(cards[1]).toHaveTextContent('برتقال'); // stock 12
     expect(cards[2]).toHaveTextContent('موز'); // stock 5
   });
+
+  /* ─── 22. احترام بادئات الميزان المخصصة وقواعد التدقيق مع phone_scan_barcode ─── */
+  it('يمرر إعدادات الميزان المخصصة ويفكك باركود الميزان عبر phone_scan_barcode', async () => {
+    const { useStore } = await import('../../../../../store/useStore');
+    vi.mocked(useStore).mockImplementation((sel: (s: never) => unknown) =>
+      sel({
+        settings: {
+          allowNegativeStock: false,
+          scaleWeightPrefixes: '29',
+          scalePricePrefixes: '23',
+          scaleValidateChecksum: true,
+        },
+        upsertProduct: vi.fn(),
+      } as never)
+    );
+
+    const cheese = makeProduct({ id: 501, name: 'جبن ميزان', barcode: '00123', sellPrice: 1000 });
+    const { onProductSelect } = renderProductGrid({ products: [cheese] });
+
+    // Valid prefix 29 + valid EAN-13 checksum (calculate for 290012300500:
+    // 2+0+1+3+0+0=6, 9+0+2+0+5+0=16*3=48 -> sum=54 -> check=6)
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('phone_scan_barcode', {
+          detail: {
+            ...cheese,
+            scannedBarcode: '2900123005006',
+            scaleParsed: { qty: 0.5, isScale: true, barcode: '2900123005006' },
+          },
+        })
+      );
+    });
+
+    expect(onProductSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 501, name: 'جبن ميزان' }),
+      0.5,
+      true
+    );
+
+    // Tampered checksum rejected on Enter when scaleValidateChecksum is true
+    const searchInput = screen.getByPlaceholderText(
+      'ابحث بالاسم أو امسح الباركود...'
+    ) as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: '2900123005001' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    expect(onProductSelect).toHaveBeenCalledTimes(1);
+  });
 });

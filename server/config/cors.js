@@ -7,12 +7,16 @@ const STATIC_ALLOWED = new Set([
   'ionic://localhost',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
   'http://127.0.0.1:3000',
+  ...(process.env.PORT ? [`http://127.0.0.1:${process.env.PORT}`] : []),
+  ...(process.env.CLIENT_ORIGIN ? [process.env.CLIENT_ORIGIN] : []),
 ]);
 
-// allow private LAN origins on any port (phone on same Wi-Fi)
+// allow private LAN origins (RFC1918 subnets and .local mDNS hosts) on any port
 const LAN_RE =
-  /^https?:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/;
+  /^https?:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|[\w-]+\.local)(:\d+)?$/i;
 
 const isAllowedOrigin = (origin, cb) => {
   if (!origin) return cb(null, true);

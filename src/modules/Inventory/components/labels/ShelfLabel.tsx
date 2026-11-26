@@ -69,6 +69,7 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
             value={barcodeValue}
             height={18}
             width="96%"
+            preserveAspectRatio="none"
             textClassName="text-[8px] font-mono tracking-tighter text-black font-bold leading-none"
           />
         </div>
@@ -117,6 +118,7 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
             value={barcodeValue}
             height={22}
             width="96%"
+            preserveAspectRatio="none"
             textClassName="text-[9px] font-mono tracking-widest text-black font-bold leading-none mt-0.5"
           />
         </div>
@@ -165,6 +167,7 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
             value={barcodeValue}
             height={26}
             width="96%"
+            preserveAspectRatio="none"
             textClassName="text-[10px] font-mono tracking-widest text-black font-bold mt-0.5"
           />
         </div>
@@ -205,6 +208,7 @@ export const ShelfLabel: React.FC<ShelfLabelProps> = ({
           value={barcodeValue}
           height={isA4_24 ? 24 : 18}
           width="94%"
+          preserveAspectRatio="none"
           textClassName="text-[8px] font-mono tracking-wider text-black font-bold mt-0.5"
         />
       </div>

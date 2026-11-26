@@ -23,6 +23,9 @@ const PUBLIC_SETTING_KEYS = new Set([
   'autoOpenDrawer',
   'autoPrintInvoice',
   'arabicRasterMode',
+  'scaleWeightPrefixes',
+  'scalePricePrefixes',
+  'scaleValidateChecksum',
 ]);
 
 const SETTINGS_KEY_ALLOWLIST = new Set([
@@ -45,9 +48,6 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   'enforceShiftBalance',
   'enforceOpenShift',
   'allowLan',
-  'scaleWeightPrefixes',
-  'scalePricePrefixes',
-  'scaleValidateChecksum',
   'importRoundTo5',
 ]);
 

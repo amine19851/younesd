@@ -5,7 +5,10 @@ import { formatDZD } from '../../../../shared/utils/format';
 import { motion } from 'framer-motion';
 import { Search, Package, Camera, Edit3 } from 'lucide-react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
-import { parseBarcodeOrScale } from '../../../../shared/utils/scaleBarcode';
+import {
+  parseBarcodeOrScale,
+  type ParseBarcodeOptions,
+} from '../../../../shared/utils/scaleBarcode';
 import { normalizeAzertyBarcodeInput } from '../../../../shared/utils/normalizeArabic';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { getAssetUrl, ProductsAPI } from '../../../../api/client';
@@ -289,9 +292,38 @@ export const ProductGrid = ({
   resetSignal,
   isAnyModalOpen = false,
 }: ProductGridProps) => {
-  const storeAllowNegativeStock = useStore((state: AppState) => state.settings.allowNegativeStock);
+  const storeAllowNegativeStock = useStore(
+    (state: AppState) => state.settings?.allowNegativeStock ?? false
+  );
   const allowNegativeStock =
     propAllowNegativeStock !== undefined ? propAllowNegativeStock : storeAllowNegativeStock;
+  const scaleWeightPrefixesRaw = useStore((state: AppState) => state.settings?.scaleWeightPrefixes);
+  const scalePricePrefixesRaw = useStore((state: AppState) => state.settings?.scalePricePrefixes);
+  const scaleValidateChecksum = useStore(
+    (state: AppState) => state.settings?.scaleValidateChecksum
+  );
+  const scaleOptions = useMemo<ParseBarcodeOptions>(() => {
+    const weightPrefixes =
+      typeof scaleWeightPrefixesRaw === 'string' && scaleWeightPrefixesRaw.trim()
+        ? scaleWeightPrefixesRaw
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+        : undefined;
+    const pricePrefixes =
+      typeof scalePricePrefixesRaw === 'string' && scalePricePrefixesRaw.trim()
+        ? scalePricePrefixesRaw
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+        : undefined;
+    return {
+      weightPrefixes,
+      pricePrefixes,
+      validateChecksum:
+        typeof scaleValidateChecksum === 'boolean' ? scaleValidateChecksum : undefined,
+    };
+  }, [scaleWeightPrefixesRaw, scalePricePrefixesRaw, scaleValidateChecksum]);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
   const currentUser = useStore((state: AppState) => state.currentUser);
   const canQuickEdit =
@@ -335,7 +367,7 @@ export const ProductGrid = ({
   };
 
   const handleCameraScan = (scannedCode: string) => {
-    const result = parseBarcodeOrScale(scannedCode, products);
+    const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
     if (result) {
       selectResolvedProduct(result);
       if (searchInputRef.current) searchInputRef.current.value = '';
@@ -360,7 +392,7 @@ export const ProductGrid = ({
       ) {
         return;
       }
-      const result = parseBarcodeOrScale(scannedCode, products);
+      const result = parseBarcodeOrScale(scannedCode, products, scaleOptions);
       if (result) {
         selectResolvedProduct(result);
         if (searchInputRef.current) searchInputRef.current.value = '';
@@ -377,7 +409,7 @@ export const ProductGrid = ({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [products]
+    [products, scaleOptions]
   );
 
   // 🚀 New Global Barcode Scanner Hook with Smart Scale Support and Unknown Barcode Quick Add
@@ -395,12 +427,38 @@ export const ProductGrid = ({
       ) {
         return;
       }
-      const detail = (event as CustomEvent<(Product & { notFound?: boolean }) | undefined>).detail;
+      type PhoneScanDetail = Product & {
+        notFound?: boolean;
+        scannedBarcode?: string;
+        scaleParsed?: { qty?: number; totalPrice?: number; isScale?: boolean; barcode?: string };
+      };
+      const detail = (event as CustomEvent<PhoneScanDetail | undefined>).detail;
       if (!detail) return;
+      const rawScanned = detail.scannedBarcode || detail.barcode;
       if (detail.id != null) {
         const localMatch =
           products.find(p => String(p.id) === String(detail.id)) || (detail as Product);
-        selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
+        if (detail.scaleParsed?.isScale && detail.scaleParsed.qty) {
+          selectResolvedProduct({
+            product: localMatch,
+            qty: detail.scaleParsed.qty,
+            isScale: true,
+            totalPrice: detail.scaleParsed.totalPrice,
+          });
+        } else if (rawScanned) {
+          const parsedScale = parseBarcodeOrScale(
+            rawScanned,
+            products.includes(localMatch) ? products : [localMatch, ...products],
+            scaleOptions
+          );
+          if (parsedScale?.isScale) {
+            selectResolvedProduct(parsedScale);
+          } else {
+            selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
+          }
+        } else {
+          selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
+        }
         if (searchInputRef.current) searchInputRef.current.value = '';
         setDebouncedQuery('');
         setFocusedIndex(-1);
@@ -414,7 +472,7 @@ export const ProductGrid = ({
     window.addEventListener('phone_scan_barcode', handlePhoneScan);
     return () => window.removeEventListener('phone_scan_barcode', handlePhoneScan);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scannerEnabled, products, resolveAndSelectBarcode]);
+  }, [scannerEnabled, products, scaleOptions, resolveAndSelectBarcode]);
 
   // Manage debounce locally via ref
   const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -582,8 +640,10 @@ export const ProductGrid = ({
       // 2. Barcode or scale resolution (including short AZERTY top-row barcodes on Enter)
       const normalizedQuery = normalizeAzertyBarcodeInput(currentQuery, 3);
       const result =
-        parseBarcodeOrScale(currentQuery, products) ??
-        (normalizedQuery !== currentQuery ? parseBarcodeOrScale(normalizedQuery, products) : null);
+        parseBarcodeOrScale(currentQuery, products, scaleOptions) ??
+        (normalizedQuery !== currentQuery
+          ? parseBarcodeOrScale(normalizedQuery, products, scaleOptions)
+          : null);
       if (result) {
         const isOutOfStock = result.product.shopStock <= 0;
         if (isOutOfStock && !allowNegativeStock) {
@@ -595,6 +655,12 @@ export const ProductGrid = ({
         if (searchInputRef.current) searchInputRef.current.value = '';
         setDebouncedQuery('');
         setFocusedIndex(-1);
+        return;
+      }
+
+      if (/^\d{8,}$/.test(normalizedQuery) || /^\d{8,}$/.test(currentQuery)) {
+        posSounds.playError();
+        notify.warning('لم يتم العثور على منتج بهذا الباركود أو رمز التحقق غير صالح');
         return;
       }
 

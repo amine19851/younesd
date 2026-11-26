@@ -4,6 +4,7 @@ const { fromCents } = require('../money');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { postLedgerEntry } = require('./ledger.service');
 const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
+const { getNowAlgiersStamp } = require('../utils/time');
 
 /**
  * Records a formal opening-balance document and balanced GL entry (AccountsReceivable DR / OpeningBalanceEquity CR)
@@ -29,7 +30,7 @@ function recordCustomerOpeningBalance(
 
   const absDzd = fromCents(wholeDinarCents);
   const docId = `DOC-OPN-${crypto.randomUUID()}`;
-  const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+  const nowStr = getNowAlgiersStamp();
 
   const detailsObj = {
     source,

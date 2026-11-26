@@ -269,11 +269,12 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     try {
       let resolvedUrl = getApiBase();
       try {
-        const netRes = await apiFetch<{ ip: string }>('/api/system/network');
+        const netRes = await apiFetch<{ ip: string; port?: number }>('/api/system/network');
+        const resolvedPort = netRes?.port || 3000;
         if (netRes?.ip && netRes.ip !== 'localhost' && netRes.ip !== '127.0.0.1') {
-          resolvedUrl = `http://${netRes.ip}:3000`;
+          resolvedUrl = `http://${netRes.ip}:${resolvedPort}`;
         } else if (window.location.hostname && window.location.hostname !== 'localhost') {
-          resolvedUrl = `http://${window.location.hostname}:3000`;
+          resolvedUrl = `${window.location.protocol}//${window.location.hostname}:${window.location.port || resolvedPort}`;
         }
       } catch {
         // use fallback getApiBase()
