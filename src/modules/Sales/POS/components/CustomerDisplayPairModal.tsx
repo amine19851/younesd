@@ -90,11 +90,13 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
       maxWidth="max-w-lg"
       title={
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 border border-indigo-100/80">
+          <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400 border border-indigo-100/80 dark:border-indigo-800">
             <Tablet className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-black text-slate-800">ربط شاشة ثانية / تابلت العميل</h2>
+            <h2 className="text-lg font-black text-slate-800 dark:text-slate-100">
+              ربط شاشة ثانية / تابلت العميل
+            </h2>
             <p className="text-xs text-slate-400 font-bold">
               بث مباشر وسريع للسلة عبر شبكة الـ Wi-Fi المحلية
             </p>
@@ -104,11 +106,11 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
     >
       <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar space-y-4">
         {/* QR Code Frame */}
-        <div className="flex flex-col items-center justify-center p-5 bg-gradient-to-b from-indigo-50/50 to-slate-50 rounded-2xl border border-indigo-100/60 text-center">
+        <div className="flex flex-col items-center justify-center p-5 bg-gradient-to-b from-indigo-50/50 to-slate-50 dark:from-indigo-950/30 dark:to-slate-800/60 rounded-2xl border border-indigo-100/60 dark:border-indigo-900 text-center">
           <div className="bg-white p-3.5 rounded-2xl shadow-md border border-slate-100 mb-3">
             <QRCodeSVG value={displayUrl} size={180} level="M" includeMargin={false} />
           </div>
-          <div className="flex items-center gap-1.5 text-indigo-700 font-black text-xs bg-white px-3 py-1 rounded-full shadow-sm border border-indigo-100">
+          <div className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 font-black text-xs bg-white dark:bg-slate-900 px-3 py-1 rounded-full shadow-sm border border-indigo-100 dark:border-indigo-800">
             <QrCode className="w-3.5 h-3.5" />
             <span>امسح الرمز بكاميرا التابلت أو الهاتف</span>
           </div>
@@ -116,15 +118,15 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
 
         {/* URL Display and Copy */}
         <div>
-          <label className="text-xs font-black text-slate-500 mb-1.5 block">
+          <label className="text-xs font-black text-slate-500 dark:text-slate-400 mb-1.5 block">
             رابط الشاشة على الشبكة المحلية (LAN URL):
           </label>
-          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-1.5 focus-within:border-indigo-500 transition-all">
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-1.5 focus-within:border-indigo-500 transition-all">
             <input
               type="text"
               readOnly
               value={displayUrl}
-              className="flex-1 bg-transparent px-2.5 py-1 text-xs font-mono font-bold text-slate-700 outline-none select-all"
+              className="flex-1 bg-transparent px-2.5 py-1 text-xs font-mono font-bold text-slate-700 dark:text-slate-200 outline-none select-all"
               dir="ltr"
             />
             <button
@@ -152,22 +154,22 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
 
         {/* LAN disabled warning */}
         {lanAllowed === false && (
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 font-bold leading-relaxed">
+          <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-2xl text-xs text-amber-800 dark:text-amber-300 font-bold leading-relaxed">
             ⚠️ وضع الشبكة المحلية (LAN) معطل حالياً والخادم مرتبط بالعنوان المحلي 127.0.0.1. لتشغيل
             شاشة التابلت عبر Wi-Fi، فعّل خيار الشبكة المحلية في إعدادات الأجهزة ثم أعد تشغيل الخادم.
           </div>
         )}
 
         {/* Explanatory Info Card */}
-        <div className="p-3.5 bg-blue-50/70 border border-blue-100/80 rounded-2xl text-xs text-blue-900 leading-relaxed font-bold space-y-1">
-          <div className="flex items-center gap-1.5 text-blue-700 font-black">
+        <div className="p-3.5 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100/80 dark:border-blue-800 rounded-2xl text-xs text-blue-900 dark:text-blue-200 leading-relaxed font-bold space-y-1">
+          <div className="flex items-center gap-1.5 text-blue-700 dark:text-blue-300 font-black">
             <Wifi className="w-4 h-4 shrink-0" />
             <span>إرشادات التوصيل السريع:</span>
           </div>
-          <p className="text-slate-600 font-medium text-[11px]">
+          <p className="text-slate-600 dark:text-slate-300 font-medium text-[11px]">
             • تأكد من اتصال جهاز التابلت بنفس شبكة الـ Wi-Fi المتصل بها هذا الحاسوب.
           </p>
-          <p className="text-slate-600 font-medium text-[11px]">
+          <p className="text-slate-600 dark:text-slate-300 font-medium text-[11px]">
             • ستتحدث شاشة الزبون تلقائياً ولحظياً (&lt;20ms) مع كل باركود يتم مسحه دون الحاجة لأي
             كابلات.
           </p>
@@ -178,15 +180,15 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
           <button
             type="button"
             onClick={handleOpenLocalWindow}
-            className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 font-black rounded-2xl text-slate-700 transition-all text-xs flex items-center justify-center gap-1.5 active:scale-[0.98]"
+            className="flex-1 py-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-black rounded-2xl text-slate-700 dark:text-slate-200 transition-all text-xs flex items-center justify-center gap-1.5 active:scale-[0.98]"
           >
-            <ExternalLink className="w-4 h-4 text-slate-500" />
+            <ExternalLink className="w-4 h-4 text-slate-500 dark:text-slate-400" />
             <span>فتح شاشة محلية منفصلة</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="py-3 px-6 bg-slate-800 hover:bg-slate-900 text-white font-black rounded-2xl transition-all text-xs active:scale-[0.98]"
+            className="py-3 px-6 bg-slate-800 dark:bg-slate-700 hover:bg-slate-900 dark:hover:bg-slate-600 text-white font-black rounded-2xl transition-all text-xs active:scale-[0.98]"
           >
             إغلاق
           </button>

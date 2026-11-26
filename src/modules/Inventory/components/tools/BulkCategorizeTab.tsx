@@ -125,39 +125,39 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
 
   return (
     <div className="flex flex-col h-full" dir="rtl">
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[75vh]">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col h-[75vh]">
         {/* Header */}
-        <div className="px-6 py-4 border-b flex justify-between items-center bg-indigo-50">
+        <div className="px-6 py-4 border-b border-indigo-100 dark:border-slate-800 flex justify-between items-center bg-indigo-50 dark:bg-indigo-950/40">
           <div>
-            <h2 className="text-lg font-black text-indigo-800 flex items-center gap-2">
-              <Sparkles className="text-indigo-600 animate-pulse" />
+            <h2 className="text-lg font-black text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+              <Sparkles className="text-indigo-600 dark:text-indigo-400 animate-pulse" />
               المصنف الذكي (AI Auto-Categorizer)
             </h2>
-            <p className="text-xs text-indigo-600/70 font-medium">
+            <p className="text-xs text-indigo-600/70 dark:text-indigo-300/80 font-medium">
               تصنيف المنتجات غير المصنفة تلقائياً باستخدام الذكاء الاصطناعي
             </p>
           </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-hidden flex flex-col p-6 bg-slate-50/50 gap-6 text-right">
+        <div className="flex-1 overflow-hidden flex flex-col p-6 bg-slate-50/50 dark:bg-slate-900/50 gap-6 text-right">
           {!isStarted ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center">
-              <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center">
-                <Sparkles className="w-8 h-8 text-indigo-600" />
+              <div className="w-16 h-16 bg-indigo-100 dark:bg-indigo-950/60 rounded-full flex items-center justify-center">
+                <Sparkles className="w-8 h-8 text-indigo-600 dark:text-indigo-400" />
               </div>
               <div>
-                <h3 className="text-xl font-bold text-slate-800 mb-2">
+                <h3 className="text-xl font-bold text-slate-800 dark:text-slate-100 mb-2">
                   هل تريد ترتيب مخزنك سحرياً؟
                 </h3>
-                <p className="text-slate-500 max-w-sm text-sm">
+                <p className="text-slate-500 dark:text-slate-400 max-w-sm text-sm">
                   سيقوم الذكاء الاصطناعي (Gemini) بالبحث عن كافة المنتجات التي لا تمتلك تصنيفاً،
                   ويقوم بتخمين التصنيف المناسب لها فوراً (مثال: حليب المراعي ➔ ألبان وأجبان).
                 </p>
               </div>
 
               {error && (
-                <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm flex items-center gap-2">
+                <div className="bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 p-3 rounded-lg text-sm flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4" />
                   {error}
                 </div>
@@ -165,7 +165,7 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
 
               <button
                 onClick={handleStart}
-                className="mt-4 bg-indigo-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-indigo-700 active:scale-95 transition-all shadow-lg shadow-indigo-200 flex items-center gap-2"
+                className="mt-4 bg-indigo-600 text-white px-8 py-3 rounded-xl font-bold hover:bg-indigo-700 active:scale-95 transition-all shadow-lg shadow-indigo-200 dark:shadow-none flex items-center gap-2"
               >
                 <Sparkles className="w-5 h-5" />
                 بدء التصنيف الذكي الآن
@@ -173,12 +173,12 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
             </div>
           ) : (
             <div className="flex-1 flex flex-col gap-6">
-              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm text-center">
-                <div className="flex justify-between text-sm font-bold text-slate-600 mb-2">
+              <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm text-center">
+                <div className="flex justify-between text-sm font-bold text-slate-600 dark:text-slate-300 mb-2">
                   <span>نسبة الإنجاز</span>
                   <span>{percentage}%</span>
                 </div>
-                <div className="h-4 bg-slate-100 rounded-full overflow-hidden">
+                <div className="h-4 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <motion.div
                     className="h-full bg-gradient-to-r from-indigo-500 to-purple-500"
                     initial={{ width: 0 }}
@@ -186,11 +186,11 @@ export const BulkCategorizeTab: React.FC<BulkCategorizeTabProps> = () => {
                     transition={{ duration: 0.3 }}
                   />
                 </div>
-                <div className="mt-3 text-sm text-slate-500 font-medium">
+                <div className="mt-3 text-sm text-slate-500 dark:text-slate-400 font-medium">
                   تم تصنيف {progress.current} من أصل {progress.total} منتج
                 </div>
                 {progress.current === progress.total && progress.total > 0 && (
-                  <div className="mt-4 inline-flex items-center gap-2 text-emerald-600 font-bold bg-emerald-50 px-4 py-2 rounded-lg">
+                  <div className="mt-4 inline-flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-50 dark:bg-emerald-950/60 px-4 py-2 rounded-lg">
                     <CheckCircle className="w-5 h-5" />
                     تم إكمال جميع التصنيفات بنجاح!
                   </div>

@@ -495,10 +495,15 @@ export default function ImportCenterSettings() {
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6" dir="rtl">
-      <div className="mb-6 border-b border-slate-100 pb-4">
-        <h2 className="text-xl font-black text-slate-800 mb-2">مركز الاستيراد</h2>
-        <p className="text-slate-500 text-sm leading-relaxed">
+    <div
+      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6"
+      dir="rtl"
+    >
+      <div className="mb-6 border-b border-slate-100 dark:border-slate-800 pb-4">
+        <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 mb-2">
+          مركز الاستيراد
+        </h2>
+        <p className="text-slate-500 dark:text-slate-400 text-sm leading-relaxed">
           قم باستيراد المنتجات والزبائن دفعة واحدة عبر ملفات Excel (.xlsx / .xls) أو ملفات CSV.
         </p>
       </div>
@@ -513,12 +518,12 @@ export default function ImportCenterSettings() {
           }}
           className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors ${
             activeTab === 'products'
-              ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-              : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+              ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Package
-            className={`w-8 h-8 mb-2 ${activeTab === 'products' ? 'text-indigo-600' : 'text-slate-400'}`}
+            className={`w-8 h-8 mb-2 ${activeTab === 'products' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
           />
           <span className="font-bold">استيراد المنتجات</span>
         </button>
@@ -531,21 +536,21 @@ export default function ImportCenterSettings() {
           }}
           className={`flex-1 flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-colors ${
             activeTab === 'customers'
-              ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-              : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+              ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Users
-            className={`w-8 h-8 mb-2 ${activeTab === 'customers' ? 'text-indigo-600' : 'text-slate-400'}`}
+            className={`w-8 h-8 mb-2 ${activeTab === 'customers' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`}
           />
           <span className="font-bold">استيراد الزبائن</span>
         </button>
       </div>
 
       {/* CSV Sample Template Bar */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 mb-6">
-        <div className="flex items-center gap-2 text-xs text-emerald-900">
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 mb-6">
+        <div className="flex items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+          <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>
             تجهيز البيانات: حمل ملف النموذج بصيغة CSV متوافق مع Excel والأحرف العربية (UTF-8).
           </span>
@@ -565,14 +570,16 @@ export default function ImportCenterSettings() {
         <div
           onDragOver={handleDragOver}
           onDrop={handleDrop}
-          className="border-2 border-dashed border-slate-300 rounded-2xl p-10 flex flex-col items-center justify-center text-center bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer"
+          className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-10 flex flex-col items-center justify-center text-center bg-slate-50 dark:bg-slate-800/40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           onClick={() => fileInputRef.current?.click()}
         >
-          <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-sm mb-4">
+          <div className="w-16 h-16 bg-white dark:bg-slate-900 rounded-full flex items-center justify-center shadow-sm mb-4">
             <UploadCloud className="w-8 h-8 text-indigo-500" />
           </div>
-          <h3 className="text-lg font-bold text-slate-800 mb-1">اسحب وأفلت ملف Excel أو CSV هنا</h3>
-          <p className="text-sm text-slate-500 mb-6">
+          <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-1">
+            اسحب وأفلت ملف Excel أو CSV هنا
+          </h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
             أو انقر لاختيار ملف (.xlsx, .xls, .csv) من جهازك. الحد الأقصى لحجم الملف هو 10MB.
           </p>
           <button
@@ -591,31 +598,33 @@ export default function ImportCenterSettings() {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="flex items-center justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl">
+          <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl">
             <div className="flex items-center gap-3">
               <FileSpreadsheet className="w-8 h-8 text-emerald-500" />
               <div>
-                <p className="font-bold text-slate-800">{file.name}</p>
-                <p className="text-xs text-slate-500">{(file.size / 1024).toFixed(2)} KB</p>
+                <p className="font-bold text-slate-800 dark:text-slate-100">{file.name}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {(file.size / 1024).toFixed(2)} KB
+                </p>
               </div>
             </div>
             <button
               onClick={handleCancel}
-              className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+              className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
           {isProcessing ? (
-            <div className="py-12 flex flex-col items-center justify-center text-slate-500">
+            <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">
               <div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4" />
               <p className="font-medium text-sm">جاري قراءة الملف وتحليل البيانات...</p>
             </div>
           ) : (
             <div className="space-y-4">
               {activeTab === 'products' && (
-                <div className="flex items-center gap-2.5 p-3.5 bg-indigo-50/70 border border-indigo-100 rounded-xl">
+                <div className="flex items-center gap-2.5 p-3.5 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 rounded-xl">
                   <input
                     id="roundTo5Checkbox"
                     type="checkbox"
@@ -629,27 +638,29 @@ export default function ImportCenterSettings() {
                         );
                       }
                     }}
-                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
+                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600"
                   />
                   <label
                     htmlFor="roundTo5Checkbox"
-                    className="text-xs font-bold text-indigo-900 cursor-pointer select-none"
+                    className="text-xs font-bold text-indigo-900 dark:text-indigo-200 cursor-pointer select-none"
                   >
                     تقريب أسعار البيع تلقائياً إلى أقرب 5 د.ج (لتفادي الكسور النقدية وتسهيل الصرف في
                     نقاط البيع)
                   </label>
                 </div>
               )}
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
-                <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
-                  <h3 className="font-bold text-slate-800 text-sm">معاينة البيانات (Dry-Run)</h3>
-                  <span className="bg-emerald-100 text-emerald-800 text-xs font-bold px-2.5 py-1 rounded-full">
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                <div className="bg-slate-50 dark:bg-slate-800 px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">
+                    معاينة البيانات (Dry-Run)
+                  </h3>
+                  <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-xs font-bold px-2.5 py-1 rounded-full">
                     {previewData.filter(d => d.status === 'valid').length} صف صالح
                   </span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm text-right">
-                    <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                    <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700">
                       <tr>
                         <th className="px-4 py-3">#</th>
                         <th className="px-4 py-3">الاسم</th>
@@ -668,37 +679,46 @@ export default function ImportCenterSettings() {
                         <th className="px-4 py-3">الحالة</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {previewData.map((row, idx) => (
-                        <tr key={idx} className={row.status === 'error' ? 'bg-red-50' : 'bg-white'}>
-                          <td className="px-4 py-3 text-slate-500">{row.row}</td>
-                          <td className="px-4 py-3 font-medium text-slate-800">
+                        <tr
+                          key={idx}
+                          className={
+                            row.status === 'error'
+                              ? 'bg-red-50 dark:bg-red-950/30'
+                              : 'bg-white dark:bg-slate-900'
+                          }
+                        >
+                          <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
+                            {row.row}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-100">
                             {row.name || '-'}
                           </td>
-                          <td className="px-4 py-3 text-slate-600" dir="ltr">
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300" dir="ltr">
                             {activeTab === 'products' ? row.barcode || '-' : row.phone || '-'}
                           </td>
-                          <td className="px-4 py-3 text-slate-600">
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                             {activeTab === 'products' ? `${row.price} د.ج` : row.address || '-'}
                           </td>
                           {activeTab === 'customers' && (
                             <>
-                              <td className="px-4 py-3 text-slate-600 font-mono">
+                              <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
                                 {row.debt !== undefined ? `${row.debt} د.ج` : '-'}
                               </td>
-                              <td className="px-4 py-3 text-slate-600 font-mono">
+                              <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono">
                                 {row.creditLimit !== undefined ? `${row.creditLimit} د.ج` : '-'}
                               </td>
                             </>
                           )}
                           <td className="px-4 py-3">
                             {row.status === 'error' ? (
-                              <div className="flex items-center gap-1.5 text-red-600 text-xs font-bold">
+                              <div className="flex items-center gap-1.5 text-red-600 dark:text-red-400 text-xs font-bold">
                                 <AlertCircle className="w-4 h-4" />
                                 {row.error}
                               </div>
                             ) : (
-                              <div className="flex items-center gap-1.5 text-emerald-600 text-xs font-bold">
+                              <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-xs font-bold">
                                 <CheckCircle2 className="w-4 h-4" />
                                 صالح
                               </div>
@@ -717,7 +737,7 @@ export default function ImportCenterSettings() {
             <button
               type="button"
               onClick={handleCancel}
-              className="px-6 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-xl hover:bg-slate-200 transition-colors"
+              className="px-6 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
             >
               إلغاء
             </button>
@@ -734,21 +754,21 @@ export default function ImportCenterSettings() {
       )}
 
       {importErrors.length > 0 && (
-        <div className="mt-6 border border-rose-200 bg-rose-50 rounded-2xl p-4">
+        <div className="mt-6 border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 rounded-2xl p-4">
           <div className="flex items-center justify-between mb-2">
-            <h4 className="font-bold text-rose-800 text-sm flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-600" />
+            <h4 className="font-bold text-rose-800 dark:text-rose-300 text-sm flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
               تفاصيل الصفوف التي تعذر استيرادها ({importErrors.length})
             </h4>
             <button
               type="button"
               onClick={() => setImportErrors([])}
-              className="text-xs font-bold text-rose-600 hover:text-rose-800"
+              className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300"
             >
               إخفاء
             </button>
           </div>
-          <ul className="list-disc list-inside text-xs text-rose-700 space-y-1 max-h-40 overflow-y-auto">
+          <ul className="list-disc list-inside text-xs text-rose-700 dark:text-rose-300 space-y-1 max-h-40 overflow-y-auto">
             {importErrors.map((errMsg, index) => (
               <li key={index}>{errMsg}</li>
             ))}

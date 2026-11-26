@@ -30,7 +30,7 @@ export default function CustomerDisplay() {
 
   return (
     <div
-      className="h-screen w-screen bg-slate-50 flex overflow-hidden font-sans select-none relative"
+      className="h-screen w-screen bg-slate-50 dark:bg-slate-950 flex overflow-hidden font-sans select-none relative"
       dir="rtl"
     >
       {/* 🟢 شارة حالة الاتصال (Status Badge) */}
@@ -85,13 +85,13 @@ export default function CustomerDisplay() {
       </div>
 
       {/* 🛒 القسم الأيسر: تفاصيل السلة (30%) */}
-      <div className="flex-[3] bg-white flex flex-col shadow-[-20px_0_50px_rgba(0,0,0,0.05)] z-20">
+      <div className="flex-[3] bg-white dark:bg-slate-900 flex flex-col shadow-[-20px_0_50px_rgba(0,0,0,0.05)] z-20">
         {/* رأس السلة */}
         <div
-          className={`p-6 border-b ${isReturnMode ? 'bg-red-50 border-red-100' : 'bg-white border-slate-100'}`}
+          className={`p-6 border-b ${isReturnMode ? 'bg-red-50 dark:bg-red-950/40 border-red-100 dark:border-red-900' : 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800'}`}
         >
           <h2
-            className={`text-2xl font-black flex items-center gap-3 ${isReturnMode ? 'text-red-700' : 'text-slate-800'}`}
+            className={`text-2xl font-black flex items-center gap-3 ${isReturnMode ? 'text-red-700 dark:text-red-400' : 'text-slate-800 dark:text-slate-100'}`}
           >
             <ShoppingCart className="w-8 h-8" />
             {isReturnMode ? 'عملية إرجاع' : 'مشترياتك'}
@@ -99,7 +99,7 @@ export default function CustomerDisplay() {
         </div>
 
         {/* قائمة المشتريات */}
-        <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50">
+        <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-slate-950/50">
           <AnimatePresence>
             {cart.length === 0 ? (
               <motion.div
@@ -117,15 +117,17 @@ export default function CustomerDisplay() {
                   layout
                   initial={{ opacity: 0, x: 20 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 mb-3 flex justify-between items-center"
+                  className="bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700 mb-3 flex justify-between items-center"
                 >
                   <div className="flex-1 pr-2">
-                    <h3 className="font-bold text-lg text-slate-800 line-clamp-2">{item.name}</h3>
-                    <div className="text-slate-500 font-bold mt-1 text-sm">
+                    <h3 className="font-bold text-lg text-slate-800 dark:text-slate-100 line-clamp-2">
+                      {item.name}
+                    </h3>
+                    <div className="text-slate-500 dark:text-slate-400 font-bold mt-1 text-sm">
                       {formatDZD(item.price)} × {item.isScale ? item.qty.toFixed(3) : item.qty}
                     </div>
                   </div>
-                  <div className="font-black text-xl text-indigo-700 bg-indigo-50 px-3 py-1.5 rounded-xl border border-indigo-100 shrink-0">
+                  <div className="font-black text-xl text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-3 py-1.5 rounded-xl border border-indigo-100 dark:border-indigo-800 shrink-0">
                     {formatDZD(item.price * item.qty)}
                   </div>
                 </motion.div>
@@ -136,23 +138,23 @@ export default function CustomerDisplay() {
 
         {/* الإجمالي */}
         <div
-          className={`p-8 border-t border-slate-100 shadow-[0_-10px_30px_rgba(0,0,0,0.03)] ${isReturnMode ? 'bg-red-50/80' : 'bg-gradient-to-t from-slate-50 to-white'}`}
+          className={`p-8 border-t border-slate-100 dark:border-slate-800 shadow-[0_-10px_30px_rgba(0,0,0,0.03)] ${isReturnMode ? 'bg-red-50/80 dark:bg-red-950/30' : 'bg-gradient-to-t from-slate-50 to-white dark:from-slate-900 dark:to-slate-900'}`}
         >
           {discount > 0 && (
-            <div className="flex justify-between items-center mb-4 text-emerald-600 font-bold text-lg">
+            <div className="flex justify-between items-center mb-4 text-emerald-600 dark:text-emerald-400 font-bold text-lg">
               <span>قيمة الخصم:</span>
               <span>- {formatDZD(discount)}</span>
             </div>
           )}
           <div className="flex justify-between items-end">
             <span
-              className={`text-2xl font-black ${isReturnMode ? 'text-red-800' : 'text-slate-500'}`}
+              className={`text-2xl font-black ${isReturnMode ? 'text-red-800 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}`}
             >
               المجموع الكلي:
             </span>
             <div className="text-right">
               <span
-                className={`text-6xl font-black font-mono tracking-tighter ${isReturnMode ? 'text-red-600' : 'text-slate-800'}`}
+                className={`text-6xl font-black font-mono tracking-tighter ${isReturnMode ? 'text-red-600 dark:text-red-400' : 'text-slate-800 dark:text-slate-100'}`}
               >
                 {formatDZD(total)}
               </span>

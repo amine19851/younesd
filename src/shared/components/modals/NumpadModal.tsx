@@ -133,20 +133,20 @@ export const NumpadModal = ({
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            className="bg-white/95 backdrop-blur-2xl w-full max-w-sm rounded-3xl shadow-2xl border border-white p-5 max-h-[92vh] overflow-y-auto custom-scrollbar pos-modal-container"
+            className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl w-full max-w-sm rounded-3xl shadow-2xl border border-white dark:border-slate-700 p-5 max-h-[92vh] overflow-y-auto custom-scrollbar pos-modal-container"
           >
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-xl font-bold text-gray-800">{title}</h3>
+              <h3 className="text-xl font-bold text-gray-800 dark:text-slate-100">{title}</h3>
               <button
                 onClick={onClose}
-                className="p-2 text-gray-400 hover:text-red-500 bg-white/50 rounded-full transition-colors"
+                className="p-2 text-gray-400 hover:text-red-500 bg-white/50 dark:bg-slate-800 rounded-full transition-colors"
               >
                 <X size={20} />
               </button>
             </div>
 
-            <div className="bg-slate-100/50 p-4 rounded-2xl mb-4 border border-slate-200/50 shadow-inner flex items-center justify-between">
-              <span className="text-4xl font-digital text-blue-900 font-bold tracking-wider">
+            <div className="bg-slate-100/50 dark:bg-slate-800 p-4 rounded-2xl mb-4 border border-slate-200/50 dark:border-slate-700 shadow-inner flex items-center justify-between">
+              <span className="text-4xl font-digital text-blue-900 dark:text-blue-400 font-bold tracking-wider">
                 {value || '0'}
               </span>
               <button onClick={() => handleKeyPress('DEL')} className="text-red-400 p-2">
@@ -164,7 +164,7 @@ export const NumpadModal = ({
                       setValue(p.toString());
                       posSounds.playAdd();
                     }}
-                    className="flex-1 min-w-[50px] py-2 px-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black text-xs rounded-xl border border-indigo-200 transition-all active:scale-95 text-center shadow-xs"
+                    className="flex-1 min-w-[50px] py-2 px-1 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-black text-xs rounded-xl border border-indigo-200 dark:border-indigo-800 transition-all active:scale-95 text-center shadow-xs"
                   >
                     {getPresetLabel(p)}
                   </button>
@@ -179,8 +179,8 @@ export const NumpadModal = ({
                   onClick={() => handleKeyPress(k)}
                   className={`h-11 sm:h-14 text-xl sm:text-2xl font-bold rounded-xl shadow-sm transition-all active:scale-95 ${
                     k === 'C'
-                      ? 'bg-red-50 text-red-500 border border-red-100 hover:bg-red-100'
-                      : 'bg-white text-gray-700 border border-gray-100 hover:bg-blue-50 hover:text-blue-600'
+                      ? 'bg-red-50 dark:bg-red-950/50 text-red-500 dark:text-red-400 border border-red-100 dark:border-red-900 hover:bg-red-100 dark:hover:bg-red-900/60'
+                      : 'bg-white dark:bg-slate-800 text-gray-700 dark:text-slate-100 border border-gray-100 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-slate-700 hover:text-blue-600 dark:hover:text-blue-400'
                   }`}
                 >
                   {k}
