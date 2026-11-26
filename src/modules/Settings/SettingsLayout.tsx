@@ -21,33 +21,52 @@ import BackupSettings from './pages/BackupSettings';
 import ImportCenterSettings from './pages/ImportCenterSettings';
 import AiSettings from './pages/AiSettings';
 import { Brain } from 'lucide-react';
+import { useStore } from '../../store/useStore';
 
-const NAV_ITEMS = [
+type RoleName = 'admin' | 'manager' | 'cashier';
+
+interface NavItem {
+  id: string;
+  label: string;
+  icon: typeof Store;
+  roles?: RoleName[];
+}
+
+const NAV_ITEMS: NavItem[] = [
   { id: 'profile', label: 'إعدادات المتجر', icon: Store },
   { id: 'display', label: 'الشاشة والعرض', icon: Monitor },
   { id: 'taxes', label: 'الضرائب والرسوم', icon: Percent },
   { id: 'hardware', label: 'الأجهزة والطابعات', icon: Printer },
   { id: 'shifts', label: 'الورديات والصلاحيات', icon: Clock },
-  { id: 'users', label: 'المستخدمون والصلاحيات', icon: Users },
-  { id: 'ai', label: 'الذكاء الاصطناعي و OCR', icon: Brain },
-  { id: 'backup', label: 'النسخ الاحتياطي', icon: HardDrive },
-  { id: 'import', label: 'مركز الاستيراد', icon: FileUp },
+  { id: 'users', label: 'المستخدمون والصلاحيات', icon: Users, roles: ['admin'] },
+  { id: 'ai', label: 'الذكاء الاصطناعي و OCR', icon: Brain, roles: ['admin', 'manager'] },
+  { id: 'backup', label: 'النسخ الاحتياطي', icon: HardDrive, roles: ['admin'] },
+  { id: 'import', label: 'مركز الاستيراد', icon: FileUp, roles: ['admin', 'manager'] },
 ];
 
 export function SettingsLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('profile');
+  const currentUser = useStore(state => state.currentUser);
+  const roleName = currentUser?.role?.name as RoleName | undefined;
+
+  const visibleNavItems = NAV_ITEMS.filter(item => {
+    if (!roleName || !item.roles) return true;
+    return item.roles.includes(roleName);
+  });
 
   const handleNavClick = (id: string) => {
     setActiveTab(id);
     setMobileOpen(false);
   };
 
-  const activeItem = NAV_ITEMS.find(item => item.id === activeTab);
+  const activeItem =
+    visibleNavItems.find(item => item.id === activeTab) || visibleNavItems[0] || NAV_ITEMS[0];
+  const activeTabId = activeItem?.id || 'profile';
   const activeLabel = activeItem?.label ?? 'الإعدادات';
 
   const renderContent = () => {
-    switch (activeTab) {
+    switch (activeTabId) {
       case 'profile':
         return <StoreProfileSettings />;
       case 'display':
@@ -74,13 +93,13 @@ export function SettingsLayout() {
   return (
     <div dir="rtl" className="flex flex-col md:flex-row gap-6 min-h-[70vh]">
       {/* Mobile header / hamburger */}
-      <div className="md:hidden flex items-center justify-between bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm">
-        <span className="font-bold text-slate-800">{activeLabel}</span>
+      <div className="md:hidden flex items-center justify-between bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 shadow-sm">
+        <span className="font-bold text-slate-800 dark:text-slate-100">{activeLabel}</span>
         <button
           type="button"
           aria-label="فتح قائمة الإعدادات"
           onClick={() => setMobileOpen(prev => !prev)}
-          className="p-2 rounded-lg hover:bg-slate-100 text-slate-600"
+          className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
         >
           {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
@@ -90,11 +109,11 @@ export function SettingsLayout() {
       <aside
         className={`${
           mobileOpen ? 'block' : 'hidden'
-        } md:block w-full md:w-64 shrink-0 bg-white border border-slate-200 rounded-2xl shadow-sm p-3 h-fit`}
+        } md:block w-full md:w-64 shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-3 h-fit`}
       >
         <nav className="flex flex-col gap-1">
-          {NAV_ITEMS.map(item => {
-            const isActive = activeTab === item.id;
+          {visibleNavItems.map(item => {
+            const isActive = activeTabId === item.id;
             const Icon = item.icon;
             return (
               <button
@@ -103,8 +122,8 @@ export function SettingsLayout() {
                 onClick={() => handleNavClick(item.id)}
                 className={`flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm transition-colors text-right ${
                   isActive
-                    ? 'bg-indigo-50 text-indigo-600'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-800'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70 hover:text-slate-800 dark:hover:text-slate-100'
                 }`}
               >
                 <Icon className="w-5 h-5 shrink-0" />

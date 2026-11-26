@@ -132,7 +132,6 @@ const STRING_KEYS: Array<keyof AppSettings> = [
   'currency',
   'printerIp',
   'lockDate',
-  'geminiApiKey',
   'geminiModel',
   'scaleWeightPrefixes',
   'scalePricePrefixes',
@@ -213,6 +212,8 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
   for (const key of STRING_KEYS) {
     result[key] = parseString(raw[key as string], DEFAULT_SETTINGS[key] as string);
   }
+  // Never retain secret API keys inside browser client state
+  result.geminiApiKey = '';
   for (const key of NUMBER_KEYS) {
     result[key] = parseNumber(raw[key], DEFAULT_SETTINGS[key] as number);
   }

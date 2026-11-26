@@ -2,7 +2,14 @@ const express = require('express');
 const router = express.Router();
 const { db } = require('../db');
 
-const { genAI, getGeminiModelName } = require('../services/aiService');
+const {
+  genAI,
+  getGeminiApiKey,
+  getGeminiModelName,
+  getGeminiTemperature,
+  enforceAndTrackAiUsage,
+  safeParseAiJson,
+} = require('../services/aiService');
 const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
 const { parseScaleBarcodeWithDb } = require('../utils/scaleBarcode');
@@ -98,7 +105,8 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const { text } = req.body;
     if (!text) return res.status(400).json({ success: false, error: 'No text' });
-    if (!genAI || typeof genAI.getGenerativeModel !== 'function') {
+    const apiKey = typeof getGeminiApiKey === 'function' ? getGeminiApiKey() : '';
+    if (!apiKey || !genAI || typeof genAI.getGenerativeModel !== 'function') {
       return res.status(503).json({
         success: false,
         code: 'AI_NOT_CONFIGURED',
@@ -106,11 +114,13 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
       });
     }
 
-    const geminiModelName = getGeminiModelName ? getGeminiModelName() : 'gemini-1.5-flash';
+    enforceAndTrackAiUsage();
+    const geminiModelName = getGeminiModelName ? getGeminiModelName() : 'gemini-3.8-flash';
 
     const model = genAI.getGenerativeModel({
       model: geminiModelName,
       generationConfig: {
+        temperature: typeof getGeminiTemperature === 'function' ? getGeminiTemperature() : 0.2,
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'object',
@@ -147,17 +157,14 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
     Context: Algerian retail market (DZD). Raw Text: ${text}`;
 
     const result = await model.generateContent(prompt);
-    const jsonStr = result.response
-      .text()
-      .replace(/```json/g, '')
-      .replace(/```/g, '')
-      .trim();
-    const invoiceDraft = JSON.parse(jsonStr);
+    const invoiceDraft = safeParseAiJson(result.response.text());
 
     io.emit('phone_scan_ocr_invoice', invoiceDraft);
     res.json({ success: true, items: invoiceDraft });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    res
+      .status(error.status || 500)
+      .json({ success: false, code: error.code, error: error.message });
   }
 });
 
@@ -201,7 +208,8 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
   try {
     const { query } = req.body;
     if (!query) return res.status(400).json({ success: false, error: 'لا يوجد سؤال.' });
-    if (!genAI || typeof genAI.getGenerativeModel !== 'function') {
+    const apiKey = typeof getGeminiApiKey === 'function' ? getGeminiApiKey() : '';
+    if (!apiKey || !genAI || typeof genAI.getGenerativeModel !== 'function') {
       return res.status(503).json({
         success: false,
         code: 'AI_NOT_CONFIGURED',
@@ -209,13 +217,19 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
       });
     }
 
+    enforceAndTrackAiUsage();
     const products = db
       .prepare('SELECT name, shopStock, warehouseStock, buyPrice, sellPrice FROM products')
       .all();
     const lowStock = products.filter(p => p.shopStock + p.warehouseStock <= 10).slice(0, 10);
     const stats = getLiveTickerData();
 
-    const model = genAI.getGenerativeModel({ model: getGeminiModelName() });
+    const model = genAI.getGenerativeModel({
+      model: getGeminiModelName(),
+      generationConfig: {
+        temperature: typeof getGeminiTemperature === 'function' ? getGeminiTemperature() : 0.2,
+      },
+    });
     const prompt = `أنت الخبير المالي ومساعد المدير الذكي لمتجر YounesPOS. 
     قم بالإجابة على سؤال المدير التالي باللغة العربية بذكاء واختصار وبطريقة مهنية بناءً على بيانات المتجر الحالية:
     
@@ -233,7 +247,11 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
     res.json({ success: true, answer: result.response.text().trim() });
   } catch (error) {
     console.error('Analytics Error:', error);
-    res.status(500).json({ success: false, error: 'فشل مساعد الذكاء الاصطناعي.' });
+    res.status(error.status || 500).json({
+      success: false,
+      code: error.code,
+      error: error.message || 'فشل مساعد الذكاء الاصطناعي.',
+    });
   }
 });
 

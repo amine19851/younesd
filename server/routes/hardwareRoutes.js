@@ -99,7 +99,15 @@ function sendTcpData(host, port, buffer, timeoutMs = 4000) {
     socket.setTimeout(timeoutMs);
 
     socket.on('connect', () => {
-      socket.write(buffer, () => {
+      socket.write(buffer, err => {
+        if (err) {
+          if (!resolved) {
+            resolved = true;
+            cleanup();
+            reject(err);
+          }
+          return;
+        }
         socket.end();
       });
     });
@@ -183,7 +191,13 @@ router.post('/print', requireRole('admin', 'manager', 'cashier'), async (req, re
       buffer = Buffer.from(data, 'utf8');
     }
 
-    // Protection: reject overly huge print buffers (> 1MB)
+    // Protection: reject empty or overly huge print buffers (> 1MB)
+    if (buffer.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'بيانات الطباعة فارغة أو غير صالحة (Empty print payload)',
+      });
+    }
     if (buffer.length > 1024 * 1024) {
       return res.status(400).json({
         success: false,
@@ -247,7 +261,7 @@ router.post('/open-drawer', requireRole('admin', 'manager', 'cashier'), async (r
     // ESC p m t1 t2 (Pin, 50ms ON, 500ms OFF)
     const drawerPulse = Buffer.from([0x1b, 0x70, pinVal, 0x19, 0xfa]);
 
-    // Audit drawer opening command prior to network I/O
+    // Audit drawer opening attempt prior to network I/O (pre-pulse guard)
     logAudit(
       req.user?.username || req.user?.id || 'system',
       'CASH_DRAWER_OPEN',
@@ -258,6 +272,16 @@ router.post('/open-drawer', requireRole('admin', 'manager', 'cashier'), async (r
     );
 
     await sendTcpData(ip.trim(), port, drawerPulse, 3000);
+
+    // Record completion after TCP transmission succeeds
+    logAudit(
+      req.user?.username || req.user?.id || 'system',
+      'CASH_DRAWER_OPEN_SUCCEEDED',
+      'hardware',
+      ip.trim(),
+      { port, pin, reason, status: 'sent' },
+      req.ip
+    );
 
     return res.json({
       success: true,

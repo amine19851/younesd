@@ -452,7 +452,17 @@ export default function POSModule({
   const handleOpenCashDrawer = useCallback(async () => {
     try {
       const storeSettings = (useStore.getState().settings || {}) as Record<string, unknown>;
-      await printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
+      const res = await printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
+      if (!res.success) {
+        logger.error('Failed to open cash drawer:', res.error);
+        posSounds.playError();
+        notify.error(
+          res.error
+            ? `تعذر فتح درج النقود: ${res.error}`
+            : 'تعذر فتح درج النقود — تحقق من توصيل الطابعة/الدرج'
+        );
+        return;
+      }
       posSounds.playSuccess();
       notify.success('تم فتح درج النقود');
     } catch (err) {

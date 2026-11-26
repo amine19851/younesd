@@ -43,6 +43,9 @@ export default function UsersSettings() {
   const [resetPin, setResetPin] = useState('');
   const [resetError, setResetError] = useState('');
 
+  // Confirm delete modal
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
+
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return;
     setLoading(true);
@@ -163,12 +166,22 @@ export default function UsersSettings() {
   };
 
   const handleDeleteUser = async (user: AdminUserRecord) => {
+    setDeleteTarget(user);
+  };
+
+  const confirmDeleteUser = async () => {
+    if (!deleteTarget) return;
+    setSubmitting(true);
     try {
-      await UsersAPI.delete(user.id);
+      await UsersAPI.delete(deleteTarget.id);
       toast.success('تم حذف المستخدم بنجاح');
+      setDeleteTarget(null);
       await loadUsers();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'تعذّر حذف المستخدم');
+      setDeleteTarget(null);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -176,11 +189,13 @@ export default function UsersSettings() {
     return (
       <div
         dir="rtl"
-        className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center"
+        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-8 text-center"
       >
         <ShieldCheck className="w-10 h-10 text-amber-500 mx-auto mb-3" />
-        <h2 className="text-lg font-black text-slate-800 mb-1">المستخدمون والصلاحيات</h2>
-        <p className="text-sm text-slate-500">
+        <h2 className="text-lg font-black text-slate-800 dark:text-slate-100 mb-1">
+          المستخدمون والصلاحيات
+        </h2>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
           إدارة حسابات الموظفين والأدوار متاحة حصرياً لمدير النظام.
         </p>
       </div>
@@ -189,15 +204,17 @@ export default function UsersSettings() {
 
   return (
     <div dir="rtl" className="space-y-6">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 mb-6">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4 mb-6">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-black text-slate-800">المستخدمون والصلاحيات</h2>
-              <p className="text-xs text-slate-500">
+              <h2 className="text-lg font-black text-slate-800 dark:text-slate-100">
+                المستخدمون والصلاحيات
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 إنشاء حسابات الكاشير والمشرفين، تعديل الأدوار، وإعادة تعيين الرمز السري (PIN).
               </p>
             </div>
@@ -217,14 +234,14 @@ export default function UsersSettings() {
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-red-50 text-red-700 text-xs font-bold flex items-center gap-2">
+          <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-xs font-bold flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {loading ? (
-          <div className="py-12 flex items-center justify-center text-slate-500 gap-2 text-sm">
+          <div className="py-12 flex items-center justify-center text-slate-500 dark:text-slate-400 gap-2 text-sm">
             <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
             <span>جاري تحميل المستخدمين...</span>
           </div>
@@ -242,11 +259,13 @@ export default function UsersSettings() {
               return (
                 <div
                   key={user.id}
-                  className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50/70"
+                  className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-800">{user.fullName}</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-100">
+                        {user.fullName}
+                      </span>
                       {user.username && (
                         <span className="text-xs text-slate-400 font-mono" dir="ltr">
                           @{user.username}
@@ -255,14 +274,14 @@ export default function UsersSettings() {
                       <span
                         className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
                           isActive
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-slate-200 text-slate-600'
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
                         }`}
                       >
                         {isActive ? 'نشط' : 'معطّل'}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-500 mt-1">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                       الدور: {ROLE_LABELS[user.role] || user.role}
                       {user.mustChangeCredentials ? ' · يُطلب تغيير الرمز عند الدخول' : ''}
                     </div>
@@ -276,7 +295,7 @@ export default function UsersSettings() {
                       onChange={e =>
                         void handleRoleChange(user, e.target.value as AdminUserRecord['role'])
                       }
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 disabled:opacity-50"
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50"
                     >
                       <option value="cashier">كاشير</option>
                       <option value="manager">مشرف</option>
@@ -290,7 +309,7 @@ export default function UsersSettings() {
                         setResetPin('');
                         setResetError('');
                       }}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition-colors"
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-bold transition-colors"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       <span>تغيير PIN</span>
@@ -300,7 +319,7 @@ export default function UsersSettings() {
                       type="button"
                       disabled={isPrimaryAdmin || isSelf}
                       onClick={() => void handleToggleActive(user)}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold transition-colors disabled:opacity-40"
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold transition-colors disabled:opacity-40"
                     >
                       <Power className="w-3.5 h-3.5" />
                       <span>{isActive ? 'تعطيل' : 'تفعيل'}</span>
@@ -311,7 +330,7 @@ export default function UsersSettings() {
                       aria-label={`حذف ${user.fullName}`}
                       disabled={isPrimaryAdmin || isSelf}
                       onClick={() => void handleDeleteUser(user)}
-                      className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors disabled:opacity-30"
+                      className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/50 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 transition-colors disabled:opacity-30"
                       title="حذف المستخدم"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -332,26 +351,28 @@ export default function UsersSettings() {
       >
         <form dir="rtl" onSubmit={handleCreateUser} className="space-y-4 p-4">
           {formError && (
-            <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs font-bold flex items-center gap-2">
+            <div className="p-3 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 rounded-xl text-xs font-bold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{formError}</span>
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">الاسم الكامل</label>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              الاسم الكامل
+            </label>
             <input
               type="text"
               value={createName}
               onChange={e => setCreateName(e.target.value)}
               placeholder="مثال: أحمد الكاشير"
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               required
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اسم المستخدم (اختياري)
             </label>
             <input
@@ -360,16 +381,18 @@ export default function UsersSettings() {
               value={createUsername}
               onChange={e => setCreateUsername(e.target.value)}
               placeholder="cashier_2"
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">الدور</label>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              الدور
+            </label>
             <select
               value={createRole}
               onChange={e => setCreateRole(e.target.value as AdminUserRecord['role'])}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-bold bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               <option value="cashier">كاشير (نقطة البيع)</option>
               <option value="manager">مشرف / مسيّر</option>
@@ -378,7 +401,7 @@ export default function UsersSettings() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               الرمز السري المؤقت (6 إلى 12 رقماً)
             </label>
             <input
@@ -390,7 +413,7 @@ export default function UsersSettings() {
                 setCreatePin(normalizeArabicNumerals(e.target.value).replace(/\D/g, ''))
               }
               placeholder="••••••"
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-center tracking-widest text-base font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-center tracking-widest text-base font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
               required
             />
           </div>
@@ -400,7 +423,7 @@ export default function UsersSettings() {
               type="button"
               disabled={submitting}
               onClick={() => setShowCreateModal(false)}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold text-sm hover:bg-slate-50"
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               إلغاء
             </button>
@@ -427,18 +450,18 @@ export default function UsersSettings() {
       >
         <form dir="rtl" onSubmit={handleResetPinSubmit} className="space-y-4 p-4">
           {resetError && (
-            <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs font-bold flex items-center gap-2">
+            <div className="p-3 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 rounded-xl text-xs font-bold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{resetError}</span>
             </div>
           )}
 
-          <p className="text-xs text-slate-500 leading-relaxed">
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
             سيتم إنهاء كافة جلسات هذا المستخدم وإلزامه بتغيير الرمز المؤقت عند تسجيل الدخول التالي.
           </p>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               الرمز السري المؤقت الجديد (6 إلى 12 رقماً)
             </label>
             <input
@@ -450,7 +473,7 @@ export default function UsersSettings() {
                 setResetPin(normalizeArabicNumerals(e.target.value).replace(/\D/g, ''))
               }
               placeholder="••••••"
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-center tracking-widest text-base font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-center tracking-widest text-base font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
               required
             />
           </div>
@@ -460,7 +483,7 @@ export default function UsersSettings() {
               type="button"
               disabled={submitting}
               onClick={() => setResetTarget(null)}
-              className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold text-sm hover:bg-slate-50"
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               إلغاء
             </button>
@@ -473,6 +496,39 @@ export default function UsersSettings() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete User Confirmation Modal */}
+      <Modal
+        isOpen={!!deleteTarget}
+        onClose={() => !submitting && setDeleteTarget(null)}
+        title={`تأكيد حذف المستخدم: ${deleteTarget?.fullName || ''}`}
+      >
+        <div dir="rtl" className="space-y-4 p-4">
+          <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl text-xs text-red-700 dark:text-red-300 font-bold leading-relaxed">
+            تنبيه: سيتم حذف أو تعطيل صلاحية دخول هذا الحساب وإنهاء كافة جلساته النشطة. هل أنت متأكد
+            من المتابعة؟
+          </div>
+          <div className="flex gap-3 pt-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => setDeleteTarget(null)}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void confirmDeleteUser()}
+              data-testid="confirm-delete-user-btn"
+              className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>تأكيد الحذف</span>}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

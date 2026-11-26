@@ -55,9 +55,22 @@ export const createSettingsSlice: StateCreator<
   triggerSyncUpdate: () => set({ lastSyncTimestamp: Date.now() }),
 
   updateSettings: (newSettings: Partial<AppState['settings']>) =>
-    set((state: AppState) => ({
-      settings: parseSettings({ ...state.settings, ...newSettings }),
-    })),
+    set((state: AppState) => {
+      const prevSecrets =
+        typeof state.settings._secrets === 'object' && state.settings._secrets !== null
+          ? { ...(state.settings._secrets as Record<string, boolean>) }
+          : {};
+      const incomingSecrets =
+        typeof newSettings._secrets === 'object' && newSettings._secrets !== null
+          ? (newSettings._secrets as Record<string, boolean>)
+          : {};
+      return {
+        settings: {
+          ...parseSettings({ ...state.settings, ...newSettings }),
+          _secrets: { ...prevSecrets, ...incomingSecrets },
+        },
+      };
+    }),
 
   saveSettings: async (newSettings: Partial<AppState['settings']>) => {
     try {
@@ -69,7 +82,17 @@ export const createSettingsSlice: StateCreator<
         return { success: false, error: errMsg };
       }
       const current = get().settings;
-      const updated = parseSettings({ ...current, ...sanitized });
+      const nextSecrets =
+        typeof current._secrets === 'object' && current._secrets !== null
+          ? { ...(current._secrets as Record<string, boolean>) }
+          : {};
+      if (typeof sanitized.geminiApiKey === 'string' && sanitized.geminiApiKey.trim()) {
+        nextSecrets.geminiApiKey_set = true;
+      }
+      const updated = {
+        ...parseSettings({ ...current, ...sanitized }),
+        _secrets: nextSecrets,
+      };
       set({ settings: updated });
       toast.success('تم حفظ الإعدادات بنجاح');
       return { success: true };

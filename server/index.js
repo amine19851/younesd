@@ -18,10 +18,20 @@ const socketService = require('./services/socketService');
 socketService.initRealtime(server);
 const io = socketService.getScopedIo();
 
-const { runBackup, startBackupSchedule } = require('./services/backupService');
+const { runBackup, startBackupSchedule, stopBackupSchedule } = require('./services/backupService');
 let backupScheduleTimer = null;
 if (!isTestEnvironment()) {
-  backupScheduleTimer = startBackupSchedule();
+  try {
+    const { db: bootDb } = require('./db');
+    const row = bootDb.prepare("SELECT value FROM settings WHERE key = 'autoBackupLocal'").get();
+    const autoBackupEnabled =
+      row?.value === undefined || (row.value !== 'false' && row.value !== '0');
+    if (autoBackupEnabled) {
+      backupScheduleTimer = startBackupSchedule();
+    }
+  } catch {
+    backupScheduleTimer = startBackupSchedule();
+  }
 }
 
 // 🔒 إعداد مفتاح Gemini من ملف .env
@@ -356,6 +366,7 @@ if (process.env.NODE_ENV !== 'test') {
   const { waitForOffsiteIdle } = require('./services/backupService');
 
   const stopAccepting = () => {
+    stopBackupSchedule();
     if (backupScheduleTimer) {
       clearInterval(backupScheduleTimer);
       backupScheduleTimer = null;

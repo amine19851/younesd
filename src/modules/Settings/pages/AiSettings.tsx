@@ -62,7 +62,7 @@ export default function AiSettings() {
   const saveSettings = useStore(state => state.saveSettings);
 
   const secrets = (settings._secrets as Record<string, boolean> | undefined) || {};
-  const isKeyConfigured = Boolean(secrets.geminiApiKey_set);
+  const isKeyConfigured = Boolean(secrets.geminiApiKey_set || secrets.geminiApiKey_env_set);
 
   const [form, setForm] = useState({
     geminiApiKey: '',
@@ -181,7 +181,16 @@ export default function AiSettings() {
         toast.success('تم حذف مفتاح الذكاء الاصطناعي بنجاح');
         setForm(prev => ({ ...prev, geminiApiKey: '' }));
         setTestResult(null);
-        await saveSettings({}); // refresh store settings
+        useStore.setState(state => ({
+          settings: {
+            ...state.settings,
+            geminiApiKey: '',
+            _secrets: {
+              ...((state.settings._secrets as Record<string, boolean>) || {}),
+              geminiApiKey_set: false,
+            },
+          },
+        }));
       } else {
         toast.error(res?.error || 'فشل حذف المفتاح');
       }

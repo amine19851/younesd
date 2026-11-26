@@ -437,6 +437,60 @@ export class PrinterService {
   }
 
   /**
+   * Prompt user to pair a thermal USB printer via WebUSB.
+   */
+  async pairUsbPrinter(): Promise<{ success: boolean; deviceName?: string; error?: string }> {
+    if (typeof navigator === 'undefined' || !('usb' in navigator)) {
+      return {
+        success: false,
+        error: 'واجهة WebUSB غير مدعومة في هذا المتصفح أو البيئة الحالية',
+      };
+    }
+
+    try {
+      const navUsb = (
+        navigator as unknown as {
+          usb?: {
+            requestDevice: (opts: { filters: Array<Record<string, number>> }) => Promise<{
+              productName?: string;
+              manufacturerName?: string;
+            }>;
+          };
+        }
+      ).usb;
+      if (!navUsb || typeof navUsb.requestDevice !== 'function') {
+        return { success: false, error: 'تعذر الوصول إلى واجهة طلب أجهزة USB' };
+      }
+
+      // Class 7 = Printer interface class; empty object fallback lets user pick thermal serial/USB bridges
+      const dev = await navUsb.requestDevice({ filters: [{ classCode: 7 }, {}] });
+      const label =
+        [dev.manufacturerName, dev.productName].filter(Boolean).join(' ') || 'طابعة USB';
+      return { success: true, deviceName: label };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'تم إلغاء ربط الطابعة أو تعذر الاتصال بها',
+      };
+    }
+  }
+
+  /**
+   * Count already-paired WebUSB devices visible to this origin.
+   */
+  async getPairedUsbPrintersCount(): Promise<number> {
+    if (typeof navigator === 'undefined' || !('usb' in navigator)) return 0;
+    try {
+      const navUsb = (navigator as unknown as { usb?: { getDevices: () => Promise<unknown[]> } })
+        .usb;
+      const devices = navUsb ? await navUsb.getDevices() : [];
+      return Array.isArray(devices) ? devices.length : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
    * Build ESC/POS bytes for receipt, rendering high-resolution Arabic raster
    * if config.arabicRasterMode is enabled and running in an environment with Canvas.
    */
@@ -451,6 +505,16 @@ export class PrinterService {
         logger.warn(
           'Failed to render Arabic raster receipt, falling back to standard ESC/POS:',
           err
+        );
+      }
+    } else if (!config.arabicRasterMode) {
+      const hasArabic =
+        /[\u0600-\u06FF]/.test(config.storeName || '') ||
+        /[\u0600-\u06FF]/.test(receipt.customerName || '') ||
+        receipt.items.some(it => /[\u0600-\u06FF]/.test(it.name || ''));
+      if (hasArabic) {
+        logger.warn(
+          'Printing Arabic receipt text over raw ESC/POS without arabicRasterMode; enable Bitmap Raster Mode in Hardware Settings for proper shaping.'
         );
       }
     }
@@ -469,15 +533,19 @@ export class PrinterService {
     const paddingX = is58mm ? 12 : 24;
     const contentWidth = width - paddingX * 2;
 
-    // Estimate canvas height dynamically
+    // Estimate canvas height dynamically (extra safety margin + multi-item spacing)
     const headerHeight =
-      110 + (config.storeAddress ? 24 : 0) + (config.storePhone ? 24 : 0) + (config.taxId ? 22 : 0);
-    const metaHeight = 90 + (receipt.cashierName ? 22 : 0) + (receipt.customerName ? 22 : 0);
-    const itemsHeight = 40 + receipt.items.length * 28;
-    const totalsHeight = 100 + ((receipt.discountCents ?? 0) > 0 ? 26 : 0);
-    const paymentsHeight = receipt.payments ? 110 : 0;
-    const debtHeight = (receipt.remainingDebtCents ?? 0) > 0 ? 30 : 0;
-    const footerHeight = 70;
+      125 +
+      (config.storeAddress ? 26 : 0) +
+      (config.storePhone ? 26 : 0) +
+      (config.taxId ? 24 : 0) +
+      (receipt.isTrainingMode ? 40 : 0);
+    const metaHeight = 100 + (receipt.cashierName ? 24 : 0) + (receipt.customerName ? 24 : 0);
+    const itemsHeight = 50 + receipt.items.length * 32;
+    const totalsHeight = 120 + ((receipt.discountCents ?? 0) > 0 ? 30 : 0);
+    const paymentsHeight = receipt.payments ? 125 : 0;
+    const debtHeight = (receipt.remainingDebtCents ?? 0) > 0 ? 36 : 0;
+    const footerHeight = 90;
     const totalHeight =
       headerHeight +
       metaHeight +
@@ -486,7 +554,7 @@ export class PrinterService {
       paymentsHeight +
       debtHeight +
       footerHeight +
-      40;
+      80;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;

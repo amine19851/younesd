@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { SystemAPI, type PreUpdateCheckResponse } from '../../../api/client';
 import { useUnsentCount } from '../../../db/outbox';
+import { Modal } from '../../../shared/components/Modal';
 import toast from 'react-hot-toast';
 
 export default function BackupSettings() {
@@ -94,15 +95,20 @@ export default function BackupSettings() {
     }
   };
 
-  const handleCopyPath = () => {
+  const handleCopyPath = async () => {
     if (!lastBackupInfo?.fullPath) return;
-    navigator.clipboard.writeText(lastBackupInfo.fullPath);
-    setCopiedPath(true);
-    toast.success('تم نسخ مسار النسخة الاحتياطية!');
-    setTimeout(() => setCopiedPath(false), 2500);
+    try {
+      await navigator.clipboard.writeText(lastBackupInfo.fullPath);
+      setCopiedPath(true);
+      toast.success('تم نسخ مسار النسخة الاحتياطية!');
+      setTimeout(() => setCopiedPath(false), 2500);
+    } catch {
+      toast.error('تعذر النسخ التلقائي إلى الحافظة');
+    }
   };
 
   const [isRestoring, setIsRestoring] = useState(false);
+  const [pendingRestoreFile, setPendingRestoreFile] = useState<string | null>(null);
 
   const handleRestoreDatabase = async () => {
     const electronApi = (
@@ -128,16 +134,33 @@ export default function BackupSettings() {
     try {
       const selectedFile = await electronApi.selectBackupFile();
       if (!selectedFile) return;
+      setPendingRestoreFile(selectedFile);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر اختيار ملف النسخة الاحتياطية';
+      toast.error(msg);
+    }
+  };
 
-      const confirmed = window.confirm(
-        `تنبيه شديد الأهمية:\n\nهل أنت متأكد من استعادة قاعدة البيانات من الملف التالي؟\n${selectedFile}\n\nسيتم حفظ نسخة أمان تلقائية للبيانات الحالية، ثم استبدال قاعدة البيانات وإعادة تشغيل الخادم والواجهة.`
-      );
-      if (!confirmed) return;
+  const handleConfirmRestore = async () => {
+    if (!pendingRestoreFile) return;
+    const electronApi = (
+      window as unknown as {
+        electron?: {
+          restoreBackup?: (path: string) => Promise<{ success: boolean; error?: string }>;
+        };
+      }
+    ).electron;
+    if (!electronApi || typeof electronApi.restoreBackup !== 'function') {
+      setPendingRestoreFile(null);
+      return;
+    }
 
-      setIsRestoring(true);
-      const res = await electronApi.restoreBackup(selectedFile);
+    setIsRestoring(true);
+    try {
+      const res = await electronApi.restoreBackup(pendingRestoreFile);
       if (res && res.success) {
         toast.success('تمت استعادة قاعدة البيانات بنجاح!');
+        setPendingRestoreFile(null);
       } else {
         throw new Error(res?.error || 'فشلت عملية الاستعادة');
       }
@@ -150,17 +173,22 @@ export default function BackupSettings() {
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6" dir="rtl">
-      <div className="mb-6 border-b border-slate-100 pb-4 flex justify-between items-start">
+    <div
+      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6"
+      dir="rtl"
+    >
+      <div className="mb-6 border-b border-slate-100 dark:border-slate-800 pb-4 flex justify-between items-start">
         <div>
-          <h2 className="text-xl font-black text-slate-800 mb-2">النسخ الاحتياطي والمزامنة</h2>
-          <p className="text-slate-500 text-sm leading-relaxed">
+          <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 mb-2">
+            النسخ الاحتياطي والمزامنة
+          </h2>
+          <p className="text-slate-500 dark:text-slate-400 text-sm leading-relaxed">
             حماية بياناتك من الضياع عبر النسخ المحلي الآلي في الخادم ومتابعة حالة التخزين.
           </p>
         </div>
         <div
           data-testid="cloud-sync-badge"
-          className="bg-slate-100 text-slate-600 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5"
+          className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5"
         >
           <div className="w-2 h-2 rounded-full bg-slate-400" />
           المزامنة السحابية غير مفعّلة
@@ -170,18 +198,18 @@ export default function BackupSettings() {
       <div className="space-y-8 max-w-2xl">
         {/* Local Backup Settings */}
         <div>
-          <h3 className="text-sm font-bold text-slate-800 mb-4 flex items-center gap-2">
+          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 mb-4 flex items-center gap-2">
             <HardDrive className="w-4 h-4 text-slate-400" />
             النسخ الاحتياطي في الخادم
           </h3>
 
-          <div className="p-4 border border-slate-200 rounded-xl space-y-4">
+          <div className="p-4 border border-slate-200 dark:border-slate-700 rounded-xl space-y-4">
             <label className="flex items-center justify-between cursor-pointer">
               <div>
-                <span className="block text-sm font-bold text-slate-700">
+                <span className="block text-sm font-bold text-slate-700 dark:text-slate-200">
                   نسخ احتياطي تلقائي في الخادم
                 </span>
-                <span className="block text-xs text-slate-500 mt-1">
+                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
                   النسخ التلقائي يعمل دورياً على الخادم (كل 6 ساعات وعند الإغلاق) وتُحفظ النسخ في
                   مجلد server/backups.
                 </span>
@@ -190,17 +218,17 @@ export default function BackupSettings() {
                 type="checkbox"
                 checked={!!settings.autoBackupLocal}
                 onChange={e => handleAutoBackupToggle(e.target.checked)}
-                className="w-5 h-5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                className="w-5 h-5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 focus:ring-indigo-500"
               />
             </label>
 
-            <div className="pt-4 border-t border-slate-100 flex flex-col gap-3">
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={handleManualBackup}
                   disabled={isBackingUp || isRestoring}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-sm font-bold rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-sm font-bold rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isBackingUp ? (
                     <RefreshCw className="w-4 h-4 animate-spin" />
@@ -215,12 +243,12 @@ export default function BackupSettings() {
                   data-testid="restore-backup-btn"
                   onClick={handleRestoreDatabase}
                   disabled={isRestoring || isBackingUp}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 text-sm font-bold rounded-lg transition-colors disabled:opacity-50 border border-amber-200"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-sm font-bold rounded-lg transition-colors disabled:opacity-50 border border-amber-200 dark:border-amber-800"
                 >
                   {isRestoring ? (
                     <RefreshCw className="w-4 h-4 animate-spin" />
                   ) : (
-                    <Upload className="w-4 h-4 text-amber-600" />
+                    <Upload className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                   )}
                   {isRestoring ? 'جاري الاستعادة...' : 'استعادة نسخة احتياطية (Restore)'}
                 </button>
@@ -228,49 +256,57 @@ export default function BackupSettings() {
 
               {lastBackupInfo && (
                 <div
-                  className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-3 text-xs text-emerald-900"
+                  className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl space-y-3 text-xs text-emerald-900 dark:text-emerald-200"
                   data-testid="backup-success-info"
                 >
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-bold text-emerald-800 text-sm">
-                      <CheckCircle className="w-4 h-4 text-emerald-600" />
+                    <div className="flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300 text-sm">
+                      <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                       <span>تم حفظ النسخة الاحتياطية والتحقق منها بنجاح</span>
                     </div>
                     <button
                       type="button"
                       data-testid="copy-backup-path-btn"
                       onClick={handleCopyPath}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg font-bold text-xs transition-colors shrink-0"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white dark:bg-slate-800 hover:bg-emerald-100 dark:hover:bg-slate-700 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 rounded-lg font-bold text-xs transition-colors shrink-0"
                     >
                       {copiedPath ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                       ) : (
-                        <Copy className="w-3.5 h-3.5 text-emerald-600" />
+                        <Copy className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                       )}
                       <span>{copiedPath ? 'تم النسخ!' : 'نسخ المسار'}</span>
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 border-t border-emerald-100 text-slate-700">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 border-t border-emerald-100 dark:border-emerald-800 text-slate-700 dark:text-slate-300">
                     <div>
-                      <span className="font-semibold text-slate-500">اسم الملف: </span>
-                      <code className="bg-emerald-100/70 px-1.5 py-0.5 rounded text-[11px] font-mono text-emerald-900">
+                      <span className="font-semibold text-slate-500 dark:text-slate-400">
+                        اسم الملف:{' '}
+                      </span>
+                      <code className="bg-emerald-100/70 dark:bg-emerald-900/50 px-1.5 py-0.5 rounded text-[11px] font-mono text-emerald-900 dark:text-emerald-200">
                         {lastBackupInfo.fileName}
                       </code>
                     </div>
                     <div>
-                      <span className="font-semibold text-slate-500">وقت الإنشاء: </span>
+                      <span className="font-semibold text-slate-500 dark:text-slate-400">
+                        وقت الإنشاء:{' '}
+                      </span>
                       <span>{lastBackupInfo.createdAt}</span>
                     </div>
                     <div className="md:col-span-2">
-                      <span className="font-semibold text-slate-500">المسار على الخادم: </span>
-                      <span className="font-mono text-[11px] text-slate-600 break-all">
+                      <span className="font-semibold text-slate-500 dark:text-slate-400">
+                        المسار على الخادم:{' '}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all">
                         {lastBackupInfo.fullPath}
                       </span>
                     </div>
                     <div className="md:col-span-2">
-                      <span className="font-semibold text-slate-500">التحقق من السلامة: </span>
-                      <span className="text-emerald-700 font-medium">
+                      <span className="font-semibold text-slate-500 dark:text-slate-400">
+                        التحقق من السلامة:{' '}
+                      </span>
+                      <span className="text-emerald-700 dark:text-emerald-400 font-medium">
                         تم التحقق بنجاح عبر SQLite VACUUM INTO
                       </span>
                     </div>
@@ -280,13 +316,13 @@ export default function BackupSettings() {
 
               {backupError && (
                 <div
-                  className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2 text-xs text-red-800"
+                  className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl flex items-start gap-2 text-xs text-red-800 dark:text-red-300"
                   data-testid="backup-error-info"
                 >
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
                   <div>
                     <p className="font-bold">فشل أخذ النسخة الاحتياطية:</p>
-                    <p className="mt-0.5 text-red-700">{backupError}</p>
+                    <p className="mt-0.5 text-red-700 dark:text-red-300">{backupError}</p>
                   </div>
                 </div>
               )}
@@ -297,15 +333,15 @@ export default function BackupSettings() {
         {/* Pre-Update Readiness & System Version Card */}
         <div
           data-testid="pre-update-readiness-card"
-          className="p-4 border border-slate-200 rounded-xl space-y-4 bg-slate-50/40"
+          className="p-4 border border-slate-200 dark:border-slate-700 rounded-xl space-y-4 bg-slate-50/40 dark:bg-slate-800/40"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <Activity className="w-4 h-4 text-indigo-600" />
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                <Activity className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 حول النظام وفحص الجاهزية للتحديث
               </h3>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 تحقق من إغلاق الورديات، خلو صندوق الإرسال المحلي، وسلامة قاعدة البيانات قبل تثبيت أي
                 تحديث جديد.
               </p>
@@ -313,7 +349,7 @@ export default function BackupSettings() {
             <div className="flex items-center gap-2 shrink-0">
               <span
                 data-testid="system-version-badge"
-                className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono text-xs font-bold"
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-mono text-xs font-bold"
               >
                 v{preUpdateReport?.appVersion || '1.1.0'}
               </span>
@@ -322,7 +358,7 @@ export default function BackupSettings() {
                 data-testid="run-pre-update-check-btn"
                 onClick={handleRunPreUpdateCheck}
                 disabled={isCheckingUpdate}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 dark:bg-slate-700 hover:bg-slate-900 dark:hover:bg-slate-600 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
                 <span>{isCheckingUpdate ? 'جاري الفحص...' : 'فحص الجاهزية للتحديث'}</span>
@@ -333,9 +369,9 @@ export default function BackupSettings() {
           {preUpdateError && (
             <div
               data-testid="pre-update-error"
-              className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-800"
+              className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl flex items-center gap-2 text-xs text-red-800 dark:text-red-300"
             >
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
               <span>{preUpdateError}</span>
             </div>
           )}
@@ -343,57 +379,65 @@ export default function BackupSettings() {
           {preUpdateReport && (
             <div
               data-testid="pre-update-results"
-              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/80 text-xs"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-700 text-xs"
             >
-              <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                <span className="font-bold text-slate-700">1. الورديات المفتوحة:</span>
+              <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  1. الورديات المفتوحة:
+                </span>
                 {preUpdateReport.checks.openShiftsCount === 0 ? (
-                  <span className="text-emerald-700 font-bold flex items-center gap-1">
+                  <span className="text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-1">
                     <CheckCircle className="w-3.5 h-3.5" /> مغلقة بالكامل (جاهز)
                   </span>
                 ) : (
-                  <span className="text-amber-700 font-bold flex items-center gap-1">
+                  <span className="text-amber-700 dark:text-amber-400 font-bold flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5" /> {preUpdateReport.checks.openShiftsCount}{' '}
                     وردية مفتوحة
                   </span>
                 )}
               </div>
 
-              <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                <span className="font-bold text-slate-700">2. صندوق الإرسال المحلي:</span>
+              <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  2. صندوق الإرسال المحلي:
+                </span>
                 {unsentCount === 0 ? (
-                  <span className="text-emerald-700 font-bold flex items-center gap-1">
+                  <span className="text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-1">
                     <CheckCircle className="w-3.5 h-3.5" /> متزامن (0 معلّق)
                   </span>
                 ) : (
-                  <span className="text-amber-700 font-bold flex items-center gap-1">
+                  <span className="text-amber-700 dark:text-amber-400 font-bold flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5" /> {unsentCount} عملية معلقة
                   </span>
                 )}
               </div>
 
-              <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                <span className="font-bold text-slate-700">3. سلامة قاعدة البيانات:</span>
+              <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  3. سلامة قاعدة البيانات:
+                </span>
                 {preUpdateReport.checks.integrityOk ? (
-                  <span className="text-emerald-700 font-bold flex items-center gap-1 font-mono">
+                  <span className="text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-1 font-mono">
                     <CheckCircle className="w-3.5 h-3.5" /> OK (Schema v
                     {preUpdateReport.schemaVersion})
                   </span>
                 ) : (
-                  <span className="text-red-700 font-bold flex items-center gap-1">
+                  <span className="text-red-700 dark:text-red-400 font-bold flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5" /> تحتاج فحصاً
                   </span>
                 )}
               </div>
 
-              <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between">
-                <span className="font-bold text-slate-700">4. النسخة الاحتياطية:</span>
+              <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <span className="font-bold text-slate-700 dark:text-slate-200">
+                  4. النسخة الاحتياطية:
+                </span>
                 {preUpdateReport.checks.hasRecentBackup || lastBackupInfo ? (
-                  <span className="text-emerald-700 font-bold flex items-center gap-1">
+                  <span className="text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-1">
                     <CheckCircle className="w-3.5 h-3.5" /> متوفرة ومؤكدة
                   </span>
                 ) : (
-                  <span className="text-amber-700 font-bold flex items-center gap-1">
+                  <span className="text-amber-700 dark:text-amber-400 font-bold flex items-center gap-1">
                     <Info className="w-3.5 h-3.5" /> يُنصح بأخذ نسخة الآن
                   </span>
                 )}
@@ -403,8 +447,8 @@ export default function BackupSettings() {
                 data-testid="pre-update-verdict"
                 className={`sm:col-span-2 p-3 rounded-xl border font-bold flex items-center justify-between ${
                   preUpdateReport.serverReadyForUpdate && unsentCount === 0
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                    : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
                 }`}
               >
                 <span>
@@ -418,12 +462,12 @@ export default function BackupSettings() {
         </div>
 
         {/* Security Best Practices Card */}
-        <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-2 text-xs text-blue-950">
-          <div className="flex items-center gap-2 font-bold text-blue-900 text-sm">
-            <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+        <div className="p-4 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-2xl space-y-2 text-xs text-blue-950 dark:text-blue-200">
+          <div className="flex items-center gap-2 font-bold text-blue-900 dark:text-blue-300 text-sm">
+            <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
             <span>إرشادات الأمان والحفظ الخارجي (Best Practices)</span>
           </div>
-          <p className="text-slate-600 leading-relaxed">
+          <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
             لحماية بيانات متجرك من الأعطال المادية المفاجئة لأجهزة الكمبيوتر، يُنصح دائماً بنسخ مجلد
             النسخ الاحتياطية دورياً (أسبوعياً أو شهرياً) إلى وحدة تخزين خارجية منفصلة (Flash Drive
             أو قرص صلب خارجي).
@@ -432,23 +476,23 @@ export default function BackupSettings() {
 
         {/* Cloud Sync Settings */}
         <div>
-          <h3 className="text-sm font-bold text-slate-800 mb-4 flex items-center gap-2">
+          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 mb-4 flex items-center gap-2">
             <CloudUpload className="w-4 h-4 text-slate-400" />
             المزامنة السحابية (SuperPOS Cloud)
           </h3>
 
-          <div className="p-4 border border-slate-200 rounded-xl space-y-4 bg-slate-50/70">
+          <div className="p-4 border border-slate-200 dark:border-slate-700 rounded-xl space-y-4 bg-slate-50/70 dark:bg-slate-800/50">
             <div className="flex items-center justify-between">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="block text-sm font-bold text-slate-700">
+                  <span className="block text-sm font-bold text-slate-700 dark:text-slate-200">
                     المزامنة الحية للفواتير والمخزون
                   </span>
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-700 border border-slate-300">
+                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600">
                     المزامنة السحابية غير مفعلة في هذا الإصدار
                   </span>
                 </div>
-                <span className="block text-xs text-slate-500 mt-1">
+                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
                   المزامنة السحابية غير متوفرة حالياً — النظام يعمل محلياً في المتجر بالكامل
                   (Offline-First).
                 </span>
@@ -457,13 +501,55 @@ export default function BackupSettings() {
                 type="checkbox"
                 checked={false}
                 disabled={true}
-                className="w-5 h-5 text-slate-400 rounded border-slate-300 cursor-not-allowed"
+                className="w-5 h-5 text-slate-400 rounded border-slate-300 dark:border-slate-600 cursor-not-allowed"
                 title="المزامنة السحابية غير مفعلة في هذا الإصدار"
               />
             </div>
           </div>
         </div>
       </div>
+
+      {/* Confirm Database Restore Modal */}
+      <Modal
+        isOpen={!!pendingRestoreFile}
+        onClose={() => !isRestoring && setPendingRestoreFile(null)}
+        title="تأكيد استعادة قاعدة البيانات"
+      >
+        <div dir="rtl" className="space-y-4 p-4">
+          <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl text-xs text-amber-800 dark:text-amber-300 space-y-1.5 leading-relaxed">
+            <p className="font-bold">تنبيه شديد الأهمية:</p>
+            <p>سيتم حفظ نسخة أمان تلقائية للبيانات الحالية، ثم استبدال قاعدة البيانات بالملف:</p>
+            <p className="font-mono text-[11px] break-all bg-white/70 dark:bg-slate-900/60 p-2 rounded border border-amber-200 dark:border-amber-800">
+              {pendingRestoreFile}
+            </p>
+            <p>وسيتم إعادة تشغيل الخادم وتحديث الواجهة تلقائياً بعد الانتهاء.</p>
+          </div>
+
+          <div className="flex gap-3 pt-2">
+            <button
+              type="button"
+              disabled={isRestoring}
+              onClick={() => setPendingRestoreFile(null)}
+              className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              disabled={isRestoring}
+              onClick={() => void handleConfirmRestore()}
+              data-testid="confirm-restore-backup-btn"
+              className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {isRestoring ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <span>تأكيد الاستعادة</span>
+              )}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

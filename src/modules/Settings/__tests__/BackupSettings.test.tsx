@@ -258,7 +258,6 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
   it('Restore Database: invokes selectBackupFile and restoreBackup in Electron environment', async () => {
     const selectMock = vi.fn().mockResolvedValue('C:\\backups\\superpos-2026.db');
     const restoreMock = vi.fn().mockResolvedValue({ success: true });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     (
       window as unknown as {
@@ -276,6 +275,12 @@ describe('BackupSettings — Honest Manual Backup (Q-97 / BACKUP-UI-1)', () => {
 
     await waitFor(() => {
       expect(selectMock).toHaveBeenCalled();
+      expect(screen.getByTestId('confirm-restore-backup-btn')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('confirm-restore-backup-btn'));
+
+    await waitFor(() => {
       expect(restoreMock).toHaveBeenCalledWith('C:\\backups\\superpos-2026.db');
       expect(toast.success).toHaveBeenCalledWith('تمت استعادة قاعدة البيانات بنجاح!');
     });

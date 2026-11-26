@@ -42,7 +42,7 @@ function isSafeExternalOpenUrl(targetUrl) {
 }
 
 function isTrustedIpcSender(event) {
-  if (!event || !event.senderFrame || !event.senderFrame.url) return true;
+  if (!event || !event.senderFrame || !event.senderFrame.url) return false;
   return isAllowedNavigationUrl(event.senderFrame.url);
 }
 
@@ -283,6 +283,10 @@ if (ipcMain && typeof ipcMain.on === 'function') {
       if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') {
         throw new Error('فحص سلامة النسخة الاحتياطية فشل: الملف تالف أو غير صالح');
       }
+      const fkViolations = testDb.pragma('foreign_key_check');
+      if (Array.isArray(fkViolations) && fkViolations.length > 0) {
+        throw new Error('فحص ترابط البيانات فشل: توجد مراجع تالفة في النسخة الاحتياطية');
+      }
     } finally {
       testDb.close();
     }
@@ -293,37 +297,72 @@ if (ipcMain && typeof ipcMain.on === 'function') {
     const serverDir = path.join(__dirname, 'server');
     const userDataDir = path.join(app.getPath('userData'), 'data');
     const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
-    const targetDb = path.join(dbDir, 'superpos.db');
+    const targetDb = path.join(dbDir, 'database.sqlite');
 
     // Create an automatic safety backup of current live DB before overwriting
+    let safetyBackup = null;
     if (fs.existsSync(targetDb)) {
-      const safetyBackup = path.join(dbDir, `superpos-pre-restore-${Date.now()}.db`);
+      safetyBackup = path.join(dbDir, `database-pre-restore-${Date.now()}.sqlite`);
       fs.copyFileSync(targetDb, safetyBackup);
     }
 
-    // Copy backup over live DB
-    fs.copyFileSync(backupFilePath, targetDb);
+    // Copy backup atomically over live DB and rollback on post-copy verification failure
     try {
-      fs.unlinkSync(targetDb + '-wal');
-    } catch {
-      /* ignore */
-    }
-    try {
-      fs.unlinkSync(targetDb + '-shm');
-    } catch {
-      /* ignore */
+      fs.copyFileSync(backupFilePath, targetDb);
+      for (const suffix of ['-wal', '-shm']) {
+        try {
+          if (fs.existsSync(targetDb + suffix)) {
+            fs.unlinkSync(targetDb + suffix);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const verifyRestoredDb = new Database(targetDb, { readonly: true });
+      try {
+        const postIntegrity = verifyRestoredDb.pragma('integrity_check', { simple: true });
+        if (postIntegrity !== 'ok' && postIntegrity?.integrity_check !== 'ok') {
+          throw new Error('فشل التحقق من قاعدة البيانات بعد الاستعادة');
+        }
+      } finally {
+        verifyRestoredDb.close();
+      }
+    } catch (restoreErr) {
+      if (safetyBackup && fs.existsSync(safetyBackup)) {
+        try {
+          fs.copyFileSync(safetyBackup, targetDb);
+          for (const suffix of ['-wal', '-shm']) {
+            try {
+              if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
+            } catch {
+              /* ignore */
+            }
+          }
+        } catch {
+          /* ignore rollback failure */
+        }
+      }
+      throw restoreErr;
     }
 
-    // Restore companion attachments if present
+    // Restore companion attachments if present to active uploads path
     const attDir = backupFilePath + '.attachments';
     if (fs.existsSync(attDir)) {
-      const targetAttDir = path.join(userDataDir, 'uploads', 'attachments');
+      const targetUploadsRoot =
+        app.isPackaged || dbDir !== serverDir
+          ? path.join(dbDir, 'uploads')
+          : path.join(__dirname, 'public', 'uploads');
+      const targetAttDir = path.join(targetUploadsRoot, 'attachments');
       if (!fs.existsSync(targetAttDir)) {
         fs.mkdirSync(targetAttDir, { recursive: true });
       }
       const files = fs.readdirSync(attDir);
       for (const f of files) {
-        fs.copyFileSync(path.join(attDir, f), path.join(targetAttDir, f));
+        const srcAttFile = path.join(attDir, f);
+        if (fs.statSync(srcAttFile).isFile()) {
+          fs.copyFileSync(srcAttFile, path.join(targetAttDir, f));
+        }
       }
     }
 
