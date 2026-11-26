@@ -661,18 +661,39 @@ function createSale(payload, ctx) {
         const nextLtvCents = Math.max(0, addCents(curLtvCents, ltvDeltaCents));
 
         if (newDebtFromSale > 0 || usedCreditBalance > 0 || surplusToCredit > 0) {
+          const curCreditCents =
+            customerRow.creditBalanceCents != null
+              ? customerRow.creditBalanceCents
+              : toCents(customerRow.creditBalance || 0);
+          const curDebtCents =
+            customerRow.currentDebtCents != null
+              ? customerRow.currentDebtCents
+              : toCents(customerRow.currentDebt || 0);
+          const usedCreditCents = isReturn ? 0 : calcCents.usedCreditBalance;
+          const surplusCreditCents = isReturn
+            ? Math.abs(calcCents.effectiveTotal)
+            : cashOverpaymentToCreditCents;
+          const newDebtCents = isReturn ? 0 : calcCents.newDebtFromSale;
+          const nextCreditCents = Math.max(
+            0,
+            curCreditCents - usedCreditCents + Math.max(0, surplusCreditCents - curDebtCents)
+          );
+          const nextDebtCents = Math.max(0, curDebtCents - surplusCreditCents) + newDebtCents;
+
           db.prepare(
             `UPDATE customers SET 
-            creditBalance = COALESCE(creditBalance,0) - ? + MAX(0, ? - currentDebt),
-            currentDebt = MAX(0, currentDebt - ?) + ?,
+            creditBalance = ?,
+            creditBalanceCents = ?,
+            currentDebt = ?,
+            currentDebtCents = ?,
             lifetimeValue = ?,
             lifetimeValueCents = ?
             WHERE id = ?`
           ).run(
-            usedCreditBalance,
-            surplusToCredit,
-            surplusToCredit,
-            newDebtFromSale,
+            fromCents(nextCreditCents),
+            nextCreditCents,
+            fromCents(nextDebtCents),
+            nextDebtCents,
             fromCents(nextLtvCents),
             nextLtvCents,
             customerId
@@ -796,15 +817,27 @@ function createSale(payload, ctx) {
       });
 
       const insertLedger = db.prepare(
-        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       );
       entries.forEach(e =>
-        insertLedger.run(e.id, nowStr, e.account, e.debit, e.credit, e.description, e.documentRef)
+        insertLedger.run(
+          e.id,
+          nowStr,
+          e.account,
+          e.debit,
+          e.credit,
+          e.debitCents ?? toCents(e.debit),
+          e.creditCents ?? toCents(e.credit),
+          e.description,
+          e.documentRef
+        )
       );
 
       const absCOGS = Math.abs(totalCOGS);
       const cogsDebit = isReturn ? 0 : absCOGS;
       const cogsCredit = isReturn ? absCOGS : 0;
+      const cogsDebitCents = toCents(cogsDebit);
+      const cogsCreditCents = toCents(cogsCredit);
 
       insertLedger.run(
         `LED-${docId}-COGS`,
@@ -812,6 +845,8 @@ function createSale(payload, ctx) {
         'COGS',
         cogsDebit,
         cogsCredit,
+        cogsDebitCents,
+        cogsCreditCents,
         isReturn ? 'Cost of Goods Returned' : 'Cost of Goods Sold',
         docId
       );
@@ -821,6 +856,8 @@ function createSale(payload, ctx) {
         'Inventory',
         cogsCredit,
         cogsDebit,
+        cogsCreditCents,
+        cogsDebitCents,
         isReturn ? 'Inventory increase' : 'Inventory reduction',
         docId
       );

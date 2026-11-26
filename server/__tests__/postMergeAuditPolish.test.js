@@ -41,6 +41,8 @@ describe('Post-Merge Audit Polish Verifications', () => {
   });
 
   beforeEach(() => {
+    db.prepare('DELETE FROM document_items').run();
+    db.prepare('DELETE FROM stock_ledger').run();
     db.prepare('DELETE FROM product_batches').run();
     db.prepare('DELETE FROM products').run();
     db.prepare('DELETE FROM suppliers').run();
@@ -340,5 +342,74 @@ describe('Post-Merge Audit Polish Verifications', () => {
     expect(batches).toHaveLength(1);
     expect(batches[0].batchNumber).toBe('BATCH-PUR-1');
     expect(batches[0].quantityCents).toBe(1000);
+  });
+
+  it('8. GET /api/mobile/pull exposes wholesaleBarcode and metadata.additionalBarcodes', async () => {
+    db.prepare(
+      `INSERT INTO products (id, name, barcode, wholesaleBarcode, buyPrice, buyPriceCents, sellPrice, sellPriceCents, shopStock, warehouseStock, metadata)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      80,
+      'قهوة دمج',
+      '800001',
+      '800002',
+      150,
+      15000,
+      200,
+      20000,
+      5,
+      0,
+      JSON.stringify({ additionalBarcodes: ['800003', ' 800004 '] })
+    );
+
+    const resPull = await fetch(`${baseUrl}/api/mobile/pull`, {
+      headers: { 'X-Test-Role': 'admin' },
+    });
+    expect(resPull.status).toBe(200);
+    const body = await resPull.json();
+    const pulled = body.data.products.find(p => p.id === 80);
+    expect(pulled).toBeDefined();
+    expect(pulled.wholesaleBarcode).toBe('800002');
+    expect(pulled.additionalBarcodes).toEqual(['800003', '800004']);
+    expect(pulled.metadata).toBeUndefined();
+  });
+
+  it('9. POST /api/checkout persists explicit debitCents/creditCents and customer cents columns', async () => {
+    db.prepare(
+      `INSERT INTO products (id, name, barcode, buyPrice, buyPriceCents, sellPrice, sellPriceCents, shopStock, warehouseStock, expiryBatches, metadata)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(90, 'سكر أبيض', '900090', 100, 10000, 150, 15000, 20, 0, '[]', '{}');
+    db.prepare(
+      `INSERT INTO customers (id, name, currentDebt, currentDebtCents, creditBalance, creditBalanceCents, creditLimit, creditLimitCents)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(90, 'زبون آجل', 0, 0, 0, 0, 50000, 5000000);
+
+    const resCheckout = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Test-Role': 'admin' },
+      body: JSON.stringify({
+        idempotencyKey: 'chk-cents-explicit-1',
+        customerId: 90,
+        paymentMethod: 'credit',
+        amountPaidCents: 0,
+        cart: [{ id: 90, name: 'سكر أبيض', qty: 2, price: 150 }],
+      }),
+    });
+    expect(resCheckout.status).toBe(200);
+    const out = await resCheckout.json();
+    const docId = out.document?.id || out.documentId;
+    expect(docId).toBeTruthy();
+    const ledgerRows = db
+      .prepare('SELECT debitCents, creditCents FROM ledger WHERE documentRef = ?')
+      .all(docId);
+    expect(ledgerRows.length).toBeGreaterThanOrEqual(4);
+    expect(
+      ledgerRows.every(r => Number.isInteger(r.debitCents) && Number.isInteger(r.creditCents))
+    ).toBe(true);
+    const cust = db
+      .prepare('SELECT currentDebtCents, creditBalanceCents FROM customers WHERE id = 90')
+      .get();
+    expect(cust.currentDebtCents).toBeGreaterThan(0);
+    expect(cust.creditBalanceCents).toBe(0);
   });
 });

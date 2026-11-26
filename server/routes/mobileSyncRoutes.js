@@ -685,13 +685,13 @@ router.get('/pull', (req, res) => {
       Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 2000) : 1000;
     const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
 
-    let products;
+    let rawProducts;
     if (since) {
-      products =
+      rawProducts =
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, updated_at
                  FROM products
                  WHERE (status IS NULL OR status != 'deleted')
                    AND ((updated_at > ?) OR (updated_at = ? AND id > ?))
@@ -701,7 +701,7 @@ router.get('/pull', (req, res) => {
               .all(since, since, lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, updated_at
                  FROM products
                  WHERE (status IS NULL OR status != 'deleted')
                    AND updated_at > ?
@@ -710,9 +710,9 @@ router.get('/pull', (req, res) => {
               )
               .all(since, limit);
     } else {
-      products = db
+      rawProducts = db
         .prepare(
-          `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+          `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, updated_at
            FROM products
            WHERE status IS NULL OR status != 'deleted'
            ORDER BY updated_at ASC, id ASC
@@ -720,6 +720,26 @@ router.get('/pull', (req, res) => {
         )
         .all(limit);
     }
+
+    const products = rawProducts.map(p => {
+      let additionalBarcodes = [];
+      try {
+        const meta =
+          p.metadata && typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata || {};
+        if (Array.isArray(meta.additionalBarcodes)) {
+          additionalBarcodes = meta.additionalBarcodes
+            .map(b => (typeof b === 'string' ? b.trim() : ''))
+            .filter(Boolean);
+        }
+      } catch {
+        /* ignore malformed metadata */
+      }
+      const { metadata: _ignoredMeta, ...rest } = p;
+      return {
+        ...rest,
+        ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
+      };
+    });
 
     const lastItem = products[products.length - 1];
     const hasMore = products.length === limit;

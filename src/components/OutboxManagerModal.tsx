@@ -77,6 +77,11 @@ function getStatusBadge(status: OutboxItem['status']) {
 
 export function OutboxManagerModal({ isOpen, onClose, lang = 'ar' }: OutboxManagerModalProps) {
   const [isSyncing, setIsSyncing] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    action: 'delete' | 'clear_quarantined' | 'clear_all';
+    itemId?: number;
+    message: string;
+  } | null>(null);
   const items = useLiveQuery(() => db.outbox.orderBy('createdAt').reverse().toArray(), [], []);
 
   if (!isOpen) return null;
@@ -107,66 +112,71 @@ export function OutboxManagerModal({ isOpen, onClose, lang = 'ar' }: OutboxManag
     }
   };
 
-  const handleDeleteItem = async (id?: number) => {
+  const handleDeleteItem = (id?: number) => {
     if (!id) return;
-    if (
-      !window.confirm(
+    setPendingConfirm({
+      action: 'delete',
+      itemId: id,
+      message:
         lang === 'ar'
           ? 'هل أنت متأكد من حذف هذه الحركة من الصندوق الصادر؟ لن يتم إرسالها للخادم.'
-          : 'Supprimer cette opération de la boîte d’envoi ?'
-      )
-    ) {
-      return;
-    }
-    try {
-      await deleteOutboxItem(id);
-      toast.success(lang === 'ar' ? 'تم حذف الحركة بنجاح' : 'Opération supprimée');
-    } catch {
-      toast.error(lang === 'ar' ? 'فشل الحذف' : 'Échec de suppression');
-    }
+          : 'Supprimer cette opération de la boîte d’envoi ?',
+    });
   };
 
-  const handleClearQuarantined = async () => {
-    if (
-      !window.confirm(
+  const handleClearQuarantined = () => {
+    setPendingConfirm({
+      action: 'clear_quarantined',
+      message:
         lang === 'ar'
           ? 'هل تريد مسح جميع الحركات المحجورة (الفاشلة نهائياً والمحظورة)؟'
-          : 'Effacer toutes les opérations bloquées/en quarantaine ?'
-      )
-    ) {
-      return;
-    }
-    try {
-      const cleared = await clearQuarantinedItems();
-      toast.success(
-        lang === 'ar'
-          ? `تم مسح ${cleared} حركات محجورة بنجاح`
-          : `${cleared} opération(s) effacée(s)`
-      );
-    } catch {
-      toast.error(lang === 'ar' ? 'فشل مسح الحركات' : 'Échec du nettoyage');
-    }
+          : 'Effacer toutes les opérations bloquées/en quarantaine ?',
+    });
   };
 
-  const handleClearAll = async () => {
-    if (
-      !window.confirm(
+  const handleClearAll = () => {
+    setPendingConfirm({
+      action: 'clear_all',
+      message:
         lang === 'ar'
           ? 'تحذير أمان: هذا الإجراء سيفرغ صندوق الصادر بالكامل ويحذف جميع العمليات غير المتزامنة. هل أنت متأكد تماماً؟'
-          : 'Attention: cela va vider toute la file d’attente. Confirmer ?'
-      )
-    ) {
-      return;
-    }
-    try {
-      const count = await clearAllOutboxItems();
-      toast.success(
-        lang === 'ar'
-          ? `تم تفريغ الصندوق بنجاح (${count} حركات)`
-          : `File vidée (${count} opérations)`
-      );
-    } catch {
-      toast.error(lang === 'ar' ? 'فشل تفريغ الصندوق' : 'Échec du vidage');
+          : 'Attention: cela va vider toute la file d’attente. Confirmer ?',
+    });
+  };
+
+  const executeConfirmedAction = async () => {
+    if (!pendingConfirm) return;
+    const current = pendingConfirm;
+    setPendingConfirm(null);
+    if (current.action === 'delete' && current.itemId) {
+      try {
+        await deleteOutboxItem(current.itemId);
+        toast.success(lang === 'ar' ? 'تم حذف الحركة بنجاح' : 'Opération supprimée');
+      } catch {
+        toast.error(lang === 'ar' ? 'فشل الحذف' : 'Échec de suppression');
+      }
+    } else if (current.action === 'clear_quarantined') {
+      try {
+        const cleared = await clearQuarantinedItems();
+        toast.success(
+          lang === 'ar'
+            ? `تم مسح ${cleared} حركات محجورة بنجاح`
+            : `${cleared} opération(s) effacée(s)`
+        );
+      } catch {
+        toast.error(lang === 'ar' ? 'فشل مسح الحركات' : 'Échec du nettoyage');
+      }
+    } else if (current.action === 'clear_all') {
+      try {
+        const count = await clearAllOutboxItems();
+        toast.success(
+          lang === 'ar'
+            ? `تم تفريغ الصندوق بنجاح (${count} حركات)`
+            : `File vidée (${count} opérations)`
+        );
+      } catch {
+        toast.error(lang === 'ar' ? 'فشل تفريغ الصندوق' : 'Échec du vidage');
+      }
     }
   };
 
@@ -245,6 +255,37 @@ export function OutboxManagerModal({ isOpen, onClose, lang = 'ar' }: OutboxManag
             </button>
           )}
         </div>
+
+        {/* Inline Confirmation Banner */}
+        {pendingConfirm && (
+          <div
+            role="alertdialog"
+            aria-label={lang === 'ar' ? 'تأكيد الإجراء' : 'Confirmation'}
+            className="px-6 py-3 bg-rose-50 dark:bg-rose-950/60 border-b border-rose-200 dark:border-rose-900 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2 text-xs font-bold text-rose-800 dark:text-rose-200">
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span>{pendingConfirm.message}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+              </button>
+              <button
+                type="button"
+                data-testid="outbox-confirm-action"
+                onClick={executeConfirmedAction}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white transition-colors"
+              >
+                {lang === 'ar' ? 'تأكيد الحذف' : 'Confirmer'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Content list */}
         <div className="p-6 overflow-y-auto space-y-3 flex-1">

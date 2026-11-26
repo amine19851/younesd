@@ -348,7 +348,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       throw restoreErr;
     }
 
-    // Restore companion attachments if present to active uploads path
+    // Restore companion attachments atomically with rollback if present
     const attDir = backupFilePath + '.attachments';
     if (fs.existsSync(attDir)) {
       const targetUploadsRoot =
@@ -356,15 +356,36 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
           ? path.join(dbDir, 'uploads')
           : path.join(__dirname, 'public', 'uploads');
       const targetAttDir = path.join(targetUploadsRoot, 'attachments');
-      if (!fs.existsSync(targetAttDir)) {
-        fs.mkdirSync(targetAttDir, { recursive: true });
-      }
-      const files = fs.readdirSync(attDir);
-      for (const f of files) {
-        const srcAttFile = path.join(attDir, f);
-        if (fs.statSync(srcAttFile).isFile()) {
-          fs.copyFileSync(srcAttFile, path.join(targetAttDir, f));
+      const attBackupDir = fs.existsSync(targetAttDir)
+        ? path.join(targetUploadsRoot, `attachments-pre-restore-${Date.now()}`)
+        : null;
+      try {
+        if (attBackupDir) {
+          fs.renameSync(targetAttDir, attBackupDir);
         }
+        fs.mkdirSync(targetAttDir, { recursive: true });
+        const files = fs.readdirSync(attDir);
+        for (const f of files) {
+          const srcAttFile = path.join(attDir, f);
+          if (fs.statSync(srcAttFile).isFile()) {
+            fs.copyFileSync(srcAttFile, path.join(targetAttDir, f));
+          }
+        }
+        if (attBackupDir && fs.existsSync(attBackupDir)) {
+          fs.rmSync(attBackupDir, { recursive: true, force: true });
+        }
+      } catch (attErr) {
+        try {
+          if (fs.existsSync(targetAttDir)) {
+            fs.rmSync(targetAttDir, { recursive: true, force: true });
+          }
+          if (attBackupDir && fs.existsSync(attBackupDir)) {
+            fs.renameSync(attBackupDir, targetAttDir);
+          }
+        } catch {
+          /* ignore attachments rollback failure */
+        }
+        throw attErr;
       }
     }
 
