@@ -132,8 +132,34 @@ export const createSettingsSlice: StateCreator<
     }
   },
 
-  // 2. Background Data: Load heavy histories, ledgers, and procurement documents
+  // 2. Background Data: Load heavy histories, ledgers, and procurement documents (bounded in RAM)
   loadBackgroundData: async () => {
+    const loadRecent = async <T>(
+      table:
+        | {
+            orderBy?: (idx: string) => {
+              reverse: () => { limit: (n: number) => { toArray: () => Promise<T[]> } };
+            };
+            toArray?: () => Promise<T[]>;
+          }
+        | undefined,
+      maxRows: number
+    ): Promise<T[]> => {
+      if (!table) return [];
+      try {
+        if (typeof table.orderBy === 'function') {
+          return await table.orderBy('date').reverse().limit(maxRows).toArray();
+        }
+      } catch {
+        // Fallback when date index is not ready or in mocked Dexie tables
+      }
+      if (typeof table.toArray === 'function') {
+        const rows = await table.toArray();
+        return rows.length > maxRows ? rows.slice(-maxRows).reverse() : rows;
+      }
+      return [];
+    };
+
     try {
       const [
         transactions,
@@ -148,9 +174,9 @@ export const createSettingsSlice: StateCreator<
         expenses,
         expenseTemplates,
       ] = await Promise.all([
-        db.transactions.toArray(),
-        db.ledger.toArray(),
-        db.documents.toArray(),
+        loadRecent(db.transactions as never, 1000),
+        loadRecent(db.ledger as never, 1000),
+        loadRecent(db.documents as never, 2000),
         db.suppliers.toArray(),
         db.purchase_orders.toArray(),
         db.supplier_invoices.toArray(),

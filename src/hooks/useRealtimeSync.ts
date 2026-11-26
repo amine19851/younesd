@@ -273,7 +273,17 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           if (prodDelta.items.length > 0 || prodDelta.deletedIds.length > 0) {
             await updateProductsDelta(prodDelta.items, prodDelta.deletedIds);
           }
-          if (prodDelta.serverTime) lastSyncCursor = prodDelta.serverTime;
+          const latestServerTime = [
+            prodDelta.serverTime,
+            suppDelta?.serverTime,
+            custDelta.serverTime,
+            docDelta?.serverTime,
+            ledDelta?.serverTime,
+          ]
+            .filter((t): t is string => Boolean(t && typeof t === 'string'))
+            .sort()
+            .pop();
+          if (latestServerTime) lastSyncCursor = latestServerTime;
           if (suppDelta && (suppDelta.items.length > 0 || suppDelta.deletedIds.length > 0)) {
             await mergeSuppliersDelta(suppDelta.items, suppDelta.deletedIds);
           }
@@ -460,7 +470,8 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     socket.on('documents_updated', async (allDocs?: ErpDocument[]) => {
       if (Array.isArray(allDocs)) {
-        await setDocuments(allDocs);
+        const { mergeWithPendingDocuments } = await import('../core/sync/pendingOverlay');
+        await setDocuments(await mergeWithPendingDocuments(allDocs));
         scheduleSyncTrigger();
       } else if (!isCashierOnly) {
         try {
@@ -472,7 +483,10 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           });
           if (res.ok) {
             const docs = (await res.json()) as ErpDocument[];
-            if (Array.isArray(docs)) await setDocuments(docs);
+            if (Array.isArray(docs)) {
+              const { mergeWithPendingDocuments } = await import('../core/sync/pendingOverlay');
+              await setDocuments(await mergeWithPendingDocuments(docs));
+            }
           }
         } catch {
           /* ignore */
@@ -565,7 +579,8 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
 
     socket.on('ledger_updated', async (updatedLedger?: LedgerEntry[]) => {
       if (Array.isArray(updatedLedger)) {
-        await setLedger(updatedLedger);
+        const { mergeWithPendingLedger } = await import('../core/sync/pendingOverlay');
+        await setLedger(await mergeWithPendingLedger(updatedLedger));
         scheduleSyncTrigger();
       } else if (userRole !== 'cashier') {
         try {
@@ -577,7 +592,10 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
           });
           if (res.ok) {
             const ledgerRows = (await res.json()) as LedgerEntry[];
-            if (Array.isArray(ledgerRows)) await setLedger(ledgerRows);
+            if (Array.isArray(ledgerRows)) {
+              const { mergeWithPendingLedger } = await import('../core/sync/pendingOverlay');
+              await setLedger(await mergeWithPendingLedger(ledgerRows));
+            }
           }
         } catch {
           /* ignore */

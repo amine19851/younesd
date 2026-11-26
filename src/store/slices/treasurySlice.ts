@@ -56,6 +56,11 @@ export const createTreasurySlice: StateCreator<
         if (idx !== -1) next[idx] = entry;
         else next.unshift(entry);
       }
+      next.sort(
+        (a, b) =>
+          String(b.date || '').localeCompare(String(a.date || '')) ||
+          String(b.id || '').localeCompare(String(a.id || ''))
+      );
       return { ledger: next.length > 1000 ? next.slice(0, 1000) : next };
     });
     await safeBulkPut(db.ledger, parsed, 'merging ledger delta to Dexie');

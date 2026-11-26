@@ -232,31 +232,35 @@ router.get('/sync/documents', requireAuth, requireRole('admin', 'manager'), (req
 // GET /api/sync/ledger?since=<ISO or empty>&limit=500&last_id=...
 router.get('/sync/ledger', requireAuth, requireRole('admin'), (req, res) => {
   try {
-    const since = (req.query.since || '').toString();
+    const since = (req.query.since || '').toString().trim();
     const lastId = (req.query.last_id || req.query.lastId || '').toString();
     const limit = resolveLimit(req.query.limit, 500, 2000);
     const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
     let rows;
 
     if (since) {
+      const sinceDay = since.slice(0, 10);
       if (lastId) {
         rows = db
           .prepare(
             `SELECT * FROM ledger
-             WHERE (date > ?) OR (date = ? AND id > ?)
+             WHERE (date > ?)
+                OR (date = ? AND id > ?)
+                OR (length(date) = 10 AND date >= ? AND id > ?)
              ORDER BY date ASC, id ASC
              LIMIT ?`
           )
-          .all(since, since, lastId, limit);
+          .all(since, since, lastId, sinceDay, lastId, limit);
       } else {
         rows = db
           .prepare(
             `SELECT * FROM ledger
              WHERE date > ?
+                OR (length(date) = 10 AND date >= ?)
              ORDER BY date ASC, id ASC
              LIMIT ?`
           )
-          .all(since, limit);
+          .all(since, sinceDay, limit);
       }
     } else {
       rows = db.prepare('SELECT * FROM ledger ORDER BY date ASC, id ASC LIMIT ?').all(limit);

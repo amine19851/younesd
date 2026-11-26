@@ -115,4 +115,20 @@ describe('syncEngine.ts', () => {
       })
     );
   });
+
+  it('deletes old temp keys from secondary Dexie tables when row id changes during reconcileIds', async () => {
+    (db.documents as unknown as { delete?: ReturnType<typeof vi.fn> }).delete = vi
+      .fn()
+      .mockResolvedValue(true);
+    (db.documents.toArray as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { id: 'tmp-doc-1', amount: 100 },
+    ]);
+
+    await syncEngine.reconcileIds({ 'tmp-doc-1': 'DOC-REAL-1' });
+
+    expect(
+      (db.documents as unknown as { delete: ReturnType<typeof vi.fn> }).delete
+    ).toHaveBeenCalledWith('tmp-doc-1');
+    expect(db.documents.put).toHaveBeenCalledWith(expect.objectContaining({ id: 'DOC-REAL-1' }));
+  });
 });

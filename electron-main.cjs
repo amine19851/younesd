@@ -191,6 +191,7 @@ async function createWindow() {
   const isDev = !app.isPackaged;
 
   if (isDev) {
+    await waitForServer(BACKEND_PORT, 20);
     mainWindow.loadURL('http://localhost:5173');
     mainWindow.webContents.openDevTools();
   } else {

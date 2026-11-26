@@ -1410,8 +1410,28 @@ export default function POSModule({
           if (!currentShift?.id || isShiftClosing) return;
           setIsShiftClosing(true);
           setShiftCloseError(null);
-          ShiftsAPI.closeShift(currentShift.id, cash)
-            .then(res => {
+          void (async () => {
+            try {
+              try {
+                const outboxMod = await import('../../../db/outbox');
+                if (typeof outboxMod.flushOutbox === 'function') {
+                  await outboxMod.flushOutbox();
+                }
+                if (typeof outboxMod.pendingCount === 'function') {
+                  const stillPending = await outboxMod.pendingCount();
+                  if (stillPending > 0) {
+                    const msg = `توجد ${stillPending} عمليات غير مزامنة في صندوق الإرسال. يرجى استعادة الاتصال أو مزامنتها قبل إغلاق الوردية لضمان دقة التقرير المالي (Z-Report).`;
+                    posSounds.playError();
+                    setShiftCloseError(msg);
+                    notify.error(msg);
+                    return;
+                  }
+                }
+              } catch {
+                // ignore if outbox is unavailable in restricted mocks
+              }
+
+              const res = await ShiftsAPI.closeShift(currentShift.id, cash);
               if (res?.success && res.zReport) {
                 posSounds.playSuccess();
                 setZReport(res.zReport as ZReportData);
@@ -1424,16 +1444,18 @@ export default function POSModule({
                 setShiftCloseError(errMsg);
                 notify.error('فشل إغلاق الوردية: ' + errMsg);
               }
-            })
-            .catch(err => {
+            } catch (err: unknown) {
               posSounds.playError();
-              const errMsg = String(err?.payload?.code || err?.message || 'فشل إغلاق الوردية');
+              const errObj = err as { payload?: { code?: unknown }; message?: unknown };
+              const errMsg = String(
+                errObj?.payload?.code || errObj?.message || 'فشل إغلاق الوردية'
+              );
               setShiftCloseError(errMsg);
               notify.error('فشل إغلاق الوردية: ' + errMsg);
-            })
-            .finally(() => {
+            } finally {
               setIsShiftClosing(false);
-            });
+            }
+          })();
         }}
       />
       <ZReportModal isOpen={!!zReport} onClose={() => setZReport(null)} zReport={zReport} />

@@ -82,4 +82,29 @@ describe('Treasury Balances API (Phase 2)', () => {
         res.body.balances.bank.balanceCents
     );
   });
+
+  it('includes 10-char YYYY-MM-DD same-day ledger entries in GET /api/sync/ledger cursor queries', async () => {
+    const insertLedger = db.prepare(
+      'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    insertLedger.run(
+      'test-trf-ymd-1',
+      '2026-11-26',
+      'expense',
+      1500,
+      0,
+      150000,
+      0,
+      '10-char expense entry',
+      'DOC-EXP-YMD-1'
+    );
+
+    const res = await request(app)
+      .get('/api/sync/ledger?since=2026-11-26%2000%3A00%3A01')
+      .set('x-test-role', 'admin');
+
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.ledger)).toBe(true);
+    expect(res.body.ledger.some(r => r.id === 'test-trf-ymd-1')).toBe(true);
+  });
 });

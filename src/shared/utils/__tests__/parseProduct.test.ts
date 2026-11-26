@@ -105,17 +105,33 @@ describe('parseProduct utils', () => {
     expect(parseCustomer({ currentDebtCents: 5000 })).toMatchObject({ debt: 50 });
   });
 
-  it('parseDocument parses correctly', () => {
+  it('parseDocument parses correctly and preserves object/string/array details', () => {
     expect(
       parseDocument({
         id: 'd1',
         amountCents: 50000,
         type: 'invoice',
+        details: JSON.stringify({ cart: [{ name: 'شاي', qty: 1 }], paymentMethod: 'cash' }),
       })
     ).toMatchObject({
       id: 'd1',
       amount: 500,
       type: 'invoice',
+      details: { cart: [{ name: 'شاي', qty: 1 }], paymentMethod: 'cash' },
+    });
+
+    expect(
+      parseDocument({
+        id: 'd2',
+        amount: 2000,
+        type: 'safe_deposit',
+        details: 'توريد نقدية للخزينة',
+      })
+    ).toMatchObject({
+      id: 'd2',
+      amount: 2000,
+      amountCents: 200000,
+      details: 'توريد نقدية للخزينة',
     });
   });
 

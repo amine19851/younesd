@@ -26,11 +26,16 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
   const documents = useStore((state: AppState) => state.documents);
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
+  const lastSyncTimestamp = useStore((state: AppState) => state.lastSyncTimestamp);
 
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [filterPeriod, setFilterPeriod] = useState<'all' | 'today' | 'week' | 'month'>('all');
   const [filterType, setFilterType] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [pendingOutboxState, setPendingOutboxState] = useState<{
+    available: boolean;
+    refs: Set<string>;
+  }>({ available: false, refs: new Set() });
   const [serverBalances, setServerBalances] = useState<{
     cashBalance: number;
     safeBalance: number;
@@ -38,8 +43,18 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
     totalLiquidity: number;
   } | null>(null);
 
+  const refreshPendingRefs = useCallback(async () => {
+    try {
+      const { getPendingOutboxRefs } = await import('../../core/sync/pendingOverlay');
+      const res = await getPendingOutboxRefs();
+      setPendingOutboxState(res);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const fetchBalances = useCallback(() => {
-    void apiFetch<{
+    return apiFetch<{
       success: boolean;
       balances: {
         cash: { balance: number; balanceCents: number };
@@ -64,63 +79,62 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
 
   useEffect(() => {
     let active = true;
-    void apiFetch<{
-      success: boolean;
-      balances: {
-        cash: { balance: number; balanceCents: number };
-        safe: { balance: number; balanceCents: number };
-        bank: { balance: number; balanceCents: number };
-      };
-      totalLiquidity: number;
-      totalLiquidityCents: number;
-    }>('/api/treasury/balances')
-      .then(res => {
-        if (active && res?.success && res.balances) {
-          setServerBalances({
-            cashBalance: res.balances.cash?.balance ?? 0,
-            safeBalance: res.balances.safe?.balance ?? 0,
-            bankBalance: res.balances.bank?.balance ?? 0,
-            totalLiquidity: res.totalLiquidity ?? 0,
-          });
-        }
-      })
-      .catch(() => {});
+    const syncAll = () => {
+      if (!active) return;
+      void fetchBalances();
+      void import('../../core/sync/pendingOverlay')
+        .then(mod => mod.getPendingOutboxRefs())
+        .then(res => {
+          if (active) setPendingOutboxState(res);
+        })
+        .catch(() => {});
+    };
+    syncAll();
 
+    const handleRealtimeRefresh = () => syncAll();
+    window.addEventListener('superpos:outbox-flushed', handleRealtimeRefresh);
+    window.addEventListener('invoice-cancelled', handleRealtimeRefresh);
     return () => {
       active = false;
+      window.removeEventListener('superpos:outbox-flushed', handleRealtimeRefresh);
+      window.removeEventListener('invoice-cancelled', handleRealtimeRefresh);
     };
-  }, []);
+  }, [fetchBalances, lastSyncTimestamp, ledger.length]);
 
-  // 1. Calculate balances: Prefer authoritative server totals, adjusting optimistically for any local unsynced entries
+  // 1. Calculate balances: Prefer authoritative server totals + ONLY entries genuinely pending in outbox
   const { cashBalance, safeBalance, bankBalance, totalLiquidity } = useMemo(() => {
     if (serverBalances) {
       let localUnsyncedCashCents = 0;
       let localUnsyncedSafeCents = 0;
       let localUnsyncedBankCents = 0;
 
-      ledger.forEach((entry: LedgerEntry) => {
-        const idStr = String(entry.id || '');
-        const docRefStr = String(entry.documentRef || '');
-        const isTemporary = idStr.includes('tmp_') || docRefStr.includes('tmp_');
-        if (!isTemporary) return;
+      if (pendingOutboxState.available && pendingOutboxState.refs.size > 0) {
+        ledger.forEach((entry: LedgerEntry) => {
+          const idStr = String(entry.id || '');
+          const docRefStr = String(entry.documentRef || '');
+          const isPending =
+            pendingOutboxState.refs.has(idStr) || pendingOutboxState.refs.has(docRefStr);
+          if (!isPending) return;
 
-        const acc = (entry.account || '').toLowerCase();
-        const debitCents =
-          typeof entry.debitCents === 'number'
-            ? entry.debitCents
-            : toCents(Number(entry.debit) || 0);
-        const creditCents =
-          typeof entry.creditCents === 'number'
-            ? entry.creditCents
-            : toCents(Number(entry.credit) || 0);
-        const netMovement = subCents(debitCents, creditCents);
+          const acc = (entry.account || '').toLowerCase();
+          const debitCents =
+            typeof entry.debitCents === 'number'
+              ? entry.debitCents
+              : toCents(Number(entry.debit) || 0);
+          const creditCents =
+            typeof entry.creditCents === 'number'
+              ? entry.creditCents
+              : toCents(Number(entry.credit) || 0);
+          const netMovement = subCents(debitCents, creditCents);
 
-        if (acc === 'cash') localUnsyncedCashCents = addCents(localUnsyncedCashCents, netMovement);
-        else if (acc === 'safe')
-          localUnsyncedSafeCents = addCents(localUnsyncedSafeCents, netMovement);
-        else if (acc === 'bank')
-          localUnsyncedBankCents = addCents(localUnsyncedBankCents, netMovement);
-      });
+          if (acc === 'cash')
+            localUnsyncedCashCents = addCents(localUnsyncedCashCents, netMovement);
+          else if (acc === 'safe')
+            localUnsyncedSafeCents = addCents(localUnsyncedSafeCents, netMovement);
+          else if (acc === 'bank')
+            localUnsyncedBankCents = addCents(localUnsyncedBankCents, netMovement);
+        });
+      }
 
       const cash = serverBalances.cashBalance + fromCents(localUnsyncedCashCents);
       const safe = serverBalances.safeBalance + fromCents(localUnsyncedSafeCents);
@@ -168,7 +182,7 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       bankBalance: bank,
       totalLiquidity: cash + safe + bank,
     };
-  }, [ledger, serverBalances]);
+  }, [ledger, serverBalances, pendingOutboxState]);
 
   // 2. Filter treasury documents
   const allTreasuryDocs = useMemo(() => {
@@ -298,7 +312,7 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
       await setDocuments([newDoc, ...documents]);
       await setLedger([...newEntries, ...ledger]);
 
-      void enqueue({
+      await enqueue({
         endpoint: '/api/documents/deposit',
         method: 'POST',
         payload: {
@@ -309,7 +323,17 @@ export default function Treasury({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
         idempotencyKey: docId,
       });
 
-      void fetchBalances();
+      await refreshPendingRefs();
+      try {
+        const outboxMod = await import('../../db/outbox');
+        if (typeof outboxMod.flushOutbox === 'function') {
+          await outboxMod.flushOutbox();
+        }
+      } catch {
+        /* ignore in partial test mocks */
+      }
+      await fetchBalances();
+      await refreshPendingRefs();
 
       notify.success('تم تسجيل التحويل المالي وتحديث دفاتر الأستاذ بنجاح.');
     } catch (err) {
