@@ -184,20 +184,29 @@ describe('Phase 1 Audit Enhancements (Security, Restore, AI Quota, Attachments, 
       const resJpg = await fetch(`${baseUrl}/api/ocr/attachments/att-jpg-1/file`, {
         headers: { 'X-Test-Role': 'admin' },
       });
-      expect(resJpg.status).toBe(200);
-      expect(resJpg.headers.get('x-content-type-options')).toBe('nosniff');
-      expect(resJpg.headers.get('content-disposition')).toContain('inline;');
+      try {
+        expect(resJpg.status).toBe(200);
+        expect(resJpg.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(resJpg.headers.get('content-disposition')).toContain('inline;');
 
-      const resSvg = await fetch(`${baseUrl}/api/ocr/attachments/att-svg-1/file`, {
-        headers: { 'X-Test-Role': 'admin' },
-      });
-      expect(resSvg.status).toBe(200);
-      expect(resSvg.headers.get('content-disposition')).toContain('attachment;');
+        const resSvg = await fetch(`${baseUrl}/api/ocr/attachments/att-svg-1/file`, {
+          headers: { 'X-Test-Role': 'admin' },
+        });
+        expect(resSvg.status).toBe(200);
+        expect(resSvg.headers.get('content-disposition')).toContain('attachment;');
 
-      const resEvil = await fetch(`${baseUrl}/api/ocr/attachments/att-evil-1/file`, {
-        headers: { 'X-Test-Role': 'admin' },
-      });
-      expect(resEvil.status).toBe(403);
+        const resEvil = await fetch(`${baseUrl}/api/ocr/attachments/att-evil-1/file`, {
+          headers: { 'X-Test-Role': 'admin' },
+        });
+        expect(resEvil.status).toBe(403);
+      } finally {
+        try {
+          fs.rmSync(jpgPath, { force: true });
+          fs.rmSync(svgPath, { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
     });
   });
 
