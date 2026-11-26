@@ -200,10 +200,15 @@ export function HourlySalesDistributionChart({
           <div className="h-60 w-full" dir="ltr">
             <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
               <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="hourLabel" tick={{ fontSize: 10 }} />
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke="#94a3b8"
+                  strokeOpacity={0.22}
+                />
+                <XAxis dataKey="hourLabel" tick={{ fontSize: 10, fill: '#64748b' }} />
                 <YAxis
-                  tick={{ fontSize: 10 }}
+                  tick={{ fontSize: 10, fill: '#64748b' }}
                   tickFormatter={(v: number) =>
                     metric === 'revenue'
                       ? v >= 1000
@@ -214,6 +219,8 @@ export function HourlySalesDistributionChart({
                 />
                 <Tooltip
                   contentStyle={{
+                    backgroundColor: '#ffffff',
+                    color: '#0f172a',
                     borderRadius: '12px',
                     border: 'none',
                     boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',

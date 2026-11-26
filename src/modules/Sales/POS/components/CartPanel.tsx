@@ -192,7 +192,7 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'تقليل الوزن (0.1 كغ)' : 'تقليل الكمية'}
             aria-label={`تقليل كمية ${item.name}`}
-            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-600 active:scale-95 transition-all"
+            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950/50 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 active:scale-95 transition-all"
           >
             {(item.isScale ? Math.abs(item.qty) <= 0.1 : Math.abs(itemQty) <= 1) ? (
               <Trash2 size={14} />
@@ -207,7 +207,7 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'تعديل الوزن يدوياً' : 'تعديل الكمية يدوياً'}
             aria-label={`تعديل كمية ${item.name} يدوياً`}
-            className="font-mono tabular-nums font-black text-slate-900 hover:text-indigo-600 hover:underline min-w-[28px] sm:min-w-[32px] text-center text-xs sm:text-sm px-1 py-1"
+            className="font-mono tabular-nums font-black text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline min-w-[28px] sm:min-w-[32px] text-center text-xs sm:text-sm px-1 py-1"
           >
             {item.isScale
               ? Math.abs(item.qty) < 1
@@ -229,7 +229,7 @@ const CartItemRow = React.memo(
             }}
             title={item.isScale ? 'زيادة الوزن (0.1 كغ)' : 'زيادة الكمية'}
             aria-label={`زيادة كمية ${item.name}`}
-            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 active:scale-95 transition-all"
+            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 active:scale-95 transition-all"
           >
             <Plus size={14} />
           </button>
@@ -239,7 +239,7 @@ const CartItemRow = React.memo(
         <div className="w-20 sm:w-24 shrink-0 text-left pl-1">
           <span
             className={`font-mono tabular-nums font-black text-sm sm:text-base ${
-              isNegative ? 'text-red-600' : 'text-slate-900'
+              isNegative ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-slate-100'
             }`}
           >
             {formatDZDPlain(Math.abs(lineTotal))}
@@ -609,11 +609,13 @@ export const CartPanel: React.FC<CartPanelProps> = ({
           disabled={isEmpty}
           title="تعليق السلة الحالية (F8)"
           aria-label="تعليق السلة الحالية (F8)"
-          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 py-1 rounded border border-amber-200/70 disabled:opacity-40 transition-colors"
+          className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 py-1 rounded border border-amber-200/70 dark:border-amber-800/60 disabled:opacity-40 transition-colors"
         >
           <PauseCircle size={12} />
           <span>تعليق</span>
-          <kbd className="text-[9px] font-mono bg-white/80 px-1 rounded text-amber-800">F8</kbd>
+          <kbd className="text-[9px] font-mono bg-white/80 dark:bg-slate-800 px-1 rounded text-amber-800 dark:text-amber-300">
+            F8
+          </kbd>
         </button>
 
         <button
@@ -635,7 +637,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
             onClick={() => setGlobalDiscount(0)}
             title="إلغاء الخصم"
             aria-label="إلغاء الخصم"
-            className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 py-1 rounded border border-emerald-200/70 transition-colors"
+            className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 py-1 rounded border border-emerald-200/70 dark:border-emerald-800/60 transition-colors"
           >
             <Tag size={12} />
             <span>-{formatDZDPlain(globalDiscount)}</span>
@@ -647,11 +649,13 @@ export const CartPanel: React.FC<CartPanelProps> = ({
             disabled={isEmpty}
             title="إضافة خصم على الفاتورة (F6)"
             aria-label="إضافة خصم على الفاتورة (F6)"
-            className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 py-1 rounded border border-indigo-200/70 disabled:opacity-40 transition-colors"
+            className="flex-1 flex items-center justify-center gap-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 py-1 rounded border border-indigo-200/70 dark:border-indigo-800/60 disabled:opacity-40 transition-colors"
           >
             <Tag size={12} />
             <span>خصم</span>
-            <kbd className="text-[9px] font-mono bg-white/80 px-1 rounded text-indigo-800">F6</kbd>
+            <kbd className="text-[9px] font-mono bg-white/80 dark:bg-slate-800 px-1 rounded text-indigo-800 dark:text-indigo-300">
+              F6
+            </kbd>
           </button>
         )}
       </div>

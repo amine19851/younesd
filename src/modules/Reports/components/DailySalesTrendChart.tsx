@@ -106,16 +106,23 @@ export function DailySalesTrendChart({ documents, isLoading }: DailySalesTrendCh
                   <stop offset="95%" stopColor="#6366f1" stopOpacity={0.0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="displayDate" tick={{ fontSize: 11 }} />
+              <CartesianGrid
+                strokeDasharray="3 3"
+                vertical={false}
+                stroke="#94a3b8"
+                strokeOpacity={0.22}
+              />
+              <XAxis dataKey="displayDate" tick={{ fontSize: 11, fill: '#64748b' }} />
               <YAxis
-                tick={{ fontSize: 11 }}
+                tick={{ fontSize: 11, fill: '#64748b' }}
                 tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : `${v}`)}
               />
               <Tooltip
                 formatter={(value: unknown) => [formatDZD(Number(value || 0)), 'صافي المبيعات']}
                 labelFormatter={(label: React.ReactNode) => `التاريخ: ${String(label ?? '')}`}
                 contentStyle={{
+                  backgroundColor: '#ffffff',
+                  color: '#0f172a',
                   borderRadius: '12px',
                   border: 'none',
                   boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',

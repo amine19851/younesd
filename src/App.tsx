@@ -510,7 +510,7 @@ function App() {
     return (
       <Suspense
         fallback={
-          <div className="h-screen bg-slate-50 flex items-center justify-center">
+          <div className="h-screen bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 flex items-center justify-center">
             جاري التحميل...
           </div>
         }
@@ -616,7 +616,7 @@ function App() {
 
   if (!sessionInitialized) {
     return (
-      <div className="h-[100dvh] flex flex-col items-center justify-center bg-slate-50 text-slate-500">
+      <div className="h-[100dvh] flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400">
         <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
       </div>
     );
@@ -644,7 +644,7 @@ function App() {
     <ErrorBoundary>
       {(user.role?.name === 'admin' || user.role?.name === 'manager') && <DataDoctor />}
       <CommandPalette />
-      <div className="relative min-h-screen bg-slate-50 text-slate-800">
+      <div className="relative min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
         <Layout
           onLogout={() => {
             setLastEnteredPin('');
@@ -657,7 +657,7 @@ function App() {
         >
           <Suspense
             fallback={
-              <div className="h-[100dvh] flex flex-col items-center justify-center bg-white/60 backdrop-blur-md text-slate-500">
+              <div className="h-[100dvh] flex flex-col items-center justify-center bg-white/60 dark:bg-slate-950/80 backdrop-blur-md text-slate-500 dark:text-slate-400">
                 <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
                 <p className="font-bold text-sm">جاري تحميل الواجهة...</p>
               </div>

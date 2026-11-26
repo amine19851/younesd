@@ -209,8 +209,9 @@ const { db } = require('./db');
 {
   const defaults = [
     { key: 'geminiApiKey', value: process.env.GEMINI_API_KEY || '' },
-    { key: 'geminiModel', value: 'gemini-flash-latest' },
+    { key: 'geminiModel', value: 'gemini-3.8-flash' },
     { key: 'geminiTemperature', value: '0.2' },
+    { key: 'autoBackupLocal', value: 'true' },
     {
       key: 'geminiPrompt',
       value: 'قم بقراءة هذه الفاتورة واستخراج المنتجات والأسعار في شكل مصفوفة JSON.',

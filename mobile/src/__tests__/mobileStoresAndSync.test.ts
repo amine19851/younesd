@@ -110,6 +110,19 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(remaining).toHaveLength(1);
       expect(remaining[0]?.barcode).toBe('CCC');
     });
+
+    it('re-queues a previously synced item with fresh event id when quantity is edited', () => {
+      const store = useInventoryStore.getState();
+      store.addItem('613000999', 2);
+      const originalId = useInventoryStore.getState().scannedItems[0]!.id;
+      store.markAsSynced([originalId]);
+
+      useInventoryStore.getState().updateQuantity(originalId, 5);
+      const updated = useInventoryStore.getState().scannedItems[0]!;
+      expect(updated.quantity).toBe(5);
+      expect(updated.isSynced).toBe(false);
+      expect(updated.id).not.toBe(originalId);
+    });
   });
 
   describe('useCatalogStore', () => {
@@ -118,6 +131,7 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
         {
           id: 1,
           barcode: ' 613000111 ',
+          wholesaleBarcode: ' 613000112 ',
           name: 'حليب كانديا',
           sellPriceCents: 15000,
           category: 'ألبان',
@@ -127,6 +141,7 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       const found = useCatalogStore.getState().findProduct('613000111');
       expect(found?.name).toBe('حليب كانديا');
       expect(found?.sellPriceCents).toBe(15000);
+      expect(useCatalogStore.getState().findProduct('613000112')?.name).toBe('حليب كانديا');
       expect(useCatalogStore.getState().findProduct('UNKNOWN')).toBeUndefined();
     });
 
@@ -265,6 +280,26 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
 
       const bodyArg = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body));
       expect(bodyArg.events[0].created_at).toBe(Math.floor(Date.parse(oldScanIso) / 1000));
+    });
+
+    it('returns explicit failure result on HTTP error or unconfigured state without marking synced', async () => {
+      const unconfigured = await pushUnsyncedItems();
+      expect(unconfigured.ok).toBe(false);
+      expect(unconfigured.error).toBeTruthy();
+
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'mobile-secret-tok',
+        deviceId: 'scanner-1',
+      });
+      useInventoryStore.getState().addItem('123456', 4);
+
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+      const failRes = await pushUnsyncedItems();
+      expect(failRes.ok).toBe(false);
+      expect(failRes.syncedCount).toBe(0);
+      expect(failRes.error).toContain('503');
+      expect(useInventoryStore.getState().scannedItems[0]?.isSynced).toBe(false);
     });
 
     it('sends live barcode scans and handles found, unknown, unconfigured and network error states', async () => {

@@ -384,7 +384,7 @@ export function ProductList({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-white p-4 rounded-xl shadow-sm border border-slate-100">
+      <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800">
         <div className="flex flex-1 items-center gap-4 w-full">
           <div className="flex items-center gap-2 flex-1 max-w-md">
             <div className="relative flex-1">
@@ -392,7 +392,7 @@ export function ProductList({
               <input
                 type="text"
                 placeholder="البحث بالاسم، الباركود، التصنيف..."
-                className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-800 placeholder-slate-400 transition-all"
+                className="w-full pl-10 pr-10 py-2.5 bg-slate-50 dark:bg-slate-800 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 transition-all"
                 value={search}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                   setSearch(e.target.value);
@@ -405,7 +405,7 @@ export function ProductList({
                     setSearch('');
                     setCurrentPage(1);
                   }}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-200 transition-colors"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
                   title="مسح البحث"
                 >
                   <X className="w-4 h-4" />
@@ -416,7 +416,7 @@ export function ProductList({
               type="button"
               onClick={() => setIsCameraScannerOpen(true)}
               title="مسح الباركود عبر كاميرا الجهاز"
-              className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-indigo-600 rounded-xl border border-slate-200/60 transition-colors shrink-0"
+              className="p-2.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-xl border border-slate-200/60 dark:border-slate-700 transition-colors shrink-0"
             >
               <Camera className="w-5 h-5" />
             </button>
@@ -425,7 +425,7 @@ export function ProductList({
           <div className="relative">
             <Filter className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
             <select
-              className="pl-4 pr-10 py-2.5 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-700 font-medium appearance-none cursor-pointer"
+              className="pl-4 pr-10 py-2.5 bg-slate-50 dark:bg-slate-800 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 text-slate-700 dark:text-slate-200 font-medium appearance-none cursor-pointer"
               value={filterCategory}
               onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
                 setFilterCategory(e.target.value);
@@ -440,7 +440,7 @@ export function ProductList({
             </select>
           </div>
           {search && (
-            <div className="text-sm font-medium text-slate-600 bg-indigo-50 px-3 py-2 rounded-xl border border-indigo-100 whitespace-nowrap">
+            <div className="text-sm font-medium text-slate-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 px-3 py-2 rounded-xl border border-indigo-100 dark:border-indigo-900/60 whitespace-nowrap">
               {filteredProducts.length} نتيجة
             </div>
           )}
@@ -449,24 +449,24 @@ export function ProductList({
         <div className="flex items-center gap-2">
           <button
             onClick={() => exportProductsToCSV(filteredProducts, 'superpos_products.csv')}
-            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 rounded-xl text-xs font-bold transition-colors shadow-xs"
+            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl text-xs font-bold transition-colors shadow-xs"
             title="تصدير القائمة الحالية إلى ملف Excel / CSV"
           >
             <Download className="w-4 h-4" />
             <span>تصدير CSV</span>
           </button>
 
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
             <button
               onClick={() => setViewMode('table')}
-              className={`p-2 rounded-lg flex items-center gap-2 transition-colors ${viewMode === 'table' ? 'bg-white shadow-sm text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
+              className={`p-2 rounded-lg flex items-center gap-2 transition-colors ${viewMode === 'table' ? 'bg-white dark:bg-slate-700 shadow-sm text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
               title="عرض الجدول"
             >
               <ListIcon className="w-4 h-4" />
             </button>
             <button
               onClick={() => setViewMode('grid')}
-              className={`p-2 rounded-lg flex items-center gap-2 transition-colors ${viewMode === 'grid' ? 'bg-white shadow-sm text-indigo-600' : 'text-slate-500 hover:text-slate-700'}`}
+              className={`p-2 rounded-lg flex items-center gap-2 transition-colors ${viewMode === 'grid' ? 'bg-white dark:bg-slate-700 shadow-sm text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
               title="عرض الشبكة"
             >
               <LayoutGrid className="w-4 h-4" />
@@ -476,7 +476,7 @@ export function ProductList({
       </div>
 
       {statusFilter === 'low' && (
-        <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl flex items-center justify-between shadow-xs">
+        <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-200 px-4 py-3 rounded-xl flex items-center justify-between shadow-xs">
           <div className="flex items-center gap-2">
             <span className="font-bold">تصفية نشطة:</span>
             <span>عرض المنتجات ذات المخزون المنخفض فقط ({filteredProducts.length} منتج)</span>
@@ -493,7 +493,7 @@ export function ProductList({
       )}
 
       {statusFilter === 'out' && (
-        <div className="bg-slate-100 border border-slate-300 text-slate-800 px-4 py-3 rounded-xl flex items-center justify-between shadow-xs">
+        <div className="bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 px-4 py-3 rounded-xl flex items-center justify-between shadow-xs">
           <div className="flex items-center gap-2">
             <span className="font-bold">تصفية نشطة:</span>
             <span>عرض المنتجات منعدمة الرصيد تماماً (رصيد 0) ({filteredProducts.length} منتج)</span>
@@ -501,7 +501,7 @@ export function ProductList({
           {onClearStatusFilter && (
             <button
               onClick={onClearStatusFilter}
-              className="text-xs bg-slate-700 hover:bg-slate-800 text-white font-bold px-3 py-1.5 rounded-lg transition-colors"
+              className="text-xs bg-slate-700 hover:bg-slate-600 text-white font-bold px-3 py-1.5 rounded-lg transition-colors"
             >
               عرض كافة المنتجات
             </button>
@@ -510,144 +510,146 @@ export function ProductList({
       )}
 
       {/* Content */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden">
         {viewMode === 'table' ? (
           <div className="overflow-x-auto">
             <table className="w-full text-right whitespace-nowrap">
-              <thead className="bg-slate-50 border-b border-slate-200">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800">
                 <tr>
                   <th
                     onClick={() => handleSort('name')}
-                    className="p-4 text-slate-500 font-semibold text-sm cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
                     title="ترتيب حسب الاسم"
                   >
                     <div className="flex items-center gap-1.5">
                       <span>المنتج</span>
                       {sortField === 'name' ? (
-                        <span className="text-indigo-600 font-bold">
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                           {sortOrder === 'asc' ? '↑' : '↓'}
                         </span>
                       ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
                       )}
                     </div>
                   </th>
                   <th
                     onClick={() => handleSort('barcode')}
-                    className="p-4 text-slate-500 font-semibold text-sm cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
                     title="ترتيب حسب الباركود"
                   >
                     <div className="flex items-center gap-1.5">
                       <span>الباركود</span>
                       {sortField === 'barcode' ? (
-                        <span className="text-indigo-600 font-bold">
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                           {sortOrder === 'asc' ? '↑' : '↓'}
                         </span>
                       ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
                       )}
                     </div>
                   </th>
                   <th
                     onClick={() => handleSort('shopStock')}
-                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
                     title="ترتيب حسب مخزون المحل"
                   >
                     <div className="flex items-center justify-center gap-1.5">
                       <span>المحل</span>
                       {sortField === 'shopStock' ? (
-                        <span className="text-indigo-600 font-bold">
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                           {sortOrder === 'asc' ? '↑' : '↓'}
                         </span>
                       ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
                       )}
                     </div>
                   </th>
                   <th
                     onClick={() => handleSort('warehouseStock')}
-                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
                     title="ترتيب حسب مخزون المستودع"
                   >
                     <div className="flex items-center justify-center gap-1.5">
                       <span>المستودع</span>
                       {sortField === 'warehouseStock' ? (
-                        <span className="text-indigo-600 font-bold">
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                           {sortOrder === 'asc' ? '↑' : '↓'}
                         </span>
                       ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
                       )}
                     </div>
                   </th>
                   <th
                     onClick={() => handleSort('totalStock')}
-                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
                     title="ترتيب حسب المخزون الإجمالي"
                   >
                     <div className="flex items-center justify-center gap-1.5">
                       <span>الإجمالي</span>
                       {sortField === 'totalStock' ? (
-                        <span className="text-indigo-600 font-bold">
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                           {sortOrder === 'asc' ? '↑' : '↓'}
                         </span>
                       ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
                       )}
                     </div>
                   </th>
                   <th
                     onClick={() => handleSort('buyPrice')}
-                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
                     title="ترتيب حسب سعر التكلفة"
                   >
                     <div className="flex items-center justify-center gap-1.5">
                       <span>الشراء (دج)</span>
                       {sortField === 'buyPrice' ? (
-                        <span className="text-indigo-600 font-bold">
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                           {sortOrder === 'asc' ? '↑' : '↓'}
                         </span>
                       ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
                       )}
                     </div>
                   </th>
                   <th
                     onClick={() => handleSort('wholesalePrice')}
-                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
                     title="ترتيب حسب سعر الجملة"
                   >
                     <div className="flex items-center justify-center gap-1.5">
                       <span>الجملة (دج)</span>
                       {sortField === 'wholesalePrice' ? (
-                        <span className="text-indigo-600 font-bold">
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                           {sortOrder === 'asc' ? '↑' : '↓'}
                         </span>
                       ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
                       )}
                     </div>
                   </th>
                   <th
                     onClick={() => handleSort('sellPrice')}
-                    className="p-4 text-slate-500 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                    className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors select-none"
                     title="ترتيب حسب سعر البيع"
                   >
                     <div className="flex items-center justify-center gap-1.5">
                       <span>البيع (دج)</span>
                       {sortField === 'sellPrice' ? (
-                        <span className="text-indigo-600 font-bold">
+                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                           {sortOrder === 'asc' ? '↑' : '↓'}
                         </span>
                       ) : (
-                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 opacity-60" />
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 opacity-60" />
                       )}
                     </div>
                   </th>
-                  <th className="p-4 text-slate-500 font-semibold text-sm text-center">إجراءات</th>
+                  <th className="p-4 text-slate-500 dark:text-slate-400 font-semibold text-sm text-center">
+                    إجراءات
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 <AnimatePresence>
                   {paginatedProducts.map((p: Product, rowIdx: number) => (
                     <motion.tr
@@ -655,7 +657,7 @@ export function ProductList({
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
-                      className="hover:bg-slate-50/80 transition-colors group"
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors group"
                     >
                       <td className="p-4">
                         <div className="flex items-center gap-3">
@@ -663,18 +665,18 @@ export function ProductList({
                             <img
                               src={getAssetUrl(p.imageUrl)}
                               alt={p.name}
-                              className="w-10 h-10 rounded-lg object-contain p-0.5 bg-white shadow-sm border border-slate-200"
+                              className="w-10 h-10 rounded-lg object-contain p-0.5 bg-white dark:bg-slate-800 shadow-sm border border-slate-200 dark:border-slate-700"
                             />
                           ) : (
-                            <div className="w-10 h-10 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-500 font-bold border border-indigo-100">
+                            <div className="w-10 h-10 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center text-indigo-500 dark:text-indigo-400 font-bold border border-indigo-100 dark:border-indigo-900/60">
                               {p.name.substring(0, 2)}
                             </div>
                           )}
                           <div>
-                            <p className="font-bold text-slate-800">{p.name}</p>
-                            <div className="flex items-center gap-2 text-xs text-slate-500">
+                            <p className="font-bold text-slate-800 dark:text-slate-100">{p.name}</p>
+                            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                               <span>{p.category}</span>
-                              <span className="w-1 h-1 rounded-full bg-slate-300"></span>
+                              <span className="w-1 h-1 rounded-full bg-slate-300 dark:bg-slate-600"></span>
                               <span>
                                 الكرتون: {p.unitsPerPack || 1}{' '}
                                 {p.unitType === 'weight' ? 'كغ' : 'حبة'}
@@ -683,16 +685,18 @@ export function ProductList({
                           </div>
                         </div>
                       </td>
-                      <td className="p-4 text-slate-600 font-mono text-sm">{p.barcode}</td>
+                      <td className="p-4 text-slate-600 dark:text-slate-300 font-mono text-sm">
+                        {p.barcode}
+                      </td>
                       <td className="p-4 text-center">{renderStockCell(p, 'shopStock')}</td>
                       <td className="p-4 text-center">{renderStockCell(p, 'warehouseStock')}</td>
                       <td className="p-4 text-center font-bold">
                         {(p.shopStock || 0) + (p.warehouseStock || 0) <= 0 ? (
-                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-black border border-slate-200">
+                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-black border border-slate-200 dark:border-slate-700">
                             0 (منعدم)
                           </span>
                         ) : (
-                          <span className="text-slate-700">
+                          <span className="text-slate-700 dark:text-slate-200">
                             {(p.shopStock || 0) + (p.warehouseStock || 0)}
                           </span>
                         )}
@@ -704,7 +708,7 @@ export function ProductList({
                         <div className="flex items-center justify-center gap-1 opacity-80 hover:opacity-100 group-hover:opacity-100 transition-opacity">
                           <button
                             onClick={() => onEditProduct(p.id)}
-                            className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg flex items-center gap-1"
+                            className="p-1.5 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg flex items-center gap-1"
                             title="تعديل"
                           >
                             <Edit className="w-4 h-4" />
@@ -712,7 +716,7 @@ export function ProductList({
                           {onPrintLabel && (
                             <button
                               onClick={() => onPrintLabel(p)}
-                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg flex items-center gap-1"
+                              className="p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-lg flex items-center gap-1"
                               title="طباعة ملصق الرف (Étiquette)"
                               aria-label={`طباعة ملصق ${p.name}`}
                             >
@@ -725,14 +729,14 @@ export function ProductList({
                                 e.stopPropagation();
                                 setOpenMenuId(openMenuId === p.id ? null : p.id);
                               }}
-                              className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg"
+                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
                               title="المزيد من الإجراءات"
                             >
                               <MoreVertical className="w-4 h-4" />
                             </button>
                             {openMenuId === p.id && (
                               <div
-                                className={`absolute w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999] ${
+                                className={`absolute w-40 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-slate-100 dark:border-slate-700 py-1 z-[9999] ${
                                   rowIdx >= paginatedProducts.length - 2
                                     ? 'bottom-full mb-1 left-1/2 -translate-x-1/2'
                                     : 'top-full mt-1 left-1/2 -translate-x-1/2'
@@ -745,9 +749,10 @@ export function ProductList({
                                       onPrintLabel(p);
                                       setOpenMenuId(null);
                                     }}
-                                    className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                    className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                                   >
-                                    <Tag className="w-4 h-4 text-emerald-600" /> طباعة ملصق الرف
+                                    <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />{' '}
+                                    طباعة ملصق الرف
                                   </button>
                                 )}
                                 <button
@@ -757,7 +762,7 @@ export function ProductList({
                                     setAdjustingProduct(p);
                                     setOpenMenuId(null);
                                   }}
-                                  className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                  className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                                 >
                                   <ClipboardList className="w-4 h-4 text-orange-500" /> تسوية
                                   المخزون
@@ -769,7 +774,7 @@ export function ProductList({
                                       handleUnpack(p.id);
                                       setOpenMenuId(null);
                                     }}
-                                    className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                    className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                                   >
                                     <Box className="w-4 h-4 text-blue-500" /> تفكيك كرتون
                                   </button>
@@ -780,11 +785,11 @@ export function ProductList({
                                     onAddBatch(p.id);
                                     setOpenMenuId(null);
                                   }}
-                                  className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                  className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                                 >
                                   <Layers className="w-4 h-4 text-emerald-500" /> إضافة دفعة
                                 </button>
-                                <div className="my-1 border-t border-slate-100"></div>
+                                <div className="my-1 border-t border-slate-100 dark:border-slate-800"></div>
                                 <button
                                   type="button"
                                   disabled={deletingIds.has(p.id)}
@@ -792,7 +797,7 @@ export function ProductList({
                                     handleDelete(e, p.id);
                                     setOpenMenuId(null);
                                   }}
-                                  className={`w-full text-right px-4 py-2 text-sm flex items-center gap-2 ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 hover:bg-rose-50'}`}
+                                  className={`w-full text-right px-4 py-2 text-sm flex items-center gap-2 ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'}`}
                                 >
                                   <Trash2 className="w-4 h-4" /> حذف المنتج
                                 </button>
@@ -813,9 +818,9 @@ export function ProductList({
               <motion.div
                 key={p.id}
                 layoutId={`card-${p.id}`}
-                className="bg-white border border-slate-200 rounded-2xl p-4 hover:shadow-xl transition-all hover:-translate-y-1 group"
+                className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 hover:shadow-xl transition-all hover:-translate-y-1 group"
               >
-                <div className="aspect-square rounded-xl bg-white mb-4 overflow-hidden relative border border-slate-100">
+                <div className="aspect-square rounded-xl bg-white dark:bg-slate-900 mb-4 overflow-hidden relative border border-slate-100 dark:border-slate-700">
                   {p.imageUrl ? (
                     <img
                       src={getAssetUrl(p.imageUrl)}
@@ -823,13 +828,13 @@ export function ProductList({
                       className="w-full h-full object-contain p-2"
                     />
                   ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400">
+                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
                       <Box className="w-10 h-10 mb-2 opacity-20" />
                       <span className="text-sm font-medium">بدون صورة</span>
                     </div>
                   )}
                   <div className="absolute top-2 right-2 flex flex-col gap-1">
-                    <span className="px-2 py-1 bg-white/90 backdrop-blur text-indigo-700 text-xs font-bold rounded-lg shadow-sm border border-indigo-100">
+                    <span className="px-2 py-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-lg shadow-sm border border-indigo-100 dark:border-indigo-900/60">
                       {Number(p.sellPrice || 0).toLocaleString('en-US')}دج
                     </span>
                   </div>
@@ -844,43 +849,48 @@ export function ProductList({
                   ) : null}
                 </div>
 
-                <h3 className="font-bold text-slate-800 text-sm mb-1 line-clamp-1" title={p.name}>
+                <h3
+                  className="font-bold text-slate-800 dark:text-slate-100 text-sm mb-1 line-clamp-1"
+                  title={p.name}
+                >
                   {p.name}
                 </h3>
-                <p className="text-xs text-slate-500 mb-3">{p.category}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">{p.category}</p>
 
-                <div className="grid grid-cols-3 gap-1 text-xs mb-4 p-2 bg-slate-50 rounded-lg text-center">
+                <div className="grid grid-cols-3 gap-1 text-xs mb-4 p-2 bg-slate-50 dark:bg-slate-900/70 rounded-lg text-center">
                   <div>
-                    <p className="text-slate-500 mb-0.5">المحل</p>
+                    <p className="text-slate-500 dark:text-slate-400 mb-0.5">المحل</p>
                     <p
-                      className={`font-bold ${p.shopStock <= getProductThreshold(p) ? 'text-rose-600' : 'text-slate-800'}`}
+                      className={`font-bold ${p.shopStock <= getProductThreshold(p) ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-100'}`}
                     >
                       {p.shopStock}
                     </p>
                   </div>
                   <div>
-                    <p className="text-slate-500 mb-0.5">المستودع</p>
-                    <p className="font-bold text-slate-800">{p.warehouseStock ?? 0}</p>
+                    <p className="text-slate-500 dark:text-slate-400 mb-0.5">المستودع</p>
+                    <p className="font-bold text-slate-800 dark:text-slate-100">
+                      {p.warehouseStock ?? 0}
+                    </p>
                   </div>
                   <div>
-                    <p className="text-slate-500 mb-0.5">الإجمالي</p>
-                    <p className="font-bold text-indigo-700">
+                    <p className="text-slate-500 dark:text-slate-400 mb-0.5">الإجمالي</p>
+                    <p className="font-bold text-indigo-700 dark:text-indigo-400">
                       {(p.shopStock || 0) + (p.warehouseStock || 0)}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-700">
                   <button
                     onClick={() => onEditProduct(p.id)}
-                    className="flex-1 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                    className="flex-1 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors"
                   >
                     <Edit className="w-3 h-3" /> تعديل
                   </button>
                   {onPrintLabel && (
                     <button
                       onClick={() => onPrintLabel(p)}
-                      className="px-2 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                      className="px-2 py-1.5 flex items-center justify-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-lg transition-colors"
                       title="طباعة ملصق الرف"
                       aria-label={`طباعة ملصق ${p.name}`}
                     >
@@ -893,13 +903,13 @@ export function ProductList({
                         e.stopPropagation();
                         setOpenMenuId(openMenuId === p.id ? null : p.id);
                       }}
-                      className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors"
+                      className="p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
                       title="المزيد من الإجراءات"
                     >
                       <MoreVertical className="w-4 h-4" />
                     </button>
                     {openMenuId === p.id && (
-                      <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 w-40 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-[9999]">
+                      <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 w-40 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-slate-100 dark:border-slate-700 py-1 z-[9999]">
                         {onPrintLabel && (
                           <button
                             onClick={e => {
@@ -907,9 +917,10 @@ export function ProductList({
                               onPrintLabel(p);
                               setOpenMenuId(null);
                             }}
-                            className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                            className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                           >
-                            <Tag className="w-4 h-4 text-emerald-600" /> طباعة ملصق الرف
+                            <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> طباعة
+                            ملصق الرف
                           </button>
                         )}
                         <button
@@ -919,7 +930,7 @@ export function ProductList({
                             setAdjustingProduct(p);
                             setOpenMenuId(null);
                           }}
-                          className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                         >
                           <ClipboardList className="w-4 h-4 text-orange-500" /> تسوية المخزون
                         </button>
@@ -930,7 +941,7 @@ export function ProductList({
                               handleUnpack(p.id);
                               setOpenMenuId(null);
                             }}
-                            className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                            className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                           >
                             <Box className="w-4 h-4 text-blue-500" /> تفكيك كرتون
                           </button>
@@ -941,11 +952,11 @@ export function ProductList({
                             onAddBatch(p.id);
                             setOpenMenuId(null);
                           }}
-                          className="w-full text-right px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          className="w-full text-right px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                         >
                           <Layers className="w-4 h-4 text-emerald-500" /> إضافة دفعة
                         </button>
-                        <div className="my-1 border-t border-slate-100"></div>
+                        <div className="my-1 border-t border-slate-100 dark:border-slate-800"></div>
                         <button
                           type="button"
                           disabled={deletingIds.has(p.id)}
@@ -953,7 +964,7 @@ export function ProductList({
                             handleDelete(e, p.id);
                             setOpenMenuId(null);
                           }}
-                          className={`w-full text-right px-4 py-2 text-sm flex items-center gap-2 ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 hover:bg-rose-50'}`}
+                          className={`w-full text-right px-4 py-2 text-sm flex items-center gap-2 ${deletingIds.has(p.id) ? 'text-slate-400' : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'}`}
                         >
                           <Trash2 className="w-4 h-4" /> حذف المنتج
                         </button>
@@ -968,19 +979,21 @@ export function ProductList({
 
         {/* Empty State */}
         {filteredProducts.length === 0 && (
-          <div className="p-12 text-center flex flex-col items-center justify-center bg-white border-b border-slate-100">
-            <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-4">
-              <Search className="w-8 h-8 text-slate-300" />
+          <div className="p-12 text-center flex flex-col items-center justify-center bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800">
+            <div className="w-16 h-16 bg-slate-50 dark:bg-slate-800 rounded-full flex items-center justify-center mb-4">
+              <Search className="w-8 h-8 text-slate-300 dark:text-slate-600" />
             </div>
-            <h3 className="text-lg font-bold text-slate-800 mb-2">لا توجد نتائج</h3>
-            <p className="text-slate-500 max-w-sm mx-auto mb-6">
-              لم نتمكن من العثور على أي منتجات مطابقة لبحثك "{search}". جرب استخدام كلمات مختلفة أو
-              التحقق من التصنيف.
+            <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-2">
+              لا توجد نتائج
+            </h3>
+            <p className="text-slate-500 dark:text-slate-400 max-w-sm mx-auto mb-6">
+              لم نتمكن من العثور على أي منتجات مطابقة لبحثك &quot;{search}&quot;. جرب استخدام كلمات
+              مختلفة أو التحقق من التصنيف.
             </p>
             {search && (
               <button
                 onClick={() => setSearch('')}
-                className="px-4 py-2 bg-indigo-50 text-indigo-600 font-medium rounded-xl hover:bg-indigo-100 transition-colors"
+                className="px-4 py-2 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 font-medium rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors"
               >
                 مسح البحث
               </button>
@@ -989,8 +1002,8 @@ export function ProductList({
         )}
 
         {/* Pagination */}
-        <div className="p-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50">
-          <div className="flex items-center gap-2 text-sm text-slate-600">
+        <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50 dark:bg-slate-800/50">
+          <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
             <span>عرض:</span>
             <select
               value={itemsPerPage}
@@ -998,7 +1011,7 @@ export function ProductList({
                 setItemsPerPage(Number(e.target.value));
                 setCurrentPage(1);
               }}
-              className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
               aria-label="عدد المنتجات في الصفحة"
             >
               <option value={50}>50</option>
@@ -1006,7 +1019,7 @@ export function ProductList({
               <option value={200}>200</option>
               <option value={500}>500</option>
             </select>
-            <span className="text-xs text-slate-400">
+            <span className="text-xs text-slate-400 dark:text-slate-500">
               (إجمالي الأصناف: {filteredProducts.length})
             </span>
           </div>
@@ -1016,17 +1029,17 @@ export function ProductList({
               <button
                 disabled={currentPage === 1}
                 onClick={() => setCurrentPage((prev: number) => prev - 1)}
-                className="px-3 py-1.5 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
               >
                 السابق
               </button>
-              <span className="text-sm text-slate-600 font-medium">
+              <span className="text-sm text-slate-600 dark:text-slate-300 font-medium">
                 صفحة {currentPage} من {totalPages}
               </span>
               <button
                 disabled={currentPage === totalPages}
                 onClick={() => setCurrentPage((prev: number) => prev + 1)}
-                className="px-3 py-1.5 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
               >
                 التالي
               </button>

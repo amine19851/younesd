@@ -31,6 +31,7 @@ import { db } from '../../db/database';
 import { enqueue } from '../../db/outbox';
 import { notify } from '../../shared/notify';
 import { exportExpensesListToCsv } from './utils/exportExpensesCsv';
+import { getAlgiersYMD, getAlgiersDateKey } from '../Reports/utils/algiersDateRanges';
 
 export default function Expenses() {
   const ledger = useStore((state: AppState) => state.ledger) as LedgerEntry[];
@@ -57,7 +58,7 @@ export default function Expenses() {
     notes: '',
     recipient: '',
     paymentSource: 'cash' as 'cash' | 'safe' | 'bank',
-    date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
+    date: getAlgiersYMD(),
   });
 
   const [templateForm, setTemplateForm] = useState<Partial<ExpenseTemplate>>({
@@ -109,18 +110,19 @@ export default function Expenses() {
   // الحسابات الإحصائية
   const { totalExpenses, todayExpenses, monthExpenses } = useMemo(() => {
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0] ?? '';
+    const todayStr = getAlgiersYMD(now);
+    const monthPrefix = todayStr.slice(0, 7);
     let total = 0;
     let today = 0;
     let month = 0;
 
     expensesList.forEach((exp: Expense) => {
       total += exp.amount;
-      if (exp.date.startsWith(todayStr)) {
+      const expKey = getAlgiersDateKey(exp.date);
+      if (expKey === todayStr) {
         today += exp.amount;
       }
-      const expDate = new Date(exp.date);
-      if (expDate.getMonth() === now.getMonth() && expDate.getFullYear() === now.getFullYear()) {
+      if (expKey.startsWith(monthPrefix)) {
         month += exp.amount;
       }
     });
@@ -131,19 +133,19 @@ export default function Expenses() {
   // قائمة المصاريف المفلترة
   const filteredExpenses = useMemo(() => {
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0] ?? '';
+    const todayStr = getAlgiersYMD(now);
+    const monthPrefix = todayStr.slice(0, 7);
+    const weekAgoStr = getAlgiersYMD(new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000));
 
     return expensesList.filter((exp: Expense) => {
+      const expKey = getAlgiersDateKey(exp.date);
       // فلتر الفترة
       if (filterPeriod === 'today') {
-        if (!exp.date.startsWith(todayStr)) return false;
+        if (expKey !== todayStr) return false;
       } else if (filterPeriod === 'week') {
-        const expDate = new Date(exp.date);
-        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-        if (expDate < weekAgo) return false;
+        if (!expKey || expKey < weekAgoStr) return false;
       } else if (filterPeriod === 'month') {
-        const expDate = new Date(exp.date);
-        if (expDate.getMonth() !== now.getMonth() || expDate.getFullYear() !== now.getFullYear()) {
+        if (!expKey.startsWith(monthPrefix)) {
           return false;
         }
       }
@@ -206,11 +208,13 @@ export default function Expenses() {
 
       const docId = `EXP-tmp_${uuid()}`;
       const amountCents = toCents(amountNum);
+      const entryDate =
+        expenseForm.date === getAlgiersYMD() ? new Date().toISOString() : expenseForm.date;
 
       const newDoc: ErpDocument = {
         id: docId,
         type: 'expense',
-        date: expenseForm.date,
+        date: entryDate,
         amount: amountNum,
         amountCents,
         totalCents: amountCents,
@@ -237,7 +241,7 @@ export default function Expenses() {
       const newLedgerEntries: LedgerEntry[] = [
         {
           id: `tmp_${uuid()}`,
-          date: expenseForm.date,
+          date: entryDate,
           account: 'expense',
           debit: amountNum,
           debitCents: amountCents,
@@ -248,7 +252,7 @@ export default function Expenses() {
         },
         {
           id: `tmp_${uuid()}`,
-          date: expenseForm.date,
+          date: entryDate,
           account: creditAccount,
           debit: 0,
           debitCents: 0,
@@ -263,7 +267,7 @@ export default function Expenses() {
 
       const newExpense: Expense = {
         id: docId,
-        date: expenseForm.date,
+        date: entryDate,
         amount: amountNum,
         amountCents,
         category: expenseCategory,
@@ -309,7 +313,7 @@ export default function Expenses() {
         notes: '',
         recipient: '',
         paymentSource: 'cash',
-        date: new Date().toISOString().split('T')[0] ?? new Date().toISOString(),
+        date: getAlgiersYMD(),
       });
       notify.success(`تم تسجيل المصروف بنجاح وخصم المبلغ من ${sourceDesc}.`);
     } catch (err) {

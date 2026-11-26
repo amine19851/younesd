@@ -714,7 +714,10 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
   try {
     const products = db
       .prepare(
-        'SELECT id, name, category, shopStock, warehouseStock, buyPrice, buyPriceCents, sellPrice, sellPriceCents FROM products'
+        `SELECT id, name, category, shopStock, warehouseStock, buyPrice, buyPriceCents, sellPrice, sellPriceCents
+         FROM products
+         WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+           AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
       )
       .all();
 
@@ -724,7 +727,7 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
     const categoryBreakdown = {};
 
     products.forEach(p => {
-      const qty = (p.shopStock || 0) + (p.warehouseStock || 0);
+      const qty = Math.max(0, (p.shopStock || 0) + (p.warehouseStock || 0));
       if (p.buyPriceCents == null) {
         p.buyPriceCents = p.buyPrice != null ? toCents(p.buyPrice) : 0;
       }
@@ -843,7 +846,9 @@ router.get('/inventory/low-stock', requireRole('admin', 'manager', 'cashier'), (
           (COALESCE(shopStock,0) + COALESCE(warehouseStock,0)) AS totalStock,
           (minStock - (COALESCE(shopStock,0) + COALESCE(warehouseStock,0))) AS deficit
         FROM products
-        WHERE minStock IS NOT NULL AND minStock > 0
+        WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+          AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
+          AND minStock IS NOT NULL AND minStock > 0
           AND (COALESCE(shopStock,0) + COALESCE(warehouseStock,0)) < minStock
         ORDER BY deficit DESC`
       )

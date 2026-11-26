@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   TextInput,
   Modal,
+  Alert,
   useColorScheme,
 } from 'react-native';
 import { CameraView, Camera } from 'expo-camera';
@@ -320,7 +321,19 @@ export default function ScannerScreen() {
             </Text>
             <Button
               title={'مزامنة الآن'}
-              onPress={pushUnsyncedItems}
+              onPress={async () => {
+                const res = await pushUnsyncedItems();
+                if (res.ok) {
+                  Alert.alert(
+                    'مزامنة الجرد',
+                    res.syncedCount > 0
+                      ? `تمت مزامنة ${res.syncedCount} عنصر بنجاح.`
+                      : 'جميع العناصر متزامنة بالفعل.'
+                  );
+                } else {
+                  Alert.alert('فشل المزامنة', res.error || 'تعذر الاتصال بالخادم.');
+                }
+              }}
               disabled={pendingCount === 0}
             />
           </>

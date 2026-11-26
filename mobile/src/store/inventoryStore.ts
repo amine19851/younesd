@@ -55,9 +55,19 @@ export const useInventoryStore = create<InventoryState>()(
             return { scannedItems: state.scannedItems.filter(item => item.id !== id) };
           }
           return {
-            scannedItems: state.scannedItems.map(item =>
-              item.id === id ? { ...item, quantity: newQuantity } : item
-            ),
+            scannedItems: state.scannedItems.map(item => {
+              if (item.id !== id) return item;
+              if (item.isSynced) {
+                return {
+                  ...item,
+                  id: 'scan_' + Date.now() + '_' + Math.random().toString(36).substring(7),
+                  quantity: newQuantity,
+                  timestamp: new Date().toISOString(),
+                  isSynced: false,
+                };
+              }
+              return { ...item, quantity: newQuantity, timestamp: new Date().toISOString() };
+            }),
           };
         }),
       removeItem: id =>

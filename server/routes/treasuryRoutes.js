@@ -1014,8 +1014,12 @@ router.post(
 
       if (newDoc) {
         const expenseCents = amountCents;
+        const touchesCash =
+          paymentSource === 'cash' ||
+          (Array.isArray(entries) &&
+            entries.some(e => String(e.account || '').toLowerCase() === 'cash'));
         const shift =
-          req && (req.user?.id || req.user?.uid)
+          touchesCash && req && (req.user?.id || req.user?.uid)
             ? new (require('../repositories/shifts.repository').ShiftsRepository)(
                 db
               ).findOpenShiftForCashier(req.user.id || req.user.uid)

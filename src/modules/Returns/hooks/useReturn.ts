@@ -158,8 +158,11 @@ export function useReturn() {
           throw new Error('فاتورة البيع لا تحتوي على بنود صالحة أو تنسيقها غير معروف');
         }
 
-        // Fetch all documents to calculate prior active returns (exclude cancelled returns)
-        const allDocs = (await DocumentsAPI.getAll()) as ErpDocument[];
+        // Fetch matching return documents to calculate prior active returns (exclude cancelled returns)
+        const allDocs = (await DocumentsAPI.getAll({
+          type: 'return',
+          search: idToLoad,
+        })) as ErpDocument[];
         const returnDocs = allDocs.filter(
           (d: ErpDocument) =>
             d.type === 'return' && d.status !== 'cancelled' && d.status !== 'ملغاة'

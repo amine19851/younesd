@@ -150,7 +150,16 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
             : p.expiryBatches || [];
         const mergedBatches = [...expiryBatches];
         incomingBatches.forEach(b => {
-          if (!mergedBatches.some(mb => mb.batchNo === b.batchNo)) mergedBatches.push(b);
+          const existingIdx = mergedBatches.findIndex(mb => mb.batchNo === b.batchNo);
+          if (existingIdx === -1) {
+            mergedBatches.push(b);
+          } else {
+            mergedBatches[existingIdx] = {
+              ...mergedBatches[existingIdx],
+              qty: (Number(mergedBatches[existingIdx].qty) || 0) + (Number(b.qty) || 0),
+              expiryDate: b.expiryDate || mergedBatches[existingIdx].expiryDate,
+            };
+          }
         });
         if (
           p.batchNumber &&
@@ -196,10 +205,27 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
           });
         }
 
+        const batchesToUpsert = [];
         if (p.batchNumber && p.expiryDate) {
-          const batchId = 'BATCH-' + crypto.randomUUID();
-          const qtyStored = Math.round(qtyAdded * 100);
-          db.prepare(
+          batchesToUpsert.push({
+            batchNumber: p.batchNumber,
+            expiryDate: p.expiryDate,
+            qty: qtyAdded,
+          });
+        } else if (Array.isArray(incomingBatches) && incomingBatches.length > 0) {
+          for (const b of incomingBatches) {
+            if (b && b.batchNo && b.expiryDate && Number(b.qty) > 0) {
+              batchesToUpsert.push({
+                batchNumber: b.batchNo,
+                expiryDate: b.expiryDate,
+                qty: Number(b.qty),
+              });
+            }
+          }
+        }
+
+        if (batchesToUpsert.length > 0) {
+          const upsertBatchStmt = db.prepare(
             `
             INSERT INTO product_batches (id, productId, batchNumber, expiryDate, quantityCents, costCents, createdAt, location)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -208,16 +234,21 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
               costCents = excluded.costCents,
               expiryDate = excluded.expiryDate
           `
-          ).run(
-            batchId,
-            existing.id,
-            p.batchNumber,
-            p.expiryDate,
-            qtyStored,
-            unitBuyCents,
-            new Date().toISOString(),
-            targetLoc
           );
+          for (const bItem of batchesToUpsert) {
+            const batchId = 'BATCH-' + crypto.randomUUID();
+            const qtyStored = Math.round(bItem.qty * 100);
+            upsertBatchStmt.run(
+              batchId,
+              existing.id,
+              bItem.batchNumber,
+              bItem.expiryDate,
+              qtyStored,
+              unitBuyCents,
+              new Date().toISOString(),
+              targetLoc
+            );
+          }
 
           try {
             syncProductExpiryBatchesMirror(db, existing.id);

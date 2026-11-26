@@ -6,6 +6,8 @@
  * lose its stock.
  */
 
+const { syncProductExpiryBatchesMirror } = require('./fefoService');
+
 const MAX_SOURCES = 200;
 
 class MergeError extends Error {
@@ -211,6 +213,12 @@ function mergeProducts(db, params = {}) {
       }
     } catch {
       /* ignore */
+    }
+
+    try {
+      syncProductExpiryBatchesMirror(db, target);
+    } catch {
+      /* ignore if table or column absent in minimal test schema */
     }
 
     safeReassign('document_items', 'product_id');

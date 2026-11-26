@@ -19,6 +19,7 @@ import { apiFetch } from '../../api/client';
 import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
 import { notify } from '../../shared/notify';
+import { getAlgiersYMD } from '../Reports/utils/algiersDateRanges';
 
 type PaymentSource = 'cash' | 'safe' | 'bank';
 type StatusFilter = 'all' | 'active' | 'paid';
@@ -36,7 +37,7 @@ const PAYMENT_SOURCE_ACCOUNTS: Record<PaymentSource, string> = {
 };
 
 function todayYmd(): string {
-  return new Date().toISOString().split('T')[0] ?? new Date().toISOString();
+  return getAlgiersYMD();
 }
 
 export default function Loans() {

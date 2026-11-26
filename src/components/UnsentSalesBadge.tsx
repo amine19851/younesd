@@ -45,7 +45,7 @@ export function UnsentSalesBadge({
       className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-black shadow-sm transition-all border whitespace-nowrap shrink-0 ${
         isServerUnreachable
           ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
-          : 'bg-amber-100 text-amber-900 border-amber-300'
+          : 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700'
       } ${onClick ? 'cursor-pointer hover:opacity-90' : ''} ${className}`}
       title={
         isServerUnreachable
@@ -60,7 +60,7 @@ export function UnsentSalesBadge({
       {isServerUnreachable ? (
         <WifiOff size={14} className="shrink-0 text-white" />
       ) : (
-        <RefreshCw size={14} className="shrink-0 text-amber-700 animate-spin" />
+        <RefreshCw size={14} className="shrink-0 text-amber-700 dark:text-amber-300 animate-spin" />
       )}
       <span>{text}</span>
     </div>

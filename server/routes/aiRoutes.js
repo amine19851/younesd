@@ -911,7 +911,9 @@ router.post(
       }
 
       const productsToUpdate = db
-        .prepare("SELECT * FROM products WHERE imageUrl IS NULL OR imageUrl = ''")
+        .prepare(
+          "SELECT * FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived')) AND (imageUrl IS NULL OR imageUrl = '')"
+        )
         .all();
 
       if (productsToUpdate.length === 0) {
@@ -1034,9 +1036,12 @@ router.post('/products/bulk-auto-categorize', requireRole('admin', 'manager'), a
         `
       SELECT id, name 
       FROM products 
-      WHERE category IS NULL 
-         OR category = '' 
-         OR category = 'أخرى'
+      WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+        AND (
+          category IS NULL 
+          OR category = '' 
+          OR category = 'أخرى'
+        )
     `
       )
       .all();
@@ -1116,11 +1121,13 @@ ${JSON.stringify(chunk)}
 
             const updateStmt = db.prepare('UPDATE products SET category = ? WHERE id = ?');
 
+            const handledIdsInChunk = new Set();
             db.transaction(() => {
               for (const item of categorizedData) {
                 if (item.category && item.id) {
                   updateStmt.run(item.category, item.id);
                   categorizedIds.push(item.id);
+                  handledIdsInChunk.add(item.id);
                   currentProcessed++;
                   io.emit('bulk_categorize_progress', {
                     current: currentProcessed,
@@ -1133,6 +1140,18 @@ ${JSON.stringify(chunk)}
                 }
               }
             })();
+            for (const prod of chunk) {
+              if (!handledIdsInChunk.has(prod.id)) {
+                currentProcessed++;
+                io.emit('bulk_categorize_progress', {
+                  current: currentProcessed,
+                  total: total,
+                  productId: prod.id,
+                  productName: prod.name,
+                  status: 'failed',
+                });
+              }
+            }
           } catch (chunkError) {
             if (process.env.NODE_ENV !== 'test')
               console.error('Error processing chunk:', chunkError);

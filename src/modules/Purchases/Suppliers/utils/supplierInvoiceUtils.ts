@@ -111,9 +111,9 @@ export function getInvoiceDueStatus(
       status: 'paid',
       label: 'مسددة بالكامل',
       daysDiff: 0,
-      colorClass: 'text-emerald-700',
-      bgClass: 'bg-emerald-50',
-      borderClass: 'border-emerald-200',
+      colorClass: 'text-emerald-700 dark:text-emerald-300',
+      bgClass: 'bg-emerald-50 dark:bg-emerald-950/40',
+      borderClass: 'border-emerald-200 dark:border-emerald-800/60',
     };
   }
 
@@ -122,9 +122,9 @@ export function getInvoiceDueStatus(
       status: 'current',
       label: 'سارية المفعول',
       daysDiff: 0,
-      colorClass: 'text-slate-600',
-      bgClass: 'bg-slate-50',
-      borderClass: 'border-slate-200',
+      colorClass: 'text-slate-600 dark:text-slate-300',
+      bgClass: 'bg-slate-50 dark:bg-slate-800/60',
+      borderClass: 'border-slate-200 dark:border-slate-700',
     };
   }
 
@@ -134,9 +134,9 @@ export function getInvoiceDueStatus(
       status: 'current',
       label: 'سارية المفعول',
       daysDiff: 0,
-      colorClass: 'text-slate-600',
-      bgClass: 'bg-slate-50',
-      borderClass: 'border-slate-200',
+      colorClass: 'text-slate-600 dark:text-slate-300',
+      bgClass: 'bg-slate-50 dark:bg-slate-800/60',
+      borderClass: 'border-slate-200 dark:border-slate-700',
     };
   }
 
@@ -157,9 +157,9 @@ export function getInvoiceDueStatus(
       status: 'overdue',
       label: `متأخرة ${overdueDays} يوم`,
       daysDiff: overdueDays,
-      colorClass: 'text-rose-700',
-      bgClass: 'bg-rose-50',
-      borderClass: 'border-rose-200',
+      colorClass: 'text-rose-700 dark:text-rose-300',
+      bgClass: 'bg-rose-50 dark:bg-rose-950/40',
+      borderClass: 'border-rose-200 dark:border-rose-800/60',
     };
   }
 
@@ -168,9 +168,9 @@ export function getInvoiceDueStatus(
       status: 'due_today',
       label: 'مستحقة اليوم',
       daysDiff: 0,
-      colorClass: 'text-amber-800',
-      bgClass: 'bg-amber-100/80',
-      borderClass: 'border-amber-300',
+      colorClass: 'text-amber-800 dark:text-amber-200',
+      bgClass: 'bg-amber-100/80 dark:bg-amber-950/50',
+      borderClass: 'border-amber-300 dark:border-amber-800/60',
     };
   }
 
@@ -179,9 +179,9 @@ export function getInvoiceDueStatus(
       status: 'due_soon',
       label: `تستحق خلال ${diffDays} ${diffDays === 1 ? 'يوم' : diffDays === 2 ? 'يومين' : 'أيام'}`,
       daysDiff: diffDays,
-      colorClass: 'text-amber-700',
-      bgClass: 'bg-amber-50',
-      borderClass: 'border-amber-200',
+      colorClass: 'text-amber-700 dark:text-amber-300',
+      bgClass: 'bg-amber-50 dark:bg-amber-950/40',
+      borderClass: 'border-amber-200 dark:border-amber-800/60',
     };
   }
 
@@ -189,9 +189,9 @@ export function getInvoiceDueStatus(
     status: 'current',
     label: `سارية (${diffDays} يوم متبقي)`,
     daysDiff: diffDays,
-    colorClass: 'text-slate-600',
-    bgClass: 'bg-slate-50',
-    borderClass: 'border-slate-200',
+    colorClass: 'text-slate-600 dark:text-slate-300',
+    bgClass: 'bg-slate-50 dark:bg-slate-800/60',
+    borderClass: 'border-slate-200 dark:border-slate-700',
   };
 }
 

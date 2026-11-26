@@ -107,14 +107,14 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
         <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={() => openBarcodeLabels()}
-            className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 shadow-sm"
+            className="bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800/60 px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 shadow-sm"
           >
-            <Tag className="w-5 h-5 text-emerald-600" />
+            <Tag className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
             طباعة ملصقات الرفوف
           </button>
           <button
             onClick={() => setShowDoctorModal(true)}
-            className="bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 shadow-sm"
+            className="bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60 border border-red-200 dark:border-red-800/60 px-5 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors active:scale-95 shadow-sm"
           >
             <Wrench className="w-5 h-5" />
             أدوات المخزون
@@ -135,19 +135,19 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             setActiveTab('list');
             setStatusFilter('all');
           }}
-          className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-indigo-300 hover:shadow-md transition-all active:scale-[0.98] ${
+          className={`bg-white dark:bg-slate-900 p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 hover:shadow-md transition-all active:scale-[0.98] ${
             activeTab === 'list' && statusFilter === 'all'
               ? 'border-indigo-500 ring-2 ring-indigo-500/20'
-              : 'border-slate-200'
+              : 'border-slate-200 dark:border-slate-800'
           }`}
           title="عرض كافة الأصناف"
         >
-          <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
             <PackageSearch className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">إجمالي الأصناف</p>
-            <p className="text-2xl font-bold text-slate-800 font-mono tabular-nums">
+            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">إجمالي الأصناف</p>
+            <p className="text-2xl font-bold text-slate-800 dark:text-slate-100 font-mono tabular-nums">
               {stats.totalItems}
             </p>
           </div>
@@ -158,15 +158,17 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             setActiveTab('list');
             setStatusFilter('all');
           }}
-          className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 cursor-pointer hover:border-emerald-300 hover:shadow-md transition-all active:scale-[0.98]"
+          className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-4 cursor-pointer hover:border-emerald-300 dark:hover:border-emerald-700 hover:shadow-md transition-all active:scale-[0.98]"
           title="عرض تفاصيل المنتجات والمخزون"
         >
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
             <Scale className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">القيمة الإجمالية للمخزون</p>
-            <p className="text-xl font-bold text-slate-800 font-mono tabular-nums">
+            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+              القيمة الإجمالية للمخزون
+            </p>
+            <p className="text-xl font-bold text-slate-800 dark:text-slate-100 font-mono tabular-nums">
               {formatDZD(stats.totalValuation)}
             </p>
           </div>
@@ -177,19 +179,21 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             setActiveTab('list');
             setStatusFilter('out');
           }}
-          className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-slate-400 hover:shadow-md transition-all active:scale-[0.98] ${
+          className={`bg-white dark:bg-slate-900 p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-slate-400 dark:hover:border-slate-600 hover:shadow-md transition-all active:scale-[0.98] ${
             activeTab === 'list' && statusFilter === 'out'
-              ? 'border-slate-600 ring-2 ring-slate-500/20 bg-slate-100/60'
-              : 'border-slate-200'
+              ? 'border-slate-600 dark:border-slate-400 ring-2 ring-slate-500/20 bg-slate-100/60 dark:bg-slate-800/80'
+              : 'border-slate-200 dark:border-slate-800'
           }`}
           title="تصفية وعرض الأصناف منعدمة الرصيد (رصيد 0)"
         >
-          <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center">
             <PackageX className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">منعدم الرصيد (0)</p>
-            <p className="text-2xl font-bold text-slate-800 font-mono tabular-nums">
+            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+              منعدم الرصيد (0)
+            </p>
+            <p className="text-2xl font-bold text-slate-800 dark:text-slate-100 font-mono tabular-nums">
               {stats.outOfStockCount}
             </p>
           </div>
@@ -200,19 +204,19 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             setActiveTab('list');
             setStatusFilter('low');
           }}
-          className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-rose-300 hover:shadow-md transition-all active:scale-[0.98] ${
+          className={`bg-white dark:bg-slate-900 p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-rose-300 dark:hover:border-rose-700 hover:shadow-md transition-all active:scale-[0.98] ${
             activeTab === 'list' && statusFilter === 'low'
-              ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/20'
-              : 'border-slate-200'
+              ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/20 dark:bg-rose-950/30'
+              : 'border-slate-200 dark:border-slate-800'
           }`}
           title="تصفية وعرض نواقص المخزون"
         >
-          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center">
             <AlertTriangle className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">نواقص المخزون</p>
-            <p className="text-2xl font-bold text-rose-600 font-mono tabular-nums">
+            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">نواقص المخزون</p>
+            <p className="text-2xl font-bold text-rose-600 dark:text-rose-400 font-mono tabular-nums">
               {stats.lowStockCount}
             </p>
           </div>
@@ -220,19 +224,21 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
         <div
           onClick={() => setActiveTab('batches')}
-          className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-amber-300 hover:shadow-md transition-all active:scale-[0.98] ${
+          className={`bg-white dark:bg-slate-900 p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer hover:border-amber-300 dark:hover:border-amber-700 hover:shadow-md transition-all active:scale-[0.98] ${
             activeTab === 'batches'
-              ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/20'
-              : 'border-slate-200'
+              ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/20 dark:bg-amber-950/30'
+              : 'border-slate-200 dark:border-slate-800'
           }`}
           title="الانتقال إلى دفعات الصلاحية"
         >
-          <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
             <Layers className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-sm font-medium text-slate-500">دفعات حرجة (صلاحية)</p>
-            <p className="text-2xl font-bold text-amber-600 font-mono tabular-nums">
+            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+              دفعات حرجة (صلاحية)
+            </p>
+            <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 font-mono tabular-nums">
               {stats.nearExpiryCount}
             </p>
           </div>
@@ -240,7 +246,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-px overflow-x-auto custom-scrollbar">
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-px overflow-x-auto custom-scrollbar">
         {(
           [
             { id: 'list', icon: Boxes, label: 'المنتجات' },
@@ -271,8 +277,8 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             onClick={() => setActiveTab(tab.id)}
             className={`flex items-center gap-2 px-6 py-3 font-bold border-b-2 transition-colors whitespace-nowrap ${
               activeTab === tab.id
-                ? 'border-indigo-600 text-indigo-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+                ? 'border-indigo-600 dark:border-indigo-400 text-indigo-600 dark:text-indigo-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700'
             }`}
           >
             <tab.icon className="w-5 h-5" />
@@ -334,7 +340,9 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">رقم الدفعة</label>
+            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              رقم الدفعة
+            </label>
             <input
               type="text"
               placeholder="مثال: BATCH-001 (اختياري)"
@@ -342,11 +350,11 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
               onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                 setBatchForm({ ...batchForm, batchNo: e.target.value })
               }
-              className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+              className="w-full px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
+            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">
               تاريخ الانتهاء
             </label>
             <input
@@ -355,11 +363,13 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
               onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                 setBatchForm({ ...batchForm, expiryDate: e.target.value })
               }
-              className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+              className="w-full px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">الكمية</label>
+            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              الكمية
+            </label>
             <input
               type="number"
               min="1"
@@ -369,12 +379,12 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
                 const val = e.target.value;
                 setBatchForm({ ...batchForm, qty: val === '' ? '' : Number(val) });
               }}
-              className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+              className="w-full px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             />
           </div>
 
-          <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
+          <div className="p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 rounded-xl text-xs text-blue-800 dark:text-blue-200 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
             <span>ملاحظة: إضافة دفعة جديدة تزيد رصيد المستودع تلقائياً بمقدار الكمية المحددة.</span>
           </div>
 
@@ -382,7 +392,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             <button
               type="button"
               onClick={() => setBatchModalProductId(null)}
-              className="flex-1 py-2.5 rounded-xl font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+              className="flex-1 py-2.5 rounded-xl font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
             >
               إلغاء
             </button>

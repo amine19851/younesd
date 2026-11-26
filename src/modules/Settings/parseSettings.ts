@@ -76,7 +76,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoPrintInvoice: true,
   autoOpenDrawer: true,
   arabicRasterMode: false,
-  autoBackupLocal: false,
+  autoBackupLocal: true,
   autoSyncCloud: false,
   requirePinForVoid: false,
   enforceShiftBalance: false,

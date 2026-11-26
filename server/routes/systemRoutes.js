@@ -457,18 +457,26 @@ router.post('/settings/:domain', requireRole('admin'), (req, res) => {
   }
 });
 
+const ACTIVE_PRODUCT_FILTER = "(status IS NULL OR (status != 'deleted' AND status != 'archived'))";
+const NON_COMPOSITE_PRODUCT_FILTER =
+  "(metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))";
+
 router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
   try {
     // 1. Loss: buyPrice > sellPrice
-    const lossProducts = db.prepare('SELECT * FROM products WHERE buyPrice > sellPrice').all();
+    const lossProducts = db
+      .prepare(`SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND buyPrice > sellPrice`)
+      .all();
 
     // 2. Barcode issues: missing or duplicate
     const missingBarcode = db
-      .prepare("SELECT * FROM products WHERE barcode IS NULL OR barcode = ''")
+      .prepare(
+        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (barcode IS NULL OR barcode = '')`
+      )
       .all();
     const duplicateBarcodesList = db
       .prepare(
-        "SELECT barcode FROM products WHERE barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1"
+        `SELECT barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1`
       )
       .all();
     const duplicateBarcodes = duplicateBarcodesList.map(b => b.barcode);
@@ -476,38 +484,50 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
     if (duplicateBarcodes.length > 0) {
       const placeholders = duplicateBarcodes.map(() => '?').join(',');
       duplicateProducts = db
-        .prepare(`SELECT * FROM products WHERE barcode IN (${placeholders})`)
+        .prepare(
+          `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IN (${placeholders})`
+        )
         .all(...duplicateBarcodes);
     }
     const barcodeProducts = [...missingBarcode, ...duplicateProducts];
 
     // 3. Zero price
-    const zeroPriceProducts = db.prepare('SELECT * FROM products WHERE sellPrice <= 0').all();
+    const zeroPriceProducts = db
+      .prepare(`SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND sellPrice <= 0`)
+      .all();
 
     // 4. Negative stock
     const negativeStockProducts = db
-      .prepare('SELECT * FROM products WHERE warehouseStock < 0 OR shopStock < 0')
+      .prepare(
+        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND ${NON_COMPOSITE_PRODUCT_FILTER} AND (warehouseStock < 0 OR shopStock < 0)`
+      )
       .all();
 
     // 5. Zero cost (Missing cost)
-    const zeroCostProducts = db.prepare('SELECT * FROM products WHERE buyPrice <= 0').all();
+    const zeroCostProducts = db
+      .prepare(
+        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND ${NON_COMPOSITE_PRODUCT_FILTER} AND buyPrice <= 0`
+      )
+      .all();
 
     // 6. Uncategorized
     const uncategorizedProducts = db
       .prepare(
-        "SELECT * FROM products WHERE category IS NULL OR category = '' OR category = 'أخرى'"
+        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (category IS NULL OR category = '' OR category = 'أخرى')`
       )
       .all();
 
     // 7. Missing images
     const missingImageProducts = db
-      .prepare("SELECT * FROM products WHERE imageUrl IS NULL OR imageUrl = ''")
+      .prepare(
+        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (imageUrl IS NULL OR imageUrl = '')`
+      )
       .all();
 
     // 8. Duplicate names
     const duplicateNamesList = db
       .prepare(
-        "SELECT name FROM products WHERE name IS NOT NULL AND name != '' GROUP BY name HAVING COUNT(name) > 1"
+        `SELECT name FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND name IS NOT NULL AND name != '' GROUP BY name HAVING COUNT(name) > 1`
       )
       .all();
     const duplicateNames = duplicateNamesList.map(n => n.name);
@@ -515,7 +535,9 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
     if (duplicateNames.length > 0) {
       const placeholders = duplicateNames.map(() => '?').join(',');
       duplicateNameProducts = db
-        .prepare(`SELECT * FROM products WHERE name IN (${placeholders})`)
+        .prepare(
+          `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND name IN (${placeholders})`
+        )
         .all(...duplicateNames);
     }
 
@@ -548,7 +570,7 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
       if (type === 'negativeStock') {
         const negativeProducts = db
           .prepare(
-            'SELECT id, warehouseStock, shopStock, buyPrice, buyPriceCents FROM products WHERE warehouseStock < 0 OR shopStock < 0'
+            `SELECT id, warehouseStock, shopStock, buyPrice, buyPriceCents FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND ${NON_COMPOSITE_PRODUCT_FILTER} AND (warehouseStock < 0 OR shopStock < 0)`
           )
           .all();
 
@@ -622,7 +644,9 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
         }
       } else if (type === 'missingBarcode' || type === 'barcode') {
         const missing = db
-          .prepare("SELECT id FROM products WHERE barcode IS NULL OR barcode = ''")
+          .prepare(
+            `SELECT id FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (barcode IS NULL OR barcode = '')`
+          )
           .all();
         for (const prod of missing) {
           const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
@@ -631,12 +655,14 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
         if (type === 'barcode') {
           const duplicateBarcodesList = db
             .prepare(
-              "SELECT barcode FROM products WHERE barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1"
+              `SELECT barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1`
             )
             .all();
           for (const row of duplicateBarcodesList) {
             const duplicates = db
-              .prepare('SELECT id FROM products WHERE barcode = ? ORDER BY id ASC')
+              .prepare(
+                `SELECT id FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode = ? ORDER BY id ASC`
+              )
               .all(row.barcode);
             for (let i = 1; i < duplicates.length; i++) {
               const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
@@ -647,12 +673,14 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
       } else if (type === 'duplicateBarcode') {
         const duplicateBarcodesList = db
           .prepare(
-            "SELECT barcode FROM products WHERE barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1"
+            `SELECT barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1`
           )
           .all();
         for (const row of duplicateBarcodesList) {
           const duplicates = db
-            .prepare('SELECT id FROM products WHERE barcode = ? ORDER BY id ASC')
+            .prepare(
+              `SELECT id FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode = ? ORDER BY id ASC`
+            )
             .all(row.barcode);
           for (let i = 1; i < duplicates.length; i++) {
             const genBarcode = `GEN-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;

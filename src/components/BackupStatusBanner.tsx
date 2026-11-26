@@ -112,9 +112,9 @@ export function BackupStatusBanner({ lang }: { lang: 'ar' | 'fr' }) {
     textClass = 'text-white';
     roleAttr = 'alert';
   } else if (state.level === 'amber') {
-    bgClass = 'bg-amber-100';
-    textClass = 'text-amber-900';
-    borderClass = 'border-b border-amber-300';
+    bgClass = 'bg-amber-100 dark:bg-amber-950/80';
+    textClass = 'text-amber-900 dark:text-amber-200';
+    borderClass = 'border-b border-amber-300 dark:border-amber-800';
   } else {
     bgClass = 'bg-slate-200 dark:bg-slate-700';
     textClass = 'text-slate-800 dark:text-slate-200';
