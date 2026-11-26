@@ -13,11 +13,88 @@ const {
   emitLedgerDelta,
   formatDocumentForSync,
 } = require('../services/realtimeDelta');
+const { getAlgiersDate } = require('../services/profitService');
 
 function resolveSafeLimit(raw, defaultLimit, maxLimit = 5000) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return defaultLimit;
   return Math.min(Math.floor(n), maxLimit);
+}
+
+function shiftIsoDay(ymd, deltaDays) {
+  const parts = String(ymd || '')
+    .split('-')
+    .map(Number);
+  if (parts.length !== 3 || parts.some(p => !Number.isFinite(p))) return null;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays, 12, 0, 0));
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+function appendAlgiersDateBounds(clauses, params, fromRaw, toRaw, dateColumn = 'date') {
+  const fromYmd = fromRaw ? getAlgiersDate(fromRaw) || String(fromRaw).slice(0, 10) : '';
+  const toYmd = toRaw ? getAlgiersDate(toRaw) || String(toRaw).slice(0, 10) : '';
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(fromYmd)) {
+    const wideStart = shiftIsoDay(fromYmd, -1) || fromYmd;
+    clauses.push(`${dateColumn} >= ?`);
+    params.push(wideStart);
+  } else if (fromRaw) {
+    clauses.push(`${dateColumn} >= ?`);
+    params.push(fromRaw);
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(toYmd)) {
+    const wideEnd = shiftIsoDay(toYmd, 2) || `${toYmd} 23:59:59`;
+    clauses.push(`${dateColumn} < ?`);
+    params.push(wideEnd);
+  } else if (toRaw) {
+    clauses.push(`${dateColumn} <= ?`);
+    params.push(toRaw);
+  }
+
+  return {
+    fromYmd: /^\d{4}-\d{2}-\d{2}$/.test(fromYmd) ? fromYmd : '',
+    toYmd: /^\d{4}-\d{2}-\d{2}$/.test(toYmd) ? toYmd : '',
+  };
+}
+
+function filterRowsByAlgiersRange(rows, fromYmd, toYmd) {
+  if (!fromYmd && !toYmd) return rows;
+  return rows.filter(row => {
+    const algiersYmd = getAlgiersDate(row.date);
+    if (!algiersYmd) return false;
+    if (fromYmd && algiersYmd < fromYmd) return false;
+    if (toYmd && algiersYmd > toYmd) return false;
+    return true;
+  });
+}
+
+function resolveDocumentCashier(row) {
+  if (!row || typeof row !== 'object') return row;
+  let cashier = row.cashier_name || row.cashier || '';
+  if (!cashier && row.details) {
+    try {
+      const d = typeof row.details === 'string' ? JSON.parse(row.details) : row.details;
+      if (d && !Array.isArray(d)) {
+        cashier = d.cashier || d.cashierName || '';
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!cashier && row.metadata) {
+    try {
+      const m = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata;
+      if (m && !Array.isArray(m)) {
+        cashier = m.cashier || m.cashierName || '';
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  const { cashier_name: _ignored, ...rest } = row;
+  return cashier ? { ...rest, cashier: String(cashier) } : rest;
 }
 
 // ==========================================
@@ -48,14 +125,7 @@ router.get('/ledger', requireRole('admin', 'manager'), (req, res) => {
       clauses.push('account = ?');
       params.push(account);
     }
-    if (from) {
-      clauses.push('date >= ?');
-      params.push(from);
-    }
-    if (to) {
-      clauses.push('date <= ?');
-      params.push(to.length === 10 ? `${to} 23:59:59` : to);
-    }
+    const { fromYmd, toYmd } = appendAlgiersDateBounds(clauses, params, from, to, 'date');
     if (cursorDate) {
       if (cursorId) {
         clauses.push('(date < ? OR (date = ? AND id < ?))');
@@ -67,13 +137,19 @@ router.get('/ledger', requireRole('admin', 'manager'), (req, res) => {
     }
 
     const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-    const fetchLimit = paginated ? limit + 1 : limit;
-    const rows = db
+    const hasAlgiersWindow = Boolean(fromYmd || toYmd);
+    const fetchLimit = hasAlgiersWindow
+      ? Math.min(limit + 300, 2500)
+      : paginated
+        ? limit + 1
+        : limit;
+    const rawRows = db
       .prepare(`SELECT * FROM ledger ${whereSql} ORDER BY date DESC, id DESC LIMIT ?`)
       .all(...params, fetchLimit);
+    const rows = filterRowsByAlgiersRange(rawRows, fromYmd, toYmd);
 
     if (!paginated) {
-      return res.json(rows);
+      return res.json(rows.slice(0, limit));
     }
 
     const hasMore = rows.length > limit;
@@ -94,9 +170,21 @@ router.get('/ledger', requireRole('admin', 'manager'), (req, res) => {
 // ==========================================
 router.get('/documents/:id', requireRole('admin', 'manager'), (req, res) => {
   try {
-    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(String(req.params.id));
+    let doc;
+    try {
+      doc = db
+        .prepare(
+          `SELECT d.*, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS cashier_name
+           FROM documents d
+           LEFT JOIN users u ON u.id = d.cashier_user_id
+           WHERE d.id = ?`
+        )
+        .get(String(req.params.id));
+    } catch {
+      doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(String(req.params.id));
+    }
     if (!doc) return res.status(404).json({ success: false, error: 'المستند غير موجود' });
-    return res.json(formatDocumentForSync(doc));
+    return res.json(formatDocumentForSync(resolveDocumentCashier(doc)));
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -130,47 +218,63 @@ router.get('/documents', requireRole('admin', 'manager'), (req, res) => {
     const params = [];
 
     if (req.query.excludeCarts === '1') {
-      clauses.push("(type IS NULL OR type NOT IN ('parked_sale', 'suspended_sale'))");
+      clauses.push("(d.type IS NULL OR d.type NOT IN ('parked_sale', 'suspended_sale'))");
     }
     if (type && type !== 'all') {
-      clauses.push('type = ?');
+      clauses.push('d.type = ?');
       params.push(type);
     }
     if (status && status !== 'all') {
-      clauses.push('status = ?');
+      clauses.push('d.status = ?');
       params.push(status);
     }
-    if (from) {
-      clauses.push('date >= ?');
-      params.push(from);
-    }
-    if (to) {
-      clauses.push('date <= ?');
-      params.push(to.length === 10 ? `${to} 23:59:59` : to);
-    }
+    const { fromYmd, toYmd } = appendAlgiersDateBounds(clauses, params, from, to, 'd.date');
     if (search) {
-      clauses.push('(id LIKE ? OR details LIKE ? OR metadata LIKE ?)');
+      clauses.push('(d.id LIKE ? OR d.details LIKE ? OR d.metadata LIKE ?)');
       const like = `%${search}%`;
       params.push(like, like, like);
     }
     if (cursorDate) {
       if (cursorId) {
-        clauses.push('(date < ? OR (date = ? AND id < ?))');
+        clauses.push('(d.date < ? OR (d.date = ? AND d.id < ?))');
         params.push(cursorDate, cursorDate, cursorId);
       } else {
-        clauses.push('date < ?');
+        clauses.push('d.date < ?');
         params.push(cursorDate);
       }
     }
 
     const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-    const fetchLimit = paginated ? limit + 1 : limit;
-    const rows = db
-      .prepare(`SELECT * FROM documents ${whereSql} ORDER BY date DESC, id DESC LIMIT ?`)
-      .all(...params, fetchLimit);
+    const hasAlgiersWindow = Boolean(fromYmd || toYmd);
+    const fetchLimit = hasAlgiersWindow
+      ? Math.min(limit + 300, 5500)
+      : paginated
+        ? limit + 1
+        : limit;
+
+    let rawRows;
+    try {
+      rawRows = db
+        .prepare(
+          `SELECT d.*, COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS cashier_name
+           FROM documents d
+           LEFT JOIN users u ON u.id = d.cashier_user_id
+           ${whereSql}
+           ORDER BY d.date DESC, d.id DESC
+           LIMIT ?`
+        )
+        .all(...params, fetchLimit);
+    } catch {
+      const plainWhereSql = whereSql.replace(/\bd\./g, '');
+      rawRows = db
+        .prepare(`SELECT * FROM documents ${plainWhereSql} ORDER BY date DESC, id DESC LIMIT ?`)
+        .all(...params, fetchLimit);
+    }
+
+    const rows = filterRowsByAlgiersRange(rawRows, fromYmd, toYmd).map(resolveDocumentCashier);
 
     if (!paginated) {
-      return res.json(rows);
+      return res.json(rows.slice(0, limit));
     }
 
     const hasMore = rows.length > limit;

@@ -4,6 +4,8 @@ import {
   computeCustomerAging,
   type CustomerAgingBuckets,
 } from '../../../../core/financial/customerMath';
+import { getAlgiersYMD } from '../../../Reports/utils/algiersDateRanges';
+import { centsToDzd } from '../../../Reports/utils/exportInvoicesCsv';
 
 const kindLabelMap: Record<string, string> = {
   credit_sale: 'بيع آجل (فاتورة)',
@@ -57,12 +59,26 @@ export function generateCustomerStatementCsv(
   ledgerEntries: CustomerLedgerEntry[],
   aging?: CustomerAgingBuckets
 ): string {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const lines: string[] = [];
 
-  const currentDebt = customer.debt ?? customer.balance ?? 0;
-  const creditBalance = customer.creditBalance ?? 0;
-  const creditLimit = customer.creditLimit ?? 0;
+  const ext = customer as Customer & {
+    currentDebtCents?: number;
+    creditBalanceCents?: number;
+    creditLimitCents?: number;
+  };
+  const currentDebt =
+    typeof ext.currentDebtCents === 'number' && Number.isFinite(ext.currentDebtCents)
+      ? centsToDzd(ext.currentDebtCents)
+      : (customer.debt ?? customer.balance ?? 0);
+  const creditBalance =
+    typeof ext.creditBalanceCents === 'number' && Number.isFinite(ext.creditBalanceCents)
+      ? centsToDzd(ext.creditBalanceCents)
+      : (customer.creditBalance ?? 0);
+  const creditLimit =
+    typeof ext.creditLimitCents === 'number' && Number.isFinite(ext.creditLimitCents)
+      ? centsToDzd(ext.creditLimitCents)
+      : (customer.creditLimit ?? 0);
 
   // ترويسة التقرير
   lines.push(
@@ -140,7 +156,7 @@ export function exportCustomerStatementToCsv(
 ): void {
   const csvContent = generateCustomerStatementCsv(customer, ledgerEntries, aging);
   const safeName = (customer.name || 'عميل').trim().replace(/[/\\?%*:|"<>]/g, '_');
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `كشف_حساب_زبون_${safeName}_${today}.csv`;
 
   triggerCsvDownload(csvContent, finalFilename);
@@ -170,14 +186,29 @@ export function generateCustomersListCsv(customers: Customer[]): string {
   const lines: string[] = [headers.map(escapeCsvField).join(',')];
 
   customers.forEach(c => {
-    const debt = c.debt ?? c.balance ?? 0;
-    const credit = c.creditBalance ?? 0;
+    const ext = c as Customer & {
+      currentDebtCents?: number;
+      creditBalanceCents?: number;
+      creditLimitCents?: number;
+    };
+    const debt =
+      typeof ext.currentDebtCents === 'number' && Number.isFinite(ext.currentDebtCents)
+        ? centsToDzd(ext.currentDebtCents)
+        : (c.debt ?? c.balance ?? 0);
+    const credit =
+      typeof ext.creditBalanceCents === 'number' && Number.isFinite(ext.creditBalanceCents)
+        ? centsToDzd(ext.creditBalanceCents)
+        : (c.creditBalance ?? 0);
+    const limitVal =
+      typeof ext.creditLimitCents === 'number' && Number.isFinite(ext.creditLimitCents)
+        ? centsToDzd(ext.creditLimitCents)
+        : (c.creditLimit ?? 0);
     const row = [
       escapeCsvField(c.id),
       escapeCsvField(c.name),
       escapeNumericId(c.phone),
       escapeCsvField(c.category || 'عادي'),
-      escapeCsvField(c.creditLimit ?? 0),
+      escapeCsvField(limitVal),
       escapeCsvField(debt),
       escapeCsvField(credit),
       escapeNumericId(c.nif),
@@ -199,7 +230,7 @@ export function generateCustomersListCsv(customers: Customer[]): string {
  */
 export function exportCustomersListToCsv(customers: Customer[], filename?: string): void {
   const csvContent = generateCustomersListCsv(customers);
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `قائمة_الزبائن_والديون_${today}.csv`;
 
   triggerCsvDownload(csvContent, finalFilename);

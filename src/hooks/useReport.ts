@@ -21,7 +21,7 @@ export function useReport<T>(
       const result = await fetcher(filters);
       setData(result);
     } catch (e) {
-      setError(e instanceof AppError ? e.message : 'Error fetching report');
+      setError(e instanceof AppError ? e.message : 'تعذر تحميل بيانات التقرير');
       setData(null);
     } finally {
       setLoading(false);
@@ -39,7 +39,7 @@ export function useReport<T>(
         if (isMounted) setData(result);
       } catch (e) {
         if (isMounted) {
-          setError(e instanceof AppError ? e.message : 'Error fetching report');
+          setError(e instanceof AppError ? e.message : 'تعذر تحميل بيانات التقرير');
           setData(null);
         }
       } finally {

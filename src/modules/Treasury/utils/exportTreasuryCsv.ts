@@ -1,4 +1,37 @@
 import type { ErpDocument } from '../../../shared/types';
+import { getAlgiersYMD } from '../../Reports/utils/algiersDateRanges';
+import { centsToDzd } from '../../Reports/utils/exportInvoicesCsv';
+
+function resolveTreasuryDetailsText(doc: ErpDocument): string {
+  const raw = doc.details;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return String(doc.reference || 'تحويل مالي');
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        return String(
+          parsed.note ||
+            parsed.reason ||
+            parsed.description ||
+            parsed.details ||
+            doc.reference ||
+            trimmed
+        );
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    return String(
+      obj.note || obj.reason || obj.description || obj.details || doc.reference || 'تحويل مالي'
+    );
+  }
+  return String(doc.reference || 'تحويل مالي');
+}
 
 /**
  * دالة مساعدة لهروب نصوص حقول CSV وحمايتها من الفواصل والاقتباسات والأسطر الجديدة
@@ -54,7 +87,7 @@ export function generateTreasuryHistoryCsv(
     totalLiquidity?: number;
   }
 ): string {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const lines: string[] = [];
 
   // ترويسة التقرير
@@ -99,13 +132,17 @@ export function generateTreasuryHistoryCsv(
   // صفوف الحركات
   documents.forEach((doc, idx) => {
     const typeLabel = typeLabelMap[doc.type] || doc.type;
-    const details = String(doc.details || doc.reference || 'تحويل مالي');
+    const details = resolveTreasuryDetailsText(doc);
+    const amountVal =
+      doc.amountCents != null && Number.isFinite(doc.amountCents)
+        ? centsToDzd(doc.amountCents)
+        : (doc.amount ?? 0);
     const row = [
       escapeCsvField(idx + 1),
       escapeNumericId(doc.id),
       escapeCsvField(doc.date || '—'),
       escapeCsvField(typeLabel),
-      escapeCsvField(doc.amount ?? 0),
+      escapeCsvField(amountVal),
       escapeCsvField(details),
       escapeCsvField(doc.status || 'مكتملة'),
     ];
@@ -146,7 +183,7 @@ export function exportTreasuryHistoryToCsv(
   filename?: string
 ): void {
   const csvContent = generateTreasuryHistoryCsv(documents, options);
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `كشف_حركة_الخزينة_${today}.csv`;
   triggerCsvDownload(csvContent, finalFilename);
 }

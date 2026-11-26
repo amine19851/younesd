@@ -92,15 +92,17 @@ export function PaymentMethodsChart({ documents, isLoading }: PaymentMethodsChar
   const hasData = data.grandTotal > 0;
 
   return (
-    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white border border-slate-200 shadow-sm">
+    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+          <div className="p-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
             <Wallet className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="font-black text-slate-800 text-lg">توزيع طرق التحصيل والسداد</h3>
-            <p className="text-xs text-slate-500 font-medium">
+            <h3 className="font-black text-slate-800 dark:text-white text-lg">
+              توزيع طرق التحصيل والسداد
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
               نسبة التحصيل النقدي مقابل البطاقات والديون في الفترة المحددة
             </p>
           </div>
@@ -108,14 +110,18 @@ export function PaymentMethodsChart({ documents, isLoading }: PaymentMethodsChar
       </div>
 
       {isLoading ? (
-        <div className="flex-1 flex items-center justify-center text-slate-400">
+        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-500">
           <p className="text-xs font-bold">جاري تحليل طرق الدفع...</p>
         </div>
       ) : !hasData ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-          <Wallet className="w-10 h-10 text-slate-300 mb-2" />
-          <h4 className="text-slate-700 font-bold text-sm">لا توجد حركات تحصيل</h4>
-          <p className="text-xs text-slate-500">لم تسجل مبيعات في النطاق الزمني المحدد</p>
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
+          <Wallet className="w-10 h-10 text-slate-300 dark:text-slate-600 mb-2" />
+          <h4 className="text-slate-700 dark:text-slate-200 font-bold text-sm">
+            لا توجد حركات تحصيل
+          </h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            لم تسجل مبيعات في النطاق الزمني المحدد
+          </p>
         </div>
       ) : (
         <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
@@ -155,20 +161,20 @@ export function PaymentMethodsChart({ documents, isLoading }: PaymentMethodsChar
               return (
                 <div
                   key={item.key}
-                  className="flex items-center justify-between p-3 rounded-2xl border border-slate-100 hover:bg-slate-50/70 transition-colors"
+                  className="flex items-center justify-between p-3 rounded-2xl border border-slate-100 dark:border-slate-700 hover:bg-slate-50/70 dark:hover:bg-slate-700/50 transition-colors"
                 >
                   <div className="flex items-center gap-2.5">
                     <div
                       className="w-3.5 h-3.5 rounded-full"
                       style={{ backgroundColor: item.color }}
                     />
-                    <div className="flex items-center gap-1.5 font-bold text-xs text-slate-700">
-                      <Icon className="w-4 h-4 text-slate-500" />
+                    <div className="flex items-center gap-1.5 font-bold text-xs text-slate-700 dark:text-slate-200">
+                      <Icon className="w-4 h-4 text-slate-500 dark:text-slate-400" />
                       <span>{item.name}</span>
                     </div>
                   </div>
                   <div className="text-left flex items-center gap-2">
-                    <span className="font-mono font-bold text-xs text-slate-900">
+                    <span className="font-mono font-bold text-xs text-slate-900 dark:text-white">
                       {formatDZD(item.value)}
                     </span>
                     <span

@@ -141,6 +141,11 @@ describe('exportReports with full financial breakdown & Arabic RTL PDF', () => {
         expect.any(Number),
         expect.any(Number)
       );
+      expect(mockCtx.fillText).toHaveBeenCalledWith(
+        expect.stringContaining('حركات المخزون خلال الفترة'),
+        expect.any(Number),
+        expect.any(Number)
+      );
       expect(mockAddImage).toHaveBeenCalledWith(
         'data:image/png;base64,MOCK_ARABIC_PAGE',
         'PNG',

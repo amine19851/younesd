@@ -239,6 +239,16 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
         // line COGS treated as 0
       }
     }
+
+    // Add accrual-based credit markup fee recorded on sale details so net profit matches Ledger
+    if (!Array.isArray(details) && details) {
+      const markupCents =
+        readJsonMoneyCents(details, 'markupAmountCents', 'markupAmount') ||
+        readJsonMoneyCents(details, 'creditMarkupCents', 'creditMarkup');
+      if (markupCents > 0) {
+        totalSaleRevenueCents += markupCents;
+      }
+    }
   }
 
   // 2. Return documents (customer sale refunds and COGS restorations; exclude supplier purchase returns)
@@ -276,19 +286,38 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       continue;
     }
 
-    const items = details.items || [];
+    const items = Array.isArray(details?.items)
+      ? details.items
+      : Array.isArray(details?.cart)
+        ? details.cart
+        : [];
     let rowRefundCents = 0;
     let rowCogsCents = 0;
 
     for (const it of items) {
-      const lineRefund = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
-      const lineCogs = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
+      const rawRefund =
+        readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund') ||
+        readJsonMoneyCents(it, 'effectiveLineTotalCents', 'effectiveLineTotal');
+      const qty = Math.abs(Number(it.returnQty ?? it.qty ?? 1));
+      const lineRefund =
+        rawRefund !== 0
+          ? Math.abs(rawRefund)
+          : mulCents(Math.abs(readJsonMoneyCents(it, 'priceCents', 'price')), qty);
+      const rawCogs = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
+      const lineCogs =
+        rawCogs !== 0
+          ? Math.abs(rawCogs)
+          : mulCents(Math.abs(readJsonMoneyCents(it, 'costCents', 'cost')), qty);
       rowRefundCents += lineRefund;
       rowCogsCents += lineCogs;
     }
 
     if (items.length === 0) {
-      rowRefundCents = row.amountCents || toCents(row.amount || 0);
+      rowRefundCents = Math.abs(
+        row.amountCents != null && row.amountCents !== 0
+          ? row.amountCents
+          : toCents(row.amount || 0)
+      );
     }
 
     totalReturnRefundCents += rowRefundCents;
@@ -312,14 +341,17 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
       if (!algiersDate || algiersDate < fromDate || algiersDate > toDate) {
         continue;
       }
-      totalExpensesCents +=
-        row.amountCents != null && row.amountCents > 0 ? row.amountCents : toCents(row.amount || 0);
+      totalExpensesCents += Math.abs(
+        row.amountCents != null && row.amountCents !== 0
+          ? row.amountCents
+          : toCents(row.amount || 0)
+      );
     }
   } catch {
     // ignore if table not present in test db
   }
 
-  // 3b. Operating depreciation & scrap/shrinkage expenses recorded in ledger
+  // 3b. Operating depreciation, scrap/shrinkage & quick POS cashflow expenses recorded in ledger
   let ledgerOperatingExpensesCents = 0;
   try {
     const ledgerExpRows = targetDb
@@ -327,7 +359,10 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
         `SELECT l.date, l.debit, l.credit, l.debitCents, l.creditCents
          FROM ledger l
          LEFT JOIN documents d ON d.id = l.documentRef
-         WHERE LOWER(l.account) IN ('depreciation_expense', 'scrap_expense')
+         WHERE (
+             LOWER(l.account) IN ('depreciation_expense', 'scrap_expense')
+             OR (LOWER(l.account) = 'expense' AND d.type = 'cashflow')
+           )
            AND (d.id IS NULL OR ((d.status IS NULL OR (d.status != 'cancelled' AND d.status != 'ملغاة')) AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)))
            AND l.date >= ? AND l.date < ?`
       )

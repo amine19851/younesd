@@ -1,4 +1,6 @@
 import type { Expense } from '../../../shared/types/treasury';
+import { getAlgiersYMD } from '../../Reports/utils/algiersDateRanges';
+import { centsToDzd } from '../../Reports/utils/exportInvoicesCsv';
 
 /**
  * دالة مساعدة لهروب نصوص حقول CSV وحمايتها من الفواصل والاقتباسات والأسطر الجديدة
@@ -51,7 +53,7 @@ export function generateExpensesListCsv(
     todayExpenses?: number;
   }
 ): string {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const lines: string[] = [];
 
   // ترويسة التقرير
@@ -95,6 +97,10 @@ export function generateExpensesListCsv(
   // صفوف المصاريف
   expenses.forEach((exp, idx) => {
     const sourceLabel = paymentSourceMap[exp.paymentSource || 'cash'] || 'صندوق الوردية';
+    const amountVal =
+      typeof exp.amountCents === 'number' && Number.isFinite(exp.amountCents)
+        ? centsToDzd(exp.amountCents)
+        : (exp.amount ?? 0);
     const row = [
       escapeCsvField(idx + 1),
       escapeNumericId(exp.id),
@@ -104,7 +110,7 @@ export function generateExpensesListCsv(
       escapeCsvField(exp.recipient || '—'),
       escapeCsvField(exp.reference || '—'),
       escapeCsvField(exp.notes || '—'),
-      escapeCsvField(exp.amount ?? 0),
+      escapeCsvField(amountVal),
     ];
     lines.push(row.join(','));
   });
@@ -142,7 +148,7 @@ export function exportExpensesListToCsv(
   filename?: string
 ): void {
   const csvContent = generateExpensesListCsv(expenses, summary);
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `سجل_المصاريف_التشغيلية_${today}.csv`;
   triggerCsvDownload(csvContent, finalFilename);
 }

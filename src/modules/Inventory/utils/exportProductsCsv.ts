@@ -1,15 +1,16 @@
 import type { Product } from '../../../shared/types';
 import type { LowStockProduct } from '../sessions/types';
+import { centsToDzd } from '../../Reports/utils/exportInvoicesCsv';
 
 /**
  * Sanitizes a string for CSV to prevent CSV Formula Injection (DDE).
- * If the value starts with =, +, -, @, \t, or \r, it is prefixed with a single quote.
+ * If the value starts with =, +, -, @, \t, \r, \n, or |, it is prefixed with a single quote.
  * Quotes within the string are doubled.
  */
 export function sanitizeCsvText(val: unknown): string {
   if (val === null || val === undefined) return '""';
   let str = String(val);
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^[=+\-@\t\r\n|]/.test(str)) {
     str = "'" + str;
   }
   return `"${str.replace(/"/g, '""')}"`;
@@ -26,7 +27,7 @@ export function formatBarcodeForCsv(barcode?: string | null): string {
   if (!barcode) return '""';
   const cleaned = String(barcode).trim();
   if (!cleaned) return '""';
-  if (/^[=+\-@\t\r]/.test(cleaned)) {
+  if (/^[=+\-@\t\r\n|]/.test(cleaned)) {
     return sanitizeCsvText(cleaned);
   }
   return `"=""${cleaned.replace(/"/g, '""')}"""`;
@@ -49,18 +50,37 @@ export function generateProductsCsv(products: Product[]): string {
     'المخزون الإجمالي',
   ];
 
-  const rows = products.map((p, idx) => [
-    idx + 1,
-    sanitizeCsvText(p.name),
-    formatBarcodeForCsv(p.barcode),
-    sanitizeCsvText(p.category),
-    p.buyPrice || 0,
-    p.sellPrice || 0,
-    p.wholesalePrice || 0,
-    p.shopStock || 0,
-    p.warehouseStock || 0,
-    (p.shopStock || 0) + (p.warehouseStock || 0),
-  ]);
+  const rows = products.map((p, idx) => {
+    const ext = p as Product & {
+      buyPriceCents?: number;
+      sellPriceCents?: number;
+      wholesalePriceCents?: number;
+    };
+    const buyVal =
+      typeof ext.buyPriceCents === 'number' && Number.isFinite(ext.buyPriceCents)
+        ? centsToDzd(ext.buyPriceCents)
+        : p.buyPrice || 0;
+    const sellVal =
+      typeof ext.sellPriceCents === 'number' && Number.isFinite(ext.sellPriceCents)
+        ? centsToDzd(ext.sellPriceCents)
+        : p.sellPrice || 0;
+    const wholesaleVal =
+      typeof ext.wholesalePriceCents === 'number' && Number.isFinite(ext.wholesalePriceCents)
+        ? centsToDzd(ext.wholesalePriceCents)
+        : p.wholesalePrice || 0;
+    return [
+      idx + 1,
+      sanitizeCsvText(p.name),
+      formatBarcodeForCsv(p.barcode),
+      sanitizeCsvText(p.category),
+      buyVal,
+      sellVal,
+      wholesaleVal,
+      p.shopStock || 0,
+      p.warehouseStock || 0,
+      (p.shopStock || 0) + (p.warehouseStock || 0),
+    ];
+  });
 
   return '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
 }

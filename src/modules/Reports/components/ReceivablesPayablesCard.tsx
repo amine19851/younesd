@@ -69,10 +69,11 @@ export function ReceivablesPayablesCard() {
     let debtors = 0;
 
     for (const c of customers) {
+      const custRec = c as unknown as { currentDebt?: number; debt?: number };
       const debtCents =
         c.currentDebtCents != null
           ? Number(c.currentDebtCents)
-          : toCents(Number(c.currentDebt || 0));
+          : toCents(Number(custRec.currentDebt ?? custRec.debt ?? 0));
       if (debtCents > 0) {
         totalRecCents += debtCents;
         debtors += 1;
@@ -108,15 +109,17 @@ export function ReceivablesPayablesCard() {
   }, [customers, suppliers]);
 
   return (
-    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white border border-slate-200 shadow-sm">
+    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+          <div className="p-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
             <ArrowLeftRight className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="font-black text-slate-800 text-lg">المركز المالي للذمم والمديونيات</h3>
-            <p className="text-xs text-slate-500 font-medium">
+            <h3 className="font-black text-slate-800 dark:text-white text-lg">
+              المركز المالي للذمم والمديونيات
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
               مقارنة مستحقات المحل لدى الزبائن بالالتزامات المستحقة للموردين
             </p>
           </div>
@@ -126,18 +129,18 @@ export function ReceivablesPayablesCard() {
           type="button"
           onClick={fetchData}
           title="تحديث البيانات"
-          className="p-1.5 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-slate-600 transition-colors"
+          className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl text-slate-400 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
       {error ? (
-        <div className="flex-1 flex items-center justify-center p-4 bg-rose-50 text-rose-700 text-xs rounded-2xl">
+        <div className="flex-1 flex items-center justify-center p-4 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-xs rounded-2xl">
           {error}
         </div>
       ) : loading ? (
-        <div className="flex-1 flex items-center justify-center text-slate-400 text-xs font-bold">
+        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-500 text-xs font-bold">
           جاري موازنة أرصدة الذمم والمديونيات...
         </div>
       ) : (
@@ -146,8 +149,8 @@ export function ReceivablesPayablesCard() {
           <div
             className={`p-4 rounded-2xl border flex items-center justify-between ${
               stats.netPosition >= 0
-                ? 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
-                : 'bg-amber-50/70 border-amber-200/80 text-amber-900'
+                ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                : 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-800 text-amber-900 dark:text-amber-200'
             }`}
           >
             <div>
@@ -161,11 +164,11 @@ export function ReceivablesPayablesCard() {
                   : 'عجز ائتماني (مستحقات الموردين تفوق ديون العملاء لدى المتجر)'}
               </span>
             </div>
-            <div className="p-3 bg-white/70 rounded-2xl shadow-2xs shrink-0">
+            <div className="p-3 bg-white/70 dark:bg-slate-800/80 rounded-2xl shadow-2xs shrink-0">
               {stats.netPosition >= 0 ? (
-                <CheckCircle2 className="w-8 h-8 text-emerald-600" />
+                <CheckCircle2 className="w-8 h-8 text-emerald-600 dark:text-emerald-400" />
               ) : (
-                <AlertTriangle className="w-8 h-8 text-amber-600" />
+                <AlertTriangle className="w-8 h-8 text-amber-600 dark:text-amber-400" />
               )}
             </div>
           </div>
@@ -173,43 +176,43 @@ export function ReceivablesPayablesCard() {
           {/* Dual Balance Breakdown */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
             {/* Receivables (Customers) */}
-            <div className="p-4 rounded-2xl bg-indigo-50/40 border border-indigo-100 flex flex-col justify-between">
+            <div className="p-4 rounded-2xl bg-indigo-50/40 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
-                    <UsersRound className="w-4 h-4 text-indigo-600" />
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                    <UsersRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                     ديون الزبائن المستحقة (AR)
                   </span>
-                  <span className="px-2 py-0.5 bg-indigo-100 text-indigo-800 text-[10px] font-bold rounded-lg font-mono">
+                  <span className="px-2 py-0.5 bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 text-[10px] font-bold rounded-lg font-mono">
                     {stats.debtorsCount} زبون مدين
                   </span>
                 </div>
-                <h4 className="text-2xl font-black text-indigo-900 font-mono">
+                <h4 className="text-2xl font-black text-indigo-900 dark:text-indigo-200 font-mono">
                   {formatDZD(stats.receivables)}
                 </h4>
               </div>
-              <p className="text-[11px] text-slate-500 font-medium mt-3">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-3">
                 أموال مستحقة في ذمة الزبائن جراء المبيعات الآجلة
               </p>
             </div>
 
             {/* Payables (Suppliers) */}
-            <div className="p-4 rounded-2xl bg-rose-50/40 border border-rose-100 flex flex-col justify-between">
+            <div className="p-4 rounded-2xl bg-rose-50/40 dark:bg-rose-950/30 border border-rose-100 dark:border-rose-900 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
-                    <Truck className="w-4 h-4 text-rose-600" />
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                    <Truck className="w-4 h-4 text-rose-600 dark:text-rose-400" />
                     مستحقات الموردين (AP)
                   </span>
-                  <span className="px-2 py-0.5 bg-rose-100 text-rose-800 text-[10px] font-bold rounded-lg font-mono">
+                  <span className="px-2 py-0.5 bg-rose-100 dark:bg-rose-900/60 text-rose-800 dark:text-rose-200 text-[10px] font-bold rounded-lg font-mono">
                     {stats.creditorsCount} مورد مستحق
                   </span>
                 </div>
-                <h4 className="text-2xl font-black text-rose-900 font-mono">
+                <h4 className="text-2xl font-black text-rose-900 dark:text-rose-200 font-mono">
                   {formatDZD(stats.payables)}
                 </h4>
               </div>
-              <p className="text-[11px] text-slate-500 font-medium mt-3">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-3">
                 فواتير مشتريات آجلة مستحقة السداد للموردين
               </p>
             </div>

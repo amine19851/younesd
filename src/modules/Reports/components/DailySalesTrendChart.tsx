@@ -65,15 +65,17 @@ export function DailySalesTrendChart({ documents, isLoading }: DailySalesTrendCh
   const hasData = chartData.length > 0;
 
   return (
-    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white border border-slate-200 shadow-sm">
+    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+          <div className="p-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
             <TrendingUp className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="font-black text-slate-800 text-lg">مسار المبيعات اليومية</h3>
-            <p className="text-xs text-slate-500 font-medium">
+            <h3 className="font-black text-slate-800 dark:text-white text-lg">
+              مسار المبيعات اليومية
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
               تطور صافي الإيرادات اليومية وحجم النشاط خلال الفترة المحددة
             </p>
           </div>
@@ -81,14 +83,18 @@ export function DailySalesTrendChart({ documents, isLoading }: DailySalesTrendCh
       </div>
 
       {isLoading ? (
-        <div className="flex-1 flex items-center justify-center text-slate-400">
+        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-500">
           <p className="text-xs font-bold">جاري رسم مسار المبيعات...</p>
         </div>
       ) : !hasData ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-          <TrendingUp className="w-10 h-10 text-slate-300 mb-2" />
-          <h4 className="text-slate-700 font-bold text-sm">لا توجد مبيعات في الفترة</h4>
-          <p className="text-xs text-slate-500">اختر نطاقاً زمنياً أوسع لعرض المخطط</p>
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
+          <TrendingUp className="w-10 h-10 text-slate-300 dark:text-slate-600 mb-2" />
+          <h4 className="text-slate-700 dark:text-slate-200 font-bold text-sm">
+            لا توجد مبيعات في الفترة
+          </h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            اختر نطاقاً زمنياً أوسع لعرض المخطط
+          </p>
         </div>
       ) : (
         <div className="flex-1 h-64 w-full" dir="ltr">
