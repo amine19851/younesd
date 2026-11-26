@@ -28,6 +28,8 @@ const PRESET_FOOTERS = [
 export default function TaxesSettings() {
   const settings = useStore(state => state.settings);
   const saveSettings = useStore(state => state.saveSettings);
+  const currentUser = useStore(state => state.currentUser);
+  const canEdit = !currentUser?.role?.name || currentUser.role.name === 'admin';
 
   const [isSaving, setIsSaving] = useState(false);
   const [form, setForm] = useState({
@@ -247,7 +249,7 @@ export default function TaxesSettings() {
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-end">
               <button
                 type="submit"
-                disabled={isSaving}
+                disabled={isSaving || !canEdit}
                 className="inline-flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm transition-colors disabled:opacity-50"
               >
                 {isSaving ? (

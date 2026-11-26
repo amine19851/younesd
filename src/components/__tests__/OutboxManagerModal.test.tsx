@@ -135,7 +135,7 @@ describe('OutboxManagerModal Component', () => {
     expect(replaySpy).toHaveBeenCalledWith(42);
   });
 
-  it('triggers deleteOutboxItem when user confirms delete on an item', async () => {
+  it('triggers deleteOutboxItem when user confirms delete via inline dialog', async () => {
     vi.mocked(useLiveQuery).mockReturnValue([
       {
         id: 99,
@@ -150,13 +150,17 @@ describe('OutboxManagerModal Component', () => {
       },
     ]);
     const deleteSpy = vi.spyOn(outboxModule, 'deleteOutboxItem').mockResolvedValue();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     render(<OutboxManagerModal isOpen={true} onClose={onClose} />);
     const deleteBtn = screen.getByTitle('حذف من الصندوق');
     fireEvent.click(deleteBtn);
 
-    expect(deleteSpy).toHaveBeenCalledWith(99);
+    const confirmBtn = screen.getByTestId('outbox-confirm-action');
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith(99);
+    });
   });
 
   it('calls onClose when close button is clicked', () => {

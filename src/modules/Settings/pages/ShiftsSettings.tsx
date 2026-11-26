@@ -16,6 +16,8 @@ import { Modal } from '../../../shared/components/Modal';
 export default function ShiftsSettings() {
   const settings = useStore(state => state.settings);
   const saveSettings = useStore(state => state.saveSettings);
+  const currentUser = useStore(state => state.currentUser);
+  const canEdit = !currentUser?.role?.name || currentUser.role.name === 'admin';
 
   const storedLockDate = (settings.lockDate as string) || '';
   const [lockDateInput, setLockDateInput] = useState(storedLockDate);
@@ -166,13 +168,15 @@ export default function ShiftsSettings() {
                   type="date"
                   value={lockDateInput}
                   onChange={e => setLockDateInput(e.target.value)}
-                  disabled={savingSettingKey === 'lockDate'}
-                  className="w-full sm:w-64 bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  disabled={savingSettingKey === 'lockDate' || !canEdit}
+                  className="w-full sm:w-64 bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                 />
                 <button
                   type="button"
                   onClick={handleSaveLockDate}
-                  disabled={savingSettingKey === 'lockDate' || lockDateInput === storedLockDate}
+                  disabled={
+                    savingSettingKey === 'lockDate' || lockDateInput === storedLockDate || !canEdit
+                  }
                   className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
                 >
                   حفظ تاريخ الإقفال
@@ -181,7 +185,7 @@ export default function ShiftsSettings() {
                   <button
                     type="button"
                     onClick={handleClearLockDate}
-                    disabled={savingSettingKey === 'lockDate'}
+                    disabled={savingSettingKey === 'lockDate' || !canEdit}
                     className="px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors disabled:opacity-50"
                   >
                     إلغاء الإقفال
@@ -203,9 +207,9 @@ export default function ShiftsSettings() {
               <input
                 type="checkbox"
                 checked={requirePinForVoid}
-                disabled={savingSettingKey === 'requirePinForVoid'}
+                disabled={savingSettingKey === 'requirePinForVoid' || !canEdit}
                 onChange={e => void handleTogglePolicy('requirePinForVoid', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer disabled:opacity-50"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -232,9 +236,9 @@ export default function ShiftsSettings() {
               <input
                 type="checkbox"
                 checked={enforceShiftBalance}
-                disabled={savingSettingKey === 'enforceShiftBalance'}
+                disabled={savingSettingKey === 'enforceShiftBalance' || !canEdit}
                 onChange={e => void handleTogglePolicy('enforceShiftBalance', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer disabled:opacity-50"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -261,9 +265,9 @@ export default function ShiftsSettings() {
               <input
                 type="checkbox"
                 checked={enforceOpenShift}
-                disabled={savingSettingKey === 'enforceOpenShift'}
+                disabled={savingSettingKey === 'enforceOpenShift' || !canEdit}
                 onChange={e => void handleTogglePolicy('enforceOpenShift', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer disabled:opacity-50"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">

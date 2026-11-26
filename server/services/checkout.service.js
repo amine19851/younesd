@@ -1,3 +1,10 @@
+/**
+ * @module checkout.service
+ * @description Standalone transactional checkout service used by isolated fractional-ledger
+ * unit tests (`server/__tests__/checkoutFractionalLedger.test.js` & `checkout.service.test.js`).
+ * Note: Production HTTP endpoint `POST /api/checkout` routes through `server/services/posService.js`
+ * (`createSale`), which handles composite products, FEFO batch allocation, credit markup, and POS receipts.
+ */
 const { randomUUID } = require('crypto');
 const {
   SalesRepository,

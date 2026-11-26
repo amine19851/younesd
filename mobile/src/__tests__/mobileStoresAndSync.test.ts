@@ -132,6 +132,7 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
           id: 1,
           barcode: ' 613000111 ',
           wholesaleBarcode: ' 613000112 ',
+          additionalBarcodes: [' 613000113 ', '613000114'],
           name: 'حليب كانديا',
           sellPriceCents: 15000,
           category: 'ألبان',
@@ -142,6 +143,8 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(found?.name).toBe('حليب كانديا');
       expect(found?.sellPriceCents).toBe(15000);
       expect(useCatalogStore.getState().findProduct('613000112')?.name).toBe('حليب كانديا');
+      expect(useCatalogStore.getState().findProduct('613000113')?.name).toBe('حليب كانديا');
+      expect(useCatalogStore.getState().findProduct('613000114')?.name).toBe('حليب كانديا');
       expect(useCatalogStore.getState().findProduct('UNKNOWN')).toBeUndefined();
     });
 

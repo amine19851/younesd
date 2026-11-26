@@ -92,4 +92,16 @@ describe('Phase 1 Frontend Enhancements', () => {
     expect(screen.getByTestId('pair-usb-printer-btn')).toBeInTheDocument();
     expect(screen.getByText(/معظم الطابعات الحرارية تطبع النص العربي/)).toBeInTheDocument();
   });
+
+  it('disables HardwareSettings save button when logged-in user role is non-admin', () => {
+    useStore.setState({
+      currentUser: {
+        id: 2,
+        fullName: 'Manager',
+        role: { id: 2, name: 'manager', permissions: [] },
+      },
+    });
+    render(<HardwareSettings />);
+    expect(screen.getByRole('button', { name: 'حفظ إعدادات الأجهزة' })).toBeDisabled();
+  });
 });

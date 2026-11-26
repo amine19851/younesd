@@ -1225,9 +1225,11 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
 
       // 5) Create Reversing Ledger Entries (All POSITIVE)
       const insertLedger = db.prepare(
-        'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       );
       const txTime = Date.now();
+      const refundCents = toCents(refundAmount);
+      const cogsCents = toCents(cogsAmount);
 
       // Reverse Sale: SalesRevenue Debit, Cash/AR Credit
       const creditAccount = refundMethod === 'credit' ? 'AccountsReceivable' : 'Cash';
@@ -1238,6 +1240,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           'SalesRevenue',
           refundAmount,
           0,
+          refundCents,
+          0,
           'إرجاع مبيعات',
           docId
         );
@@ -1247,6 +1251,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           creditAccount,
           0,
           refundAmount,
+          0,
+          refundCents,
           `إرجاع مبيعات (${creditAccount})`,
           docId
         );
@@ -1260,6 +1266,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           'Inventory',
           cogsAmount,
           0,
+          cogsCents,
+          0,
           'تكلفة إرجاع مبيعات',
           docId
         );
@@ -1269,6 +1277,8 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           'COGS',
           0,
           cogsAmount,
+          0,
+          cogsCents,
           'تكلفة إرجاع مبيعات',
           docId
         );

@@ -6,6 +6,7 @@ export interface CatalogProduct {
   id: number | string;
   barcode: string;
   wholesaleBarcode?: string;
+  additionalBarcodes?: string[];
   name: string;
   sellPriceCents: number;
   wholesalePriceCents?: number;
@@ -43,6 +44,14 @@ export const useCatalogStore = create<CatalogState>()(
             const wb = p.wholesaleBarcode.trim();
             if (wb && !map[wb]) {
               map[wb] = p;
+            }
+          }
+          if (Array.isArray(p.additionalBarcodes)) {
+            for (const ab of p.additionalBarcodes) {
+              const trimmed = typeof ab === 'string' ? ab.trim() : '';
+              if (trimmed && !map[trimmed]) {
+                map[trimmed] = p;
+              }
             }
           }
         }
