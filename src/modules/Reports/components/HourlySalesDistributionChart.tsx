@@ -17,6 +17,7 @@ import { getAlgiersHour } from '../utils/algiersDateRanges';
 import {
   getDocumentDinarAmount,
   isCancelledDocument,
+  isCustomerReturnDocument,
   isSaleDocument,
 } from '../utils/reportDocUtils';
 
@@ -43,21 +44,31 @@ export function HourlySalesDistributionChart({
     let totalCnt = 0;
 
     for (const doc of documents) {
-      if (isCancelledDocument(doc) || !isSaleDocument(doc)) continue;
+      if (isCancelledDocument(doc)) continue;
+      const isSale = isSaleDocument(doc);
+      const isReturn = isCustomerReturnDocument(doc);
+      if (!isSale && !isReturn) continue;
 
       const hour = getAlgiersHour(doc.date);
       if (hour < 0 || hour > 23) continue;
 
       const amt = Math.abs(getDocumentDinarAmount(doc));
       const entry = hoursMap.get(hour)!;
-      entry.revenue += amt;
-      entry.count += 1;
-
-      totalRev += amt;
-      totalCnt += 1;
+      if (isReturn) {
+        entry.revenue -= amt;
+        totalRev -= amt;
+      } else {
+        entry.revenue += amt;
+        entry.count += 1;
+        totalRev += amt;
+        totalCnt += 1;
+      }
     }
 
-    const list = Array.from(hoursMap.values());
+    const list = Array.from(hoursMap.values()).map(item => ({
+      ...item,
+      revenue: Math.max(0, item.revenue),
+    }));
     const activeHours = list.filter(item => item.count > 0 || item.revenue > 0);
 
     let peak = { hour: 0, revenue: 0, count: 0 };
@@ -84,7 +95,7 @@ export function HourlySalesDistributionChart({
         count: peak.count,
         avgBasket: peak.count > 0 ? Math.round(peak.revenue / peak.count) : 0,
         activeHoursCount: activeHours.length,
-        totalRevenue: totalRev,
+        totalRevenue: Math.max(0, totalRev),
         totalCount: totalCnt,
       },
       hasData: totalCnt > 0,
@@ -92,29 +103,31 @@ export function HourlySalesDistributionChart({
   }, [documents]);
 
   return (
-    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white border border-slate-200 shadow-sm">
+    <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="p-2 bg-amber-50 text-amber-600 rounded-xl">
+          <div className="p-2 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 rounded-xl">
             <Clock className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="font-black text-slate-800 text-lg">ساعات الذروة ونشاط المبيعات</h3>
-            <p className="text-xs text-slate-500 font-medium">
+            <h3 className="font-black text-slate-800 dark:text-white text-lg">
+              ساعات الذروة ونشاط المبيعات
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
               توزيع المبيعات وتدفق الزبائن على مدار ساعات اليوم لتحديد أوقات الذروة
             </p>
           </div>
         </div>
 
         {hasData && (
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold border border-slate-200/80">
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl text-xs font-bold border border-slate-200/80 dark:border-slate-700">
             <button
               type="button"
               onClick={() => setMetric('revenue')}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all ${
                 metric === 'revenue'
                   ? 'bg-amber-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800'
               }`}
             >
               <DollarSign className="w-3.5 h-3.5" />
@@ -126,7 +139,7 @@ export function HourlySalesDistributionChart({
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all ${
                 metric === 'count'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -137,41 +150,47 @@ export function HourlySalesDistributionChart({
       </div>
 
       {isLoading ? (
-        <div className="flex-1 flex items-center justify-center text-slate-400">
+        <div className="flex-1 flex items-center justify-center text-slate-400 dark:text-slate-500">
           <p className="text-xs font-bold">جاري تحليل ساعات الذروة...</p>
         </div>
       ) : !hasData ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-          <Clock className="w-10 h-10 text-slate-300 mb-2" />
-          <h4 className="text-slate-700 font-bold text-sm">لا توجد مبيعات في الفترة</h4>
-          <p className="text-xs text-slate-500">اختر فترة زمنية أوسع لعرض نشاط الساعات</p>
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
+          <Clock className="w-10 h-10 text-slate-300 dark:text-slate-600 mb-2" />
+          <h4 className="text-slate-700 dark:text-slate-200 font-bold text-sm">
+            لا توجد مبيعات في الفترة
+          </h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            اختر فترة زمنية أوسع لعرض نشاط الساعات
+          </p>
         </div>
       ) : (
         <div className="flex-1 flex flex-col space-y-3">
           {/* Peak Hour Highlight Bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 bg-amber-50/70 border border-amber-200/70 rounded-2xl text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800 rounded-2xl text-xs">
             <div className="flex items-center gap-2">
-              <Flame className="w-4 h-4 text-amber-600 shrink-0" />
+              <Flame className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <div>
-                <span className="text-slate-500 block text-[10px] font-bold">
+                <span className="text-slate-500 dark:text-slate-400 block text-[10px] font-bold">
                   ساعة الذروة القصوى:
                 </span>
-                <span className="font-mono font-black text-amber-800 text-xs">
+                <span className="font-mono font-black text-amber-800 dark:text-amber-300 text-xs">
                   {peakHourInfo.hourStr}
                 </span>
               </div>
             </div>
             <div>
-              <span className="text-slate-500 block text-[10px] font-bold">
+              <span className="text-slate-500 dark:text-slate-400 block text-[10px] font-bold">
                 مبيعات ساعة الذروة:
               </span>
-              <span className="font-mono font-black text-slate-800">
+              <span className="font-mono font-black text-slate-800 dark:text-white">
                 {formatDZD(peakHourInfo.revenue)} ({peakHourInfo.count} عملية)
               </span>
             </div>
             <div>
-              <span className="text-slate-500 block text-[10px] font-bold">متوسط سلة الذروة:</span>
-              <span className="font-mono font-black text-indigo-700">
+              <span className="text-slate-500 dark:text-slate-400 block text-[10px] font-bold">
+                متوسط سلة الذروة:
+              </span>
+              <span className="font-mono font-black text-indigo-700 dark:text-indigo-400">
                 {formatDZD(peakHourInfo.avgBasket)}
               </span>
             </div>

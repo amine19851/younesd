@@ -15,10 +15,9 @@ import {
   CloudOff,
   Download,
 } from 'lucide-react';
-import { apiFetch } from '../../../api/client';
+import { fetchErpDocumentsDetailed } from '../../../api/reports';
 import type { ErpDocument } from '../../../shared/types';
 import { formatDZD } from '../../../shared/utils/format';
-import { db } from '../../../db/database';
 import { Card } from '../../../shared/components/ui/Card';
 import { InvoiceDetailsModal } from './InvoiceDetailsModal';
 import { exportInvoicesListToCsv } from '../utils/exportInvoicesCsv';
@@ -62,6 +61,7 @@ function extractSearchBlob(doc: ErpDocument): string {
 export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: InvoicesTabProps) {
   const [documents, setDocuments] = useState<ErpDocument[]>([]);
   const [offlineDocIds, setOfflineDocIds] = useState<Set<string>>(new Set());
+  const [serverSyncWarning, setServerSyncWarning] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,40 +92,28 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
   const fetchDocuments = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setServerSyncWarning(null);
     try {
-      // 1. Fetch server documents (passing date window when present to prevent silent 2000 truncation)
-      const params = new URLSearchParams({ excludeCarts: '1', limit: '5000' });
-      if (filterFrom) params.set('from', filterFrom);
-      if (filterTo) params.set('to', filterTo);
-      const serverDocs = await apiFetch<ErpDocument[]>(`/api/documents?${params.toString()}`).catch(
-        () => []
+      const {
+        documents: mergedRaw,
+        offlineIds: rawOfflineIds,
+        serverUnavailable,
+      } = await fetchErpDocumentsDetailed(
+        filterFrom && filterTo ? { from: filterFrom, to: filterTo } : undefined
       );
 
-      // 2. Fetch local Dexie documents
-      let localDocs: ErpDocument[] = [];
-      try {
-        localDocs = await db.documents.toArray();
-      } catch {
-        localDocs = [];
+      if (serverUnavailable) {
+        setServerSyncWarning('تعذر تحديث السجل من الخادم؛ يتم عرض النسخة المحلية المخزنة حالياً.');
       }
-
-      // Track which IDs are solely local (unsynced)
-      const serverIds = new Set(serverDocs.map(d => d.id));
-      const offlineIds = new Set<string>();
 
       const mergedMap = new Map<string, ErpDocument>();
-      for (const doc of serverDocs) {
+      const filteredOfflineIds = new Set<string>();
+      for (const doc of mergedRaw) {
         if (isSalesOrCustomerReturn(doc)) {
           mergedMap.set(doc.id, doc);
-        }
-      }
-      for (const doc of localDocs) {
-        if (!isSalesOrCustomerReturn(doc)) continue;
-        if (!serverIds.has(doc.id)) {
-          offlineIds.add(doc.id);
-        }
-        if (!mergedMap.has(doc.id)) {
-          mergedMap.set(doc.id, doc);
+          if (rawOfflineIds.has(doc.id)) {
+            filteredOfflineIds.add(doc.id);
+          }
         }
       }
 
@@ -134,8 +122,9 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
       mergedList.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
       setDocuments(mergedList);
-      setOfflineDocIds(offlineIds);
+      setOfflineDocIds(filteredOfflineIds);
     } catch (err) {
+      setServerSyncWarning('تعذر تحديث السجل من الخادم؛ يرجى التحقق من الاتصال.');
       setError(err instanceof Error ? err.message : 'تعذر تحميل قائمة الفواتير');
     } finally {
       setLoading(false);
@@ -286,6 +275,12 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
 
   return (
     <div className="space-y-6">
+      {serverSyncWarning && (
+        <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-2xl text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{serverSyncWarning}</span>
+        </div>
+      )}
       {/* 1. Quick Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="p-4 !rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center justify-between">
@@ -574,7 +569,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                           {doc.customerName || 'زبون عام'}
                         </td>
                         <td className="px-5 py-4 text-slate-600 dark:text-slate-300">
-                          {doc.cashier || 'Admin'}
+                          {doc.cashier || 'الإدارة'}
                         </td>
                         <td className="px-5 py-4">
                           <span
@@ -593,7 +588,7 @@ export function InvoicesTab({ filters, searchQuery: externalSearch = '' }: Invoi
                             }
                           >
                             {isReturn ? '-' : ''}
-                            {formatDZD(Number(doc.amount || 0))}
+                            {formatDZD(Math.abs(getDocumentDinarAmount(doc)))}
                           </span>
                         </td>
                         <td className="px-5 py-4">

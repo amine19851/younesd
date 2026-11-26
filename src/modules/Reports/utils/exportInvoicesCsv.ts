@@ -1,5 +1,7 @@
 import type { ErpDocument } from '../../../shared/types';
 import type { ReturnHistoryItem, ReturnsSummaryStats } from '../../Returns/types';
+import { getAlgiersYMD } from './algiersDateRanges';
+import { isCancelledDocument } from './reportDocUtils';
 
 /**
  * دالة مساعدة لهروب نصوص حقول CSV وحمايتها من الفواصل والاقتباسات والأسطر الجديدة
@@ -141,7 +143,7 @@ export function generateInvoicesListCsv(
     totalInvoices?: number;
   }
 ): string {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const lines: string[] = [];
 
   // ترويسة التقرير
@@ -189,9 +191,13 @@ export function generateInvoicesListCsv(
   // صفوف الفواتير
   documents.forEach((doc, idx) => {
     const typeLabel = docTypeLabels[doc.type] || doc.type || 'فاتورة';
-    const statusLabel = docStatusLabels[doc.status || 'posted'] || doc.status || 'مرحلة';
+    const cancelled = isCancelledDocument(doc);
+    const statusLabel = cancelled
+      ? 'ملغاة'
+      : docStatusLabels[doc.status || 'posted'] || doc.status || 'مرحلة';
     const paymentLabel = extractPaymentMethod(doc);
-    const amountVal = getDocumentAmount(doc);
+    const rawAmount = getDocumentAmount(doc);
+    const amountVal = doc.type === 'return' && rawAmount > 0 ? -rawAmount : rawAmount;
 
     const row = [
       escapeCsvField(idx + 1),
@@ -203,7 +209,7 @@ export function generateInvoicesListCsv(
       escapeCsvField(paymentLabel),
       escapeCsvField(amountVal),
       escapeCsvField(doc.cashier || '—'),
-      escapeCsvField(doc.cancelReason || (doc.isVoided ? 'تم إلغاء المستند' : '—')),
+      escapeCsvField(doc.cancelReason || (cancelled ? 'تم إلغاء المستند' : '—')),
     ];
     lines.push(row.join(','));
   });
@@ -218,7 +224,7 @@ export function generateReturnsListCsv(
   returns: ReturnHistoryItem[],
   summary?: ReturnsSummaryStats
 ): string {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const lines: string[] = [];
 
   // ترويسة التقرير
@@ -312,7 +318,7 @@ export function exportInvoicesListToCsv(
   filename?: string
 ): void {
   const csvContent = generateInvoicesListCsv(documents, summary);
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `سجل_الفواتير_والمعاملات_${today}.csv`;
   triggerCsvDownload(csvContent, finalFilename);
 }
@@ -326,7 +332,7 @@ export function exportReturnsListToCsv(
   filename?: string
 ): void {
   const csvContent = generateReturnsListCsv(returns, summary);
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `سجل_مرتجعات_المبيعات_${today}.csv`;
   triggerCsvDownload(csvContent, finalFilename);
 }

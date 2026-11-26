@@ -1,5 +1,6 @@
 import type { Supplier } from '../../../../data/procurementTypes';
 import type { SupplierStatement } from './supplierLedger';
+import { getAlgiersYMD } from '../../../Reports/utils/algiersDateRanges';
 
 const kindLabelMap: Record<string, string> = {
   invoice: 'فاتورة مشتريات',
@@ -17,7 +18,7 @@ export function escapeCsvField(val: unknown): string {
   let str = String(val);
 
   // حماية ضد حقن المعادلات: إذا بدأ النص برمز خطير، نسبقه بفاصلة عليا لمنع تنفيذه كمعادلة
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^[=+\-@\t\r\n|]/.test(str)) {
     str = `'${str}`;
   }
 
@@ -34,7 +35,7 @@ export function escapeNumericId(val?: unknown): string {
   if (val === null || val === undefined) return '""';
   const cleaned = String(val).trim();
   if (!cleaned || cleaned === '—') return escapeCsvField(cleaned || '—');
-  if (/^[=+\-@\t\r]/.test(cleaned)) {
+  if (/^[=+\-@\t\r\n|]/.test(cleaned)) {
     return escapeCsvField(cleaned);
   }
   return `"=""${cleaned.replace(/"/g, '""')}"""`;
@@ -48,7 +49,7 @@ export function generateSupplierStatementCsv(
   supplierName: string
 ): string {
   const { rows, totalDebt, aging } = statement;
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
 
   const lines: string[] = [];
 
@@ -117,7 +118,7 @@ export function exportSupplierStatementToCSV(
 ): void {
   const csvContent = generateSupplierStatementCsv(statement, supplierName);
   const safeName = supplierName.trim().replace(/[/\\?%*:|"<>]/g, '_');
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `كشف_حساب_${safeName}_${today}.csv`;
 
   triggerCsvDownload(csvContent, finalFilename);
@@ -194,7 +195,7 @@ export function exportSuppliersListToCSV(
   filename?: string
 ): void {
   const csvContent = generateSuppliersListCsv(suppliers, getBalance);
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `قائمة_الموردين_SuperPOS_${today}.csv`;
 
   triggerCsvDownload(csvContent, finalFilename);

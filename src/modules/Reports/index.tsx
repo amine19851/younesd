@@ -57,10 +57,10 @@ import { DeadStockCard } from './components/DeadStockCard';
 // --- SHARED UI PRIMITIVES ---
 
 const SkeletonCard = ({ className = '' }: { className?: string }) => (
-  <Card className={`p-5 !rounded-3xl animate-pulse bg-slate-100 ${className}`}>
-    <div className="h-4 bg-slate-200 rounded w-1/3 mb-4"></div>
-    <div className="h-8 bg-slate-200 rounded w-1/2 mb-2"></div>
-    <div className="h-3 bg-slate-200 rounded w-1/4"></div>
+  <Card className={`p-5 !rounded-3xl animate-pulse bg-slate-100 dark:bg-slate-800 ${className}`}>
+    <div className="h-4 bg-slate-200 dark:bg-slate-700 rounded w-1/3 mb-4"></div>
+    <div className="h-8 bg-slate-200 dark:bg-slate-700 rounded w-1/2 mb-2"></div>
+    <div className="h-3 bg-slate-200 dark:bg-slate-700 rounded w-1/4"></div>
   </Card>
 );
 
@@ -73,21 +73,21 @@ const EmptyState = ({
   title: string;
   subtitle: string;
 }) => (
-  <div className="flex flex-col items-center justify-center p-8 text-center bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
-    <Icon className="w-12 h-12 text-slate-300 mb-3" />
-    <h3 className="text-slate-700 font-bold mb-1">{title}</h3>
-    <p className="text-slate-500 text-sm">{subtitle}</p>
+  <div className="flex flex-col items-center justify-center p-8 text-center bg-slate-50/50 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700">
+    <Icon className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-3" />
+    <h3 className="text-slate-700 dark:text-slate-200 font-bold mb-1">{title}</h3>
+    <p className="text-slate-500 dark:text-slate-400 text-sm">{subtitle}</p>
   </div>
 );
 
 const ErrorState = ({ message, onRetry }: { message: string; onRetry: () => void }) => (
-  <div className="flex flex-col items-center justify-center p-6 bg-rose-50 rounded-2xl border border-rose-100">
+  <div className="flex flex-col items-center justify-center p-6 bg-rose-50 dark:bg-rose-950/30 rounded-2xl border border-rose-100 dark:border-rose-900">
     <AlertCircle className="w-10 h-10 text-rose-500 mb-3" />
-    <p className="text-rose-700 font-medium text-sm mb-4">{message}</p>
+    <p className="text-rose-700 dark:text-rose-300 font-medium text-sm mb-4">{message}</p>
     <button
       type="button"
       onClick={onRetry}
-      className="flex items-center justify-center gap-2 px-4 py-2.5 font-bold rounded-xl transition-all active:scale-95 bg-white text-rose-600 border border-rose-200 hover:bg-rose-50"
+      className="flex items-center justify-center gap-2 px-4 py-2.5 font-bold rounded-xl transition-all active:scale-95 bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/50"
     >
       <RefreshCw className="w-4 h-4" /> إعادة المحاولة
     </button>
@@ -242,13 +242,15 @@ export default function ReportsPage({
   if (roleName === 'cashier') {
     return (
       <div
-        className="flex flex-col items-center justify-center h-full p-8 text-center bg-slate-50"
+        className="flex flex-col items-center justify-center h-full p-8 text-center bg-slate-50 dark:bg-slate-900"
         dir={lang === 'ar' ? 'rtl' : 'ltr'}
       >
-        <div className="p-6 bg-rose-50 border border-rose-200 rounded-3xl max-w-md shadow-xs">
+        <div className="p-6 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-3xl max-w-md shadow-xs">
           <AlertTriangle className="w-12 h-12 text-rose-500 mx-auto mb-3" />
-          <h2 className="text-lg font-black text-slate-800 mb-1">غير مصرح بالدخول</h2>
-          <p className="text-sm text-slate-600">
+          <h2 className="text-lg font-black text-slate-800 dark:text-white mb-1">
+            غير مصرح بالدخول
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
             عذراً، الوصول إلى صفحة التقارير متاح للمشرف والمدير فقط.
           </p>
         </div>
@@ -258,14 +260,14 @@ export default function ReportsPage({
 
   return (
     <div
-      className="flex flex-col h-full bg-slate-50 report-container"
+      className="flex flex-col h-full bg-slate-50 dark:bg-slate-900 report-container"
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
     >
       {/* Offline Pending Ops Banner */}
       {pendingOps > 0 && (
-        <div className="no-print bg-amber-50 border-b border-amber-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-amber-800 flex-shrink-0">
+        <div className="no-print bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-amber-800 dark:text-amber-200 flex-shrink-0">
           <div className="flex items-center gap-3">
-            <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600" />
+            <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
             <p className="text-sm font-medium">
               تنبيه: توجد {pendingOps} حركات غير متزامنة (Offline). الأرقام المعروضة حالياً قد لا
               تشمل العمليات قيد الانتظار.
@@ -274,7 +276,7 @@ export default function ReportsPage({
           <button
             type="button"
             onClick={() => setShowOutboxModal(true)}
-            className="px-3.5 py-1.5 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+            className="px-3.5 py-1.5 bg-amber-200 dark:bg-amber-900/60 hover:bg-amber-300 dark:hover:bg-amber-800 text-amber-900 dark:text-amber-100 rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
           >
             <span>عرض وإدارة الحركات</span>
           </button>
@@ -325,28 +327,30 @@ export default function ReportsPage({
         ) : (
           <div className="p-4 md:p-6 space-y-6">
             {/* Natural Scrolling Content Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200/70 dark:border-slate-800">
               <div>
-                <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-                  <TrendingUp className="w-6 h-6 text-indigo-600" />
+                <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+                  <TrendingUp className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
                   <span>التقارير التحليلية</span>
                 </h2>
-                <p className="text-xs sm:text-sm font-medium text-slate-500 mt-0.5">
+                <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 mt-0.5">
                   نظرة عامة ومفصلة من الخادم
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-500 bg-slate-100/80 px-3 py-1.5 rounded-xl border border-slate-200/60 w-fit">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-500 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200/60 dark:border-slate-700 w-fit">
                 <span>الفترة:</span>
-                <span className="text-indigo-700 font-mono">{filters.from}</span>
+                <span className="text-indigo-700 dark:text-indigo-400 font-mono">
+                  {filters.from}
+                </span>
                 <span>إلى</span>
-                <span className="text-indigo-700 font-mono">{filters.to}</span>
+                <span className="text-indigo-700 dark:text-indigo-400 font-mono">{filters.to}</span>
               </div>
             </div>
 
             {/* linesWithoutCost warning */}
             {sum.data && (sum.data.linesWithoutCost ?? 0) > 0 && (
-              <div className="bg-amber-50 border border-amber-200 px-5 py-3 rounded-2xl flex items-center gap-3 text-amber-900 font-bold text-sm">
-                <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0" />
+              <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-5 py-3 rounded-2xl flex items-center gap-3 text-amber-900 dark:text-amber-200 font-bold text-sm">
+                <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                 <p>
                   تنبيه: يوجد {sum.data.linesWithoutCost} بند بيع بدون تكلفة شراء مسجلة في هذه
                   الفترة — قد يؤدي لتضخيم هامش الربح المحسوب.
@@ -368,43 +372,49 @@ export default function ReportsPage({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <Card className="p-5 !rounded-3xl relative overflow-hidden group">
                   <div className="flex justify-between items-start mb-2">
-                    <p className="text-sm font-bold text-slate-500">المبيعات</p>
-                    <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+                    <p className="text-sm font-bold text-slate-500 dark:text-slate-400">المبيعات</p>
+                    <div className="p-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
                       <DollarSign className="w-5 h-5" />
                     </div>
                   </div>
-                  <h3 className="text-3xl font-black text-slate-800">
+                  <h3 className="text-3xl font-black text-slate-800 dark:text-white">
                     {formatDZDPlain(sum.data.revenue)}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-1">إجمالي الإيرادات الصافية</p>
+                  <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">
+                    إجمالي الإيرادات الصافية
+                  </p>
                 </Card>
 
                 <Card className="p-5 !rounded-3xl relative overflow-hidden group">
                   <div className="flex justify-between items-start mb-2">
-                    <p className="text-sm font-bold text-slate-500">عدد المعاملات</p>
-                    <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
+                    <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
+                      عدد المعاملات
+                    </p>
+                    <div className="p-2 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 rounded-xl">
                       <ShoppingCart className="w-5 h-5" />
                     </div>
                   </div>
-                  <h3 className="text-3xl font-black text-slate-800">{num(sum.data.salesCount)}</h3>
-                  <p className="text-xs text-slate-400 mt-1">عملية بيع مسجلة</p>
+                  <h3 className="text-3xl font-black text-slate-800 dark:text-white">
+                    {num(sum.data.salesCount)}
+                  </h3>
+                  <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">عملية بيع مسجلة</p>
                 </Card>
 
                 <Card className="p-5 !rounded-3xl relative overflow-hidden group">
                   <div className="flex justify-between items-start mb-2">
-                    <p className="text-sm font-bold text-slate-500">الأرباح</p>
-                    <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+                    <p className="text-sm font-bold text-slate-500 dark:text-slate-400">الأرباح</p>
+                    <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-xl">
                       <TrendingUp className="w-5 h-5" />
                     </div>
                   </div>
-                  <h3 className="text-3xl font-black text-slate-800">
+                  <h3 className="text-3xl font-black text-slate-800 dark:text-white">
                     {formatDZDPlain(sum.data.grossProfit ?? sum.data.profit)}
                   </h3>
-                  <p className="text-xs text-emerald-600 font-bold mt-1">
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400 font-bold mt-1">
                     مجمل الربح (الهامش: {sum.data.marginPercent ?? 0}%)
                   </p>
                   {sum.data.expenses && sum.data.expenses > 0 ? (
-                    <p className="text-[11px] text-slate-500 font-bold mt-0.5">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-bold mt-0.5">
                       صافي بعد المصاريف: {formatDZDPlain(sum.data.netProfit ?? 0)}
                     </p>
                   ) : null}
@@ -412,23 +422,25 @@ export default function ReportsPage({
 
                 <Card className="p-5 !rounded-3xl relative overflow-hidden group">
                   <div className="flex justify-between items-start mb-2">
-                    <p className="text-sm font-bold text-slate-500">المرتجعات</p>
-                    <div className="p-2 bg-rose-50 text-rose-600 rounded-xl">
+                    <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
+                      المرتجعات
+                    </p>
+                    <div className="p-2 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-xl">
                       <PackageMinus className="w-5 h-5" />
                     </div>
                   </div>
-                  <h3 className="text-3xl font-black text-rose-600">
+                  <h3 className="text-3xl font-black text-rose-600 dark:text-rose-400">
                     {formatDZDPlain(sum.data.returnsTotal)}
                   </h3>
-                  <p className="text-xs text-slate-400 mt-1">قيمة المرتجعات</p>
+                  <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">قيمة المرتجعات</p>
                 </Card>
               </div>
             )}
 
             {/* Custom range validation hint when incomplete */}
             {isCustomRangeIncomplete && (
-              <div className="no-print bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-xs font-bold text-amber-800 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <div className="no-print bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-2xl px-4 py-3 text-xs font-bold text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                 <span>
                   {customStart && customEnd && customStart > customEnd
                     ? 'تاريخ البداية يجب أن يكون قبل أو مساوياً لتاريخ النهاية.'
@@ -470,12 +482,14 @@ export default function ReportsPage({
 
               {/* Inventory Valuation - الرصيد الآن */}
               <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
-                <h3 className="font-bold text-slate-800 text-lg mb-4">الرصيد الآن</h3>
+                <h3 className="font-bold text-slate-800 dark:text-white text-lg mb-4">
+                  الرصيد الآن
+                </h3>
                 {val.error ? (
                   <ErrorState message={val.error} onRetry={val.refetch} />
                 ) : val.isLoading || !val.data ? (
                   <div className="space-y-3 flex-1">
-                    <SkeletonCard className="!shadow-none border border-slate-100" />
+                    <SkeletonCard className="!shadow-none border border-slate-100 dark:border-slate-700" />
                   </div>
                 ) : !val.data.byCategory || Object.keys(val.data.byCategory).length === 0 ? (
                   <EmptyState
@@ -485,9 +499,9 @@ export default function ReportsPage({
                   />
                 ) : (
                   <div className="flex-1 flex flex-col">
-                    <div className="overflow-x-auto max-h-[320px] overflow-y-auto border border-slate-200 rounded-2xl relative shadow-2xs">
+                    <div className="overflow-x-auto max-h-[320px] overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-2xl relative shadow-2xs">
                       <table className="w-full text-sm text-right">
-                        <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10 shadow-xs border-b border-slate-200 text-xs">
+                        <thead className="bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 sticky top-0 z-10 shadow-xs border-b border-slate-200 dark:border-slate-700 text-xs">
                           <tr>
                             <th className="px-4 py-3 font-bold">الفئة</th>
                             <th className="px-4 py-3 font-bold text-center">الكمية</th>
@@ -495,7 +509,7 @@ export default function ReportsPage({
                             <th className="px-4 py-3 font-bold text-center">النسبة</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100">
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
                           {Object.entries(val.data.byCategory || {}).map(
                             ([cat, stat]: [string, Valuation['byCategory'][string]]) => {
                               const pct =
@@ -505,17 +519,19 @@ export default function ReportsPage({
                               return (
                                 <tr
                                   key={cat}
-                                  className="border-t border-slate-100 hover:bg-slate-50/70 transition-colors"
+                                  className="border-t border-slate-100 dark:border-slate-700 hover:bg-slate-50/70 dark:hover:bg-slate-700/50 transition-colors"
                                 >
-                                  <td className="px-4 py-3 font-bold text-slate-800">{cat}</td>
-                                  <td className="px-4 py-3 text-center text-slate-600 font-mono">
+                                  <td className="px-4 py-3 font-bold text-slate-800 dark:text-white">
+                                    {cat}
+                                  </td>
+                                  <td className="px-4 py-3 text-center text-slate-600 dark:text-slate-300 font-mono">
                                     {num(stat.qty)}
                                   </td>
-                                  <td className="px-4 py-3 font-medium text-slate-700">
+                                  <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-200">
                                     {formatDZD(stat.value)}
                                   </td>
                                   <td className="px-4 py-3 text-center">
-                                    <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700">
+                                    <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300">
                                       {pct}%
                                     </span>
                                   </td>
@@ -524,11 +540,11 @@ export default function ReportsPage({
                             }
                           )}
                         </tbody>
-                        <tfoot className="bg-slate-100 font-bold sticky bottom-0 z-10 border-t-2 border-slate-200 text-slate-900 text-xs">
+                        <tfoot className="bg-slate-100 dark:bg-slate-900/80 font-bold sticky bottom-0 z-10 border-t-2 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs">
                           <tr>
                             <td className="px-4 py-3">الإجمالي</td>
                             <td className="px-4 py-3 text-center">{num(val.data.totalQty)}</td>
-                            <td className="px-4 py-3 text-indigo-700 font-black">
+                            <td className="px-4 py-3 text-indigo-700 dark:text-indigo-400 font-black">
                               {formatDZD(val.data.totalValue)}
                             </td>
                             <td className="px-4 py-3 text-center">100%</td>
@@ -542,12 +558,14 @@ export default function ReportsPage({
 
               {/* 3) Stock Movements Chart */}
               <Card className="p-6 !rounded-3xl flex flex-col min-h-[350px]">
-                <h3 className="font-bold text-slate-800 text-lg mb-4">حركات المخزون</h3>
+                <h3 className="font-bold text-slate-800 dark:text-white text-lg mb-4">
+                  حركات المخزون
+                </h3>
                 {mov.error ? (
                   <ErrorState message={mov.error} onRetry={mov.refetch} />
                 ) : mov.isLoading || !mov.data ? (
                   <div className="space-y-3 flex-1">
-                    <SkeletonCard className="!shadow-none border border-slate-100" />
+                    <SkeletonCard className="!shadow-none border border-slate-100 dark:border-slate-700" />
                   </div>
                 ) : !mov.data.movements || mov.data.movements.length === 0 ? (
                   <EmptyState
@@ -594,16 +612,20 @@ export default function ReportsPage({
               {/* 4) Top Products */}
               <Card className="p-6 !rounded-3xl lg:col-span-2">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-                  <h3 className="font-bold text-slate-800 text-lg">أفضل المنتجات مبيعاً</h3>
-                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold border border-slate-200/80">
-                    <span className="text-slate-500 px-2 text-[11px]">ترتيب حسب:</span>
+                  <h3 className="font-bold text-slate-800 dark:text-white text-lg">
+                    أفضل المنتجات مبيعاً
+                  </h3>
+                  <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold border border-slate-200/80 dark:border-slate-700">
+                    <span className="text-slate-500 dark:text-slate-400 px-2 text-[11px]">
+                      ترتيب حسب:
+                    </span>
                     <button
                       type="button"
                       onClick={() => setTopSortBy('profit')}
                       className={`px-2.5 py-1 rounded-lg transition-all ${
                         topSortBy === 'profit'
                           ? 'bg-emerald-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700'
                       }`}
                     >
                       الربح
@@ -614,7 +636,7 @@ export default function ReportsPage({
                       className={`px-2.5 py-1 rounded-lg transition-all ${
                         topSortBy === 'revenue'
                           ? 'bg-indigo-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700'
                       }`}
                     >
                       الإيرادات
@@ -625,7 +647,7 @@ export default function ReportsPage({
                       className={`px-2.5 py-1 rounded-lg transition-all ${
                         topSortBy === 'qty'
                           ? 'bg-blue-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700'
                       }`}
                     >
                       الكمية
@@ -636,7 +658,7 @@ export default function ReportsPage({
                   <ErrorState message={top.error} onRetry={top.refetch} />
                 ) : top.isLoading || !top.data ? (
                   <div className="space-y-3">
-                    <SkeletonCard className="!shadow-none border border-slate-100" />
+                    <SkeletonCard className="!shadow-none border border-slate-100 dark:border-slate-700" />
                   </div>
                 ) : !top.data.items || top.data.items.length === 0 ? (
                   <EmptyState
@@ -665,36 +687,36 @@ export default function ReportsPage({
                         return (
                           <div
                             key={p.id || i}
-                            className="flex flex-col justify-between p-4 bg-white border border-slate-200/90 rounded-2xl hover:shadow-md transition-shadow relative overflow-hidden"
+                            className="flex flex-col justify-between p-4 bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 rounded-2xl hover:shadow-md transition-shadow relative overflow-hidden"
                           >
                             <div className="flex items-center justify-between mb-3">
                               <div className="flex items-center gap-3">
-                                <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-black text-xs">
+                                <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-black text-xs">
                                   #{i + 1}
                                 </div>
                                 <div className="min-w-0">
                                   <p
-                                    className="font-bold text-sm text-slate-800 line-clamp-1"
+                                    className="font-bold text-sm text-slate-800 dark:text-white line-clamp-1"
                                     title={p.name}
                                   >
                                     {p.name}
                                   </p>
-                                  <p className="text-xs text-slate-500 font-medium">
+                                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
                                     {num(p.qty)} مباعة
                                   </p>
                                 </div>
                               </div>
                               <div className="text-left">
-                                <p className="font-black text-sm text-indigo-700">
+                                <p className="font-black text-sm text-indigo-700 dark:text-indigo-400">
                                   {formatDZD(p.revenue)}
                                 </p>
-                                <p className="text-xs text-emerald-600 font-bold">
+                                <p className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">
                                   +{formatDZD(p.profit)} ربح
                                 </p>
                               </div>
                             </div>
                             {/* Mini Progress Bar */}
-                            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                            <div className="w-full bg-slate-100 dark:bg-slate-700 rounded-full h-1.5 overflow-hidden">
                               <div
                                 className="bg-indigo-500 h-full rounded-full transition-all"
                                 style={{ width: `${metricPct}%` }}

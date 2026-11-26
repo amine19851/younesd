@@ -38,6 +38,7 @@ router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => 
              (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) AS totalStock
       FROM products
       WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+        AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
         AND (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
         WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
         ELSE 10
@@ -56,7 +57,7 @@ router.get('/reports/valuation', requireRole('admin', 'manager'), (req, res) => 
   try {
     const products = db
       .prepare(
-        "SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
+        "SELECT category, shopStock, warehouseStock, buyPrice, buyPriceCents FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived')) AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))"
       )
       .all();
     let totalValueCents = 0,
@@ -102,30 +103,58 @@ router.get('/reports/movements', requireRole('admin', 'manager'), (req, res) => 
     }
     const prevDate = new Date(`${fromDate}T00:00:00Z`);
     const nextDate = new Date(`${toDate}T00:00:00Z`);
+    if (Number.isNaN(prevDate.getTime()) || Number.isNaN(nextDate.getTime())) {
+      return res.status(400).json({ error: 'صيغة تاريخ التقرير غير صالحة' });
+    }
     prevDate.setUTCDate(prevDate.getUTCDate() - 1);
     nextDate.setUTCDate(nextDate.getUTCDate() + 2);
     const candidateFrom = prevDate.toISOString().split('T')[0];
     const candidateTo = nextDate.toISOString().split('T')[0];
 
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
-    const candidateRows = db
-      .prepare(
-        `
-      SELECT sl.id, sl.product_id, p.name AS productName, p.barcode,
-             sl.location, sl.qty_change, sl.valuation_rate, sl.posting_date,
-             sl.voucher_type, sl.voucher_ref, sl.created_by
-      FROM stock_ledger sl
-      JOIN products p ON p.id = sl.product_id
-      WHERE sl.posting_date >= ? AND sl.posting_date < ?
-      ORDER BY sl.posting_date DESC, sl.id DESC
-    `
-      )
-      .all(candidateFrom, candidateTo);
+    let candidateRows;
+    try {
+      candidateRows = db
+        .prepare(
+          `
+        SELECT sl.id, sl.product_id, p.name AS productName, p.barcode,
+               sl.location, sl.qty_change, sl.valuation_rate, sl.valuationRateCents, sl.posting_date,
+               sl.voucher_type, sl.voucher_ref, sl.created_by
+        FROM stock_ledger sl
+        JOIN products p ON p.id = sl.product_id
+        WHERE sl.posting_date >= ? AND sl.posting_date < ?
+        ORDER BY sl.posting_date DESC, sl.id DESC
+      `
+        )
+        .all(candidateFrom, candidateTo);
+    } catch {
+      candidateRows = db
+        .prepare(
+          `
+        SELECT sl.id, sl.product_id, p.name AS productName, p.barcode,
+               sl.location, sl.qty_change, sl.valuation_rate, sl.posting_date,
+               sl.voucher_type, sl.voucher_ref, sl.created_by
+        FROM stock_ledger sl
+        JOIN products p ON p.id = sl.product_id
+        WHERE sl.posting_date >= ? AND sl.posting_date < ?
+        ORDER BY sl.posting_date DESC, sl.id DESC
+      `
+        )
+        .all(candidateFrom, candidateTo);
+    }
 
-    const filteredRows = candidateRows.filter(r => {
-      const d = getAlgiersDate(r.posting_date);
-      return Boolean(d && d >= fromDate && d <= toDate);
-    });
+    const filteredRows = candidateRows
+      .filter(r => {
+        const d = getAlgiersDate(r.posting_date);
+        return Boolean(d && d >= fromDate && d <= toDate);
+      })
+      .map(r => ({
+        ...r,
+        valuation_rate:
+          r.valuationRateCents != null
+            ? fromCents(Number(r.valuationRateCents))
+            : Number(r.valuation_rate || 0),
+      }));
 
     const rows = filteredRows.slice(0, limit);
     let totalIn = 0;
@@ -336,9 +365,17 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
             profitCents: 0,
           };
         }
-        const qty = Number(it.returnQty ?? it.qty) || 0;
-        const lineRefundCents = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
-        const lineCogsCents = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
+        const qty = Math.abs(Number(it.returnQty ?? it.qty) || 0);
+        const rawRefund = readJsonMoneyCents(it, 'lineRefundCents', 'lineRefund');
+        const lineRefundCents =
+          rawRefund !== 0
+            ? Math.abs(rawRefund)
+            : mulCents(Math.abs(readJsonMoneyCents(it, 'priceCents', 'price')), qty);
+        const rawCogs = readJsonMoneyCents(it, 'lineCogsCents', 'lineCogs');
+        const lineCogsCents =
+          rawCogs !== 0
+            ? Math.abs(rawCogs)
+            : mulCents(Math.abs(readJsonMoneyCents(it, 'costCents', 'cost')), qty);
 
         map[key].qty -= qty;
         map[key].revenueCents -= lineRefundCents;

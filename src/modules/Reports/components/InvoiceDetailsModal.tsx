@@ -142,10 +142,17 @@ export function InvoiceDetailsModal({
       (p: Product) => String(p.id) === String(item.productId ?? item.id ?? '')
     );
     const qty = Math.abs(Number(item.returnQty ?? item.qty ?? 0));
+    const hasEffectiveOrRefund =
+      (isReturn &&
+        typeof item.lineRefundCents === 'number' &&
+        Number.isFinite(item.lineRefundCents)) ||
+      (typeof item.effectiveLineTotalCents === 'number' &&
+        Number.isFinite(item.effectiveLineTotalCents));
     const priceCents =
       typeof item.priceCents === 'number' && Number.isFinite(item.priceCents)
         ? item.priceCents
         : toCents(Number(item.price || 0));
+    void hasEffectiveOrRefund;
     const hasItemCost =
       (typeof item.costCents === 'number' &&
         Number.isFinite(item.costCents) &&
@@ -154,7 +161,7 @@ export function InvoiceDetailsModal({
     const hasProductCost =
       product &&
       ((typeof product.buyPriceCents === 'number' && product.buyPriceCents > 0) ||
-        (product.buyPrice !== undefined && Number(product.buyPrice) >= 0));
+        (product.buyPrice !== undefined && Number(product.buyPrice) > 0));
     const costCents =
       typeof item.costCents === 'number' && Number.isFinite(item.costCents)
         ? item.costCents
@@ -209,6 +216,13 @@ export function InvoiceDetailsModal({
 
   // Financial summary
   const totalAmount = Math.abs(getDocumentDinarAmount(document));
+  const markupDinar =
+    typeof detailsObj.markupAmountCents === 'number' &&
+    Number.isFinite(detailsObj.markupAmountCents)
+      ? fromCents(detailsObj.markupAmountCents)
+      : typeof detailsObj.markupAmount === 'number' && Number.isFinite(detailsObj.markupAmount)
+        ? detailsObj.markupAmount
+        : 0;
   let totalProfitCents = 0;
   let hasUnknownCostItems = false;
 
@@ -218,6 +232,9 @@ export function InvoiceDetailsModal({
     if (!hasKnownCost) {
       hasUnknownCostItems = true;
     }
+  }
+  if (markupDinar > 0 && !isReturn) {
+    totalProfitCents += toCents(markupDinar);
   }
   if (!hasPerLineTotals && discountTotal > 0 && !isReturn) {
     totalProfitCents = subCents(totalProfitCents, toCents(discountTotal));
@@ -229,38 +246,46 @@ export function InvoiceDetailsModal({
       return {
         label: 'مختلط (نقد + بطاقة)',
         icon: CreditCard,
-        bg: 'bg-purple-50 text-purple-700 border-purple-200',
+        bg: 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800',
       };
     }
     if (paymentMethod === 'card') {
       return {
         label: 'بطاقة بنكية',
         icon: CreditCard,
-        bg: 'bg-blue-50 text-blue-700 border-blue-200',
+        bg: 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800',
       };
     }
     if (paymentMethod === 'credit') {
       return {
         label: 'بيع بالآجل (دين)',
         icon: History,
-        bg: 'bg-amber-50 text-amber-700 border-amber-200',
+        bg: 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
       };
     }
     return {
       label: 'دفع نقدي',
       icon: Banknote,
-      bg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      bg: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
     };
   };
 
   const paymentBadge = getPaymentBadge();
   const PaymentIcon = paymentBadge.icon;
 
-  const handleCopyId = () => {
-    navigator.clipboard.writeText(document.id);
-    setCopiedId(true);
-    toast.success('تم نسخ رقم الفاتورة إلى الحافظة');
-    setTimeout(() => setCopiedId(false), 2000);
+  const handleCopyId = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(document.id);
+        setCopiedId(true);
+        toast.success('تم نسخ رقم الفاتورة إلى الحافظة');
+        setTimeout(() => setCopiedId(false), 2000);
+      } else {
+        toast.error('ميزة الحافظة غير متوفرة في هذا المتصفح');
+      }
+    } catch {
+      toast.error('تعذر نسخ رقم الفاتورة');
+    }
   };
 
   const handlePrint = () => {
@@ -277,10 +302,10 @@ export function InvoiceDetailsModal({
           <div
             className={`p-2.5 rounded-2xl ${
               isReturn
-                ? 'bg-rose-100 text-rose-600'
+                ? 'bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400'
                 : isCancelled
-                  ? 'bg-slate-200 text-slate-700'
-                  : 'bg-indigo-100 text-indigo-600'
+                  ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  : 'bg-indigo-100 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400'
             }`}
           >
             <Receipt className="w-6 h-6" />
@@ -305,9 +330,9 @@ export function InvoiceDetailsModal({
               <span
                 className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
                   isCancelled
-                    ? 'bg-slate-200 text-slate-800'
+                    ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
                     : isReturn
-                      ? 'bg-rose-200 text-rose-900'
+                      ? 'bg-rose-200 dark:bg-rose-900/60 text-rose-900 dark:text-rose-200'
                       : 'bg-emerald-400 text-emerald-950'
                 }`}
               >
@@ -315,10 +340,12 @@ export function InvoiceDetailsModal({
               </span>
             </div>
             <div className="flex items-center gap-2 mt-1">
-              <span className="text-slate-500 text-xs font-mono select-all">{document.id}</span>
+              <span className="text-slate-500 dark:text-slate-400 text-xs font-mono select-all">
+                {document.id}
+              </span>
               <button
                 onClick={handleCopyId}
-                className="p-1 hover:bg-slate-100 rounded-md transition-colors text-slate-400 hover:text-slate-600"
+                className="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-md transition-colors text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                 title="نسخ رقم الفاتورة"
                 type="button"
               >
@@ -368,7 +395,7 @@ export function InvoiceDetailsModal({
                   الكاشير / البائع
                 </p>
                 <h4 className="text-xs font-black text-slate-800 dark:text-white truncate">
-                  {document.cashier || 'Admin'}
+                  {document.cashier || 'الإدارة'}
                 </h4>
                 <p className="text-[10px] text-slate-500 dark:text-slate-400">نقطة بيع رئيسية</p>
               </div>
@@ -410,7 +437,13 @@ export function InvoiceDetailsModal({
                 <h4 className="text-xs font-black text-slate-800 dark:text-white truncate">
                   {paymentBadge.label}
                 </h4>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400">مسدد بالكامل</p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  {paymentMethod === 'credit'
+                    ? 'مسجلة على الحساب (آجل)'
+                    : paymentMethod === 'split'
+                      ? 'سداد جزئي / مختلط'
+                      : 'مسدد بالكامل'}
+                </p>
               </div>
             </div>
           </div>
@@ -578,7 +611,7 @@ export function InvoiceDetailsModal({
             </div>
             <div className="flex justify-between">
               <span className="font-bold">الكاشير:</span>
-              <span>{document.cashier || 'Admin'}</span>
+              <span>{document.cashier || 'الإدارة'}</span>
             </div>
             <div className="flex justify-between">
               <span className="font-bold">الزبون:</span>

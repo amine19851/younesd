@@ -3,6 +3,7 @@ import type {
   ZReportBreakdown,
   ZReportProfitability,
 } from '../components/ZReportModal';
+import { getAlgiersYMD } from '../../../Reports/utils/algiersDateRanges';
 
 /**
  * دالة مساعدة لهروب نصوص حقول CSV وحمايتها من الفواصل والاقتباسات والأسطر الجديدة
@@ -258,7 +259,7 @@ export function exportShiftZReportToCsv(
 ): void {
   const csvContent = generateShiftZReportCsv(zReport, storeName);
   const safeShiftId = String(zReport.shiftId || 'shift').slice(0, 8);
-  const today = new Date().toISOString().split('T')[0];
+  const today = getAlgiersYMD();
   const finalFilename = filename || `تقرير_إغلاق_الوردية_${safeShiftId}_${today}.csv`;
   triggerCsvDownload(csvContent, finalFilename);
 }

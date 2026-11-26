@@ -1,6 +1,7 @@
 import type * as XLSXType from '@e965/xlsx';
 import { formatDZD, num } from '../../../shared/utils/format';
 import type { TopProducts, Valuation, Movements, LowStockItem } from '../../../schemas/reports';
+import { getAlgiersYMD } from './algiersDateRanges';
 
 export interface ReportData {
   summary?: {
@@ -49,25 +50,23 @@ export const exportToExcel = async (data: ReportData, dateRange: string) => {
   const summaryData: unknown[][] = [
     ['تقرير المبيعات والنشاط التحليلي', `الفترة المحددة: ${dateRange}`],
     [],
-    ['إجمالي الإيرادات', data.summary ? formatDZD(data.summary.revenue) : '0'],
+    ['إجمالي الإيرادات (د.ج)', data.summary ? data.summary.revenue : 0],
     ['عدد المعاملات', data.summary ? data.summary.transactions : 0],
     [
-      'مجمل الربح',
-      data.summary && data.summary.grossProfit != null ? formatDZD(data.summary.grossProfit) : '0',
+      'مجمل الربح (د.ج)',
+      data.summary && data.summary.grossProfit != null ? data.summary.grossProfit : 0,
     ],
     [
-      'المصاريف التشغيلية',
-      data.summary && data.summary.expenses != null ? formatDZD(data.summary.expenses) : '0',
+      'المصاريف التشغيلية (د.ج)',
+      data.summary && data.summary.expenses != null ? data.summary.expenses : 0,
     ],
     [
-      'صافي الربح بعد المصاريف',
-      data.summary && data.summary.netProfit != null ? formatDZD(data.summary.netProfit) : '0',
+      'صافي الربح بعد المصاريف (د.ج)',
+      data.summary && data.summary.netProfit != null ? data.summary.netProfit : 0,
     ],
     [
-      'إجمالي المرتجعات',
-      data.summary && data.summary.returnsTotal != null
-        ? formatDZD(data.summary.returnsTotal)
-        : '0',
+      'إجمالي المرتجعات (د.ج)',
+      data.summary && data.summary.returnsTotal != null ? data.summary.returnsTotal : 0,
     ],
     [],
     ['المنتجات الأكثر مبيعاً'],
@@ -87,11 +86,7 @@ export const exportToExcel = async (data: ReportData, dateRange: string) => {
   if (data.movements && data.movements.length > 0) {
     const movementsData: unknown[][] = [['حركة المخزون'], ['التاريخ', 'المنتج', 'التغير']];
     data.movements.forEach(m => {
-      movementsData.push([
-        m.posting_date,
-        m.productName || 'غير معروف',
-        m.qty_change > 0 ? `+${m.qty_change}` : m.qty_change,
-      ]);
+      movementsData.push([m.posting_date, m.productName || 'غير معروف', Number(m.qty_change || 0)]);
     });
     const wsMovements = XLSX.utils.aoa_to_sheet(sanitizeSheetRows(movementsData));
     applySheetCols(wsMovements, [22, 32, 14]);
@@ -101,7 +96,7 @@ export const exportToExcel = async (data: ReportData, dateRange: string) => {
   if (data.valuation && data.valuation.byCategory) {
     const valuationData: unknown[][] = [
       ['تقييم المخزون'],
-      ['إجمالي قيمة المخزون', formatDZD(data.valuation.totalValue)],
+      ['إجمالي قيمة المخزون (د.ج)', data.valuation.totalValue],
       [],
       ['حسب التصنيف'],
       ['التصنيف', 'الكمية', 'القيمة (د.ج)'],
@@ -245,7 +240,7 @@ export function renderArabicReportCanvases(
 
   ctx.textAlign = 'left';
   ctx.font = `16px ${ARABIC_FONT}`;
-  ctx.fillText(`تاريخ الإصدار: ${new Date().toLocaleDateString('ar-DZ')}`, MARGIN + 28, y + 80);
+  ctx.fillText(`تاريخ الإصدار: ${getAlgiersYMD()}`, MARGIN + 28, y + 80);
 
   y += 138;
 
@@ -412,6 +407,24 @@ export function renderArabicReportCanvases(
         entries.map(([cat, st]) => [cat, num(st.qty), formatDZD(st.value)])
       );
     }
+  }
+
+  if (data.movements && data.movements.length > 0) {
+    drawTable(
+      'حركات المخزون خلال الفترة',
+      [
+        { label: 'التاريخ', widthRatio: 0.28, align: 'right' },
+        { label: 'المنتج', widthRatio: 0.54, align: 'right' },
+        { label: 'التغير', widthRatio: 0.18, align: 'center' },
+      ],
+      data.movements
+        .slice(0, 60)
+        .map(m => [
+          m.posting_date,
+          m.productName || 'غير معروف',
+          m.qty_change > 0 ? `+${num(m.qty_change)}` : num(m.qty_change),
+        ])
+    );
   }
 
   if (data.lowStock && data.lowStock.length > 0) {

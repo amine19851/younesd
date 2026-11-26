@@ -17,12 +17,14 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
   };
 
   return (
-    <Card className="p-6 !rounded-3xl flex flex-col bg-white border border-slate-200 shadow-sm relative overflow-hidden">
+    <Card className="p-6 !rounded-3xl flex flex-col bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm relative overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4 no-print">
         <div className="flex items-center gap-3">
           <div
             className={`p-2.5 rounded-2xl ${
-              items.length > 0 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600'
+              items.length > 0
+                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400'
+                : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400'
             }`}
           >
             {items.length > 0 ? (
@@ -33,14 +35,16 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="font-black text-slate-800 text-lg">رادار نواقص المخزون</h3>
+              <h3 className="font-black text-slate-800 dark:text-white text-lg">
+                رادار نواقص المخزون
+              </h3>
               {items.length > 0 && (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700">
                   {items.length} صنف بحاجة لإعادة طلب
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 font-medium">
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
               المنتجات التي وصل رصيدها الحالي إلى الحد الأدنى المحدد أو أقل
             </p>
           </div>
@@ -51,10 +55,10 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
             <button
               onClick={handlePrint}
               type="button"
-              className="px-3.5 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 active:scale-95"
+              className="px-3.5 py-1.5 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 active:scale-95"
               title="طباعة قائمة النواقص لإصدار طلبات الشراء"
             >
-              <Printer className="w-3.5 h-3.5 text-slate-600" />
+              <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
               <span>طباعة قائمة النواقص</span>
             </button>
           )}
@@ -63,7 +67,7 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
               onClick={onRefresh}
               disabled={isLoading}
               type="button"
-              className="p-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 rounded-xl transition-all disabled:opacity-50"
+              className="p-2 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl transition-all disabled:opacity-50"
               title="تحديث رادار النواقص"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -73,27 +77,29 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
       </div>
 
       {isLoading ? (
-        <div className="p-8 flex flex-col items-center justify-center text-slate-400 no-print">
+        <div className="p-8 flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 no-print">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500 mb-2" />
           <p className="text-xs font-bold">جاري فحص أرصدة المخزون...</p>
         </div>
       ) : error ? (
-        <div className="p-4 bg-rose-50 text-rose-700 rounded-2xl border border-rose-200 text-xs font-bold no-print">
+        <div className="p-4 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 rounded-2xl border border-rose-200 dark:border-rose-800 text-xs font-bold no-print">
           {error}
         </div>
       ) : items.length === 0 ? (
-        <div className="p-8 text-center bg-emerald-50/40 rounded-2xl border border-emerald-100 flex flex-col items-center justify-center no-print">
+        <div className="p-8 text-center bg-emerald-50/40 dark:bg-emerald-950/30 rounded-2xl border border-emerald-100 dark:border-emerald-800 flex flex-col items-center justify-center no-print">
           <PackageCheck className="w-10 h-10 text-emerald-500 mb-2" />
-          <h4 className="font-bold text-emerald-900 text-sm">المخزون في وضع آمن وممتاز</h4>
-          <p className="text-xs text-emerald-700/80 mt-0.5">
+          <h4 className="font-bold text-emerald-900 dark:text-emerald-200 text-sm">
+            المخزون في وضع آمن وممتاز
+          </h4>
+          <p className="text-xs text-emerald-700/80 dark:text-emerald-300 mt-0.5">
             كافة الأصناف المسجلة تفوق كمياتها الحد الأدنى المحدد لإعادة الطلب.
           </p>
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto max-h-[300px] overflow-y-auto border border-slate-200 rounded-2xl shadow-2xs no-print">
+          <div className="overflow-x-auto max-h-[300px] overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xs no-print">
             <table className="w-full text-sm text-right">
-              <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10 border-b border-slate-200 text-xs font-bold">
+              <thead className="bg-slate-100 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700 text-xs font-bold">
                 <tr>
                   <th className="px-4 py-3">المنتج</th>
                   <th className="px-4 py-3">الفئة</th>
@@ -101,10 +107,12 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
                   <th className="px-4 py-3 text-center">المستودع</th>
                   <th className="px-4 py-3 text-center">الرصيد الكلي</th>
                   <th className="px-4 py-3 text-center">الحد الأدنى</th>
-                  <th className="px-4 py-3 text-center text-rose-600">العجز المطلوب</th>
+                  <th className="px-4 py-3 text-center text-rose-600 dark:text-rose-400">
+                    العجز المطلوب
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-xs font-medium">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700 text-xs font-medium">
                 {items.map(item => {
                   const total = item.totalStock ?? item.shopStock + item.warehouseStock;
                   const min = item.minStock || 10;
@@ -112,35 +120,42 @@ export function LowStockRadar({ items, isLoading, error, onRefresh }: LowStockRa
                   const isCritical = total <= 0;
 
                   return (
-                    <tr key={item.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-4 py-3 font-bold text-slate-900">
+                    <tr
+                      key={item.id}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors"
+                    >
+                      <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">
                         <p>{item.name}</p>
                         {item.barcode && (
-                          <span className="text-[10px] text-slate-400 font-mono">
+                          <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
                             {item.barcode}
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">{item.category || 'عام'}</td>
-                      <td className="px-4 py-3 text-center text-slate-700 font-mono">
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                        {item.category || 'عام'}
+                      </td>
+                      <td className="px-4 py-3 text-center text-slate-700 dark:text-slate-200 font-mono">
                         {num(item.shopStock)}
                       </td>
-                      <td className="px-4 py-3 text-center text-slate-700 font-mono">
+                      <td className="px-4 py-3 text-center text-slate-700 dark:text-slate-200 font-mono">
                         {num(item.warehouseStock)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span
                           className={`inline-block px-2 py-0.5 rounded-md font-bold font-mono ${
                             isCritical
-                              ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                              : 'bg-amber-100 text-amber-900 border border-amber-300'
+                              ? 'bg-rose-100 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-700'
+                              : 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
                           }`}
                         >
                           {num(total)}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-center text-slate-600 font-mono">{num(min)}</td>
-                      <td className="px-4 py-3 text-center font-bold font-mono text-rose-600">
+                      <td className="px-4 py-3 text-center text-slate-600 dark:text-slate-300 font-mono">
+                        {num(min)}
+                      </td>
+                      <td className="px-4 py-3 text-center font-bold font-mono text-rose-600 dark:text-rose-400">
                         +{num(deficit)}
                       </td>
                     </tr>
