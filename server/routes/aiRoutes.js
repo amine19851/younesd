@@ -11,7 +11,14 @@ const net = require('net');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const { db } = require('../db');
-const { genAI, getGeminiModelName, getGeminiApiKey } = require('../services/aiService');
+const {
+  getGenAI,
+  getGeminiModelName,
+  getGeminiApiKey,
+  getGeminiTemperature,
+  enforceAndTrackAiUsage,
+  safeParseAiJson,
+} = require('../services/aiService');
 const { upload } = require('../middleware/upload');
 const { processImage } = require('../services/imageService');
 const { stringSimilarity } = require('../utils/stringSimilarity');
@@ -29,42 +36,14 @@ const io = {
   },
 };
 
-// ==========================================
-// AI Usage Tracking (Free Plan: 1500/day)
-// ==========================================
-function trackAiUsage() {
-  const today = new Date().toISOString().split('T')[0];
-  try {
-    const dateRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('aiUsageDate');
-    const countRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('aiUsageCount');
-
-    let currentCount = 0;
-    if (dateRow?.value === today) {
-      currentCount = parseInt(countRow?.value || '0', 10);
-    } else {
-      // New day, reset counter
-      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-        'aiUsageDate',
-        today
-      );
-      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-        'aiUsageCount',
-        '0'
-      );
-    }
-
-    // Increment
-    const newCount = currentCount + 1;
-    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-      'aiUsageCount',
-      newCount.toString()
-    );
-    return newCount;
-  } catch (e) {
-    if (process.env.NODE_ENV !== 'test') console.error('Failed to track AI usage:', e);
-    return 0;
-  }
-}
+const INLINE_SAFE_ATTACHMENT_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+]);
 
 // --- AUTO FETCH IMAGES SYSTEM FROM THE WEB ---
 
@@ -363,12 +342,18 @@ router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) =>
     const apiKey = getGeminiApiKey();
     if (!apiKey)
       return res.status(401).json({ success: false, error: 'مفتاح Gemini مفقود في الخادم.' });
-    const model = genAI.getGenerativeModel({ model: getGeminiModelName() });
+    enforceAndTrackAiUsage();
+    const model = getGenAI().getGenerativeModel({
+      model: getGeminiModelName(),
+      generationConfig: { temperature: getGeminiTemperature() },
+    });
     const result = await model.generateContent(prompt);
     res.json({ success: true, text: result.response.text().trim() });
   } catch (e) {
     if (process.env.NODE_ENV !== 'test') console.error('AI generate error:', e);
-    res.status(500).json({ success: false, error: 'فشل مساعد الذكاء الاصطناعي.' });
+    res
+      .status(e.status || 500)
+      .json({ success: false, code: e.code, error: e.message || 'فشل مساعد الذكاء الاصطناعي.' });
   }
 });
 
@@ -517,6 +502,41 @@ router.post('/ocr/attach-document', requireRole('admin', 'manager'), (req, res) 
   }
 });
 
+router.get('/ocr/attachments/:id/file', requireRole('admin', 'manager'), (req, res) => {
+  try {
+    const row = db
+      .prepare('SELECT file_path, mime_type FROM document_attachments WHERE id = ?')
+      .get(req.params.id);
+    if (!row || !row.file_path) {
+      return res.status(404).json({ success: false, error: 'Attachment not found' });
+    }
+    const uploadsRoot = path.resolve(uploadsDir);
+    const safePath = path.resolve(uploadsRoot, row.file_path);
+    if (safePath === uploadsRoot || !safePath.startsWith(uploadsRoot + path.sep)) {
+      return res.status(403).json({ success: false, error: 'Path traversal denied' });
+    }
+    if (!fs.existsSync(safePath)) {
+      return res.status(404).json({ success: false, error: 'File on disk not found' });
+    }
+    const mimeType = String(row.mime_type || 'application/octet-stream')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const disposition = INLINE_SAFE_ATTACHMENT_MIMES.has(mimeType) ? 'inline' : 'attachment';
+    const downloadName = path.basename(row.file_path) || `attachment-${req.params.id}`;
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', mimeType || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="${encodeURIComponent(downloadName)}"`
+    );
+    fs.createReadStream(safePath).pipe(res);
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') console.error('Get Attachment File Error:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 router.get(
   '/ocr/attachments/:entityType/:entityId',
   requireRole('admin', 'manager'),
@@ -542,44 +562,29 @@ router.delete('/ocr/attachments/:id', requireRole('admin', 'manager'), (req, res
   }
 });
 
-router.get('/ocr/attachments/:id/file', requireRole('admin', 'manager'), (req, res) => {
-  try {
-    const row = db
-      .prepare('SELECT file_path, file_name, mime_type FROM document_attachments WHERE id = ?')
-      .get(req.params.id);
-    if (!row) {
-      return res.status(404).json({ success: false, error: 'Attachment not found' });
-    }
-    const safePath = path.resolve(uploadsDir, row.file_path);
-    if (!safePath.startsWith(path.resolve(uploadsDir))) {
-      return res.status(403).json({ success: false, error: 'Path traversal denied' });
-    }
-    if (!fs.existsSync(safePath)) {
-      return res.status(404).json({ success: false, error: 'File on disk not found' });
-    }
-    res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(row.file_name)}"`);
-    fs.createReadStream(safePath).pipe(res);
-  } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Get Attachment File Error:', err);
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
-
 // Phase 2.3: Predictive Restocking Engine
 router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const products = db.prepare('SELECT name, warehouseStock, salesHistory FROM products').all();
-    const data = products.map(p => ({
-      n: p.name,
-      s: p.warehouseStock,
-      h: JSON.parse(p.salesHistory || '[]').slice(-7), // Last 7 days only
-    }));
+    const data = products.map(p => {
+      let hist = [];
+      try {
+        hist = JSON.parse(p.salesHistory || '[]').slice(-7);
+      } catch {
+        hist = [];
+      }
+      return {
+        n: p.name,
+        s: p.warehouseStock,
+        h: hist, // Last 7 days only
+      };
+    });
 
     const geminiModelName = getGeminiModelName();
-    const model = genAI.getGenerativeModel({
+    const model = getGenAI().getGenerativeModel({
       model: geminiModelName,
       generationConfig: {
+        temperature: getGeminiTemperature(),
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'array',
@@ -595,18 +600,15 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
         },
       },
     });
-    trackAiUsage();
+    enforceAndTrackAiUsage();
     const prompt = `Analyze this supermarket inventory data. 'n' is name, 's' is current stock, 'h' is an array of daily sales for the last 7 days. Generate a Smart Purchase Order JSON array: [{"productName": "...", "recommendedQty": 100, "reason": "High sales velocity, low stock"}]. Only include items that urgently need restocking. Data: ${JSON.stringify(data)}`;
 
     const result = await model.generateContent(prompt);
-    const jsonStr = result.response
-      .text()
-      .replace(/```json/g, '')
-      .replace(/```/g, '')
-      .trim();
-
-    res.json({ success: true, recommendations: JSON.parse(jsonStr) });
+    res.json({ success: true, recommendations: safeParseAiJson(result.response.text()) });
   } catch (err) {
+    if (err.status === 429) {
+      return res.status(429).json({ success: false, code: err.code, error: err.message });
+    }
     if (process.env.NODE_ENV !== 'test')
       console.error('AI Restock Error, falling back to deterministic:', err);
     try {
@@ -660,9 +662,11 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
     const { text } = req.body;
     if (!text) return res.status(400).json({ success: false, error: 'لا يوجد نص.' });
 
-    const model = genAI.getGenerativeModel({
+    enforceAndTrackAiUsage();
+    const model = getGenAI().getGenerativeModel({
       model: getGeminiModelName(),
       generationConfig: {
+        temperature: getGeminiTemperature(),
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'object',
@@ -704,16 +708,14 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
     الأمر الصوتي: "${text}"`;
 
     const result = await model.generateContent(prompt);
-    let responseText = result.response.text();
-    responseText = responseText
-      .replace(/```json/g, '')
-      .replace(/```/g, '')
-      .trim();
+    const parsedCommand = safeParseAiJson(result.response.text());
 
-    res.json({ success: true, command: JSON.parse(responseText) });
+    res.json({ success: true, command: parsedCommand });
   } catch (error) {
     if (process.env.NODE_ENV !== 'test') console.error('Voice Command Error:', error);
-    res.status(500).json({ success: false, error: 'فشل تحليل الصوت.' });
+    res
+      .status(error.status || 500)
+      .json({ success: false, code: error.code, error: error.message || 'فشل تحليل الصوت.' });
   }
 });
 
@@ -1081,20 +1083,20 @@ ${JSON.stringify(chunk)}
 مهم جداً: لا تكتب أي نص آخر خارج الـ JSON.`;
 
           try {
-            // 🛠️ Fetch Gemini settings from DB
-            const geminiApiKey =
-              db.prepare('SELECT value FROM settings WHERE key = ?').get('geminiApiKey')?.value ||
-              process.env.GEMINI_API_KEY;
+            // 🛠️ Fetch Gemini settings from DB cleanly via centralized service
+            const geminiApiKey = getGeminiApiKey();
             const geminiModelName = getGeminiModelName();
 
             if (!geminiApiKey) {
               throw new Error('API Key is missing. Please configure it in settings.');
             }
 
+            enforceAndTrackAiUsage();
             const dynamicGenAI = new GoogleGenerativeAI(geminiApiKey);
             const model = dynamicGenAI.getGenerativeModel({
               model: geminiModelName,
               generationConfig: {
+                temperature: getGeminiTemperature(),
                 responseMimeType: 'application/json',
                 responseSchema: {
                   type: 'array',
@@ -1110,19 +1112,7 @@ ${JSON.stringify(chunk)}
               },
             });
             const result = await model.generateContent(prompt);
-            let responseText = result.response.text().trim();
-
-            // Clean up markdown code blocks if any
-            if (responseText.startsWith('```json')) {
-              responseText = responseText
-                .replace(/^```json/, '')
-                .replace(/```$/, '')
-                .trim();
-            } else if (responseText.startsWith('```')) {
-              responseText = responseText.replace(/^```/, '').replace(/```$/, '').trim();
-            }
-
-            const categorizedData = JSON.parse(responseText);
+            const categorizedData = safeParseAiJson(result.response.text());
 
             const updateStmt = db.prepare('UPDATE products SET category = ? WHERE id = ?');
 
@@ -1268,6 +1258,7 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
     const model = dynamicGenAI.getGenerativeModel({
       model: geminiModelName,
       generationConfig: {
+        temperature: getGeminiTemperature(),
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'object',
@@ -1282,12 +1273,7 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
       },
     });
 
-    // Track AI usage (assuming trackAiUsage is defined at top of aiRoutes, but to be safe we skip or check if it exists)
-    try {
-      if (typeof trackAiUsage === 'function') trackAiUsage();
-    } catch {
-      /* ignore */
-    }
+    enforceAndTrackAiUsage();
 
     const prompt = `أنت خبير مالي لمحل تجاري (SuperPOS ERP).
     حلل البيانات التالية لآخر 30 يوم وأعطني تقرير JSON يحتوي على:
@@ -1299,20 +1285,14 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
     البيانات: ${JSON.stringify(dataPayload)}`;
 
     const result = await model.generateContent(prompt);
-    let jsonStr = result.response.text().trim();
-    if (jsonStr.startsWith('```json'))
-      jsonStr = jsonStr
-        .replace(/^```json/, '')
-        .replace(/```$/, '')
-        .trim();
-    if (jsonStr.startsWith('```')) jsonStr = jsonStr.replace(/^```/, '').replace(/```$/, '').trim();
-
-    const insights = JSON.parse(jsonStr);
+    const insights = safeParseAiJson(result.response.text());
 
     res.json({ success: true, insights });
   } catch (error) {
     if (process.env.NODE_ENV !== 'test') console.error('Financial Insights Error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res
+      .status(error.status || 500)
+      .json({ success: false, code: error.code, error: error.message });
   }
 });
 

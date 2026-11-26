@@ -213,7 +213,18 @@ export class EscposBuilder {
       }
     }
 
-    return this.imageRaster(width, height, mono);
+    // Band tall raster receipts into <=256px chunks to avoid overflowing thermal printer RAM buffers
+    const MAX_SLICE_HEIGHT = 256;
+    if (height <= MAX_SLICE_HEIGHT) {
+      return this.imageRaster(width, height, mono);
+    }
+    for (let offsetY = 0; offsetY < height; offsetY += MAX_SLICE_HEIGHT) {
+      const sliceHeight = Math.min(MAX_SLICE_HEIGHT, height - offsetY);
+      const startByte = offsetY * bytesPerLine;
+      const endByte = (offsetY + sliceHeight) * bytesPerLine;
+      this.imageRaster(width, sliceHeight, mono.subarray(startByte, endByte));
+    }
+    return this;
   }
 
   /** Kick cash drawer open */

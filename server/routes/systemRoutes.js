@@ -9,7 +9,13 @@ const { toCents, addCents, mulCents } = require('../money');
 const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
 const { requireRole } = require('../middleware/auth');
 
-const { createBackup, logError, getBackupStatus } = require('../services/backupService');
+const {
+  createBackup,
+  logError,
+  getBackupStatus,
+  syncBackupSchedule,
+} = require('../services/backupService');
+const { getAiUsage, getGeminiModelName } = require('../services/aiService');
 const { backupsDir } = require('../config/paths');
 // For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
 const { GoogleGenerativeAI } = require('@google/generative-ai');
@@ -166,16 +172,9 @@ router.post('/backup', requireRole('admin'), async (req, res) => {
 });
 
 router.get('/settings/ai-usage', requireRole('admin', 'manager'), (req, res) => {
-  const today = new Date().toISOString().split('T')[0];
   try {
-    const dateRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('aiUsageDate');
-    const countRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('aiUsageCount');
-
-    let count = 0;
-    if (dateRow?.value === today) {
-      count = parseInt(countRow?.value || '0', 10);
-    }
-    res.json({ success: true, count, limit: 1500 });
+    const usage = getAiUsage();
+    res.json({ success: true, count: usage.count, limit: usage.limit, date: usage.date });
   } catch {
     res.json({ success: false, count: 0, limit: 1500 });
   }
@@ -213,6 +212,12 @@ router.get('/settings', (req, res) => {
           safe[r.key] = r.value;
         }
       }
+    }
+
+    if (isAdminOrManager) {
+      secretsStatus.geminiApiKey_env_set = !!(
+        process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()
+      );
     }
 
     // Non-privileged users do not get the _secrets map at all
@@ -326,11 +331,29 @@ router.post('/settings', requireRole('admin'), (req, res) => {
       console.warn('Blocked writing unallowlisted setting keys:', ignoredKeys);
       responsePayload.ignored = ignoredKeys;
     }
+    if (
+      settingsToUpdate &&
+      Object.prototype.hasOwnProperty.call(settingsToUpdate, 'autoBackupLocal') &&
+      process.env.NODE_ENV !== 'test'
+    ) {
+      const abVal = settingsToUpdate.autoBackupLocal;
+      const enabled = abVal !== false && abVal !== 'false' && abVal !== 0 && abVal !== '0';
+      syncBackupSchedule(enabled);
+    }
     const safeBroadcastSettings = {};
+    const updatedSecretsStatus = {};
     for (const [k, v] of Object.entries(settingsToUpdate || {})) {
-      if (SETTINGS_KEY_ALLOWLIST.has(k) && !isSecretSettingKey(k)) {
+      if (!SETTINGS_KEY_ALLOWLIST.has(k)) continue;
+      if (isSecretSettingKey(k)) {
+        if (String(v || '').trim()) {
+          updatedSecretsStatus[`${k}_set`] = true;
+        }
+      } else {
         safeBroadcastSettings[k] = v;
       }
+    }
+    if (Object.keys(updatedSecretsStatus).length > 0) {
+      safeBroadcastSettings._secrets = updatedSecretsStatus;
     }
     if (Object.keys(safeBroadcastSettings).length > 0) {
       io.emit('settings_updated', safeBroadcastSettings);
@@ -356,46 +379,25 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   }
   try {
     const testGenAI = new GoogleGenerativeAI(apiKey);
-    const fallbackModels = [
-      modelName,
-      'gemini-3.8-flash',
-      'gemini-3.5-flash-lite',
-      'gemini-2.5-flash',
-      'gemini-1.5-flash',
-    ];
+    const targetModel =
+      (modelName && String(modelName).trim()) ||
+      (typeof getGeminiModelName === 'function' ? getGeminiModelName() : 'gemini-3.8-flash');
 
-    let result;
-    let lastError;
-    let successfulModel = '';
-
-    for (const m of fallbackModels) {
-      if (!m) continue;
-      try {
-        const testModel = testGenAI.getGenerativeModel({ model: m });
-        result = await testModel.generateContent(
-          "Reply with EXACTLY the word 'OK' and nothing else."
-        );
-        successfulModel = m;
-        break;
-      } catch (e) {
-        lastError = e;
-      }
-    }
-
-    if (!result) {
-      throw lastError || new Error('فشلت جميع نماذج Gemini في الاستجابة.');
-    }
+    const testModel = testGenAI.getGenerativeModel({ model: targetModel });
+    const result = await testModel.generateContent(
+      "Reply with EXACTLY the word 'OK' and nothing else."
+    );
 
     const text = result.response.text().trim();
     if (text.includes('OK') || text.includes('ok')) {
       res.json({
         success: true,
-        message: 'تم الاتصال بنجاح! النموذج المستخدم: ' + successfulModel,
+        message: 'تم الاتصال بنجاح! النموذج المختبر: ' + targetModel,
       });
     } else {
       res.json({
         success: true,
-        message: 'تم الاتصال بالخادم، لكن وردت استجابة غير متوقعة: ' + text,
+        message: `تم الاتصال بالنموذج (${targetModel})، لكن وردت استجابة غير متوقعة: ${text}`,
       });
     }
   } catch (error) {
@@ -410,6 +412,7 @@ router.delete('/settings/secret/:key', requireRole('admin'), (req, res) => {
     return res.status(400).json({ success: false, error: 'مفتاح غير مصرح به للحذف' });
   }
   db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+  io.emit('settings_updated', { _secrets: { [`${key}_set`]: false } });
   res.json({ success: true, message: `تم حذف ${key} بنجاح` });
 });
 

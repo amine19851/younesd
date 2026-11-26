@@ -167,8 +167,10 @@ describe('UsersSettings', () => {
       })
     );
 
-    // Delete user
+    // Delete user (opens confirmation modal first)
     fireEvent.click(screen.getByLabelText('حذف كاشير 1'));
+    await waitFor(() => expect(screen.getByTestId('confirm-delete-user-btn')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('confirm-delete-user-btn'));
     await waitFor(() => expect(UsersAPI.delete).toHaveBeenCalledWith(2));
   });
 
@@ -252,6 +254,8 @@ describe('UsersSettings', () => {
     fireEvent.change(screen.getByLabelText('دور مستخدم 4'), { target: { value: 'manager' } });
     fireEvent.click(screen.getByText('تعطيل'));
     fireEvent.click(screen.getByLabelText('حذف مستخدم 4'));
+    await waitFor(() => expect(screen.getByTestId('confirm-delete-user-btn')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('confirm-delete-user-btn'));
     fireEvent.click(screen.getByText('تغيير PIN'));
     const cancelBtns = screen.getAllByText('إلغاء');
     fireEvent.click(cancelBtns[cancelBtns.length - 1]!);

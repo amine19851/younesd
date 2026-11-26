@@ -10,7 +10,12 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { db } = require('../db');
 const { GEMINI_API_KEY } = require('../config/env');
 const { uploadsDir } = require('../config/paths');
-const { getGeminiModelName, trackAiUsage } = require('./aiService');
+const {
+  getGeminiModelName,
+  getGeminiTemperature,
+  enforceAndTrackAiUsage,
+  safeParseAiJson,
+} = require('./aiService');
 
 // Verified official models for high resilience fallback chain
 const OFFICIAL_FALLBACK_MODELS = [
@@ -297,7 +302,7 @@ async function scanSupplierInvoice({ image, mimeType, customApiKey }) {
   const dynamicGenAI = new GoogleGenerativeAI(apiKey);
   const fallbackModels = getValidFallbackModels();
 
-  trackAiUsage();
+  enforceAndTrackAiUsage();
 
   const prompt = `You are an expert OCR accountant. Extract the invoice details from the image. 
 Return a strict JSON object with this exact structure:
@@ -337,6 +342,7 @@ Return ONLY valid JSON. Nothing else.`;
       const model = dynamicGenAI.getGenerativeModel({
         model: m,
         generationConfig: {
+          temperature: getGeminiTemperature(),
           responseMimeType: 'application/json',
         },
       });
@@ -413,7 +419,7 @@ async function scanExpenseReceipt({ image, mimeType, customApiKey }) {
   const dynamicGenAI = new GoogleGenerativeAI(apiKey);
   const fallbackModels = getValidFallbackModels();
 
-  trackAiUsage();
+  enforceAndTrackAiUsage();
 
   const prompt = `You are an expert OCR accountant specialized in Algerian commercial receipts and utility invoices (Sonelgaz, Rent, Fuel, Maintenance, Telecom, Office Supplies, Salaries).
 Extract the expense receipt details from the image.
@@ -444,6 +450,7 @@ Return ONLY valid JSON. Nothing else.`;
       const model = dynamicGenAI.getGenerativeModel({
         model: m,
         generationConfig: {
+          temperature: getGeminiTemperature(),
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'object',
@@ -470,16 +477,11 @@ Return ONLY valid JSON. Nothing else.`;
   if (!result) {
     const error = new Error('فشل مسح إيصال المصروف.');
     error.details = lastError?.message;
+    error.status = lastError?.status || 500;
     throw error;
   }
 
-  const cleanJson = result.response
-    .text()
-    .replace(/```json/g, '')
-    .replace(/```/g, '')
-    .trim();
-
-  const parsed = JSON.parse(cleanJson);
+  const parsed = safeParseAiJson(result.response.text());
   const rawAmount = Number(parsed.amount) || 0;
   // Whole Dinar parity: round amount to nearest integer
   const cleanAmount = Math.max(0, Math.round(rawAmount));
@@ -516,7 +518,7 @@ async function scanProductLabel({ image, mimeType, customApiKey }) {
   const dynamicGenAI = new GoogleGenerativeAI(apiKey);
   const fallbackModels = getValidFallbackModels();
 
-  trackAiUsage();
+  enforceAndTrackAiUsage();
 
   const prompt = `You are an expert product cataloger.
 Extract product packaging details from this item label image (commercial food, beverage, cosmetics, household items).
@@ -547,6 +549,7 @@ Return ONLY valid JSON. Nothing else.`;
       const model = dynamicGenAI.getGenerativeModel({
         model: m,
         generationConfig: {
+          temperature: getGeminiTemperature(),
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'object',
@@ -573,18 +576,13 @@ Return ONLY valid JSON. Nothing else.`;
   if (!result) {
     const error = new Error('فشل مسح ملصق المنتج.');
     error.details = lastError?.message;
+    error.status = lastError?.status || 500;
     throw error;
   }
 
-  const cleanJson = result.response
-    .text()
-    .replace(/```json/g, '')
-    .replace(/```/g, '')
-    .trim();
-
   return {
     success: true,
-    data: JSON.parse(cleanJson),
+    data: safeParseAiJson(result.response.text()),
     usedModel,
   };
 }
@@ -607,7 +605,7 @@ async function scanPaymentSlip({ image, mimeType, customApiKey }) {
   const dynamicGenAI = new GoogleGenerativeAI(apiKey);
   const fallbackModels = getValidFallbackModels();
 
-  trackAiUsage();
+  enforceAndTrackAiUsage();
 
   const prompt = `You are a financial auditor specialized in Algerian payment receipts (BaridiMob transfer screenshots, CCP receipt slips, Bank checks, Bank transfer vouchers).
 Extract payment slip details from this image.
@@ -638,6 +636,7 @@ Return ONLY valid JSON. Nothing else.`;
       const model = dynamicGenAI.getGenerativeModel({
         model: m,
         generationConfig: {
+          temperature: getGeminiTemperature(),
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'object',
@@ -664,16 +663,11 @@ Return ONLY valid JSON. Nothing else.`;
   if (!result) {
     const error = new Error('فشل مسح سند التحصيل.');
     error.details = lastError?.message;
+    error.status = lastError?.status || 500;
     throw error;
   }
 
-  const cleanJson = result.response
-    .text()
-    .replace(/```json/g, '')
-    .replace(/```/g, '')
-    .trim();
-
-  const parsed = JSON.parse(cleanJson);
+  const parsed = safeParseAiJson(result.response.text());
   const rawAmount = Number(parsed.amount) || 0;
   const cleanAmount = Math.max(0, Math.round(rawAmount));
 
@@ -709,7 +703,7 @@ async function extractExpiryDate({ image, mimeType, customApiKey }) {
   const dynamicGenAI = new GoogleGenerativeAI(apiKey);
   const fallbackModels = getValidFallbackModels();
 
-  trackAiUsage();
+  enforceAndTrackAiUsage();
 
   const prompt = `Extract the expiry date (Date d'expiration / EXP / DLUO) and optional batch/lot number from this product image.
 Return ONLY a JSON object: {"expiryDate": "YYYY-MM-DD", "batchNumber": "String or null"}.
@@ -730,6 +724,7 @@ If expiry date is not found or unreadable, return {"expiryDate": null, "batchNum
       const model = dynamicGenAI.getGenerativeModel({
         model: m,
         generationConfig: {
+          temperature: getGeminiTemperature(),
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'object',
@@ -751,16 +746,11 @@ If expiry date is not found or unreadable, return {"expiryDate": null, "batchNum
   if (!result) {
     const error = new Error('فشل استخراج تاريخ الصلاحية من الصورة.');
     error.details = lastError?.message;
+    error.status = lastError?.status || 500;
     throw error;
   }
 
-  const jsonStr = result.response
-    .text()
-    .replace(/```json/g, '')
-    .replace(/```/g, '')
-    .trim();
-
-  return JSON.parse(jsonStr);
+  return safeParseAiJson(result.response.text());
 }
 
 /**

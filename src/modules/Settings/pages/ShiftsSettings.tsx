@@ -107,45 +107,57 @@ export default function ShiftsSettings() {
     }
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!generatedCode) return;
-    navigator.clipboard.writeText(generatedCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 3000);
+    try {
+      await navigator.clipboard.writeText(generatedCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 3000);
+    } catch {
+      setEnrollError('تعذر النسخ التلقائي — يرجى تحديد الرمز ونسخه يدوياً.');
+    }
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6" dir="rtl">
-      <div className="mb-6 border-b border-slate-100 pb-4">
-        <h2 className="text-xl font-black text-slate-800 mb-2">الورديات والصلاحيات (RBAC)</h2>
-        <p className="text-slate-500 text-sm leading-relaxed">
+    <div
+      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6"
+      dir="rtl"
+    >
+      <div className="mb-6 border-b border-slate-100 dark:border-slate-800 pb-4">
+        <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 mb-2">
+          الورديات والصلاحيات (RBAC)
+        </h2>
+        <p className="text-slate-500 dark:text-slate-400 text-sm leading-relaxed">
           إدارة حماية النظام، إغلاق الورديات، وتحديد تواريخ الإقفال المالي.
         </p>
       </div>
 
       <div className="space-y-8 max-w-2xl">
         {/* Lock Date */}
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-4">
           <div className="flex items-start gap-4">
-            <div className="p-2 bg-amber-100 text-amber-700 rounded-lg">
+            <div className="p-2 bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 rounded-lg">
               <Lock className="w-5 h-5" />
             </div>
             <div className="flex-1">
               <div className="flex items-center gap-2 flex-wrap mb-1">
-                <label htmlFor="lock-date-input" className="block text-sm font-bold text-slate-800">
+                <label
+                  htmlFor="lock-date-input"
+                  className="block text-sm font-bold text-slate-800 dark:text-slate-100"
+                >
                   تاريخ الإقفال المحاسبي (Lock Date)
                 </label>
                 <span
                   className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
                     storedLockDate
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                      : 'bg-amber-100 text-amber-800 border-amber-200'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                      : 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
                   }`}
                 >
                   {storedLockDate ? `مفعل حتى ${storedLockDate}` : 'غير محدد'}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 mb-3">
+              <p className="text-xs text-slate-600 dark:text-slate-400 mb-3">
                 يمنع التعديل أو الحذف أو تسجيل أي حركة مالية أو فاتورة في أو قبل هذا التاريخ.
               </p>
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
@@ -155,7 +167,7 @@ export default function ShiftsSettings() {
                   value={lockDateInput}
                   onChange={e => setLockDateInput(e.target.value)}
                   disabled={savingSettingKey === 'lockDate'}
-                  className="w-full sm:w-64 bg-white border border-amber-300 text-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full sm:w-64 bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-slate-800 dark:text-slate-100 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
                 <button
                   type="button"
@@ -170,7 +182,7 @@ export default function ShiftsSettings() {
                     type="button"
                     onClick={handleClearLockDate}
                     disabled={savingSettingKey === 'lockDate'}
-                    className="px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors disabled:opacity-50"
+                    className="px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors disabled:opacity-50"
                   >
                     إلغاء الإقفال
                   </button>
@@ -182,115 +194,115 @@ export default function ShiftsSettings() {
 
         {/* Security Switches */}
         <div>
-          <h3 className="text-sm font-bold text-slate-800 mb-4 flex items-center gap-2">
+          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-4 flex items-center gap-2">
             <Shield className="w-4 h-4 text-slate-400" />
             سياسات الحماية
           </h3>
           <div className="space-y-4">
-            <label className="flex items-start gap-3 p-3 bg-white border border-slate-200 rounded-xl cursor-pointer hover:border-indigo-300 transition-colors">
+            <label className="flex items-start gap-3 p-3 bg-white dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors">
               <input
                 type="checkbox"
                 checked={requirePinForVoid}
                 disabled={savingSettingKey === 'requirePinForVoid'}
                 onChange={e => void handleTogglePolicy('requirePinForVoid', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-pointer"
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-bold text-slate-700">
+                  <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
                     طلب رمز المشرف لإلغاء الفواتير
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
                       requirePinForVoid
-                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                        : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
                     }`}
                   >
                     {requirePinForVoid ? 'مفعل' : 'غير مفعل'}
                   </span>
                 </div>
-                <span className="block text-xs text-slate-500 mt-1">
+                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
                   يتطلب إدخال رمز مرور المشرف (admin/manager) عند إلغاء أي فاتورة بيع.
                 </span>
               </div>
             </label>
 
-            <label className="flex items-start gap-3 p-3 bg-white border border-slate-200 rounded-xl cursor-pointer hover:border-indigo-300 transition-colors">
+            <label className="flex items-start gap-3 p-3 bg-white dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors">
               <input
                 type="checkbox"
                 checked={enforceShiftBalance}
                 disabled={savingSettingKey === 'enforceShiftBalance'}
                 onChange={e => void handleTogglePolicy('enforceShiftBalance', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-pointer"
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-bold text-slate-700">
+                  <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
                     إلزام تطابق الدرج عند إغلاق الوردية
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
                       enforceShiftBalance
-                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                        : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
                     }`}
                   >
                     {enforceShiftBalance ? 'مفعل' : 'غير مفعل'}
                   </span>
                 </div>
-                <span className="block text-xs text-slate-500 mt-1">
+                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
                   يمنع إغلاق الوردية إذا كان هناك عجز أو زيادة عن النقد المتوقع في الصندوق.
                 </span>
               </div>
             </label>
 
-            <label className="flex items-start gap-3 p-3 bg-white border border-slate-200 rounded-xl cursor-pointer hover:border-indigo-300 transition-colors">
+            <label className="flex items-start gap-3 p-3 bg-white dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors">
               <input
                 type="checkbox"
                 checked={enforceOpenShift}
                 disabled={savingSettingKey === 'enforceOpenShift'}
                 onChange={e => void handleTogglePolicy('enforceOpenShift', e.target.checked)}
-                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 cursor-pointer"
+                className="w-5 h-5 mt-0.5 text-indigo-600 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-bold text-slate-700">
+                  <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
                     إلزام فتح وردية قبل البيع (نقاط البيع)
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
                       enforceOpenShift
-                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                        : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
                     }`}
                   >
                     {enforceOpenShift ? 'مفعل' : 'اختياري (مسموح بالبيع بدون وردية)'}
                   </span>
                 </div>
-                <span className="block text-xs text-slate-500 mt-1">
+                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
                   عند تفعيله، يمنع إتمام البيع من الخادم ما لم يفتح الكاشير وردية نشطة.
                 </span>
               </div>
             </label>
 
-            <div className="flex items-start gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl opacity-80">
+            <div className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl opacity-80">
               <input
                 type="checkbox"
                 checked={false}
                 disabled={true}
-                className="w-5 h-5 mt-0.5 text-slate-400 rounded border-slate-300 cursor-not-allowed"
+                className="w-5 h-5 mt-0.5 text-slate-400 rounded border-slate-300 dark:border-slate-600 cursor-not-allowed"
               />
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-bold text-slate-700">
+                  <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
                     السماح بالبيع بالسالب (Negative Stock)
                   </span>
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-700 border border-slate-300">
+                  <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600">
                     معطل — الخادم يمنع البيع بالسالب دائماً
                   </span>
                 </div>
-                <span className="block text-xs text-slate-500 mt-1">
+                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
                   معطل حمايةً لسلامة المخزون؛ خادم نقاط البيع يرفض إتمام بيع أي منتج برصيد منعدم.
                 </span>
               </div>
@@ -299,13 +311,13 @@ export default function ShiftsSettings() {
         </div>
 
         {/* Action Buttons */}
-        <div className="pt-6 border-t border-slate-100 flex flex-col gap-4">
+        <div className="pt-6 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-4">
           <div>
-            <h3 className="text-sm font-bold text-slate-800 mb-2 flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-indigo-600" />
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 mb-2 flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               استعادة وصول المالك للطوارئ (Recovery Key)
             </h3>
-            <p className="text-xs text-slate-500 mb-3 leading-relaxed">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">
               توليد رمز استعادة عالي الأمان لمرة واحدة لاستعادة السيطرة على حساب المالك في حال فقدان
               أو نسيان الرمز السري.
             </p>
@@ -317,7 +329,7 @@ export default function ShiftsSettings() {
                 setEnrollError('');
                 setCurrentPin('');
               }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-sm font-bold rounded-xl transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-sm font-bold rounded-xl transition-colors"
             >
               <ShieldAlert className="w-4 h-4" />
               توليد رمز استعادة جديد (Single-use Key)
@@ -333,11 +345,13 @@ export default function ShiftsSettings() {
         maxWidth="max-w-md"
         title={
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+            <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl">
               <ShieldAlert className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-slate-800 text-base">توليد رمز استعادة المالك</h3>
+              <h3 className="font-bold text-slate-800 dark:text-slate-100 text-base">
+                توليد رمز استعادة المالك
+              </h3>
               <p className="text-xs text-slate-400 font-normal">
                 رمز أحادي الاستخدام عالي الإنتروبيا
               </p>
@@ -348,11 +362,11 @@ export default function ShiftsSettings() {
         <div className="p-5 sm:p-6">
           {generatedCode ? (
             <div className="space-y-4">
-              <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl">
-                <span className="block text-xs font-bold text-amber-800 mb-1">
+              <div className="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-2xl">
+                <span className="block text-xs font-bold text-amber-800 dark:text-amber-300 mb-1">
                   ⚠️ تنبيه أمني هام جداً:
                 </span>
-                <p className="text-xs text-amber-700 leading-relaxed">
+                <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
                   احفظ هذا الرمز في مكان آمن وخارجي (مثل خزانة أو مدير كلمات مرور). لن يتم عرضه مرة
                   أخرى نهائياً.
                 </p>
@@ -386,19 +400,19 @@ export default function ShiftsSettings() {
             </div>
           ) : (
             <form onSubmit={handleEnroll} className="space-y-4">
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                 لتوليد أو تدوير رمز الاستعادة، يرجى تأكيد هويتك بإدخال الرمز السري الحالي للمالك:
               </p>
 
               {enrollError && (
-                <div className="p-3 bg-red-50 text-red-600 rounded-xl text-xs font-bold flex items-center gap-2">
+                <div className="p-3 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 rounded-xl text-xs font-bold flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{enrollError}</span>
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                   الرمز السري الحالي للمالك
                 </label>
                 <input
@@ -410,7 +424,7 @@ export default function ShiftsSettings() {
                   }
                   placeholder="••••"
                   dir="ltr"
-                  className="w-full px-4 py-3 rounded-xl border border-slate-200 bg-slate-50 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   disabled={enrollLoading}
                   autoFocus
                 />
@@ -421,7 +435,7 @@ export default function ShiftsSettings() {
                   type="button"
                   onClick={() => setShowEnrollModal(false)}
                   disabled={enrollLoading}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold text-sm hover:bg-slate-50 transition-colors"
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                 >
                   إلغاء
                 </button>

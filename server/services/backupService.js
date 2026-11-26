@@ -49,6 +49,13 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
       throw new Error(`BACKUP_VERIFY_FAILED: integrity_check returned ${integrity}`);
     }
 
+    const fkViolations = backupDb.pragma('foreign_key_check');
+    if (Array.isArray(fkViolations) && fkViolations.length > 0) {
+      throw new Error(
+        `BACKUP_VERIFY_FAILED: foreign_key_check found ${fkViolations.length} violations`
+      );
+    }
+
     const backupVersionRes = backupDb.pragma('user_version', { simple: true });
     const backupVersion = backupVersionRes?.user_version ?? backupVersionRes;
     let rowCounts = {};
@@ -478,6 +485,28 @@ async function executeOffsiteCopy(localDbPath) {
     await fs.promises.rename(partialPath, offsiteDbPath);
     await fs.promises.copyFile(localManifestPath, path.join(resolvedDest, manifestFileName));
 
+    // Mirror companion attachment folder if present alongside local backup (async-only per offsiteBackup contract)
+    const localAttDir = localDbPath + '.attachments';
+    let hasAttachmentsDir = false;
+    try {
+      const attStat = await fs.promises.stat(localAttDir);
+      hasAttachmentsDir = attStat.isDirectory();
+    } catch (statErr) {
+      if (statErr.code !== 'ENOENT') throw statErr;
+    }
+    if (hasAttachmentsDir) {
+      const offsiteAttDir = path.join(resolvedDest, dbFileName + '.attachments');
+      await fs.promises.mkdir(offsiteAttDir, { recursive: true });
+      const attFiles = await fs.promises.readdir(localAttDir);
+      for (const f of attFiles) {
+        const srcFile = path.join(localAttDir, f);
+        const stat = await fs.promises.stat(srcFile);
+        if (stat.isFile()) {
+          await fs.promises.copyFile(srcFile, path.join(offsiteAttDir, f));
+        }
+      }
+    }
+
     // Rotating the offsite dir may stay sync because it is small metadata work
     rotateBackups(resolvedDest, undefined);
 
@@ -610,14 +639,36 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
   }
 }
 
+let activeBackupScheduleTimer = null;
+
+function stopBackupSchedule() {
+  if (activeBackupScheduleTimer) {
+    clearInterval(activeBackupScheduleTimer);
+    activeBackupScheduleTimer = null;
+  }
+}
+
 function startBackupSchedule(intervalMs = 21600000) {
+  stopBackupSchedule();
   // 6 hours
   // Run one immediately on boot
   runBackup(false).catch(err => logError('BackupSchedule', err));
-  return setInterval(
+  activeBackupScheduleTimer = setInterval(
     () => runBackup(false).catch(err => logError('BackupSchedule', err)),
     intervalMs
   );
+  return activeBackupScheduleTimer;
+}
+
+function syncBackupSchedule(enabled, intervalMs = 21600000) {
+  if (!enabled) {
+    stopBackupSchedule();
+    return null;
+  }
+  if (!activeBackupScheduleTimer) {
+    return startBackupSchedule(intervalMs);
+  }
+  return activeBackupScheduleTimer;
 }
 
 function restoreBackup(srcPath, targetDbPath, options = {}) {
@@ -699,6 +750,11 @@ function restoreBackup(srcPath, targetDbPath, options = {}) {
     // Rollback target database from snapshot if needed
     if (swapped && rollbackPath && fs.existsSync(rollbackPath)) {
       try {
+        for (const suffix of ['-wal', '-shm']) {
+          if (fs.existsSync(targetDbPath + suffix)) {
+            fs.unlinkSync(targetDbPath + suffix);
+          }
+        }
         fs.renameSync(rollbackPath, targetDbPath);
       } catch (rollbackErr) {
         logError('RestoreRollbackFailed', rollbackErr);
@@ -713,6 +769,8 @@ module.exports = {
   runBackup,
   createBackup: runBackup,
   startBackupSchedule,
+  stopBackupSchedule,
+  syncBackupSchedule,
   logError,
   restoreBackup,
   verifyBackupFile,
