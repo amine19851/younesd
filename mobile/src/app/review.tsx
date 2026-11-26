@@ -44,9 +44,18 @@ export default function ReviewScreen() {
       return;
     }
     setIsPushing(true);
-    await pushUnsyncedItems();
+    const res = await pushUnsyncedItems();
     setIsPushing(false);
-    Alert.alert('مزامنة الجرد', 'تمت مزامنة العناصر غير المرسلة إلى الخادم.');
+    if (res.ok) {
+      Alert.alert(
+        'مزامنة الجرد',
+        res.syncedCount > 0
+          ? `تمت مزامنة ${res.syncedCount} عنصر بنجاح إلى الخادم.`
+          : 'جميع العناصر متزامنة بالفعل.'
+      );
+    } else {
+      Alert.alert('فشل المزامنة', res.error || 'تعذر إرسال البيانات إلى الخادم.');
+    }
   };
 
   const handlePullCatalog = async () => {

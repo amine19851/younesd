@@ -575,6 +575,8 @@ router.get('/customers/:id/reconcile', requireRole('admin', 'manager'), (req, re
       FROM ledger l
       JOIN documents d ON l.documentRef = d.id
       WHERE (json_extract(d.metadata, '$.customerId') = ? OR json_extract(d.metadata, '$.customerId') = CAST(? AS TEXT))
+        AND (d.status IS NULL OR d.status NOT IN ('cancelled', 'ملغاة'))
+        AND l.id NOT LIKE 'LED-CANCEL-%'
     `;
     const rows = db.prepare(query).all(Number(id), id);
 

@@ -43,6 +43,27 @@ router.get('/', (req, res) => {
   }
 });
 
+const EXTENDED_SUPPLIER_FIELDS = [
+  'phoneSecondary',
+  'driverPlate',
+  'nif',
+  'rc',
+  'nis',
+  'articleNo',
+  'ccp',
+  'rib',
+  'marketRegion',
+];
+
+function getAvailableSupplierCols() {
+  try {
+    const cols = db.prepare('PRAGMA table_info(suppliers)').all();
+    return new Set(cols.map(c => c.name));
+  } catch {
+    return new Set();
+  }
+}
+
 // POST /api/suppliers (Create)
 router.post('/', (req, res) => {
   try {
@@ -72,19 +93,36 @@ router.post('/', (req, res) => {
 
     if (!name) return res.status(400).json({ success: false, error: 'Name is required' });
 
+    const resolvedTaxId = tax_id || req.body.nif || null;
+    const availableCols = getAvailableSupplierCols();
+    const extraCols = EXTENDED_SUPPLIER_FIELDS.filter(col => availableCols.has(col));
+
     let newSupplier;
     db.transaction(() => {
       const existing = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
       if (existing) {
         newSupplier = existing;
       } else {
-        const stmt = db.prepare(`
-          INSERT INTO suppliers (
-            id, name, company, phone, email, address, tax_id, 
-            category, creditLimitCents, communicationMethod, 
-            driverName, paymentTerms, internalNotes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
+        const baseCols = [
+          'id',
+          'name',
+          'company',
+          'phone',
+          'email',
+          'address',
+          'tax_id',
+          'category',
+          'creditLimitCents',
+          'communicationMethod',
+          'driverName',
+          'paymentTerms',
+          'internalNotes',
+          ...extraCols,
+        ];
+        const placeholdersSql = baseCols.map(() => '?').join(', ');
+        const stmt = db.prepare(
+          `INSERT INTO suppliers (${baseCols.join(', ')}) VALUES (${placeholdersSql})`
+        );
 
         stmt.run(
           id,
@@ -93,13 +131,14 @@ router.post('/', (req, res) => {
           phone,
           email,
           address,
-          tax_id,
+          resolvedTaxId,
           category,
           creditLimitCents,
           communicationMethod,
           driverName,
           paymentTerms,
-          internalNotes
+          internalNotes,
+          ...extraCols.map(col => req.body[col] ?? null)
         );
 
         newSupplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
@@ -147,6 +186,13 @@ router.put('/:id', (req, res) => {
       status,
     } = req.body;
 
+    const resolvedTaxId = tax_id ?? req.body.nif ?? null;
+    const availableCols = getAvailableSupplierCols();
+    const extraCols = EXTENDED_SUPPLIER_FIELDS.filter(col => availableCols.has(col));
+    const extraAssignments = extraCols
+      .map(col => `${col} = coalesce(?, ${col})`)
+      .join(',\n        ');
+
     const stmt = db.prepare(`
       UPDATE suppliers SET 
         name = coalesce(?, name),
@@ -161,7 +207,7 @@ router.put('/:id', (req, res) => {
         driverName = coalesce(?, driverName),
         paymentTerms = coalesce(?, paymentTerms),
         internalNotes = coalesce(?, internalNotes),
-        status = coalesce(?, status),
+        status = coalesce(?, status)${extraAssignments ? `,\n        ${extraAssignments}` : ''},
         updated_at = datetime('now')
       WHERE id = ?
     `);
@@ -172,7 +218,7 @@ router.put('/:id', (req, res) => {
       phone,
       email,
       address,
-      tax_id,
+      resolvedTaxId,
       category,
       creditLimitCents,
       communicationMethod,
@@ -180,6 +226,7 @@ router.put('/:id', (req, res) => {
       paymentTerms,
       internalNotes,
       status,
+      ...extraCols.map(col => req.body[col] ?? null),
       id
     );
 

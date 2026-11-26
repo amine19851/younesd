@@ -916,13 +916,13 @@ export const ProductGrid = ({
             onMouseDown={(e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault()}
             className={`shrink-0 relative flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black transition-all duration-300 border whitespace-nowrap ${
               selectedCategory === 'الكل'
-                ? 'bg-gradient-to-r from-slate-800 to-slate-900 text-white shadow-md shadow-slate-900/20 border-slate-800'
-                : 'bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300 border-slate-200'
+                ? 'bg-gradient-to-r from-slate-800 to-slate-900 dark:from-indigo-600 dark:to-indigo-700 text-white shadow-md shadow-slate-900/20 border-slate-800 dark:border-indigo-500'
+                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700'
             }`}
           >
             <span className="text-center">الكل</span>
             <span
-              className={`text-[9px] px-1.5 py-0.5 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}
+              className={`text-[9px] px-1.5 py-0.5 rounded font-bold inline-block ${selectedCategory === 'الكل' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}
             >
               {products.length}
             </span>
@@ -954,7 +954,7 @@ export const ProductGrid = ({
                 className={`shrink-0 relative flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-black transition-all duration-300 border overflow-hidden whitespace-nowrap ${
                   isSelected
                     ? `bg-gradient-to-r ${bgGradient} text-white shadow-md border-transparent`
-                    : 'bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300 border-slate-200 shadow-sm'
+                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-slate-300 dark:hover:border-slate-600 border-slate-200 dark:border-slate-700 shadow-sm'
                 }`}
               >
                 {isSelected && (

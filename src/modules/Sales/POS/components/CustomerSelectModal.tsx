@@ -118,7 +118,7 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
         <div className="p-6 flex-1 overflow-y-auto custom-scrollbar">
           <div className="space-y-4">
             <div>
-              <label className="block text-sm font-bold text-gray-700 mb-1">
+              <label className="block text-sm font-bold text-gray-700 dark:text-slate-300 mb-1">
                 الاسم الكامل <span className="text-red-500">*</span>
               </label>
               <input
@@ -128,24 +128,26 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                   setNewCustomer({ ...newCustomer, name: e.target.value })
                 }
-                className="w-full p-3 rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                className="w-full p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-500 outline-none transition-all"
                 placeholder="محمد كذا..."
               />
             </div>
             <div>
-              <label className="block text-sm font-bold text-gray-700 mb-1">رقم الهاتف</label>
+              <label className="block text-sm font-bold text-gray-700 dark:text-slate-300 mb-1">
+                رقم الهاتف
+              </label>
               <input
                 type="text"
                 value={newCustomer.phone}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                   setNewCustomer({ ...newCustomer, phone: e.target.value })
                 }
-                className="w-full p-3 rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                className="w-full p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-500 outline-none transition-all"
                 placeholder="055..."
               />
             </div>
             <div>
-              <label className="block text-sm font-bold text-gray-700 mb-1">
+              <label className="block text-sm font-bold text-gray-700 dark:text-slate-300 mb-1">
                 سقف الكريدي الأقصى (دج)
               </label>
               <input
@@ -154,17 +156,19 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                   setNewCustomer({ ...newCustomer, creditLimit: Number(e.target.value) })
                 }
-                className="w-full p-3 rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-blue-500 outline-none transition-all font-mono"
+                className="w-full p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-500 outline-none transition-all font-mono"
               />
             </div>
             <div>
-              <label className="block text-sm font-bold text-gray-700 mb-1">الفئة السعرية</label>
+              <label className="block text-sm font-bold text-gray-700 dark:text-slate-300 mb-1">
+                الفئة السعرية
+              </label>
               <select
                 value={newCustomer.category}
                 onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
                   setNewCustomer({ ...newCustomer, category: e.target.value })
                 }
-                className="w-full p-3 rounded-xl border border-gray-200 bg-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                className="w-full p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-500 outline-none transition-all"
               >
                 <option value="retail">تجزئة (سعر عادي)</option>
                 <option value="wholesale">تاجر جملة (سعر الجملة)</option>
@@ -174,7 +178,7 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
             <div className="pt-4 flex gap-3">
               <button
                 onClick={() => setIsAddingNew(false)}
-                className="flex-1 p-3 rounded-xl font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 transition-colors"
+                className="flex-1 p-3 rounded-xl font-bold text-gray-600 dark:text-slate-300 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 transition-colors"
               >
                 إلغاء
               </button>
@@ -226,7 +230,7 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
       ) : (
         <>
           {/* Search Bar */}
-          <div className="p-4 bg-slate-50/50 shrink-0">
+          <div className="p-4 bg-slate-50/50 dark:bg-slate-800/50 shrink-0">
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Search
@@ -241,12 +245,12 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setSearchTerm(e.target.value)
                   }
-                  className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 bg-white shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                  className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all"
                 />
               </div>
               <button
                 onClick={() => setIsAddingNew(true)}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-600 rounded-xl font-bold border border-blue-100 hover:bg-blue-100 transition-all"
+                className="flex items-center gap-2 px-4 py-2 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded-xl font-bold border border-blue-100 dark:border-blue-900/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-all"
               >
                 <UserPlus size={18} />
                 <span>زبون جديد</span>
@@ -255,13 +259,13 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
           </div>
 
           {/* Customers List */}
-          <div className="flex-1 overflow-y-auto divide-y divide-gray-100 p-2 custom-scrollbar">
+          <div className="flex-1 overflow-y-auto divide-y divide-gray-100 dark:divide-slate-800 p-2 custom-scrollbar">
             {filteredCustomers.length === 0 ? (
-              <div className="text-center py-12 text-gray-400 font-medium">
+              <div className="text-center py-12 text-gray-400 dark:text-slate-500 font-medium">
                 <p>لا يوجد زبون مطابق للبحث</p>
                 <button
                   onClick={() => setIsAddingNew(true)}
-                  className="mt-3 text-sm text-blue-600 font-bold hover:underline"
+                  className="mt-3 text-sm text-blue-600 dark:text-blue-400 font-bold hover:underline"
                 >
                   إضافة &quot;{searchTerm}&quot; كزبون جديد الآن؟
                 </button>
@@ -296,10 +300,10 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
                     onMouseEnter={() => setHighlightedIndex(idx)}
                     className={`w-full p-4 flex items-center justify-between text-right rounded-xl transition-all ${
                       isHighlighted
-                        ? 'bg-blue-50 border-2 border-blue-500 shadow-sm'
+                        ? 'bg-blue-50 dark:bg-blue-950/50 border-2 border-blue-500 shadow-sm'
                         : isOverLimit
-                          ? 'bg-rose-50/40 hover:bg-rose-50/80 border border-transparent'
-                          : 'hover:bg-slate-50 border border-transparent'
+                          ? 'bg-rose-50/40 dark:bg-rose-950/30 hover:bg-rose-50/80 dark:hover:bg-rose-950/50 border border-transparent'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/60 border border-transparent'
                     }`}
                   >
                     <div className="flex items-center gap-3">
@@ -308,25 +312,27 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
                           isHighlighted
                             ? 'bg-blue-600 text-white shadow-sm'
                             : isOverLimit
-                              ? 'bg-rose-100 text-rose-700'
-                              : 'bg-gray-100 text-gray-600'
+                              ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                              : 'bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-slate-300'
                         }`}
                       >
                         {customer.name ? customer.name[0] : '؟'}
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <h4 className="font-bold text-gray-800 text-base">{customer.name}</h4>
+                          <h4 className="font-bold text-gray-800 dark:text-slate-100 text-base">
+                            {customer.name}
+                          </h4>
                           {isOverLimit && (
-                            <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded font-black">
+                            <span className="text-[10px] bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-1.5 py-0.5 rounded font-black">
                               تجاوز السقف
                             </span>
                           )}
-                          <span className="text-xs text-blue-600 bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded font-bold">
+                          <span className="text-xs text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 border border-blue-100 dark:border-blue-900/60 px-1.5 py-0.5 rounded font-bold">
                             الفئة: {getCategoryLabel(customer.category)}
                           </span>
                         </div>
-                        <div className="flex items-center gap-3 text-xs text-gray-400 mt-1">
+                        <div className="flex items-center gap-3 text-xs text-gray-400 dark:text-slate-400 mt-1">
                           {customer.phone && (
                             <span className="flex items-center gap-1 font-mono">
                               <Phone size={12} />
@@ -345,27 +351,29 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
 
                     <div className="flex flex-col items-end">
                       <div className="flex items-center gap-1">
-                        <span className="text-xs text-gray-400">الكريدي:</span>
+                        <span className="text-xs text-gray-400 dark:text-slate-500">الكريدي:</span>
                         <span
                           className={`font-black font-mono text-base ${
                             isOverLimit
-                              ? 'text-rose-600'
+                              ? 'text-rose-600 dark:text-rose-400'
                               : debt > 0
-                                ? 'text-amber-600'
-                                : 'text-emerald-600'
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
                           }`}
                         >
                           {formatDZD(debt)}
                         </span>
-                        <ChevronLeft size={16} className="text-gray-300 mr-1" />
+                        <ChevronLeft size={16} className="text-gray-300 dark:text-slate-600 mr-1" />
                       </div>
-                      <div className="text-[11px] text-gray-400 mt-0.5">
+                      <div className="text-[11px] text-gray-400 dark:text-slate-400 mt-0.5">
                         {isOverLimit ? (
-                          <span className="text-rose-600 flex items-center gap-1 font-bold">
+                          <span className="text-rose-600 dark:text-rose-400 flex items-center gap-1 font-bold">
                             <ShieldAlert size={12} /> متجاوز للسقف ({limit})
                           </span>
                         ) : debt <= 0 ? (
-                          <span className="text-emerald-600 font-bold">لا توجد ديون سابقة</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                            لا توجد ديون سابقة
+                          </span>
                         ) : (
                           <span>
                             المتبقي من السقف:{' '}

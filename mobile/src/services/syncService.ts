@@ -8,13 +8,23 @@ export type LiveScanResult = {
   message: string;
 };
 
-export const pushUnsyncedItems = async () => {
+export type PushSyncResult = {
+  ok: boolean;
+  syncedCount: number;
+  error?: string;
+};
+
+export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
   const settings = useSettingsStore.getState();
   const serverUrl = settings.serverUrl?.trim();
   const apiToken = settings.apiToken?.trim();
   if (!serverUrl || !apiToken) {
     console.warn('Sync failed: Server URL or API Token is not configured.');
-    return;
+    return {
+      ok: false,
+      syncedCount: 0,
+      error: 'يرجى ضبط رابط الخادم ورمز المصادقة في الإعدادات أولاً.',
+    };
   }
 
   const API_URL = serverUrl.replace(/\/+$/, '') + '/api/mobile/push';
@@ -22,7 +32,9 @@ export const pushUnsyncedItems = async () => {
   const state = useInventoryStore.getState();
   const unsyncedItems = state.scannedItems.filter(item => !item.isSynced);
 
-  if (unsyncedItems.length === 0) return;
+  if (unsyncedItems.length === 0) {
+    return { ok: true, syncedCount: 0 };
+  }
 
   try {
     const response = await fetch(API_URL, {
@@ -52,11 +64,22 @@ export const pushUnsyncedItems = async () => {
       const syncedIds = unsyncedItems.map(item => item.id);
       state.markAsSynced(syncedIds);
       console.log('Synced successfully!');
+      return { ok: true, syncedCount: syncedIds.length };
     } else {
       console.error('Sync failed with status:', response.status);
+      return {
+        ok: false,
+        syncedCount: 0,
+        error: `فشل الخادم في قبول المزامنة (HTTP ${response.status})`,
+      };
     }
   } catch (error) {
     console.error('Sync failed:', error);
+    return {
+      ok: false,
+      syncedCount: 0,
+      error: error instanceof Error ? error.message : 'تعذر الاتصال بالخادم أثناء المزامنة',
+    };
   }
 };
 

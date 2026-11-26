@@ -577,17 +577,24 @@ export default function ReportsPage({
                   <div className="flex-1 h-64 w-full" dir="ltr">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={movementChartData}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          vertical={false}
+                          stroke="#94a3b8"
+                          strokeOpacity={0.22}
+                        />
                         <XAxis
                           dataKey="productName"
-                          tick={{ fontSize: 11 }}
+                          tick={{ fontSize: 11, fill: '#64748b' }}
                           tickFormatter={(val: string) =>
                             val.length > 10 ? val.substring(0, 9) + '…' : val
                           }
                         />
-                        <YAxis tick={{ fontSize: 12 }} />
+                        <YAxis tick={{ fontSize: 12, fill: '#64748b' }} />
                         <Tooltip
                           contentStyle={{
+                            backgroundColor: '#ffffff',
+                            color: '#0f172a',
                             borderRadius: '12px',
                             border: 'none',
                             boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',

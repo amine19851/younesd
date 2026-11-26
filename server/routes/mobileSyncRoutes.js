@@ -691,7 +691,7 @@ router.get('/pull', (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
                  FROM products
                  WHERE (status IS NULL OR status != 'deleted')
                    AND ((updated_at > ?) OR (updated_at = ? AND id > ?))
@@ -701,7 +701,7 @@ router.get('/pull', (req, res) => {
               .all(since, since, lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
                  FROM products
                  WHERE (status IS NULL OR status != 'deleted')
                    AND updated_at > ?
@@ -712,7 +712,7 @@ router.get('/pull', (req, res) => {
     } else {
       products = db
         .prepare(
-          `SELECT id, barcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
+          `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, updated_at
            FROM products
            WHERE status IS NULL OR status != 'deleted'
            ORDER BY updated_at ASC, id ASC

@@ -632,6 +632,15 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
             /* ignore */
           }
         }
+      } else if (/^superpos-.+\.db\.attachments$/.test(f)) {
+        const dbName = f.replace(/\.attachments$/, '');
+        if (!remainingDbs.has(dbName)) {
+          try {
+            fs.rmSync(path.join(targetDir, f), { recursive: true, force: true });
+          } catch {
+            /* ignore */
+          }
+        }
       }
     });
   } catch (err) {

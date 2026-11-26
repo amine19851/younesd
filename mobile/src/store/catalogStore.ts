@@ -5,6 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export interface CatalogProduct {
   id: number | string;
   barcode: string;
+  wholesaleBarcode?: string;
   name: string;
   sellPriceCents: number;
   wholesalePriceCents?: number;
@@ -37,6 +38,12 @@ export const useCatalogStore = create<CatalogState>()(
         for (const p of list) {
           if (p.barcode) {
             map[p.barcode.trim()] = p;
+          }
+          if (p.wholesaleBarcode) {
+            const wb = p.wholesaleBarcode.trim();
+            if (wb && !map[wb]) {
+              map[wb] = p;
+            }
           }
         }
         set({ productsByBarcode: map, lastUpdated: new Date().toISOString() });

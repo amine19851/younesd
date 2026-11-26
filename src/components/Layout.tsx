@@ -319,20 +319,20 @@ export default function Layout({
                     initial={{ opacity: 0, y: 10, scale: 0.95 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                    className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-150 p-4 z-50 text-right"
+                    className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-80 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-150 dark:border-slate-800 p-4 z-50 text-right"
                   >
-                    <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
-                      <span className="font-black text-slate-800 text-sm">
+                    <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-3">
+                      <span className="font-black text-slate-800 dark:text-slate-100 text-sm">
                         التنبيهات والإشعارات
                       </span>
-                      <span className="text-[11px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
+                      <span className="text-[11px] font-bold text-slate-400 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full">
                         {totalNotifications} جديد
                       </span>
                     </div>
 
                     <div className="space-y-2.5 max-h-72 overflow-y-auto">
                       {totalNotifications === 0 ? (
-                        <div className="py-6 text-center text-slate-400 text-xs font-bold">
+                        <div className="py-6 text-center text-slate-400 dark:text-slate-500 text-xs font-bold">
                           🎉 لا توجد تنبيهات جديدة، كل العمليات مستقرة!
                         </div>
                       ) : (
@@ -352,13 +352,15 @@ export default function Layout({
                               }}
                               className={
                                 isSync
-                                  ? 'p-3 bg-amber-50 hover:bg-amber-100/80 border border-amber-200/70 rounded-xl cursor-pointer transition-all'
-                                  : 'p-3 bg-rose-50 hover:bg-rose-100/80 border border-rose-200/70 rounded-xl cursor-pointer transition-all'
+                                  ? 'p-3 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100/80 dark:hover:bg-amber-900/50 border border-amber-200/70 dark:border-amber-800/60 rounded-xl cursor-pointer transition-all'
+                                  : 'p-3 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100/80 dark:hover:bg-rose-900/50 border border-rose-200/70 dark:border-rose-800/60 rounded-xl cursor-pointer transition-all'
                               }
                             >
                               <div
                                 className={`flex items-center justify-between font-bold text-xs mb-1 ${
-                                  isSync ? 'text-amber-900' : 'text-rose-900'
+                                  isSync
+                                    ? 'text-amber-900 dark:text-amber-200'
+                                    : 'text-rose-900 dark:text-rose-200'
                                 }`}
                               >
                                 <span>{notif.title}</span>
@@ -366,8 +368,8 @@ export default function Layout({
                                   <span
                                     className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
                                       isSync
-                                        ? 'bg-amber-200 text-amber-800'
-                                        : 'bg-rose-200 text-rose-800'
+                                        ? 'bg-amber-200 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200'
+                                        : 'bg-rose-200 dark:bg-rose-900/70 text-rose-800 dark:text-rose-200'
                                     }`}
                                   >
                                     {count}
@@ -376,7 +378,9 @@ export default function Layout({
                               </div>
                               <p
                                 className={`text-[11px] leading-relaxed ${
-                                  isSync ? 'text-amber-700' : 'text-rose-700'
+                                  isSync
+                                    ? 'text-amber-700 dark:text-amber-300'
+                                    : 'text-rose-700 dark:text-rose-300'
                                 }`}
                               >
                                 {notif.message}
@@ -448,7 +452,7 @@ export default function Layout({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[9999] bg-white/80 backdrop-blur-xl flex items-center justify-center"
+            className="fixed inset-0 z-[9999] bg-white/80 dark:bg-slate-950/80 backdrop-blur-xl flex items-center justify-center"
             onClick={() => setShowQRModal(false)}
           >
             <motion.div
@@ -456,13 +460,13 @@ export default function Layout({
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.9, y: 20 }}
               onClick={e => e.stopPropagation()}
-              className="bg-white p-8 rounded-[32px] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.1)] border border-slate-100 flex flex-col items-center relative max-w-sm w-[90%]"
+              className="bg-white dark:bg-slate-900 p-8 rounded-[32px] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.1)] border border-slate-100 dark:border-slate-800 flex flex-col items-center relative max-w-sm w-[90%]"
             >
               <button
                 type="button"
                 aria-label={t.close}
                 onClick={() => setShowQRModal(false)}
-                className="absolute top-4 left-4 p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-full transition-all"
+                className="absolute top-4 left-4 p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-full transition-all"
               >
                 <X size={20} />
               </button>
@@ -471,12 +475,14 @@ export default function Layout({
                 <Smartphone size={28} />
               </div>
 
-              <h2 className="text-xl font-black text-slate-800 mb-2 text-center">بوابة الهاتف</h2>
-              <p className="text-sm text-slate-500 mb-6 text-center font-semibold leading-relaxed">
+              <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 mb-2 text-center">
+                بوابة الهاتف
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-6 text-center font-semibold leading-relaxed">
                 امسح الكود باستخدام كاميرا هاتفك للدخول المباشر إلى التطبيق.
               </p>
 
-              <div className="bg-white p-4 rounded-2xl border-2 border-slate-100 shadow-sm">
+              <div className="bg-white p-4 rounded-2xl border-2 border-slate-100 dark:border-slate-700 shadow-sm">
                 <QRCodeSVG
                   value={resolvedMobileAppUrl}
                   size={200}
@@ -485,14 +491,17 @@ export default function Layout({
                 />
               </div>
 
-              <div className="mt-4 w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-center space-y-1">
-                <p className="text-[11px] font-bold text-slate-500">
+              <div className="mt-4 w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-center space-y-1">
+                <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                   رابط خادم الـ API للربط المباشر:
                 </p>
-                <p className="text-xs font-mono font-bold text-indigo-700 break-all" dir="ltr">
+                <p
+                  className="text-xs font-mono font-bold text-indigo-700 dark:text-indigo-400 break-all"
+                  dir="ltr"
+                >
                   {resolvedApiBase}
                 </p>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-400 dark:text-slate-500">
                   لاستخراج رمز المصادقة (Token): المخزون ← مراجعة جرد الهاتف ← ربط جهاز
                 </p>
               </div>
@@ -521,9 +530,9 @@ export default function Layout({
               animate={{ x: 0 }}
               exit={{ x: t.dir === 'rtl' ? '100%' : '-100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className={`no-print fixed top-0 bottom-0 ${t.dir === 'rtl' ? 'right-0' : 'left-0'} w-72 bg-white shadow-2xl z-[9991] flex flex-col`}
+              className={`no-print fixed top-0 bottom-0 ${t.dir === 'rtl' ? 'right-0' : 'left-0'} w-72 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-2xl z-[9991] flex flex-col`}
             >
-              <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+              <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-md shadow-indigo-500/20">
                     <Zap size={20} className="text-white fill-white" />
@@ -541,7 +550,7 @@ export default function Layout({
                   type="button"
                   aria-label={t.close}
                   onClick={() => setIsDrawerOpen(false)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
+                  className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors"
                 >
                   <X size={20} />
                 </button>
@@ -562,8 +571,8 @@ export default function Layout({
                         }}
                         className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group ${
                           isActive
-                            ? 'bg-slate-100 text-slate-900 font-bold'
-                            : 'text-slate-600 font-semibold hover:bg-slate-50 hover:text-slate-900'
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-300 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         <item.icon
@@ -578,14 +587,14 @@ export default function Layout({
                 </nav>
               </div>
 
-              <div className="p-4 border-t border-slate-100 bg-slate-50 flex flex-col gap-3">
+              <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-col gap-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <div className="w-9 h-9 bg-white rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 font-black text-sm uppercase shadow-sm">
+                    <div className="w-9 h-9 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-200 font-black text-sm uppercase shadow-sm">
                       {(currentUser?.fullName || 'A').charAt(0)}
                     </div>
                     <div className="flex flex-col">
-                      <span className="text-xs font-bold text-slate-800 leading-tight">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                         {currentUser?.fullName || t.admin}
                       </span>
                       <span className="text-[10px] font-bold text-slate-400 capitalize">
@@ -597,7 +606,7 @@ export default function Layout({
                     data-testid="drawer-logout-button"
                     onClick={handleLogoutClick}
                     title={t.logout}
-                    className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-100 hover:bg-rose-100 flex items-center justify-center transition-all shadow-sm group"
+                    className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-100 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 flex items-center justify-center transition-all shadow-sm group"
                   >
                     <LogOut
                       size={16}
@@ -609,7 +618,7 @@ export default function Layout({
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setLang(lang === 'ar' ? 'fr' : 'ar')}
-                    className="flex-1 py-2 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 transition-all font-bold text-xs text-slate-500"
+                    className="flex-1 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-all font-bold text-xs text-slate-500 dark:text-slate-300"
                   >
                     {lang === 'ar' ? 'Français' : 'العربية'}
                   </button>
@@ -618,7 +627,7 @@ export default function Layout({
                       setShowQRModal(true);
                       setIsDrawerOpen(false);
                     }}
-                    className="flex-1 py-2 rounded-lg bg-indigo-50 border border-indigo-100 hover:bg-indigo-100 transition-all font-bold text-xs text-indigo-600 flex items-center justify-center gap-2"
+                    className="flex-1 py-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-900/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all font-bold text-xs text-indigo-600 dark:text-indigo-400 flex items-center justify-center gap-2"
                   >
                     <Smartphone size={14} />
                     الهاتف

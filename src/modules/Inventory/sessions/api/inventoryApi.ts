@@ -46,6 +46,7 @@ export const inventoryApi = {
         id: Number(p.id),
         name: p.name || '',
         barcode: p.barcode || '',
+        category: p.category || undefined,
         shopStock,
         warehouseStock,
         minStock,

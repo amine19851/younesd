@@ -53,7 +53,10 @@ export default function HeldCartsPanel({
           customer: c.customerId
             ? (customers.find(cust => cust.id === c.customerId) ?? null)
             : null,
-          paymentMethod: undefined,
+          paymentMethod: c.paymentMethod,
+          globalDiscount: c.globalDiscount,
+          isReturnMode: c.isReturnMode,
+          note: c.note,
         }));
         const localOnly = heldCarts.filter(c => String(c.id).startsWith('local_'));
         const seenIds = new Set(mapped.map(m => String(m.id)));

@@ -152,8 +152,8 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
         },
       },
     });
-    const prompt = `Extract wholesale invoice items from the following raw text scanned via OCR. 
-    Format the output as a clean JSON array containing objects with: { productName, barcode, buyingPrice, quantity }.
+    const prompt = `Extract wholesale invoice items and metadata from the following raw text scanned via OCR.
+    Return a JSON object with: { meta: { supplierName, invoiceNumber, date, subtotal, discount, totalTTC }, products: [{ productName, qty, buyPrice, total }] }.
     Context: Algerian retail market (DZD). Raw Text: ${text}`;
 
     const result = await model.generateContent(prompt);

@@ -436,22 +436,24 @@ export const CheckoutModal = ({
                   <motion.div
                     initial={{ opacity: 0, y: -8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="bg-indigo-50/50 p-3 rounded-xl border border-indigo-100 shadow-xs flex items-center justify-between"
+                    className="bg-indigo-50/50 dark:bg-indigo-950/40 p-3 rounded-xl border border-indigo-100 dark:border-indigo-900/60 shadow-xs flex items-center justify-between"
                   >
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 text-white rounded-xl flex items-center justify-center shadow-sm">
                         <User size={20} strokeWidth={2.5} />
                       </div>
                       <div>
-                        <p className="font-bold text-sm text-slate-800">{selectedCustomer.name}</p>
-                        <p className="text-[11px] font-bold text-slate-400">
+                        <p className="font-bold text-sm text-slate-800 dark:text-slate-100">
+                          {selectedCustomer.name}
+                        </p>
+                        <p className="text-[11px] font-bold text-slate-400 dark:text-slate-400">
                           {selectedCustomer.phone || 'لا يوجد هاتف مسجل'}
                         </p>
                       </div>
                     </div>
                     <button
                       onClick={() => setSelectedCustomerId?.(null)}
-                      className="text-xs font-bold text-rose-500 hover:bg-rose-50 px-3 py-1.5 rounded-lg transition-colors border border-transparent hover:border-rose-200"
+                      className="text-xs font-bold text-rose-500 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-3 py-1.5 rounded-lg transition-colors border border-transparent hover:border-rose-200 dark:hover:border-rose-800"
                     >
                       إلغاء الزبون
                     </button>
@@ -474,7 +476,7 @@ export const CheckoutModal = ({
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCustomerSearchQuery(e.target.value)
                       }
-                      className="w-full pr-10 pl-3.5 py-2.5 bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 rounded-xl text-xs sm:text-sm font-bold transition-all outline-none placeholder:text-slate-400"
+                      className="w-full pr-10 pl-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 rounded-xl text-xs sm:text-sm font-bold transition-all outline-none placeholder:text-slate-400"
                     />
                     <AnimatePresence>
                       {customerSearchQuery && (
@@ -482,7 +484,7 @@ export const CheckoutModal = ({
                           initial={{ opacity: 0, y: 5 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: 5 }}
-                          className="absolute top-full mt-2 w-full bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-56 overflow-y-auto p-1.5"
+                          className="absolute top-full mt-2 w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 max-h-56 overflow-y-auto p-1.5"
                         >
                           {matchedCustomers.map((c: Customer) => (
                             <button
@@ -491,12 +493,12 @@ export const CheckoutModal = ({
                                 setSelectedCustomerId?.(c.id);
                                 setCustomerSearchQuery('');
                               }}
-                              className="w-full text-right px-3 py-2.5 hover:bg-indigo-50 rounded-lg transition-colors flex justify-between items-center group/item"
+                              className="w-full text-right px-3 py-2.5 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors flex justify-between items-center group/item"
                             >
-                              <span className="font-bold text-xs sm:text-sm text-slate-700 group-hover/item:text-indigo-700 transition-colors">
+                              <span className="font-bold text-xs sm:text-sm text-slate-700 dark:text-slate-200 group-hover/item:text-indigo-700 dark:group-hover/item:text-indigo-400 transition-colors">
                                 {c.name}
                               </span>
-                              <span className="text-rose-500 font-black text-xs bg-rose-50 px-2 py-1 rounded-md">
+                              <span className="text-rose-500 dark:text-rose-400 font-black text-xs bg-rose-50 dark:bg-rose-950/50 px-2 py-1 rounded-md">
                                 {(c.debt || 0) > 0
                                   ? `مدين: ${formatDZD(c.debt || 0)}`
                                   : 'بدون ديون'}
@@ -528,20 +530,20 @@ export const CheckoutModal = ({
                           className={`relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all duration-200 ${
                             isSelected
                               ? `${m.colors.border} ${m.colors.bg} shadow-md ${m.colors.shadow} scale-[1.01]`
-                              : 'border-slate-200/90 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                              : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50/70 dark:hover:bg-slate-700/60'
                           }`}
                         >
                           <div
-                            className={`p-2 rounded-lg mb-1.5 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 text-slate-500'}`}
+                            className={`p-2 rounded-lg mb-1.5 transition-colors ${isSelected ? `bg-gradient-to-br ${m.colors.from} ${m.colors.to} text-white shadow-inner` : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}
                           >
                             <m.icon size={20} strokeWidth={2.5} />
                           </div>
                           <span
-                            className={`font-black text-xs sm:text-sm ${isSelected ? m.colors.text : 'text-slate-700'}`}
+                            className={`font-black text-xs sm:text-sm ${isSelected ? m.colors.text : 'text-slate-700 dark:text-slate-200'}`}
                           >
                             {m.label}
                           </span>
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 mt-1 rounded bg-slate-200/70 text-slate-600 font-mono">
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 mt-1 rounded bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono">
                             {m.hotkey}
                           </span>
 
@@ -559,7 +561,7 @@ export const CheckoutModal = ({
                     })}
                   </div>
                   {isOverLimitPurchase && (
-                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-600 text-xs font-bold flex items-center gap-2">
+                    <div className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl text-rose-600 dark:text-rose-300 text-xs font-bold flex items-center gap-2">
                       <ShieldAlert size={16} />
                       <span>تجاوز الزبون سقف الكريدي المسموح به! الدفع الآجل غير ممكن.</span>
                     </div>
@@ -569,10 +571,10 @@ export const CheckoutModal = ({
 
               {/* Input Section */}
               {isSplit ? (
-                <div className="mt-auto pt-3 border-t border-slate-100 flex flex-col gap-2.5">
+                <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-2.5">
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="text-xs font-black text-emerald-700 uppercase mb-1 flex items-center gap-1">
+                      <label className="text-xs font-black text-emerald-700 dark:text-emerald-400 uppercase mb-1 flex items-center gap-1">
                         <Banknote size={14} />
                         المبلغ نقداً (كاش)
                       </label>
@@ -583,7 +585,7 @@ export const CheckoutModal = ({
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             setCashReceived(Number(e.target.value))
                           }
-                          className="w-full text-center py-2 text-xl font-black font-digital bg-white border-2 border-emerald-300 text-emerald-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl outline-none"
+                          className="w-full text-center py-2 text-xl font-black font-digital bg-white dark:bg-slate-800 border-2 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl outline-none"
                           placeholder="0"
                         />
                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-500">
@@ -593,7 +595,7 @@ export const CheckoutModal = ({
                     </div>
 
                     <div>
-                      <label className="text-xs font-black text-blue-700 uppercase mb-1 flex items-center gap-1">
+                      <label className="text-xs font-black text-blue-700 dark:text-blue-400 uppercase mb-1 flex items-center gap-1">
                         <ArrowLeftRight size={14} />
                         المبلغ بالبطاقة
                       </label>
@@ -604,7 +606,7 @@ export const CheckoutModal = ({
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             setCardReceived?.(Number(e.target.value))
                           }
-                          className="w-full text-center py-2 text-xl font-black font-digital bg-white border-2 border-blue-300 text-blue-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl outline-none"
+                          className="w-full text-center py-2 text-xl font-black font-digital bg-white dark:bg-slate-800 border-2 border-blue-300 dark:border-blue-700 text-blue-800 dark:text-blue-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl outline-none"
                           placeholder="0"
                         />
                         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-blue-500">
@@ -614,21 +616,21 @@ export const CheckoutModal = ({
                     </div>
                   </div>
 
-                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200/80 flex justify-between items-center text-xs sm:text-sm font-bold text-slate-700">
+                  <div className="p-2.5 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200/80 dark:border-slate-700 flex justify-between items-center text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
                     <span>إجمالي المدفوع: {formatDZD(effectivePaid)}</span>
                     {effectivePaid < mathResult.effectiveTotal ? (
-                      <span className="text-amber-600 font-black">
+                      <span className="text-amber-600 dark:text-amber-400 font-black">
                         المتبقي دين: {formatDZD(mathResult.effectiveTotal - effectivePaid)}
                       </span>
                     ) : (
-                      <span className="text-emerald-600 font-black">
+                      <span className="text-emerald-600 dark:text-emerald-400 font-black">
                         الصرف المرجع: {formatDZD(effectivePaid - mathResult.effectiveTotal)}
                       </span>
                     )}
                   </div>
 
                   {isCardOverpaid && (
-                    <div className="p-2 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 text-center flex items-center justify-center gap-1.5">
+                    <div className="p-2 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-300 text-center flex items-center justify-center gap-1.5">
                       <AlertCircle size={14} className="shrink-0 text-rose-500" />
                       <span>
                         مبلغ البطاقة لا يمكن أن يتجاوز قيمة الفاتورة (
@@ -643,7 +645,7 @@ export const CheckoutModal = ({
                         setCashReceived(mathResult.effectiveTotal);
                         setCardReceived?.(0);
                       }}
-                      className="py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold border border-emerald-200 transition-colors active:scale-95"
+                      className="py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold border border-emerald-200 dark:border-emerald-800/60 transition-colors active:scale-95"
                     >
                       كاش كامل
                     </button>
@@ -652,7 +654,7 @@ export const CheckoutModal = ({
                         setCashReceived(0);
                         setCardReceived?.(mathResult.effectiveTotal);
                       }}
-                      className="py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold border border-blue-200 transition-colors active:scale-95"
+                      className="py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 text-xs font-bold border border-blue-200 dark:border-blue-800/60 transition-colors active:scale-95"
                     >
                       بطاقة كاملة
                     </button>
@@ -662,15 +664,15 @@ export const CheckoutModal = ({
                         setCashReceived(half);
                         setCardReceived?.(mathResult.effectiveTotal - half);
                       }}
-                      className="py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200 transition-colors active:scale-95"
+                      className="py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold border border-indigo-200 dark:border-indigo-800/60 transition-colors active:scale-95"
                     >
                       مناصفة (50/50)
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="mt-auto pt-3 border-t border-slate-100">
-                  <label className="text-xs font-black text-slate-500 uppercase tracking-wider mb-1.5 block text-center flex items-center justify-center gap-1.5">
+                <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <label className="text-xs font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5 block text-center flex items-center justify-center gap-1.5">
                     <Wallet size={14} className="text-indigo-500" />
                     المبلغ المستلم نقداً (كاش)
                   </label>
@@ -685,7 +687,7 @@ export const CheckoutModal = ({
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setCashReceived(Number(e.target.value))
                       }
-                      className="w-full text-center py-2 sm:py-2.5 text-3xl sm:text-4xl font-black font-digital bg-slate-50/60 border border-slate-200 text-slate-800 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 rounded-xl outline-none transition-all placeholder:text-slate-300 shadow-inner"
+                      className="w-full text-center py-2 sm:py-2.5 text-3xl sm:text-4xl font-black font-digital bg-slate-50/60 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 rounded-xl outline-none transition-all placeholder:text-slate-300 dark:placeholder:text-slate-600 shadow-inner"
                       placeholder="0"
                     />
                   </div>
@@ -697,10 +699,10 @@ export const CheckoutModal = ({
                       <button
                         type="button"
                         onClick={() => setCashReceived(mathResult.effectiveTotal)}
-                        className="w-full py-2 px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold text-xs border border-emerald-200 transition-all active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
+                        className="w-full py-2 px-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 font-extrabold text-xs border border-emerald-200 dark:border-emerald-800/60 transition-all active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
                       >
                         <span>مبلغ مطابق:</span>
-                        <span className="font-mono text-emerald-700 font-black">
+                        <span className="font-mono text-emerald-700 dark:text-emerald-300 font-black">
                           {formatDZD(mathResult.effectiveTotal)}
                         </span>
                       </button>
@@ -719,7 +721,7 @@ export const CheckoutModal = ({
                               className={`py-1.5 px-1 rounded-lg font-mono border transition-all active:scale-95 flex flex-col items-center justify-center ${
                                 cash === val
                                   ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200 shadow-xs'
+                                  : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 shadow-xs'
                               }`}
                             >
                               <span className="font-black text-xs">
@@ -728,7 +730,9 @@ export const CheckoutModal = ({
                               {change > 0 && (
                                 <span
                                   className={`text-[9px] font-bold ${
-                                    cash === val ? 'text-indigo-200' : 'text-slate-400'
+                                    cash === val
+                                      ? 'text-indigo-200'
+                                      : 'text-slate-400 dark:text-slate-400'
                                   }`}
                                 >
                                   (+{change.toLocaleString('fr-DZ')})
@@ -752,10 +756,10 @@ export const CheckoutModal = ({
                             : selectedCustomer?.debt || 0
                         )
                       }
-                      className="w-full mt-2 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 font-bold text-rose-700 text-xs transition-colors border border-rose-200 active:scale-95 flex items-center justify-center gap-1.5"
+                      className="w-full mt-2 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 font-bold text-rose-700 dark:text-rose-300 text-xs transition-colors border border-rose-200 dark:border-rose-800/60 active:scale-95 flex items-center justify-center gap-1.5"
                     >
                       <span>تسديد الفاتورة + الديون:</span>
-                      <span className="font-mono font-black text-rose-600">
+                      <span className="font-mono font-black text-rose-600 dark:text-rose-400">
                         {formatDZD(mathResult.effectiveTotal + (selectedCustomer?.debt || 0))}
                       </span>
                     </button>

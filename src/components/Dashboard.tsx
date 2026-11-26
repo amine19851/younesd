@@ -587,7 +587,12 @@ export default function Dashboard({
                     <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke="#94a3b8"
+                  strokeOpacity={0.22}
+                />
                 <XAxis
                   dataKey="name"
                   axisLine={false}
@@ -603,6 +608,8 @@ export default function Dashboard({
                 />
                 <Tooltip
                   contentStyle={{
+                    backgroundColor: '#ffffff',
+                    color: '#0f172a',
                     borderRadius: '16px',
                     border: 'none',
                     boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.1)',

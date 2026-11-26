@@ -64,6 +64,10 @@ export function SettingsLayout() {
     visibleNavItems.find(item => item.id === activeTab) || visibleNavItems[0] || NAV_ITEMS[0];
   const activeTabId = activeItem?.id || 'profile';
   const activeLabel = activeItem?.label ?? 'الإعدادات';
+  const isReadOnlySystemTab =
+    Boolean(roleName) &&
+    roleName !== 'admin' &&
+    ['profile', 'display', 'taxes', 'hardware', 'shifts'].includes(activeTabId);
 
   const renderContent = () => {
     switch (activeTabId) {
@@ -135,7 +139,14 @@ export function SettingsLayout() {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 min-w-0">{renderContent()}</main>
+      <main className="flex-1 min-w-0 space-y-4">
+        {isReadOnlySystemTab && (
+          <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-200 px-4 py-3 rounded-xl text-xs font-bold">
+            وضع المعاينة فقط: حفظ وتعديل هذه الإعدادات يتطلب صلاحية مدير النظام (Admin).
+          </div>
+        )}
+        {renderContent()}
+      </main>
     </div>
   );
 }
