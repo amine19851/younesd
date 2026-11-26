@@ -5,6 +5,7 @@ const { db } = require('../db');
 const { genAI, getGeminiModelName } = require('../services/aiService');
 const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
+const { parseScaleBarcodeWithDb } = require('../utils/scaleBarcode');
 
 let _io = null;
 const setIo = instance => {
@@ -30,19 +31,24 @@ function safeParseJson(val, fallback) {
 
 router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
-    const { barcode } = req.body;
+    const rawBarcode = req.body?.barcode;
+    const barcode =
+      typeof rawBarcode === 'string' ? rawBarcode.trim() : String(rawBarcode || '').trim();
     if (!barcode) return res.status(400).json({ success: false, error: 'No barcode' });
 
     // Query local DB by primary or wholesale barcode
     const stmt = db.prepare(
-      'SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1'
+      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND (barcode = ? OR wholesaleBarcode = ?) LIMIT 1"
     );
     let product = stmt.get(barcode, barcode);
+    let scaleParsed = null;
 
     // Fallback to additionalBarcodes in metadata
     if (!product) {
       const candidates = db
-        .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10')
+        .prepare(
+          "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 10"
+        )
         .all(`%"${barcode}"%`);
       for (const cand of candidates) {
         const meta = safeParseJson(cand.metadata, {});
@@ -53,17 +59,35 @@ router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, 
       }
     }
 
+    // Fallback to variable-weight/price scale barcode decoding
+    if (!product) {
+      const scaleMatch = parseScaleBarcodeWithDb(db, barcode);
+      if (scaleMatch?.product) {
+        product = scaleMatch.product;
+        scaleParsed = {
+          qty: scaleMatch.qty,
+          totalPrice: scaleMatch.totalPrice,
+          isScale: true,
+          barcode,
+        };
+      }
+    }
+
     if (product) {
       // Parse JSON fields safely
       product.expiryBatches = safeParseJson(product.expiryBatches, []);
       product.salesHistory = safeParseJson(product.salesHistory, []);
       product.metadata = safeParseJson(product.metadata, {});
 
+      const payload = scaleParsed
+        ? { ...product, scannedBarcode: barcode, scaleParsed }
+        : { ...product, scannedBarcode: barcode };
+
       // Emit to desktop
-      io.emit('phone_scan_barcode', product);
-      return res.json({ success: true, product });
+      io.emit('phone_scan_barcode', payload);
+      return res.json({ success: true, product, scaleParsed });
     } else {
-      return res.json({ success: false, error: 'Product not found' });
+      return res.json({ success: false, notFound: true, barcode, error: 'Product not found' });
     }
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });

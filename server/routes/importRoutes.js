@@ -44,33 +44,73 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
       INSERT INTO products (
         barcode, name, category,
         buyPrice, sellPrice, buyPriceCents, sellPriceCents,
-        shopStock, minStock, idempotencyKey
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        shopStock, warehouseStock, minStock, status, idempotencyKey
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+
+      let adjustmentDocId = null;
+      let zeroCostCount = 0;
 
       for (let i = 0; i < prods.length; i++) {
         const p = prods[i];
         try {
-          if (!p.name || !p.barcode || p.price === undefined) {
+          const cleanName =
+            typeof p.name === 'string' ? p.name.trim() : String(p.name || '').trim();
+          const barcode = String(p.barcode || '').trim();
+          const category = String(p.category || 'عام').trim() || 'عام';
+          if (
+            !cleanName ||
+            !barcode ||
+            p.price === undefined ||
+            p.price === null ||
+            p.price === ''
+          ) {
             skipped++;
             errors.push(`السطر ${p.row || i + 1}: بيانات مفقودة`);
             continue;
           }
 
           // Ensure unique barcode
-          const existing = db.prepare('SELECT id FROM products WHERE barcode = ?').get(p.barcode);
+          const existing = db.prepare('SELECT id FROM products WHERE barcode = ?').get(barcode);
           if (existing) {
             skipped++;
-            errors.push(`السطر ${p.row || i + 1}: الباركود ${p.barcode} موجود مسبقاً`);
+            errors.push(`السطر ${p.row || i + 1}: الباركود ${barcode} موجود مسبقاً`);
             continue;
           }
 
-          const rawPrice = Number(p.price) || 0;
+          const rawPrice = Number(p.price);
+          if (!Number.isFinite(rawPrice) || rawPrice <= 0) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: سعر البيع يجب أن يكون أكبر من 0`);
+            continue;
+          }
           const sellPrice = shouldRoundTo5 ? normalizeSalePriceDinars(rawPrice) : rawPrice;
-          const buyPrice = Number(p.cost) || 0; // if cost provided
+          const buyPrice =
+            p.cost !== undefined && p.cost !== '' && p.cost !== null ? Number(p.cost) : 0;
+          if (!Number.isFinite(buyPrice) || buyPrice < 0) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: سعر التكلفة غير صالح`);
+            continue;
+          }
+          const shopStock =
+            p.stock !== undefined && p.stock !== '' && p.stock !== null ? Number(p.stock) : 0;
+          const warehouseStock =
+            p.warehouseStock !== undefined && p.warehouseStock !== '' && p.warehouseStock !== null
+              ? Number(p.warehouseStock)
+              : 0;
+          if (
+            !Number.isFinite(shopStock) ||
+            shopStock < 0 ||
+            !Number.isFinite(warehouseStock) ||
+            warehouseStock < 0
+          ) {
+            skipped++;
+            errors.push(`السطر ${p.row || i + 1}: كمية المخزون لا يمكن أن تكون سالبة`);
+            continue;
+          }
+
           const sellPriceCents = toCents(sellPrice);
           const buyPriceCents = toCents(buyPrice);
-          const shopStock = Number(p.stock) || 0;
           const idempotencyKey = crypto.randomUUID();
 
           // Validate pricing
@@ -81,16 +121,21 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
             continue;
           }
 
+          const totalQty = shopStock + warehouseStock;
+          const initialStatus = totalQty <= 0 ? 'out' : totalQty <= 10 ? 'low' : 'good';
+
           const info = insertStmt.run(
-            p.barcode,
-            String(p.name).trim(),
-            p.category || 'عام',
+            barcode,
+            cleanName,
+            category,
             buyPrice,
             sellPrice,
             buyPriceCents,
             sellPriceCents,
             shopStock,
+            warehouseStock,
             10, // default minStock
+            initialStatus,
             idempotencyKey
           );
 
@@ -107,13 +152,16 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
               voucherRef: 'CSV_IMPORT',
               createdBy: req.user?.username || 'system',
             });
+            if (buyPriceCents <= 0) {
+              zeroCostCount++;
+            }
             totalImportValueCents = addCents(
               totalImportValueCents,
               mulCents(buyPriceCents, shopStock)
             );
           }
 
-          createdProducts.push({ id: newId, name: p.name, barcode: p.barcode });
+          createdProducts.push({ id: newId, name: cleanName, barcode });
           imported++;
         } catch (err) {
           if (isStockLedgerError(err)) throw err;
@@ -123,15 +171,16 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
       }
 
       if (totalImportValueCents > 0) {
-        recordInventoryVarianceDocAndLedger(db, {
+        const docRes = recordInventoryVarianceDocAndLedger(db, {
           rawValueCents: totalImportValueCents,
           docPrefix: 'DOC-INV-CSV',
           voucherType: 'CSV Import',
           reference: 'CSV_IMPORT',
           description: 'استيراد أرصدة افتتاحية للمنتجات',
-          metadata: { importedCount: imported, voucherRef: 'CSV_IMPORT' },
+          metadata: { importedCount: imported, zeroCostCount, voucherRef: 'CSV_IMPORT' },
           actorId: req.user?.id ?? null,
         });
+        adjustmentDocId = docRes?.docId || null;
       }
 
       logAudit(
@@ -141,10 +190,10 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
         'IMPORT_PRODUCTS',
         'products',
         null,
-        { imported, skipped },
+        { imported, skipped, zeroCostCount },
         req.ip
       );
-      return { imported, skipped, errors, createdProducts };
+      return { imported, skipped, errors, createdProducts, adjustmentDocId, zeroCostCount };
     })(products);
 
     if (result.imported > 0) {
@@ -167,6 +216,11 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
         io.emit('products_updated', { refresh: true });
       }
       io.emit('stock_ledger_updated', true);
+    }
+
+    if (result.adjustmentDocId) {
+      emitDocumentsDelta(io, db, [result.adjustmentDocId]);
+      emitLedgerDelta(io, db, result.adjustmentDocId);
     }
 
     res.json({ success: true, ...result });
@@ -211,11 +265,15 @@ router.post('/customers', requireRole('admin', 'manager'), lockDateGuard, (req, 
           continue;
         }
 
-        const phone = c.barcode || c.phone || ''; // in UI we mapped phone to barcode field for preview
+        const phone = String(c.phone || c.barcode || '').trim();
 
-        // Ensure unique phone if provided
+        // Ensure unique phone among active (non-archived) customers if provided
         if (phone) {
-          const existing = db.prepare('SELECT id FROM customers WHERE phone = ?').get(phone);
+          const existing = db
+            .prepare(
+              "SELECT id FROM customers WHERE phone = ? AND (status IS NULL OR status != 'archived')"
+            )
+            .get(phone);
           if (existing) {
             skipped++;
             errors.push(`السطر ${c.row || i + 1}: الهاتف ${phone} موجود مسبقاً`);
@@ -223,9 +281,21 @@ router.post('/customers', requireRole('admin', 'manager'), lockDateGuard, (req, 
           }
         }
 
-        const creditLimit = Number(c.creditLimit) || 10000;
-        const creditLimitCents = Math.round(creditLimit * 100);
-        const rawDebt = Number(c.debt || c.balance) || 0;
+        const hasExplicitLimit =
+          c.creditLimit !== undefined && c.creditLimit !== null && c.creditLimit !== '';
+        const creditLimit = hasExplicitLimit ? Number(c.creditLimit) : 10000;
+        const rawDebt = Number(c.debt ?? c.balance ?? 0);
+        if (!Number.isFinite(creditLimit) || creditLimit < 0) {
+          skipped++;
+          errors.push(`السطر ${c.row || i + 1}: سقف الائتمان غير صالح`);
+          continue;
+        }
+        if (!Number.isFinite(rawDebt) || rawDebt < 0) {
+          skipped++;
+          errors.push(`السطر ${c.row || i + 1}: مبلغ الدين لا يمكن أن يكون سالباً`);
+          continue;
+        }
+        const creditLimitCents = toCents(creditLimit);
         const rawDebtCents = toCents(rawDebt);
         const wholeDebtCents = rawDebtCents > 0 ? ceilToDinarCents(rawDebtCents) : 0;
         const currentDebt = fromCents(wholeDebtCents);

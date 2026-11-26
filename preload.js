@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('electron', {
   },
   selectBackupFile: () => ipcRenderer.invoke('dialog:select-backup-file'),
   restoreBackup: filePath => ipcRenderer.invoke('database:restore', filePath),
+  setNetworkConfig: config => ipcRenderer.invoke('system:set-network-config', config),
   // Basic environment info
   versions: {
     node: () => process.versions.node,

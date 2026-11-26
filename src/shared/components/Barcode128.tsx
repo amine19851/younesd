@@ -29,11 +29,12 @@ export const Barcode128: React.FC<Barcode128Props> = ({
   return (
     <div className={`flex flex-col items-center justify-center select-none ${className}`}>
       <svg
-        viewBox={`0 0 ${totalModules} ${height}`}
+        viewBox={`-10 0 ${totalModules + 20} ${height}`}
         style={{ width, height: `${height}px`, backgroundColor: bgColor }}
         preserveAspectRatio={preserveAspectRatio}
         className="overflow-visible"
       >
+        <rect x={-10} y={0} width={totalModules + 20} height={height} fill="#ffffff" />
         {bars.map((bar, idx) => (
           <rect
             key={idx}
@@ -42,7 +43,7 @@ export const Barcode128: React.FC<Barcode128Props> = ({
             width={bar.width}
             height={height}
             fill={barColor}
-            shapeRendering="crispEdges"
+            shapeRendering={preserveAspectRatio === 'none' ? undefined : 'crispEdges'}
           />
         ))}
       </svg>

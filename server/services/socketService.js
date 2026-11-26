@@ -51,13 +51,44 @@ const EVENT_ROOM_MAP = {
   'customer_display:update': 'customer_display',
 };
 
-let latestCustomerDisplayState = {
-  cart: [],
-  total: 0,
-  isReturnMode: false,
-  discount: 0,
-  updatedAt: 0,
-};
+const DEFAULT_TERMINAL_ID = 'term_1';
+const customerDisplayStates = new Map();
+
+function normalizeTerminalId(raw) {
+  if (typeof raw !== 'string') return DEFAULT_TERMINAL_ID;
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  return cleaned ? cleaned.slice(0, 32) : DEFAULT_TERMINAL_ID;
+}
+
+function getOrDefaultDisplayState(terminalId) {
+  const tid = normalizeTerminalId(terminalId);
+  return (
+    customerDisplayStates.get(tid) || {
+      cart: [],
+      total: 0,
+      isReturnMode: false,
+      discount: 0,
+      terminalId: tid,
+      updatedAt: 0,
+    }
+  );
+}
+
+function getCustomerDisplayRoom(terminalId) {
+  return `customer_display:${normalizeTerminalId(terminalId)}`;
+}
+
+function joinCustomerDisplayRoom(socket, rawTerminalId) {
+  const tid = normalizeTerminalId(rawTerminalId || socket.terminalId);
+  for (const room of socket.rooms) {
+    if (typeof room === 'string' && room.startsWith('customer_display:')) {
+      socket.leave(room);
+    }
+  }
+  socket.terminalId = tid;
+  socket.join(getCustomerDisplayRoom(tid));
+  return tid;
+}
 
 function resolveRoleName(user) {
   if (!user) return '';
@@ -115,7 +146,10 @@ function authenticateCookieAgainstDb(cookieHeader) {
 function assignSocketRooms(socket) {
   const role = resolveRoleName(socket.user);
   if (role === 'customer_display') {
-    socket.join('customer_display');
+    const tid = normalizeTerminalId(
+      socket.handshake?.auth?.terminalId || socket.handshake?.query?.terminalId
+    );
+    joinCustomerDisplayRoom(socket, tid);
     return;
   }
   if (role === 'cashier') {
@@ -199,19 +233,20 @@ function initRealtime(server) {
 
     const role = resolveRoleName(socket.user);
     if (role === 'customer_display') {
-      socket.emit('customer_display:update', latestCustomerDisplayState);
+      socket.emit('customer_display:update', getOrDefaultDisplayState(socket.terminalId));
     }
 
-    socket.on('customer_display:join', () => {
+    socket.on('customer_display:join', payload => {
       if (resolveRoleName(socket.user) === 'customer_display') {
-        socket.join('customer_display');
-        socket.emit('customer_display:update', latestCustomerDisplayState);
+        const tid = joinCustomerDisplayRoom(socket, payload?.terminalId);
+        socket.emit('customer_display:update', getOrDefaultDisplayState(tid));
       }
     });
 
-    socket.on('customer_display:request_state', () => {
+    socket.on('customer_display:request_state', payload => {
       if (socket.user) {
-        socket.emit('customer_display:update', latestCustomerDisplayState);
+        const tid = normalizeTerminalId(payload?.terminalId || socket.terminalId);
+        socket.emit('customer_display:update', getOrDefaultDisplayState(tid));
       }
     });
 
@@ -222,11 +257,14 @@ function initRealtime(server) {
         return;
       }
       if (data && typeof data === 'object') {
-        latestCustomerDisplayState = {
+        const tid = normalizeTerminalId(data.terminalId);
+        const state = {
           ...data,
+          terminalId: tid,
           updatedAt: data.updatedAt || Date.now(),
         };
-        io.to('customer_display').emit('customer_display:update', latestCustomerDisplayState);
+        customerDisplayStates.set(tid, state);
+        io.to(getCustomerDisplayRoom(tid)).emit('customer_display:update', state);
       }
     });
   });
@@ -352,17 +390,23 @@ function broadcastWs(data) {
 
 function updateCustomerDisplay(data) {
   if (data && typeof data === 'object') {
-    latestCustomerDisplayState = {
+    const tid = normalizeTerminalId(data.terminalId);
+    const state = {
       ...data,
+      terminalId: tid,
       updatedAt: data.updatedAt || Date.now(),
     };
-    if (io) io.to('customer_display').emit('customer_display:update', latestCustomerDisplayState);
+    customerDisplayStates.set(tid, state);
+    if (io) {
+      io.to(getCustomerDisplayRoom(tid)).emit('customer_display:update', state);
+    }
+    return state;
   }
-  return latestCustomerDisplayState;
+  return getOrDefaultDisplayState(DEFAULT_TERMINAL_ID);
 }
 
-function getLatestCustomerDisplayState() {
-  return latestCustomerDisplayState;
+function getLatestCustomerDisplayState(terminalId = DEFAULT_TERMINAL_ID) {
+  return getOrDefaultDisplayState(terminalId);
 }
 
 module.exports = {

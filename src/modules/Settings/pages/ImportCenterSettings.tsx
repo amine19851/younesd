@@ -33,12 +33,39 @@ interface PreviewRow {
   error?: string;
 }
 
+function parseLocalizedNumber(raw: unknown): number {
+  if (typeof raw === 'number') return raw;
+  const s = String(raw ?? '')
+    .trim()
+    .replace(/\u00a0/g, '')
+    .replace(/\s+/g, '');
+  if (!s) return NaN;
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    // Whichever separator appears last is decimal; the other is thousands separator
+    if (lastComma > lastDot) {
+      return Number(s.replace(/\./g, '').replace(',', '.'));
+    }
+    return Number(s.replace(/,/g, ''));
+  }
+  if (lastComma !== -1) {
+    return Number(s.replace(',', '.'));
+  }
+  return Number(s);
+}
+
 export default function ImportCenterSettings() {
   const existingProducts = useStore(state => state.products);
+  const existingCustomers = useStore(state => state.customers);
+  const settingsRoundTo5 = useStore(state => state.settings?.importRoundTo5);
+  const saveSettings = useStore(state => state.saveSettings);
   const [activeTab, setActiveTab] = useState<'products' | 'customers'>('products');
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [roundTo5, setRoundTo5] = useState(true);
+  const [roundTo5Override, setRoundTo5Override] = useState<boolean | null>(null);
+  const roundTo5 =
+    roundTo5Override ?? (typeof settingsRoundTo5 === 'boolean' ? settingsRoundTo5 : true);
   const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -46,6 +73,17 @@ export default function ImportCenterSettings() {
   const existingBarcodeSet = useMemo(
     () => new Set(existingProducts.map(p => (p.barcode || '').trim()).filter(Boolean)),
     [existingProducts]
+  );
+
+  const existingPhoneSet = useMemo(
+    () =>
+      new Set(
+        (existingCustomers || [])
+          .filter(c => (c as { status?: string }).status !== 'archived')
+          .map(c => (c.phone || '').trim())
+          .filter(Boolean)
+      ),
+    [existingCustomers]
   );
 
   const parseRawRows = (parsed: Record<string, string>[]): PreviewRow[] => {
@@ -56,7 +94,7 @@ export default function ImportCenterSettings() {
       if (activeTab === 'products') {
         const name = (row['name'] || row['اسم'] || row['الاسم'] || '').trim();
         const barcode = (row['barcode'] || row['باركود'] || row['الباركود'] || '').trim();
-        const price = parseFloat(row['price'] || row['سعر'] || row['السعر'] || '0');
+        const price = parseLocalizedNumber(row['price'] || row['سعر'] || row['السعر'] || '0');
         const category = (
           row['category'] ||
           row['التصنيف'] ||
@@ -67,12 +105,12 @@ export default function ImportCenterSettings() {
         const rawCost = row['cost'] ?? row['التكلفة'] ?? row['سعر الشراء'];
         const cost =
           rawCost !== undefined && String(rawCost).trim() !== ''
-            ? parseFloat(String(rawCost))
+            ? parseLocalizedNumber(rawCost)
             : undefined;
         const rawStock = row['stock'] ?? row['الكمية'] ?? row['المخزون'];
         const stock =
           rawStock !== undefined && String(rawStock).trim() !== ''
-            ? parseFloat(String(rawStock))
+            ? parseLocalizedNumber(rawStock)
             : undefined;
 
         const hasValidCost = cost === undefined || (Number.isFinite(cost) && cost >= 0);
@@ -123,15 +161,21 @@ export default function ImportCenterSettings() {
         const phone = (row['phone'] || row['هاتف'] || row['رقم الهاتف'] || '').trim();
         const address = (row['address'] || row['عنوان'] || row['العنوان'] || '').trim();
         const rawDebt =
-          row['debt'] ?? row['دين'] ?? row['الدين'] ?? row['الرصيد'] ?? row['الرصيد الافتتاحي'];
+          row['debt'] ??
+          row['دين'] ??
+          row['الدين'] ??
+          row['الدين الافتتاحي'] ??
+          row['الرصيد'] ??
+          row['الرصيد الافتتاحي'];
         const debt =
           rawDebt !== undefined && String(rawDebt).trim() !== ''
-            ? parseFloat(String(rawDebt))
+            ? parseLocalizedNumber(rawDebt)
             : undefined;
-        const rawCredit = row['creditlimit'] ?? row['سقف الائتمان'] ?? row['حد الائتمان'];
+        const rawCredit =
+          row['creditlimit'] ?? row['سقف الائتمان'] ?? row['حد الائتمان'] ?? row['الحد الائتماني'];
         const creditLimit =
           rawCredit !== undefined && String(rawCredit).trim() !== ''
-            ? parseFloat(String(rawCredit))
+            ? parseLocalizedNumber(rawCredit)
             : undefined;
 
         const hasValidDebt = debt === undefined || (Number.isFinite(debt) && debt >= 0);
@@ -148,6 +192,9 @@ export default function ImportCenterSettings() {
         } else if (phone && seenPhones.has(phone)) {
           isValid = false;
           error = 'رقم الهاتف مكرر داخل نفس الملف';
+        } else if (phone && existingPhoneSet.has(phone)) {
+          isValid = false;
+          error = 'رقم الهاتف مسجل مسبقاً لدى زبون حالي';
         }
 
         if (phone) {
@@ -204,14 +251,57 @@ export default function ImportCenterSettings() {
           setIsProcessing(false);
           return;
         }
+        const formattedJson = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
+          defval: '',
+          raw: false,
+        });
         const rawJson = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
           defval: '',
+          raw: true,
         });
 
-        const normalizedRows = rawJson.map(row => {
+        const TEXT_PRESERVED_KEYS = new Set([
+          'barcode',
+          'باركود',
+          'الباركود',
+          'phone',
+          'هاتف',
+          'رقم الهاتف',
+          'name',
+          'اسم',
+          'الاسم',
+          'address',
+          'عنوان',
+          'العنوان',
+          'category',
+          'التصنيف',
+          'تصنيف',
+          'الفئة',
+        ]);
+
+        const normalizedRows = formattedJson.map((fmtRow, rowIdx) => {
           const cleanObj: Record<string, string> = {};
-          for (const [k, v] of Object.entries(row)) {
-            cleanObj[k.trim().toLowerCase()] = String(v ?? '').trim();
+          const rawRow = rawJson[rowIdx] || {};
+          for (const [k, fmtVal] of Object.entries(fmtRow)) {
+            const keyLower = k.trim().toLowerCase();
+            const rawVal = rawRow[k];
+            if (TEXT_PRESERVED_KEYS.has(keyLower)) {
+              const fmtStr = String(fmtVal ?? '').trim();
+              // Guard against scientific notation fallback if Excel cell was formatted as General number >11 digits
+              if (
+                typeof rawVal === 'number' &&
+                Number.isSafeInteger(rawVal) &&
+                /e\+/i.test(fmtStr)
+              ) {
+                cleanObj[keyLower] = String(rawVal);
+              } else {
+                cleanObj[keyLower] = fmtStr;
+              }
+            } else if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+              cleanObj[keyLower] = String(rawVal);
+            } else {
+              cleanObj[keyLower] = String(fmtVal ?? rawVal ?? '').trim();
+            }
           }
           return cleanObj;
         });
@@ -315,6 +405,7 @@ export default function ImportCenterSettings() {
       const data = await apiFetch<{
         imported?: number;
         skipped?: number;
+        zeroCostCount?: number;
         errors?: unknown[];
       }>(endpoint, {
         method: 'POST',
@@ -322,6 +413,11 @@ export default function ImportCenterSettings() {
       });
 
       toast.success(`تم استيراد ${data.imported ?? 0} بنجاح! تم تخطي ${data.skipped ?? 0}`);
+      if (activeTab === 'products' && Number(data.zeroCostCount || 0) > 0) {
+        toast(`⚠️ تنبيه: ${data.zeroCostCount} منتجات مستوردة بمخزون وتكلفة 0 د.ج`, {
+          icon: '⚠️',
+        });
+      }
       const serverErrors = Array.isArray(data.errors) ? data.errors.map(e => String(e)) : [];
 
       if (activeTab === 'products') {
@@ -524,7 +620,15 @@ export default function ImportCenterSettings() {
                     id="roundTo5Checkbox"
                     type="checkbox"
                     checked={roundTo5}
-                    onChange={e => setRoundTo5(e.target.checked)}
+                    onChange={e => {
+                      const nextVal = e.target.checked;
+                      setRoundTo5Override(nextVal);
+                      if (typeof saveSettings === 'function') {
+                        void Promise.resolve(saveSettings({ importRoundTo5: nextVal })).catch(
+                          () => {}
+                        );
+                      }
+                    }}
                     className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300"
                   />
                   <label

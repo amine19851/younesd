@@ -97,19 +97,56 @@ router.get('/heartbeat', (req, res) => {
   res.json({ success: true, status: 'alive' });
 });
 
-// 🚀 جلب الآي بي الفعلي للحاسوب لإنشاء QR صحيح
-router.get('/ip', (req, res) => {
+function getPreferredLanIp() {
   const interfaces = os.networkInterfaces();
-  for (const devName in interfaces) {
-    const iface = interfaces[devName];
-    for (let i = 0; i < iface.length; i++) {
-      const alias = iface[i];
-      if (alias.family === 'IPv4' && alias.address !== '127.0.0.1' && !alias.internal) {
-        return res.json({ ip: alias.address });
+  const isVirtual = name => {
+    const low = name.toLowerCase();
+    return (
+      low.includes('vethernet') ||
+      low.includes('virtual') ||
+      low.includes('wsl') ||
+      low.includes('vmware') ||
+      low.includes('hyper-v') ||
+      low.includes('docker')
+    );
+  };
+  for (const name of Object.keys(interfaces)) {
+    if (isVirtual(name)) continue;
+    for (const net of interfaces[name]) {
+      if (net.family === 'IPv4' && net.address !== '127.0.0.1' && !net.internal) {
+        return net.address;
       }
     }
   }
-  res.json({ ip: 'localhost' });
+  for (const name of Object.keys(interfaces)) {
+    for (const net of interfaces[name]) {
+      if (net.family === 'IPv4' && net.address !== '127.0.0.1' && !net.internal) {
+        return net.address;
+      }
+    }
+  }
+  return 'localhost';
+}
+
+function getNetworkInfoPayload() {
+  let allowLan = false;
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'allowLan'").get();
+    allowLan = row?.value === 'true' || row?.value === '1';
+  } catch {
+    /* ignore */
+  }
+  return {
+    ip: getPreferredLanIp(),
+    port: Number(process.env.PORT || 3000),
+    boundHost: process.env.HOST || '0.0.0.0',
+    allowLan,
+  };
+}
+
+// 🚀 جلب الآي بي الفعلي للحاسوب لإنشاء QR صحيح
+router.get('/ip', (req, res) => {
+  res.json(getNetworkInfoPayload());
 });
 
 // 🚀 جلب رابط النفق (Tunnel) إن وُجد (لمنع خطأ 404 في الكلاينت)
@@ -273,6 +310,18 @@ router.post('/settings', requireRole('admin'), (req, res) => {
       }
     })();
     const responsePayload = { success: true, message: 'Settings saved successfully' };
+    if (
+      settingsToUpdate &&
+      Object.prototype.hasOwnProperty.call(settingsToUpdate, 'allowLan') &&
+      SETTINGS_KEY_ALLOWLIST.has('allowLan')
+    ) {
+      responsePayload.requiresRestart = true;
+      responsePayload.allowLan =
+        settingsToUpdate.allowLan === true ||
+        settingsToUpdate.allowLan === 'true' ||
+        settingsToUpdate.allowLan === 1 ||
+        settingsToUpdate.allowLan === '1';
+    }
     if (ignoredKeys.length > 0) {
       console.warn('Blocked writing unallowlisted setting keys:', ignoredKeys);
       responsePayload.ignored = ignoredKeys;
@@ -678,41 +727,7 @@ router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
 
 router.get('/system/network', (req, res) => {
   try {
-    const interfaces = os.networkInterfaces();
-    let localIp = '';
-
-    // First pass: look for typical physical interfaces (Wi-Fi, Ethernet)
-    for (const name of Object.keys(interfaces)) {
-      if (
-        name.toLowerCase().includes('vethernet') ||
-        name.toLowerCase().includes('virtual') ||
-        name.toLowerCase().includes('wsl')
-      ) {
-        continue; // Skip virtual adapters
-      }
-      for (const net of interfaces[name]) {
-        if (net.family === 'IPv4' && !net.internal) {
-          localIp = net.address;
-          break;
-        }
-      }
-      if (localIp) break;
-    }
-
-    // Fallback if no non-virtual IP found (just take the first one)
-    if (!localIp) {
-      for (const name of Object.keys(interfaces)) {
-        for (const net of interfaces[name]) {
-          if (net.family === 'IPv4' && !net.internal) {
-            localIp = net.address;
-            break;
-          }
-        }
-        if (localIp) break;
-      }
-    }
-
-    res.json({ ip: localIp || 'localhost' });
+    res.json(getNetworkInfoPayload());
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

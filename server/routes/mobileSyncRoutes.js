@@ -774,12 +774,17 @@ router.post('/live-scan', (req, res) => {
     );
 
     let product = db
-      .prepare('SELECT * FROM products WHERE barcode = ? OR wholesaleBarcode = ? LIMIT 1')
+      .prepare(
+        "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND (barcode = ? OR wholesaleBarcode = ?) LIMIT 1"
+      )
       .get(barcode, barcode);
+    let scaleParsed = null;
 
     if (!product) {
       const candidates = db
-        .prepare('SELECT * FROM products WHERE metadata IS NOT NULL AND metadata LIKE ? LIMIT 10')
+        .prepare(
+          "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 10"
+        )
         .all(`%"${barcode}"%`);
       for (const cand of candidates) {
         try {
@@ -795,6 +800,20 @@ router.post('/live-scan', (req, res) => {
         } catch {
           // ignore corrupted metadata JSON
         }
+      }
+    }
+
+    if (!product) {
+      const { parseScaleBarcodeWithDb } = require('../utils/scaleBarcode');
+      const scaleMatch = parseScaleBarcodeWithDb(db, barcode);
+      if (scaleMatch?.product) {
+        product = scaleMatch.product;
+        scaleParsed = {
+          qty: scaleMatch.qty,
+          totalPrice: scaleMatch.totalPrice,
+          isScale: true,
+          barcode,
+        };
       }
     }
 
@@ -825,8 +844,12 @@ router.post('/live-scan', (req, res) => {
         product.metadata = {};
       }
 
-      ioModule.io.emit('phone_scan_barcode', product);
-      return res.json({ success: true, product });
+      const payload = scaleParsed
+        ? { ...product, scannedBarcode: barcode, scaleParsed }
+        : { ...product, scannedBarcode: barcode };
+
+      ioModule.io.emit('phone_scan_barcode', payload);
+      return res.json({ success: true, product, scaleParsed });
     }
 
     ioModule.io.emit('phone_scan_barcode', { barcode, notFound: true });

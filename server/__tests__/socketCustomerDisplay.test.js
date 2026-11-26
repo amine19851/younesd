@@ -127,4 +127,63 @@ describe('SocketService Customer Display Hybrid Broadcast', () => {
     cashierClient.disconnect();
     displayClient.disconnect();
   });
+
+  it('isolates customer display streams by terminalId so terminals never mix carts', async () => {
+    const displayA = Client(`http://localhost:${port}`, {
+      auth: { isCustomerDisplay: true, terminalId: 'pos_desk_A' },
+      transports: ['websocket'],
+    });
+    const displayB = Client(`http://localhost:${port}`, {
+      auth: { isCustomerDisplay: true, terminalId: 'pos_desk_B' },
+      transports: ['websocket'],
+    });
+
+    await Promise.all([
+      new Promise(resolve => displayA.on('connect', resolve)),
+      new Promise(resolve => displayB.on('connect', resolve)),
+    ]);
+
+    const bEvents = [];
+    displayB.on('customer_display:update', state => {
+      if (state.total > 0) bEvents.push(state);
+    });
+
+    const aUpdatePromise = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Timed out waiting for A update')), 2000);
+      displayA.on('customer_display:update', state => {
+        if (state.total === 770) {
+          clearTimeout(timeout);
+          resolve(state);
+        }
+      });
+    });
+
+    const cashierClient = Client(`http://localhost:${port}`, {
+      auth: { role: 'cashier', terminalId: 'pos_desk_A' },
+      transports: ['websocket'],
+    });
+    await new Promise(resolve => cashierClient.on('connect', resolve));
+
+    cashierClient.emit('customer_display:update', {
+      terminalId: 'pos_desk_A',
+      cart: [{ cartItemId: 'item-a', name: 'حليب', price: 770, qty: 1 }],
+      total: 770,
+      isReturnMode: false,
+      discount: 0,
+      updatedAt: Date.now(),
+    });
+
+    const receivedA = await aUpdatePromise;
+    expect(receivedA.total).toBe(770);
+    expect(receivedA.terminalId).toBe('pos_desk_A');
+
+    await new Promise(r => setTimeout(r, 150));
+    expect(bEvents.some(e => e.total === 770)).toBe(false);
+    expect(getLatestCustomerDisplayState('pos_desk_A').total).toBe(770);
+    expect(getLatestCustomerDisplayState('pos_desk_B').total).toBe(0);
+
+    cashierClient.disconnect();
+    displayA.disconnect();
+    displayB.disconnect();
+  });
 });

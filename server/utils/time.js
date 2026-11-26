@@ -28,6 +28,27 @@ function parseSaleTimestampUtc(rawDate) {
   return Date.UTC(year, month, day, hour, minute, second);
 }
 
+const algiersStampFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Algiers',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+function getNowAlgiersStamp(includeSeconds = false) {
+  const parts = algiersStampFormatter.formatToParts(new Date());
+  const map = {};
+  for (const p of parts) map[p.type] = p.value;
+  const h = map.hour === '24' ? '00' : map.hour;
+  const base = `${map.year}-${map.month}-${map.day} ${h}:${map.minute}`;
+  return includeSeconds ? `${base}:${map.second}` : base;
+}
+
 module.exports = {
   parseSaleTimestampUtc,
+  getNowAlgiersStamp,
 };

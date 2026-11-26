@@ -92,14 +92,19 @@ export default function Layout({
   const [time, setTime] = useState(now);
   const [showQRModal, setShowQRModal] = useState(false);
   const [lanIp, setLanIp] = useState<string | null>(null);
+  const [lanPort, setLanPort] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     if (!showQRModal) return;
     let isMounted = true;
-    apiFetch<{ ip: string }>('/api/system/network')
+    apiFetch<{ ip: string; port?: number }>('/api/system/network')
       .then(res => {
-        if (isMounted && res?.ip && res.ip !== 'localhost' && res.ip !== '127.0.0.1') {
+        if (!isMounted) return;
+        if (res?.ip && res.ip !== 'localhost' && res.ip !== '127.0.0.1') {
           setLanIp(res.ip);
+        }
+        if (typeof res?.port === 'number' && res.port > 0) {
+          setLanPort(res.port);
         }
       })
       .catch(() => {});
@@ -108,8 +113,8 @@ export default function Layout({
     };
   }, [showQRModal]);
 
-  const resolvedMobileAppUrl = lanIp ? `http://${lanIp}:5174/` : mobileAppUrl;
-  const resolvedApiBase = lanIp ? `http://${lanIp}:3000` : getApiBase();
+  const resolvedMobileAppUrl = lanIp ? getMobileAppUrl(lanIp, lanPort) : mobileAppUrl;
+  const resolvedApiBase = lanIp ? `http://${lanIp}:${lanPort || 3000}` : getApiBase();
 
   const products = useStore(state => state.products);
   const [showNotifications, setShowNotifications] = useState(false);

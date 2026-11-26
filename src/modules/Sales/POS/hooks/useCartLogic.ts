@@ -545,6 +545,8 @@ export const useCartLogic = (customerCategory?: string | null) => {
     );
   }, [cart, globalDiscount, isReturnMode, cashReceived, cardReceived, paymentMethod]);
 
+  const storeName = useStore((state: AppState) => state.settings?.storeName);
+
   // Broadcast to Customer Display (Dual Broadcast: Local HDMI + Wireless Wi-Fi Socket)
   useEffect(() => {
     broadcastCartToCustomerDisplay({
@@ -558,8 +560,9 @@ export const useCartLogic = (customerCategory?: string | null) => {
       total,
       isReturnMode,
       discount: appliedDiscount,
+      storeName: storeName || undefined,
     });
-  }, [cart, total, isReturnMode, appliedDiscount]);
+  }, [cart, total, isReturnMode, appliedDiscount, storeName]);
 
   return {
     cart,
