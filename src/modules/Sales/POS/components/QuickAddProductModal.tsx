@@ -152,11 +152,14 @@ export const QuickAddProductModal = ({
       maxWidth="max-w-md"
       title={
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-xs">
+          <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shadow-xs">
             <PlusCircle className="w-5 h-5" />
           </div>
           <div>
-            <h3 id="quick-add-title" className="font-black text-slate-800 text-base">
+            <h3
+              id="quick-add-title"
+              className="font-black text-slate-800 dark:text-slate-100 text-base"
+            >
               إضافة سريعة لصنف مجهول
             </h3>
             <p className="text-xs text-slate-400 font-mono">باركود: {barcode || 'بدون'}</p>
@@ -166,20 +169,22 @@ export const QuickAddProductModal = ({
     >
       <form onSubmit={handleSubmit} noValidate className="p-5 space-y-4">
         {error && (
-          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+          <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold">
             {error}
           </div>
         )}
         {/* Barcode field */}
         <div>
-          <label className="block text-xs font-bold text-slate-600 mb-1">الباركود:</label>
+          <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+            الباركود:
+          </label>
           <div className="relative">
             <input
               type="text"
               aria-label="الباركود"
               value={barcode}
               onChange={e => setBarcode(e.target.value)}
-              className="w-full h-10 px-3 pl-9 rounded-xl border border-slate-200 text-slate-800 font-mono text-xs focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none"
+              className="w-full h-10 px-3 pl-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-mono text-xs focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none"
               placeholder="الباركود"
             />
             <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -188,7 +193,9 @@ export const QuickAddProductModal = ({
 
         {/* Product Name */}
         <div>
-          <label className="block text-xs font-bold text-slate-600 mb-1">اسم المنتج (*):</label>
+          <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+            اسم المنتج (*):
+          </label>
           <div className="relative">
             <input
               ref={nameInputRef}
@@ -202,7 +209,7 @@ export const QuickAddProductModal = ({
                   priceInputRef.current?.focus();
                 }
               }}
-              className="w-full h-11 px-3 pl-9 rounded-xl border-2 border-emerald-300 text-slate-900 font-bold text-sm focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 outline-none"
+              className="w-full h-11 px-3 pl-9 rounded-xl border-2 border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold text-sm focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 outline-none"
               placeholder="مثال: شوكولاتة ماكسي 100غ"
               required
             />
@@ -213,7 +220,7 @@ export const QuickAddProductModal = ({
         {/* Sell Price & Buy Price */}
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">
+            <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
               سعر البيع (دج) (*):
             </label>
             <div className="relative">
@@ -224,7 +231,7 @@ export const QuickAddProductModal = ({
                 aria-label="سعر البيع"
                 value={sellPrice}
                 onChange={e => setSellPrice(e.target.value)}
-                className="w-full h-11 px-3 pl-9 rounded-xl border-2 border-emerald-300 text-slate-900 font-black font-mono text-base focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 outline-none"
+                className="w-full h-11 px-3 pl-9 rounded-xl border-2 border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-black font-mono text-base focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 outline-none"
                 placeholder="0"
                 required
               />
@@ -233,7 +240,7 @@ export const QuickAddProductModal = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-500 mb-1">
+            <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
               سعر الشراء (اختياري):
             </label>
             <div className="relative">
@@ -243,7 +250,7 @@ export const QuickAddProductModal = ({
                 aria-label="سعر الشراء"
                 value={buyPrice}
                 onChange={e => setBuyPrice(e.target.value)}
-                className="w-full h-11 px-3 pl-9 rounded-xl border border-slate-200 text-slate-700 font-mono text-sm focus:border-slate-400 outline-none"
+                className="w-full h-11 px-3 pl-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono text-sm focus:border-slate-400 outline-none"
                 placeholder="0"
               />
               <DollarSign className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -253,13 +260,15 @@ export const QuickAddProductModal = ({
 
         {/* Category */}
         <div>
-          <label className="block text-xs font-bold text-slate-600 mb-1">الفئة:</label>
+          <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+            الفئة:
+          </label>
           <div className="relative">
             <input
               type="text"
               value={category}
               onChange={e => setCategory(e.target.value)}
-              className="w-full h-10 px-3 pl-9 rounded-xl border border-slate-200 text-slate-800 text-xs focus:border-emerald-500 outline-none"
+              className="w-full h-10 px-3 pl-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs focus:border-emerald-500 outline-none"
               placeholder="عام"
             />
             <Package className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -278,7 +287,7 @@ export const QuickAddProductModal = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-5 h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm transition-colors"
+            className="px-5 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold text-sm transition-colors"
           >
             إلغاء (Esc)
           </button>

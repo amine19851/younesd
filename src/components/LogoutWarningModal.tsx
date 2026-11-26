@@ -85,11 +85,11 @@ export function LogoutWarningModal({
       className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
     >
-      <div className="bg-white rounded-3xl shadow-2xl border border-rose-100 max-w-md w-full p-6 relative overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-rose-100 dark:border-rose-900 max-w-md w-full p-6 relative overflow-hidden">
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="absolute top-4 left-4 p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-all"
+          className="absolute top-4 left-4 p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-all"
           aria-label={lang === 'ar' ? 'إغلاق' : 'Fermer'}
         >
           <X size={18} />
@@ -97,16 +97,16 @@ export function LogoutWarningModal({
 
         {/* Warning Icon & Header */}
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600 shrink-0 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-100 dark:border-rose-800 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0 shadow-sm">
             <AlertTriangle size={24} />
           </div>
           <div>
-            <h3 className="text-lg font-black text-slate-900 leading-tight">
+            <h3 className="text-lg font-black text-slate-900 dark:text-slate-100 leading-tight">
               {lang === 'ar'
                 ? 'تنبيه: مبيعات معلقة في الصندوق الصادر'
                 : 'Attention: Ventes en attente d’envoi'}
             </h3>
-            <p className="text-xs font-bold text-rose-600 mt-0.5">
+            <p className="text-xs font-bold text-rose-600 dark:text-rose-400 mt-0.5">
               {lang === 'ar'
                 ? `يوجد ${unsentCount} عملية بيع لم تُسجل على الخادم بعد`
                 : `${unsentCount} vente(s) non enregistrée(s) sur le serveur`}
@@ -115,7 +115,7 @@ export function LogoutWarningModal({
         </div>
 
         {/* Warning Explanation Body */}
-        <div className="bg-amber-50 border border-amber-200/80 rounded-2xl p-4 text-xs font-medium text-amber-900 mb-5 leading-relaxed space-y-2">
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800 rounded-2xl p-4 text-xs font-medium text-amber-900 dark:text-amber-200 mb-5 leading-relaxed space-y-2">
           <p>
             {lang === 'ar'
               ? 'تسجيل الخروج أو مسح بيانات المتصفح في هذا الوقت قد يؤدي لفقدان المبيعات المعلقة نهائياً وعدم مطابقة الحسابات المالية.'
@@ -134,7 +134,7 @@ export function LogoutWarningModal({
             <div>
               <label
                 htmlFor="owner-pin-input"
-                className="block text-xs font-bold text-slate-700 mb-1.5"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5"
               >
                 {lang === 'ar'
                   ? 'أدخل الرمز السري للمالك لتأكيد الخروج:'
@@ -151,7 +151,7 @@ export function LogoutWarningModal({
                   value={pin}
                   onChange={e => setPin(e.target.value)}
                   placeholder="••••"
-                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 font-mono text-center text-lg tracking-widest focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500"
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono text-center text-lg tracking-widest focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500"
                 />
                 <Lock
                   size={16}
@@ -159,7 +159,10 @@ export function LogoutWarningModal({
                 />
               </div>
               {error && (
-                <p data-testid="pin-error-message" className="text-xs font-bold text-rose-600 mt-1">
+                <p
+                  data-testid="pin-error-message"
+                  className="text-xs font-bold text-rose-600 dark:text-rose-400 mt-1"
+                >
                   {error}
                 </p>
               )}
@@ -169,7 +172,7 @@ export function LogoutWarningModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs transition-colors"
               >
                 {lang === 'ar' ? 'إلغاء والعودة' : 'Annuler et rester'}
               </button>
@@ -187,8 +190,8 @@ export function LogoutWarningModal({
         ) : (
           /* Offline fallback: explicit typed confirmation */
           <div className="space-y-4">
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-xs text-rose-800">
-              <ShieldAlert size={16} className="text-rose-600 shrink-0 mt-0.5" />
+            <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl flex items-start gap-2.5 text-xs text-rose-800 dark:text-rose-200">
+              <ShieldAlert size={16} className="text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold">
                   {lang === 'ar' ? 'الخادم غير متصل' : 'Serveur déconnecté'}
@@ -207,14 +210,14 @@ export function LogoutWarningModal({
               value={typedConfirmation}
               onChange={e => setTypedConfirmation(e.target.value)}
               placeholder={lang === 'ar' ? 'اكتب كلمة: تأكيد' : 'Tapez: confirmer'}
-              className="w-full px-4 py-2 rounded-xl border border-rose-300 font-bold text-center text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+              className="w-full px-4 py-2 rounded-xl border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold text-center text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
             />
 
             <div className="flex items-center gap-3 pt-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs transition-colors"
               >
                 {lang === 'ar' ? 'إلغاء والعودة' : 'Annuler et rester'}
               </button>

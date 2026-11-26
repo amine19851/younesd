@@ -251,7 +251,9 @@ if (ipcMain && typeof ipcMain.on === 'function') {
       mainWindow.center();
     }
   });
+}
 
+if (ipcMain && typeof ipcMain.handle === 'function') {
   ipcMain.handle('dialog:select-backup-file', async event => {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {

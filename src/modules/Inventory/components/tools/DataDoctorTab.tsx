@@ -183,17 +183,19 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
         exit={{ opacity: 0, x: 20 }}
         className="flex flex-col h-full"
       >
-        <div className="flex items-center justify-between mb-6 bg-slate-100 p-4 rounded-2xl border border-slate-200 shrink-0">
+        <div className="flex items-center justify-between mb-6 bg-slate-100 dark:bg-slate-800/80 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shrink-0">
           <div className="flex items-center gap-4">
             <button
               onClick={() => setSelectedIssue(null)}
-              className="p-2 bg-white rounded-xl shadow-sm hover:bg-slate-50 transition-colors"
+              className="p-2 bg-white dark:bg-slate-900 rounded-xl shadow-sm hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
-              <ArrowRight className="w-5 h-5 text-slate-700" />
+              <ArrowRight className="w-5 h-5 text-slate-700 dark:text-slate-200" />
             </button>
             <div>
-              <h3 className="text-xl font-black text-slate-800">{issueTitles[selectedIssue]}</h3>
-              <p className="text-sm font-bold text-slate-500">
+              <h3 className="text-xl font-black text-slate-800 dark:text-slate-100">
+                {issueTitles[selectedIssue]}
+              </h3>
+              <p className="text-sm font-bold text-slate-500 dark:text-slate-400">
                 تم العثور على {items.length} منتج متضرر
               </p>
             </div>
@@ -228,25 +230,32 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           )}
         </div>
 
-        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-sm custom-scrollbar relative">
+        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm custom-scrollbar relative">
           <table className="w-full text-right text-sm relative">
-            <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 shadow-sm">
+            <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 sticky top-0 z-10 shadow-sm">
               <tr>
-                <th className="p-4 font-bold text-slate-600">الباركود</th>
-                <th className="p-4 font-bold text-slate-600">اسم المنتج</th>
-                <th className="p-4 font-bold text-slate-600">التكلفة</th>
-                <th className="p-4 font-bold text-slate-600">سعر البيع</th>
-                <th className="p-4 font-bold text-slate-600">المخزون</th>
-                <th className="p-4 font-bold text-slate-600 text-center">الإجراء</th>
+                <th className="p-4 font-bold text-slate-600 dark:text-slate-300">الباركود</th>
+                <th className="p-4 font-bold text-slate-600 dark:text-slate-300">اسم المنتج</th>
+                <th className="p-4 font-bold text-slate-600 dark:text-slate-300">التكلفة</th>
+                <th className="p-4 font-bold text-slate-600 dark:text-slate-300">سعر البيع</th>
+                <th className="p-4 font-bold text-slate-600 dark:text-slate-300">المخزون</th>
+                <th className="p-4 font-bold text-slate-600 dark:text-slate-300 text-center">
+                  الإجراء
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {items.map((item: Product) => (
-                <tr key={item.id} className="hover:bg-slate-50/50 transition-colors group">
-                  <td className="p-4 font-mono text-slate-500">{item.barcode || 'بدون'}</td>
-                  <td className="p-4 font-bold text-slate-800">{item.name}</td>
+                <tr
+                  key={item.id}
+                  className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors group"
+                >
+                  <td className="p-4 font-mono text-slate-500 dark:text-slate-400">
+                    {item.barcode || 'بدون'}
+                  </td>
+                  <td className="p-4 font-bold text-slate-800 dark:text-slate-100">{item.name}</td>
                   <td
-                    className={`p-4 font-black ${(item.buyPrice || 0) <= 0 ? 'text-red-500' : 'text-slate-700'}`}
+                    className={`p-4 font-black ${(item.buyPrice || 0) <= 0 ? 'text-red-500' : 'text-slate-700 dark:text-slate-200'}`}
                   >
                     {(item.buyPrice ?? 0).toLocaleString('en-US', {
                       minimumFractionDigits: 2,
@@ -255,7 +264,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                     دج
                   </td>
                   <td
-                    className={`p-4 font-black ${(item.sellPrice || 0) <= 0 || (item.sellPrice || 0) < (item.buyPrice || 0) ? 'text-red-500' : 'text-emerald-600'}`}
+                    className={`p-4 font-black ${(item.sellPrice || 0) <= 0 || (item.sellPrice || 0) < (item.buyPrice || 0) ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}`}
                   >
                     {(item.sellPrice ?? 0).toLocaleString('en-US', {
                       minimumFractionDigits: 2,
@@ -265,7 +274,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                   </td>
                   <td className="p-4">
                     <span
-                      className={`px-2.5 py-1 rounded-lg font-bold text-xs ${(item.shopStock ?? 0) < 0 ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-700'}`}
+                      className={`px-2.5 py-1 rounded-lg font-bold text-xs ${(item.shopStock ?? 0) < 0 ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}
                     >
                       {item.shopStock ?? 0} حبة
                     </span>
@@ -274,7 +283,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                     <div className="flex items-center justify-center gap-2">
                       <button
                         onClick={() => setEditingProduct(item)}
-                        className="p-2 bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
+                        className="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
                         title="تعديل المنتج"
                       >
                         <Edit3 className="w-4 h-4" />
@@ -287,7 +296,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                               items.filter((p: Product) => p.name === item.name)
                             )
                           }
-                          className="p-2 bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
+                          className="p-2 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-xl transition-all shadow-sm opacity-50 group-hover:opacity-100 tooltip-trigger"
                           title="دمج التكرارات"
                         >
                           <Merge className="w-4 h-4" />
@@ -299,7 +308,10 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
               ))}
               {items.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500 font-bold">
+                  <td
+                    colSpan={6}
+                    className="p-8 text-center text-slate-500 dark:text-slate-400 font-bold"
+                  >
                     لا يوجد منتجات متضررة هنا! 🎉
                   </td>
                 </tr>
@@ -324,10 +336,12 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
         className="space-y-6 pb-6"
       >
         {/* Health Score */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 flex items-center justify-between shadow-sm">
+        <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center justify-between shadow-sm">
           <div>
-            <h3 className="text-lg font-bold text-slate-800">مؤشر صحة النظام</h3>
-            <p className="text-slate-500 text-sm mt-1 mb-4">
+            <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100">
+              مؤشر صحة النظام
+            </h3>
+            <p className="text-slate-500 dark:text-slate-400 text-sm mt-1 mb-4">
               نسبة سلامة البيانات من الأخطاء الحرجة
             </p>
             {/* Static smart analysis hidden per INV-CLEAN-1 (hide UI only; do not delete code) */}
@@ -343,7 +357,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
                     );
                   }, 2000);
                 }}
-                className="flex items-center gap-2 bg-indigo-50 text-indigo-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-indigo-100 transition-all border border-indigo-100 shadow-sm active:scale-95"
+                className="flex items-center gap-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-4 py-2 rounded-xl text-sm font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all border border-indigo-100 dark:border-indigo-800 shadow-sm active:scale-95"
               >
                 <Sparkles className="w-4 h-4" />✨ تحليل ذكي (اختياري)
               </button>
@@ -351,12 +365,14 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           </div>
           <div className="flex items-center gap-4">
             <div className="text-right">
-              <div className="text-3xl font-black text-slate-800">{getHealthScore()}%</div>
+              <div className="text-3xl font-black text-slate-800 dark:text-slate-100">
+                {getHealthScore()}%
+              </div>
               <div className="text-xs font-bold text-emerald-500">
                 {getHealthScore() === 100 ? 'نظام مثالي!' : 'يوجد بعض المشاكل'}
               </div>
             </div>
-            <div className="w-16 h-16 rounded-full border-4 border-slate-100 flex items-center justify-center relative">
+            <div className="w-16 h-16 rounded-full border-4 border-slate-100 dark:border-slate-800 flex items-center justify-center relative">
               <svg className="absolute inset-0 w-full h-full transform -rotate-90">
                 <circle
                   cx="32"
@@ -387,26 +403,28 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {/* Card 1: Negative Stock */}
           <div
             onClick={() => data.negativeStock.length > 0 && setSelectedIssue('negativeStock')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.negativeStock.length > 0 ? 'bg-red-50/50 border-red-200 hover:shadow-md hover:border-red-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.negativeStock.length > 0 ? 'bg-red-50/50 dark:bg-red-950/30 border-red-200 dark:border-red-800 hover:shadow-md hover:border-red-300' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70 pointer-events-none'}`}
           >
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.negativeStock.length > 0 ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.negativeStock.length > 0 ? 'bg-red-100 dark:bg-red-900/60 text-red-600 dark:text-red-400' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400'}`}
                 >
                   <PackageX className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 group-hover:text-red-700 transition-colors">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-red-700 dark:group-hover:text-red-400 transition-colors">
                     مخزون بالسالب
                   </h3>
-                  <p className="text-[10px] font-medium text-slate-500">كميتها أقل من صفر</p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    كميتها أقل من صفر
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between">
               <span
-                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.negativeStock.length > 0 ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.negativeStock.length > 0 ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'}`}
               >
                 {data.negativeStock.length} أخطاء
               </span>
@@ -419,26 +437,28 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {/* Card 2: Barcode Issues */}
           <div
             onClick={() => data.barcode.length > 0 && setSelectedIssue('barcode')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.barcode.length > 0 ? 'bg-orange-50/50 border-orange-200 hover:shadow-md hover:border-orange-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.barcode.length > 0 ? 'bg-orange-50/50 dark:bg-orange-950/30 border-orange-200 dark:border-orange-800 hover:shadow-md hover:border-orange-300' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70 pointer-events-none'}`}
           >
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.barcode.length > 0 ? 'bg-orange-100 text-orange-600' : 'bg-emerald-100 text-emerald-600'}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.barcode.length > 0 ? 'bg-orange-100 dark:bg-orange-900/60 text-orange-600 dark:text-orange-400' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400'}`}
                 >
                   <Tag className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 group-hover:text-orange-700 transition-colors">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-orange-700 dark:group-hover:text-orange-400 transition-colors">
                     مشاكل الباركود
                   </h3>
-                  <p className="text-[10px] font-medium text-slate-500">بدون باركود أو مكرر</p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    بدون باركود أو مكرر
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between">
               <span
-                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.barcode.length > 0 ? 'bg-orange-100 text-orange-700' : 'bg-emerald-100 text-emerald-700'}`}
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.barcode.length > 0 ? 'bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'}`}
               >
                 {data.barcode.length} أخطاء
               </span>
@@ -451,26 +471,28 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {/* Card 3: Loss (Cost > Price) */}
           <div
             onClick={() => data.loss.length > 0 && setSelectedIssue('loss')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.loss.length > 0 ? 'bg-rose-50/50 border-rose-200 hover:shadow-md hover:border-rose-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.loss.length > 0 ? 'bg-rose-50/50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 hover:shadow-md hover:border-rose-300' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70 pointer-events-none'}`}
           >
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.loss.length > 0 ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-600'}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.loss.length > 0 ? 'bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-400' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400'}`}
                 >
                   <TrendingDown className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 group-hover:text-rose-700 transition-colors">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-rose-700 dark:group-hover:text-rose-400 transition-colors">
                     بيع بخسارة
                   </h3>
-                  <p className="text-[10px] font-medium text-slate-500">التكلفة أعلى من البيع</p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    التكلفة أعلى من البيع
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between">
               <span
-                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.loss.length > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.loss.length > 0 ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'}`}
               >
                 {data.loss.length} أخطاء
               </span>
@@ -483,26 +505,28 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {/* Card 4: Zero Price */}
           <div
             onClick={() => data.zeroPrice.length > 0 && setSelectedIssue('zeroPrice')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.zeroPrice.length > 0 ? 'bg-amber-50/50 border-amber-200 hover:shadow-md hover:border-amber-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.zeroPrice.length > 0 ? 'bg-amber-50/50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 hover:shadow-md hover:border-amber-300' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70 pointer-events-none'}`}
           >
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.zeroPrice.length > 0 ? 'bg-amber-100 text-amber-600' : 'bg-emerald-100 text-emerald-600'}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.zeroPrice.length > 0 ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-600 dark:text-amber-400' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400'}`}
                 >
                   <AlertTriangle className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 group-hover:text-amber-700 transition-colors">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-amber-700 dark:group-hover:text-amber-400 transition-colors">
                     سعر بيع مجاني
                   </h3>
-                  <p className="text-[10px] font-medium text-slate-500">تباع بـ 0 دينار بالخطأ</p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    تباع بـ 0 دينار بالخطأ
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between">
               <span
-                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.zeroPrice.length > 0 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.zeroPrice.length > 0 ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'}`}
               >
                 {data.zeroPrice.length} أخطاء
               </span>
@@ -515,26 +539,28 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {/* Card 5: Zero Cost */}
           <div
             onClick={() => data.zeroCost?.length > 0 && setSelectedIssue('zeroCost')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.zeroCost?.length > 0 ? 'bg-purple-50/50 border-purple-200 hover:shadow-md hover:border-purple-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.zeroCost?.length > 0 ? 'bg-purple-50/50 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800 hover:shadow-md hover:border-purple-300' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70 pointer-events-none'}`}
           >
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.zeroCost?.length > 0 ? 'bg-purple-100 text-purple-600' : 'bg-emerald-100 text-emerald-600'}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.zeroCost?.length > 0 ? 'bg-purple-100 dark:bg-purple-900/60 text-purple-600 dark:text-purple-400' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400'}`}
                 >
                   <TrendingDown className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 group-hover:text-purple-700 transition-colors">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-purple-700 dark:group-hover:text-purple-400 transition-colors">
                     تكلفة صفرية
                   </h3>
-                  <p className="text-[10px] font-medium text-slate-500">عدم إدخال سعر الشراء</p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    عدم إدخال سعر الشراء
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between">
               <span
-                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.zeroCost?.length > 0 ? 'bg-purple-100 text-purple-700' : 'bg-emerald-100 text-emerald-700'}`}
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.zeroCost?.length > 0 ? 'bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'}`}
               >
                 {data.zeroCost?.length || 0} أخطاء
               </span>
@@ -547,26 +573,28 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {/* Card 6: Uncategorized */}
           <div
             onClick={() => data.uncategorized?.length > 0 && setSelectedIssue('uncategorized')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.uncategorized?.length > 0 ? 'bg-indigo-50/50 border-indigo-200 hover:shadow-md hover:border-indigo-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.uncategorized?.length > 0 ? 'bg-indigo-50/50 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 hover:shadow-md hover:border-indigo-300' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70 pointer-events-none'}`}
           >
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.uncategorized?.length > 0 ? 'bg-indigo-100 text-indigo-600' : 'bg-emerald-100 text-emerald-600'}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.uncategorized?.length > 0 ? 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-400' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400'}`}
                 >
                   <PackageX className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 group-hover:text-indigo-700 transition-colors">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-indigo-700 dark:group-hover:text-indigo-400 transition-colors">
                     غير مصنف
                   </h3>
-                  <p className="text-[10px] font-medium text-slate-500">تفتقر لقسم محدد</p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    تفتقر لقسم محدد
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between">
               <span
-                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.uncategorized?.length > 0 ? 'bg-indigo-100 text-indigo-700' : 'bg-emerald-100 text-emerald-700'}`}
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.uncategorized?.length > 0 ? 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'}`}
               >
                 {data.uncategorized?.length || 0} أخطاء
               </span>
@@ -579,26 +607,28 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {/* Card 7: Missing Images */}
           <div
             onClick={() => data.missingImages?.length > 0 && setSelectedIssue('missingImages')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.missingImages?.length > 0 ? 'bg-blue-50/50 border-blue-200 hover:shadow-md hover:border-blue-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.missingImages?.length > 0 ? 'bg-blue-50/50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 hover:shadow-md hover:border-blue-300' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70 pointer-events-none'}`}
           >
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.missingImages?.length > 0 ? 'bg-blue-100 text-blue-600' : 'bg-emerald-100 text-emerald-600'}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.missingImages?.length > 0 ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-400' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400'}`}
                 >
                   <AlertTriangle className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 group-hover:text-blue-700 transition-colors">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors">
                     بدون صورة
                   </h3>
-                  <p className="text-[10px] font-medium text-slate-500">لا تحتوي على غلاف</p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    لا تحتوي على غلاف
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between">
               <span
-                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.missingImages?.length > 0 ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.missingImages?.length > 0 ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'}`}
               >
                 {data.missingImages?.length || 0} أخطاء
               </span>
@@ -611,26 +641,28 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {/* Card 8: Duplicate Names */}
           <div
             onClick={() => data.duplicateNames?.length > 0 && setSelectedIssue('duplicateNames')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.duplicateNames?.length > 0 ? 'bg-pink-50/50 border-pink-200 hover:shadow-md hover:border-pink-300' : 'bg-white border-slate-200 opacity-70 pointer-events-none'}`}
+            className={`p-5 rounded-2xl border transition-all cursor-pointer group ${data.duplicateNames?.length > 0 ? 'bg-pink-50/50 dark:bg-pink-950/30 border-pink-200 dark:border-pink-800 hover:shadow-md hover:border-pink-300' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-70 pointer-events-none'}`}
           >
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.duplicateNames?.length > 0 ? 'bg-pink-100 text-pink-600' : 'bg-emerald-100 text-emerald-600'}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${data.duplicateNames?.length > 0 ? 'bg-pink-100 dark:bg-pink-900/60 text-pink-600 dark:text-pink-400' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400'}`}
                 >
                   <Tag className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-800 group-hover:text-pink-700 transition-colors">
+                  <h3 className="font-bold text-slate-800 dark:text-slate-100 group-hover:text-pink-700 dark:group-hover:text-pink-400 transition-colors">
                     أسماء مكررة
                   </h3>
-                  <p className="text-[10px] font-medium text-slate-500">نفس الاسم بباركود مختلف</p>
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    نفس الاسم بباركود مختلف
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-between">
               <span
-                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.duplicateNames?.length > 0 ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-700'}`}
+                className={`px-3 py-1.5 rounded-lg text-sm font-black ${data.duplicateNames?.length > 0 ? 'bg-pink-100 dark:bg-pink-950/60 text-pink-700 dark:text-pink-300' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'}`}
               >
                 {data.duplicateNames?.length || 0} أخطاء
               </span>
@@ -645,22 +677,22 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-slate-50 overflow-hidden" dir="rtl">
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-full">
+    <div className="flex flex-col h-full bg-slate-50 dark:bg-slate-950 overflow-hidden" dir="rtl">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col h-full">
         {/* Header */}
-        <div className="bg-white px-6 py-5 border-b flex justify-between items-center relative z-10 shrink-0">
+        <div className="bg-white dark:bg-slate-900 px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center relative z-10 shrink-0">
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-red-50 rounded-full flex items-center justify-center">
-              <Stethoscope className="w-6 h-6 text-red-500" />
+            <div className="w-12 h-12 bg-red-50 dark:bg-red-950/60 rounded-full flex items-center justify-center">
+              <Stethoscope className="w-6 h-6 text-red-500 dark:text-red-400" />
             </div>
             <div>
-              <h2 className="text-xl font-black text-slate-800 flex items-center gap-2">
+              <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
                 طبيب النظام المتقدم{' '}
-                <span className="text-sm font-bold text-red-500 bg-red-50 px-2 py-0.5 rounded-full">
+                <span className="text-sm font-bold text-red-500 bg-red-50 dark:bg-red-950/60 px-2 py-0.5 rounded-full">
                   الفحص المتقدم
                 </span>
               </h2>
-              <p className="text-sm text-slate-500 font-medium mt-0.5">
+              <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mt-0.5">
                 فحص وإصلاح أخطاء قاعدة البيانات والمخزون
               </p>
             </div>
@@ -672,16 +704,20 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
           {loading ? (
             <div className="flex flex-col items-center justify-center h-full gap-4">
               <div className="relative">
-                <div className="absolute inset-0 bg-red-200 rounded-full animate-ping opacity-75"></div>
-                <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center relative shadow-lg">
+                <div className="absolute inset-0 bg-red-200 dark:bg-red-900 rounded-full animate-ping opacity-75"></div>
+                <div className="w-16 h-16 bg-red-50 dark:bg-red-950/60 rounded-full flex items-center justify-center relative shadow-lg">
                   <Server className="w-8 h-8 text-red-500 animate-pulse" />
                 </div>
               </div>
-              <h3 className="text-lg font-bold text-slate-700">جاري فحص قاعدة البيانات...</h3>
-              <p className="text-slate-500 text-sm">البحث عن تسريبات الأرباح والمخزون السالب</p>
+              <h3 className="text-lg font-bold text-slate-700 dark:text-slate-200">
+                جاري فحص قاعدة البيانات...
+              </h3>
+              <p className="text-slate-500 dark:text-slate-400 text-sm">
+                البحث عن تسريبات الأرباح والمخزون السالب
+              </p>
             </div>
           ) : error ? (
-            <div className="bg-red-50 text-red-600 p-6 rounded-2xl flex items-center gap-4 border border-red-100">
+            <div className="bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 p-6 rounded-2xl flex items-center gap-4 border border-red-100 dark:border-red-900">
               <AlertTriangle className="w-8 h-8 flex-shrink-0" />
               <div>
                 <h3 className="font-bold text-lg mb-1">فشل الاتصال بالخادم</h3>
@@ -747,7 +783,7 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
             initial={{ scale: 0.9, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.9, opacity: 0 }}
-            className="bg-white rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden"
+            className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200 dark:border-slate-700"
           >
             <div className="bg-indigo-600 p-6 flex justify-between items-center text-white relative overflow-hidden">
               <div className="absolute -right-6 -top-6 w-24 h-24 bg-white/10 rounded-full blur-xl"></div>
@@ -772,20 +808,22 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
               {aiAnalyzing ? (
                 <div className="py-12 flex flex-col items-center justify-center text-center">
                   <Loader2 className="w-12 h-12 text-indigo-600 animate-spin mb-4" />
-                  <h4 className="font-bold text-slate-700 text-lg">جاري تحليل البيانات...</h4>
-                  <p className="text-slate-500 text-sm mt-2">
+                  <h4 className="font-bold text-slate-700 dark:text-slate-200 text-lg">
+                    جاري تحليل البيانات...
+                  </h4>
+                  <p className="text-slate-500 dark:text-slate-400 text-sm mt-2">
                     يقوم الذكاء الاصطناعي الآن بربط الأخطاء والمشاكل لإعطائك نصائح مخصصة
                   </p>
                 </div>
               ) : (
                 <div>
-                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 text-slate-700 leading-relaxed text-sm font-medium whitespace-pre-line">
+                  <div className="bg-slate-50 dark:bg-slate-800 p-4 rounded-xl border border-slate-100 dark:border-slate-700 text-slate-700 dark:text-slate-200 leading-relaxed text-sm font-medium whitespace-pre-line">
                     {aiReport}
                   </div>
                   <div className="mt-6 flex justify-end gap-3">
                     <button
                       onClick={() => setShowAiAnalysis(false)}
-                      className="px-5 py-2.5 rounded-xl font-bold text-slate-600 hover:bg-slate-100 transition-colors"
+                      className="px-5 py-2.5 rounded-xl font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                     >
                       إغلاق
                     </button>
