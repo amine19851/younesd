@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   ArrowRightLeft,
   Wallet,
@@ -10,6 +10,8 @@ import {
 import { Modal } from '../../../shared/components/Modal';
 import { formatDZD } from '../../../shared/utils/format';
 import { toast } from 'react-hot-toast';
+import { useStore } from '../../../store/useStore';
+import { getAlgiersYMD } from '../../Reports/utils/algiersDateRanges';
 
 export type TransferType =
   | 'safe_deposit' // من الصندوق إلى الخزينة المركزية
@@ -41,6 +43,8 @@ export const TreasuryTransferModal: React.FC<TreasuryTransferModalProps> = ({
   bankBalance,
   onConfirmTransfer,
 }) => {
+  const isDateLocked = useStore(state => state.isDateLocked);
+  const lockDate = useStore(state => state.settings?.lockDate);
   const [transferType, setTransferType] = useState<TransferType>('safe_deposit');
   const [amountStr, setAmountStr] = useState('');
   const [notes, setNotes] = useState('');
@@ -48,6 +52,7 @@ export const TreasuryTransferModal: React.FC<TreasuryTransferModalProps> = ({
   const [bankDepositSource, setBankDepositSource] = useState<'cash' | 'safe'>('safe');
   const [bankWithdrawalDest, setBankWithdrawalDest] = useState<'safe' | 'cash'>('safe');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   const resetForm = () => {
     setAmountStr('');
@@ -55,6 +60,7 @@ export const TreasuryTransferModal: React.FC<TreasuryTransferModalProps> = ({
     setDepositMethod('cash');
     setBankDepositSource('safe');
     setBankWithdrawalDest('safe');
+    isSubmittingRef.current = false;
     setIsSubmitting(false);
   };
 
@@ -96,25 +102,43 @@ export const TreasuryTransferModal: React.FC<TreasuryTransferModalProps> = ({
     destLabel = bankWithdrawalDest === 'safe' ? 'الخزينة المركزية (Safe)' : 'صندوق الوردية (Cash)';
   }
 
-  const parsedAmount = Math.floor(Number(amountStr)) || 0;
+  const rawNumAmount = Number(amountStr);
+  const hasFractionalCentimes =
+    amountStr.trim() !== '' && Number.isFinite(rawNumAmount) && !Number.isInteger(rawNumAmount);
+  const parsedAmount = Number.isInteger(rawNumAmount) && rawNumAmount > 0 ? rawNumAmount : 0;
   const isOverdraft = parsedAmount > availableBalance;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isSubmittingRef.current) return;
+
+    if (typeof isDateLocked === 'function' && isDateLocked(getAlgiersYMD())) {
+      toast.error(
+        `الفترة المحاسبية مقفلة حتى ${lockDate || ''} — لا يمكن تسجيل تحويلات مالية بتاريخ اليوم`
+      );
+      return;
+    }
+
+    if (hasFractionalCentimes) {
+      toast.error('يرجى إدخال مبلغ صحيح بالدينار بدون كسور عشرية');
+      return;
+    }
+
     if (parsedAmount <= 0) {
       toast.error('يرجى إدخال مبلغ صحيح أكبر من الصفر');
       return;
     }
 
-    if (isOverdraft) {
-      const confirmOver = window.confirm(
-        `تنبيه: المبلغ المطلوب (${formatDZD(parsedAmount)}) أكبر من الرصيد المتوفر في ${sourceLabel} (${formatDZD(availableBalance)}). هل تود المتابعة رغم ذلك؟`
-      );
-      if (!confirmOver) return;
-    }
-
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
+      if (isOverdraft) {
+        const confirmOver = window.confirm(
+          `تنبيه: المبلغ المطلوب (${formatDZD(parsedAmount)}) أكبر من الرصيد المتوفر في ${sourceLabel} (${formatDZD(availableBalance)}). هل تود المتابعة رغم ذلك؟`
+        );
+        if (!confirmOver) return;
+      }
+
       let finalDocType:
         'safe_deposit' | 'safe_withdrawal' | 'cash_deposit' | 'check_deposit' | 'bank_withdrawal' =
         'safe_deposit';
@@ -140,6 +164,7 @@ export const TreasuryTransferModal: React.FC<TreasuryTransferModalProps> = ({
     } catch {
       toast.error('حدث خطأ أثناء تسجيل المعاملة');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -467,7 +492,7 @@ export const TreasuryTransferModal: React.FC<TreasuryTransferModalProps> = ({
           </button>
           <button
             type="submit"
-            disabled={parsedAmount <= 0 || isSubmitting}
+            disabled={(parsedAmount <= 0 && !hasFractionalCentimes) || isSubmitting}
             className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-sm disabled:opacity-50 transition-colors flex items-center justify-center gap-1.5"
           >
             <FileCheck className="w-4 h-4" />

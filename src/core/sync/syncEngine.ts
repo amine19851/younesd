@@ -99,26 +99,54 @@ class SyncEngine {
       return obj;
     };
 
-    const touches = (record: unknown): boolean => {
-      if (record === null || record === undefined) return false;
-      if (typeof record === 'string') return tmpIds.some(t => record.includes(t));
+    const tmpIdSet = new Set(tmpIds);
+    const touches = (record: unknown, depth = 0): boolean => {
+      if (record === null || record === undefined || depth > 5) return false;
+      if (typeof record === 'string') {
+        if (tmpIdSet.has(record)) return true;
+        // Substring check needed for endpoint URLs or embedded JSON strings
+        return record.includes('/') || record.startsWith('{') || record.startsWith('[')
+          ? tmpIds.some(t => record.includes(t))
+          : false;
+      }
+      if (Array.isArray(record)) {
+        return record.some(item => touches(item, depth + 1));
+      }
       if (typeof record === 'object') {
-        const r = record as Record<string, string | number | boolean | null | undefined>;
-        for (const t of tmpIds) {
-          if (
-            r.id === t ||
-            r.documentRef === t ||
-            r.customerId === t ||
-            r.supplierId === t ||
-            r.productId === t ||
-            r.reference === t
-          ) {
-            return true;
-          }
+        const r = record as Record<string, unknown>;
+        for (const v of Object.values(r)) {
+          if (touches(v, depth + 1)) return true;
         }
       }
-      const s = JSON.stringify(record);
-      return tmpIds.some(t => s.includes(t));
+      return false;
+    };
+
+    const rewriteTableRows = async <T extends { id?: string | number }>(
+      table:
+        | {
+            toArray?: () => Promise<T[]>;
+            put?: (item: T) => Promise<unknown>;
+            delete?: (key: never) => Promise<unknown>;
+          }
+        | undefined
+    ) => {
+      if (!table || typeof table.toArray !== 'function' || typeof table.put !== 'function') return;
+      const rows = await table.toArray();
+      for (const row of rows) {
+        if (!touches(row)) continue;
+        const oldId = row?.id;
+        const rewritten = deepRewrite(row) as T;
+        const newId = rewritten?.id;
+        if (
+          oldId !== undefined &&
+          newId !== undefined &&
+          String(oldId) !== String(newId) &&
+          typeof table.delete === 'function'
+        ) {
+          await table.delete(oldId as never);
+        }
+        await table.put(rewritten);
+      }
     };
 
     try {
@@ -171,62 +199,18 @@ class SyncEngine {
           }
         }
 
-        const [docs, pos, invs, sups] = await Promise.all([
-          db.documents.toArray(),
-          db.purchase_orders.toArray(),
-          db.supplier_invoices.toArray(),
-          db.suppliers.toArray(),
-        ]);
-        for (const d of docs) if (touches(d)) await db.documents.put(deepRewrite(d) as typeof d);
-        for (const p of pos)
-          if (touches(p)) await db.purchase_orders.put(deepRewrite(p) as typeof p);
-        for (const i of invs)
-          if (touches(i)) await db.supplier_invoices.put(deepRewrite(i) as typeof i);
-        for (const s of sups) if (touches(s)) await db.suppliers.put(deepRewrite(s) as typeof s);
-
-        if (db.transactions && typeof db.transactions.toArray === 'function') {
-          const txs = await db.transactions.toArray();
-          for (const tx of txs)
-            if (touches(tx)) await db.transactions.put(deepRewrite(tx) as typeof tx);
-        }
-        if (db.ledger && typeof db.ledger.toArray === 'function') {
-          const led = await db.ledger.toArray();
-          for (const row of led)
-            if (touches(row)) await db.ledger.put(deepRewrite(row) as typeof row);
-        }
-        if (db.heldCarts && typeof db.heldCarts.toArray === 'function') {
-          const carts = await db.heldCarts.toArray();
-          for (const hc of carts)
-            if (touches(hc)) await db.heldCarts.put(deepRewrite(hc) as typeof hc);
-        }
-        if (db.fixedAssets && typeof db.fixedAssets.toArray === 'function') {
-          const assets = await db.fixedAssets.toArray();
-          for (const a of assets)
-            if (touches(a)) await db.fixedAssets.put(deepRewrite(a) as typeof a);
-        }
-        if (db.loans && typeof db.loans.toArray === 'function') {
-          const loans = await db.loans.toArray();
-          for (const l of loans) if (touches(l)) await db.loans.put(deepRewrite(l) as typeof l);
-        }
-        if (db.expenses && typeof db.expenses.toArray === 'function') {
-          const exps = await db.expenses.toArray();
-          for (const ex of exps)
-            if (touches(ex)) await db.expenses.put(deepRewrite(ex) as typeof ex);
-        }
-        if (db.expenseTemplates && typeof db.expenseTemplates.toArray === 'function') {
-          const tpls = await db.expenseTemplates.toArray();
-          for (const tp of tpls)
-            if (touches(tp)) await db.expenseTemplates.put(deepRewrite(tp) as typeof tp);
-        }
-
-        if (db.outbox && typeof db.outbox.toArray === 'function') {
-          const queued = await db.outbox.toArray();
-          for (const ob of queued) {
-            if (touches(ob)) {
-              await db.outbox.put(deepRewrite(ob) as typeof ob);
-            }
-          }
-        }
+        await rewriteTableRows(db.documents as never);
+        await rewriteTableRows(db.purchase_orders as never);
+        await rewriteTableRows(db.supplier_invoices as never);
+        await rewriteTableRows(db.suppliers as never);
+        await rewriteTableRows(db.transactions as never);
+        await rewriteTableRows(db.ledger as never);
+        await rewriteTableRows(db.heldCarts as never);
+        await rewriteTableRows(db.fixedAssets as never);
+        await rewriteTableRows(db.loans as never);
+        await rewriteTableRows(db.expenses as never);
+        await rewriteTableRows(db.expenseTemplates as never);
+        await rewriteTableRows(db.outbox as never);
       });
 
       // Keep in-memory Zustand state aligned with rewritten IDs

@@ -54,11 +54,20 @@ export async function cancelInvoiceOffline(doc: ErpDocument, reason: string): Pr
     0;
 
   if (originalAmount) {
+    const absAmount = Math.abs(originalAmount);
+    const absCents = Math.round(absAmount * 100);
     const reversalEntry: LedgerEntry = {
       id: `cancel-${doc.id}-${Date.now()}`,
       date: now,
+      account: 'cash',
+      debit: 0,
+      credit: absAmount,
+      debitCents: 0,
+      creditCents: absCents,
+      description: `إلغاء الفاتورة #${doc.id} — ${reason}`,
+      documentRef: doc.id,
       type: 'INVOICE_CANCELLATION',
-      amount: -Math.abs(originalAmount),
+      amount: -absAmount,
       refDocumentId: doc.id,
       note: `إلغاء الفاتورة #${doc.id} — ${reason}`,
       pendingSync: true,

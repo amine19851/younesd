@@ -126,6 +126,11 @@ export class YounesPOSDatabase extends Dexie {
       expenses: 'id',
       expenseTemplates: 'id',
     });
+
+    // النسخة 10: فهارس الحساب والمرجع في الأستاذ العام لتحسين استعلامات الخزينة والمزامنة
+    this.version(10).stores({
+      ledger: 'id, date, account, documentRef',
+    });
   }
 }
 

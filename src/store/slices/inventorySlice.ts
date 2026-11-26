@@ -124,6 +124,8 @@ export const createInventorySlice: StateCreator<
         if (idx !== -1) next[idx] = doc;
         else next.unshift(doc);
       }
+      // Sort newest first so capping at 2000 preserves most recent local & server documents
+      next.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
       return { documents: next.length > 2000 ? next.slice(0, 2000) : next };
     });
     await safeBulkPut(db.documents, parsed, 'merging documents delta to Dexie');

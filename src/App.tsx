@@ -448,8 +448,14 @@ function App() {
         } else {
           await reconcileCustomers(null);
         }
-        if (Array.isArray(ledgerData)) setLedger(ledgerData);
-        if (Array.isArray(docData)) setDocuments(docData);
+        if (Array.isArray(ledgerData)) {
+          const { mergeWithPendingLedger } = await import('./core/sync/pendingOverlay');
+          await setLedger(await mergeWithPendingLedger(ledgerData));
+        }
+        if (Array.isArray(docData)) {
+          const { mergeWithPendingDocuments } = await import('./core/sync/pendingOverlay');
+          await setDocuments(await mergeWithPendingDocuments(docData));
+        }
 
         if (settingsRes?.success && settingsRes?.settings) {
           const parsed = parseSettings(settingsRes.settings);

@@ -7,6 +7,7 @@ import {
   deleteOutboxItem,
   clearQuarantinedItems,
   clearAllOutboxItems,
+  isLocalServerUrl,
   __resetForTests,
   type OutboxItem,
 } from '../outbox';
@@ -82,7 +83,7 @@ global.fetch = fetchMock;
 
 vi.mock('../../api/client', () => ({
   getApiBase: () => 'http://test.api',
-  getApiToken: () => 'fake-token',
+  getApiToken: vi.fn(() => 'fake-token'),
   clearApiToken: vi.fn(),
   apiFetch: vi.fn(),
 }));
@@ -401,5 +402,38 @@ describe('outbox.ts - Offline Queue & Sync', () => {
     const total = await clearAllOutboxItems();
     expect(total).toBeGreaterThanOrEqual(1);
     expect(store.length).toBe(0);
+  });
+
+  it('dispatches force-logout on 401 even in cookie-only auth (token === null) and respects 429 Retry-After', async () => {
+    const { getApiToken } = await import('../../api/client');
+    vi.mocked(getApiToken as unknown as ReturnType<typeof vi.fn>).mockReturnValueOnce(null);
+    const logoutSpy = vi.fn();
+    window.addEventListener('force-logout', logoutSpy);
+
+    await enqueue({ endpoint: '/api/checkout', method: 'POST', payload: { a: 1 } });
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
+    await flushOutbox();
+
+    expect(logoutSpy).toHaveBeenCalledTimes(1);
+    window.removeEventListener('force-logout', logoutSpy);
+
+    await clearAllOutboxItems();
+    await resumeBlockedItems();
+
+    await enqueue({ endpoint: '/api/checkout', method: 'POST', payload: { b: 2 } });
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      headers: { get: (h: string) => (h === 'Retry-After' ? '10' : null) },
+    });
+    await flushOutbox();
+
+    const store = mockedDb._getStore();
+    expect(store[0]?.status).toBe('failed');
+    expect(store[0]?.retries).toBe(0);
+    expect(isLocalServerUrl('https://superpos.local:3000')).toBe(true);
+    expect(isLocalServerUrl('http://[::1]:3000')).toBe(true);
+    expect(isLocalServerUrl('http://172.16.0.5:3000')).toBe(true);
+    expect(isLocalServerUrl('http://172.32.0.5:3000')).toBe(false);
   });
 });

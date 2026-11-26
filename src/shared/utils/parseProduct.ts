@@ -82,6 +82,22 @@ export const parseCustomer = (c: unknown): Customer => {
   };
 };
 
+export const toDocumentDetails = (v: unknown): unknown => {
+  if (Array.isArray(v) || isRecord(v)) return v;
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (!trimmed) return '';
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed) || isRecord(parsed)) return parsed;
+      return v;
+    } catch {
+      return v;
+    }
+  }
+  return {};
+};
+
 export const parseDocument = (d: unknown): ErpDocument => {
   const base = toObj(d);
   const amount =
@@ -99,7 +115,7 @@ export const parseDocument = (d: unknown): ErpDocument => {
     date: typeof base.date === 'string' ? base.date : '',
     amount,
     amountCents,
-    details: toArr(base.details),
+    details: toDocumentDetails(base.details),
     metadata: toObj(base.metadata),
   };
 };
@@ -171,7 +187,7 @@ export const parseLedgerEntry = (e: unknown): LedgerEntry => {
     creditCents,
     description: typeof base.description === 'string' ? base.description : '',
   };
-  if ('details' in base) res.details = toArr(base.details);
+  if ('details' in base) res.details = toDocumentDetails(base.details);
   return res as unknown as LedgerEntry;
 };
 
