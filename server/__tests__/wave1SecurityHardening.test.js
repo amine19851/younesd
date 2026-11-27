@@ -310,7 +310,10 @@ describe('Wave 1 Security & Identity Hardening Suite', () => {
 
       const displayClient = Client(baseUrl, {
         reconnection: false,
-        auth: { isCustomerDisplay: true },
+        auth: {
+          isCustomerDisplay: true,
+          pairToken: socketService.computeDisplayPairToken(),
+        },
         query: { role: 'customer_display' },
       });
       const cashierClient = Client(baseUrl, {

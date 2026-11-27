@@ -19,21 +19,29 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
   const [lanIp, setLanIp] = useState<string>('localhost');
   const [lanPort, setLanPort] = useState<string>('');
   const [lanAllowed, setLanAllowed] = useState<boolean | null>(null);
+  const [pairToken, setPairToken] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
 
     let isMounted = true;
-    apiFetch<{ ip: string; port?: number; allowLan?: boolean; boundHost?: string }>(
-      '/api/system/network'
-    )
+    apiFetch<{
+      ip: string;
+      port?: number;
+      allowLan?: boolean;
+      boundHost?: string;
+      displayPairToken?: string;
+    }>('/api/system/network')
       .then(res => {
         if (!isMounted) return;
         if (typeof res?.allowLan === 'boolean') {
           setLanAllowed(res.allowLan && res.boundHost !== '127.0.0.1');
         } else if (res?.boundHost) {
           setLanAllowed(res.boundHost !== '127.0.0.1');
+        }
+        if (typeof res?.displayPairToken === 'string' && res.displayPairToken.trim()) {
+          setPairToken(res.displayPairToken.trim());
         }
         if (typeof res?.port === 'number' && res.port > 0 && !window.location.port) {
           setLanPort(`:${res.port}`);
@@ -58,7 +66,10 @@ export const CustomerDisplayPairModal: React.FC<CustomerDisplayPairModalProps> =
   const terminalId = getTerminalId();
   const port = window.location.port ? `:${window.location.port}` : lanPort;
   const protocol = window.location.protocol || 'http:';
-  const displayUrl = `${protocol}//${lanIp}${port}/customer-display?terminalId=${encodeURIComponent(terminalId)}`;
+  const baseDisplayUrl = `${protocol}//${lanIp}${port}/customer-display?terminalId=${encodeURIComponent(terminalId)}`;
+  const displayUrl = pairToken
+    ? `${baseDisplayUrl}&pairToken=${encodeURIComponent(pairToken)}`
+    : baseDisplayUrl;
 
   const handleCopy = useCallback(async () => {
     try {

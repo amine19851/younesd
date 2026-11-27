@@ -17,6 +17,7 @@ const {
   buildExpectedReturnStockByProduct,
 } = require('../services/compositeReturnService');
 const { getAlgiersDate, getTodayAlgiers } = require('../services/profitService');
+const { getNowAlgiersStamp, parseSaleTimestampUtc } = require('../utils/time');
 const { verifySupervisorPin } = require('../services/auth.service');
 const dbModule = require('../db');
 const { db } = dbModule;
@@ -46,8 +47,10 @@ const {
 const socketService = require('../services/socketService');
 const { activeClients } = socketService;
 const { getLiveTickerData } = require('../services/statsService');
+const { ShiftsRepository } = require('../repositories/shifts.repository');
+const { createParkedSalesRouter } = require('./parkedSalesRoutes');
 
-const { parseSaleTimestampUtc } = require('../utils/time');
+// Unused duplicate import cleanup if needed
 
 const safeJsonParse = (value, fallback) => {
   if (value === null || value === undefined || value === '') return fallback;
@@ -71,6 +74,42 @@ function normalizeCancelReason(reason) {
   if (reason === undefined || reason === null) return '';
   const s = String(reason).trim();
   return s.length > 500 ? s.slice(0, 500) : s;
+}
+
+async function enforceVoidPinPolicy(dbInstance, reqBody) {
+  const { supervisorPin, pin } = reqBody || {};
+  const requirePinRow = dbInstance
+    .prepare("SELECT value FROM settings WHERE key = 'requirePinForVoid'")
+    .get();
+  const requirePinForVoid = requirePinRow?.value === 'true' || requirePinRow?.value === '1';
+  if (!requirePinForVoid) {
+    // Still allow optional supervisor PIN verification when supplied explicitly
+    const supplied =
+      typeof (supervisorPin || pin) === 'string' ? (supervisorPin || pin).trim() : '';
+    if (supplied) {
+      const check = await verifySupervisorPin(dbInstance, supplied);
+      if (check.ok) return { ok: true, supervisorVerified: true };
+    }
+    return { ok: true, supervisorVerified: false };
+  }
+  const check = await verifySupervisorPin(dbInstance, supervisorPin || pin);
+  if (!check.ok) {
+    if (check.code === 'VOID_PIN_REQUIRED') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'VOID_PIN_REQUIRED',
+        error: 'مطلوب رمز المشرف (PIN) لإتمام العملية',
+      };
+    }
+    return {
+      ok: false,
+      status: 401,
+      code: 'INVALID_SUPERVISOR_PIN',
+      error: 'رمز المشرف غير صحيح',
+    };
+  }
+  return { ok: true, supervisorVerified: true };
 }
 
 // io shim so moved handlers keep calling io.emit(...) verbatim
@@ -228,7 +267,7 @@ router.post(
   lockDateGuard,
   asyncHandler(async (req, res) => {
     const { invoiceId } = req.params;
-    const { reason, supervisorPin, pin } = req.body || {};
+    const { reason } = req.body || {};
     const idempotencyKey = extractIdempotencyKey(req);
 
     if (!idempotencyKey || typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
@@ -240,26 +279,13 @@ router.post(
     }
 
     // Policy: requirePinForVoid — verify active admin/manager PIN when enabled
-    const requirePinRow = db
-      .prepare("SELECT value FROM settings WHERE key = 'requirePinForVoid'")
-      .get();
-    const requirePinForVoid = requirePinRow?.value === 'true' || requirePinRow?.value === '1';
-    if (requirePinForVoid) {
-      const check = await verifySupervisorPin(db, supervisorPin || pin);
-      if (!check.ok) {
-        if (check.code === 'VOID_PIN_REQUIRED') {
-          return res.status(403).json({
-            success: false,
-            code: 'VOID_PIN_REQUIRED',
-            error: 'مطلوب رمز المشرف (PIN) لإلغاء الفواتير',
-          });
-        }
-        return res.status(401).json({
-          success: false,
-          code: 'INVALID_SUPERVISOR_PIN',
-          error: 'رمز المشرف غير صحيح',
-        });
-      }
+    const pinCheck = await enforceVoidPinPolicy(db, req.body);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        code: pinCheck.code,
+        error: pinCheck.error,
+      });
     }
 
     const normalizedKey = idempotencyKey.trim();
@@ -1132,7 +1158,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       const cogsAmount = fromCents(currentLedgerCogsCents);
 
       const docId = 'DOC-RET-' + crypto.randomUUID();
-      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+      const nowStr = getNowAlgiersStamp();
 
       // 4) Update Stock & Stock Ledger
       const updateStockStmt = db.prepare(
@@ -1142,7 +1168,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
         'INSERT INTO product_daily_sales (productId, date, qty) VALUES (?, ?, ?) ON CONFLICT(productId, date) DO UPDATE SET qty = qty + excluded.qty'
       );
       const getProductStmt = db.prepare('SELECT * FROM products WHERE id = ?');
-      const todayStr = nowStr.substring(0, 10);
+      const todayStr = getTodayAlgiers();
 
       stockUpdates.forEach(update => {
         const prod = getProductStmt.get(update.productId);
@@ -1227,7 +1253,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       const insertLedger = db.prepare(
         'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       );
-      const txTime = Date.now();
+      const ledUid = crypto.randomUUID();
       const refundCents = toCents(refundAmount);
       const cogsCents = toCents(cogsAmount);
 
@@ -1235,7 +1261,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       const creditAccount = refundMethod === 'credit' ? 'AccountsReceivable' : 'Cash';
       if (refundAmount > 0) {
         insertLedger.run(
-          `LED-${txTime}-SR`,
+          `LED-${ledUid}-SR`,
           nowStr,
           'SalesRevenue',
           refundAmount,
@@ -1246,7 +1272,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           docId
         );
         insertLedger.run(
-          `LED-${txTime}-CR`,
+          `LED-${ledUid}-CR`,
           nowStr,
           creditAccount,
           0,
@@ -1261,7 +1287,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
       // Reverse COGS: Inventory Debit, COGS Credit
       if (cogsAmount > 0) {
         insertLedger.run(
-          `LED-${txTime}-INV`,
+          `LED-${ledUid}-INV`,
           nowStr,
           'Inventory',
           cogsAmount,
@@ -1272,7 +1298,7 @@ router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, re
           docId
         );
         insertLedger.run(
-          `LED-${txTime}-COGS`,
+          `LED-${ledUid}-COGS`,
           nowStr,
           'COGS',
           0,
@@ -1505,6 +1531,19 @@ router.post(
       return res.status(400).json({ error: 'cart items array required' });
     }
 
+    const pinCheck = await enforceVoidPinPolicy(db, req.body);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({
+        success: false,
+        code: pinCheck.code,
+        error: pinCheck.error,
+      });
+    }
+    const actorRole =
+      typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name || '';
+    const isPrivilegedReturn =
+      actorRole === 'admin' || actorRole === 'manager' || pinCheck.supervisorVerified === true;
+
     const seen = db
       .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
       .get(idempotencyKey);
@@ -1524,8 +1563,8 @@ router.post(
 
       db.transaction(() => {
         const docId = 'DOC-RET-' + crypto.randomUUID();
-        const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-        const todayStr = nowStr.substring(0, 10);
+        const nowStr = getNowAlgiersStamp();
+        const todayStr = getTodayAlgiers();
 
         const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
         const updateStock = db.prepare(
@@ -1538,45 +1577,73 @@ router.post(
         let subtotalCents = 0;
         let totalCogsCents = 0;
         const parsedLines = [];
+        const returnProductCache = posService.preloadCartProducts(db, cart);
 
         for (const item of cart) {
-          let prod = getProduct.get(item.id);
-          if (!prod) {
-            try {
-              const redirect = db
-                .prepare('SELECT target_id FROM product_merge_redirects WHERE source_id = ?')
-                .get(item.id);
-              if (redirect) {
-                prod = getProduct.get(redirect.target_id);
-              }
-            } catch {
-              /* ignore redirect lookup error */
-            }
-          }
+          let prod = returnProductCache.getProductForItem(item);
+          if (!prod) prod = getProduct.get(item.id);
           if (!prod && item.barcode) {
             prod = db.prepare('SELECT * FROM products WHERE barcode = ? LIMIT 1').get(item.barcode);
           }
           if (!prod) throw new AppError(`Product ${item.id} not found`, 404, 'PRODUCT_NOT_FOUND');
 
           const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
-          let lineSellCents = requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`);
+          const isScaleItem =
+            item.isScale === true || prod.unitType === 'weight' || prod.isScale === 1;
+          const catalogSellCents = requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`);
+          const maxCatalogCents = Math.max(
+            catalogSellCents,
+            Number(prod.creditPriceCents || 0),
+            Number(prod.wholesalePriceCents || 0),
+            Number(prod.semiWholesalePriceCents || 0)
+          );
+          let lineSellCents = catalogSellCents;
           if (item.priceCents !== undefined || item.price !== undefined) {
             lineSellCents =
               item.priceCents !== undefined ? Number(item.priceCents) : toCents(item.price);
+          }
+          if (!Number.isSafeInteger(lineSellCents) || lineSellCents <= 0) {
+            throw new AppError('سعر المرتجع غير صالح', 400, 'INVALID_RETURN_PRICE');
+          }
+          if (!isScaleItem && lineSellCents % 100 !== 0) {
+            throw new AppError(
+              'أسعار الوحدات يجب أن تكون بالدينار الصحيح',
+              400,
+              'NON_WHOLE_DINAR_NOT_ALLOWED'
+            );
+          }
+          if (!isScaleItem && !isPrivilegedReturn && lineSellCents > maxCatalogCents) {
+            throw new AppError(
+              'سعر المرتجع يتجاوز السعر المسجل ويتطلب موافقة المشرف',
+              403,
+              'RETURN_PRICE_EXCEEDS_CATALOG'
+            );
           }
           const lineBuyCents = requireCents(prod, 'buyPriceCents', `منتج ${prod.name}`);
 
           subtotalCents = addCents(subtotalCents, mulCents(lineSellCents, qty));
           totalCogsCents = addCents(totalCogsCents, mulCents(lineBuyCents, qty));
-          parsedLines.push({ prod, qty, lineSellCents, lineBuyCents });
+          parsedLines.push({ prod, qty, lineSellCents, lineBuyCents, isScaleItem });
         }
 
         const discountCents =
           globalDiscountCents !== undefined
-            ? Number(globalDiscountCents) || 0
+            ? Number(globalDiscountCents)
             : toCents(globalDiscount || 0);
-        if (discountCents < 0 || discountCents > subtotalCents) {
+        if (
+          !Number.isSafeInteger(discountCents) ||
+          discountCents < 0 ||
+          discountCents > subtotalCents
+        ) {
           throw new AppError('Invalid return discount amount', 400, 'INVALID_DISCOUNT');
+        }
+        const hasScaleLine = parsedLines.some(l => l.isScaleItem);
+        if (!hasScaleLine && discountCents % 100 !== 0) {
+          throw new AppError(
+            'قيمة الخصم يجب أن تكون بالدينار الصحيح',
+            400,
+            'NON_WHOLE_DINAR_NOT_ALLOWED'
+          );
         }
 
         const netBeforeRoundCents = subCents(subtotalCents, discountCents);
@@ -1664,14 +1731,14 @@ router.post(
 
         const refundAmount = fromCents(refundAmountCents);
         const cogsAmount = fromCents(ledgerCogsCents);
-        const txTime = Date.now();
+        const ledUid = crypto.randomUUID();
         const insertLedger = db.prepare(
           'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         const creditAccount = refundMethod === 'credit' ? 'AccountsReceivable' : 'Cash';
         if (refundAmountCents > 0) {
           insertLedger.run(
-            `LED-${txTime}-SR`,
+            `LED-${ledUid}-SR`,
             nowStr,
             'SalesRevenue',
             refundAmount,
@@ -1682,7 +1749,7 @@ router.post(
             docId
           );
           insertLedger.run(
-            `LED-${txTime}-CR`,
+            `LED-${ledUid}-CR`,
             nowStr,
             creditAccount,
             0,
@@ -1695,7 +1762,7 @@ router.post(
         }
         if (ledgerCogsCents > 0) {
           insertLedger.run(
-            `LED-${txTime}-INV`,
+            `LED-${ledUid}-INV`,
             nowStr,
             'Inventory',
             cogsAmount,
@@ -1706,7 +1773,7 @@ router.post(
             docId
           );
           insertLedger.run(
-            `LED-${txTime}-COGS`,
+            `LED-${ledUid}-COGS`,
             nowStr,
             'COGS',
             0,
@@ -1727,9 +1794,7 @@ router.post(
             : null;
         const shiftLookupId = verifiedActorId ?? candidateActorId;
         const shift = shiftLookupId
-          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-              db
-            ).findOpenShiftForCashier(shiftLookupId)
+          ? new ShiftsRepository(db).findOpenShiftForCashier(shiftLookupId)
           : undefined;
 
         const docDetails = {
@@ -1937,112 +2002,17 @@ router.post(
   })
 );
 
-// ==========================================
-// 🅿️ السلال المعلقة (Parked Sales)
-// ==========================================
-router.post(
-  '/parked-sales',
-  requireAuth,
-  requireRole('admin', 'manager', 'cashier'),
-  (req, res) => {
-    try {
-      const body = req.body || {};
-      const customer = body.customer !== undefined ? body.customer : null;
-      const cart = Array.isArray(body.cart) ? body.cart : null;
-      const note = typeof body.note === 'string' ? body.note : '';
-
-      if (!cart || cart.length === 0) {
-        return res.status(400).json({ success: false, error: 'cart must be a non-empty array' });
-      }
-
-      for (const item of cart) {
-        const prodId = item?.productId || item?.id;
-        const hasProductId = prodId !== undefined && prodId !== null && prodId !== '';
-        const qty = item?.quantity ?? item?.qty;
-        const hasValidQty = typeof qty === 'number' && Number.isFinite(qty) && qty > 0;
-        if (!hasProductId || !hasValidQty) {
-          return res.status(400).json({ success: false, error: 'invalid cart item' });
-        }
-      }
-
-      const getProduct = db.prepare(
-        'SELECT id, sellPriceCents, sellPrice FROM products WHERE id = ?'
-      );
-      let amountCents = 0;
-      for (const item of cart) {
-        const prodId = item.productId || item.id;
-        const qty = item.quantity ?? item.qty;
-        const prod = getProduct.get(prodId);
-        if (!prod) {
-          return res.status(400).json({ success: false, error: `Product ${prodId} not found` });
-        }
-        const priceCents = readMoneyCents(prod, 'sellPriceCents', 'sellPrice') ?? 0;
-        amountCents += mulCents(priceCents, qty);
-      }
-
-      const id = 'PARK-' + crypto.randomUUID();
-      const nowIso = new Date().toISOString();
-      const details = JSON.stringify({ customer, cart, note });
-      const metadata = JSON.stringify({ cashier: req.user?.username || 'cashier' });
-      const amount = Math.round(amountCents / 100);
-
-      db.prepare(
-        `INSERT INTO documents (id, type, date, amount, status, details, metadata, amountCents)
-         VALUES (?, 'parked_sale', ?, ?, 'open', ?, ?, ?)`
-      ).run(id, nowIso, amount, details, metadata, amountCents);
-
-      io.emit('parked_sale:created', { id, customer, amountCents, date: nowIso });
-
-      return res.status(201).json({ success: true, id, amountCents, date: nowIso });
-    } catch (error) {
-      console.error('Park Sale Error:', error);
-      return res.status(500).json({ success: false, error: error?.message || 'Park sale failed' });
-    }
-  }
-);
-
-router.get('/parked-sales', requireAuth, requireRole('admin', 'manager', 'cashier'), (req, res) => {
-  try {
-    const rows = db
-      .prepare(
-        `SELECT id, type, date, status, details, metadata, amountCents FROM documents WHERE type = 'parked_sale' AND status = 'open' ORDER BY date DESC LIMIT 50`
-      )
-      .all();
-    return res.json({ success: true, parkedSales: (rows || []).map(parseDocJsonFields) });
-  } catch (error) {
-    console.error('Get Parked Sales Error:', error);
-    return res.status(500).json({ success: false, error: error?.message || 'Fetch failed' });
-  }
-});
-
-router.delete(
-  '/parked-sales/:id',
-  requireAuth,
-  requireRole('admin', 'manager', 'cashier'),
-  (req, res) => {
-    try {
-      const id = req.params?.id;
-      if (!id) {
-        return res.status(400).json({ success: false, error: 'id required' });
-      }
-      // Soft-delete: transition status only, row is preserved for audit history.
-      const result = db
-        .prepare(
-          `UPDATE documents SET status = 'restored' WHERE id = ? AND type = 'parked_sale' AND status = 'open'`
-        )
-        .run(id);
-      if (!result || result.changes === 0) {
-        return res
-          .status(404)
-          .json({ success: false, error: 'Parked sale not found or already processed' });
-      }
-      io.emit('parked_sale:removed', { id });
-      return res.json({ success: true, id });
-    } catch (error) {
-      console.error('Remove Parked Sale Error:', error);
-      return res.status(500).json({ success: false, error: error?.message || 'Remove failed' });
-    }
-  }
+router.use(
+  createParkedSalesRouter({
+    db,
+    requireAuth,
+    requireRole,
+    io,
+    readMoneyCents,
+    mulCents,
+    parseDocJsonFields,
+    preloadCartProducts: posService.preloadCartProducts,
+  })
 );
 
 module.exports = { router, setIo };

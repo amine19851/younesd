@@ -170,6 +170,10 @@ router.get('/sync/customers', requireRole('admin', 'manager', 'cashier'), (req, 
 router.get('/sync/documents', requireAuth, requireRole('admin', 'manager'), (req, res) => {
   try {
     const since = (req.query.since || '').toString();
+    const sinceClean =
+      since.includes('T') && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(since)
+        ? since.slice(0, 19).replace('T', ' ')
+        : since;
     const lastId = (req.query.last_id || req.query.lastId || '').toString();
     const limit = resolveLimit(req.query.limit, 500, 2000);
     const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
@@ -178,6 +182,7 @@ router.get('/sync/documents', requireAuth, requireRole('admin', 'manager'), (req
 
     if (since) {
       if (lastId) {
+        // Keep bare indexed columns so SQLite always uses idx_documents_updated_id (O(log N))
         rows = db
           .prepare(
             `SELECT * FROM documents
@@ -186,17 +191,38 @@ router.get('/sync/documents', requireAuth, requireRole('admin', 'manager'), (req
              ORDER BY updated_at ASC, id ASC
              LIMIT ?`
           )
-          .all(since, since, lastId, limit);
+          .all(sinceClean, sinceClean, lastId, limit);
       } else {
         rows = db
           .prepare(
             `SELECT * FROM documents
              WHERE ${excludeCartFilter}
-               AND (updated_at > ? OR date > ? OR cancelledAt > ?)
+               AND updated_at > ?
              ORDER BY updated_at ASC, id ASC
              LIMIT ?`
           )
-          .all(since, since, since, limit);
+          .all(sinceClean, limit);
+      }
+
+      // Fast partial-index fallback for any legacy row lacking updated_at
+      if (rows.length < limit) {
+        const remaining = limit - rows.length;
+        const nullRows = db
+          .prepare(
+            `SELECT * FROM documents
+             WHERE ${excludeCartFilter}
+               AND updated_at IS NULL
+               AND (date > ? OR cancelledAt > ?)
+             ORDER BY id ASC
+             LIMIT ?`
+          )
+          .all(since, since, remaining);
+        if (nullRows.length > 0) {
+          const seenIds = new Set(rows.map(r => r.id));
+          for (const nr of nullRows) {
+            if (!seenIds.has(nr.id)) rows.push(nr);
+          }
+        }
       }
     } else {
       rows = db
@@ -211,7 +237,7 @@ router.get('/sync/documents', requireAuth, requireRole('admin', 'manager'), (req
 
     const lastItem = rows[rows.length - 1];
     const nextSince = lastItem
-      ? lastItem.updated_at || lastItem.cancelledAt || lastItem.date
+      ? lastItem.updated_at || lastItem.cancelledAt || lastItem.date || since
       : since;
     const nextLastId = lastItem ? lastItem.id : lastId;
     const hasMore = rows.length === limit;

@@ -297,12 +297,32 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             await mergeLedgerDelta(ledDelta.items);
           }
         } else {
-          const [prodRes, suppRes] = await Promise.all([
+          const [healthRes, prodRes, suppRes, custRes, docRes] = await Promise.all([
+            fetch(getApiBase() + '/api/health', { headers, credentials: 'include' }).catch(
+              () => null
+            ),
             fetch(getApiBase() + '/api/products', { headers, credentials: 'include' }),
             !isCashierOnly
               ? fetch(getApiBase() + '/api/suppliers', { headers, credentials: 'include' })
               : Promise.resolve(null),
+            fetch(getApiBase() + '/api/customers', { headers, credentials: 'include' }).catch(
+              () => null
+            ),
+            !isCashierOnly
+              ? fetch(getApiBase() + '/api/documents', { headers, credentials: 'include' }).catch(
+                  () => null
+                )
+              : Promise.resolve(null),
           ]);
+          if (healthRes && healthRes.ok) {
+            const hData = (await healthRes.json().catch(() => null)) as {
+              serverTime?: string;
+            } | null;
+            if (hData?.serverTime) lastSyncCursor = hData.serverTime;
+          }
+          if (!lastSyncCursor) {
+            lastSyncCursor = new Date().toISOString().replace('T', ' ').substring(0, 19);
+          }
           if (prodRes.ok) {
             const products = (await prodRes.json()) as Product[];
             const rec = await reconcileProducts(products);
@@ -315,6 +335,29 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
             if (data && Array.isArray(data.suppliers)) {
               await setSuppliers(data.suppliers);
             }
+          }
+          if (custRes && custRes.ok) {
+            const custData = (await custRes.json()) as Customer[] | { customers?: Customer[] };
+            const custList = Array.isArray(custData)
+              ? custData
+              : Array.isArray(custData?.customers)
+                ? custData.customers
+                : [];
+            const parsedCust = custList.map(parseCustomer);
+            const recCust = await reconcileCustomers(parsedCust);
+            if (recCust.success) {
+              await setCustomers(recCust.items ?? parsedCust);
+            }
+          }
+          if (docRes && docRes.ok) {
+            const docsPayload = (await docRes.json()) as
+              ErpDocument[] | { documents?: ErpDocument[] };
+            const docList = Array.isArray(docsPayload)
+              ? docsPayload
+              : Array.isArray(docsPayload?.documents)
+                ? docsPayload.documents
+                : [];
+            setDocuments(docList);
           }
         }
 

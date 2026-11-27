@@ -1,6 +1,6 @@
 import { logger } from '../../../shared/utils/logger';
 import { notify } from '../../../shared/notify';
-import type { Customer, LedgerEntry as StoreLedgerEntry } from '../../../shared/types';
+import type { Customer, ErpDocument, LedgerEntry as StoreLedgerEntry } from '../../../shared/types';
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { UserPlus, FileSpreadsheet } from 'lucide-react';
@@ -17,6 +17,7 @@ import { db } from '../../../db/database';
 import { enqueue } from '../../../db/outbox';
 import type { LedgerEntry as CustomerLedgerEntry } from './components/CustomerLedger';
 import { exportCustomersListToCsv } from './utils/exportCustomersCsv';
+import { getAlgiersYMD } from '../../Reports/utils/algiersDateRanges';
 
 import { uuid } from '../../../lib/uuid';
 
@@ -91,6 +92,118 @@ export default function CustomersModule({
   }, []);
 
   const storeLedger = useStore((state: AppState) => state.ledger) as StoreLedgerEntry[];
+  const storeDocuments = useStore((state: AppState) => state.documents) as ErpDocument[];
+  const setDocuments = useStore((state: AppState) => state.setDocuments);
+
+  const buildOfflineCustomerEntries = useCallback(
+    (custId: string | number): CustomerLedgerEntry[] => {
+      const targetId = String(custId);
+      const parseObj = (val: unknown): Record<string, unknown> => {
+        if (val && typeof val === 'object' && !Array.isArray(val))
+          return val as Record<string, unknown>;
+        if (typeof val === 'string') {
+          try {
+            const p: unknown = JSON.parse(val);
+            if (p && typeof p === 'object' && !Array.isArray(p))
+              return p as Record<string, unknown>;
+          } catch {
+            return {};
+          }
+        }
+        return {};
+      };
+
+      const matchingDocs = (storeDocuments || [])
+        .filter(d => {
+          if (d.status === 'cancelled' || d.status === 'ملغاة') return false;
+          const meta = parseObj(d.metadata);
+          const det = parseObj(d.details);
+          const docCust = meta.customerId ?? det.customerId;
+          return docCust !== undefined && docCust !== null && String(docCust) === targetId;
+        })
+        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+      let runningBalance = 0;
+      const entries: CustomerLedgerEntry[] = [];
+
+      for (const doc of matchingDocs) {
+        const meta = parseObj(doc.metadata);
+        const det = parseObj(doc.details);
+        let type: CustomerLedgerEntry['type'] | null = null;
+        let amount = 0;
+
+        if (doc.type === 'payment') {
+          type = 'payment';
+          amount = Math.abs(
+            Number(doc.amount ?? (typeof doc.amountCents === 'number' ? doc.amountCents / 100 : 0))
+          );
+          runningBalance -= amount;
+        } else if (doc.type === 'return') {
+          const isCreditRet =
+            meta.refundMethod === 'credit' || Number(det.surplusToCredit || 0) > 0;
+          if (!isCreditRet) continue;
+          type = 'return_credit';
+          amount = Math.abs(
+            Number(doc.amount ?? (typeof doc.amountCents === 'number' ? doc.amountCents / 100 : 0))
+          );
+          runningBalance -= amount;
+        } else if (doc.type === 'opening_balance') {
+          type = 'credit_sale';
+          amount = Math.abs(
+            Number(doc.amount ?? (typeof doc.amountCents === 'number' ? doc.amountCents / 100 : 0))
+          );
+          runningBalance += amount;
+        } else if (doc.type === 'sale') {
+          const debtPart = Number(det.newDebtFromSale ?? 0);
+          const surplusPart = Number(det.surplusToCredit ?? 0);
+          if (debtPart > 0) {
+            type = 'credit_sale';
+            amount = debtPart;
+            runningBalance += amount;
+          } else if (surplusPart > 0) {
+            type = 'payment';
+            amount = surplusPart;
+            runningBalance -= amount;
+          } else if (det.paymentMethod === 'credit') {
+            type = 'credit_sale';
+            amount = Math.abs(Number(doc.amount ?? 0));
+            runningBalance += amount;
+          } else {
+            continue;
+          }
+        }
+
+        if (type && amount > 0) {
+          entries.push({
+            id: String(doc.id),
+            date: String(doc.date || ''),
+            type,
+            amount,
+            description: String(
+              det.description || doc.reference || (type === 'payment' ? 'دفعة مالية' : 'حركة زبون')
+            ),
+            balanceAfter: Math.round(runningBalance * 100) / 100,
+            documentRef: String(doc.id),
+          });
+        }
+      }
+
+      if (entries.length > 0) return entries;
+
+      return (storeLedger as unknown as unknown[])
+        .filter(isCustomerLedgerEntry)
+        .filter(
+          (l: CustomerLedgerEntry) =>
+            String(
+              (l as unknown as { customerId?: string | number; contactId?: string | number })
+                .customerId ||
+                (l as unknown as { customerId?: string | number; contactId?: string | number })
+                  .contactId
+            ) === targetId
+        );
+    },
+    [storeDocuments, storeLedger]
+  );
 
   useEffect(() => {
     if (!selectedCustomerId) {
@@ -100,18 +213,7 @@ export default function CustomersModule({
     }
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      const localMatches: CustomerLedgerEntry[] = (storeLedger as unknown as unknown[])
-        .filter(isCustomerLedgerEntry)
-        .filter(
-          (l: CustomerLedgerEntry) =>
-            String(
-              (l as unknown as { customerId?: string | number; contactId?: string | number })
-                .customerId ||
-                (l as unknown as { customerId?: string | number; contactId?: string | number })
-                  .contactId
-            ) === String(selectedCustomerId)
-        );
-      setLedgerEntries(localMatches);
+      setLedgerEntries(buildOfflineCustomerEntries(selectedCustomerId));
       return;
     }
 
@@ -123,22 +225,18 @@ export default function CustomersModule({
       })
       .catch(err => {
         logger.error('Error fetching ledger:', err);
-        const localMatches: CustomerLedgerEntry[] = (storeLedger as unknown as unknown[])
-          .filter(isCustomerLedgerEntry)
-          .filter(
-            (l: CustomerLedgerEntry) =>
-              String(
-                (l as unknown as { customerId?: string | number; contactId?: string | number })
-                  .customerId ||
-                  (l as unknown as { customerId?: string | number; contactId?: string | number })
-                    .contactId
-              ) === String(selectedCustomerId)
-          );
+        const localMatches = buildOfflineCustomerEntries(selectedCustomerId);
         if (localMatches.length > 0) {
           setLedgerEntries(localMatches);
         }
       });
-  }, [selectedCustomerId, storeCustomers, storeLedger]);
+  }, [
+    selectedCustomerId,
+    storeCustomers,
+    storeLedger,
+    storeDocuments,
+    buildOfflineCustomerEntries,
+  ]);
 
   const handleEditCustomer = useCallback((c: Customer) => {
     setEditingCustomer(c);
@@ -354,13 +452,35 @@ export default function CustomersModule({
           );
           await db.customers.put(updatedCustomer);
 
+          const netBalanceAfter =
+            newDebtCents > 0
+              ? newDebtCents / 100
+              : creditBalanceCents > 0
+                ? -(creditBalanceCents / 100)
+                : 0;
+          const offlineDocDate = `${getAlgiersYMD()} ${new Date().toISOString().slice(11, 16)}`;
+          const offlineDoc: ErpDocument = {
+            id: `DOC-PAY-LOCAL-${idempotencyKey}`,
+            type: 'payment',
+            date: offlineDocDate,
+            amount,
+            amountCents,
+            status: 'posted',
+            details: {
+              description: 'تسديد نقدي لتسوية الديون (محلي - بانتظار المزامنة)',
+              customerId,
+            } as unknown as ErpDocument['details'],
+            metadata: { customerId, isLocalOffline: true },
+          };
+          await setDocuments((prev: ErpDocument[]) => [offlineDoc, ...prev]);
+
           const localEntry: CustomerLedgerEntry = {
             id: `led-local-${idempotencyKey}`,
-            date: new Date().toISOString(),
+            date: offlineDocDate,
             type: 'payment',
             amount,
             description: 'تسديد نقدي لتسوية الديون (محلي - بانتظار المزامنة)',
-            balanceAfter: newDebtCents / 100,
+            balanceAfter: netBalanceAfter,
           };
           setLedgerEntries(prev => [localEntry, ...prev]);
 
@@ -417,6 +537,12 @@ export default function CustomersModule({
                 ? String((_res.document as { id: string | number }).id)
                 : `REC-${uuid().slice(0, 8).toUpperCase()}`;
 
+            const netOnlineBalanceAfter =
+              newDebtCents > 0
+                ? newDebtCents / 100
+                : creditBalanceCents > 0
+                  ? -(creditBalanceCents / 100)
+                  : 0;
             const paymentEntry: CustomerLedgerEntry = {
               id: paymentDocId || `led-${idempotencyKey}`,
               date: new Date().toISOString(),
@@ -425,7 +551,7 @@ export default function CustomersModule({
               description: details?.transactionId
                 ? `تسديد (${details.paymentMethod === 'baridimob' ? 'بريدي موب' : details.paymentMethod === 'cheque' ? 'شيك' : 'حوالة'} #${details.transactionId})`
                 : 'تسديد نقدي لتصفية الديون المستحقة',
-              balanceAfter: newDebtCents / 100,
+              balanceAfter: netOnlineBalanceAfter,
             };
             setLedgerEntries(prev => [paymentEntry, ...prev]);
 
@@ -469,7 +595,7 @@ export default function CustomersModule({
           throw err;
         });
     },
-    [customers, setCustomers]
+    [customers, setCustomers, setDocuments]
   );
 
   return (

@@ -9,6 +9,7 @@ import { CartLineSchema } from '../../../../schemas/zodSchemas';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { uuid } from '../../../../lib/uuid';
 import { broadcastCartToCustomerDisplay } from '../../../../shared/utils/customerDisplaySocket';
+import { getAlgiersYMD } from '../../../Reports/utils/algiersDateRanges';
 
 /** Coerce all numeric fields on a cart item so toCents() never sees non-finite */
 function sanitizeCartItem(raw: CartItem): CartItem {
@@ -256,7 +257,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
     (product: Product, qty: number = 1, isScale: boolean = false, customPrice?: number) => {
       // Expiry Safety Check: Warn cashier if all active batches of this product are expired
       if (Array.isArray(product.expiryBatches) && product.expiryBatches.length > 0) {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getAlgiersYMD();
         const activeBatches = product.expiryBatches.filter(b => (b.qty ?? 0) > 0);
         if (
           activeBatches.length > 0 &&

@@ -21,6 +21,102 @@ const {
   emitCustomersDelta,
 } = require('../services/realtimeDelta');
 const dbModule = require('../db');
+const { getNowAlgiersStamp } = require('../utils/time');
+const { getTodayAlgiers } = require('../services/profitService');
+const { ShiftsRepository } = require('../repositories/shifts.repository');
+
+/**
+ * Batch-preloads products referenced by cart/return items (by ID, merge redirect, or barcode)
+ * so transactional loops resolve products in O(1) without per-line SQLite round-trips.
+ */
+function preloadCartProducts(db, items) {
+  const byId = new Map();
+  const byBarcode = new Map();
+  if (!db || !Array.isArray(items) || items.length === 0) {
+    return {
+      getProductForItem: () => null,
+    };
+  }
+
+  const requestedIds = new Set();
+  const requestedBarcodes = new Set();
+  for (const item of items) {
+    if (item && item.id !== undefined && item.id !== null && item.id !== '') {
+      requestedIds.add(item.id);
+    }
+    if (item && typeof item.barcode === 'string' && item.barcode.trim()) {
+      requestedBarcodes.add(item.barcode.trim());
+    }
+  }
+
+  const indexRow = row => {
+    if (!row) return;
+    byId.set(String(row.id), row);
+    if (row.barcode) byBarcode.set(String(row.barcode), row);
+  };
+
+  if (requestedIds.size > 0) {
+    const idList = Array.from(requestedIds);
+    const ph = idList.map(() => '?').join(',');
+    const rows = db.prepare(`SELECT * FROM products WHERE id IN (${ph})`).all(...idList);
+    rows.forEach(indexRow);
+
+    const missingIds = idList.filter(id => !byId.has(String(id)));
+    if (missingIds.length > 0) {
+      try {
+        const mph = missingIds.map(() => '?').join(',');
+        const redirects = db
+          .prepare(
+            `SELECT source_id, target_id FROM product_merge_redirects WHERE source_id IN (${mph})`
+          )
+          .all(...missingIds);
+        const targetIds = redirects
+          .map(r => r.target_id)
+          .filter(tid => tid !== undefined && tid !== null && !byId.has(String(tid)));
+        if (targetIds.length > 0) {
+          const tph = targetIds.map(() => '?').join(',');
+          const tRows = db.prepare(`SELECT * FROM products WHERE id IN (${tph})`).all(...targetIds);
+          tRows.forEach(indexRow);
+        }
+        for (const r of redirects) {
+          const target = byId.get(String(r.target_id));
+          if (target) byId.set(String(r.source_id), target);
+        }
+      } catch {
+        /* ignore redirect lookup error on minimal test schemas */
+      }
+    }
+  }
+
+  if (requestedBarcodes.size > 0) {
+    const missingBarcodes = Array.from(requestedBarcodes).filter(bc => !byBarcode.has(bc));
+    if (missingBarcodes.length > 0) {
+      const bph = missingBarcodes.map(() => '?').join(',');
+      const bRows = db
+        .prepare(`SELECT * FROM products WHERE barcode IN (${bph})`)
+        .all(...missingBarcodes);
+      bRows.forEach(row => {
+        if (row.barcode && !byBarcode.has(String(row.barcode))) {
+          byBarcode.set(String(row.barcode), row);
+        }
+        if (!byId.has(String(row.id))) byId.set(String(row.id), row);
+      });
+    }
+  }
+
+  return {
+    getProductForItem(item) {
+      if (!item) return null;
+      if (item.id !== undefined && item.id !== null && byId.has(String(item.id))) {
+        return byId.get(String(item.id));
+      }
+      if (typeof item.barcode === 'string' && item.barcode.trim()) {
+        return byBarcode.get(item.barcode.trim()) || null;
+      }
+      return null;
+    },
+  };
+}
 
 function createSale(payload, ctx) {
   const { db, req, io, broadcastLiveTicker } = ctx;
@@ -278,9 +374,7 @@ function createSale(payload, ctx) {
         const enforceOpenShift =
           enforceShiftRow?.value === 'true' || enforceShiftRow?.value === '1';
         if (enforceOpenShift) {
-          const openShift = new (require('../repositories/shifts.repository').ShiftsRepository)(
-            db
-          ).findOpenShiftForCashier(verifiedSaleActorId);
+          const openShift = new ShiftsRepository(db).findOpenShiftForCashier(verifiedSaleActorId);
           if (!openShift) {
             throw new AppError('يجب فتح وردية قبل إتمام عملية البيع', 409, 'SHIFT_REQUIRED');
           }
@@ -295,8 +389,8 @@ function createSale(payload, ctx) {
         'INSERT INTO product_daily_sales (productId, date, qty) VALUES (?, ?, ?) ON CONFLICT(productId, date) DO UPDATE SET qty = qty + excluded.qty'
       );
       const docId = 'DOC-SAL-' + crypto.randomUUID();
-      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-      const todayStr = nowStr.substring(0, 10);
+      const nowStr = getNowAlgiersStamp();
+      const todayStr = getTodayAlgiers();
 
       let customerCategory = null;
       if (customerId) {
@@ -305,21 +399,11 @@ function createSale(payload, ctx) {
       }
 
       const realCart = [];
+      const cartProductCache = preloadCartProducts(db, cart);
 
       cart.forEach(item => {
-        let prod = getProduct.get(item.id);
-        if (!prod) {
-          try {
-            const redirect = db
-              .prepare('SELECT target_id FROM product_merge_redirects WHERE source_id = ?')
-              .get(item.id);
-            if (redirect) {
-              prod = getProduct.get(redirect.target_id);
-            }
-          } catch {
-            /* ignore redirect lookup error */
-          }
-        }
+        let prod = cartProductCache.getProductForItem(item);
+        if (!prod) prod = getProduct.get(item.id);
         if (!prod && item.barcode) {
           prod = db.prepare('SELECT * FROM products WHERE barcode = ? LIMIT 1').get(item.barcode);
         }
@@ -615,8 +699,12 @@ function createSale(payload, ctx) {
         amountPaidCents > calcCents.effectiveTotal
           ? subCents(amountPaidCents, calcCents.effectiveTotal)
           : calcCents.surplusToCredit;
+      const applyReturnToCustomerAccount =
+        isReturn && Boolean(customerRow) && (paymentMethod === 'credit' || customerDebtCents > 0);
       const surplusToCredit = isReturn
-        ? Math.abs(effectiveTotal)
+        ? applyReturnToCustomerAccount
+          ? Math.abs(effectiveTotal)
+          : 0
         : fromCents(cashOverpaymentToCreditCents);
       const totalCOGS = fromCents(ceilToDinarCents(totalCOGSCents));
 
@@ -671,7 +759,9 @@ function createSale(payload, ctx) {
               : toCents(customerRow.currentDebt || 0);
           const usedCreditCents = isReturn ? 0 : calcCents.usedCreditBalance;
           const surplusCreditCents = isReturn
-            ? Math.abs(calcCents.effectiveTotal)
+            ? applyReturnToCustomerAccount
+              ? Math.abs(calcCents.effectiveTotal)
+              : 0
             : cashOverpaymentToCreditCents;
           const newDebtCents = isReturn ? 0 : calcCents.newDebtFromSale;
           const nextCreditCents = Math.max(
@@ -971,4 +1061,4 @@ function createSale(payload, ctx) {
   }
 }
 
-module.exports = { createSale };
+module.exports = { createSale, preloadCartProducts };

@@ -348,13 +348,28 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       throw restoreErr;
     }
 
-    // Restore companion attachments atomically with rollback if present
+    // Restore companion attachments and non-attachment product uploads atomically with rollback
+    const targetUploadsRoot =
+      app.isPackaged || dbDir !== serverDir
+        ? path.join(dbDir, 'uploads')
+        : path.join(__dirname, 'public', 'uploads');
+
+    const copyDirRecursive = (srcDir, destDir) => {
+      fs.mkdirSync(destDir, { recursive: true });
+      const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+      for (const entry of entries) {
+        const srcEntry = path.join(srcDir, entry.name);
+        const destEntry = path.join(destDir, entry.name);
+        if (entry.isDirectory()) {
+          copyDirRecursive(srcEntry, destEntry);
+        } else if (entry.isFile()) {
+          fs.copyFileSync(srcEntry, destEntry);
+        }
+      }
+    };
+
     const attDir = backupFilePath + '.attachments';
     if (fs.existsSync(attDir)) {
-      const targetUploadsRoot =
-        app.isPackaged || dbDir !== serverDir
-          ? path.join(dbDir, 'uploads')
-          : path.join(__dirname, 'public', 'uploads');
       const targetAttDir = path.join(targetUploadsRoot, 'attachments');
       const attBackupDir = fs.existsSync(targetAttDir)
         ? path.join(targetUploadsRoot, `attachments-pre-restore-${Date.now()}`)
@@ -363,14 +378,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
         if (attBackupDir) {
           fs.renameSync(targetAttDir, attBackupDir);
         }
-        fs.mkdirSync(targetAttDir, { recursive: true });
-        const files = fs.readdirSync(attDir);
-        for (const f of files) {
-          const srcAttFile = path.join(attDir, f);
-          if (fs.statSync(srcAttFile).isFile()) {
-            fs.copyFileSync(srcAttFile, path.join(targetAttDir, f));
-          }
-        }
+        copyDirRecursive(attDir, targetAttDir);
         if (attBackupDir && fs.existsSync(attBackupDir)) {
           fs.rmSync(attBackupDir, { recursive: true, force: true });
         }
@@ -386,6 +394,58 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
           /* ignore attachments rollback failure */
         }
         throw attErr;
+      }
+    }
+
+    const uploadsBackupSrc = backupFilePath + '.uploads';
+    if (fs.existsSync(uploadsBackupSrc)) {
+      fs.mkdirSync(targetUploadsRoot, { recursive: true });
+      const nonAttBackupDir = path.join(
+        path.dirname(targetUploadsRoot),
+        `uploads-pre-restore-${Date.now()}`
+      );
+      const movedEntries = [];
+      try {
+        const existingEntries = fs.readdirSync(targetUploadsRoot);
+        for (const name of existingEntries) {
+          if (name === 'attachments' || name.startsWith('attachments-pre-restore-')) continue;
+          fs.mkdirSync(nonAttBackupDir, { recursive: true });
+          fs.renameSync(path.join(targetUploadsRoot, name), path.join(nonAttBackupDir, name));
+          movedEntries.push(name);
+        }
+        const incomingEntries = fs.readdirSync(uploadsBackupSrc, { withFileTypes: true });
+        for (const entry of incomingEntries) {
+          if (entry.name === 'attachments') continue;
+          const srcEntry = path.join(uploadsBackupSrc, entry.name);
+          const destEntry = path.join(targetUploadsRoot, entry.name);
+          if (entry.isDirectory()) {
+            copyDirRecursive(srcEntry, destEntry);
+          } else if (entry.isFile()) {
+            fs.copyFileSync(srcEntry, destEntry);
+          }
+        }
+        if (fs.existsSync(nonAttBackupDir)) {
+          fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
+        }
+      } catch (upErr) {
+        try {
+          for (const entry of fs.readdirSync(targetUploadsRoot)) {
+            if (entry === 'attachments' || entry.startsWith('attachments-pre-restore-')) continue;
+            fs.rmSync(path.join(targetUploadsRoot, entry), { recursive: true, force: true });
+          }
+          for (const name of movedEntries) {
+            const bk = path.join(nonAttBackupDir, name);
+            if (fs.existsSync(bk)) {
+              fs.renameSync(bk, path.join(targetUploadsRoot, name));
+            }
+          }
+          if (fs.existsSync(nonAttBackupDir)) {
+            fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
+          }
+        } catch {
+          /* ignore uploads rollback failure */
+        }
+        throw upErr;
       }
     }
 
@@ -447,10 +507,19 @@ function startBackend() {
     }
   }
 
-  // Set up production logging to %APPDATA%/logs/backend.log
+  // Set up production logging to %APPDATA%/logs/backend.log with 5MB rotation
   const logDir = path.join(app.getPath('userData'), 'logs');
   fs.mkdirSync(logDir, { recursive: true });
   const logFile = path.join(logDir, 'backend.log');
+  try {
+    if (fs.existsSync(logFile) && fs.statSync(logFile).size >= 5 * 1024 * 1024) {
+      const rotated = `${logFile}.1`;
+      if (fs.existsSync(rotated)) fs.unlinkSync(rotated);
+      fs.renameSync(logFile, rotated);
+    }
+  } catch {
+    /* ignore log rotation failure */
+  }
   const logStream = fs.createWriteStream(logFile, { flags: 'a' });
 
   let desktopJwtSecret;

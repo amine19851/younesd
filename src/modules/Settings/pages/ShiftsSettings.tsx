@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useStore } from '../../../store/useStore';
 import { normalizeArabicNumerals } from '../../../shared/utils/normalizeArabic';
+import { apiFetch, AppError } from '../../../api/client';
 import {
   Shield,
   Lock,
@@ -81,29 +82,27 @@ export default function ShiftsSettings() {
     setEnrollError('');
 
     try {
-      const res = await fetch('/api/auth/recovery/enroll', {
+      const data = await apiFetch<{ recoveryCode: string }>('/api/auth/recovery/enroll', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({ currentPin }),
+        retries: 0,
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        if (data.code === 'TOO_MANY_ATTEMPTS') {
-          const secs = Math.ceil((data.retryAfterMs || 0) / 1000);
+      setGeneratedCode(data.recoveryCode);
+      setCurrentPin('');
+    } catch (err) {
+      if (err instanceof AppError) {
+        const payload = (err.payload || {}) as { code?: string; retryAfterMs?: number };
+        if (payload.code === 'TOO_MANY_ATTEMPTS') {
+          const secs = Math.ceil((payload.retryAfterMs || 0) / 1000);
           setEnrollError(`محاولات كثيرة جداً. يرجى الانتظار ${secs} ثانية`);
-        } else if (data.code === 'INVALID_PIN') {
+        } else if (payload.code === 'INVALID_PIN') {
           setEnrollError('الرمز السري الحالي غير صحيح');
         } else {
           setEnrollError('تعذّر توليد رمز الاستعادة');
         }
       } else {
-        setGeneratedCode(data.recoveryCode);
-        setCurrentPin('');
+        setEnrollError('خطأ في الاتصال بالخادم');
       }
-    } catch {
-      setEnrollError('خطأ في الاتصال بالخادم');
     } finally {
       setEnrollLoading(false);
     }

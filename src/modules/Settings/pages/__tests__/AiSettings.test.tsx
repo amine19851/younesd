@@ -30,6 +30,7 @@ describe('AiSettings Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useStore.setState({
+      currentUser: null as never,
       settings: {
         ...DEFAULT_SETTINGS,
         geminiModel: 'gemini-3.8-flash',
@@ -134,7 +135,6 @@ describe('AiSettings Component', () => {
   });
 
   it('clears API key via delete endpoint when confirmed', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(apiFetch).mockImplementation(async (url: string) => {
       if (url === '/api/settings/ai-usage') {
         return { success: true, count: 42, limit: 1500 };
@@ -148,8 +148,11 @@ describe('AiSettings Component', () => {
     await renderComponent();
 
     const clearBtn = screen.getByTestId('clear-gemini-key-btn');
+    fireEvent.click(clearBtn);
+
+    const confirmBtn = await screen.findByTestId('confirm-clear-gemini-key-btn');
     await act(async () => {
-      fireEvent.click(clearBtn);
+      fireEvent.click(confirmBtn);
     });
 
     await waitFor(() => {
@@ -161,5 +164,25 @@ describe('AiSettings Component', () => {
       );
       expect(toast.success).toHaveBeenCalledWith('تم حذف مفتاح الذكاء الاصطناعي بنجاح');
     });
+  });
+
+  it('disables edit and clear actions for manager role (read-only)', async () => {
+    await act(async () => {
+      useStore.setState({
+        currentUser: {
+          id: 2,
+          fullName: 'Manager',
+          username: 'mgr',
+          role: { name: 'manager', permissions: [] },
+        } as never,
+      });
+    });
+
+    await renderComponent();
+
+    expect(screen.getByTestId('gemini-api-key-input')).toBeDisabled();
+    expect(screen.getByTestId('test-gemini-btn')).toBeDisabled();
+    expect(screen.getByTestId('save-ai-settings-btn')).toBeDisabled();
+    expect(screen.queryByTestId('clear-gemini-key-btn')).not.toBeInTheDocument();
   });
 });

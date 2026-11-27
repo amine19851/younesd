@@ -122,7 +122,7 @@ router.get('/ledger', requireRole('admin', 'manager'), (req, res) => {
     const clauses = [];
     const params = [];
     if (account) {
-      clauses.push('account = ?');
+      clauses.push('LOWER(account) = LOWER(?)');
       params.push(account);
     }
     const { fromYmd, toYmd } = appendAlgiersDateBounds(clauses, params, from, to, 'date');

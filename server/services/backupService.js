@@ -24,7 +24,13 @@ function logError(context, error) {
   const timestamp = new Date().toISOString();
   const msg = `[${timestamp}] [${context}] ${error.message || error}\n${error.stack || ''}\n\n`;
   try {
-    fs.appendFileSync(path.join(logsDir, 'error.log'), msg);
+    const errorLogPath = path.join(logsDir, 'error.log');
+    if (fs.existsSync(errorLogPath) && fs.statSync(errorLogPath).size >= 5 * 1024 * 1024) {
+      const rotatedLogPath = `${errorLogPath}.1`;
+      if (fs.existsSync(rotatedLogPath)) fs.unlinkSync(rotatedLogPath);
+      fs.renameSync(errorLogPath, rotatedLogPath);
+    }
+    fs.appendFileSync(errorLogPath, msg);
   } catch (logErr) {
     console.error(`[logError-fail] Could not write to error.log: ${logErr.message}`);
   }
@@ -100,6 +106,50 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
 
 let activeBackupPromise = null;
 
+function copyDirRecursiveSync(srcDir, targetDir, excludeNames = new Set()) {
+  if (!fs.existsSync(srcDir)) return 0;
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  let copiedCount = 0;
+  for (const entry of entries) {
+    if (excludeNames.has(entry.name)) continue;
+    const srcEntry = path.join(srcDir, entry.name);
+    const destEntry = path.join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      const subCount = copyDirRecursiveSync(srcEntry, destEntry);
+      copiedCount += subCount;
+    } else if (entry.isFile()) {
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+      fs.copyFileSync(srcEntry, destEntry);
+      copiedCount++;
+    }
+  }
+  return copiedCount;
+}
+
+async function copyDirRecursiveAsync(srcDir, targetDir) {
+  let hasDir = false;
+  try {
+    const st = await fs.promises.stat(srcDir);
+    hasDir = st.isDirectory();
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  if (!hasDir) return;
+  await fs.promises.mkdir(targetDir, { recursive: true });
+  const entries = await fs.promises.readdir(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcEntry = path.join(srcDir, entry.name);
+    const destEntry = path.join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      await copyDirRecursiveAsync(srcEntry, destEntry);
+    } else if (entry.isFile()) {
+      await fs.promises.copyFile(srcEntry, destEntry);
+    }
+  }
+}
+
 function resolveUniqueBackupDest(baseTimestamp) {
   let candidate = path.join(backupsDir, `superpos-${baseTimestamp}.db`);
   let suffix = 2;
@@ -130,26 +180,23 @@ function executeBackupOnce(isManual, overrideDest, options) {
         fs.renameSync(partialPath, destPath);
 
         let attachmentsMeta = null;
+        let uploadsMeta = null;
         try {
           const { uploadsDir } = require('../config/paths');
           const attachmentsSource = path.join(uploadsDir, 'attachments');
-          if (fs.existsSync(attachmentsSource)) {
-            const files = fs.readdirSync(attachmentsSource);
-            if (files.length > 0) {
-              const targetDir = destPath + '.attachments';
-              if (!fs.existsSync(targetDir)) {
-                fs.mkdirSync(targetDir, { recursive: true });
-              }
-              let copiedCount = 0;
-              for (const f of files) {
-                const srcFile = path.join(attachmentsSource, f);
-                if (fs.statSync(srcFile).isFile()) {
-                  fs.copyFileSync(srcFile, path.join(targetDir, f));
-                  copiedCount++;
-                }
-              }
-              attachmentsMeta = { path: targetDir, fileCount: copiedCount };
-            }
+          const attTargetDir = destPath + '.attachments';
+          const attCopied = copyDirRecursiveSync(attachmentsSource, attTargetDir);
+          if (attCopied > 0) {
+            attachmentsMeta = { path: attTargetDir, fileCount: attCopied };
+          }
+          const uploadsTargetDir = destPath + '.uploads';
+          const uploadsCopied = copyDirRecursiveSync(
+            uploadsDir,
+            uploadsTargetDir,
+            new Set(['attachments'])
+          );
+          if (uploadsCopied > 0) {
+            uploadsMeta = { path: uploadsTargetDir, fileCount: uploadsCopied };
           }
         } catch (attErr) {
           logError('BackupAttachments', attErr);
@@ -164,6 +211,7 @@ function executeBackupOnce(isManual, overrideDest, options) {
           rowCounts: verifyResult.rowCounts,
           integrity: verifyResult.integrity,
           attachments: attachmentsMeta,
+          uploads: uploadsMeta,
         };
         fs.writeFileSync(destPath + '.manifest.json', JSON.stringify(manifest, null, 2));
 
@@ -485,27 +533,15 @@ async function executeOffsiteCopy(localDbPath) {
     await fs.promises.rename(partialPath, offsiteDbPath);
     await fs.promises.copyFile(localManifestPath, path.join(resolvedDest, manifestFileName));
 
-    // Mirror companion attachment folder if present alongside local backup (async-only per offsiteBackup contract)
-    const localAttDir = localDbPath + '.attachments';
-    let hasAttachmentsDir = false;
-    try {
-      const attStat = await fs.promises.stat(localAttDir);
-      hasAttachmentsDir = attStat.isDirectory();
-    } catch (statErr) {
-      if (statErr.code !== 'ENOENT') throw statErr;
-    }
-    if (hasAttachmentsDir) {
-      const offsiteAttDir = path.join(resolvedDest, dbFileName + '.attachments');
-      await fs.promises.mkdir(offsiteAttDir, { recursive: true });
-      const attFiles = await fs.promises.readdir(localAttDir);
-      for (const f of attFiles) {
-        const srcFile = path.join(localAttDir, f);
-        const stat = await fs.promises.stat(srcFile);
-        if (stat.isFile()) {
-          await fs.promises.copyFile(srcFile, path.join(offsiteAttDir, f));
-        }
-      }
-    }
+    // Mirror companion attachments & uploads folders if present alongside local backup
+    await copyDirRecursiveAsync(
+      localDbPath + '.attachments',
+      path.join(resolvedDest, dbFileName + '.attachments')
+    );
+    await copyDirRecursiveAsync(
+      localDbPath + '.uploads',
+      path.join(resolvedDest, dbFileName + '.uploads')
+    );
 
     // Rotating the offsite dir may stay sync because it is small metadata work
     rotateBackups(resolvedDest, undefined);
@@ -601,13 +637,15 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
       } catch {
         /* ignore */
       }
-      try {
-        const attDir = path.join(targetDir, f + '.attachments');
-        if (fs.existsSync(attDir)) {
-          fs.rmSync(attDir, { recursive: true, force: true });
+      for (const companionSuffix of ['.attachments', '.uploads']) {
+        try {
+          const compDir = path.join(targetDir, f + companionSuffix);
+          if (fs.existsSync(compDir)) {
+            fs.rmSync(compDir, { recursive: true, force: true });
+          }
+        } catch {
+          /* ignore */
         }
-      } catch {
-        /* ignore */
       }
     });
 
@@ -632,8 +670,8 @@ function rotateBackups(dirOrKeepLast, optionalKeepLastN) {
             /* ignore */
           }
         }
-      } else if (/^superpos-.+\.db\.attachments$/.test(f)) {
-        const dbName = f.replace(/\.attachments$/, '');
+      } else if (/^superpos-.+\.db\.(attachments|uploads)$/.test(f)) {
+        const dbName = f.replace(/\.(attachments|uploads)$/, '');
         if (!remainingDbs.has(dbName)) {
           try {
             fs.rmSync(path.join(targetDir, f), { recursive: true, force: true });

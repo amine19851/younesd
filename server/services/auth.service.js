@@ -10,9 +10,10 @@ const { hasColumn } = require('./inventoryAdjustmentLedger');
  * @sideeffect None (pure read + hash comparison).
  */
 function loadUserById(db, userId) {
+  const selectUsername = hasColumn(db, 'users', 'username') ? 'u.username, ' : '';
   const row = db
     .prepare(
-      `SELECT u.id, u.full_name, u.pin_hash, u.is_active, u.must_change_credentials, r.id as role_id, r.name as role_name, r.permissions
+      `SELECT u.id, ${selectUsername}u.full_name, u.pin_hash, u.is_active, u.must_change_credentials, r.id as role_id, r.name as role_name, r.permissions
        FROM users u JOIN roles r ON r.id = u.role_id
        WHERE u.id = ?`
     )
@@ -29,6 +30,7 @@ function loadUserById(db, userId) {
 
   return {
     id: row.id,
+    username: row.username || row.full_name,
     fullName: row.full_name,
     isActive: !!row.is_active,
     mustChangeCredentials: !!row.must_change_credentials,

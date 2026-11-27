@@ -227,6 +227,51 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(useCatalogStore.getState().findProduct('PAGE1-01')?.name).toBe('منتج صفحة 1');
       expect(useCatalogStore.getState().findProduct('PAGE2-01')?.name).toBe('منتج صفحة 2');
     });
+
+    it('[W3] replaces stale deleted products and paginates with empty updated_at cursor using last_id', async () => {
+      useCatalogStore.getState().setProducts([
+        { id: 99, barcode: 'STALE-DEL-99', name: 'منتج قديم محذوف', sellPriceCents: 500 },
+      ]);
+      expect(useCatalogStore.getState().findProduct('STALE-DEL-99')).toBeDefined();
+
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            hasMore: true,
+            nextCursor: { since: '', lastId: 101 },
+            data: {
+              products: [{ id: 101, barcode: 'LIVE-01', name: 'منتج حالي 1', sellPriceCents: 1500 }],
+              deletedIds: [99],
+            },
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            hasMore: false,
+            nextCursor: { since: '', lastId: 102 },
+            data: {
+              products: [{ id: 102, barcode: 'LIVE-02', name: 'منتج حالي 2', sellPriceCents: 2500 }],
+            },
+          }),
+        });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const res = await useCatalogStore
+        .getState()
+        .pullCatalog('http://192.168.1.5:3000', 'tok-abc', 'dev-mobile-1');
+
+      expect(res).toEqual({ success: true, count: 2 });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(String(mockFetch.mock.calls[1]?.[0])).toContain('last_id=101');
+      expect(useCatalogStore.getState().findProduct('STALE-DEL-99')).toBeUndefined();
+      expect(useCatalogStore.getState().findProduct('LIVE-01')?.name).toBe('منتج حالي 1');
+      expect(useCatalogStore.getState().findProduct('LIVE-02')?.name).toBe('منتج حالي 2');
+    });
   });
 
   describe('syncService (pushUnsyncedItems & sendLiveBarcodeScan)', () => {

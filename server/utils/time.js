@@ -11,7 +11,14 @@ function parseSaleTimestampUtc(rawDate) {
   const str = String(rawDate).trim();
   if (!str) return NaN;
 
-  // Format: 'YYYY-MM-DD HH:mm:ss' or 'YYYY-MM-DD HH:mm' or 'YYYY-MM-DD'
+  // Explicit timezone offset (e.g. 'Z', '+01:00', '-0500') must be parsed with its offset preserved.
+  if (/(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(str)) {
+    const iso = !str.includes('T') && str.includes(' ') ? str.replace(' ', 'T') : str;
+    const parsedWithTz = Date.parse(iso);
+    if (!isNaN(parsedWithTz)) return parsedWithTz;
+  }
+
+  // Timezone-less strings ('YYYY-MM-DD HH:mm:ss' or 'YYYY-MM-DD') are interpreted as UTC deterministically.
   const match = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
   if (!match) {
     const fallback = Date.parse(str);
@@ -44,8 +51,8 @@ function getNowAlgiersStamp(includeSeconds = false) {
   const map = {};
   for (const p of parts) map[p.type] = p.value;
   const h = map.hour === '24' ? '00' : map.hour;
-  const base = `${map.year}-${map.month}-${map.day} ${h}:${map.minute}`;
-  return includeSeconds ? `${base}:${map.second}` : base;
+  const sec = includeSeconds ? `:${map.second}` : ':00';
+  return `${map.year}-${map.month}-${map.day}T${h}:${map.minute}${sec}+01:00`;
 }
 
 module.exports = {

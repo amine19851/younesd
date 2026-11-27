@@ -219,7 +219,9 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
 
     enforceAndTrackAiUsage();
     const products = db
-      .prepare('SELECT name, shopStock, warehouseStock, buyPrice, sellPrice FROM products')
+      .prepare(
+        "SELECT name, shopStock, warehouseStock, buyPrice, sellPrice FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
+      )
       .all();
     const lowStock = products.filter(p => p.shopStock + p.warehouseStock <= 10).slice(0, 10);
     const stats = getLiveTickerData();

@@ -10,6 +10,7 @@ const { assertValidQuantityValue, InsufficientStockError } = require('../checkou
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { logAudit } = require('../services/auditService');
 const { extractIdempotencyKey } = require('../idempotency');
+const { getNowAlgiersStamp } = require('../utils/time');
 const {
   emitSuppliersDelta,
   emitDocumentsDelta,
@@ -390,7 +391,7 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
     }
 
     const docId = idempotencyKey || 'DOC-SPAY-' + uuidv4();
-    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const nowStr = getNowAlgiersStamp();
     const totalAmount = fromCents(paymentAmountCents);
 
     const details = {
@@ -564,7 +565,7 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
     if (shift) returnMetadata.shiftId = shift.id;
 
     const docId = idempotencyKey || 'DOC-SRET-' + uuidv4();
-    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const nowStr = getNowAlgiersStamp();
     const totalAmount = fromCents(returnAmountCents);
     const incomingItems = Array.isArray(req.body.items) ? req.body.items : [];
     const itemizedDetails = [];

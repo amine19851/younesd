@@ -20,6 +20,17 @@ function hasColumn(db, table, column) {
   }
 }
 
+function resolveExistingUserId(db, candidateId) {
+  if (candidateId === undefined || candidateId === null || candidateId === '') return null;
+  if (!hasTable(db, 'users')) return null;
+  try {
+    const row = db.prepare('SELECT id FROM users WHERE id = ?').get(candidateId);
+    return row ? row.id : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Records a balanced Adjustment document + Inventory GL entries for net inventory changes
  * outside checkout/return/purchase (e.g., initial product stock, barcode merge, PUT product edit,
@@ -81,6 +92,7 @@ function recordInventoryVarianceDocAndLedger(
 
   const hasCashierUserId = hasColumn(db, 'documents', 'cashier_user_id');
   const hasAmountCents = hasColumn(db, 'documents', 'amountCents');
+  const verifiedActorId = resolveExistingUserId(db, actorId);
 
   if (hasCashierUserId && hasAmountCents) {
     db.prepare(
@@ -95,7 +107,7 @@ function recordInventoryVarianceDocAndLedger(
       'posted',
       JSON.stringify(detailsObj),
       JSON.stringify(docMetadata),
-      actorId ?? null
+      verifiedActorId
     );
   } else if (hasAmountCents) {
     db.prepare(
@@ -176,4 +188,9 @@ function recordInventoryVarianceDocAndLedger(
   };
 }
 
-module.exports = { recordInventoryVarianceDocAndLedger, hasTable, hasColumn };
+module.exports = {
+  recordInventoryVarianceDocAndLedger,
+  hasTable,
+  hasColumn,
+  resolveExistingUserId,
+};

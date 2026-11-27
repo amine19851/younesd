@@ -67,7 +67,7 @@ export function SettingsLayout() {
   const isReadOnlySystemTab =
     Boolean(roleName) &&
     roleName !== 'admin' &&
-    ['profile', 'display', 'taxes', 'hardware', 'shifts'].includes(activeTabId);
+    ['profile', 'display', 'taxes', 'hardware', 'shifts', 'ai'].includes(activeTabId);
 
   const renderContent = () => {
     switch (activeTabId) {

@@ -60,6 +60,8 @@ const AVAILABLE_MODELS = [
 export default function AiSettings() {
   const settings = useStore(state => state.settings);
   const saveSettings = useStore(state => state.saveSettings);
+  const currentUser = useStore(state => state.currentUser);
+  const canEdit = !currentUser?.role?.name || currentUser.role.name === 'admin';
 
   const secrets = (settings._secrets as Record<string, boolean> | undefined) || {};
   const isKeyConfigured = Boolean(secrets.geminiApiKey_set || secrets.geminiApiKey_env_set);
@@ -73,6 +75,7 @@ export default function AiSettings() {
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
   // Usage state
@@ -112,6 +115,7 @@ export default function AiSettings() {
   }, []);
 
   const handleTestConnection = async () => {
+    if (!canEdit) return;
     setIsTesting(true);
     setTestResult(null);
     try {
@@ -141,7 +145,7 @@ export default function AiSettings() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSaving) return;
+    if (!canEdit || isSaving) return;
     setIsSaving(true);
 
     const payload: Record<string, unknown> = {
@@ -163,14 +167,14 @@ export default function AiSettings() {
     setIsSaving(false);
   };
 
-  const handleClearApiKey = async () => {
-    if (
-      !window.confirm(
-        'هل أنت متأكد من رغبتك في حذف مفتاح API الخاص بالذكاء الاصطناعي؟ سيتوقف مسح الفواتير بالـ OCR والأوامر الصوتية.'
-      )
-    ) {
-      return;
-    }
+  const handleClearApiKey = () => {
+    if (!canEdit || isDeleting) return;
+    setShowClearConfirm(true);
+  };
+
+  const confirmClearApiKey = async () => {
+    if (!canEdit || isDeleting) return;
+    setShowClearConfirm(false);
     setIsDeleting(true);
     try {
       const res = await apiFetch<{ success: boolean; message?: string; error?: string }>(
@@ -252,13 +256,14 @@ export default function AiSettings() {
                 type={showKey ? 'text' : 'password'}
                 data-testid="gemini-api-key-input"
                 value={form.geminiApiKey}
+                disabled={!canEdit}
                 onChange={e => setForm(prev => ({ ...prev, geminiApiKey: e.target.value }))}
                 placeholder={
                   isKeyConfigured
                     ? '•••••••••••••••••••••••••••••••••••••••• (اتركه فارغاً للإبقاء على الحالي)'
                     : 'ألصق مفتاح AIzaSy... هنا'
                 }
-                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl px-4 py-2.5 pl-20 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 font-mono text-sm transition-colors"
+                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl px-4 py-2.5 pl-20 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 font-mono text-sm transition-colors disabled:opacity-50"
                 dir="ltr"
               />
               <button
@@ -297,8 +302,9 @@ export default function AiSettings() {
                 return (
                   <div
                     key={m.id}
-                    onClick={() => setForm(prev => ({ ...prev, geminiModel: m.id }))}
-                    className={`cursor-pointer border rounded-xl p-3.5 transition-all flex flex-col justify-between ${
+                    onClick={() => canEdit && setForm(prev => ({ ...prev, geminiModel: m.id }))}
+                    aria-disabled={!canEdit}
+                    className={`${canEdit ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} border rounded-xl p-3.5 transition-all flex flex-col justify-between ${
                       isSelected
                         ? 'border-indigo-600 bg-indigo-50/60 dark:bg-indigo-950/40 dark:border-indigo-500 shadow-sm ring-1 ring-indigo-500'
                         : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-50/50 dark:bg-slate-800/50'
@@ -352,7 +358,7 @@ export default function AiSettings() {
                 type="button"
                 data-testid="test-gemini-btn"
                 onClick={handleTestConnection}
-                disabled={isTesting || (!isKeyConfigured && !form.geminiApiKey)}
+                disabled={!canEdit || isTesting || (!isKeyConfigured && !form.geminiApiKey)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-bold transition-colors disabled:opacity-40"
               >
                 {isTesting ? (
@@ -363,7 +369,7 @@ export default function AiSettings() {
                 اختبار الاتصال
               </button>
 
-              {isKeyConfigured && (
+              {isKeyConfigured && canEdit && (
                 <button
                   type="button"
                   data-testid="clear-gemini-key-btn"
@@ -377,10 +383,40 @@ export default function AiSettings() {
               )}
             </div>
 
+            {showClearConfirm && canEdit && (
+              <div
+                data-testid="clear-gemini-confirm-box"
+                className="w-full p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 flex flex-wrap items-center justify-between gap-3"
+              >
+                <span className="text-xs font-bold text-rose-800 dark:text-rose-200">
+                  تأكيد حذف مفتاح Gemini API؟ سيتوقف مسح الفواتير بالـ OCR والأوامر الصوتية.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="confirm-clear-gemini-key-btn"
+                    onClick={() => void confirmClearApiKey()}
+                    disabled={isDeleting}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                  >
+                    نعم، احذف المفتاح
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cancel-clear-gemini-key-btn"
+                    onClick={() => setShowClearConfirm(false)}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              </div>
+            )}
+
             <button
               type="submit"
               data-testid="save-ai-settings-btn"
-              disabled={isSaving}
+              disabled={!canEdit || isSaving}
               className="inline-flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl shadow-sm transition-colors disabled:opacity-50"
             >
               {isSaving ? (

@@ -27,6 +27,33 @@ interface CatalogState {
   ) => Promise<{ success: boolean; count: number; error?: string }>;
 }
 
+function buildProductBarcodeMap(
+  list: CatalogProduct[],
+  initialMap: Record<string, CatalogProduct> = {}
+): Record<string, CatalogProduct> {
+  const map: Record<string, CatalogProduct> = { ...initialMap };
+  for (const p of list) {
+    if (p.barcode) {
+      map[p.barcode.trim()] = p;
+    }
+    if (p.wholesaleBarcode) {
+      const wb = p.wholesaleBarcode.trim();
+      if (wb && !map[wb]) {
+        map[wb] = p;
+      }
+    }
+    if (Array.isArray(p.additionalBarcodes)) {
+      for (const ab of p.additionalBarcodes) {
+        const trimmed = typeof ab === 'string' ? ab.trim() : '';
+        if (trimmed && !map[trimmed]) {
+          map[trimmed] = p;
+        }
+      }
+    }
+  }
+  return map;
+}
+
 export const useCatalogStore = create<CatalogState>()(
   persist(
     (set, get) => ({
@@ -35,27 +62,10 @@ export const useCatalogStore = create<CatalogState>()(
       isLoading: false,
 
       setProducts: list => {
-        const map = { ...get().productsByBarcode };
-        for (const p of list) {
-          if (p.barcode) {
-            map[p.barcode.trim()] = p;
-          }
-          if (p.wholesaleBarcode) {
-            const wb = p.wholesaleBarcode.trim();
-            if (wb && !map[wb]) {
-              map[wb] = p;
-            }
-          }
-          if (Array.isArray(p.additionalBarcodes)) {
-            for (const ab of p.additionalBarcodes) {
-              const trimmed = typeof ab === 'string' ? ab.trim() : '';
-              if (trimmed && !map[trimmed]) {
-                map[trimmed] = p;
-              }
-            }
-          }
-        }
-        set({ productsByBarcode: map, lastUpdated: new Date().toISOString() });
+        set({
+          productsByBarcode: buildProductBarcodeMap(list, get().productsByBarcode),
+          lastUpdated: new Date().toISOString(),
+        });
       },
 
       findProduct: barcode => {
@@ -78,14 +88,16 @@ export const useCatalogStore = create<CatalogState>()(
             'x-device-token': apiToken.trim(),
           };
           const allProducts: CatalogProduct[] = [];
+          const allDeletedIds = new Set<string>();
+          const allDeletedBarcodes = new Set<string>();
           let nextSince = '';
           let nextLastId: string | number | undefined = undefined;
           const MAX_PAGES = 100;
 
           for (let page = 0; page < MAX_PAGES; page++) {
             const params = new URLSearchParams({ limit: '2000' });
-            if (page > 0 && nextSince) {
-              params.set('since', nextSince);
+            if (page > 0) {
+              if (nextSince) params.set('since', nextSince);
               if (nextLastId !== undefined && nextLastId !== null && nextLastId !== 0) {
                 params.set('last_id', String(nextLastId));
               }
@@ -106,7 +118,13 @@ export const useCatalogStore = create<CatalogState>()(
               hasMore?: boolean;
               nextCursor?: { since?: string; lastId?: string | number };
               products?: CatalogProduct[];
-              data?: { products?: CatalogProduct[] };
+              deletedIds?: Array<string | number>;
+              deletedBarcodes?: string[];
+              data?: {
+                products?: CatalogProduct[];
+                deletedIds?: Array<string | number>;
+                deletedBarcodes?: string[];
+              };
             } | null;
 
             const pageProducts = Array.isArray(body?.data?.products)
@@ -116,21 +134,46 @@ export const useCatalogStore = create<CatalogState>()(
                 : [];
             allProducts.push(...pageProducts);
 
+            const pageDeletedIds = Array.isArray(body?.data?.deletedIds)
+              ? body.data.deletedIds
+              : Array.isArray(body?.deletedIds)
+                ? body.deletedIds
+                : [];
+            pageDeletedIds.forEach(id => allDeletedIds.add(String(id)));
+
+            const pageDeletedBarcodes = Array.isArray(body?.data?.deletedBarcodes)
+              ? body.data.deletedBarcodes
+              : Array.isArray(body?.deletedBarcodes)
+                ? body.deletedBarcodes
+                : [];
+            pageDeletedBarcodes.forEach(bc => {
+              if (typeof bc === 'string' && bc.trim()) allDeletedBarcodes.add(bc.trim());
+            });
+
             const cursor = body?.nextCursor;
+            const cursorSince = typeof cursor?.since === 'string' ? cursor.since : '';
             if (
               body?.hasMore !== true ||
               !cursor ||
-              typeof cursor.since !== 'string' ||
-              (cursor.since === nextSince && String(cursor.lastId ?? '') === String(nextLastId ?? ''))
+              (cursorSince === nextSince &&
+                String(cursor.lastId ?? '') === String(nextLastId ?? ''))
             ) {
               break;
             }
-            nextSince = cursor.since;
+            nextSince = cursorSince;
             nextLastId = cursor.lastId;
           }
 
-          get().setProducts(allProducts);
-          set({ isLoading: false });
+          // Full catalog pull replaces stale products outright so deleted/archived items are purged
+          const nextMap = buildProductBarcodeMap(allProducts, {});
+          if (allDeletedIds.size > 0 || allDeletedBarcodes.size > 0) {
+            for (const [bc, prod] of Object.entries(nextMap)) {
+              if (allDeletedIds.has(String(prod.id)) || allDeletedBarcodes.has(bc)) {
+                delete nextMap[bc];
+              }
+            }
+          }
+          set({ productsByBarcode: nextMap, lastUpdated: new Date().toISOString(), isLoading: false });
           return { success: true, count: allProducts.length };
         } catch (err: unknown) {
           set({ isLoading: false });

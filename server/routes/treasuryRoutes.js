@@ -15,6 +15,8 @@ const {
 const { logAudit } = require('../services/auditService');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+const { getNowAlgiersStamp } = require('../utils/time');
+const { getTodayAlgiers } = require('../services/profitService');
 
 let io;
 function setIo(socketIo) {
@@ -357,7 +359,7 @@ router.post(
     const seen = idem.find(idempotencyKey);
     if (seen) return res.json({ success: true, duplicate: true, asset: null });
 
-    const effectiveDate = date || new Date().toISOString().split('T')[0];
+    const effectiveDate = date || getTodayAlgiers();
 
     const rejected = rejectNonWholeDinars(res, {
       ...(writeOffAmount !== undefined ? { writeOffAmount } : {}),
@@ -670,13 +672,22 @@ router.post(
     db.transaction(() => {
       db.prepare(
         `
-        INSERT OR REPLACE INTO loans (
+        INSERT INTO loans (
           id, employeeName, issueDate,
           totalAmount, totalAmountCents,
           paidAmount, paidAmountCents,
           status, notes
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          employeeName = excluded.employeeName,
+          issueDate = excluded.issueDate,
+          totalAmount = excluded.totalAmount,
+          totalAmountCents = excluded.totalAmountCents,
+          paidAmount = excluded.paidAmount,
+          paidAmountCents = excluded.paidAmountCents,
+          status = excluded.status,
+          notes = excluded.notes
       `
       ).run(
         loan.id,
@@ -858,8 +869,7 @@ router.post(
       updatedLoan = db.prepare('SELECT * FROM loans WHERE id = ?').get(id);
 
       const docId = newDoc?.id || `DOC-LPAY-${payment.id || Date.now()}`;
-      const docDate =
-        newDoc?.date || payment.date || new Date().toISOString().replace('T', ' ').substring(0, 16);
+      const docDate = newDoc?.date || payment.date || getNowAlgiersStamp();
       const docAmount = newDoc?.amount ?? numAmount;
       const docAmountCents = toCents(docAmount);
 

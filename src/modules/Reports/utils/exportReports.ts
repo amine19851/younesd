@@ -28,7 +28,7 @@ export function sanitizeExcelCell(val: unknown): string | number {
     return Number.isFinite(val) ? val : 0;
   }
   const str = String(val);
-  if (/^[=+\-@\t\r\n|]/.test(str)) {
+  if (/^\s*[=+\-@\t\r\n|]/.test(str)) {
     return `'${str}`;
   }
   return str;
