@@ -4,13 +4,18 @@ import { X, Sparkles, Plus, Trash2, Loader2, Upload, AlertTriangle, Camera } fro
 import { notify } from '../../../shared/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useStore, type AppState } from '../../../store/useStore';
-import type { Product } from '../../../shared/types';
+import type { Product, ProductPackTier } from '../../../shared/types';
 import { ProductsAPI, AiAPI } from '../../../api/client';
 import { UnifiedCameraCapture } from '../../../shared/components/ocr/UnifiedCameraCapture';
 import { stripBase64Prefix } from '../../../shared/utils/imageOptimizer';
 import { uuid } from '../../../lib/uuid';
 import { toCents } from '../../../core/financial/money';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import {
+  getAdditionalBarcodes as getProductAdditionalBarcodes,
+  getPackTiers as getProductPackTiers,
+  getAllProductBarcodes,
+} from '../../../shared/utils/scaleBarcode';
 import {
   compressImageFile,
   getBase64SizeInBytes,
@@ -19,6 +24,8 @@ import {
 
 type ProductMetadata = Record<string, unknown> & {
   additionalBarcodes?: string[];
+  packTiers?: ProductPackTier[];
+  taxRatePct?: number;
   isComposite?: boolean;
   components?: Array<{ productId: string | number; quantity: number }>;
 };
@@ -26,6 +33,8 @@ type ProductFormData = {
   name: string;
   barcode: string;
   additionalBarcodes: string[];
+  packTiers: ProductPackTier[];
+  taxRatePct: string;
   category: string;
   unitType: string;
   unitsPerPack: number;
@@ -51,13 +60,6 @@ const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
     return metadata as ProductMetadata;
   }
   return {};
-};
-
-const getAdditionalBarcodes = (metadata: Product['metadata']): string[] => {
-  const additionalBarcodes = toProductMetadata(metadata).additionalBarcodes;
-  return Array.isArray(additionalBarcodes)
-    ? additionalBarcodes.filter((barcode): barcode is string => typeof barcode === 'string')
-    : [];
 };
 
 import { PRODUCT_CATEGORIES } from '../../../shared/constants/productCategories';
@@ -189,6 +191,8 @@ export function ProductForm({
     name: '',
     barcode: '',
     additionalBarcodes: [] as string[],
+    packTiers: [] as ProductPackTier[],
+    taxRatePct: '',
     category: 'مواد أساسية',
     unitType: 'piece',
     unitsPerPack: 1,
@@ -228,6 +232,12 @@ export function ProductForm({
   }, [isOpen]);
 
   const [newBarcode, setNewBarcode] = useState('');
+  const [newPackTier, setNewPackTier] = useState<{
+    label: string;
+    units: string;
+    barcode: string;
+    unitPrice: string;
+  }>({ label: '', units: '6', barcode: '', unitPrice: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [isCompressingImage, setIsCompressingImage] = useState(false);
@@ -308,11 +318,53 @@ export function ProductForm({
     const clean = barcodeToCheck.trim();
     return products.find(p => {
       if (currentId && String(p.id) === String(currentId)) return false;
-      if (p.barcode && p.barcode.trim() === clean) return true;
-      if (p.wholesaleBarcode && p.wholesaleBarcode.trim() === clean) return true;
-      const addl = getAdditionalBarcodes(p.metadata);
-      return addl.some(b => b.trim() === clean);
+      return getAllProductBarcodes(p).includes(clean);
     });
+  };
+
+  const addPackTier = () => {
+    const cleanBc = newPackTier.barcode.trim();
+    const units = Math.round(Number(newPackTier.units));
+    const unitPriceNum = newPackTier.unitPrice.trim() ? Number(newPackTier.unitPrice) : undefined;
+    if (!cleanBc) {
+      notify.warning('يرجى إدخال باركود الوحدة/العبوة');
+      return;
+    }
+    if (!Number.isFinite(units) || units <= 1) {
+      notify.warning('عدد الوحدات في العبوة يجب أن يكون أكبر من 1');
+      return;
+    }
+    if (
+      cleanBc === formData.barcode.trim() ||
+      cleanBc === formData.wholesaleBarcode.trim() ||
+      formData.additionalBarcodes.includes(cleanBc) ||
+      formData.packTiers.some(t => t.barcode === cleanBc)
+    ) {
+      notify.warning('هذا الباركود مستخدم بالفعل ضمن نفس المنتج.');
+      return;
+    }
+    const conflict = findConflictingProduct(cleanBc, productId);
+    if (conflict) {
+      notify.error(`باركود العبوة "${cleanBc}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+      return;
+    }
+    const tier: ProductPackTier = {
+      barcode: cleanBc,
+      label: newPackTier.label.trim() || `عبوة ×${units}`,
+      units,
+      ...(unitPriceNum !== undefined && Number.isFinite(unitPriceNum) && unitPriceNum > 0
+        ? { unitPrice: unitPriceNum, unitPriceCents: toCents(unitPriceNum) }
+        : {}),
+    };
+    setFormData(prev => ({ ...prev, packTiers: [...prev.packTiers, tier] }));
+    setNewPackTier({ label: '', units: '6', barcode: '', unitPrice: '' });
+  };
+
+  const removePackTier = (bc: string) => {
+    setFormData(prev => ({
+      ...prev,
+      packTiers: prev.packTiers.filter(t => t.barcode !== bc),
+    }));
   };
 
   const addBarcode = () => {
@@ -393,7 +445,13 @@ export function ProductForm({
         loadedInitialData = {
           name: p.name,
           barcode: p.barcode || '',
-          additionalBarcodes: getAdditionalBarcodes(p.metadata),
+          additionalBarcodes: getProductAdditionalBarcodes(p),
+          packTiers: getProductPackTiers(p),
+          taxRatePct:
+            toProductMetadata(p.metadata).taxRatePct !== undefined &&
+            toProductMetadata(p.metadata).taxRatePct !== null
+              ? String(toProductMetadata(p.metadata).taxRatePct)
+              : '',
           isComposite: toProductMetadata(p.metadata).isComposite || false,
           components: toProductMetadata(p.metadata).components || [],
           category: p.category,
@@ -420,6 +478,8 @@ export function ProductForm({
           name: '',
           barcode: '',
           additionalBarcodes: [],
+          packTiers: [],
+          taxRatePct: '',
           isComposite: false,
           components: [],
           category: 'مواد أساسية',
@@ -445,6 +505,8 @@ export function ProductForm({
         name: '',
         barcode: '',
         additionalBarcodes: [],
+        packTiers: [],
+        taxRatePct: '',
         isComposite: false,
         components: [],
         category: 'مواد أساسية',
@@ -679,6 +741,15 @@ export function ProductForm({
       }
     }
 
+    for (const tier of formData.packTiers) {
+      const conflict = findConflictingProduct(tier.barcode, productId);
+      if (conflict) {
+        notify.error(`باركود العبوة "${tier.barcode}" مستخدم بالفعل للمنتج: "${conflict.name}"`);
+        setIsSubmitting(false);
+        return;
+      }
+    }
+
     // The frontend block for selling below buy price was removed
     const cPrice = Number(formData.creditPrice || 0);
 
@@ -730,6 +801,11 @@ export function ProductForm({
         metadata: {
           ...toProductMetadata(existing.metadata),
           additionalBarcodes: normalizedFormData.additionalBarcodes,
+          packTiers: normalizedFormData.packTiers,
+          taxRatePct:
+            normalizedFormData.taxRatePct.trim() !== ''
+              ? Math.max(0, Math.min(100, Number(normalizedFormData.taxRatePct) || 0))
+              : undefined,
           isComposite: normalizedFormData.isComposite,
           components: normalizedFormData.components,
         },
@@ -823,6 +899,12 @@ export function ProductForm({
         imageUrl: normalizedFormData.imageUrl || '',
         metadata: {
           additionalBarcodes: normalizedFormData.additionalBarcodes,
+          packTiers: normalizedFormData.packTiers,
+          ...(normalizedFormData.taxRatePct.trim() !== ''
+            ? {
+                taxRatePct: Math.max(0, Math.min(100, Number(normalizedFormData.taxRatePct) || 0)),
+              }
+            : {}),
           isComposite: normalizedFormData.isComposite,
           components: normalizedFormData.components,
         },
@@ -1101,6 +1183,80 @@ export function ProductForm({
                               type="button"
                               onClick={() => removeBarcode(b)}
                               className="text-indigo-400 hover:text-red-500 transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* تعدد وحدات القياس والعبوات الإضافية (Multi-UoM) */}
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <FieldLabel optional>وحدات التعبئة الإضافية (حزمة / علبة / كرتون)</FieldLabel>
+                    <div className="grid grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        value={newPackTier.label}
+                        onChange={e => setNewPackTier(p => ({ ...p, label: e.target.value }))}
+                        placeholder="التسمية (مثال: ربطة 6)"
+                        className="col-span-3 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-400"
+                      />
+                      <input
+                        type="number"
+                        min="2"
+                        value={newPackTier.units}
+                        onChange={e => setNewPackTier(p => ({ ...p, units: e.target.value }))}
+                        placeholder="الوحدات"
+                        title="عدد الحبات داخل هذه العبوة"
+                        className="col-span-2 px-2.5 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-center font-mono text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-400"
+                      />
+                      <input
+                        type="text"
+                        value={newPackTier.barcode}
+                        onChange={e => setNewPackTier(p => ({ ...p, barcode: e.target.value }))}
+                        placeholder="باركود العبوة..."
+                        className="col-span-4 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-400"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={newPackTier.unitPrice}
+                        onChange={e => setNewPackTier(p => ({ ...p, unitPrice: e.target.value }))}
+                        placeholder="سعر الحبة (دج)"
+                        title="سعر الحبة داخل هذه العبوة (اختياري)"
+                        className="col-span-2 px-2 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={addPackTier}
+                        title="إضافة وحدة تعبئة"
+                        className="col-span-1 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 flex items-center justify-center transition-colors"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {formData.packTiers.length > 0 && (
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {formData.packTiers.map(tier => (
+                          <div
+                            key={tier.barcode}
+                            className="flex items-center gap-2 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 px-2.5 py-1.5 rounded-lg text-xs"
+                          >
+                            <span className="font-bold">📦 {tier.label}</span>
+                            <span className="font-mono text-[11px] opacity-80">×{tier.units}</span>
+                            <span className="font-mono text-[11px]">{tier.barcode}</span>
+                            {tier.unitPrice ? (
+                              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                                ({tier.unitPrice} دج/وحدة)
+                              </span>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => removePackTier(tier.barcode)}
+                              className="text-amber-500 hover:text-red-500 transition-colors"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -1472,6 +1628,20 @@ export function ProductForm({
                         onMouseUp={keepNumericSelectionOnMouseUp}
                       />
                     </div>
+                  </div>
+                  <div>
+                    <FieldLabel optional>نسبة الضريبة المخصصة للمنتج (% TVA)</FieldLabel>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      placeholder="افتراضي (إعدادات المتجر)"
+                      value={formData.taxRatePct}
+                      onChange={e => setFormData({ ...formData, taxRatePct: e.target.value })}
+                      className="w-full max-w-xs px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono text-slate-800 dark:text-slate-100"
+                      dir="ltr"
+                    />
                   </div>
                 </div>
 

@@ -138,9 +138,135 @@ function parseScaleBarcodeWithDb(db, rawBarcode) {
   };
 }
 
+function safeParseMeta(rawMeta) {
+  if (!rawMeta) return {};
+  if (typeof rawMeta === 'object' && !Array.isArray(rawMeta)) return rawMeta;
+  if (typeof rawMeta === 'string') {
+    try {
+      const parsed = JSON.parse(rawMeta);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function buildPackMatch(product, packBarcode, packInfo) {
+  const units = Math.max(1, Math.round(Number(packInfo.units) || 1));
+  const label = packInfo.label || (units > 1 ? `كرتون ×${units}` : 'سعر الجملة');
+  return {
+    product,
+    qty: units,
+    isScale: false,
+    matchedTier: packInfo.matchedTier,
+    packParsed: {
+      qty: units,
+      isWholesale: Boolean(packInfo.isWholesale),
+      packLabel: label,
+      packUnits: units,
+      packBarcode,
+      ...(packInfo.customPrice !== undefined ? { customPrice: packInfo.customPrice } : {}),
+    },
+  };
+}
+
+/**
+ * Unified product/scale/pack barcode resolver shared between desktop LAN phone routes
+ * and mobile live-scan endpoints.
+ */
+function resolveScannedProductWithDb(db, rawBarcode) {
+  const clean = String(rawBarcode || '').trim();
+  if (!db || !clean) return null;
+
+  const byPrimary = db
+    .prepare(
+      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND barcode = ? LIMIT 1"
+    )
+    .get(clean);
+  if (byPrimary) {
+    return { product: byPrimary, qty: 1, isScale: false, matchedTier: 'retail' };
+  }
+
+  // Fallback to packTiers / additionalBarcodes in metadata
+  const candidates = db
+    .prepare(
+      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 15"
+    )
+    .all(`%"${clean}"%`);
+  for (const cand of candidates) {
+    const meta = safeParseMeta(cand.metadata);
+    if (Array.isArray(meta.packTiers)) {
+      const tier = meta.packTiers.find(
+        t => t && typeof t.barcode === 'string' && t.barcode.trim() === clean && Number(t.units) > 0
+      );
+      if (tier) {
+        const unitPrice =
+          typeof tier.unitPriceCents === 'number' && tier.unitPriceCents > 0
+            ? tier.unitPriceCents / 100
+            : typeof tier.unitPrice === 'number' && tier.unitPrice > 0
+              ? tier.unitPrice
+              : undefined;
+        return buildPackMatch(cand, clean, {
+          matchedTier: 'pack',
+          units: tier.units,
+          label: tier.label || `عبوة ×${Math.round(Number(tier.units))}`,
+          isWholesale: false,
+          customPrice: unitPrice,
+        });
+      }
+    }
+    if (Array.isArray(meta.additionalBarcodes) && meta.additionalBarcodes.includes(clean)) {
+      return { product: cand, qty: 1, isScale: false, matchedTier: 'retail' };
+    }
+  }
+
+  const byWholesale = db
+    .prepare(
+      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND wholesaleBarcode = ? LIMIT 1"
+    )
+    .get(clean);
+  if (byWholesale) {
+    const units =
+      Number.isFinite(Number(byWholesale.unitsPerPack)) && Number(byWholesale.unitsPerPack) > 1
+        ? Math.round(Number(byWholesale.unitsPerPack))
+        : 1;
+    const hasWholesalePrice =
+      (Number(byWholesale.wholesalePriceCents) || 0) > 0 ||
+      (Number(byWholesale.wholesalePrice) || 0) > 0;
+    if (units <= 1 && !hasWholesalePrice) {
+      return { product: byWholesale, qty: 1, isScale: false, matchedTier: 'retail' };
+    }
+    return buildPackMatch(byWholesale, clean, {
+      matchedTier: 'wholesale',
+      units,
+      isWholesale: hasWholesalePrice,
+    });
+  }
+
+  const scaleMatch = parseScaleBarcodeWithDb(db, clean);
+  if (scaleMatch?.product) {
+    return {
+      product: scaleMatch.product,
+      qty: scaleMatch.qty,
+      isScale: true,
+      totalPrice: scaleMatch.totalPrice,
+      scaleParsed: {
+        qty: scaleMatch.qty,
+        totalPrice: scaleMatch.totalPrice,
+        isScale: true,
+        barcode: clean,
+      },
+    };
+  }
+
+  return null;
+}
+
 module.exports = {
   calculateEan13Checksum,
   validateEan13Checksum,
   getScaleSettings,
   parseScaleBarcodeWithDb,
+  resolveScannedProductWithDb,
 };

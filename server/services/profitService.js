@@ -241,12 +241,17 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
     }
 
     // Add accrual-based credit markup fee recorded on sale details so net profit matches Ledger
+    // and exclude collected TVA tax from net profit revenue
     if (!Array.isArray(details) && details) {
       const markupCents =
         readJsonMoneyCents(details, 'markupAmountCents', 'markupAmount') ||
         readJsonMoneyCents(details, 'creditMarkupCents', 'creditMarkup');
       if (markupCents > 0) {
         totalSaleRevenueCents += markupCents;
+      }
+      const taxCents = readJsonMoneyCents(details, 'taxAmountCents', 'taxAmount');
+      if (taxCents > 0) {
+        totalSaleRevenueCents = Math.max(0, totalSaleRevenueCents - taxCents);
       }
     }
   }
@@ -318,6 +323,11 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
           ? row.amountCents
           : toCents(row.amount || 0)
       );
+    }
+
+    const retTaxCents = readJsonMoneyCents(details, 'taxAmountCents', 'taxAmount');
+    if (retTaxCents > 0) {
+      rowRefundCents = Math.max(0, rowRefundCents - Math.abs(retTaxCents));
     }
 
     totalReturnRefundCents += rowRefundCents;

@@ -36,6 +36,15 @@ export interface AppSettings {
   // Backup & Sync
   autoBackupLocal: boolean;
   autoSyncCloud: boolean;
+  offsiteBackupDir: string;
+  offsiteEncryptionEnabled: boolean;
+  offsiteEncryptionPassword: string;
+  cloudBackupProvider: 'none' | 's3' | string;
+  cloudBackupEndpoint: string;
+  cloudBackupBucket: string;
+  cloudBackupRegion: string;
+  cloudBackupAccessKey: string;
+  cloudBackupSecretKey: string;
 
   // Shifts, RBAC & Stock
   requirePinForVoid: boolean;
@@ -46,7 +55,15 @@ export interface AppSettings {
 
   // Pricing & Taxes
   taxPercent: number;
+  tvaEnabled: boolean;
+  tvaMode: 'inclusive' | 'exclusive';
   creditMarkupPct: number;
+
+  // Loyalty Program
+  loyaltyEnabled: boolean;
+  loyaltyEarnDzdPerPoint: number;
+  loyaltyRedeemDzdPerPoint: number;
+  loyaltyMinRedeemPoints: number;
 
   // AI & OCR
   geminiApiKey: string;
@@ -78,13 +95,28 @@ export const DEFAULT_SETTINGS: AppSettings = {
   arabicRasterMode: false,
   autoBackupLocal: true,
   autoSyncCloud: false,
+  offsiteBackupDir: '',
+  offsiteEncryptionEnabled: false,
+  offsiteEncryptionPassword: '',
+  cloudBackupProvider: 'none',
+  cloudBackupEndpoint: '',
+  cloudBackupBucket: '',
+  cloudBackupRegion: 'auto',
+  cloudBackupAccessKey: '',
+  cloudBackupSecretKey: '',
   requirePinForVoid: false,
   enforceShiftBalance: false,
   enforceOpenShift: false,
   allowNegativeStock: true, // matches initial Zustand state
   lockDate: '',
   taxPercent: 0,
+  tvaEnabled: false,
+  tvaMode: 'inclusive',
   creditMarkupPct: 5,
+  loyaltyEnabled: true,
+  loyaltyEarnDzdPerPoint: 100,
+  loyaltyRedeemDzdPerPoint: 1,
+  loyaltyMinRedeemPoints: 10,
   defaultMinStock: 5,
   barcodeSound: true,
   showLogoOnInvoice: false,
@@ -136,6 +168,11 @@ const STRING_KEYS: Array<keyof AppSettings> = [
   'geminiModel',
   'scaleWeightPrefixes',
   'scalePricePrefixes',
+  'offsiteBackupDir',
+  'cloudBackupProvider',
+  'cloudBackupEndpoint',
+  'cloudBackupBucket',
+  'cloudBackupRegion',
 ];
 
 export const ALLOWLISTED_KEYS = new Set([
@@ -168,12 +205,27 @@ export const ALLOWLISTED_KEYS = new Set([
   'storeFooter',
   'autoBackupLocal',
   'autoSyncCloud',
+  'offsiteBackupDir',
+  'offsiteEncryptionEnabled',
+  'offsiteEncryptionPassword',
+  'cloudBackupProvider',
+  'cloudBackupEndpoint',
+  'cloudBackupBucket',
+  'cloudBackupRegion',
+  'cloudBackupAccessKey',
+  'cloudBackupSecretKey',
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
   'geminiApiKey',
   'geminiModel',
   'geminiTemperature',
+  'tvaEnabled',
+  'tvaMode',
+  'loyaltyEnabled',
+  'loyaltyEarnDzdPerPoint',
+  'loyaltyRedeemDzdPerPoint',
+  'loyaltyMinRedeemPoints',
 ]);
 
 const BOOLEAN_KEYS = new Set([
@@ -185,12 +237,15 @@ const BOOLEAN_KEYS = new Set([
   'importRoundTo5',
   'autoBackupLocal',
   'autoSyncCloud',
+  'offsiteEncryptionEnabled',
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
   'allowNegativeStock',
   'showLogoOnInvoice',
   'barcodeSound',
+  'loyaltyEnabled',
+  'tvaEnabled',
 ]);
 
 const NUMBER_KEYS = new Set([
@@ -199,6 +254,9 @@ const NUMBER_KEYS = new Set([
   'printerPort',
   'defaultMinStock',
   'geminiTemperature',
+  'loyaltyEarnDzdPerPoint',
+  'loyaltyRedeemDzdPerPoint',
+  'loyaltyMinRedeemPoints',
 ]);
 
 export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {
@@ -223,6 +281,9 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
   }
   // Never retain secret API keys inside browser client state
   result.geminiApiKey = '';
+  result.offsiteEncryptionPassword = '';
+  result.cloudBackupAccessKey = '';
+  result.cloudBackupSecretKey = '';
   for (const key of NUMBER_KEYS) {
     result[key] = parseNumber(raw[key], DEFAULT_SETTINGS[key] as number);
   }
@@ -239,6 +300,13 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
   result.printMode = VALID_PRINT_MODES.has(rawPrintMode)
     ? (rawPrintMode as AppSettings['printMode'])
     : DEFAULT_SETTINGS.printMode;
+
+  result.tvaMode =
+    String(raw.tvaMode || '')
+      .trim()
+      .toLowerCase() === 'exclusive'
+      ? 'exclusive'
+      : 'inclusive';
 
   return result;
 }

@@ -1,10 +1,16 @@
-import type { Product } from '../types';
+import type { Product, ProductPackTier } from '../types';
 
 export interface ParsedScaleBarcodeResult {
   product: Product;
   qty: number;
   isScale: boolean;
   totalPrice?: number;
+  matchedTier?: 'retail' | 'wholesale' | 'pack';
+  isWholesale?: boolean;
+  packLabel?: string;
+  packUnits?: number;
+  packBarcode?: string;
+  customPrice?: number;
 }
 
 export interface ParseBarcodeOptions {
@@ -15,15 +21,19 @@ export interface ParseBarcodeOptions {
 
 type ProductMetadata = Record<string, unknown> & {
   additionalBarcodes?: string[];
+  packTiers?: ProductPackTier[];
   scaleBarcodeType?: 'weight' | 'price';
 };
 
 function toProductMetadata(metadata: unknown): ProductMetadata {
   if (!metadata) return {};
-  if (typeof metadata === 'object') return metadata as ProductMetadata;
+  if (typeof metadata === 'object' && !Array.isArray(metadata)) return metadata as ProductMetadata;
   if (typeof metadata === 'string') {
     try {
-      return JSON.parse(metadata) as ProductMetadata;
+      const parsed: unknown = JSON.parse(metadata);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as ProductMetadata)
+        : {};
     } catch {
       return {};
     }
@@ -31,11 +41,47 @@ function toProductMetadata(metadata: unknown): ProductMetadata {
   return {};
 }
 
-function getAdditionalBarcodes(product: Product): string[] {
+export function getAdditionalBarcodes(product: Product): string[] {
   const additional = toProductMetadata(product.metadata).additionalBarcodes;
   return Array.isArray(additional)
-    ? additional.filter((b): b is string => typeof b === 'string')
+    ? additional.filter((b): b is string => typeof b === 'string' && b.trim().length > 0)
     : [];
+}
+
+export function getPackTiers(product: Product): ProductPackTier[] {
+  const raw = toProductMetadata(product.metadata).packTiers;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((t): t is ProductPackTier => {
+      if (!t || typeof t !== 'object') return false;
+      const bc = typeof t.barcode === 'string' ? t.barcode.trim() : '';
+      const units = Number(t.units);
+      return bc.length > 0 && Number.isFinite(units) && units > 0;
+    })
+    .map(t => ({
+      barcode: t.barcode.trim(),
+      label: typeof t.label === 'string' && t.label.trim() ? t.label.trim() : `عبوة ×${t.units}`,
+      units: Math.round(Number(t.units)),
+      ...(typeof t.unitPrice === 'number' && Number.isFinite(t.unitPrice)
+        ? { unitPrice: t.unitPrice }
+        : {}),
+      ...(typeof t.unitPriceCents === 'number' && Number.isFinite(t.unitPriceCents)
+        ? { unitPriceCents: t.unitPriceCents }
+        : {}),
+    }));
+}
+
+export function getAllProductBarcodes(product: Product): string[] {
+  const seen = new Set<string>();
+  const add = (val?: string | null) => {
+    const trimmed = typeof val === 'string' ? val.trim() : '';
+    if (trimmed) seen.add(trimmed);
+  };
+  add(product.barcode);
+  add(product.wholesaleBarcode);
+  getAdditionalBarcodes(product).forEach(add);
+  getPackTiers(product).forEach(t => add(t.barcode));
+  return Array.from(seen);
 }
 
 /**
@@ -99,16 +145,58 @@ export function parseBarcodeOrScale(
   if (!scannedCode || typeof scannedCode !== 'string') return null;
   const cleanCode = scannedCode.trim();
 
-  // 1. Direct barcode match (standard barcode, wholesale barcode, additional barcodes)
-  const directMatch = products.find((p: Product) => {
+  // 1. Direct barcode match: primary retail, additional aliases, structured pack tiers, or wholesale carton
+  const primaryOrAdditionalMatch = products.find((p: Product) => {
     const additional = getAdditionalBarcodes(p);
-    return (
-      p.barcode === cleanCode || p.wholesaleBarcode === cleanCode || additional.includes(cleanCode)
-    );
+    return p.barcode === cleanCode || additional.includes(cleanCode);
   });
+  if (primaryOrAdditionalMatch) {
+    return { product: primaryOrAdditionalMatch, qty: 1, isScale: false };
+  }
 
-  if (directMatch) {
-    return { product: directMatch, qty: 1, isScale: false };
+  for (const p of products) {
+    const packTier = getPackTiers(p).find(t => t.barcode === cleanCode);
+    if (packTier) {
+      const tierUnitPrice =
+        typeof packTier.unitPriceCents === 'number' && packTier.unitPriceCents > 0
+          ? packTier.unitPriceCents / 100
+          : typeof packTier.unitPrice === 'number' && packTier.unitPrice > 0
+            ? packTier.unitPrice
+            : undefined;
+      return {
+        product: p,
+        qty: packTier.units,
+        isScale: false,
+        matchedTier: 'pack',
+        packLabel: packTier.label,
+        packUnits: packTier.units,
+        packBarcode: cleanCode,
+        ...(tierUnitPrice !== undefined ? { customPrice: tierUnitPrice } : {}),
+      };
+    }
+
+    if (p.wholesaleBarcode && p.wholesaleBarcode.trim() === cleanCode) {
+      const units =
+        Number.isFinite(Number(p.unitsPerPack)) && Number(p.unitsPerPack) > 1
+          ? Math.round(Number(p.unitsPerPack))
+          : 1;
+      const hasWholesalePrice =
+        (typeof p.wholesalePrice === 'number' && p.wholesalePrice > 0) ||
+        (typeof p.wholesalePriceCents === 'number' && p.wholesalePriceCents > 0);
+      if (units <= 1 && !hasWholesalePrice) {
+        return { product: p, qty: 1, isScale: false };
+      }
+      return {
+        product: p,
+        qty: units,
+        isScale: false,
+        matchedTier: 'wholesale',
+        isWholesale: hasWholesalePrice,
+        packUnits: units,
+        packLabel: units > 1 ? `كرتون ×${units}` : 'سعر الجملة',
+        packBarcode: cleanCode,
+      };
+    }
   }
 
   const weightPrefixes = options?.weightPrefixes?.length

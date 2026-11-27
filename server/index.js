@@ -142,6 +142,11 @@ const posRoutes = require('./routes/posRoutes');
 posRoutes.setIo(io);
 app.use('/api', posRoutes.router);
 
+// Loyalty & Promotions routes
+const loyaltyPromoRoutes = require('./routes/loyaltyPromoRoutes');
+loyaltyPromoRoutes.setIo(io);
+app.use('/api', loyaltyPromoRoutes.router);
+
 // System routes (settings, system doctor, network, backup)
 const systemRoutes = require('./routes/systemRoutes');
 systemRoutes.setIo(io);

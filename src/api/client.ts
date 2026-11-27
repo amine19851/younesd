@@ -235,6 +235,16 @@ export const PosAPI = {
     apiFetch<unknown>('/api/phone/barcode', { method: 'POST', body: JSON.stringify({ barcode }) }),
 };
 
+export {
+  LoyaltyAPI,
+  PromotionsAPI,
+  type LoyaltyPolicy,
+  type TaxPolicy,
+  type LoyaltyLedgerEntry,
+  type Promotion,
+  type AppliedPromotion,
+} from './loyaltyPromoApi';
+
 export const ReturnsAPI = {
   submitReturn: (payload: Record<string, unknown>) =>
     apiFetch<unknown>('/api/returns', { method: 'POST', body: JSON.stringify(payload) }),
@@ -569,6 +579,11 @@ export type BackupStatus = {
   lastOffsiteError: string | null;
   lastOffsiteErrorAt: string | null;
   offsiteConfigured: boolean;
+  offsiteDirConfigured?: boolean;
+  offsiteEncryptionActive?: boolean;
+  cloudConfigured?: boolean;
+  lastCloudSyncAt?: string | null;
+  lastCloudError?: string | null;
   localAgeHours: number | null;
   offsiteAgeHours: number | null;
   localStale: boolean;
@@ -614,6 +629,15 @@ export const SystemAPI = {
       retries: 0,
       timeoutMs: 30000,
     }),
+  syncOffsiteBackup: () =>
+    apiFetch<{ success: boolean; file?: string; status?: BackupStatus; message?: string }>(
+      '/api/system/sync-offsite-backup',
+      {
+        method: 'POST',
+        retries: 0,
+        timeoutMs: 45000,
+      }
+    ),
 };
 
 export type SaveSettingsResponse = {

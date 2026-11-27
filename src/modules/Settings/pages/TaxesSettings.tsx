@@ -35,6 +35,9 @@ export default function TaxesSettings() {
   const [form, setForm] = useState({
     currency: (settings.currency as string) || 'د.ج',
     taxPercent: String(settings.taxPercent ?? 0),
+    tvaEnabled: Boolean(settings.tvaEnabled),
+    tvaMode: (settings.tvaMode === 'exclusive' ? 'exclusive' : 'inclusive') as
+      'inclusive' | 'exclusive',
     creditMarkupPct: String(settings.creditMarkupPct ?? 5),
     invoiceFooter: (settings.invoiceFooter as string) || '',
   });
@@ -78,6 +81,8 @@ export default function TaxesSettings() {
     const res = await saveSettings({
       currency: form.currency,
       taxPercent: Number(form.taxPercent),
+      tvaEnabled: form.tvaEnabled,
+      tvaMode: form.tvaMode,
       creditMarkupPct: Number(form.creditMarkupPct),
       invoiceFooter: form.invoiceFooter,
     });
@@ -87,6 +92,9 @@ export default function TaxesSettings() {
       setForm({
         currency: (settings.currency as string) || 'د.ج',
         taxPercent: String(settings.taxPercent ?? 0),
+        tvaEnabled: Boolean(settings.tvaEnabled),
+        tvaMode: (settings.tvaMode === 'exclusive' ? 'exclusive' : 'inclusive') as
+          'inclusive' | 'exclusive',
         creditMarkupPct: String(settings.creditMarkupPct ?? 5),
         invoiceFooter: (settings.invoiceFooter as string) || '',
       });
@@ -170,41 +178,93 @@ export default function TaxesSettings() {
               </div>
             </div>
 
-            {/* Tax Percent */}
-            <div>
-              <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-2 flex items-center gap-2">
-                <Percent className="w-4 h-4 text-slate-400" />
-                <span>نسبة الضريبة المضافة (%)</span>
-                <span className="text-xs text-slate-400 font-normal">
-                  (غير مفعلة في احتساب المبيعات حالياً — نظام 0% TVA)
-                </span>
-              </label>
-              <input
-                type="number"
-                data-testid="tax-percent-input"
-                min="0"
-                max="100"
-                step="0.01"
-                value={form.taxPercent}
-                onChange={e => {
-                  const val = e.target.value;
-                  setForm(prev => ({ ...prev, taxPercent: val }));
-                  if (errors.taxPercent) {
-                    setErrors(prev => ({ ...prev, taxPercent: undefined }));
-                  }
-                }}
-                className={`w-full bg-slate-50 dark:bg-slate-800 border rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 transition-colors max-w-xs ${
-                  errors.taxPercent
-                    ? 'border-red-400 focus:ring-red-500/50 focus:border-red-500'
-                    : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500/50 focus:border-indigo-500'
-                } text-slate-800 dark:text-slate-100`}
-                dir="ltr"
-              />
-              {errors.taxPercent && (
-                <p className="text-xs text-red-600 dark:text-red-400 font-bold mt-1" role="alert">
-                  {errors.taxPercent}
-                </p>
-              )}
+            {/* Tax Percent & Optional TVA Engine */}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5">
+                <div>
+                  <span className="block text-sm font-bold text-slate-800 dark:text-slate-100">
+                    تفعيل احتساب ضريبة القيمة المضافة (TVA)
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {form.tvaEnabled
+                      ? 'مفعّل: يتم احتساب وتسجيل الضريبة في الدفتر المحاسبي وتفاصيل الفاتورة.'
+                      : 'معطّل افتراضياً (نظام 0% TVA دون تأثير على التسعير الحالي).'}
+                  </span>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    data-testid="tva-enabled-toggle"
+                    checked={form.tvaEnabled}
+                    onChange={e => setForm(prev => ({ ...prev, tvaEnabled: e.target.checked }))}
+                    className="w-4 h-4 accent-indigo-600 rounded"
+                  />
+                  <span>{form.tvaEnabled ? 'مفعّل' : 'غير مفعّل'}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-2 flex items-center gap-2">
+                    <Percent className="w-4 h-4 text-slate-400" />
+                    <span>نسبة الضريبة المضافة (%)</span>
+                    <span className="text-xs text-slate-400 font-normal">
+                      {form.tvaEnabled ? '(مطبقة على المبيعات)' : '(نظام 0% TVA افتراضياً)'}
+                    </span>
+                  </label>
+                  <input
+                    type="number"
+                    data-testid="tax-percent-input"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    value={form.taxPercent}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setForm(prev => ({ ...prev, taxPercent: val }));
+                      if (errors.taxPercent) {
+                        setErrors(prev => ({ ...prev, taxPercent: undefined }));
+                      }
+                    }}
+                    className={`w-full bg-slate-50 dark:bg-slate-800 border rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 transition-colors max-w-xs ${
+                      errors.taxPercent
+                        ? 'border-red-400 focus:ring-red-500/50 focus:border-red-500'
+                        : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500/50 focus:border-indigo-500'
+                    } text-slate-800 dark:text-slate-100`}
+                    dir="ltr"
+                  />
+                  {errors.taxPercent && (
+                    <p
+                      className="text-xs text-red-600 dark:text-red-400 font-bold mt-1"
+                      role="alert"
+                    >
+                      {errors.taxPercent}
+                    </p>
+                  )}
+                </div>
+
+                {form.tvaEnabled && (
+                  <div>
+                    <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">
+                      طريقة احتساب الضريبة
+                    </label>
+                    <select
+                      data-testid="tva-mode-select"
+                      value={form.tvaMode}
+                      onChange={e =>
+                        setForm(prev => ({
+                          ...prev,
+                          tvaMode: e.target.value === 'exclusive' ? 'exclusive' : 'inclusive',
+                        }))
+                      }
+                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm font-bold text-slate-800 dark:text-slate-100"
+                    >
+                      <option value="inclusive">مشمولة في سعر البيع (TTC)</option>
+                      <option value="exclusive">مضافة فوق سعر البيع (HT + TVA)</option>
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Invoice Footer */}
@@ -281,18 +341,44 @@ export default function TaxesSettings() {
                 className="bg-amber-50/40 dark:bg-slate-800 border border-dashed border-amber-200/80 dark:border-slate-700 rounded-2xl p-5 shadow-sm text-center font-mono space-y-3 text-slate-800 dark:text-slate-100 select-none relative overflow-hidden"
               >
                 <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 border-b border-dashed border-slate-300 dark:border-slate-600 pb-3">
-                  <div className="flex justify-between">
-                    <span>المجموع الفرعي:</span>
-                    <span>1,800.00 {form.currency}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>الضريبة ({form.taxPercent}%):</span>
-                    <span>0.00 {form.currency}</span>
-                  </div>
-                  <div className="flex justify-between font-bold text-sm text-slate-900 dark:text-slate-100 pt-1">
-                    <span>الإجمالي للدفع:</span>
-                    <span>1,800.00 {form.currency}</span>
-                  </div>
+                  {(() => {
+                    const rate = form.tvaEnabled ? Math.max(0, Number(form.taxPercent) || 0) : 0;
+                    const base = 1800;
+                    const tvaAmt =
+                      !form.tvaEnabled || rate <= 0
+                        ? 0
+                        : form.tvaMode === 'exclusive'
+                          ? Math.round((base * rate) / 100)
+                          : Math.round(base - base / (1 + rate / 100));
+                    const netTotal =
+                      form.tvaMode === 'exclusive' && form.tvaEnabled ? base + tvaAmt : base;
+                    return (
+                      <>
+                        <div className="flex justify-between">
+                          <span>المجموع الفرعي:</span>
+                          <span>
+                            {(form.tvaEnabled && form.tvaMode === 'inclusive'
+                              ? base - tvaAmt
+                              : base
+                            ).toFixed(2)}{' '}
+                            {form.currency}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>الضريبة ({form.taxPercent}%):</span>
+                          <span>
+                            {tvaAmt.toFixed(2)} {form.currency}
+                          </span>
+                        </div>
+                        <div className="flex justify-between font-bold text-sm text-slate-900 dark:text-slate-100 pt-1">
+                          <span>الإجمالي للدفع:</span>
+                          <span>
+                            {netTotal.toFixed(2)} {form.currency}
+                          </span>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div className="text-xs text-slate-700 dark:text-slate-200 font-medium py-1 px-2 leading-relaxed bg-white/70 dark:bg-slate-900/60 rounded-lg border border-amber-100 dark:border-slate-700">

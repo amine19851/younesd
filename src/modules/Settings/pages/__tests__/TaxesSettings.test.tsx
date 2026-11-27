@@ -128,4 +128,28 @@ describe('TaxesSettings', () => {
     expect(screen.getByText('يجب أن تكون نسبة الضريبة بين 0 و 100%')).toBeInTheDocument();
     expect(saveSpy).not.toHaveBeenCalled();
   });
+
+  it('allows toggling optional TVA engine (inclusive vs exclusive) and previews live tax', async () => {
+    const saveSpy = vi.fn().mockResolvedValue({ success: true });
+    useStore.setState({ saveSettings: saveSpy });
+
+    render(<TaxesSettings />);
+
+    fireEvent.click(screen.getByTestId('tva-enabled-toggle'));
+    fireEvent.change(screen.getByTestId('tax-percent-input'), { target: { value: '19' } });
+    fireEvent.change(screen.getByTestId('tva-mode-select'), { target: { value: 'exclusive' } });
+
+    expect(screen.getByTestId('receipt-footer-preview')).toHaveTextContent('342.00');
+
+    fireEvent.click(screen.getByRole('button', { name: /حفظ إعدادات الأسعار والضرائب/i }));
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tvaEnabled: true,
+          tvaMode: 'exclusive',
+          taxPercent: 19,
+        })
+      );
+    });
+  });
 });

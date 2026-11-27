@@ -36,14 +36,16 @@ describe('posRoutes hardening regression checks', () => {
   });
 
   test('returns money math uses integer cents helpers internally', () => {
-    expect(source).toContain('mulCents');
-    expect(source).toContain('refundAmountCents');
-    expect(source).toContain('cogsAmountCents');
-    expect(source).toContain('lineRefundCents');
-    expect(source).toContain('lineCogsCents');
+    const returnsRoutePath = path.join(__dirname, '..', 'routes', 'posReturnsRoutes.js');
+    const returnsSource = fs.readFileSync(returnsRoutePath, 'utf8');
+    expect(returnsSource).toContain('mulCents');
+    expect(returnsSource).toContain('refundAmountCents');
+    expect(returnsSource).toContain('cogsAmountCents');
+    expect(returnsSource).toContain('lineRefundCents');
+    expect(returnsSource).toContain('lineCogsCents');
 
-    expect(source).not.toContain('const lineRefund = returnQty * (saleItem.price || 0);');
-    expect(source).not.toContain('const lineCogs = returnQty * (saleItem.cost || 0);');
+    expect(returnsSource).not.toContain('const lineRefund = returnQty * (saleItem.price || 0);');
+    expect(returnsSource).not.toContain('const lineCogs = returnQty * (saleItem.cost || 0);');
   });
 
   test('checkout guards against card overpayment in split payments', () => {

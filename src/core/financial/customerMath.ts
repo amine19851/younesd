@@ -1,6 +1,12 @@
 import type { Customer } from '../../shared/types';
 import { addMoney, subMoney, roundMoney, moneyGt, toCents, fromCents } from './money';
 
+export interface LoyaltyBalanceOptions {
+  redeemPoints?: number;
+  earnDzdPerPoint?: number;
+  loyaltyEnabled?: boolean;
+}
+
 /**
  * Calculates new customer balances after a transaction
  */
@@ -10,7 +16,8 @@ export function calculateCustomerBalancesAfterSale(
   isReturnMode: boolean, // Kept for backwards compatibility but not strictly needed
   newDebtFromSale: number,
   usedCreditBalance: number,
-  surplusToCredit: number
+  surplusToCredit: number,
+  loyaltyOptions?: LoyaltyBalanceOptions
 ): Customer {
   const cDebt = roundMoney(customer.debt || 0);
   const cCredit = roundMoney(customer.creditBalance || 0);
@@ -23,16 +30,26 @@ export function calculateCustomerBalancesAfterSale(
   const extraCredit = moneyGt(debtReduction, cDebt) ? subMoney(debtReduction, cDebt) : 0;
   const newCreditBalance = Math.max(0, addMoney(subMoney(cCredit, usedCreditBalance), extraCredit));
 
+  const loyaltyEnabled = loyaltyOptions?.loyaltyEnabled !== false;
+  const earnDivisor = Math.max(1, Number(loyaltyOptions?.earnDzdPerPoint) || 100);
+  const redeemedPts = Math.max(0, Math.floor(Number(loyaltyOptions?.redeemPoints) || 0));
+  const earnedOrReversedPts = loyaltyEnabled
+    ? isReturnMode || finalAmount < 0
+      ? -Math.floor(Math.abs(finalAmount) / earnDivisor)
+      : Math.floor(Math.abs(finalAmount) / earnDivisor)
+    : 0;
+  const nextLoyaltyPoints = Math.max(
+    0,
+    (customer.loyaltyPoints || 0) - redeemedPts + earnedOrReversedPts
+  );
+
   return {
     ...customer,
     debt: txDebt,
     currentDebtCents: toCents(txDebt),
     creditBalance: newCreditBalance,
     creditBalanceCents: toCents(newCreditBalance),
-    loyaltyPoints: Math.max(
-      0,
-      (customer.loyaltyPoints || 0) + Math.floor(Math.abs(finalAmount) / 100)
-    ),
+    loyaltyPoints: nextLoyaltyPoints,
     lifetimeValue: addMoney(customer.lifetimeValue || 0, Math.abs(finalAmount)),
   };
 }

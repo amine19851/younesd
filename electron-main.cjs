@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell, session, dialog } = req
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const { spawn, execFileSync } = require('child_process');
 const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
 const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
@@ -326,7 +327,10 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: 'اختر ملف النسخة الاحتياطية لاستعادتها',
       filters: [
-        { name: 'SQLite Database Backup (*.db)', extensions: ['db', 'sqlite', 'sqlite3'] },
+        {
+          name: 'SuperPOS Backup (*.db, *.spbak)',
+          extensions: ['db', 'sqlite', 'sqlite3', 'spbak', 'enc'],
+        },
         { name: 'All Files (*.*)', extensions: ['*'] },
       ],
       properties: ['openFile'],
@@ -335,7 +339,17 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     return filePaths[0];
   });
 
-  ipcMain.handle('database:restore', async (event, backupFilePath) => {
+  ipcMain.handle('dialog:select-backup-directory', async event => {
+    if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'اختر مجلد حفظ النسخ الاحتياطية الخارجية (USB / سحابة متزامنة / NAS)',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (canceled || !filePaths || filePaths.length === 0) return null;
+    return filePaths[0];
+  });
+
+  ipcMain.handle('database:restore', async (event, backupFilePath, options = {}) => {
     if (!isTrustedIpcSender(event)) throw new Error('Untrusted IPC caller');
     if (!backupFilePath || typeof backupFilePath !== 'string') {
       throw new Error('مسار ملف النسخة الاحتياطية غير صالح');
@@ -344,169 +358,218 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       throw new Error('ملف النسخة الاحتياطية المحدد غير موجود');
     }
 
-    // Verify backup integrity with the bundled Node + server better-sqlite3 before touching live DB
-    verifySqliteFileWithNode(backupFilePath, { checkForeignKeys: true });
+    const { serverDir: resolvedServerDir } = resolveNodeAndServerPaths();
+    const { isEncryptedBackupFile, decryptBackupFile } = require(
+      path.join(resolvedServerDir, 'services', 'backupCrypto.js')
+    );
 
-    // Stop backend server
-    await stopBackendGracefully();
+    const passphrase = typeof options?.passphrase === 'string' ? options.passphrase : '';
+    const isEncrypted = await isEncryptedBackupFile(backupFilePath);
+    let decryptedTempPath = null;
+    let effectiveBackupPath = backupFilePath;
 
-    const serverDir = path.join(__dirname, 'server');
-    const userDataDir = path.join(app.getPath('userData'), 'data');
-    const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
-    const targetDb = path.join(dbDir, 'database.sqlite');
-
-    // Create an automatic safety backup of current live DB before overwriting
-    let safetyBackup = null;
-    if (fs.existsSync(targetDb)) {
-      safetyBackup = path.join(dbDir, `database-pre-restore-${Date.now()}.sqlite`);
-      fs.copyFileSync(targetDb, safetyBackup);
+    if (isEncrypted) {
+      if (!passphrase) {
+        throw new Error('ENCRYPTED_BACKUP_PASSWORD_REQUIRED');
+      }
+      decryptedTempPath = path.join(os.tmpdir(), `superpos-restore-${Date.now()}.sqlite`);
+      await decryptBackupFile(backupFilePath, decryptedTempPath, passphrase);
+      effectiveBackupPath = decryptedTempPath;
     }
 
-    // Copy backup atomically over live DB and rollback on post-copy verification failure
     try {
-      fs.copyFileSync(backupFilePath, targetDb);
-      for (const suffix of ['-wal', '-shm']) {
-        try {
-          if (fs.existsSync(targetDb + suffix)) {
-            fs.unlinkSync(targetDb + suffix);
-          }
-        } catch {
-          /* ignore */
-        }
+      // Verify backup integrity with the bundled Node + server better-sqlite3 before touching live DB
+      verifySqliteFileWithNode(effectiveBackupPath, { checkForeignKeys: true });
+
+      // Stop backend server
+      await stopBackendGracefully();
+
+      const serverDir = path.join(__dirname, 'server');
+      const userDataDir = path.join(app.getPath('userData'), 'data');
+      const dbDir = getDatabaseDirectory(app.isPackaged, serverDir, userDataDir);
+      const targetDb = path.join(dbDir, 'database.sqlite');
+
+      // Create an automatic safety backup of current live DB before overwriting
+      let safetyBackup = null;
+      if (fs.existsSync(targetDb)) {
+        safetyBackup = path.join(dbDir, `database-pre-restore-${Date.now()}.sqlite`);
+        fs.copyFileSync(targetDb, safetyBackup);
       }
 
-      verifySqliteFileWithNode(targetDb, { checkForeignKeys: false });
-    } catch (restoreErr) {
-      if (safetyBackup && fs.existsSync(safetyBackup)) {
-        try {
-          fs.copyFileSync(safetyBackup, targetDb);
-          for (const suffix of ['-wal', '-shm']) {
-            try {
-              if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
-            } catch {
-              /* ignore */
+      // Copy backup atomically over live DB and rollback on post-copy verification failure
+      try {
+        fs.copyFileSync(effectiveBackupPath, targetDb);
+        for (const suffix of ['-wal', '-shm']) {
+          try {
+            if (fs.existsSync(targetDb + suffix)) {
+              fs.unlinkSync(targetDb + suffix);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+
+        verifySqliteFileWithNode(targetDb, { checkForeignKeys: false });
+      } catch (restoreErr) {
+        if (safetyBackup && fs.existsSync(safetyBackup)) {
+          try {
+            fs.copyFileSync(safetyBackup, targetDb);
+            for (const suffix of ['-wal', '-shm']) {
+              try {
+                if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
+              } catch {
+                /* ignore */
+              }
+            }
+          } catch {
+            /* ignore rollback failure */
+          }
+        }
+        throw restoreErr;
+      }
+
+      // Restore companion attachments and non-attachment product uploads atomically with rollback
+      const targetUploadsRoot =
+        app.isPackaged || dbDir !== serverDir
+          ? path.join(dbDir, 'uploads')
+          : path.join(__dirname, 'public', 'uploads');
+
+      const copyDirRecursive = async (srcDir, destDir) => {
+        fs.mkdirSync(destDir, { recursive: true });
+        const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+        for (const entry of entries) {
+          const srcEntry = path.join(srcDir, entry.name);
+          if (entry.isDirectory()) {
+            await copyDirRecursive(srcEntry, path.join(destDir, entry.name));
+          } else if (entry.isFile()) {
+            if (isEncrypted && entry.name.endsWith('.spbak') && passphrase) {
+              const outName = entry.name.replace(/\.spbak$/i, '');
+              await decryptBackupFile(srcEntry, path.join(destDir, outName), passphrase);
+            } else {
+              fs.copyFileSync(srcEntry, path.join(destDir, entry.name));
             }
           }
-        } catch {
-          /* ignore rollback failure */
         }
-      }
-      throw restoreErr;
-    }
+      };
 
-    // Restore companion attachments and non-attachment product uploads atomically with rollback
-    const targetUploadsRoot =
-      app.isPackaged || dbDir !== serverDir
-        ? path.join(dbDir, 'uploads')
-        : path.join(__dirname, 'public', 'uploads');
+      const companionBase = isEncrypted
+        ? backupFilePath.replace(/\.spbak$/i, '').replace(/\.enc$/i, '')
+        : backupFilePath;
+      const attDir = fs.existsSync(companionBase + '.attachments')
+        ? companionBase + '.attachments'
+        : backupFilePath + '.attachments';
 
-    const copyDirRecursive = (srcDir, destDir) => {
-      fs.mkdirSync(destDir, { recursive: true });
-      const entries = fs.readdirSync(srcDir, { withFileTypes: true });
-      for (const entry of entries) {
-        const srcEntry = path.join(srcDir, entry.name);
-        const destEntry = path.join(destDir, entry.name);
-        if (entry.isDirectory()) {
-          copyDirRecursive(srcEntry, destEntry);
-        } else if (entry.isFile()) {
-          fs.copyFileSync(srcEntry, destEntry);
-        }
-      }
-    };
-
-    const attDir = backupFilePath + '.attachments';
-    if (fs.existsSync(attDir)) {
-      const targetAttDir = path.join(targetUploadsRoot, 'attachments');
-      const attBackupDir = fs.existsSync(targetAttDir)
-        ? path.join(targetUploadsRoot, `attachments-pre-restore-${Date.now()}`)
-        : null;
-      try {
-        if (attBackupDir) {
-          fs.renameSync(targetAttDir, attBackupDir);
-        }
-        copyDirRecursive(attDir, targetAttDir);
-        if (attBackupDir && fs.existsSync(attBackupDir)) {
-          fs.rmSync(attBackupDir, { recursive: true, force: true });
-        }
-      } catch (attErr) {
+      if (fs.existsSync(attDir)) {
+        const targetAttDir = path.join(targetUploadsRoot, 'attachments');
+        const attBackupDir = fs.existsSync(targetAttDir)
+          ? path.join(targetUploadsRoot, `attachments-pre-restore-${Date.now()}`)
+          : null;
         try {
-          if (fs.existsSync(targetAttDir)) {
-            fs.rmSync(targetAttDir, { recursive: true, force: true });
+          if (attBackupDir) {
+            fs.renameSync(targetAttDir, attBackupDir);
           }
+          await copyDirRecursive(attDir, targetAttDir);
           if (attBackupDir && fs.existsSync(attBackupDir)) {
-            fs.renameSync(attBackupDir, targetAttDir);
+            fs.rmSync(attBackupDir, { recursive: true, force: true });
           }
-        } catch {
-          /* ignore attachments rollback failure */
+        } catch (attErr) {
+          try {
+            if (fs.existsSync(targetAttDir)) {
+              fs.rmSync(targetAttDir, { recursive: true, force: true });
+            }
+            if (attBackupDir && fs.existsSync(attBackupDir)) {
+              fs.renameSync(attBackupDir, targetAttDir);
+            }
+          } catch {
+            /* ignore attachments rollback failure */
+          }
+          throw attErr;
         }
-        throw attErr;
       }
-    }
 
-    const uploadsBackupSrc = backupFilePath + '.uploads';
-    if (fs.existsSync(uploadsBackupSrc)) {
-      fs.mkdirSync(targetUploadsRoot, { recursive: true });
-      const nonAttBackupDir = path.join(
-        path.dirname(targetUploadsRoot),
-        `uploads-pre-restore-${Date.now()}`
-      );
-      const movedEntries = [];
-      try {
-        const existingEntries = fs.readdirSync(targetUploadsRoot);
-        for (const name of existingEntries) {
-          if (name === 'attachments' || name.startsWith('attachments-pre-restore-')) continue;
-          fs.mkdirSync(nonAttBackupDir, { recursive: true });
-          fs.renameSync(path.join(targetUploadsRoot, name), path.join(nonAttBackupDir, name));
-          movedEntries.push(name);
-        }
-        const incomingEntries = fs.readdirSync(uploadsBackupSrc, { withFileTypes: true });
-        for (const entry of incomingEntries) {
-          if (entry.name === 'attachments') continue;
-          const srcEntry = path.join(uploadsBackupSrc, entry.name);
-          const destEntry = path.join(targetUploadsRoot, entry.name);
-          if (entry.isDirectory()) {
-            copyDirRecursive(srcEntry, destEntry);
-          } else if (entry.isFile()) {
-            fs.copyFileSync(srcEntry, destEntry);
-          }
-        }
-        if (fs.existsSync(nonAttBackupDir)) {
-          fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
-        }
-      } catch (upErr) {
+      const uploadsBackupSrc = fs.existsSync(companionBase + '.uploads')
+        ? companionBase + '.uploads'
+        : backupFilePath + '.uploads';
+      if (fs.existsSync(uploadsBackupSrc)) {
+        fs.mkdirSync(targetUploadsRoot, { recursive: true });
+        const nonAttBackupDir = path.join(
+          path.dirname(targetUploadsRoot),
+          `uploads-pre-restore-${Date.now()}`
+        );
+        const movedEntries = [];
         try {
-          for (const entry of fs.readdirSync(targetUploadsRoot)) {
-            if (entry === 'attachments' || entry.startsWith('attachments-pre-restore-')) continue;
-            fs.rmSync(path.join(targetUploadsRoot, entry), { recursive: true, force: true });
+          const existingEntries = fs.readdirSync(targetUploadsRoot);
+          for (const name of existingEntries) {
+            if (name === 'attachments' || name.startsWith('attachments-pre-restore-')) continue;
+            fs.mkdirSync(nonAttBackupDir, { recursive: true });
+            fs.renameSync(path.join(targetUploadsRoot, name), path.join(nonAttBackupDir, name));
+            movedEntries.push(name);
           }
-          for (const name of movedEntries) {
-            const bk = path.join(nonAttBackupDir, name);
-            if (fs.existsSync(bk)) {
-              fs.renameSync(bk, path.join(targetUploadsRoot, name));
+          const incomingEntries = fs.readdirSync(uploadsBackupSrc, { withFileTypes: true });
+          for (const entry of incomingEntries) {
+            if (entry.name === 'attachments') continue;
+            const srcEntry = path.join(uploadsBackupSrc, entry.name);
+            if (entry.isDirectory()) {
+              await copyDirRecursive(srcEntry, path.join(targetUploadsRoot, entry.name));
+            } else if (entry.isFile()) {
+              if (isEncrypted && entry.name.endsWith('.spbak') && passphrase) {
+                const outName = entry.name.replace(/\.spbak$/i, '');
+                await decryptBackupFile(
+                  srcEntry,
+                  path.join(targetUploadsRoot, outName),
+                  passphrase
+                );
+              } else {
+                fs.copyFileSync(srcEntry, path.join(targetUploadsRoot, entry.name));
+              }
             }
           }
           if (fs.existsSync(nonAttBackupDir)) {
             fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
           }
-        } catch {
-          /* ignore uploads rollback failure */
+        } catch (upErr) {
+          try {
+            for (const entry of fs.readdirSync(targetUploadsRoot)) {
+              if (entry === 'attachments' || entry.startsWith('attachments-pre-restore-')) continue;
+              fs.rmSync(path.join(targetUploadsRoot, entry), { recursive: true, force: true });
+            }
+            for (const name of movedEntries) {
+              const bk = path.join(nonAttBackupDir, name);
+              if (fs.existsSync(bk)) {
+                fs.renameSync(bk, path.join(targetUploadsRoot, name));
+              }
+            }
+            if (fs.existsSync(nonAttBackupDir)) {
+              fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
+            }
+          } catch {
+            /* ignore uploads rollback failure */
+          }
+          throw upErr;
         }
-        throw upErr;
+      }
+
+      // Restart backend server
+      startBackend();
+      const ready = await waitForServer(BACKEND_PORT);
+      if (!ready) {
+        throw new Error('تعذر إعادة تشغيل الخادم بعد الاستعادة');
+      }
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.reload();
+      }
+
+      return { success: true };
+    } finally {
+      if (decryptedTempPath && fs.existsSync(decryptedTempPath)) {
+        try {
+          fs.unlinkSync(decryptedTempPath);
+        } catch {
+          /* ignore */
+        }
       }
     }
-
-    // Restart backend server
-    startBackend();
-    const ready = await waitForServer(BACKEND_PORT);
-    if (!ready) {
-      throw new Error('تعذر إعادة تشغيل الخادم بعد الاستعادة');
-    }
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.reload();
-    }
-
-    return { success: true };
   });
 
   ipcMain.handle('system:set-network-config', async (event, config) => {
@@ -531,6 +594,30 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
     }
 
     return { success: true, allowLan, restarted, ready };
+  });
+
+  ipcMain.handle('system:check-for-updates', async event => {
+    if (!isTrustedIpcSender(event)) {
+      throw new Error('Unauthorized IPC sender');
+    }
+    try {
+      const { autoUpdater } = require('electron-updater');
+      const res = await autoUpdater.checkForUpdates();
+      return {
+        supported: true,
+        updateAvailable: Boolean(
+          res?.updateInfo?.version && res.updateInfo.version !== app.getVersion()
+        ),
+        version: res?.updateInfo?.version || app.getVersion(),
+      };
+    } catch {
+      return {
+        supported: false,
+        updateAvailable: false,
+        version: app.getVersion(),
+        reason: 'ELECTRON_UPDATER_NOT_INSTALLED',
+      };
+    }
   });
 }
 
@@ -708,12 +795,24 @@ if (!gotTheLock) {
     startBackend();
     createWindow();
 
-    // Auto Updater hook (safe no-op when electron-updater is not installed)
+    // Auto Updater hook (aligned with pre-update readiness workflow; safe no-op when electron-updater is omitted)
     try {
       const { autoUpdater } = require('electron-updater');
+      autoUpdater.autoDownload = false;
+      autoUpdater.on('error', err => {
+        console.warn('[updater] error:', err?.message || err);
+      });
+      autoUpdater.on('update-available', info => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('fromMain', {
+            type: 'update-available',
+            version: info?.version || null,
+          });
+        }
+      });
       autoUpdater.checkForUpdatesAndNotify();
     } catch {
-      // electron-updater is not active in base packaging wave per ADR-BUILD-02
+      // electron-updater is omitted in base packaging wave per ADR-BUILD-02
     }
   });
 

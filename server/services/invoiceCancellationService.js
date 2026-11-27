@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { fromCents, readMoneyCents } = require('../money');
 const { restoreBatchFEFO } = require('./fefoService');
 const { hasColumn } = require('./inventoryAdjustmentLedger');
+const { reverseLoyaltyOnCancel } = require('./loyaltyAndPromoService');
 const dbModule = require('../db');
 
 function safeJsonParse(value, fallback) {
@@ -196,6 +197,12 @@ function cancelSaleInvoice(
         newLifetimeValueCents,
         metadata.customerId
       );
+
+      reverseLoyaltyOnCancel(db, {
+        customerId: metadata.customerId,
+        invoiceId,
+        origDetails: details,
+      });
     }
   }
 

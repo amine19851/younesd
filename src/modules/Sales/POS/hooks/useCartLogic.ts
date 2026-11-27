@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { notify } from '../../../../shared/notify';
 export type PriceMode = 'retail' | 'wholesale';
 export type PaymentMethod = 'cash' | 'credit' | 'split';
-import type { Product, CartItem } from '../../../../shared/types';
+import type { Product, CartItem, CartAddOptions } from '../../../../shared/types';
 import { calculateCartTotals } from '../../../../core/financial/cartMath';
 import { CartLineSchema } from '../../../../schemas/zodSchemas';
 import { useStore, type AppState } from '../../../../store/useStore';
@@ -254,7 +254,13 @@ export const useCartLogic = (customerCategory?: string | null) => {
   }, [customerCategory]);
 
   const addToCart = useCallback(
-    (product: Product, qty: number = 1, isScale: boolean = false, customPrice?: number) => {
+    (
+      product: Product,
+      qty: number = 1,
+      isScale: boolean = false,
+      customPrice?: number,
+      options?: CartAddOptions
+    ) => {
       // Expiry Safety Check: Warn cashier if all active batches of this product are expired
       if (Array.isArray(product.expiryBatches) && product.expiryBatches.length > 0) {
         const todayStr = getAlgiersYMD();
@@ -289,8 +295,10 @@ export const useCartLogic = (customerCategory?: string | null) => {
                 ? 'semi_wholesale'
                 : 'retail';
 
-        const initialIsWholesale = !isScale && effectiveTier === 'wholesale';
-        const initialIsSemiWholesale = !isScale && effectiveTier === 'semi_wholesale';
+        const initialIsWholesale =
+          !isScale && (options?.isWholesale === true || effectiveTier === 'wholesale');
+        const initialIsSemiWholesale =
+          !isScale && options?.isWholesale !== true && effectiveTier === 'semi_wholesale';
         const tierPrice = initialIsWholesale
           ? product.wholesalePrice || product.sellPrice
           : initialIsSemiWholesale
@@ -313,7 +321,29 @@ export const useCartLogic = (customerCategory?: string | null) => {
             ...prev,
           ];
 
-        const existingItemIndex = prev.findIndex((item: CartItem) => item.id === product.id);
+        const incomingPackBarcode = options?.packBarcode || '';
+        const existingItemIndex = prev.findIndex((item: CartItem) => {
+          if (
+            String(item.id) !== String(product.id) ||
+            item.isScale ||
+            item.barcode === '999999999'
+          ) {
+            return false;
+          }
+          if (
+            Boolean(item.isWholesale) !== initialIsWholesale ||
+            Boolean(item.isSemiWholesale) !== initialIsSemiWholesale
+          ) {
+            return false;
+          }
+          if ((item.packBarcode || '') !== incomingPackBarcode) {
+            return false;
+          }
+          if (customPrice !== undefined) {
+            return Math.abs((item.price || 0) - customPrice) < 0.001;
+          }
+          return !item.isManualPrice;
+        });
 
         if (existingItemIndex >= 0) {
           const updated = [...prev];
@@ -340,6 +370,10 @@ export const useCartLogic = (customerCategory?: string | null) => {
             price: customPrice ?? tierPrice,
             isWholesale: initialIsWholesale,
             isSemiWholesale: initialIsSemiWholesale,
+            ...(customPrice !== undefined ? { isManualPrice: true } : {}),
+            ...(options?.packLabel ? { packLabel: options.packLabel } : {}),
+            ...(options?.packBarcode ? { packBarcode: options.packBarcode } : {}),
+            ...(options?.packUnits ? { packUnits: options.packUnits } : {}),
           } as CartItem),
           ...prev,
         ];
