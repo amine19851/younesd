@@ -2,10 +2,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { render, act } from '@testing-library/react';
+import toast from 'react-hot-toast';
 import App from '../App';
 import * as apiClient from '../api/client';
 import { useStore } from '../store/useStore';
 import { io } from 'socket.io-client';
+
+vi.mock('react-hot-toast', async () => {
+  const actual = await vi.importActual<typeof import('react-hot-toast')>('react-hot-toast');
+  const mockToast = vi.fn();
+  Object.assign(mockToast, actual.default);
+  return {
+    ...actual,
+    default: mockToast,
+  };
+});
 
 // Mock dependencies
 vi.mock('../api/client', async () => {
@@ -76,5 +87,27 @@ describe('App Boot Auth Gate', () => {
 
     // Also assert that socket.io wasn't initialized
     expect(io).not.toHaveBeenCalled();
+  });
+
+  it('displays toast warning when superpos:printer-warning event is dispatched', async () => {
+    render(<App />);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('superpos:printer-warning', {
+          detail: {
+            code: 'ARABIC_RASTER_RECOMMENDED',
+            message: 'يرجى تفعيل وضع النقطية العربية للطباعة الحرارية',
+          },
+        })
+      );
+    });
+
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(
+      'يرجى تفعيل وضع النقطية العربية للطباعة الحرارية',
+      expect.objectContaining({
+        id: 'ARABIC_RASTER_RECOMMENDED',
+      })
+    );
   });
 });
