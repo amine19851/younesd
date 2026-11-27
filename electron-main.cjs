@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell, session, dialog } = req
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const { getDatabaseDirectory, shouldCopyInitialDatabase } = require('./electron-db-helper.cjs');
 const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
 
@@ -61,6 +61,73 @@ function resolveBackendHost() {
     /* ignore invalid network config */
   }
   return app.isPackaged ? '127.0.0.1' : '0.0.0.0';
+}
+
+function resolveNodeAndServerPaths() {
+  const localServerDir = path.join(__dirname, 'server');
+  if (app.isPackaged) {
+    // In packaged production, use bundled node.exe to guarantee 100% ABI match with better-sqlite3 (ADR-BUILD-02)
+    let nodeExecutable = path.join(process.resourcesPath, 'bin', 'node.exe');
+    if (!fs.existsSync(nodeExecutable)) {
+      nodeExecutable = 'node';
+    }
+    let serverDir = path.join(process.resourcesPath, 'app.asar.unpacked', 'server');
+    if (!fs.existsSync(path.join(serverDir, 'index.js'))) {
+      serverDir = localServerDir;
+    }
+    return { nodeExecutable, serverDir };
+  }
+  return { nodeExecutable: 'node', serverDir: localServerDir };
+}
+
+function verifySqliteFileWithNode(targetFilePath, { checkForeignKeys = false } = {}) {
+  const { nodeExecutable, serverDir } = resolveNodeAndServerPaths();
+  const serverPkgPath = path.join(serverDir, 'package.json');
+  const verifyScript = `
+    const { createRequire } = require('module');
+    const [dbPath, pkgPath, checkFk] = process.argv.slice(1);
+    const serverRequire = createRequire(pkgPath);
+    const Database = serverRequire('better-sqlite3');
+    const testDb = new Database(dbPath, { readonly: true });
+    try {
+      const integrity = testDb.pragma('integrity_check', { simple: true });
+      if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') {
+        console.error('INTEGRITY_FAILED');
+        process.exit(11);
+      }
+      if (checkFk === '1') {
+        const fkViolations = testDb.pragma('foreign_key_check');
+        if (Array.isArray(fkViolations) && fkViolations.length > 0) {
+          console.error('FK_FAILED');
+          process.exit(12);
+        }
+      }
+    } finally {
+      testDb.close();
+    }
+  `;
+
+  try {
+    execFileSync(
+      nodeExecutable,
+      ['-e', verifyScript, targetFilePath, serverPkgPath, checkForeignKeys ? '1' : '0'],
+      { encoding: 'utf8', timeout: 15000 }
+    );
+  } catch (err) {
+    if (err && err.status === 11) {
+      throw new Error(
+        checkForeignKeys
+          ? 'فحص سلامة النسخة الاحتياطية فشل: الملف تالف أو غير صالح'
+          : 'فشل التحقق من قاعدة البيانات بعد الاستعادة'
+      );
+    }
+    if (err && err.status === 12) {
+      throw new Error('فحص ترابط البيانات فشل: توجد مراجع تالفة في النسخة الاحتياطية');
+    }
+    throw new Error(
+      `تعذر فحص قاعدة البيانات عبر Node: ${err && err.message ? err.message : String(err)}`
+    );
+  }
 }
 
 function waitForServer(port, maxRetries = 40) {
@@ -277,21 +344,8 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       throw new Error('ملف النسخة الاحتياطية المحدد غير موجود');
     }
 
-    // Verify backup integrity with better-sqlite3 before touching live DB
-    const Database = require('better-sqlite3');
-    const testDb = new Database(backupFilePath, { readonly: true });
-    try {
-      const integrity = testDb.pragma('integrity_check', { simple: true });
-      if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') {
-        throw new Error('فحص سلامة النسخة الاحتياطية فشل: الملف تالف أو غير صالح');
-      }
-      const fkViolations = testDb.pragma('foreign_key_check');
-      if (Array.isArray(fkViolations) && fkViolations.length > 0) {
-        throw new Error('فحص ترابط البيانات فشل: توجد مراجع تالفة في النسخة الاحتياطية');
-      }
-    } finally {
-      testDb.close();
-    }
+    // Verify backup integrity with the bundled Node + server better-sqlite3 before touching live DB
+    verifySqliteFileWithNode(backupFilePath, { checkForeignKeys: true });
 
     // Stop backend server
     await stopBackendGracefully();
@@ -321,15 +375,7 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
         }
       }
 
-      const verifyRestoredDb = new Database(targetDb, { readonly: true });
-      try {
-        const postIntegrity = verifyRestoredDb.pragma('integrity_check', { simple: true });
-        if (postIntegrity !== 'ok' && postIntegrity?.integrity_check !== 'ok') {
-          throw new Error('فشل التحقق من قاعدة البيانات بعد الاستعادة');
-        }
-      } finally {
-        verifyRestoredDb.close();
-      }
+      verifySqliteFileWithNode(targetDb, { checkForeignKeys: false });
     } catch (restoreErr) {
       if (safetyBackup && fs.existsSync(safetyBackup)) {
         try {
@@ -537,23 +583,8 @@ function startBackend() {
     }
   }
 
-  let nodeExecutable;
-  let serverPath;
-
-  if (app.isPackaged) {
-    // In packaged production, use bundled node.exe to guarantee 100% ABI match with better-sqlite3 (ADR-BUILD-02)
-    nodeExecutable = path.join(process.resourcesPath, 'bin', 'node.exe');
-    if (!fs.existsSync(nodeExecutable)) {
-      nodeExecutable = 'node'; // Fallback to system node
-    }
-    serverPath = path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'index.js');
-    if (!fs.existsSync(serverPath)) {
-      serverPath = path.join(__dirname, 'server', 'index.js');
-    }
-  } else {
-    nodeExecutable = 'node';
-    serverPath = path.join(__dirname, 'server', 'index.js');
-  }
+  const { nodeExecutable, serverDir: resolvedServerDir } = resolveNodeAndServerPaths();
+  const serverPath = path.join(resolvedServerDir, 'index.js');
 
   logStream.write(
     `[boot] Starting backend via: ${nodeExecutable} ${serverPath} at ${new Date().toISOString()}\n`

@@ -504,6 +504,18 @@ function App() {
     return () => window.removeEventListener('remote_lock', handleRemoteLock);
   }, [user]);
 
+  // إظهار تنبيه مرئي عند الطباعة الحرارية العربية بدون وضع النقطية (arabicRasterMode)
+  useEffect(() => {
+    const handlePrinterWarning = (e: Event) => {
+      const detail = (e as CustomEvent<{ code?: string; message?: string }>).detail;
+      if (detail?.message) {
+        toast(detail.message, { icon: '⚠️', duration: 6000, id: detail.code || 'printer-warning' });
+      }
+    };
+    window.addEventListener('superpos:printer-warning', handlePrinterWarning);
+    return () => window.removeEventListener('superpos:printer-warning', handlePrinterWarning);
+  }, []);
+
   // ─── واجهات النظام الأساسية والمنبثقة ───
 
   if (window.location.pathname === '/customer-display') {
