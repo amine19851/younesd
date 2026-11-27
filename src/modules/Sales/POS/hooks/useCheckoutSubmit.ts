@@ -12,6 +12,7 @@ import { uuid } from '../../../../lib/uuid';
 import { useStore } from '../../../../store/useStore';
 import { printerService, type PrinterConfig } from '../../../../core/hardware/printerService';
 import type { ReceiptData, ReceiptItem } from '../../../../core/hardware/escpos';
+import type { LoyaltyPolicy, TaxPolicy } from '../../../../api/loyaltyPromoApi';
 import type {
   Customer,
   CartItem,
@@ -39,6 +40,9 @@ interface UseCheckoutSubmitProps {
   setResetSignal: React.Dispatch<React.SetStateAction<number>>;
   setCartSessionId: (id: string) => void;
   setShowSuccessToast: (val: boolean) => void;
+  promoDiscountDzd?: number;
+  loyaltyPolicy?: LoyaltyPolicy;
+  taxPolicy?: TaxPolicy;
 }
 
 export function useCheckoutSubmit({
@@ -59,14 +63,19 @@ export function useCheckoutSubmit({
   setResetSignal,
   setCartSessionId,
   setShowSuccessToast,
+  promoDiscountDzd = 0,
+  loyaltyPolicy,
+  taxPolicy,
 }: UseCheckoutSubmitProps) {
   return useCallback(
     async ({
       sendWhatsApp,
       addChangeToCredit,
+      redeemPoints = 0,
     }: {
       sendWhatsApp: boolean;
       addChangeToCredit: boolean;
+      redeemPoints?: number;
     }) => {
       let advancePayment = cartLogic.cashReceived || 0;
       const cardPaid = cartLogic.cardReceived || 0;
@@ -82,9 +91,20 @@ export function useCheckoutSubmit({
         return;
       }
 
+      const safeRedeemPoints =
+        cartLogic.total > 0 && !isDebtSettlement && selectedCustomer
+          ? Math.max(0, Math.floor(Number(redeemPoints) || 0))
+          : 0;
+      const redeemDiscountDzd =
+        safeRedeemPoints * Math.max(1, Number(loyaltyPolicy?.redeemDzdPerPoint) || 1);
+      const netSaleTarget =
+        cartLogic.total > 0 && !isDebtSettlement
+          ? Math.max(0, cartLogic.total - Math.max(0, promoDiscountDzd) - redeemDiscountDzd)
+          : Math.abs(cartLogic.total);
+
       if (
         (cartLogic.paymentMethod === 'credit' ||
-          (cartLogic.paymentMethod === 'split' && cartLogic.total > totalPaid)) &&
+          (cartLogic.paymentMethod === 'split' && netSaleTarget > totalPaid)) &&
         !selectedCustomer
       ) {
         posSounds.playError();
@@ -119,14 +139,14 @@ export function useCheckoutSubmit({
         cartLogic.total > 0 &&
         !isDebtSettlement
       ) {
-        advancePayment = Math.abs(cartLogic.total);
+        advancePayment = netSaleTarget;
       }
 
       const effectivePaid =
         cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
 
       const mathResult = calculateCheckout({
-        cartTotal: Math.abs(cartLogic.total),
+        cartTotal: netSaleTarget,
         amountPaid: effectivePaid,
         hasCustomer: !!selectedCustomer,
         paymentMethod: cartLogic.paymentMethod,
@@ -231,12 +251,15 @@ export function useCheckoutSubmit({
               cart: cartLogic.cart.map((i: CartItem) => ({
                 id: i.id,
                 qty: i.qty,
+                barcode: i.barcode,
+                isScale: Boolean(i.isScale),
                 isWholesale: i.isWholesale,
                 isSemiWholesale: i.isSemiWholesale,
                 isManualPrice: i.isManualPrice,
                 unitType: i.unitType,
                 price: i.price,
                 priceCents: Math.round((i.price || 0) * 100),
+                ...(i.packLabel ? { packLabel: i.packLabel, packUnits: i.packUnits } : {}),
               })),
               paymentMethod: cartLogic.paymentMethod,
               customerId: selectedCustomer?.id ?? null,
@@ -246,10 +269,13 @@ export function useCheckoutSubmit({
               cardPaidCents: Math.round((cardPaid || 0) * 100),
               addChangeToCredit: Boolean(addChangeToCredit && selectedCustomer),
               idempotencyKey,
-              clientTotal: Math.abs(cartLogic.total),
-              clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
+              clientTotal: isNetReturn ? Math.abs(cartLogic.total) : netSaleTarget,
+              clientTotalCents: Math.round(
+                (isNetReturn ? Math.abs(cartLogic.total) : netSaleTarget) * 100
+              ),
               globalDiscount: cartLogic.globalDiscount || 0,
               globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
+              ...(safeRedeemPoints > 0 ? { redeemPoints: safeRedeemPoints } : {}),
               creditMarkupPct: cartLogic.creditMarkupPct,
             },
             idempotencyKey,
@@ -279,7 +305,12 @@ export function useCheckoutSubmit({
             cartLogic.isReturnMode,
             newDebtFromSale,
             usedCreditBalance,
-            surplusToCredit
+            surplusToCredit,
+            {
+              redeemPoints: safeRedeemPoints,
+              earnDzdPerPoint: loyaltyPolicy?.earnDzdPerPoint ?? 100,
+              loyaltyEnabled: loyaltyPolicy?.loyaltyEnabled ?? true,
+            }
           );
           setCustomers((prev: Customer[]) =>
             prev.map(c => (c.id === selectedCustomer.id ? updatedCustomer : c))
@@ -320,6 +351,15 @@ export function useCheckoutSubmit({
           barcode: item.barcode,
         }));
 
+        const receiptTaxRate =
+          taxPolicy?.tvaEnabled && (taxPolicy?.taxPercent || 0) > 0 ? taxPolicy.taxPercent : 0;
+        const finalCents = toCents(Math.abs(finalAmount));
+        const receiptTaxCents =
+          receiptTaxRate > 0
+            ? Math.round((finalCents - Math.round(finalCents / (1 + receiptTaxRate / 100))) / 100) *
+              100
+            : 0;
+
         const receiptData: ReceiptData = {
           invoiceNumber: newDocId,
           date: new Date(now),
@@ -329,7 +369,8 @@ export function useCheckoutSubmit({
           items: receiptItems,
           subtotalCents: toCents(Math.abs(cartLogic.total) + (cartLogic.globalDiscount || 0)),
           discountCents: toCents(cartLogic.globalDiscount || 0),
-          totalCents: toCents(Math.abs(finalAmount)),
+          ...(receiptTaxCents > 0 ? { taxCents: receiptTaxCents, taxPercent: receiptTaxRate } : {}),
+          totalCents: finalCents,
           payments: {
             cashCents: toCents(advancePayment || 0),
             cardCents: toCents(cardPaid || 0),
@@ -418,6 +459,9 @@ export function useCheckoutSubmit({
       setResetSignal,
       setCartSessionId,
       setShowSuccessToast,
+      promoDiscountDzd,
+      loyaltyPolicy,
+      taxPolicy,
     ]
   );
 }

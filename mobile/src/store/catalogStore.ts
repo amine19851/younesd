@@ -1,18 +1,14 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  resolveMobileScannedBarcode,
+  type MobileCatalogProductLike,
+  type MobileResolvedBarcode,
+  type MobileScaleOptions,
+} from '../utils/scaleBarcode';
 
-export interface CatalogProduct {
-  id: number | string;
-  barcode: string;
-  wholesaleBarcode?: string;
-  additionalBarcodes?: string[];
-  name: string;
-  sellPriceCents: number;
-  wholesalePriceCents?: number;
-  category?: string;
-  updated_at?: string;
-}
+export type CatalogProduct = MobileCatalogProductLike;
 
 interface CatalogState {
   productsByBarcode: Record<string, CatalogProduct>;
@@ -20,6 +16,10 @@ interface CatalogState {
   isLoading: boolean;
   setProducts: (list: CatalogProduct[]) => void;
   findProduct: (barcode: string) => CatalogProduct | undefined;
+  resolveScannedBarcode: (
+    barcode: string,
+    options?: MobileScaleOptions
+  ) => MobileResolvedBarcode | null;
   pullCatalog: (
     serverUrl: string,
     apiToken: string,
@@ -50,6 +50,14 @@ function buildProductBarcodeMap(
         }
       }
     }
+    if (Array.isArray(p.packTiers)) {
+      for (const tier of p.packTiers) {
+        const trimmed = typeof tier?.barcode === 'string' ? tier.barcode.trim() : '';
+        if (trimmed && !map[trimmed]) {
+          map[trimmed] = p;
+        }
+      }
+    }
   }
   return map;
 }
@@ -71,6 +79,10 @@ export const useCatalogStore = create<CatalogState>()(
       findProduct: barcode => {
         if (!barcode) return undefined;
         return get().productsByBarcode[barcode.trim()];
+      },
+
+      resolveScannedBarcode: (barcode, options) => {
+        return resolveMobileScannedBarcode(barcode, get().productsByBarcode, options);
       },
 
       pullCatalog: async (serverUrl, apiToken, deviceId) => {

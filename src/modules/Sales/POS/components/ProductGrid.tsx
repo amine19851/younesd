@@ -1,5 +1,5 @@
 import { notify } from '../../../../shared/notify';
-import type { Product, CartItem } from '../../../../shared/types';
+import type { Product, CartItem, CartAddOptions } from '../../../../shared/types';
 import React, { useState, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { formatDZD } from '../../../../shared/utils/format';
@@ -8,6 +8,8 @@ import { Search, Package, Camera, Edit3 } from 'lucide-react';
 import { posSounds } from '../../../../shared/utils/audioUtils';
 import {
   parseBarcodeOrScale,
+  getAdditionalBarcodes,
+  getPackTiers,
   type ParseBarcodeOptions,
 } from '../../../../shared/utils/scaleBarcode';
 import { normalizeAzertyBarcodeInput } from '../../../../shared/utils/normalizeArabic';
@@ -19,22 +21,6 @@ import { useDisplaySettings, type GridDensity } from '../../../../shared/utils/d
 
 import { QuickEditProductModal } from './QuickEditProductModal';
 import { QuickAddProductModal } from './QuickAddProductModal';
-
-type ProductMetadata = Record<string, unknown> & { additionalBarcodes?: string[] };
-
-const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
-  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
-    return metadata as ProductMetadata;
-  }
-  return {};
-};
-
-const getAdditionalBarcodes = (product: Product): string[] => {
-  const additionalBarcodes = toProductMetadata(product.metadata).additionalBarcodes;
-  return Array.isArray(additionalBarcodes)
-    ? additionalBarcodes.filter((barcode): barcode is string => typeof barcode === 'string')
-    : [];
-};
 
 // 1. مكون البطاقة المعزول (يمنع التشنج)
 const getAvatarColor = (name: string) => {
@@ -276,7 +262,13 @@ export interface ProductGridProps {
   products: Product[];
   categories: string[];
   cart: CartItem[];
-  onProductSelect: (product: Product, qty: number, isScale: boolean, customPrice?: number) => void;
+  onProductSelect: (
+    product: Product,
+    qty: number,
+    isScale: boolean,
+    customPrice?: number,
+    options?: CartAddOptions
+  ) => void;
   allowNegativeStock?: boolean;
   resetSignal?: number;
   isAnyModalOpen?: boolean;
@@ -361,8 +353,20 @@ export const ProductGrid = ({
   };
 
   const selectResolvedProduct = (result: NonNullable<ReturnType<typeof parseBarcodeOrScale>>) => {
-    const customPrice = resolveScaleCustomPrice(result.totalPrice, result.qty);
-    if (customPrice !== undefined) {
+    const customPrice =
+      result.customPrice ?? resolveScaleCustomPrice(result.totalPrice, result.qty);
+    const options: CartAddOptions | undefined =
+      result.isWholesale || result.packLabel || result.packUnits || result.packBarcode
+        ? {
+            isWholesale: result.isWholesale,
+            packLabel: result.packLabel,
+            packUnits: result.packUnits,
+            packBarcode: result.packBarcode,
+          }
+        : undefined;
+    if (options) {
+      onProductSelect(result.product, result.qty, result.isScale, customPrice, options);
+    } else if (customPrice !== undefined) {
       onProductSelect(result.product, result.qty, result.isScale, customPrice);
     } else {
       onProductSelect(result.product, result.qty, result.isScale);
@@ -438,6 +442,14 @@ export const ProductGrid = ({
         notFound?: boolean;
         scannedBarcode?: string;
         scaleParsed?: { qty?: number; totalPrice?: number; isScale?: boolean; barcode?: string };
+        packParsed?: {
+          qty?: number;
+          isWholesale?: boolean;
+          packLabel?: string;
+          packUnits?: number;
+          packBarcode?: string;
+          customPrice?: number;
+        };
       };
       const detail = (event as CustomEvent<PhoneScanDetail | undefined>).detail;
       if (!detail) return;
@@ -452,14 +464,25 @@ export const ProductGrid = ({
             isScale: true,
             totalPrice: detail.scaleParsed.totalPrice,
           });
+        } else if (detail.packParsed?.qty && detail.packParsed.qty > 0) {
+          selectResolvedProduct({
+            product: localMatch,
+            qty: detail.packParsed.qty,
+            isScale: false,
+            isWholesale: detail.packParsed.isWholesale,
+            packLabel: detail.packParsed.packLabel,
+            packUnits: detail.packParsed.packUnits,
+            packBarcode: detail.packParsed.packBarcode,
+            customPrice: detail.packParsed.customPrice,
+          });
         } else if (rawScanned) {
-          const parsedScale = parseBarcodeOrScale(
+          const parsedScan = parseBarcodeOrScale(
             rawScanned,
             products.includes(localMatch) ? products : [localMatch, ...products],
             scaleOptions
           );
-          if (parsedScale?.isScale) {
-            selectResolvedProduct(parsedScale);
+          if (parsedScan && String(parsedScan.product.id) === String(localMatch.id)) {
+            selectResolvedProduct(parsedScan);
           } else {
             selectResolvedProduct({ product: localMatch, qty: 1, isScale: false });
           }
@@ -718,12 +741,13 @@ export const ProductGrid = ({
       // Fast check on product name
       if (p.name && p.name.toLowerCase().includes(q)) return true;
 
-      // Fast check on primary barcode
+      // Fast check on primary & wholesale barcodes
       if (p.barcode && p.barcode.includes(debouncedQuery)) return true;
+      if (p.wholesaleBarcode && p.wholesaleBarcode.includes(debouncedQuery)) return true;
 
-      // Short-circuit: only extract/parse additional barcodes if name/primary barcode didn't match
-      const additionalBarcodes = getAdditionalBarcodes(p);
-      return additionalBarcodes.some((b: string) => b.includes(debouncedQuery));
+      // Short-circuit: only extract/parse additional or pack barcodes if name/primary barcode didn't match
+      if (getAdditionalBarcodes(p).some((b: string) => b.includes(debouncedQuery))) return true;
+      return getPackTiers(p).some(t => t.barcode.includes(debouncedQuery));
     });
 
     if (sortBy === 'default') {

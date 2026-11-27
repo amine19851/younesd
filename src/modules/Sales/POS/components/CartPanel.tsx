@@ -93,6 +93,11 @@ const CartItemRow = React.memo(
                 <Scale size={10} /> ميزان
               </span>
             )}
+            {item.packLabel && !item.isScale && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800 px-1.5 py-0.5 rounded shrink-0">
+                📦 {item.packLabel}
+              </span>
+            )}
             {isNegative && (
               <span className="text-[10px] font-black text-red-600 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded shrink-0">
                 إرجاع

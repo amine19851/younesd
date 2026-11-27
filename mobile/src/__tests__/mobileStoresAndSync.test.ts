@@ -518,4 +518,58 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(fallback.isDark).toBe(false);
     });
   });
+
+  describe('Wave A: Mobile Offline Scale & Pack Barcode Resolution', () => {
+    it('resolves EAN-13 scale weight/price, wholesaleBarcode, and custom packTiers offline', () => {
+      useCatalogStore.getState().setProducts([
+        {
+          id: 101,
+          barcode: '00123',
+          name: 'جبن أبيض ميزان',
+          sellPriceCents: 120000,
+          category: 'أجبان',
+        },
+        {
+          id: 102,
+          barcode: '61380001',
+          wholesaleBarcode: '61380012',
+          unitsPerPack: 12,
+          name: 'ماء معدني 1.5 لتر',
+          sellPriceCents: 4000,
+          wholesalePriceCents: 3500,
+          packTiers: [
+            { barcode: '61380006', label: 'ربطة 6', units: 6, unitPriceCents: 3800 },
+          ],
+          category: 'مشروبات',
+        },
+      ]);
+
+      const store = useCatalogStore.getState();
+
+      // 1. Weight prefix 21, PLU 00123, 00500g = 0.5 kg
+      const scaleWeight = store.resolveScannedBarcode('2100123005000');
+      expect(scaleWeight?.product.id).toBe(101);
+      expect(scaleWeight?.isScale).toBe(true);
+      expect(scaleWeight?.qty).toBe(0.5);
+
+      // 2. Price prefix 22, PLU 00123, 00600 DZD = 0.5 kg (600 / 1200)
+      const scalePrice = store.resolveScannedBarcode('2200123006000');
+      expect(scalePrice?.product.id).toBe(101);
+      expect(scalePrice?.isScale).toBe(true);
+      expect(scalePrice?.qty).toBe(0.5);
+      expect(scalePrice?.totalPriceCents).toBe(60000);
+
+      // 3. Wholesale carton barcode -> qty = unitsPerPack (12)
+      const packWholesale = store.resolveScannedBarcode('61380012');
+      expect(packWholesale?.product.id).toBe(102);
+      expect(packWholesale?.qty).toBe(12);
+      expect(packWholesale?.packLabel).toBe('كرتون ×12');
+
+      // 4. Custom packTier -> qty = 6, label = ربطة 6
+      const pack6 = store.resolveScannedBarcode('61380006');
+      expect(pack6?.product.id).toBe(102);
+      expect(pack6?.qty).toBe(6);
+      expect(pack6?.packLabel).toBe('ربطة 6');
+    });
+  });
 });

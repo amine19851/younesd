@@ -142,6 +142,7 @@ function buildLedgerEntries(input) {
     usedCreditBalance,
     cardAmount = 0,
     markupAmount = 0,
+    taxAmount = 0,
   } = input;
 
   let surplusToCredit = input.surplusToCredit;
@@ -199,6 +200,8 @@ function buildLedgerEntries(input) {
       : paymentMethod === 'card'
         ? 'مبيعات مستردة (بنك)'
         : 'مبيعات مستردة (نقداً)';
+    const safeRetTax = Math.max(0, Math.min(effectiveTotal, Number(taxAmount) || 0));
+    const revReturn = Math.max(0, effectiveTotal - safeRetTax);
     entries = [
       {
         id: `${ledPrefix}-1`,
@@ -209,15 +212,32 @@ function buildLedgerEntries(input) {
         description: refundDesc,
         documentRef: newDocId,
       },
-      {
-        id: `${ledPrefix}-2`,
-        date: dateStr,
-        account: 'SalesRevenue',
-        debit: effectiveTotal,
-        credit: 0,
-        description: 'مبيعات مستردة',
-        documentRef: newDocId,
-      },
+      ...(revReturn > 0
+        ? [
+            {
+              id: `${ledPrefix}-2`,
+              date: dateStr,
+              account: 'SalesRevenue',
+              debit: revReturn,
+              credit: 0,
+              description: 'مبيعات مستردة',
+              documentRef: newDocId,
+            },
+          ]
+        : []),
+      ...(safeRetTax > 0
+        ? [
+            {
+              id: `${ledPrefix}-TAX`,
+              date: dateStr,
+              account: 'TaxPayable',
+              debit: safeRetTax,
+              credit: 0,
+              description: 'عكس ضريبة القيمة المضافة (TVA)',
+              documentRef: newDocId,
+            },
+          ]
+        : []),
     ];
   } else {
     let cashAmount = advancePayment;
@@ -236,7 +256,11 @@ function buildLedgerEntries(input) {
       cashAmount = Math.max(0, cashAmount - overpaid);
     }
 
-    const baseSalesRevenue = Math.max(0, effectiveTotal - markupAmount);
+    const safeTaxAmount = Math.max(
+      0,
+      Math.min(Math.max(0, effectiveTotal - markupAmount), Number(taxAmount) || 0)
+    );
+    const baseSalesRevenue = Math.max(0, effectiveTotal - markupAmount - safeTaxAmount);
     entries.push({
       id: `${ledPrefix}-SR`,
       date: dateStr,
@@ -246,6 +270,18 @@ function buildLedgerEntries(input) {
       description: 'مبيعات',
       documentRef: newDocId,
     });
+
+    if (safeTaxAmount > 0) {
+      entries.push({
+        id: `${ledPrefix}-TAX`,
+        date: dateStr,
+        account: 'TaxPayable',
+        debit: 0,
+        credit: safeTaxAmount,
+        description: 'ضريبة القيمة المضافة المحصلة (TVA)',
+        documentRef: newDocId,
+      });
+    }
 
     if (markupAmount > 0) {
       entries.push({

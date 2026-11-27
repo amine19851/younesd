@@ -132,5 +132,67 @@ describe('scaleBarcode - EAN-13 Checksum and Variable Scale Parser', () => {
       expect(res).not.toBeNull();
       expect(res?.qty).toBe(0.75);
     });
+
+    it('resolves wholesaleBarcode as pack quantity with wholesale tier when unitsPerPack > 1', () => {
+      const milk: Product = {
+        id: 'prod-milk',
+        barcode: '6130001001',
+        wholesaleBarcode: '6130001001-C6',
+        wholesalePrice: 95,
+        unitsPerPack: 6,
+        name: 'حليب 1 لتر',
+        buyPrice: 80,
+        sellPrice: 110,
+        minStock: 5,
+        shopStock: 120,
+        warehouseStock: 0,
+        category: 'ألبان',
+      };
+      const res = parseBarcodeOrScale('6130001001-C6', [milk, regularProduct]);
+      expect(res).toEqual({
+        product: milk,
+        qty: 6,
+        isScale: false,
+        matchedTier: 'wholesale',
+        isWholesale: true,
+        packUnits: 6,
+        packLabel: 'كرتون ×6',
+        packBarcode: '6130001001-C6',
+      });
+    });
+
+    it('resolves custom metadata.packTiers with tier unit price', () => {
+      const juice: Product = {
+        id: 'prod-juice',
+        barcode: '6130002001',
+        name: 'عصير طبيعي',
+        buyPrice: 40,
+        sellPrice: 60,
+        minStock: 5,
+        shopStock: 100,
+        warehouseStock: 0,
+        category: 'مشروبات',
+        metadata: {
+          packTiers: [
+            { barcode: '6130002006', label: 'ربطة 6', units: 6, unitPrice: 55 },
+            { barcode: '6130002024', label: 'كرتون 24', units: 24, unitPrice: 50 },
+          ],
+        },
+      };
+      const resPack6 = parseBarcodeOrScale('6130002006', [juice]);
+      expect(resPack6).toEqual({
+        product: juice,
+        qty: 6,
+        isScale: false,
+        matchedTier: 'pack',
+        packLabel: 'ربطة 6',
+        packUnits: 6,
+        packBarcode: '6130002006',
+        customPrice: 55,
+      });
+
+      const resPrimary = parseBarcodeOrScale('6130002001', [juice]);
+      expect(resPrimary).toEqual({ product: juice, qty: 1, isScale: false });
+    });
   });
 });

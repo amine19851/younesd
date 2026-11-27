@@ -14,6 +14,7 @@ const {
   logError,
   getBackupStatus,
   syncBackupSchedule,
+  waitForOffsiteIdle,
 } = require('../services/backupService');
 const { getAiUsage, getGeminiModelName } = require('../services/aiService');
 const { computeDisplayPairToken } = require('../services/socketService');
@@ -823,6 +824,22 @@ router.get('/system/backup-status', requireRole('manager', 'admin'), (req, res) 
     res.json(status);
   } catch {
     res.status(500).json({ error: 'Failed to fetch backup status' });
+  }
+});
+
+router.post('/system/sync-offsite-backup', requireRole('admin'), async (req, res) => {
+  try {
+    const file = await createBackup(true);
+    await waitForOffsiteIdle();
+    const status = getBackupStatus();
+    res.json({
+      success: true,
+      file,
+      status,
+    });
+  } catch (error) {
+    logError('SyncOffsiteBackup', error);
+    res.status(500).json({ success: false, message: error.message });
   }
 });
 

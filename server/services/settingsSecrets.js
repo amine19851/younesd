@@ -13,6 +13,9 @@ const SECRET_SETTING_KEYS = new Set([
   'apiKey',
   'openai_api_key',
   'admin_recovery_key',
+  'offsiteEncryptionPassword',
+  'cloudBackupAccessKey',
+  'cloudBackupSecretKey',
 ]);
 
 // Catch-all for keys not yet listed above (case-insensitive substring match).

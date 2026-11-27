@@ -44,8 +44,10 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.send('window:set-mode', String(mode));
   },
   selectBackupFile: () => ipcRenderer.invoke('dialog:select-backup-file'),
-  restoreBackup: filePath => ipcRenderer.invoke('database:restore', filePath),
+  selectBackupDirectory: () => ipcRenderer.invoke('dialog:select-backup-directory'),
+  restoreBackup: (filePath, options) => ipcRenderer.invoke('database:restore', filePath, options),
   setNetworkConfig: config => ipcRenderer.invoke('system:set-network-config', config),
+  checkForUpdates: () => ipcRenderer.invoke('system:check-for-updates'),
   // Basic environment info
   versions: {
     node: () => process.versions.node,

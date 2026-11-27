@@ -12,7 +12,7 @@ const {
 } = require('../services/aiService');
 const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
-const { parseScaleBarcodeWithDb } = require('../utils/scaleBarcode');
+const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
 
 let _io = null;
 const setIo = instance => {
@@ -43,42 +43,10 @@ router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, 
       typeof rawBarcode === 'string' ? rawBarcode.trim() : String(rawBarcode || '').trim();
     if (!barcode) return res.status(400).json({ success: false, error: 'No barcode' });
 
-    // Query local DB by primary or wholesale barcode
-    const stmt = db.prepare(
-      "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND (barcode = ? OR wholesaleBarcode = ?) LIMIT 1"
-    );
-    let product = stmt.get(barcode, barcode);
-    let scaleParsed = null;
-
-    // Fallback to additionalBarcodes in metadata
-    if (!product) {
-      const candidates = db
-        .prepare(
-          "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 10"
-        )
-        .all(`%"${barcode}"%`);
-      for (const cand of candidates) {
-        const meta = safeParseJson(cand.metadata, {});
-        if (Array.isArray(meta?.additionalBarcodes) && meta.additionalBarcodes.includes(barcode)) {
-          product = cand;
-          break;
-        }
-      }
-    }
-
-    // Fallback to variable-weight/price scale barcode decoding
-    if (!product) {
-      const scaleMatch = parseScaleBarcodeWithDb(db, barcode);
-      if (scaleMatch?.product) {
-        product = scaleMatch.product;
-        scaleParsed = {
-          qty: scaleMatch.qty,
-          totalPrice: scaleMatch.totalPrice,
-          isScale: true,
-          barcode,
-        };
-      }
-    }
+    const resolved = resolveScannedProductWithDb(db, barcode);
+    const product = resolved?.product || null;
+    const scaleParsed = resolved?.scaleParsed || null;
+    const packParsed = resolved?.packParsed || null;
 
     if (product) {
       // Parse JSON fields safely
@@ -86,13 +54,16 @@ router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, 
       product.salesHistory = safeParseJson(product.salesHistory, []);
       product.metadata = safeParseJson(product.metadata, {});
 
-      const payload = scaleParsed
-        ? { ...product, scannedBarcode: barcode, scaleParsed }
-        : { ...product, scannedBarcode: barcode };
+      const payload = {
+        ...product,
+        scannedBarcode: barcode,
+        ...(scaleParsed ? { scaleParsed } : {}),
+        ...(packParsed ? { packParsed } : {}),
+      };
 
       // Emit to desktop
       io.emit('phone_scan_barcode', payload);
-      return res.json({ success: true, product, scaleParsed });
+      return res.json({ success: true, product, scaleParsed, packParsed });
     } else {
       return res.json({ success: false, notFound: true, barcode, error: 'Product not found' });
     }

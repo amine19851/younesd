@@ -24,6 +24,21 @@ const dbModule = require('../db');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { getTodayAlgiers } = require('../services/profitService');
 const { ShiftsRepository } = require('../repositories/shifts.repository');
+const { deductBatchFEFO } = require('../services/fefoService');
+const {
+  getLoyaltyPolicy,
+  calculateEarnedPoints,
+  calculateRedemptionDiscountCents,
+  recordLoyaltyLedgerEntry,
+  reverseLoyaltyOnReturn,
+  evaluatePromotions,
+} = require('../services/loyaltyAndPromoService');
+const {
+  getTaxPolicy,
+  resolveLineTaxRatePct,
+  calculateExclusiveOrderTaxCents,
+  finalizeOrderTaxCents,
+} = require('../services/taxService');
 
 /**
  * Batch-preloads products referenced by cart/return items (by ID, merge redirect, or barcode)
@@ -135,6 +150,8 @@ function createSale(payload, ctx) {
     clientTotalCents,
     globalDiscount, // M2: order-level discount in currency units (default 0)
     globalDiscountCents,
+    redeemPoints = 0,
+    applyPromotions = true,
     creditMarkupPct: _creditMarkupPct = 0, // Server is authoritative; client value ignored (Rule 6)
     newDoc,
     entries,
@@ -399,6 +416,8 @@ function createSale(payload, ctx) {
       }
 
       const realCart = [];
+      const promoCartLines = [];
+      const taxPolicy = getTaxPolicy(db);
       const cartProductCache = preloadCartProducts(db, cart);
 
       cart.forEach(item => {
@@ -505,7 +524,6 @@ function createSale(payload, ctx) {
 
         const componentBatchAllocations = [];
         let lineBatchAllocations = [];
-        const { deductBatchFEFO } = require('../services/fefoService');
 
         if (isComposite) {
           compositeComponents.forEach(({ subProd, reqQty, subBuyCents }) => {
@@ -539,6 +557,15 @@ function createSale(payload, ctx) {
         const updated = getProduct.get(item.id);
         changedProducts.push(updated);
 
+        promoCartLines.push({
+          productId: prod.id,
+          barcode: prod.barcode,
+          category: prod.category,
+          qty,
+          unitPriceCents: lineSellCents,
+          lineSubtotalCents: mulCents(lineSellCents, qty),
+        });
+
         realCart.push({
           id: item.id,
           qty,
@@ -547,6 +574,7 @@ function createSale(payload, ctx) {
           priceCents: lineSellCents,
           costCents: lineBuyCents,
           name: prod.name,
+          ...(taxPolicy.tvaEnabled ? { taxRatePct: resolveLineTaxRatePct(meta, taxPolicy) } : {}),
           ...(isComposite
             ? {
                 isComposite: true,
@@ -574,20 +602,97 @@ function createSale(payload, ctx) {
         }
       });
 
-      // === M2: server-authoritative order-level discount ===
+      // === M2 + Wave C: server-authoritative discounts (manual + promotions + loyalty redemption) ===
       const subtotalCents = cartTotalCents;
-      const discountCents = resolvedGlobalDiscountCents;
-      if (discountCents < 0) {
+      const manualDiscountCents = resolvedGlobalDiscountCents;
+      if (manualDiscountCents < 0) {
         const err = new Error('discount cannot be negative');
         err.code = 'NEGATIVE_DISCOUNT';
         throw err;
       }
-      if (discountCents > subtotalCents) {
+      if (manualDiscountCents > subtotalCents) {
         const err = new Error('discount cannot exceed subtotal');
         err.code = 'DISCOUNT_EXCEEDS_SUBTOTAL';
         throw err; // keeps authoritative total >= 0
       }
-      const authoritativeTotalCents = subCents(subtotalCents, discountCents);
+
+      let customerDebtCents = 0;
+      let customerCreditBalanceCents = 0;
+      let customerRow = null;
+      if (customerId) {
+        const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+        customerRow = c;
+        if (c) {
+          customerDebtCents = requireCents(c, 'currentDebtCents', `زبون ${c.name}`);
+          customerCreditBalanceCents = requireCents(c, 'creditBalanceCents', `زبون ${c.name}`);
+        }
+      }
+
+      const loyaltyPolicy = getLoyaltyPolicy(db);
+      let promotionDiscountCents = 0;
+      let appliedPromotions = [];
+      if (subtotalCents > 0 && applyPromotions !== false) {
+        const promoEval = evaluatePromotions(db, {
+          cartLines: promoCartLines,
+          nowDateStr: todayStr,
+        });
+        const maxPromoCents = Math.max(0, subtotalCents - manualDiscountCents);
+        promotionDiscountCents = Math.min(maxPromoCents, promoEval.promotionDiscountCents);
+        appliedPromotions = promotionDiscountCents > 0 ? promoEval.appliedPromotions : [];
+      }
+
+      const requestedRedeemPoints = Number(redeemPoints || 0);
+      if (requestedRedeemPoints > 0 && (!customerId || !customerRow)) {
+        throw new AppError(
+          'يجب تحديد زبون مسجل لاستبدال نقاط الولاء',
+          400,
+          'CUSTOMER_REQUIRED_FOR_LOYALTY'
+        );
+      }
+      if (requestedRedeemPoints > 0 && subtotalCents < 0) {
+        throw new AppError(
+          'لا يمكن استبدال نقاط الولاء في عملية إرجاع',
+          400,
+          'INVALID_LOYALTY_POINTS'
+        );
+      }
+      const loyaltyRedemption = calculateRedemptionDiscountCents({
+        redeemPoints: requestedRedeemPoints,
+        availablePoints: customerRow?.loyaltyPoints || 0,
+        maxDiscountableCents: Math.max(
+          0,
+          subtotalCents - manualDiscountCents - promotionDiscountCents
+        ),
+        policy: loyaltyPolicy,
+      });
+
+      const discountCents = addCents(
+        manualDiscountCents,
+        addCents(promotionDiscountCents, loyaltyRedemption.discountCents)
+      );
+
+      // Allocate discount across lines for return/report parity (M4/M6) & exclusive TVA evaluation.
+      const lineSubtotalsCents = realCart.map(l => mulCents(l.priceCents, l.qty));
+      const lineDiscountsCents = allocateDiscountCents(lineSubtotalsCents, discountCents);
+      const discountedLineTotalsCents = lineSubtotalsCents.map((sub, i) =>
+        subCents(sub, lineDiscountsCents[i])
+      );
+
+      const exclusiveAddedTaxCents =
+        taxPolicy.tvaEnabled && taxPolicy.tvaMode === 'exclusive' && subtotalCents > 0
+          ? calculateExclusiveOrderTaxCents(
+              realCart.map((l, i) => ({
+                taxRatePct: l.taxRatePct || 0,
+                discountedLineTotalCents: discountedLineTotalsCents[i],
+              })),
+              taxPolicy
+            ).addedTaxCents
+          : 0;
+
+      const authoritativeTotalCents = addCents(
+        subCents(subtotalCents, discountCents),
+        exclusiveAddedTaxCents
+      );
 
       // === PR-F: Algerian settlement rounding (DZD) ===
       // A total that is already a whole number of dinars is left exactly as
@@ -601,12 +706,6 @@ function createSale(payload, ctx) {
 
       const belowCogs = settledTotalCents < totalCOGSCents; // allowed + logged (not blocked)
 
-      // Allocate discount across lines for return/report parity (M4/M6).
-      const lineSubtotalsCents = realCart.map(l => mulCents(l.priceCents, l.qty));
-      const lineDiscountsCents = allocateDiscountCents(lineSubtotalsCents, discountCents);
-      const discountedLineTotalsCents = lineSubtotalsCents.map((sub, i) =>
-        subCents(sub, lineDiscountsCents[i])
-      );
       const allocatedWholeDinarTotals = allocateWholeDinarLineTotals(
         discountedLineTotalsCents,
         settledTotalCents
@@ -616,20 +715,15 @@ function createSale(payload, ctx) {
         l.effectiveLineTotalCents = allocatedWholeDinarTotals[i];
         l.roundingAllocCents = l.effectiveLineTotalCents - discountedLineTotalsCents[i];
       });
+      const taxAmountCents = finalizeOrderTaxCents({
+        realCart,
+        discountedLineTotalsCents,
+        settledTotalCents,
+        exclusiveAddedTaxCents,
+        policy: taxPolicy,
+      });
       // NOTE: per-line `priceCents`/`price` stay = catalog price (unchanged) so
       // current refund/report reads are not silently altered before M4/M6.
-
-      let customerDebtCents = 0;
-      let customerCreditBalanceCents = 0;
-      let customerRow = null;
-      if (customerId) {
-        const c = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
-        customerRow = c;
-        if (c) {
-          customerDebtCents = requireCents(c, 'currentDebtCents', `زبون ${c.name}`);
-          customerCreditBalanceCents = requireCents(c, 'creditBalanceCents', `زبون ${c.name}`);
-        }
-      }
 
       let amountPaidCents =
         resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
@@ -795,11 +889,59 @@ function createSale(payload, ctx) {
         }
       }
 
+      let loyaltyEarnedPoints = 0;
+      if (customerId && customerRow) {
+        if (loyaltyRedemption.pointsToRedeem > 0) {
+          recordLoyaltyLedgerEntry(db, {
+            customerId,
+            documentId: docId,
+            pointsDelta: -loyaltyRedemption.pointsToRedeem,
+            reason: 'sale_redeem',
+            idempotencyKey: `redeem:${docId}`,
+          });
+        }
+        if (!isReturn && calcCents.effectiveTotal > 0) {
+          loyaltyEarnedPoints = calculateEarnedPoints(calcCents.effectiveTotal, loyaltyPolicy);
+          if (loyaltyEarnedPoints > 0) {
+            recordLoyaltyLedgerEntry(db, {
+              customerId,
+              documentId: docId,
+              pointsDelta: loyaltyEarnedPoints,
+              reason: 'sale_earn',
+              idempotencyKey: `earn:${docId}`,
+            });
+          }
+        } else if (isReturn && calcCents.effectiveTotal !== 0) {
+          reverseLoyaltyOnReturn(db, {
+            customerId,
+            returnDocId: docId,
+            originalDocId: null,
+            refundAmountCents: Math.abs(calcCents.effectiveTotal),
+            origTotalCents: Math.abs(calcCents.effectiveTotal),
+          });
+        }
+      }
+
       const details = {
         source: 'Server-Authoritative Checkout',
         cart: realCart,
         subtotalCents,
         discountCents,
+        manualDiscountCents,
+        promotionDiscountCents,
+        appliedPromotions,
+        loyaltyDiscountCents: loyaltyRedemption.discountCents,
+        loyaltyRedeemedPoints: loyaltyRedemption.pointsToRedeem,
+        loyaltyEarnedPoints,
+        tvaEnabled: taxPolicy.tvaEnabled,
+        ...(taxPolicy.tvaEnabled
+          ? {
+              tvaMode: taxPolicy.tvaMode,
+              taxPercent: taxPolicy.taxPercent,
+              taxAmountCents,
+              taxAmount: fromCents(taxAmountCents),
+            }
+          : {}),
         authoritativeTotalCents,
         settledTotalCents,
         roundingAdjustmentCents,
@@ -904,6 +1046,7 @@ function createSale(payload, ctx) {
         usedCreditBalance,
         surplusToCredit,
         markupAmount: fromCents(calcCents.markupAmount),
+        taxAmount: fromCents(taxAmountCents),
       });
 
       const insertLedger = db.prepare(

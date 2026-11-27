@@ -695,7 +695,7 @@ router.get('/pull', (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND ((COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?))
@@ -705,7 +705,7 @@ router.get('/pull', (req, res) => {
               .all(since, since, lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND COALESCE(updated_at, '') > ?
@@ -718,7 +718,7 @@ router.get('/pull', (req, res) => {
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                    AND ((COALESCE(updated_at, '') > '') OR (COALESCE(updated_at, '') = '' AND id > ?))
@@ -728,7 +728,7 @@ router.get('/pull', (req, res) => {
               .all(lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                `SELECT id, barcode, wholesaleBarcode, unitsPerPack, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
                  WHERE ${activeProdFilter}
                  ORDER BY COALESCE(updated_at, '') ASC, id ASC
@@ -753,6 +753,7 @@ router.get('/pull', (req, res) => {
 
     const products = rawProducts.map(p => {
       let additionalBarcodes = [];
+      let packTiers = [];
       try {
         const meta =
           p.metadata && typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata || {};
@@ -761,6 +762,11 @@ router.get('/pull', (req, res) => {
             .map(b => (typeof b === 'string' ? b.trim() : ''))
             .filter(Boolean);
         }
+        if (Array.isArray(meta.packTiers)) {
+          packTiers = meta.packTiers.filter(
+            t => t && typeof t.barcode === 'string' && t.barcode.trim() && Number(t.units) > 0
+          );
+        }
       } catch {
         /* ignore malformed metadata */
       }
@@ -768,6 +774,7 @@ router.get('/pull', (req, res) => {
       return {
         ...rest,
         ...(additionalBarcodes.length > 0 ? { additionalBarcodes } : {}),
+        ...(packTiers.length > 0 ? { packTiers } : {}),
       };
     });
 
@@ -825,49 +832,11 @@ router.post('/live-scan', (req, res) => {
       device_id
     );
 
-    let product = db
-      .prepare(
-        "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND (barcode = ? OR wholesaleBarcode = ?) LIMIT 1"
-      )
-      .get(barcode, barcode);
-    let scaleParsed = null;
-
-    if (!product) {
-      const candidates = db
-        .prepare(
-          "SELECT * FROM products WHERE (status IS NULL OR status != 'deleted') AND metadata IS NOT NULL AND metadata LIKE ? LIMIT 10"
-        )
-        .all(`%"${barcode}"%`);
-      for (const cand of candidates) {
-        try {
-          const meta =
-            typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
-          if (
-            Array.isArray(meta?.additionalBarcodes) &&
-            meta.additionalBarcodes.includes(barcode)
-          ) {
-            product = cand;
-            break;
-          }
-        } catch {
-          // ignore corrupted metadata JSON
-        }
-      }
-    }
-
-    if (!product) {
-      const { parseScaleBarcodeWithDb } = require('../utils/scaleBarcode');
-      const scaleMatch = parseScaleBarcodeWithDb(db, barcode);
-      if (scaleMatch?.product) {
-        product = scaleMatch.product;
-        scaleParsed = {
-          qty: scaleMatch.qty,
-          totalPrice: scaleMatch.totalPrice,
-          isScale: true,
-          barcode,
-        };
-      }
-    }
+    const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
+    const resolved = resolveScannedProductWithDb(db, barcode);
+    const product = resolved?.product || null;
+    const scaleParsed = resolved?.scaleParsed || null;
+    const packParsed = resolved?.packParsed || null;
 
     const ioModule = require('./ioShim');
     if (product) {
@@ -896,12 +865,15 @@ router.post('/live-scan', (req, res) => {
         product.metadata = {};
       }
 
-      const payload = scaleParsed
-        ? { ...product, scannedBarcode: barcode, scaleParsed }
-        : { ...product, scannedBarcode: barcode };
+      const payload = {
+        ...product,
+        scannedBarcode: barcode,
+        ...(scaleParsed ? { scaleParsed } : {}),
+        ...(packParsed ? { packParsed } : {}),
+      };
 
       ioModule.io.emit('phone_scan_barcode', payload);
-      return res.json({ success: true, product, scaleParsed });
+      return res.json({ success: true, product, scaleParsed, packParsed });
     }
 
     ioModule.io.emit('phone_scan_barcode', { barcode, notFound: true });

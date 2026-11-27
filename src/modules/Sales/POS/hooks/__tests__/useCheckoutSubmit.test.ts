@@ -456,4 +456,32 @@ describe('useCheckoutSubmit', () => {
     expect(notify.warning).toHaveBeenCalledOnce();
     expect(enqueue).not.toHaveBeenCalled();
   });
+
+  /* ─── 17. تمرير حقل isScale للأصناف الوزنية في /api/checkout ─── */
+  it('يمرّر isScale: true والباركود للسلع الوزنية الكسرية في /api/checkout', async () => {
+    const scaleItem = makeCartItem({
+      id: 77,
+      name: 'جبن ميزان',
+      barcode: '00123',
+      qty: 0.375,
+      price: 1200,
+      isScale: true,
+    });
+    const cartLogic = makeCartLogic({
+      cart: [scaleItem],
+      total: 450,
+      cashReceived: 450,
+      paymentMethod: 'cash' as const,
+    });
+    const props = makeProps({ cartLogic });
+
+    await runCheckout(props);
+
+    expect(enqueue).toHaveBeenCalledOnce();
+    const enq = (enqueue as Mock).mock.calls[0]![0];
+    expect(enq.endpoint).toBe('/api/checkout');
+    expect(enq.payload.cart[0].isScale).toBe(true);
+    expect(enq.payload.cart[0].barcode).toBe('00123');
+    expect(enq.payload.cart[0].qty).toBe(0.375);
+  });
 });

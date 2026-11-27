@@ -44,11 +44,26 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   // Frontend settings UI writable
   'autoBackupLocal',
   'autoSyncCloud',
+  'offsiteBackupDir',
+  'offsiteEncryptionEnabled',
+  'offsiteEncryptionPassword',
+  'cloudBackupProvider',
+  'cloudBackupEndpoint',
+  'cloudBackupBucket',
+  'cloudBackupRegion',
+  'cloudBackupAccessKey',
+  'cloudBackupSecretKey',
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
   'allowLan',
   'importRoundTo5',
+  'loyaltyEnabled',
+  'loyaltyEarnDzdPerPoint',
+  'loyaltyRedeemDzdPerPoint',
+  'loyaltyMinRedeemPoints',
+  'tvaEnabled',
+  'tvaMode',
 ]);
 
 const { isTestEnvironment } = require('../lib/isTestEnvironment');

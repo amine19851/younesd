@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Customer, CartItem } from '../../../../shared/types';
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
+import type { AppliedPromotion, LoyaltyPolicy } from '../../../../api/loyaltyPromoApi';
 
 /**
  * حساب مبالغ الفكة الذكية المقربة بناءً على إجمالي الفاتورة الفعلي
@@ -121,13 +122,20 @@ export interface CheckoutModalProps {
   setCardReceived?: (val: number) => void;
   paymentMethod: 'cash' | 'credit' | 'split';
   setPaymentMethod: (val: 'cash' | 'credit' | 'split') => void;
-  onConfirmSale: (opts: { sendWhatsApp: boolean; addChangeToCredit: boolean }) => Promise<void>;
+  onConfirmSale: (opts: {
+    sendWhatsApp: boolean;
+    addChangeToCredit: boolean;
+    redeemPoints?: number;
+  }) => Promise<void>;
   hasCustomer: boolean;
   selectedCustomer: Customer | null;
   customers: Customer[];
   setSelectedCustomerId?: (id: string | number | null) => void;
   creditMarkupPct?: number;
   isSubmitting?: boolean;
+  loyaltyPolicy?: LoyaltyPolicy;
+  promotionDiscountDzd?: number;
+  appliedPromotions?: AppliedPromotion[];
 }
 
 export const CheckoutModal = ({
@@ -148,10 +156,14 @@ export const CheckoutModal = ({
   setSelectedCustomerId,
   creditMarkupPct = 0,
   isSubmitting = false,
+  loyaltyPolicy,
+  promotionDiscountDzd = 0,
+  appliedPromotions = [],
 }: CheckoutModalProps) => {
   const [confirming, setConfirming] = useState(false);
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [addChangeToCredit, setAddChangeToCredit] = useState(false);
+  const [redeemPointsInput, setRedeemPointsInput] = useState(0);
 
   const matchedCustomers = useMemo(() => {
     const q = customerSearchQuery.trim().toLowerCase();
@@ -182,13 +194,36 @@ export const CheckoutModal = ({
     if (isOpen) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAddChangeToCredit(false);
+      setRedeemPointsInput(0);
       if (total === 0) setPaymentMethod?.('cash');
       if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived?.(0);
     }
   }, [isOpen, total, paymentMethod, cash, setPaymentMethod, setCashReceived]);
 
+  const promoDiscount = !isNetReturn && total > 0 ? Math.max(0, promotionDiscountDzd || 0) : 0;
+  const netAfterPromo =
+    !isNetReturn && total > 0 ? Math.max(0, total - promoDiscount) : Math.abs(total);
+  const loyaltyEnabled = loyaltyPolicy?.loyaltyEnabled !== false;
+  const redeemRate = Math.max(1, Number(loyaltyPolicy?.redeemDzdPerPoint) || 1);
+  const minRedeemPoints = Math.max(1, Number(loyaltyPolicy?.minRedeemPoints) || 10);
+  const availableLoyaltyPoints = Math.max(
+    0,
+    Math.floor(Number(selectedCustomer?.loyaltyPoints) || 0)
+  );
+  const maxRedeemablePoints =
+    !isNetReturn && selectedCustomer && loyaltyEnabled && netAfterPromo > 0
+      ? Math.min(availableLoyaltyPoints, Math.floor(netAfterPromo / redeemRate))
+      : 0;
+  const effectiveRedeemPoints =
+    redeemPointsInput > 0 && maxRedeemablePoints >= minRedeemPoints
+      ? Math.min(maxRedeemablePoints, Math.max(minRedeemPoints, redeemPointsInput))
+      : 0;
+  const loyaltyDiscountDzd = effectiveRedeemPoints * redeemRate;
+  const netPayableTotal =
+    !isNetReturn && total > 0 ? Math.max(0, netAfterPromo - loyaltyDiscountDzd) : Math.abs(total);
+
   const mathResult = calculateCheckout({
-    cartTotal: Math.abs(total),
+    cartTotal: netPayableTotal,
     amountPaid: effectivePaid,
     hasCustomer: !!selectedCustomer,
     paymentMethod,
@@ -267,12 +302,13 @@ export const CheckoutModal = ({
       await onConfirmSale({
         sendWhatsApp: false,
         addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
+        ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
       });
     } finally {
       confirmingRef.current = false;
       setConfirming(false);
     }
-  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit]);
+  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit, effectiveRedeemPoints]);
 
   const handleConfirmWhatsApp = useCallback(async () => {
     if (confirmingRef.current) return;
@@ -282,12 +318,13 @@ export const CheckoutModal = ({
       await onConfirmSale({
         sendWhatsApp: true,
         addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
+        ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
       });
     } finally {
       confirmingRef.current = false;
       setConfirming(false);
     }
-  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit]);
+  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit, effectiveRedeemPoints]);
 
   const keyStateRef = useRef({
     isConfirmDisabled,
@@ -448,6 +485,7 @@ export const CheckoutModal = ({
                         </p>
                         <p className="text-[11px] font-bold text-slate-400 dark:text-slate-400">
                           {selectedCustomer.phone || 'لا يوجد هاتف مسجل'}
+                          {loyaltyEnabled && ` • ${availableLoyaltyPoints} نقطة ولاء`}
                         </p>
                       </div>
                     </div>
@@ -833,6 +871,53 @@ export const CheckoutModal = ({
                         <div className="flex justify-between items-center text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-md border border-emerald-500/20">
                           <span>الخصم المطبق على الفاتورة:</span>
                           <span dir="ltr">-{formatDZD(appliedDiscount)}</span>
+                        </div>
+                      )}
+                      {promoDiscount > 0 && (
+                        <div className="flex justify-between items-center text-[11px] font-bold text-sky-300 bg-sky-500/10 px-2.5 py-1 rounded-md border border-sky-500/20">
+                          <span>
+                            خصم العروض التلقائية
+                            {appliedPromotions.length > 0
+                              ? ` (${appliedPromotions.map(p => p.name).join('، ')})`
+                              : ''}
+                            :
+                          </span>
+                          <span dir="ltr">-{formatDZD(promoDiscount)}</span>
+                        </div>
+                      )}
+                      {maxRedeemablePoints >= minRedeemPoints && (
+                        <div className="flex flex-col gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-500/10 px-2.5 py-1.5 rounded-md border border-amber-500/20">
+                          <div className="flex justify-between items-center gap-2">
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={effectiveRedeemPoints > 0}
+                                onChange={e =>
+                                  setRedeemPointsInput(e.target.checked ? maxRedeemablePoints : 0)
+                                }
+                                className="w-3.5 h-3.5 accent-amber-400 rounded"
+                              />
+                              <span>استبدال نقاط الولاء ({maxRedeemablePoints} متاح)</span>
+                            </label>
+                            {loyaltyDiscountDzd > 0 && (
+                              <span dir="ltr">-{formatDZD(loyaltyDiscountDzd)}</span>
+                            )}
+                          </div>
+                          {effectiveRedeemPoints > 0 && (
+                            <input
+                              type="number"
+                              min={minRedeemPoints}
+                              max={maxRedeemablePoints}
+                              value={effectiveRedeemPoints}
+                              onChange={e =>
+                                setRedeemPointsInput(
+                                  Math.max(0, Math.floor(Number(e.target.value) || 0))
+                                )
+                              }
+                              aria-label="عدد نقاط الولاء للاستبدال"
+                              className="w-full bg-slate-800 border border-amber-400/30 rounded px-2 py-1 text-xs font-mono text-white"
+                            />
+                          )}
                         </div>
                       )}
                     </div>

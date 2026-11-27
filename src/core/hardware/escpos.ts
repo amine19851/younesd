@@ -291,6 +291,8 @@ export interface ReceiptData {
   items: ReceiptItem[];
   subtotalCents?: number;
   discountCents?: number;
+  taxCents?: number;
+  taxPercent?: number;
   totalCents: number;
   payments?: ReceiptPayments;
   previousDebtCents?: number;
@@ -451,7 +453,7 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
 
   builder.separator('=', cols);
 
-  // 7. Totals & Discounts
+  // 7. Totals, Discounts & Tax
   if (receipt.discountCents && receipt.discountCents > 0) {
     if (receipt.subtotalCents) {
       builder.keyValue('Sous-total:', formatReceiptMoney(receipt.subtotalCents, currency), cols);
@@ -461,6 +463,13 @@ export function buildReceiptEscpos(receipt: ReceiptData, store: ReceiptStoreInfo
       `-${formatReceiptMoney(receipt.discountCents, currency)}`,
       cols
     );
+  }
+  if (receipt.taxCents && receipt.taxCents > 0) {
+    const tvaLabel =
+      receipt.taxPercent && receipt.taxPercent > 0
+        ? `TVA (${receipt.taxPercent}%):`
+        : 'TVA / الضريبة:';
+    builder.keyValue(tvaLabel, formatReceiptMoney(receipt.taxCents, currency), cols);
   }
 
   // Total in bold & double height

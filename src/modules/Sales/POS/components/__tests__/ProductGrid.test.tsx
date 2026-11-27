@@ -561,4 +561,58 @@ describe('ProductGrid', () => {
 
     expect(onProductSelect).toHaveBeenCalledTimes(1);
   });
+
+  /* ─── 23. مسح باركود الكرتون أو وحدة التعبئة يضيف كمية العبوة وخيارات الجملة ─── */
+  it('يمرر كمية العبوة وسعر الجملة عند مسح wholesaleBarcode أو هاتفياً عبر packParsed', async () => {
+    const milk = makeProduct({
+      id: 601,
+      name: 'حليب عبوة',
+      barcode: '61370001',
+      wholesaleBarcode: '61370006',
+      unitsPerPack: 6,
+      wholesalePrice: 90,
+      sellPrice: 105,
+      shopStock: 48,
+    });
+    const { onProductSelect } = renderProductGrid({ products: [milk] });
+    const searchInput = screen.getByPlaceholderText(
+      'ابحث بالاسم أو امسح الباركود...'
+    ) as HTMLInputElement;
+
+    fireEvent.change(searchInput, { target: { value: '61370006' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    expect(onProductSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 601 }),
+      6,
+      false,
+      undefined,
+      expect.objectContaining({
+        isWholesale: true,
+        packUnits: 6,
+        packLabel: 'كرتون ×6',
+        packBarcode: '61370006',
+      })
+    );
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('phone_scan_barcode', {
+          detail: {
+            ...milk,
+            scannedBarcode: '61370006',
+            packParsed: {
+              qty: 6,
+              isWholesale: true,
+              packUnits: 6,
+              packLabel: 'كرتون ×6',
+              packBarcode: '61370006',
+            },
+          },
+        })
+      );
+    });
+
+    expect(onProductSelect).toHaveBeenCalledTimes(2);
+  });
 });

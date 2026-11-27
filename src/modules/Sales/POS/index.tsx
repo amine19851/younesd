@@ -18,6 +18,7 @@ import type {
   Product,
   Customer,
   CartItem,
+  CartAddOptions,
   HeldCart,
   LedgerEntry,
   ErpDocument,
@@ -36,6 +37,14 @@ import { ShiftOpenModal } from './components/ShiftOpenModal';
 import { ShiftCloseModal } from './components/ShiftCloseModal';
 import { ZReportModal, ZReportData } from './components/ZReportModal';
 import { ShiftsAPI } from '../../../api/client';
+import {
+  LoyaltyAPI,
+  PromotionsAPI,
+  type LoyaltyPolicy,
+  type TaxPolicy,
+  type Promotion,
+} from '../../../api/loyaltyPromoApi';
+import { evaluatePromotionsClient } from '../../../shared/utils/promotions';
 import { useStore, type AppState } from '../../../store/useStore';
 import { posSounds } from '../../../shared/utils/audioUtils';
 import { db } from '../../../db/database';
@@ -260,6 +269,18 @@ export default function POSModule({
   const [isShiftClosing, setIsShiftClosing] = useState(false);
   const [shiftCloseError, setShiftCloseError] = useState<string | null>(null);
   const [zReport, setZReport] = useState<ZReportData | null>(null);
+  const [activePromotions, setActivePromotions] = useState<Promotion[]>([]);
+  const [loyaltyPolicy, setLoyaltyPolicy] = useState<LoyaltyPolicy>({
+    loyaltyEnabled: true,
+    earnDzdPerPoint: 100,
+    redeemDzdPerPoint: 1,
+    minRedeemPoints: 10,
+  });
+  const [taxPolicy, setTaxPolicy] = useState<TaxPolicy>({
+    tvaEnabled: false,
+    taxPercent: 0,
+    tvaMode: 'inclusive',
+  });
   const [isAudioMuted, setIsAudioMuted] = useState(() => posSounds.isMuted);
 
   const handleToggleAudio = useCallback(() => {
@@ -290,7 +311,31 @@ export default function POSModule({
         }
       })
       .catch(() => {});
-  }, []);
+
+    let active = true;
+    if (currentUser) {
+      PromotionsAPI.getActive()
+        .then(res => {
+          if (active && Array.isArray(res?.promotions)) {
+            setActivePromotions(res.promotions);
+          }
+        })
+        .catch(() => {});
+      LoyaltyAPI.getPolicy()
+        .then(res => {
+          if (active && res?.policy) {
+            setLoyaltyPolicy(res.policy);
+          }
+          if (active && res?.tax) {
+            setTaxPolicy(res.tax);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [currentUser]);
 
   useEffect(() => {
     if (!isDragging) return;
@@ -330,6 +375,13 @@ export default function POSModule({
 
   const cashierName = currentUser?.fullName || 'System';
 
+  const promoEvaluation = useMemo(() => {
+    if (cartLogic.isReturnMode) {
+      return { promotionDiscountCents: 0, promotionDiscountDzd: 0, appliedPromotions: [] };
+    }
+    return evaluatePromotionsClient(activePromotions, cartLogic.cart);
+  }, [activePromotions, cartLogic.cart, cartLogic.isReturnMode]);
+
   const handleConfirmSale = useCheckoutSubmit({
     cartLogic,
     selectedCustomer,
@@ -348,6 +400,9 @@ export default function POSModule({
     setResetSignal,
     setCartSessionId,
     setShowSuccessToast,
+    promoDiscountDzd: promoEvaluation.promotionDiscountDzd,
+    loyaltyPolicy,
+    taxPolicy,
   });
 
   const cartLogicRef = useRef<
@@ -803,9 +858,19 @@ export default function POSModule({
   };
 
   const handleProductSelect = useCallback(
-    (product: Product, qty: number, isScale: boolean, customPrice?: number) => {
+    (
+      product: Product,
+      qty: number,
+      isScale: boolean,
+      customPrice?: number,
+      options?: CartAddOptions
+    ) => {
       const existingItem = cartLogic.cart.find(
-        (i: CartItem) => String(i.id) === String(product.id)
+        (i: CartItem) =>
+          String(i.id) === String(product.id) &&
+          !i.isScale &&
+          Boolean(i.isWholesale) === Boolean(options?.isWholesale) &&
+          (i.packBarcode || '') === (options?.packBarcode || '')
       );
       const totalExistingQty = cartLogic.cart
         .filter((i: CartItem) => String(i.id) === String(product.id))
@@ -851,7 +916,7 @@ export default function POSModule({
         }
       }
       posSounds.playAdd();
-      cartLogic.addToCart(product, qty, isScale, customPrice);
+      cartLogic.addToCart(product, qty, isScale, customPrice, options);
 
       if (existingItem && !isScale) {
         setActiveCartItemId(existingItem.cartItemId);
@@ -1243,6 +1308,9 @@ export default function POSModule({
         customers={customers}
         setSelectedCustomerId={setSelectedCustomerId}
         creditMarkupPct={cartLogic.creditMarkupPct}
+        loyaltyPolicy={loyaltyPolicy}
+        promotionDiscountDzd={promoEvaluation.promotionDiscountDzd}
+        appliedPromotions={promoEvaluation.appliedPromotions}
       />
       <CustomerSelectModal
         isOpen={isCustomerModalOpen}
