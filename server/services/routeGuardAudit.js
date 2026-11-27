@@ -4,7 +4,6 @@ const PUBLIC_PATHS = [
   '/auth/users',
   '/auth/logout',
   '/health',
-  '/ip',
   '/heartbeat',
 ];
 

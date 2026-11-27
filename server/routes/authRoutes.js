@@ -137,13 +137,14 @@ router.post('/auth/change-password', authMiddleware, async (req, res) => {
   res.json({ success: true });
 });
 
-// POST /api/auth/backup
+// POST /api/auth/backup (legacy alias; prefer POST /api/backup)
 router.post('/auth/backup', authMiddleware, async (req, res) => {
   const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name;
   if (role !== 'admin') {
     return res.status(403).json({ error: 'forbidden: admins only' });
   }
   try {
+    res.setHeader('Deprecation', 'true');
     const file = await runBackup(true);
     const stat = fs.statSync(file);
     res.json({ file, sizeBytes: stat.size });

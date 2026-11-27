@@ -140,8 +140,14 @@ export function useCheckoutSubmit({
 
       const usedCreditBalance = isNetReturn ? 0 : mathResult.usedCreditBalance;
       const newDebtFromSale = isNetReturn ? 0 : mathResult.newDebtFromSale;
+      const applyReturnToCustomerAccount =
+        isNetReturn &&
+        Boolean(selectedCustomer) &&
+        (cartLogic.paymentMethod === 'credit' || (selectedCustomer?.debt || 0) > 0);
       const surplusToCredit = isNetReturn
-        ? Math.abs(finalAmount)
+        ? applyReturnToCustomerAccount
+          ? Math.abs(finalAmount)
+          : 0
         : addChangeToCredit &&
             Boolean(selectedCustomer) &&
             (cartLogic.paymentMethod === 'cash' || cartLogic.paymentMethod === 'split') &&

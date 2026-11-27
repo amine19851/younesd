@@ -129,6 +129,7 @@ const STRING_KEYS: Array<keyof AppSettings> = [
   'storeFooter',
   'invoiceFooter',
   'taxId',
+  'storeNif',
   'currency',
   'printerIp',
   'lockDate',
@@ -142,6 +143,7 @@ export const ALLOWLISTED_KEYS = new Set([
   'storeAddress',
   'storePhone',
   'taxId',
+  'storeNif',
   'currency',
   'taxPercent',
   'invoiceFooter',
@@ -211,6 +213,13 @@ export function parseSettings(raw?: Record<string, unknown> | null): AppSettings
 
   for (const key of STRING_KEYS) {
     result[key] = parseString(raw[key as string], DEFAULT_SETTINGS[key] as string);
+  }
+  if (
+    !String(result.taxId || '').trim() &&
+    typeof raw.storeNif === 'string' &&
+    raw.storeNif.trim()
+  ) {
+    result.taxId = raw.storeNif.trim();
   }
   // Never retain secret API keys inside browser client state
   result.geminiApiKey = '';

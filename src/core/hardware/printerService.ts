@@ -34,6 +34,7 @@ export interface PrintResult {
   success: boolean;
   mode: PrintMode;
   error?: string;
+  warning?: string;
 }
 
 export class PrinterService {
@@ -89,7 +90,12 @@ export class PrinterService {
       });
 
       if (res && res.success) {
-        return { success: true, mode: 'escpos_network' };
+        const arabicWarn = this.detectUnshapedArabicWarning(receipt, config);
+        return {
+          success: true,
+          mode: 'escpos_network',
+          ...(arabicWarn ? { warning: arabicWarn } : {}),
+        };
       }
 
       throw new Error(res?.message || 'Failed to send print job to network printer');
@@ -490,6 +496,33 @@ export class PrinterService {
     }
   }
 
+  private detectUnshapedArabicWarning(
+    receipt: ReceiptData,
+    config: PrinterConfig
+  ): string | undefined {
+    if (config.arabicRasterMode) return undefined;
+    const hasArabic =
+      /[\u0600-\u06FF]/.test(config.storeName || '') ||
+      /[\u0600-\u06FF]/.test(receipt.customerName || '') ||
+      receipt.items.some(it => /[\u0600-\u06FF]/.test(it.name || ''));
+    if (!hasArabic) return undefined;
+    const msg =
+      'تمت الطباعة بنص عربي خام دون تفعيل وضع النقطية العربية (arabicRasterMode) — يُنصح بتفعيله في إعدادات الأجهزة لوضوح الحروف.';
+    logger.warn(msg);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('superpos:printer-warning', {
+            detail: { code: 'ARABIC_RASTER_RECOMMENDED', message: msg },
+          })
+        );
+      } catch {
+        /* ignore in constrained environments */
+      }
+    }
+    return msg;
+  }
+
   /**
    * Build ESC/POS bytes for receipt, rendering high-resolution Arabic raster
    * if config.arabicRasterMode is enabled and running in an environment with Canvas.
@@ -508,15 +541,7 @@ export class PrinterService {
         );
       }
     } else if (!config.arabicRasterMode) {
-      const hasArabic =
-        /[\u0600-\u06FF]/.test(config.storeName || '') ||
-        /[\u0600-\u06FF]/.test(receipt.customerName || '') ||
-        receipt.items.some(it => /[\u0600-\u06FF]/.test(it.name || ''));
-      if (hasArabic) {
-        logger.warn(
-          'Printing Arabic receipt text over raw ESC/POS without arabicRasterMode; enable Bitmap Raster Mode in Hardware Settings for proper shaping.'
-        );
-      }
+      this.detectUnshapedArabicWarning(receipt, config);
     }
     return buildReceiptEscpos(receipt, config);
   }

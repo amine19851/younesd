@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { addCents, subCents, mulCents, toCents, fromCents } = require('./money');
 const { roundToStepCents } = require('./settlementRounding');
 
@@ -162,12 +163,13 @@ function buildLedgerEntries(input) {
   }
 
   const dateStr = new Date(now).toISOString();
+  const ledPrefix = `LED-${crypto.randomUUID()}`;
   let entries = [];
 
   if (isDebtSettlement) {
     entries = [
       {
-        id: `LED-${now}-1`,
+        id: `${ledPrefix}-1`,
         date: dateStr,
         account: 'Cash',
         debit: advancePayment,
@@ -176,7 +178,7 @@ function buildLedgerEntries(input) {
         documentRef: newDocId,
       },
       {
-        id: `LED-${now}-2`,
+        id: `${ledPrefix}-2`,
         date: dateStr,
         account: 'AccountsReceivable',
         debit: 0,
@@ -186,18 +188,29 @@ function buildLedgerEntries(input) {
       },
     ];
   } else if (isNetReturn) {
+    const isCreditReturn = paymentMethod === 'credit' || Number(surplusToCredit) > 0;
+    const refundAccount = isCreditReturn
+      ? 'AccountsReceivable'
+      : paymentMethod === 'card'
+        ? 'Bank'
+        : 'Cash';
+    const refundDesc = isCreditReturn
+      ? 'مبيعات مستردة (دين)'
+      : paymentMethod === 'card'
+        ? 'مبيعات مستردة (بنك)'
+        : 'مبيعات مستردة (نقداً)';
     entries = [
       {
-        id: `LED-${now}-1`,
+        id: `${ledPrefix}-1`,
         date: dateStr,
-        account: 'AccountsReceivable',
+        account: refundAccount,
         debit: 0,
         credit: effectiveTotal,
-        description: 'مبيعات مستردة (دين)',
+        description: refundDesc,
         documentRef: newDocId,
       },
       {
-        id: `LED-${now}-2`,
+        id: `${ledPrefix}-2`,
         date: dateStr,
         account: 'SalesRevenue',
         debit: effectiveTotal,
@@ -225,7 +238,7 @@ function buildLedgerEntries(input) {
 
     const baseSalesRevenue = Math.max(0, effectiveTotal - markupAmount);
     entries.push({
-      id: `LED-${now}-SR`,
+      id: `${ledPrefix}-SR`,
       date: dateStr,
       account: 'SalesRevenue',
       debit: 0,
@@ -236,7 +249,7 @@ function buildLedgerEntries(input) {
 
     if (markupAmount > 0) {
       entries.push({
-        id: `LED-${now}-CM`,
+        id: `${ledPrefix}-CM`,
         date: dateStr,
         account: 'CreditMarkup',
         debit: 0,
@@ -248,7 +261,7 @@ function buildLedgerEntries(input) {
 
     if (cashAmount > 0) {
       entries.push({
-        id: `LED-${now}-CSH`,
+        id: `${ledPrefix}-CSH`,
         date: dateStr,
         account: 'Cash',
         debit: cashAmount,
@@ -260,7 +273,7 @@ function buildLedgerEntries(input) {
 
     if (cardAmount > 0) {
       entries.push({
-        id: `LED-${now}-CRD`,
+        id: `${ledPrefix}-CRD`,
         date: dateStr,
         account: 'Bank',
         debit: cardAmount,
@@ -272,7 +285,7 @@ function buildLedgerEntries(input) {
 
     if (newDebtFromSale > 0) {
       entries.push({
-        id: `LED-${now}-AR`,
+        id: `${ledPrefix}-AR`,
         date: dateStr,
         account: 'AccountsReceivable',
         debit: newDebtFromSale,
@@ -284,7 +297,7 @@ function buildLedgerEntries(input) {
 
     if (usedCreditBalance > 0) {
       entries.push({
-        id: `LED-${now}-UCB`,
+        id: `${ledPrefix}-UCB`,
         date: dateStr,
         account: 'AccountsReceivable',
         debit: usedCreditBalance,
@@ -296,7 +309,7 @@ function buildLedgerEntries(input) {
 
     if (surplusToCredit > 0) {
       entries.push({
-        id: `LED-${now}-STC`,
+        id: `${ledPrefix}-STC`,
         date: dateStr,
         account: 'AccountsReceivable',
         debit: 0,

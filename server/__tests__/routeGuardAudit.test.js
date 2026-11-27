@@ -44,7 +44,6 @@ describe('Route Guard Audit', () => {
       '/auth/users',
       '/auth/logout',
       '/health',
-      '/ip',
       '/heartbeat',
     ];
     expect(PUBLIC_PATHS).toEqual(expectedPaths);

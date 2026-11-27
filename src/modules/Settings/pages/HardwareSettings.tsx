@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useStore } from '../../../store/useStore';
 import {
   Printer,
@@ -39,20 +39,44 @@ export default function HardwareSettings() {
   const [scaleTestBarcode, setScaleTestBarcode] = useState('');
   const [scaleTestResult, setScaleTestResult] = useState<string | null>(null);
 
-  const [form, setForm] = useState({
-    paperSize: (settings.paperSize as '58mm' | '80mm' | 'A4') || '80mm',
-    printMode: (settings.printMode as 'browser' | 'escpos_network' | 'escpos_usb') || 'browser',
-    printerIp: (settings.printerIp as string) || '192.168.1.100',
-    printerPort: Number(settings.printerPort ?? 9100),
-    autoPrintInvoice: Boolean(settings.autoPrintInvoice),
-    autoOpenDrawer: Boolean(settings.autoOpenDrawer),
-    arabicRasterMode: Boolean(settings.arabicRasterMode),
-    barcodeSound: Boolean(settings.barcodeSound ?? true),
-    scaleWeightPrefixes: (settings.scaleWeightPrefixes as string) || '20,21,24,25,26,27,28,29',
-    scalePricePrefixes: (settings.scalePricePrefixes as string) || '22,23',
-    scaleValidateChecksum: Boolean(settings.scaleValidateChecksum),
-    allowLan: Boolean(settings.allowLan),
-  });
+  const storeForm = useMemo(
+    () => ({
+      paperSize: (settings.paperSize as '58mm' | '80mm' | 'A4') || '80mm',
+      printMode: (settings.printMode as 'browser' | 'escpos_network' | 'escpos_usb') || 'browser',
+      printerIp: (settings.printerIp as string) || '192.168.1.100',
+      printerPort: Number(settings.printerPort ?? 9100),
+      autoPrintInvoice: Boolean(settings.autoPrintInvoice),
+      autoOpenDrawer: Boolean(settings.autoOpenDrawer),
+      arabicRasterMode: Boolean(settings.arabicRasterMode),
+      barcodeSound: Boolean(settings.barcodeSound ?? true),
+      scaleWeightPrefixes: (settings.scaleWeightPrefixes as string) || '20,21,24,25,26,27,28,29',
+      scalePricePrefixes: (settings.scalePricePrefixes as string) || '22,23',
+      scaleValidateChecksum: Boolean(settings.scaleValidateChecksum),
+      allowLan: Boolean(settings.allowLan),
+    }),
+    [
+      settings.paperSize,
+      settings.printMode,
+      settings.printerIp,
+      settings.printerPort,
+      settings.autoPrintInvoice,
+      settings.autoOpenDrawer,
+      settings.arabicRasterMode,
+      settings.barcodeSound,
+      settings.scaleWeightPrefixes,
+      settings.scalePricePrefixes,
+      settings.scaleValidateChecksum,
+      settings.allowLan,
+    ]
+  );
+  const [draft, setDraft] = useState<typeof storeForm | null>(null);
+  const form = draft ?? storeForm;
+  const setForm = (updater: React.SetStateAction<typeof storeForm>) => {
+    setDraft(prevDraft => {
+      const current = prevDraft ?? storeForm;
+      return typeof updater === 'function' ? updater(current) : updater;
+    });
+  };
 
   const handleTestScaleBarcode = () => {
     const code = scaleTestBarcode.trim();

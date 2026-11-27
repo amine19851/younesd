@@ -16,6 +16,7 @@ const {
   syncBackupSchedule,
 } = require('../services/backupService');
 const { getAiUsage, getGeminiModelName } = require('../services/aiService');
+const { computeDisplayPairToken } = require('../services/socketService');
 const { backupsDir } = require('../config/paths');
 // For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
 const { GoogleGenerativeAI } = require('@google/generative-ai');
@@ -134,7 +135,7 @@ function getPreferredLanIp() {
   return 'localhost';
 }
 
-function getNetworkInfoPayload() {
+function getNetworkInfoPayload(terminalId = 'term_1') {
   let allowLan = false;
   try {
     const row = db.prepare("SELECT value FROM settings WHERE key = 'allowLan'").get();
@@ -147,16 +148,18 @@ function getNetworkInfoPayload() {
     port: Number(process.env.PORT || 3000),
     boundHost: process.env.HOST || '0.0.0.0',
     allowLan,
+    displayPairToken: computeDisplayPairToken(terminalId),
   };
 }
 
 // 🚀 جلب الآي بي الفعلي للحاسوب لإنشاء QR صحيح
-router.get('/ip', (req, res) => {
-  res.json(getNetworkInfoPayload());
+router.get('/ip', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+  const terminalId = typeof req.query?.terminalId === 'string' ? req.query.terminalId : 'term_1';
+  res.json(getNetworkInfoPayload(terminalId));
 });
 
 // 🚀 جلب رابط النفق (Tunnel) إن وُجد (لمنع خطأ 404 في الكلاينت)
-router.get('/tunnel', (req, res) => {
+router.get('/tunnel', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   res.json({ url: null });
 });
 
@@ -284,9 +287,26 @@ router.post('/settings', requireRole('admin'), (req, res) => {
           if (!strVal) continue;
         }
 
-        if (key === 'creditMarkupPct' || key === 'lockDate') {
+        const AUDITED_SETTING_ACTIONS = {
+          lockDate: 'UPDATE_LOCK_DATE_SETTING',
+          creditMarkupPct: 'UPDATE_CREDIT_MARKUP_SETTING',
+          geminiApiKey: 'UPDATE_GEMINI_API_KEY',
+          allowLan: 'UPDATE_SECURITY_POLICY_SETTING',
+          requirePinForVoid: 'UPDATE_SECURITY_POLICY_SETTING',
+          enforceOpenShift: 'UPDATE_SECURITY_POLICY_SETTING',
+          enforceShiftBalance: 'UPDATE_SECURITY_POLICY_SETTING',
+        };
+        if (Object.prototype.hasOwnProperty.call(AUDITED_SETTING_ACTIONS, key)) {
           const oldRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-          const oldVal = oldRow ? oldRow.value : null;
+          const isSecret = isSecretSettingKey(key);
+          const oldVal = isSecret
+            ? oldRow?.value
+              ? '[REDACTED]'
+              : null
+            : oldRow
+              ? oldRow.value
+              : null;
+          const loggedNewVal = isSecret ? '[REDACTED]' : value;
           const actor =
             req.user?.username ||
             (typeof req.user?.id === 'string' || typeof req.user?.id === 'number'
@@ -294,10 +314,10 @@ router.post('/settings', requireRole('admin'), (req, res) => {
               : 'admin');
           logAudit(
             actor,
-            key === 'lockDate' ? 'UPDATE_LOCK_DATE_SETTING' : 'UPDATE_CREDIT_MARKUP_SETTING',
+            AUDITED_SETTING_ACTIONS[key],
             'setting',
             key,
-            { oldValue: oldVal, newValue: value },
+            { oldValue: oldVal, newValue: loggedNewVal },
             req.ip
           );
         }
@@ -463,95 +483,80 @@ const NON_COMPOSITE_PRODUCT_FILTER =
 
 router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
   try {
-    // 1. Loss: buyPrice > sellPrice
-    const lossProducts = db
-      .prepare(`SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND buyPrice > sellPrice`)
+    // Single-pass scan over all active products instead of 10 separate table scans
+    const activeProducts = db
+      .prepare(`SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER}`)
       .all();
 
-    // 2. Barcode issues: missing or duplicate
-    const missingBarcode = db
-      .prepare(
-        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (barcode IS NULL OR barcode = '')`
-      )
-      .all();
-    const duplicateBarcodesList = db
-      .prepare(
-        `SELECT barcode FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IS NOT NULL AND barcode != '' GROUP BY barcode HAVING COUNT(barcode) > 1`
-      )
-      .all();
-    const duplicateBarcodes = duplicateBarcodesList.map(b => b.barcode);
-    let duplicateProducts = [];
-    if (duplicateBarcodes.length > 0) {
-      const placeholders = duplicateBarcodes.map(() => '?').join(',');
-      duplicateProducts = db
-        .prepare(
-          `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND barcode IN (${placeholders})`
-        )
-        .all(...duplicateBarcodes);
+    const barcodeCounts = new Map();
+    const nameCounts = new Map();
+    for (const p of activeProducts) {
+      if (p.barcode) {
+        barcodeCounts.set(p.barcode, (barcodeCounts.get(p.barcode) || 0) + 1);
+      }
+      if (p.name) {
+        nameCounts.set(p.name, (nameCounts.get(p.name) || 0) + 1);
+      }
     }
-    const barcodeProducts = [...missingBarcode, ...duplicateProducts];
 
-    // 3. Zero price
-    const zeroPriceProducts = db
-      .prepare(`SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND sellPrice <= 0`)
-      .all();
+    const lossProducts = [];
+    const barcodeProducts = [];
+    const zeroPriceProducts = [];
+    const negativeStockProducts = [];
+    const zeroCostProducts = [];
+    const uncategorizedProducts = [];
+    const missingImageProducts = [];
+    const duplicateNameProducts = [];
 
-    // 4. Negative stock
-    const negativeStockProducts = db
-      .prepare(
-        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND ${NON_COMPOSITE_PRODUCT_FILTER} AND (warehouseStock < 0 OR shopStock < 0)`
-      )
-      .all();
+    for (const p of activeProducts) {
+      let isComposite = false;
+      if (p.metadata) {
+        try {
+          const meta = typeof p.metadata === 'string' ? JSON.parse(p.metadata) : p.metadata;
+          isComposite =
+            meta?.isComposite === true || meta?.isComposite === 1 || meta?.isComposite === 'true';
+        } catch {
+          isComposite = false;
+        }
+      }
 
-    // 5. Zero cost (Missing cost)
-    const zeroCostProducts = db
-      .prepare(
-        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND ${NON_COMPOSITE_PRODUCT_FILTER} AND buyPrice <= 0`
-      )
-      .all();
-
-    // 6. Uncategorized
-    const uncategorizedProducts = db
-      .prepare(
-        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (category IS NULL OR category = '' OR category = 'أخرى')`
-      )
-      .all();
-
-    // 7. Missing images
-    const missingImageProducts = db
-      .prepare(
-        `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND (imageUrl IS NULL OR imageUrl = '')`
-      )
-      .all();
-
-    // 8. Duplicate names
-    const duplicateNamesList = db
-      .prepare(
-        `SELECT name FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND name IS NOT NULL AND name != '' GROUP BY name HAVING COUNT(name) > 1`
-      )
-      .all();
-    const duplicateNames = duplicateNamesList.map(n => n.name);
-    let duplicateNameProducts = [];
-    if (duplicateNames.length > 0) {
-      const placeholders = duplicateNames.map(() => '?').join(',');
-      duplicateNameProducts = db
-        .prepare(
-          `SELECT * FROM products WHERE ${ACTIVE_PRODUCT_FILTER} AND name IN (${placeholders})`
-        )
-        .all(...duplicateNames);
+      if (Number(p.buyPrice) > Number(p.sellPrice)) {
+        lossProducts.push(p);
+      }
+      if (!p.barcode || (barcodeCounts.get(p.barcode) || 0) > 1) {
+        barcodeProducts.push(p);
+      }
+      if (Number(p.sellPrice) <= 0) {
+        zeroPriceProducts.push(p);
+      }
+      if (!isComposite && (Number(p.warehouseStock) < 0 || Number(p.shopStock) < 0)) {
+        negativeStockProducts.push(p);
+      }
+      if (!isComposite && Number(p.buyPrice) <= 0) {
+        zeroCostProducts.push(p);
+      }
+      if (!p.category || p.category === 'أخرى') {
+        uncategorizedProducts.push(p);
+      }
+      if (!p.imageUrl) {
+        missingImageProducts.push(p);
+      }
+      if (p.name && (nameCounts.get(p.name) || 0) > 1) {
+        duplicateNameProducts.push(p);
+      }
     }
 
     res.json({
       success: true,
       data: {
-        loss: lossProducts || [],
-        barcode: barcodeProducts || [],
-        zeroPrice: zeroPriceProducts || [],
-        negativeStock: negativeStockProducts || [],
-        zeroCost: zeroCostProducts || [],
-        uncategorized: uncategorizedProducts || [],
-        missingImages: missingImageProducts || [],
-        duplicateNames: duplicateNameProducts || [],
+        loss: lossProducts,
+        barcode: barcodeProducts,
+        zeroPrice: zeroPriceProducts,
+        negativeStock: negativeStockProducts,
+        zeroCost: zeroCostProducts,
+        uncategorized: uncategorizedProducts,
+        missingImages: missingImageProducts,
+        duplicateNames: duplicateNameProducts,
       },
     });
   } catch (err) {
@@ -756,9 +761,10 @@ router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
   }
 });
 
-router.get('/system/network', (req, res) => {
+router.get('/system/network', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
-    res.json(getNetworkInfoPayload());
+    const terminalId = typeof req.query?.terminalId === 'string' ? req.query.terminalId : 'term_1';
+    res.json(getNetworkInfoPayload(terminalId));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

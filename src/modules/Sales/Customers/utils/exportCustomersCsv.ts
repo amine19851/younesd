@@ -25,7 +25,7 @@ export function escapeCsvField(val: unknown): string {
   let str = String(val);
 
   // حماية ضد حقن المعادلات: إذا بدأ النص برمز خطير ولم يكن رقماً صريحاً، نسبقه بفاصلة عليا لمنع تنفيذه كمعادلة
-  if (/^[=+\-@\t\r\n|]/.test(str)) {
+  if (/^\s*[=+\-@\t\r\n|]/.test(str)) {
     str = `'${str}`;
   }
 
@@ -44,7 +44,7 @@ export function escapeNumericId(val?: unknown): string {
   const cleaned = String(val).trim();
   if (!cleaned) return '""';
   if (cleaned === '—') return escapeCsvField('—');
-  if (/^[=+\-@\t\r\n|]/.test(cleaned) && !/^\+?\d+$/.test(cleaned)) {
+  if (/^\s*[=+\-@\t\r\n|]/.test(cleaned) && !/^\+?\d+$/.test(cleaned)) {
     return escapeCsvField(cleaned);
   }
   return `"=""${cleaned.replace(/"/g, '""')}"""`;

@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const { requireRole } = require('../middleware/auth');
 const router = express.Router();
 const dbModule = require('../db');
@@ -13,20 +14,58 @@ const { lockDateGuard } = require('../middleware/lockDateGuard');
 const {
   recordInventoryVarianceDocAndLedger,
   hasTable,
+  hasColumn,
+  resolveExistingUserId,
 } = require('../services/inventoryAdjustmentLedger');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+const { getNowAlgiersStamp } = require('../utils/time');
 
 function recordInventoryVarianceLedger(
   dbInstance,
-  { wholeDinarValueDiffCents, valueDiff, docRef, nowStr, ledPrefix, descSuffix = '' }
+  { wholeDinarValueDiffCents, valueDiff, docRef, nowStr, descSuffix = '', actorId = null }
 ) {
   if (!valueDiff) return;
-  const insertLedger = dbInstance.prepare(
-    'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  );
   const absValue = Math.abs(valueDiff);
   const absValueCents = Math.abs(wholeDinarValueDiffCents);
   const suffix = descSuffix ? ` (${descSuffix})` : '';
+  const ledPrefix = `LED-${crypto.randomUUID()}`;
+
+  if (docRef && hasTable(dbInstance, 'documents')) {
+    const detailsObj = {
+      source: descSuffix || 'Inventory Adjustment',
+      reference: docRef,
+      amount: absValue,
+      amountCents: absValueCents,
+      direction: valueDiff > 0 ? 'increase' : 'decrease',
+    };
+    const metaObj = { voucherType: descSuffix || 'Inventory Adjustment' };
+    if (
+      hasColumn(dbInstance, 'documents', 'cashier_user_id') &&
+      hasColumn(dbInstance, 'documents', 'amountCents')
+    ) {
+      const verifiedActorId = resolveExistingUserId(dbInstance, actorId);
+      dbInstance
+        .prepare(
+          `INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          docRef,
+          'adjustment',
+          nowStr,
+          absValue,
+          absValueCents,
+          'posted',
+          JSON.stringify(detailsObj),
+          JSON.stringify(metaObj),
+          verifiedActorId
+        );
+    }
+  }
+
+  const insertLedger = dbInstance.prepare(
+    'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
 
   if (valueDiff < 0) {
     insertLedger.run(
@@ -389,8 +428,7 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
 
       const adjId = info.lastInsertRowid;
       const docRef = `ADJ-${idempotencyKey}`;
-      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-      const txTime = Date.now();
+      const nowStr = getNowAlgiersStamp();
 
       if (diffShop !== 0) {
         dbModule.recordStockLedgerEntry(db, {
@@ -420,7 +458,7 @@ router.post('/inventory/adjust', requireRole('admin', 'manager'), lockDateGuard,
         valueDiff,
         docRef,
         nowStr,
-        ledPrefix: `LED-${txTime}-${adjId}`,
+        actorId: req.user?.id ?? req.user?.uid ?? null,
       });
 
       logAudit(
@@ -540,10 +578,9 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
       return res.status(400).json({ error: 'reconciliationItems must be an array' });
     }
 
-    const sessionId = reqSessionId || `BULK-${Date.now()}`;
+    const sessionId = reqSessionId || `BULK-${crypto.randomUUID().slice(0, 8)}`;
     const createdBy = req.user?.username || 'system';
-    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-    const txTime = Date.now();
+    const nowStr = getNowAlgiersStamp();
     const updatedProducts = [];
     let isDuplicate = false;
     let resolvedSessionId = sessionId;
@@ -644,7 +681,9 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
               item.reason || reqReason || 'جرد جماعي',
               createdBy,
               sessionId,
-              idempotencyKey ? `${idempotencyKey}:${p.id}:${idx}` : `${docRef}-${txTime}-${idx}`
+              idempotencyKey
+                ? `${idempotencyKey}:${p.id}:${idx}`
+                : `${docRef}-${idx}-${crypto.randomUUID().slice(0, 6)}`
             );
 
             recordInventoryVarianceLedger(db, {
@@ -652,8 +691,8 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
               valueDiff,
               docRef,
               nowStr,
-              ledPrefix: `LED-${txTime}-${idx}`,
               descSuffix: 'جرد جماعي',
+              actorId: req.user?.id ?? req.user?.uid ?? null,
             });
 
             logAudit(

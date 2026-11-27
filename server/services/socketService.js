@@ -1,5 +1,6 @@
 const { Server } = require('socket.io');
 const { WebSocketServer } = require('ws');
+const crypto = require('crypto');
 const { corsOptions } = require('../config/cors');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../config/env');
@@ -53,6 +54,23 @@ const EVENT_ROOM_MAP = {
 
 const DEFAULT_TERMINAL_ID = 'term_1';
 const customerDisplayStates = new Map();
+
+function computeDisplayPairToken(terminalId = DEFAULT_TERMINAL_ID) {
+  const tid = normalizeTerminalId(terminalId);
+  return crypto
+    .createHmac('sha256', JWT_SECRET)
+    .update(`customer_display:${tid}`)
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function isValidDisplayPairToken(terminalId, providedToken) {
+  if (typeof providedToken !== 'string' || !providedToken.trim()) return false;
+  const expected = computeDisplayPairToken(terminalId);
+  const a = Buffer.from(providedToken.trim(), 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 function normalizeTerminalId(raw) {
   if (typeof raw !== 'string') return DEFAULT_TERMINAL_ID;
@@ -138,7 +156,7 @@ function authenticateCookieAgainstDb(cookieHeader) {
   return {
     id: u.id,
     uid: u.id,
-    username: u.fullName,
+    username: u.username || u.fullName,
     role: resolveRoleName(u),
   };
 }
@@ -195,13 +213,28 @@ function initRealtime(server) {
       return next();
     }
 
-    // Allow customer display clients connecting without cashier credentials (locked to customer_display room)
+    // Allow customer display clients when authenticated via session cookie or valid LAN pairToken
     if (
       socket.handshake.auth?.isCustomerDisplay === true ||
       socket.handshake.query?.role === 'customer_display'
     ) {
-      socket.user = { uid: 0, username: 'customer_display', role: 'customer_display' };
-      return next();
+      const tid = normalizeTerminalId(
+        socket.handshake?.auth?.terminalId || socket.handshake?.query?.terminalId
+      );
+      const pairToken = socket.handshake?.auth?.pairToken || socket.handshake?.query?.pairToken;
+      let hasCookieSession = false;
+      if (socket.handshake.headers?.cookie) {
+        try {
+          hasCookieSession = Boolean(authenticateCookieAgainstDb(socket.handshake.headers.cookie));
+        } catch {
+          hasCookieSession = false;
+        }
+      }
+      if (hasCookieSession || isValidDisplayPairToken(tid, pairToken)) {
+        socket.user = { uid: 0, username: 'customer_display', role: 'customer_display' };
+        return next();
+      }
+      return next(new Error('Customer display pairing token required'));
     }
 
     const token = socket.handshake.auth?.token;
@@ -420,4 +453,6 @@ module.exports = {
   activeClients,
   updateCustomerDisplay,
   getLatestCustomerDisplayState,
+  computeDisplayPairToken,
+  isValidDisplayPairToken,
 };

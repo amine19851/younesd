@@ -1,0 +1,606 @@
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const https = require('https');
+const http = require('http');
+const url = require('url');
+const dns = require('dns');
+const net = require('net');
+const { upload } = require('../middleware/upload');
+const { processImage } = require('../services/imageService');
+const { stringSimilarity } = require('../utils/stringSimilarity');
+const { uploadsDir } = require('../config/paths');
+
+function getHtml(targetUrl, userAgent) {
+  return new Promise((resolve, reject) => {
+    const options = {
+      headers: {
+        'User-Agent': userAgent,
+        Accept:
+          'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    };
+    https
+      .get(targetUrl, options, res => {
+        let data = '';
+        res.on('data', chunk => (data += chunk));
+        res.on('end', () => resolve(data));
+      })
+      .on('error', reject);
+  });
+}
+
+function getJson(targetUrl, userAgent) {
+  return new Promise((resolve, reject) => {
+    const options = {
+      headers: {
+        'User-Agent': userAgent,
+        Accept: 'application/json, text/javascript, */*; q=0.01',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Referer: 'https://duckduckgo.com/',
+        'Sec-Fetch-Dest': 'empty',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'same-origin',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    };
+    https
+      .get(targetUrl, options, res => {
+        let data = '';
+        res.on('data', chunk => (data += chunk));
+        res.on('end', () => resolve(data));
+      })
+      .on('error', reject);
+  });
+}
+
+async function searchDuckDuckGoImage(query) {
+  const enhancedQuery = query + ' product isolated white background';
+  const userAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36';
+  const startUrl = `https://duckduckgo.com/?q=${encodeURIComponent(enhancedQuery)}`;
+
+  const html = await getHtml(startUrl, userAgent);
+  const regex = /vqd=['"]?([^'"&]+)['"]?/;
+  let match = html.match(regex);
+  let vqd;
+  if (!match) {
+    const regex2 = /vqd\s*[:=]\s*['"]([^'"]+)['"]/;
+    const match2 = html.match(regex2);
+    if (!match2) {
+      throw new Error('Could not extract VQD token from DuckDuckGo');
+    }
+    vqd = match2[1];
+  } else {
+    vqd = match[1];
+  }
+
+  const searchUrl = `https://duckduckgo.com/i.js?q=${encodeURIComponent(enhancedQuery)}&vqd=${vqd}&f=,,,&o=json`;
+  const jsonText = await getJson(searchUrl, userAgent);
+  const json = JSON.parse(jsonText);
+  return json.results || [];
+}
+
+const MAX_IMAGE_REDIRECTS = 3;
+const MAX_IMAGE_DOWNLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+
+function isPrivateOrReservedIpv4(ip) {
+  const ipv4Match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4Match) return true;
+  const parts = ipv4Match.slice(1).map(Number);
+  if (parts.some(n => Number.isNaN(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) || // CGNAT
+    (a === 169 && b === 254) || // Link-local / Metadata
+    (a === 172 && b >= 16 && b <= 31) || // RFC1918
+    (a === 192 && b === 168) || // RFC1918
+    a >= 224 // Multicast / Reserved
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isPrivateOrReservedIp(ip) {
+  if (!ip || typeof ip !== 'string') return true;
+  const clean = ip.split('%')[0].toLowerCase();
+  const ipVersion = net.isIP(clean);
+  if (ipVersion === 4) {
+    return isPrivateOrReservedIpv4(clean);
+  }
+  if (ipVersion === 6) {
+    if (clean === '::' || clean === '::1' || clean === '0:0:0:0:0:0:0:1') return true;
+    if (clean.startsWith('::ffff:')) {
+      const suffix = clean.slice(7);
+      if (suffix.includes('.')) {
+        return isPrivateOrReservedIpv4(suffix);
+      }
+      const hexGroups = suffix.split(':');
+      if (hexGroups.length === 2) {
+        const hi = parseInt(hexGroups[0], 16);
+        const lo = parseInt(hexGroups[1], 16);
+        if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+          const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+          return isPrivateOrReservedIpv4(ipv4);
+        }
+      }
+      return true;
+    }
+    const firstWord = parseInt(clean.split(':')[0] || '0', 16);
+    if ((firstWord & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((firstWord & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((firstWord & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    return false;
+  }
+  return true;
+}
+
+function isSafeExternalUrl(fileUrl) {
+  if (!fileUrl || typeof fileUrl !== 'string') return false;
+  let parsed;
+  try {
+    parsed = new URL(fileUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const hostname = (parsed.hostname || '')
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (!hostname) return false;
+  if (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname === '0.0.0.0' ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal') ||
+    hostname.endsWith('.arpa')
+  ) {
+    return false;
+  }
+  if (/^(0x[0-9a-f]+|\d+)$/i.test(hostname)) {
+    return false;
+  }
+  if (/^\d+(\.\d+){1,3}$/.test(hostname)) {
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) return false;
+    const segments = hostname.split('.');
+    if (segments.some(s => s.length > 1 && s.startsWith('0'))) return false;
+    return !isPrivateOrReservedIpv4(hostname);
+  }
+  if (net.isIP(hostname) !== 0) {
+    return !isPrivateOrReservedIp(hostname);
+  }
+  return true;
+}
+
+function ssrfSafeLookup(hostname, options, callback) {
+  const opts = typeof options === 'object' && options !== null ? { ...options } : {};
+  dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
+    if (err) return callback(err);
+    if (!Array.isArray(addresses) || addresses.length === 0) {
+      return callback(new Error('DNS resolution returned no addresses'));
+    }
+    const unsafe = addresses.find(a => isPrivateOrReservedIp(a.address));
+    if (unsafe) {
+      return callback(new Error('Resolved IP blocked (SSRF protection)'));
+    }
+    if (opts.all) {
+      return callback(null, addresses);
+    }
+    return callback(null, addresses[0].address, addresses[0].family);
+  });
+}
+
+function downloadFile(fileUrl, outputPath, redirectCount = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > MAX_IMAGE_REDIRECTS) {
+      return reject(new Error('Too many redirects while downloading image'));
+    }
+    if (!isSafeExternalUrl(fileUrl)) {
+      return reject(new Error('Unsafe or internal image URL blocked (SSRF protection)'));
+    }
+
+    const parsedUrl = new URL(fileUrl);
+    const requester = parsedUrl.protocol === 'https:' ? https : http;
+
+    const options = {
+      lookup: ssrfSafeLookup,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36',
+        Referer: `${parsedUrl.protocol}//${parsedUrl.host}`,
+      },
+      timeout: 10000,
+    };
+
+    const req = requester
+      .get(fileUrl, options, res => {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+          const location = res.headers.location;
+          res.resume();
+          if (!location) {
+            return reject(new Error('Redirect response missing Location header'));
+          }
+          let redirectUrl;
+          try {
+            redirectUrl = new URL(location, fileUrl).toString();
+          } catch {
+            return reject(new Error('Invalid redirect Location header'));
+          }
+          downloadFile(redirectUrl, outputPath, redirectCount + 1)
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`Failed to download image. Status code: ${res.statusCode}`));
+          return;
+        }
+
+        const contentType = res.headers['content-type'] || '';
+        if (!contentType.startsWith('image/')) {
+          res.resume();
+          reject(new Error(`Invalid content-type: ${contentType}`));
+          return;
+        }
+
+        const contentLength = parseInt(res.headers['content-length'] || '0', 10);
+        if (contentLength > MAX_IMAGE_DOWNLOAD_BYTES) {
+          req.destroy();
+          reject(new Error('Image exceeds maximum allowed download size (5MB)'));
+          return;
+        }
+
+        const fileStream = fs.createWriteStream(outputPath);
+        let downloadedBytes = 0;
+        let aborted = false;
+
+        res.on('data', chunk => {
+          downloadedBytes += chunk.length;
+          if (downloadedBytes > MAX_IMAGE_DOWNLOAD_BYTES && !aborted) {
+            aborted = true;
+            req.destroy();
+            fileStream.destroy();
+            fs.unlink(outputPath, () => {});
+            reject(new Error('Image stream exceeded maximum allowed download size (5MB)'));
+          }
+        });
+
+        res.pipe(fileStream);
+
+        fileStream.on('finish', () => {
+          if (aborted) return;
+          fileStream.close();
+          resolve();
+        });
+
+        fileStream.on('error', err => {
+          if (aborted) return;
+          fs.unlink(outputPath, () => {});
+          reject(err);
+        });
+      })
+      .on('error', reject);
+  });
+}
+
+function cleanupUploadedFiles(files) {
+  if (!Array.isArray(files)) return;
+  for (const f of files) {
+    if (f?.path && fs.existsSync(f.path)) {
+      try {
+        fs.unlinkSync(f.path);
+      } catch {
+        /* ignore cleanup errors */
+      }
+    }
+  }
+}
+
+function createAiImageRouter({ db, requireRole, io }) {
+  const router = express.Router();
+
+  function handleBulkUploadMiddleware(req, res, next) {
+    upload.array('images', 50)(req, res, err => {
+      if (!err) return next();
+      cleanupUploadedFiles(req.files);
+      const statusCode =
+        err.statusCode ||
+        (err.code === 'LIMIT_FILE_SIZE' || err.code === 'LIMIT_FILE_COUNT' ? 400 : 400);
+      return res.status(statusCode).json({
+        success: false,
+        code: err.code || 'INVALID_UPLOAD',
+        error: err.message || 'فشل رفع الملفات.',
+      });
+    });
+  }
+
+  router.post(
+    '/upload-bulk',
+    requireRole('admin', 'manager'),
+    handleBulkUploadMiddleware,
+    async (req, res) => {
+      const processedFiles = new Set();
+      try {
+        const files = req.files;
+        if (!files || files.length === 0) {
+          return res.status(400).json({ error: 'No files uploaded' });
+        }
+
+        const products = db
+          .prepare(
+            "SELECT id, name FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
+          )
+          .all();
+        const productNames = products.map(p => p.name);
+        const results = [];
+        const matchedProductIds = [];
+
+        for (const file of files) {
+          const baseName = path.parse(file.originalname).name;
+          const match = stringSimilarity.findBestMatch(baseName, productNames);
+
+          if (match.bestMatch.rating > 0.4) {
+            const matchedProduct = products.find(p => p.name === match.bestMatch.target);
+
+            try {
+              const finalPath = await processImage(file.path);
+              processedFiles.add(finalPath);
+              const finalFileName = path.basename(finalPath);
+              const imageUrl = `/uploads/${finalFileName}`;
+
+              db.prepare('UPDATE products SET imageUrl = ? WHERE id = ?').run(
+                imageUrl,
+                matchedProduct.id
+              );
+              matchedProductIds.push(matchedProduct.id);
+
+              results.push({
+                file: file.originalname,
+                matchedProduct: matchedProduct.name,
+                rating: match.bestMatch.rating,
+                status: 'success',
+                imageUrl,
+              });
+            } catch (err) {
+              if (file?.path && fs.existsSync(file.path)) {
+                try {
+                  fs.unlinkSync(file.path);
+                } catch {
+                  /* ignore cleanup error */
+                }
+              }
+              if (process.env.NODE_ENV !== 'test')
+                console.error('Error processing bulk upload image:', err);
+              results.push({
+                file: file.originalname,
+                status: 'failed',
+                error: err.message,
+              });
+            }
+          } else {
+            if (file?.path && fs.existsSync(file.path)) fs.unlinkSync(file.path);
+
+            results.push({
+              file: file.originalname,
+              status: 'unmatched',
+              rating: match.bestMatch.rating,
+            });
+          }
+        }
+
+        if (matchedProductIds.length > 0) {
+          const uniqueIds = [...new Set(matchedProductIds)];
+          const placeholders = uniqueIds.map(() => '?').join(', ');
+          const changedProducts = db
+            .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+            .all(...uniqueIds);
+          if (changedProducts.length > 0) {
+            io.emit('products_delta', changedProducts);
+          }
+        }
+
+        res.json({ success: true, results });
+      } catch (error) {
+        cleanupUploadedFiles((req.files || []).filter(f => !processedFiles.has(f.path)));
+        if (process.env.NODE_ENV !== 'test') console.error('Bulk Upload Error:', error);
+        res.status(500).json({ error: error.message });
+      }
+    }
+  );
+
+  router.get('/fetch-temp-image', requireRole('admin', 'manager'), async (req, res) => {
+    try {
+      const { q } = req.query;
+      if (!q) {
+        return res.status(400).json({ error: 'Missing query parameter q' });
+      }
+
+      const results = await searchDuckDuckGoImage(q);
+      if (results.length === 0) {
+        return res.status(404).json({ error: 'No images found for this product' });
+      }
+
+      const uploadDir = uploadsDir;
+      if (!fs.existsSync(uploadDir)) {
+        try {
+          fs.mkdirSync(uploadDir, { recursive: true });
+        } catch (err) {
+          console.warn(`[aiImageRoutes] mkdir error: ${err.message}`);
+        }
+      }
+
+      let success = false;
+      let localImageUrl = '';
+
+      for (let i = 0; i < Math.min(results.length, 5); i++) {
+        const imgUrl = results[i].image;
+        let ext = path.extname(url.parse(imgUrl).pathname || '');
+        if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext.toLowerCase())) {
+          ext = '.jpg';
+        }
+
+        const fileName = `temp-${Date.now()}-${Math.floor(Math.random() * 1000)}${ext}`;
+        const filePath = path.join(uploadDir, fileName);
+
+        try {
+          await downloadFile(imgUrl, filePath);
+          const finalPath = await processImage(filePath);
+          localImageUrl = `/uploads/${path.basename(finalPath)}`;
+          success = true;
+          break;
+        } catch (err) {
+          console.warn(`Failed to download temp image ${i}: ${imgUrl}. Error: ${err.message}`);
+        }
+      }
+
+      if (!success) {
+        return res.status(500).json({ error: 'Failed to download any candidate image' });
+      }
+
+      res.json({ success: true, imageUrl: localImageUrl });
+    } catch (error) {
+      if (process.env.NODE_ENV !== 'test') console.error('Fetch Temp Image Error:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  let isBulkFetching = false;
+
+  router.post(
+    '/products/bulk-auto-fetch-images',
+    requireRole('admin', 'manager'),
+    async (req, res) => {
+      try {
+        if (isBulkFetching) {
+          return res.json({
+            success: false,
+            count: 0,
+            message: 'Bulk fetching is already running in the background.',
+          });
+        }
+
+        const productsToUpdate = db
+          .prepare(
+            "SELECT * FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived')) AND (imageUrl IS NULL OR imageUrl = '')"
+          )
+          .all();
+
+        if (productsToUpdate.length === 0) {
+          return res.json({
+            success: true,
+            count: 0,
+            message: 'All products already have images!',
+          });
+        }
+
+        isBulkFetching = true;
+        res.json({
+          success: true,
+          total: productsToUpdate.length,
+          message: 'Bulk image fetching started in the background.',
+        });
+
+        (async () => {
+          try {
+            const uploadDir = uploadsDir;
+            if (!fs.existsSync(uploadDir)) {
+              try {
+                fs.mkdirSync(uploadDir, { recursive: true });
+              } catch (err) {
+                console.warn(`[aiImageRoutes] mkdir error: ${err.message}`);
+              }
+            }
+
+            let current = 0;
+            const total = productsToUpdate.length;
+
+            for (const prod of productsToUpdate) {
+              current++;
+              let status = 'failed';
+              let localImageUrl = '';
+
+              try {
+                await new Promise(r => setTimeout(r, 1500));
+
+                const results = await searchDuckDuckGoImage(prod.name);
+                if (results.length > 0) {
+                  let success = false;
+                  for (let i = 0; i < Math.min(results.length, 5); i++) {
+                    const imgUrl = results[i].image;
+                    let ext = path.extname(url.parse(imgUrl).pathname || '');
+                    if (!['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(ext.toLowerCase())) {
+                      ext = '.jpg';
+                    }
+                    const fileName = `product-${prod.id}-${Date.now()}${ext}`;
+                    const filePath = path.join(uploadDir, fileName);
+
+                    try {
+                      await downloadFile(imgUrl, filePath);
+                      const finalPath = await processImage(filePath);
+                      localImageUrl = `/uploads/${path.basename(finalPath)}`;
+                      success = true;
+                      break;
+                    } catch (err) {
+                      console.warn(
+                        `Bulk download warning for image ${i}: ${imgUrl}. Error: ${err.message}`
+                      );
+                    }
+                  }
+
+                  if (success) {
+                    db.prepare('UPDATE products SET imageUrl = ? WHERE id = ?').run(
+                      localImageUrl,
+                      prod.id
+                    );
+                    status = 'success';
+                  }
+                }
+              } catch (err) {
+                if (process.env.NODE_ENV !== 'test')
+                  console.error(`Error auto-fetching for product ${prod.name}:`, err.message);
+              }
+
+              io.emit('bulk_image_progress', {
+                current,
+                total,
+                productId: prod.id,
+                productName: prod.name,
+                status,
+                imageUrl: localImageUrl,
+              });
+            }
+          } catch (err) {
+            if (process.env.NODE_ENV !== 'test') console.error('Background bulk fetch error:', err);
+          } finally {
+            isBulkFetching = false;
+          }
+        })();
+      } catch (error) {
+        if (process.env.NODE_ENV !== 'test') console.error('Bulk Auto Fetch Image Error:', error);
+        if (!res.headersSent) {
+          res.status(500).json({ error: error.message });
+        }
+      }
+    }
+  );
+
+  return router;
+}
+
+module.exports = {
+  createAiImageRouter,
+  isSafeExternalUrl,
+  downloadFile,
+  ssrfSafeLookup,
+  isPrivateOrReservedIp,
+  isPrivateOrReservedIpv4,
+};

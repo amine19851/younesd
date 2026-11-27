@@ -125,7 +125,31 @@ export interface Barcode128Result {
   totalModules: number;
   bars: BarcodeBar[];
   text: string;
+  hasUnsupportedChars?: boolean;
 }
+
+const ARABIC_INDIC_DIGIT_MAP: Record<string, string> = {
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+  '۰': '0',
+  '۱': '1',
+  '۲': '2',
+  '۳': '3',
+  '۴': '4',
+  '۵': '5',
+  '۶': '6',
+  '۷': '7',
+  '۸': '8',
+  '۹': '9',
+};
 
 /**
  * Generate standard ISO/IEC 15417 Code-128 barcode bars.
@@ -133,7 +157,13 @@ export interface Barcode128Result {
  * and switches smoothly with Code 128B for remaining ASCII characters.
  */
 export function encodeCode128(text: string): Barcode128Result {
-  const safeText = text || '000000';
+  const rawInput = String(text || '')
+    .split('')
+    .map(ch => ARABIC_INDIC_DIGIT_MAP[ch] ?? ch)
+    .join('');
+  const sanitized = rawInput.replace(/[^\x20-\x7e]/g, '');
+  const hasUnsupportedChars = sanitized.length !== rawInput.length;
+  const safeText = sanitized || '000000';
   const toCodeBVal = (ch: string): number => {
     const codePoint = ch.charCodeAt(0) - 32;
     return codePoint >= 0 && codePoint <= 94 ? codePoint : 0;
@@ -217,5 +247,6 @@ export function encodeCode128(text: string): Barcode128Result {
     totalModules: currentX,
     bars,
     text: safeText,
+    ...(hasUnsupportedChars ? { hasUnsupportedChars: true } : {}),
   };
 }

@@ -114,7 +114,7 @@ export default function ReportsPage({
     () => {
       if (initialSubTab === 'invoices') return 'invoices';
       if (initialSubTab === 'lowStock') return 'lowStock';
-      if (initialSubTab === 'audit') return 'audit';
+      if (initialSubTab === 'audit' && (!roleName || roleName === 'admin')) return 'audit';
       // AI tab hidden per REPORTS-FIX-1
       return 'reports';
     }
@@ -127,8 +127,8 @@ export default function ReportsPage({
     if (
       initialSubTab === 'invoices' ||
       initialSubTab === 'lowStock' ||
-      initialSubTab === 'audit' ||
-      initialSubTab === 'reports'
+      initialSubTab === 'reports' ||
+      (initialSubTab === 'audit' && (!roleName || roleName === 'admin'))
     ) {
       setActiveTab(initialSubTab);
     }

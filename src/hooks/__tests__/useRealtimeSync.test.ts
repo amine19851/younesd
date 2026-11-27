@@ -445,4 +445,63 @@ describe('useRealtimeSync - Suppliers Realtime Sync', () => {
       useStore.setState({ currentUser: null });
     }
   });
+
+  it('[W3] establishes cursor and refreshes customers & documents when reconnecting without an existing lastSyncCursor', async () => {
+    useStore.setState({
+      currentUser: { role: { name: 'admin' } } as never,
+      customers: [],
+      documents: [],
+    });
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/health')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ status: 'ok', serverTime: '2026-11-27 00:05:00' }),
+        });
+      }
+      if (url.includes('/api/products')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (url.includes('/api/suppliers')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ suppliers: [] }) });
+      }
+      if (url.includes('/api/customers')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve([{ id: 44, name: 'عميل مستعاد', phone: '05500044' }]),
+        });
+      }
+      if (url.includes('/api/documents')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              documents: [{ id: 'DOC-W3-1', type: 'sale', date: '2026-11-27', amount: 150 }],
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    global.fetch = fetchMock;
+
+    let hookResult: { unmount: () => void } | undefined;
+    try {
+      hookResult = renderHook(() => useRealtimeSync('192.168.1.50', true));
+
+      // Simulate reconnect occurring before initial connect completed (no lastSyncCursor yet)
+      await act(async () => {
+        await socketIoHandlers['reconnect']!();
+      });
+
+      const calledUrls = fetchMock.mock.calls.map(c => String(c[0]));
+      expect(calledUrls.some(u => u.includes('/api/customers'))).toBe(true);
+      expect(calledUrls.some(u => u.includes('/api/documents'))).toBe(true);
+      expect(useStore.getState().customers.some(c => Number(c.id) === 44)).toBe(true);
+      expect(useStore.getState().documents.some(d => d.id === 'DOC-W3-1')).toBe(true);
+    } finally {
+      hookResult?.unmount();
+      useStore.setState({ currentUser: null });
+    }
+  });
 });

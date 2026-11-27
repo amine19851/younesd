@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { getAlgiersYMD } from '../../../Reports/utils/algiersDateRanges';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowRight,
@@ -86,19 +87,17 @@ export const CustomerProfile = ({
   }, [ledgerEntries, ledgerTypeFilter, startDate, endDate]);
 
   const setDateShortcut = (type: 'today' | '7days' | 'month' | 'all') => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getAlgiersYMD();
     if (type === 'today') {
       setStartDate(today);
       setEndDate(today);
     } else if (type === '7days') {
-      const d = new Date();
-      d.setDate(d.getDate() - 7);
-      setStartDate(d.toISOString().slice(0, 10));
+      const [y, m, day] = today.split('-').map(Number);
+      const d = new Date(Date.UTC(y!, m! - 1, day!) - 7 * 86400000);
+      setStartDate(getAlgiersYMD(d));
       setEndDate(today);
     } else if (type === 'month') {
-      const now = new Date();
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-      setStartDate(firstDay);
+      setStartDate(`${today.slice(0, 7)}-01`);
       setEndDate(today);
     } else {
       setStartDate('');

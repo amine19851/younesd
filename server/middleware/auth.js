@@ -25,7 +25,6 @@ const PUBLIC_PATHS = [
   '/auth/users',
   '/auth/logout',
   '/health',
-  '/ip',
   '/heartbeat',
   '/mobile/health',
   '/mobile/sync/health',
@@ -107,7 +106,7 @@ function authMiddleware(req, res, next) {
           }
           req.user = user;
           req.user.uid = user.id;
-          req.user.username = user.fullName;
+          req.user.username = user.username || user.fullName;
 
           if (req.user.mustChangeCredentials && !isChangeCredentialsException(req.path)) {
             return res.status(403).json({ error: 'MUST_CHANGE_CREDENTIALS' });

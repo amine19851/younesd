@@ -19,6 +19,8 @@ const {
   emitSuppliersDelta,
 } = require('../services/realtimeDelta');
 const crypto = require('crypto');
+const { getNowAlgiersStamp } = require('../utils/time');
+const { getTodayAlgiers } = require('../services/profitService');
 
 function parsePoRow(row) {
   if (!row) return null;
@@ -86,7 +88,7 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
     db.transaction(() => {
       const docId = 'DOC-PUR-' + crypto.randomUUID();
       resolvedDocId = docId;
-      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+      const nowStr = getNowAlgiersStamp();
       let totalAmountCents = 0;
 
       let supplierName = '';
@@ -486,7 +488,7 @@ router.post('/purchase-orders', requireRole('admin', 'manager'), lockDateGuard, 
       typeof body.totalAmountCents === 'number'
         ? Math.round(body.totalAmountCents)
         : toCents(Number(body.totalAmount) || 0);
-    const date = String(body.date || new Date().toISOString().slice(0, 10));
+    const date = String(body.date || getTodayAlgiers());
     const status = String(body.status || 'pending');
     const metaNotes = JSON.stringify({
       orderNumber: body.orderNumber || finalId,
@@ -660,7 +662,7 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard
       poId,
       purchaseOrderId,
       invoiceNumber,
-      date = new Date().toISOString(),
+      date = getNowAlgiersStamp(true),
       dueDate,
       totalAmount = 0,
       totalAmountCents,

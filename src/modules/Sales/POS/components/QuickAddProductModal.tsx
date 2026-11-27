@@ -59,6 +59,14 @@ export const QuickAddProductModal = ({
     e.preventDefault();
     if (isSubmitting) return;
 
+    const currentUser = useStore.getState().currentUser;
+    const canQuickAdd = !currentUser?.role?.name || currentUser.role.name === 'admin';
+    if (!canQuickAdd) {
+      setError('صلاحية إضافة المنتجات متاحة للمدير فقط');
+      posSounds.playError();
+      return;
+    }
+
     const trimmedName = name.trim();
     if (!trimmedName) {
       setError('يرجى إدخال اسم المنتج');
@@ -95,7 +103,7 @@ export const QuickAddProductModal = ({
       buyPrice: Math.round(numericBuyPrice),
       buyPriceCents: Math.round(numericBuyPrice * 100),
       category: category.trim() || 'عام',
-      shopStock: 50,
+      shopStock: 0,
       warehouseStock: 0,
       minStock: 5,
       unitType: 'piece',
@@ -123,6 +131,18 @@ export const QuickAddProductModal = ({
       onSuccess(createdProduct);
       onClose();
     } catch (err) {
+      const errStatus = (err as { status?: number })?.status;
+      if (errStatus === 401 || errStatus === 403 || errStatus === 400) {
+        setError(
+          errStatus === 403
+            ? 'صلاحية إضافة المنتجات متاحة للمدير فقط'
+            : err instanceof Error
+              ? err.message
+              : 'تعذر إضافة المنتج — تحقق من البيانات المدخلة'
+        );
+        posSounds.playError();
+        return;
+      }
       logger.warn('Failed to create product online, queueing in outbox & saving locally', err);
       // Queue in outbox so server creates the product before any dependent offline checkout
       await enqueue({

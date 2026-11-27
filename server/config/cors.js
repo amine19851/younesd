@@ -28,7 +28,14 @@ const isAllowedOrigin = (origin, cb) => {
 const corsOptions = {
   origin: isAllowedOrigin,
   credentials: true,
-  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'Idempotency-Key',
+    'x-idempotency-key',
+    'x-device-token',
+    'x-device-id',
+  ],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 };
 

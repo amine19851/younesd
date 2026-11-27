@@ -7,6 +7,7 @@
 
 const express = require('express');
 const net = require('net');
+const dns = require('dns');
 const { requireRole } = require('../middleware/auth');
 const { logAudit } = require('../services/auditService');
 const router = express.Router();
@@ -42,6 +43,30 @@ const setIo = instance => {
   _io = instance;
 };
 
+function isAllowedLanOrLoopbackIp(ip) {
+  if (!ip || typeof ip !== 'string') return false;
+  const clean = ip.split('%')[0].trim().toLowerCase();
+  const ipVer = net.isIP(clean);
+  if (ipVer === 6) {
+    if (clean === '::1' || clean === '0:0:0:0:0:0:0:1') return true;
+    if (clean.startsWith('::ffff:')) {
+      const suffix = clean.slice(7);
+      if (net.isIP(suffix) === 4) return isAllowedLanOrLoopbackIp(suffix);
+    }
+    return false;
+  }
+  if (ipVer !== 4) return false;
+  const parts = clean.split('.').map(Number);
+  if (parts.some(o => Number.isNaN(o) || o < 0 || o > 255)) return false;
+  const [a, b] = parts;
+  if (a === 0 || (a === 169 && b === 254)) return false; // Unspecified / link-local / cloud metadata
+  if (a === 127) return true; // Loopback / local spooler
+  if (a === 10) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  return false;
+}
+
 /**
  * Validate private-LAN / loopback thermal printer host only (blocks cloud metadata, 0.0.0.0, public IPs).
  */
@@ -50,23 +75,37 @@ function isValidHost(host) {
   const trimmed = host.trim().toLowerCase();
   if (!trimmed || trimmed.length > 255) return false;
 
-  if (trimmed === 'localhost' || trimmed.endsWith('.local')) {
+  if (trimmed === 'localhost' || (trimmed.endsWith('.local') && /^[a-z0-9.-]+$/.test(trimmed))) {
     return true;
   }
 
-  const ipv4Match = trimmed.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!ipv4Match) return false;
+  return isAllowedLanOrLoopbackIp(trimmed);
+}
 
-  const octets = ipv4Match.slice(1).map(Number);
-  if (octets.some(o => Number.isNaN(o) || o < 0 || o > 255)) return false;
-
-  const [a, b] = octets;
-  if (a === 169 && b === 254) return false; // Link-local / cloud metadata
-  if (a === 127) return true; // Loopback / local spooler
-  if (a === 10) return true; // RFC1918
-  if (a === 192 && b === 168) return true; // RFC1918
-  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
-  return false;
+/**
+ * Resolves localhost / .local mDNS hostnames and verifies EVERY resolved IP belongs strictly to LAN/loopback.
+ */
+function resolveSafePrinterIp(host) {
+  return new Promise((resolve, reject) => {
+    if (!isValidHost(host)) {
+      return reject(new Error('Invalid or forbidden printer host'));
+    }
+    const trimmed = host.trim().toLowerCase();
+    if (isAllowedLanOrLoopbackIp(trimmed)) {
+      return resolve(trimmed);
+    }
+    dns.lookup(trimmed, { all: true }, (err, addresses) => {
+      if (err || !Array.isArray(addresses) || addresses.length === 0) {
+        return reject(new Error('تعذر حل اسم الطابعة محلياً (DNS/mDNS resolution failed)'));
+      }
+      const unsafe = addresses.find(a => !isAllowedLanOrLoopbackIp(a.address));
+      if (unsafe) {
+        return reject(new Error('Resolved printer IP blocked (non-LAN / metadata address)'));
+      }
+      const ipv4 = addresses.find(a => net.isIP(a.address) === 4) || addresses[0];
+      return resolve(ipv4.address);
+    });
+  });
 }
 
 /**
@@ -205,7 +244,8 @@ router.post('/print', requireRole('admin', 'manager', 'cashier'), async (req, re
       });
     }
 
-    await sendTcpData(ip.trim(), port, buffer, 4000);
+    const resolvedIp = await resolveSafePrinterIp(ip);
+    await sendTcpData(resolvedIp, port, buffer, 4000);
     logAudit(
       req.user?.username || req.user?.fullName || String(req.user?.id ?? 'system'),
       'HARDWARE_PRINT',
@@ -271,7 +311,8 @@ router.post('/open-drawer', requireRole('admin', 'manager', 'cashier'), async (r
       req.ip
     );
 
-    await sendTcpData(ip.trim(), port, drawerPulse, 3000);
+    const resolvedIp = await resolveSafePrinterIp(ip);
+    await sendTcpData(resolvedIp, port, drawerPulse, 3000);
 
     // Record completion after TCP transmission succeeds
     logAudit(
@@ -311,7 +352,7 @@ router.post('/open-drawer', requireRole('admin', 'manager', 'cashier'), async (r
  * POST /api/hardware/test-connection
  * Quick TCP ping to check if printer port is accepting connections.
  */
-router.post('/test-connection', requireRole('admin', 'manager', 'cashier'), (req, res) => {
+router.post('/test-connection', requireRole('admin', 'manager'), async (req, res) => {
   const { ip, port: rawPort } = req.body;
 
   if (!ip || !isValidHost(ip)) {
@@ -334,6 +375,17 @@ router.post('/test-connection', requireRole('admin', 'manager', 'cashier'), (req
       error: `المنفذ المحدد (${port}) غير مسموح به لأجهزة الطباعة (Port not allowed)`,
     });
   }
+
+  let resolvedIp;
+  try {
+    resolvedIp = await resolveSafePrinterIp(ip);
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      error: err.message,
+    });
+  }
+
   const startTime = Date.now();
   const socket = new net.Socket();
   let finished = false;
@@ -394,7 +446,7 @@ router.post('/test-connection', requireRole('admin', 'manager', 'cashier'), (req
     }
   });
 
-  socket.connect(port, ip.trim());
+  socket.connect(port, resolvedIp);
 });
 
 module.exports = {

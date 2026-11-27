@@ -1,6 +1,7 @@
 import { notify } from '../../../../shared/notify';
 import type { Product, CartItem } from '../../../../shared/types';
 import React, { useState, useMemo } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { formatDZD } from '../../../../shared/utils/format';
 import { motion } from 'framer-motion';
 import { Search, Package, Camera, Edit3 } from 'lucide-react';
@@ -328,6 +329,7 @@ export const ProductGrid = ({
   const currentUser = useStore((state: AppState) => state.currentUser);
   const canQuickEdit =
     !currentUser || currentUser.role?.name === 'admin' || currentUser.role?.name === 'manager';
+  const canQuickAdd = !currentUser?.role?.name || currentUser.role.name === 'admin';
   const { config: displayConfig } = useDisplaySettings();
 
   // searchQuery state removed for performance. using input ref instead.
@@ -349,6 +351,7 @@ export const ProductGrid = ({
 
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const gridContainerRef = React.useRef<HTMLDivElement>(null);
+  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
 
   const resolveScaleCustomPrice = (totalPrice?: number, qty?: number): number | undefined => {
     if (totalPrice !== undefined && qty && qty > 0) {
@@ -403,13 +406,17 @@ export const ProductGrid = ({
         if (searchInputRef.current) searchInputRef.current.value = '';
         setDebouncedQuery('');
         setFocusedIndex(-1);
+        if (!canQuickAdd) {
+          notify.warning(`الباركود "${scannedCode}" غير مسجل — إضافة الأصناف متاحة للمدير فقط`);
+          return;
+        }
         setQuickAddBarcode(scannedCode);
         setQuickAddName('');
         setIsQuickAddOpen(true);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [products, scaleOptions]
+    [products, scaleOptions, canQuickAdd]
   );
 
   // 🚀 New Global Barcode Scanner Hook with Smart Scale Support and Unknown Barcode Quick Add
@@ -497,7 +504,6 @@ export const ProductGrid = ({
 
   React.useEffect(() => {
     // Intentional: Reset focused index when search query or category changes
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setFocusedIndex(-1);
   }, [debouncedQuery, selectedCategory]);
 
@@ -508,7 +514,6 @@ export const ProductGrid = ({
         searchInputRef.current.focus();
       }
       // Intentional: Sync debounced query state on external reset signal
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDebouncedQuery('');
       setSelectedCategory('الكل');
       setSortBy('default');
@@ -686,8 +691,12 @@ export const ProductGrid = ({
         return;
       }
 
-      // 5. No products match - trigger quick add for unknown barcode or product name
+      // 5. No products match - trigger quick add (admin only) for unknown barcode or product name
       posSounds.playError();
+      if (!canQuickAdd) {
+        notify.warning('لم يتم العثور على المنتج — إضافة الأصناف الجديدة متاحة للمدير فقط');
+        return;
+      }
       if (/^\d{3,}$/.test(currentQuery)) {
         setQuickAddBarcode(currentQuery);
         setQuickAddName('');
@@ -699,7 +708,6 @@ export const ProductGrid = ({
     }
   };
 
-  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const filteredProducts = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
     const list = products.filter((p: Product) => {
@@ -738,12 +746,61 @@ export const ProductGrid = ({
   }, [products, selectedCategory, debouncedQuery, sortBy]);
 
   // Intentional: Manual memoization prevents expensive re-renders of the grid
-  /* eslint-disable react-hooks/preserve-manual-memoization */
   const visibleProducts = useMemo(
     () => filteredProducts.slice(0, displayLimit),
     [filteredProducts, displayLimit]
   );
-  /* eslint-enable react-hooks/preserve-manual-memoization */
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of products) {
+      if (p.category) {
+        counts.set(p.category, (counts.get(p.category) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [products]);
+
+  const cartQtyById = useMemo(() => {
+    const map = new Map<string | number, number>();
+    for (const item of cart) {
+      map.set(item.id, item.qty);
+    }
+    return map;
+  }, [cart]);
+
+  const gridColumnCount = useMemo(() => {
+    const targetMin =
+      displayConfig.gridDensity === 'compact'
+        ? 122
+        : displayConfig.gridDensity === 'comfortable'
+          ? 180
+          : 148;
+    const width = typeof window !== 'undefined' ? window.innerWidth * 0.6 : 720;
+    return Math.max(2, Math.floor((width + 12) / targetMin));
+  }, [displayConfig.gridDensity]);
+
+  const rowCount = Math.ceil(visibleProducts.length / gridColumnCount);
+  const rowHeightEstimate =
+    displayConfig.gridDensity === 'compact'
+      ? 148
+      : displayConfig.gridDensity === 'comfortable'
+        ? 220
+        : 184;
+
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rowVirtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => rowHeightEstimate,
+    overscan: 3,
+  });
+
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const shouldUseRowVirtualization =
+    visibleProducts.length > 50 &&
+    (scrollContainerRef.current?.clientHeight ?? 0) > 0 &&
+    virtualRows.length > 0;
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
@@ -814,7 +871,7 @@ export const ProductGrid = ({
       )}
 
       {/* Quick Add Modal for unknown barcode / product */}
-      {isQuickAddOpen && (
+      {canQuickAdd && isQuickAddOpen && (
         <QuickAddProductModal
           isOpen={isQuickAddOpen}
           initialBarcode={quickAddBarcode}
@@ -929,7 +986,7 @@ export const ProductGrid = ({
           </motion.button>
 
           {categories.map((category: string) => {
-            const cnt = products.filter((p: Product) => p.category === category).length;
+            const cnt = categoryCounts.get(category) || 0;
             const isSelected = selectedCategory === category;
 
             const gradientColors = [
@@ -979,41 +1036,94 @@ export const ProductGrid = ({
         </div>
       </div>
 
-      {/* شبكة المنتجات (Lazy Rendering) */}
+      {/* شبكة المنتجات (Lazy + Row Virtualization for Large Catalogs) */}
       <div
+        ref={scrollContainerRef}
         className="flex-1 overflow-y-auto overflow-x-hidden p-4 custom-scrollbar"
         onScroll={handleScroll}
       >
-        <div
-          ref={gridContainerRef}
-          data-testid="product-grid-cells"
-          className={
-            displayConfig.gridDensity === 'compact'
-              ? 'grid grid-cols-[repeat(auto-fill,minmax(122px,1fr))] gap-2'
-              : displayConfig.gridDensity === 'comfortable'
-                ? 'grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4'
-                : 'grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3'
-          }
-        >
-          {visibleProducts.map((product: Product, index: number) => {
-            const cartItem = cart.find((item: CartItem) => item.id === product.id);
-            const qtyInCart = cartItem ? cartItem.qty : 0;
-            return (
-              <MemoizedProductCard
-                key={product.id}
-                product={product}
-                price={product.sellPrice}
-                inCartQty={qtyInCart}
-                onAdd={onProductSelect}
-                onEdit={canQuickEdit ? setEditingProduct : undefined}
-                isFocused={index === focusedIndex}
-                allowNegativeStock={allowNegativeStock}
-                showImage={displayConfig.showProductImages}
-                density={displayConfig.gridDensity}
-              />
-            );
-          })}
-        </div>
+        {shouldUseRowVirtualization ? (
+          <div
+            ref={gridContainerRef}
+            data-testid="product-grid-cells"
+            className="relative w-full"
+            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+          >
+            {virtualRows.map(vRow => {
+              const startIdx = vRow.index * gridColumnCount;
+              const rowItems = visibleProducts.slice(startIdx, startIdx + gridColumnCount);
+              return (
+                <div
+                  key={vRow.key}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${vRow.start}px)`,
+                    gridTemplateColumns: `repeat(${gridColumnCount}, minmax(0, 1fr))`,
+                  }}
+                  className={
+                    displayConfig.gridDensity === 'compact'
+                      ? 'grid gap-2 pb-2'
+                      : displayConfig.gridDensity === 'comfortable'
+                        ? 'grid gap-4 pb-4'
+                        : 'grid gap-3 pb-3'
+                  }
+                >
+                  {rowItems.map((product: Product, offset: number) => {
+                    const index = startIdx + offset;
+                    const qtyInCart = cartQtyById.get(product.id) ?? 0;
+                    return (
+                      <MemoizedProductCard
+                        key={product.id}
+                        product={product}
+                        price={product.sellPrice}
+                        inCartQty={qtyInCart}
+                        onAdd={onProductSelect}
+                        onEdit={canQuickEdit ? setEditingProduct : undefined}
+                        isFocused={index === focusedIndex}
+                        allowNegativeStock={allowNegativeStock}
+                        showImage={displayConfig.showProductImages}
+                        density={displayConfig.gridDensity}
+                      />
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div
+            ref={gridContainerRef}
+            data-testid="product-grid-cells"
+            className={
+              displayConfig.gridDensity === 'compact'
+                ? 'grid grid-cols-[repeat(auto-fill,minmax(122px,1fr))] gap-2'
+                : displayConfig.gridDensity === 'comfortable'
+                  ? 'grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4'
+                  : 'grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3'
+            }
+          >
+            {visibleProducts.map((product: Product, index: number) => {
+              const qtyInCart = cartQtyById.get(product.id) ?? 0;
+              return (
+                <MemoizedProductCard
+                  key={product.id}
+                  product={product}
+                  price={product.sellPrice}
+                  inCartQty={qtyInCart}
+                  onAdd={onProductSelect}
+                  onEdit={canQuickEdit ? setEditingProduct : undefined}
+                  isFocused={index === focusedIndex}
+                  allowNegativeStock={allowNegativeStock}
+                  showImage={displayConfig.showProductImages}
+                  density={displayConfig.gridDensity}
+                />
+              );
+            })}
+          </div>
+        )}
 
         {visibleProducts.length === 0 && (
           <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-4 opacity-70">

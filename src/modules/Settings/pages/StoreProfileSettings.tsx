@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useStore } from '../../../store/useStore';
 import {
   Store,
@@ -18,29 +18,41 @@ export default function StoreProfileSettings() {
   const canEdit = !currentUser?.role?.name || currentUser.role.name === 'admin';
 
   const [isSaving, setIsSaving] = useState(false);
-  const [form, setForm] = useState({
-    storeName: (settings.storeName as string) || '',
-    storeAddress: (settings.storeAddress as string) || '',
-    storePhone: (settings.storePhone as string) || '',
-    taxId: (settings.taxId as string) || '',
-    showLogoOnInvoice: Boolean(settings.showLogoOnInvoice),
-  });
+  const storeForm = useMemo(
+    () => ({
+      storeName: (settings.storeName as string) || '',
+      storeAddress: (settings.storeAddress as string) || '',
+      storePhone: (settings.storePhone as string) || '',
+      taxId: (settings.taxId as string) || (settings.storeNif as string) || '',
+      showLogoOnInvoice: Boolean(settings.showLogoOnInvoice),
+    }),
+    [
+      settings.storeName,
+      settings.storeAddress,
+      settings.storePhone,
+      settings.taxId,
+      settings.storeNif,
+      settings.showLogoOnInvoice,
+    ]
+  );
+  const [draft, setDraft] = useState<typeof storeForm | null>(null);
+  const form = draft ?? storeForm;
+  const setForm = (updater: React.SetStateAction<typeof storeForm>) => {
+    setDraft(prevDraft => {
+      const current = prevDraft ?? storeForm;
+      return typeof updater === 'function' ? updater(current) : updater;
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
     setIsSaving(true);
 
-    const res = await saveSettings(form);
+    const res = await saveSettings({ ...form, storeNif: form.taxId });
+    setDraft(null);
     if (!res.success) {
-      // Revert to store values on failure
-      setForm({
-        storeName: (settings.storeName as string) || '',
-        storeAddress: (settings.storeAddress as string) || '',
-        storePhone: (settings.storePhone as string) || '',
-        taxId: (settings.taxId as string) || '',
-        showLogoOnInvoice: Boolean(settings.showLogoOnInvoice),
-      });
+      // draft cleared above so view immediately reverts to store values
     }
     setIsSaving(false);
   };

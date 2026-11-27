@@ -377,6 +377,9 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
     }
     res.json({ success: true, product: newProduct, idMap });
   } catch (error) {
+    if (error && (error.statusCode === 404 || error.statusCode === 400)) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     if (isStockLedgerError(error)) {
       return res.status(500).json({
         error: 'فشل تسجيل الرصيد الافتتاحي للمنتج في دفتر المخزون.',
@@ -434,26 +437,65 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
     let adjDoc = null;
     db.transaction(() => {
       const oldProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+      if (!oldProduct) {
+        const err = new Error('Product not found');
+        err.statusCode = 404;
+        throw err;
+      }
 
       const effectiveShopStock =
-        p.shopStock !== undefined ? Number(p.shopStock) : (oldProduct?.shopStock ?? 0);
+        p.shopStock !== undefined ? Number(p.shopStock) : (oldProduct.shopStock ?? 0);
       const effectiveWarehouseStock =
         p.warehouseStock !== undefined
           ? Number(p.warehouseStock)
-          : (oldProduct?.warehouseStock ?? 0);
+          : (oldProduct.warehouseStock ?? 0);
       const effectiveBuyPrice =
-        p.buyPrice !== undefined ? Number(p.buyPrice) : (oldProduct?.buyPrice ?? 0);
+        p.buyPrice !== undefined ? Number(p.buyPrice) : (oldProduct.buyPrice ?? 0);
+      const effectiveSellPrice =
+        p.sellPrice !== undefined ? Number(p.sellPrice) : (oldProduct.sellPrice ?? 0);
+      const effectiveMinStock =
+        p.minStock !== undefined ? Number(p.minStock) : (oldProduct.minStock ?? 5);
+
+      if (
+        !Number.isFinite(effectiveShopStock) ||
+        effectiveShopStock < 0 ||
+        !Number.isFinite(effectiveWarehouseStock) ||
+        effectiveWarehouseStock < 0 ||
+        !Number.isFinite(effectiveBuyPrice) ||
+        effectiveBuyPrice < 0 ||
+        !Number.isFinite(effectiveSellPrice) ||
+        effectiveSellPrice <= 0
+      ) {
+        const err = new Error('Invalid negative stock or invalid product price');
+        err.statusCode = 400;
+        throw err;
+      }
+
       const effectiveBuyCents =
         p.buyPrice !== undefined
-          ? toCents(Number(p.buyPrice) || 0)
-          : (oldProduct?.buyPriceCents ?? toCents(oldProduct?.buyPrice || 0));
+          ? toCents(effectiveBuyPrice)
+          : (oldProduct.buyPriceCents ?? toCents(oldProduct.buyPrice || 0));
 
       const resolvedExpiryBatches =
         p.expiryBatches === undefined
-          ? oldProduct?.expiryBatches || '[]'
+          ? oldProduct.expiryBatches || '[]'
           : typeof p.expiryBatches === 'string'
             ? p.expiryBatches
             : JSON.stringify(p.expiryBatches || []);
+
+      const resolvedSalesHistory =
+        p.salesHistory === undefined
+          ? oldProduct.salesHistory || '[0,0,0,0,0,0,0]'
+          : typeof p.salesHistory === 'string'
+            ? p.salesHistory
+            : JSON.stringify(p.salesHistory || [0, 0, 0, 0, 0, 0, 0]);
+
+      const resolvedMetadata =
+        p.metadata === undefined
+          ? oldProduct.metadata || '{}'
+          : typeof p.metadata === 'string'
+            ? p.metadata
+            : JSON.stringify(p.metadata || {});
 
       const stmt = db.prepare(`
         UPDATE products SET
@@ -464,27 +506,29 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
         WHERE id = ?
       `);
       stmt.run(
-        p.barcode,
-        p.wholesaleBarcode,
-        p.name,
-        p.category,
-        p.unitType,
-        p.unitsPerPack,
+        p.barcode !== undefined ? p.barcode : oldProduct.barcode,
+        p.wholesaleBarcode !== undefined
+          ? p.wholesaleBarcode
+          : (oldProduct.wholesaleBarcode ?? null),
+        p.name !== undefined ? p.name : oldProduct.name,
+        p.category !== undefined ? p.category : (oldProduct.category ?? 'عام'),
+        p.unitType !== undefined ? p.unitType : (oldProduct.unitType ?? 'piece'),
+        p.unitsPerPack !== undefined ? p.unitsPerPack : (oldProduct.unitsPerPack ?? 1),
         effectiveBuyPrice,
-        p.sellPrice,
-        p.creditPrice,
-        p.wholesalePrice,
-        p.semiWholesalePrice,
+        effectiveSellPrice,
+        p.creditPrice !== undefined ? p.creditPrice : (oldProduct.creditPrice ?? null),
+        p.wholesalePrice !== undefined ? p.wholesalePrice : (oldProduct.wholesalePrice ?? null),
+        p.semiWholesalePrice !== undefined
+          ? p.semiWholesalePrice
+          : (oldProduct.semiWholesalePrice ?? null),
         effectiveShopStock,
         effectiveWarehouseStock,
-        p.minStock,
+        Number.isFinite(effectiveMinStock) && effectiveMinStock >= 0 ? effectiveMinStock : 5,
         resolvedExpiryBatches,
-        typeof p.salesHistory === 'string'
-          ? p.salesHistory
-          : JSON.stringify(p.salesHistory || [0, 0, 0, 0, 0, 0, 0]),
-        p.status,
-        p.imageUrl,
-        typeof p.metadata === 'string' ? p.metadata : JSON.stringify(p.metadata || {}),
+        resolvedSalesHistory,
+        p.status !== undefined ? p.status : (oldProduct.status ?? 'active'),
+        p.imageUrl !== undefined ? p.imageUrl : (oldProduct.imageUrl ?? null),
+        resolvedMetadata,
         id
       );
 
@@ -548,6 +592,9 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
     }
     res.json({ success: true, product: updatedProduct });
   } catch (error) {
+    if (error && (error.statusCode === 404 || error.statusCode === 400)) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     if (isStockLedgerError(error)) {
       return res.status(500).json({
         error: 'فشل تعديل رصيد المخزون في دفتر المخزون.',

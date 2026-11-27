@@ -1,9 +1,11 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
 const { hasTable, hasColumn } = require('../services/inventoryAdjustmentLedger');
 const { findProductByBarcode, detectStaleMobileCount } = require('../services/mobileCountService');
+const { getNowAlgiersStamp } = require('../utils/time');
 
 /**
  * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
@@ -224,8 +226,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
       const dbModule = require('../db');
       const { toCents, fromCents, mulCents } = require('../money');
       const { ceilToDinarCents } = require('../settlementRounding');
-      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-      const txTime = Date.now();
+      const nowStr = getNowAlgiersStamp();
 
       const updateCountStmt = db.prepare(
         `UPDATE pending_mobile_counts 
@@ -324,10 +325,11 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
             const docRef = `MOB-COUNT-${countRow.id}`;
             const absValue = Math.abs(valueDiff);
             const absValueCents = Math.abs(wholeDinarValueDiffCents);
+            const ledUid = crypto.randomUUID();
 
             if (valueDiff < 0) {
               insertLedgerStmt.run(
-                `LED-${txTime}-${countRow.id}-SHR`,
+                `LED-${ledUid}-${countRow.id}-SHR`,
                 nowStr,
                 'Inventory Shrinkage',
                 absValue,
@@ -338,7 +340,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
                 docRef
               );
               insertLedgerStmt.run(
-                `LED-${txTime}-${countRow.id}-INV`,
+                `LED-${ledUid}-${countRow.id}-INV`,
                 nowStr,
                 'Inventory',
                 0,
@@ -350,7 +352,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
               );
             } else {
               insertLedgerStmt.run(
-                `LED-${txTime}-${countRow.id}-INV`,
+                `LED-${ledUid}-${countRow.id}-INV`,
                 nowStr,
                 'Inventory',
                 absValue,
@@ -361,7 +363,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
                 docRef
               );
               insertLedgerStmt.run(
-                `LED-${txTime}-${countRow.id}-GAIN`,
+                `LED-${ledUid}-${countRow.id}-GAIN`,
                 nowStr,
                 'Inventory Gain',
                 0,
@@ -527,8 +529,8 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
         }
 
         if (valueDiff !== 0) {
-          const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-          const txTime = Date.now();
+          const nowStr = getNowAlgiersStamp();
+          const ledUid = crypto.randomUUID();
           const docRef = `MOB-COUNT-${id}`;
           const absValue = Math.abs(valueDiff);
           const absValueCents = Math.abs(wholeDinarValueDiffCents);
@@ -539,7 +541,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
 
           if (valueDiff < 0) {
             insertLedger.run(
-              `LED-${txTime}-${id}-SHR`,
+              `LED-${ledUid}-${id}-SHR`,
               nowStr,
               'Inventory Shrinkage',
               absValue,
@@ -550,7 +552,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
               docRef
             );
             insertLedger.run(
-              `LED-${txTime}-${id}-INV`,
+              `LED-${ledUid}-${id}-INV`,
               nowStr,
               'Inventory',
               0,
@@ -562,7 +564,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             );
           } else {
             insertLedger.run(
-              `LED-${txTime}-${id}-INV`,
+              `LED-${ledUid}-${id}-INV`,
               nowStr,
               'Inventory',
               absValue,
@@ -573,7 +575,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
               docRef
             );
             insertLedger.run(
-              `LED-${txTime}-${id}-GAIN`,
+              `LED-${ledUid}-${id}-GAIN`,
               nowStr,
               'Inventory Gain',
               0,
@@ -679,46 +681,74 @@ router.get('/pull', (req, res) => {
     }
 
     const since = (req.query.since || '').toString();
+    const hasSinceParam = req.query.since !== undefined && String(req.query.since).trim() !== '';
     const lastId = Number(req.query.last_id || req.query.lastId) || 0;
     const rawLimit = Number(req.query.limit);
     const limit =
       Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 2000) : 1000;
     const serverTime = db.prepare("SELECT datetime('now') AS t").get().t;
+    const activeProdFilter = "(status IS NULL OR status NOT IN ('deleted', 'archived'))";
 
     let rawProducts;
-    if (since) {
+    if (hasSinceParam) {
       rawProducts =
         lastId > 0
           ? db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, updated_at
+                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
-                 WHERE (status IS NULL OR status != 'deleted')
-                   AND ((updated_at > ?) OR (updated_at = ? AND id > ?))
-                 ORDER BY updated_at ASC, id ASC
+                 WHERE ${activeProdFilter}
+                   AND ((COALESCE(updated_at, '') > ?) OR (COALESCE(updated_at, '') = ? AND id > ?))
+                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
               .all(since, since, lastId, limit)
           : db
               .prepare(
-                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, updated_at
+                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
                  FROM products
-                 WHERE (status IS NULL OR status != 'deleted')
-                   AND updated_at > ?
-                 ORDER BY updated_at ASC, id ASC
+                 WHERE ${activeProdFilter}
+                   AND COALESCE(updated_at, '') > ?
+                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
                  LIMIT ?`
               )
               .all(since, limit);
     } else {
-      rawProducts = db
+      rawProducts =
+        lastId > 0
+          ? db
+              .prepare(
+                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                 FROM products
+                 WHERE ${activeProdFilter}
+                   AND ((COALESCE(updated_at, '') > '') OR (COALESCE(updated_at, '') = '' AND id > ?))
+                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
+                 LIMIT ?`
+              )
+              .all(lastId, limit)
+          : db
+              .prepare(
+                `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, COALESCE(updated_at, '') AS updated_at
+                 FROM products
+                 WHERE ${activeProdFilter}
+                 ORDER BY COALESCE(updated_at, '') ASC, id ASC
+                 LIMIT ?`
+              )
+              .all(limit);
+    }
+
+    let deletedIds = [];
+    let deletedBarcodes = [];
+    if (hasSinceParam && lastId === 0) {
+      const delRows = db
         .prepare(
-          `SELECT id, barcode, wholesaleBarcode, name, sellPriceCents, wholesalePriceCents, category, metadata, updated_at
-           FROM products
-           WHERE status IS NULL OR status != 'deleted'
-           ORDER BY updated_at ASC, id ASC
-           LIMIT ?`
+          `SELECT id, barcode FROM products
+           WHERE status IN ('deleted', 'archived')
+             AND COALESCE(updated_at, '') > ?`
         )
-        .all(limit);
+        .all(since);
+      deletedIds = delRows.map(r => r.id);
+      deletedBarcodes = delRows.map(r => r.barcode).filter(Boolean);
     }
 
     const products = rawProducts.map(p => {
@@ -751,10 +781,12 @@ router.get('/pull', (req, res) => {
       count: products.length,
       hasMore,
       nextCursor: {
-        since: lastItem ? lastItem.updated_at : since,
+        since: lastItem ? String(lastItem.updated_at ?? '') : since,
         lastId: lastItem ? lastItem.id : lastId,
       },
-      data: { products },
+      deletedIds,
+      deletedBarcodes,
+      data: { products, deletedIds, deletedBarcodes },
     });
   } catch (error) {
     res.status(500).json({ error: error.message });

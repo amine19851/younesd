@@ -48,6 +48,27 @@ export function getTerminalId(): string {
   return 'term_1';
 }
 
+export function getDisplayPairToken(): string {
+  try {
+    if (typeof window !== 'undefined' && window.location?.search) {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('pairToken')?.trim();
+      if (token) {
+        if (window.sessionStorage) {
+          sessionStorage.setItem('pos_display_pair_token', token);
+        }
+        return token;
+      }
+    }
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return sessionStorage.getItem('pos_display_pair_token') || '';
+    }
+  } catch {
+    /* ignore */
+  }
+  return '';
+}
+
 export function getCustomerDisplayPosSocket(): Socket | null {
   if (typeof window === 'undefined') return null;
   if (!sharedPosSocket) {
@@ -158,6 +179,7 @@ export function subscribeToCustomerDisplay(
   };
 
   const terminalId = getTerminalId();
+  const pairToken = getDisplayPairToken();
 
   // 1. Subscribe to local BroadcastChannel (isolated by terminalId)
   try {
@@ -182,8 +204,12 @@ export function subscribeToCustomerDisplay(
       reconnectionAttempts: 10,
       reconnectionDelay: 1500,
       withCredentials: true,
-      auth: { isCustomerDisplay: true, terminalId },
-      query: { role: 'customer_display', terminalId },
+      auth: pairToken
+        ? { isCustomerDisplay: true, terminalId, pairToken }
+        : { isCustomerDisplay: true, terminalId },
+      query: pairToken
+        ? { role: 'customer_display', terminalId, pairToken }
+        : { role: 'customer_display', terminalId },
     });
 
     socketInstance.on('connect', () => {

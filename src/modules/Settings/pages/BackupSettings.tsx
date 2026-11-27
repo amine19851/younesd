@@ -211,7 +211,7 @@ export default function BackupSettings() {
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
                   النسخ التلقائي يعمل دورياً على الخادم (كل 6 ساعات وعند الإغلاق) وتُحفظ النسخ في
-                  مجلد server/backups.
+                  مجلد النسخ الاحتياطي الخاص بالتطبيق (أو server/backups في وضع التطوير).
                 </span>
               </div>
               <input

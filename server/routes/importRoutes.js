@@ -141,7 +141,7 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
 
           const newId = info.lastInsertRowid;
 
-          // If there's initial stock, record ledger
+          // If there's initial stock in shop and/or warehouse, record stock ledger and valuation
           if (shopStock > 0) {
             dbModule.recordStockLedgerEntry(db, {
               productId: newId,
@@ -152,13 +152,28 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
               voucherRef: 'CSV_IMPORT',
               createdBy: req.user?.username || 'system',
             });
-            if (buyPriceCents <= 0) {
-              zeroCostCount++;
-            }
             totalImportValueCents = addCents(
               totalImportValueCents,
               mulCents(buyPriceCents, shopStock)
             );
+          }
+          if (warehouseStock > 0) {
+            dbModule.recordStockLedgerEntry(db, {
+              productId: newId,
+              location: 'warehouse',
+              qtyChange: warehouseStock,
+              valuationRateCents: buyPriceCents,
+              voucherType: 'Manual Adjustment',
+              voucherRef: 'CSV_IMPORT',
+              createdBy: req.user?.username || 'system',
+            });
+            totalImportValueCents = addCents(
+              totalImportValueCents,
+              mulCents(buyPriceCents, warehouseStock)
+            );
+          }
+          if ((shopStock > 0 || warehouseStock > 0) && buyPriceCents <= 0) {
+            zeroCostCount++;
           }
 
           createdProducts.push({ id: newId, name: cleanName, barcode });
