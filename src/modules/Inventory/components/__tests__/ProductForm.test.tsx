@@ -44,6 +44,13 @@ vi.mock('../../../../api/client', () => ({
         suggestedCategory: 'ألبان',
       },
     }),
+    extractDate: vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        expiryDate: '2027-06-15',
+        batchNumber: 'LOT-EXP-77',
+      },
+    }),
   },
 }));
 
@@ -504,5 +511,26 @@ describe('ProductForm Smoke Test', () => {
     expect(notify.success).toHaveBeenCalledWith(
       expect.stringContaining('تم استخراج بيانات عبوة المنتج والصلاحية بنجاح عبر OCR')
     );
+  });
+
+  it('Phase 3 OCR: scans expiry date with AiAPI.extractDate without overwriting product name', async () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    const nameInput = screen.getByPlaceholderText(/عصير برتقال/i) as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: 'منتج محفوظ الاسم' } });
+
+    const expiryBtn = screen.getByTitle('تصوير تاريخ الصلاحية فقط');
+    fireEvent.click(expiryBtn);
+    expect(screen.getByText(/مسح تاريخ الصلاحية ورقم الدفعة \(OCR\)/i)).toBeDefined();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText(/التقاط ومسح الوصل/i));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('2027-06-15')).toBeDefined();
+      expect(screen.getByDisplayValue('LOT-EXP-77')).toBeDefined();
+      expect(nameInput.value).toBe('منتج محفوظ الاسم');
+    });
   });
 });

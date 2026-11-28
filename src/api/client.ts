@@ -369,6 +369,8 @@ export const AiAPI = {
     apiFetch<unknown>('/api/ocr/scan-invoice', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
 
   saveAlias: (supplierItemName: string, internalProductId: string | number) =>
@@ -398,6 +400,8 @@ export const AiAPI = {
     }>('/api/ocr/scan-expense', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
 
   scanProductLabel: (image: string, mimeType: string) =>
@@ -415,6 +419,8 @@ export const AiAPI = {
     }>('/api/ocr/scan-product-label', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
 
   scanPaymentSlip: (image: string, mimeType: string) =>
@@ -432,6 +438,8 @@ export const AiAPI = {
     }>('/api/ocr/scan-payment-slip', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
 
   attachDocument: (payload: {
@@ -481,9 +489,15 @@ export const AiAPI = {
     ),
 
   extractDate: (image: string, mimeType: string) =>
-    apiFetch<unknown>('/api/ocr/extract-date', {
+    apiFetch<{
+      success: boolean;
+      data?: { expiryDate?: string | null; batchNumber?: string | null };
+      error?: string;
+    }>('/api/ocr/extract-date', {
       method: 'POST',
       body: JSON.stringify({ image, mimeType }),
+      timeoutMs: 45000,
+      retries: 0,
     }),
   voiceCommand: (text: string) =>
     apiFetch<unknown>('/api/voice-command', { method: 'POST', body: JSON.stringify({ text }) }),

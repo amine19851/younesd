@@ -76,6 +76,52 @@ router.post('/ai/generate', requireRole('admin', 'manager'), async (req, res) =>
 // ==========================================
 // 3. الذكاء الاصطناعي (Smart OCR) - Delegated to ocrService
 // ==========================================
+function handleOcrRouteError(res, error, fallbackMessage) {
+  if (process.env.NODE_ENV !== 'test') console.error('OCR Route Error:', error);
+
+  const msg = String(error?.message || '');
+  const lowerMsg = msg.toLowerCase();
+  const status = Number(error?.status || error?.statusCode || 0);
+
+  if (
+    status === 401 ||
+    lowerMsg.includes('api key not valid') ||
+    lowerMsg.includes('api_key_invalid')
+  ) {
+    return res.status(401).json({
+      success: false,
+      error:
+        lowerMsg.includes('api key not valid') || lowerMsg.includes('api_key_invalid')
+          ? 'مفتاح API غير صالح. يرجى التحقق من الإعدادات.'
+          : msg || 'لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.',
+      details: error?.details || msg,
+    });
+  }
+
+  if (
+    status === 429 ||
+    msg.includes('429') ||
+    msg.includes('Rate Limit') ||
+    msg.includes('Quota') ||
+    error?.code === 'AI_QUOTA_EXCEEDED'
+  ) {
+    return res.status(429).json({
+      success: false,
+      error:
+        error?.code === 'AI_QUOTA_EXCEEDED'
+          ? msg
+          : 'تم تجاوز الحد المسموح للاستخدام المجاني (Rate Limit). يرجى المحاولة بعد قليل.',
+      code: error?.code === 'AI_QUOTA_EXCEEDED' ? 'AI_QUOTA_EXCEEDED' : 'RATE_LIMIT',
+    });
+  }
+
+  return res.status(status >= 400 && status < 600 ? status : 500).json({
+    success: false,
+    error: status >= 400 && status < 500 && msg ? msg : fallbackMessage,
+    details: error?.details || msg,
+  });
+}
+
 router.post('/ocr/scan-invoice', requireRole('admin', 'manager'), async (req, res) => {
   try {
     const { image, mimeType } = req.body;
@@ -84,34 +130,7 @@ router.post('/ocr/scan-invoice', requireRole('admin', 'manager'), async (req, re
     const result = await ocrService.scanSupplierInvoice({ image, mimeType });
     return res.json(result);
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('OCR Error:', error);
-
-    if (error.status === 401) {
-      return res.status(401).json({
-        success: false,
-        error: error.message || 'لم يتم تكوين مفتاح API الخاص بـ Gemini في الإعدادات.',
-      });
-    }
-
-    let errorMessage = 'فشل الذكاء الاصطناعي في تحليل الفاتورة.';
-    if (
-      error.status === 429 ||
-      (error.message && error.message.includes('429')) ||
-      (error.message && error.message.includes('Rate Limit')) ||
-      (error.message && error.message.includes('Quota'))
-    ) {
-      errorMessage =
-        'تم تجاوز الحد المسموح للاستخدام المجاني (Rate Limit). سيتم الانتقال للبديل المحلي.';
-      return res.status(429).json({ success: false, error: errorMessage, code: 'RATE_LIMIT' });
-    } else if (error.message && error.message.includes('API key not valid')) {
-      errorMessage = 'مفتاح API غير صالح. يرجى التحقق من الإعدادات.';
-    }
-
-    res.status(error.status || 500).json({
-      success: false,
-      error: errorMessage,
-      details: error.details || error.message,
-    });
+    return handleOcrRouteError(res, error, 'فشل الذكاء الاصطناعي في تحليل الفاتورة.');
   }
 });
 
@@ -153,12 +172,7 @@ router.post('/ocr/scan-expense', requireRole('admin', 'manager'), async (req, re
     const result = await ocrService.scanExpenseReceipt({ image, mimeType });
     res.json(result);
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Scan Expense Error:', error);
-    res.status(error.status || 500).json({
-      success: false,
-      error: error.message || 'فشل مسح إيصال المصروف.',
-      details: error.details,
-    });
+    return handleOcrRouteError(res, error, 'فشل مسح إيصال المصروف.');
   }
 });
 
@@ -170,12 +184,7 @@ router.post('/ocr/scan-product-label', requireRole('admin', 'manager'), async (r
     const result = await ocrService.scanProductLabel({ image, mimeType });
     res.json(result);
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Scan Product Label Error:', error);
-    res.status(error.status || 500).json({
-      success: false,
-      error: error.message || 'فشل مسح ملصق المنتج.',
-      details: error.details,
-    });
+    return handleOcrRouteError(res, error, 'فشل مسح ملصق المنتج.');
   }
 });
 
@@ -187,12 +196,7 @@ router.post('/ocr/scan-payment-slip', requireRole('admin', 'manager'), async (re
     const result = await ocrService.scanPaymentSlip({ image, mimeType });
     res.json(result);
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Scan Payment Slip Error:', error);
-    res.status(error.status || 500).json({
-      success: false,
-      error: error.message || 'فشل مسح سند التحصيل.',
-      details: error.details,
-    });
+    return handleOcrRouteError(res, error, 'فشل مسح سند التحصيل.');
   }
 });
 
@@ -214,7 +218,7 @@ router.post('/ocr/attach-document', requireRole('admin', 'manager'), (req, res) 
     res.json({ success: true, attachment });
   } catch (err) {
     if (process.env.NODE_ENV !== 'test') console.error('Attach Document Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -271,6 +275,9 @@ router.get(
 router.delete('/ocr/attachments/:id', requireRole('admin', 'manager'), (req, res) => {
   try {
     const result = ocrService.deleteDocumentAttachment(req.params.id);
+    if (!result.success && result.notFound) {
+      return res.status(404).json(result);
+    }
     res.json(result);
   } catch (err) {
     if (process.env.NODE_ENV !== 'test') console.error('Delete Attachment Error:', err);
@@ -378,8 +385,7 @@ router.post('/ocr/extract-date', requireRole('admin', 'manager'), async (req, re
     const data = await ocrService.extractExpiryDate({ image, mimeType });
     res.json({ success: true, data });
   } catch (e) {
-    if (process.env.NODE_ENV !== 'test') console.error('Extract Date Error:', e);
-    res.status(e.status || 500).json({ success: false, error: e.message });
+    return handleOcrRouteError(res, e, 'فشل استخراج تاريخ الصلاحية من الصورة.');
   }
 });
 

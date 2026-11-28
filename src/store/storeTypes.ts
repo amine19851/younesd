@@ -21,6 +21,7 @@ export interface AppUser {
 }
 
 export type OcrInvoiceProduct = {
+  productId?: string | number;
   barcode?: string;
   convertedQty?: number;
   qty: number;

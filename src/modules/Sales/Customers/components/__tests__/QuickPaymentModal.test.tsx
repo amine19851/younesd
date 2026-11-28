@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import { QuickPaymentModal } from '../QuickPaymentModal';
 import type { Customer } from '../../../../../shared/types';
+import { AiAPI } from '../../../../../api/client';
 
 vi.mock('../../../../../shared/components/ocr/UnifiedCameraCapture', () => ({
   UnifiedCameraCapture: ({
@@ -293,6 +294,35 @@ describe('QuickPaymentModal (AF-02)', () => {
           paymentMethod: 'baridimob',
           transactionId: 'TXN-987654321',
           senderName: 'محمد بلقاسم',
+        })
+      );
+    });
+    const passedDetails = onConfirmPayment.mock.calls[0]?.[4] as Record<string, unknown>;
+    expect(passedDetails).not.toHaveProperty('scannedImage');
+  });
+
+  it('9. attaches payment slip once using returned documentId without storing base64 in details', async () => {
+    const onConfirmPayment = vi.fn().mockResolvedValue({ documentId: 'DOC-PAY-888' });
+    render(
+      <QuickPaymentModal {...defaultProps} isOpen={true} onConfirmPayment={onConfirmPayment} />
+    );
+
+    fireEvent.click(screen.getByText(/مسح إشعار التحويل \/ الشيك \(OCR\)/i));
+    fireEvent.click(screen.getByText('التقاط ومسح الوصل'));
+
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('0') as HTMLInputElement).value).toBe('3500');
+    });
+
+    fireEvent.click(screen.getByText('تأكيد التسوية'));
+
+    await waitFor(() => {
+      expect(AiAPI.attachDocument).toHaveBeenCalledTimes(1);
+      expect(AiAPI.attachDocument).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: 'customer_payment',
+          entityId: 'DOC-PAY-888',
+          imageBase64: 'mockPaymentSlipBase64',
         })
       );
     });

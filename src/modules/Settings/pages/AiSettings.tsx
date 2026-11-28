@@ -50,10 +50,10 @@ const AVAILABLE_MODELS = [
     desc: 'نموذج مستقر ذو دقة عالية واستهلاك متوازن.',
   },
   {
-    id: 'gemini-1.5-flash',
-    name: 'Gemini 1.5 Flash',
-    badge: 'توافق احتياطي',
-    desc: 'نموذج احتياطي للاستخدام عند الحاجة للتوافق.',
+    id: 'gemini-2.5-flash-lite',
+    name: 'Gemini 2.5 Flash-Lite',
+    badge: 'اقتصادي موثوق',
+    desc: 'نموذج نشط وسريع من الجيل 2.5 كبديل احتياطي عالي الاعتمادية.',
   },
 ];
 

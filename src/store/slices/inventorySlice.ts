@@ -14,6 +14,7 @@ import { uuid } from '../../lib/uuid';
 import { enqueue } from '../../db/outbox';
 import { warehouseEnabled } from '../../shared/config/features';
 import { toCents, fromCents, addCents, mulCents } from '../../core/financial/money';
+import { getAllProductBarcodes } from '../../shared/utils/scaleBarcode';
 
 export const createInventorySlice: StateCreator<
   AppState,
@@ -183,10 +184,11 @@ export const createInventorySlice: StateCreator<
     }
 
     const newPoId = `PO-tmp_${uuid()}`;
+    const newInvoiceId = `INV-${newPoId}`;
     const invoiceDate = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
 
     const poItems: PurchaseOrderItem[] = [];
-    const productsToUpdate: Product[] = [];
+    const updatedProductsMap = new Map<string, Product>();
     const newProductsToCreate: Product[] = [];
     const targetLocation: 'warehouse' | 'shop' = warehouseEnabled ? 'warehouse' : 'shop';
     const purchaseProductsPayload: Array<{
@@ -198,35 +200,50 @@ export const createInventorySlice: StateCreator<
       expiryDate?: string;
     }> = [];
 
-    ocrProducts.forEach((p: OcrInvoiceProduct) => {
-      let finalBarcode = p.barcode;
-      const qty = p.convertedQty ?? p.qty;
-      let existingProduct = state.products.find((sp: Product) => sp.barcode === finalBarcode);
+    const isActiveProduct = (sp: Product) => sp.status !== 'deleted' && sp.status !== 'archived';
+    const matchesBarcode = (sp: Product, code: string) => getAllProductBarcodes(sp).includes(code);
 
-      if (!finalBarcode) {
-        finalBarcode = '';
+    ocrProducts.forEach((p: OcrInvoiceProduct) => {
+      const finalBarcode = p.barcode ? String(p.barcode).trim() : '';
+      const qty = p.convertedQty ?? p.qty;
+
+      let existingProduct: Product | undefined;
+      if (p.productId !== undefined && p.productId !== null && String(p.productId).trim() !== '') {
+        existingProduct =
+          updatedProductsMap.get(String(p.productId)) ||
+          state.products.find((sp: Product) => String(sp.id) === String(p.productId));
+      }
+
+      if (!existingProduct && finalBarcode) {
+        existingProduct =
+          Array.from(updatedProductsMap.values()).find(sp => matchesBarcode(sp, finalBarcode)) ||
+          state.products.find(
+            (sp: Product) => isActiveProduct(sp) && matchesBarcode(sp, finalBarcode)
+          );
       }
 
       if (!existingProduct && p.isNew === false) {
-        existingProduct = state.products.find((sp: Product) => sp.name === p.name);
+        existingProduct =
+          Array.from(updatedProductsMap.values()).find(sp => sp.name === p.name) ||
+          state.products.find((sp: Product) => isActiveProduct(sp) && sp.name === p.name);
       }
 
       let assignedBatchNo: string | undefined;
 
       if (existingProduct) {
-        const oldQty = warehouseEnabled
-          ? existingProduct.warehouseStock || 0
-          : existingProduct.shopStock || 0;
+        const oldShop = existingProduct.shopStock || 0;
+        const oldWarehouse = existingProduct.warehouseStock || 0;
+        const totalOldQty = oldShop + oldWarehouse;
         const oldPrice = existingProduct.buyPrice;
         let newBuyPrice = p.buyPrice;
 
-        if (oldQty > 0 && oldPrice > 0) {
+        if (totalOldQty > 0 && oldPrice > 0) {
           const totalValueCents = addCents(
-            mulCents(toCents(oldPrice), oldQty),
+            mulCents(toCents(oldPrice), totalOldQty),
             mulCents(toCents(p.buyPrice), qty)
           );
-          const newQty = oldQty + qty;
-          newBuyPrice = fromCents(Math.round(totalValueCents / newQty));
+          const newTotalQty = totalOldQty + qty;
+          newBuyPrice = fromCents(Math.round(totalValueCents / newTotalQty));
         }
 
         const newBatches = [...(existingProduct.expiryBatches || [])];
@@ -246,10 +263,12 @@ export const createInventorySlice: StateCreator<
           buyPriceCents: toCents(newBuyPrice),
           sellPrice: p.sellPrice,
           sellPriceCents: toCents(p.sellPrice),
-          ...(warehouseEnabled ? { warehouseStock: oldQty + qty } : { shopStock: oldQty + qty }),
+          ...(warehouseEnabled
+            ? { warehouseStock: oldWarehouse + qty }
+            : { shopStock: oldShop + qty }),
           expiryBatches: newBatches,
         };
-        productsToUpdate.push(updatedProduct);
+        updatedProductsMap.set(String(updatedProduct.id), updatedProduct);
       } else {
         const newBatches: NonNullable<Product['expiryBatches']> = [];
         if (p.expiryDate) {
@@ -279,12 +298,12 @@ export const createInventorySlice: StateCreator<
           expiryBatches: newBatches,
           salesHistory: [],
         };
-        productsToUpdate.push(newProduct);
+        updatedProductsMap.set(String(newProduct.id), newProduct);
         newProductsToCreate.push(newProduct);
       }
 
-      const latestProduct = productsToUpdate[productsToUpdate.length - 1];
-      const resolvedProductId = existingProduct?.id || latestProduct?.id;
+      const resolvedProductId =
+        existingProduct?.id || newProductsToCreate[newProductsToCreate.length - 1]?.id;
 
       poItems.push({
         id: `tmp_${uuid()}`,
@@ -312,6 +331,8 @@ export const createInventorySlice: StateCreator<
       }
     });
 
+    const productsToUpdate = Array.from(updatedProductsMap.values());
+
     const newPO: PurchaseOrder = {
       id: newPoId,
       supplierId,
@@ -321,7 +342,7 @@ export const createInventorySlice: StateCreator<
       items: poItems,
     };
     const newInvoice: SupplierInvoice = {
-      id: 'INV-' + newPoId,
+      id: newInvoiceId,
       invoiceNumber: invoiceNumber || '',
       supplierId,
       poId: newPoId,
@@ -363,6 +384,8 @@ export const createInventorySlice: StateCreator<
       payload: {
         idempotencyKey,
         supplierId,
+        poId: newPoId,
+        supplierInvoiceId: newInvoice.id,
         location: targetLocation,
         products: purchaseProductsPayload,
       },
@@ -375,6 +398,27 @@ export const createInventorySlice: StateCreator<
       payload: newInvoice,
       idempotencyKey: `SUP-INV-${newInvoice.id}`,
     });
+
+    const invoiceAmountCents = toCents(totalAmount);
+    if (invoiceAmountCents > 0) {
+      await state.setSuppliers((prevSuppliers: Supplier[]) =>
+        prevSuppliers.map((sup: Supplier) => {
+          if (String(sup.id) !== String(supplierId)) return sup;
+          const prevCents =
+            typeof sup.balanceCents === 'number'
+              ? sup.balanceCents
+              : toCents(sup.debt ?? sup.outstandingBalance ?? 0);
+          const nextCents = prevCents + invoiceAmountCents;
+          const nextBalance = fromCents(nextCents);
+          return {
+            ...sup,
+            debt: nextBalance,
+            outstandingBalance: nextBalance,
+            balanceCents: nextCents,
+          };
+        })
+      );
+    }
 
     await state.setPurchaseOrders([newPO, ...state.purchaseOrders]);
     await state.setSupplierInvoices([newInvoice, ...state.supplierInvoices]);

@@ -18,7 +18,7 @@ import { formatDZD } from '../../../../shared/utils/format';
 import { subMoney, addMoney, moneyGt } from '../../../../core/financial/money';
 import { uuid } from '../../../../lib/uuid';
 import { UnifiedCameraCapture } from '../../../../shared/components/ocr/UnifiedCameraCapture';
-import { stripBase64Prefix } from '../../../../shared/utils/imageOptimizer';
+import { optimizeOcrImage, stripBase64Prefix } from '../../../../shared/utils/imageOptimizer';
 import { AiAPI } from '../../../../api/client';
 import { notify } from '../../../../shared/notify';
 import { logger } from '../../../../shared/utils/logger';
@@ -28,7 +28,6 @@ export interface PaymentSlipDetails {
   transactionId?: string;
   senderName?: string;
   recipientAccount?: string;
-  scannedImage?: string;
 }
 
 interface QuickPaymentModalProps {
@@ -41,7 +40,7 @@ interface QuickPaymentModalProps {
     idempotencyKey?: string,
     shouldPrintReceipt?: boolean,
     details?: PaymentSlipDetails
-  ) => Promise<void> | void;
+  ) => Promise<{ documentId?: string | number } | void> | void;
 }
 
 const ALGERIAN_DENOMINATIONS = [500, 1000, 2000, 5000, 10000];
@@ -97,10 +96,10 @@ export const QuickPaymentModal = ({
   const handleOcrPaymentSlipCapture = async (dataUrl: string) => {
     setShowOcrCapture(false);
     setIsScanningOcr(true);
-    setScannedSlipImage(dataUrl);
     try {
-      const { base64Data, mimeType } = stripBase64Prefix(dataUrl);
-      const response = await AiAPI.scanPaymentSlip(base64Data, mimeType);
+      const optimized = await optimizeOcrImage(dataUrl);
+      setScannedSlipImage(optimized.dataUrl);
+      const response = await AiAPI.scanPaymentSlip(optimized.base64Data, optimized.mimeType);
 
       if (response && response.success && response.data) {
         const data = response.data;
@@ -126,37 +125,55 @@ export const QuickPaymentModal = ({
     if (cashReceived <= 0 || isSubmitting) return;
     setIsSubmitting(true);
     try {
-      const details: PaymentSlipDetails | undefined =
-        scannedSlipData || scannedSlipImage
-          ? {
-              paymentMethod: scannedSlipData?.paymentMethod || 'cash',
-              transactionId: scannedSlipData?.transactionId,
-              senderName: scannedSlipData?.senderName,
-              recipientAccount: scannedSlipData?.recipientAccount,
-              scannedImage: scannedSlipImage || undefined,
-            }
-          : undefined;
+      const details: PaymentSlipDetails | undefined = scannedSlipData
+        ? {
+            paymentMethod: scannedSlipData.paymentMethod || 'cash',
+            transactionId: scannedSlipData.transactionId,
+            senderName: scannedSlipData.senderName,
+            recipientAccount: scannedSlipData.recipientAccount,
+          }
+        : undefined;
 
+      let paymentResult: { documentId?: string | number } | void;
       if (shouldPrint) {
         if (details) {
-          await onConfirmPayment(customer.id, cashReceived, idempotencyKey, true, details);
+          paymentResult = await onConfirmPayment(
+            customer.id,
+            cashReceived,
+            idempotencyKey,
+            true,
+            details
+          );
         } else {
-          await onConfirmPayment(customer.id, cashReceived, idempotencyKey, true);
+          paymentResult = await onConfirmPayment(customer.id, cashReceived, idempotencyKey, true);
         }
       } else {
         if (details) {
-          await onConfirmPayment(customer.id, cashReceived, idempotencyKey, false, details);
+          paymentResult = await onConfirmPayment(
+            customer.id,
+            cashReceived,
+            idempotencyKey,
+            false,
+            details
+          );
         } else {
-          await onConfirmPayment(customer.id, cashReceived, idempotencyKey);
+          paymentResult = await onConfirmPayment(customer.id, cashReceived, idempotencyKey);
         }
       }
 
-      if (scannedSlipImage) {
+      if (scannedSlipImage && typeof AiAPI.attachDocument === 'function') {
         try {
           const { base64Data, mimeType } = stripBase64Prefix(scannedSlipImage);
+          const resolvedEntityId =
+            paymentResult &&
+            typeof paymentResult === 'object' &&
+            'documentId' in paymentResult &&
+            paymentResult.documentId
+              ? String(paymentResult.documentId)
+              : idempotencyKey;
           await AiAPI.attachDocument({
             entityType: 'customer_payment',
-            entityId: idempotencyKey,
+            entityId: resolvedEntityId,
             imageBase64: base64Data,
             mimeType,
           });
