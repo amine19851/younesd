@@ -582,8 +582,10 @@ module.exports = {
           .get();
         const stockRow = db
           .prepare(
-            `SELECT COALESCE(SUM(CAST(ROUND((COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, CAST(ROUND(buyPrice*100) AS INTEGER))) AS INTEGER)), 0) as stockValueCents
-             FROM products WHERE status IS NULL OR status != 'deleted'`
+            `SELECT COALESCE(SUM(CAST(ROUND(MAX(0, COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) * COALESCE(buyPriceCents, CAST(ROUND(buyPrice*100) AS INTEGER))) AS INTEGER)), 0) as stockValueCents
+             FROM products
+             WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+               AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
           )
           .get();
         const glCents = glRow?.glCents || 0;

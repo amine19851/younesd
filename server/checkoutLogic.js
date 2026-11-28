@@ -168,25 +168,49 @@ function buildLedgerEntries(input) {
   let entries = [];
 
   if (isDebtSettlement) {
+    const cashPay = Math.max(0, Number(advancePayment) || 0);
+    const cardPay = Math.max(0, Number(cardAmount) || 0);
+    const totalDebtPaid = cashPay + cardPay;
     entries = [
-      {
-        id: `${ledPrefix}-1`,
-        date: dateStr,
-        account: 'Cash',
-        debit: advancePayment,
-        credit: 0,
-        description: 'دفع دين',
-        documentRef: newDocId,
-      },
-      {
-        id: `${ledPrefix}-2`,
-        date: dateStr,
-        account: 'AccountsReceivable',
-        debit: 0,
-        credit: advancePayment,
-        description: 'سداد دين',
-        documentRef: newDocId,
-      },
+      ...(cashPay > 0
+        ? [
+            {
+              id: `${ledPrefix}-1`,
+              date: dateStr,
+              account: 'Cash',
+              debit: cashPay,
+              credit: 0,
+              description: 'دفع دين نقداً',
+              documentRef: newDocId,
+            },
+          ]
+        : []),
+      ...(cardPay > 0
+        ? [
+            {
+              id: `${ledPrefix}-1B`,
+              date: dateStr,
+              account: 'Bank',
+              debit: cardPay,
+              credit: 0,
+              description: 'دفع دين بالبطاقة',
+              documentRef: newDocId,
+            },
+          ]
+        : []),
+      ...(totalDebtPaid > 0
+        ? [
+            {
+              id: `${ledPrefix}-2`,
+              date: dateStr,
+              account: 'AccountsReceivable',
+              debit: 0,
+              credit: totalDebtPaid,
+              description: 'سداد دين',
+              documentRef: newDocId,
+            },
+          ]
+        : []),
     ];
   } else if (isNetReturn) {
     const isCreditReturn = paymentMethod === 'credit' || Number(surplusToCredit) > 0;

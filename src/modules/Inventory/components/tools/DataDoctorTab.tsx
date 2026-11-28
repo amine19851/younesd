@@ -17,7 +17,7 @@ import {
   Merge,
   ArrowRight,
 } from 'lucide-react';
-import { InventoryAPI, ProductsAPI } from '../../../../api/client';
+import { InventoryAPI, ProductsAPI, AppError } from '../../../../api/client';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { QuickEditProductModal } from '../../../Sales/POS/components/QuickEditProductModal';
 import { SmartMergeModal } from './SmartMergeModal';
@@ -111,27 +111,57 @@ export const DataDoctorTab: React.FC<DataDoctorTabProps> = () => {
       if (res.success) {
         await fetchDiagnosis();
         await refreshLocalProducts();
+      } else {
+        notify.error('تعذر تنفيذ الإصلاح التلقائي.');
       }
-    } catch (err) {
+    } catch (err: unknown) {
       logger.error(err);
+      notify.error(err instanceof Error ? err.message : 'فشل تنفيذ الإصلاح التلقائي.');
     } finally {
       setFixing(null);
     }
   };
 
   const handleSaveEdit = async (updatedProduct: Product) => {
-    // Save to API
     try {
       const res = await ProductsAPI.update(updatedProduct.id, updatedProduct);
-      if (res) {
+      if (res && res.product) {
+        await useStore.getState().upsertProduct(res.product);
         setEditingProduct(null);
-        fetchDiagnosis(); // Refresh data doctor
+        await fetchDiagnosis();
       } else {
         notify.error('حدث خطأ أثناء حفظ التعديلات.');
       }
-    } catch (err) {
+    } catch (err: unknown) {
+      const isAppErr = typeof AppError === 'function' && err instanceof AppError;
+      const payloadCode =
+        isAppErr && err.payload && typeof err.payload === 'object'
+          ? (err.payload as { code?: string }).code
+          : (err as { payload?: { code?: string } } | null)?.payload?.code;
+      if (payloadCode === 'PRICE_BELOW_COST') {
+        const confirmed = await notify.confirm(
+          'سعر البيع أقل من سعر الشراء! هل تريد الحفظ رغم ذلك؟'
+        );
+        if (confirmed) {
+          try {
+            const resForce = await ProductsAPI.update(updatedProduct.id, {
+              ...updatedProduct,
+              forcePrice: true,
+            });
+            if (resForce && resForce.product) {
+              await useStore.getState().upsertProduct(resForce.product);
+              setEditingProduct(null);
+              await fetchDiagnosis();
+              return;
+            }
+          } catch (forceErr) {
+            logger.error(forceErr);
+          }
+        }
+        return;
+      }
       logger.error(err);
-      notify.error('فشل الاتصال بالخادم.');
+      notify.error(err instanceof Error ? err.message : 'فشل الاتصال بالخادم.');
     }
   };
 

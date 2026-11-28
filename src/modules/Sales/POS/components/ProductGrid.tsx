@@ -731,24 +731,48 @@ export const ProductGrid = ({
     }
   };
 
+  // Pre-index barcodes and search strings once per products change (keeps 10k filtering instant)
+  const indexedProducts = useMemo(() => {
+    return products.map((p: Product) => ({
+      product: p,
+      nameLower: p.name ? p.name.toLowerCase() : '',
+      barcode: p.barcode || '',
+      wholesaleBarcode: p.wholesaleBarcode || '',
+      additionalBarcodes: getAdditionalBarcodes(p),
+      packBarcodes: getPackTiers(p).map(t => t.barcode),
+    }));
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
-    const list = products.filter((p: Product) => {
+    const list: Product[] = [];
+    for (const entry of indexedProducts) {
+      const p = entry.product;
       const matchesCategory = selectedCategory === 'الكل' || p.category === selectedCategory;
-      if (!matchesCategory) return false;
-      if (!q) return true;
+      if (!matchesCategory) continue;
+      if (!q) {
+        list.push(p);
+        continue;
+      }
 
-      // Fast check on product name
-      if (p.name && p.name.toLowerCase().includes(q)) return true;
-
-      // Fast check on primary & wholesale barcodes
-      if (p.barcode && p.barcode.includes(debouncedQuery)) return true;
-      if (p.wholesaleBarcode && p.wholesaleBarcode.includes(debouncedQuery)) return true;
-
-      // Short-circuit: only extract/parse additional or pack barcodes if name/primary barcode didn't match
-      if (getAdditionalBarcodes(p).some((b: string) => b.includes(debouncedQuery))) return true;
-      return getPackTiers(p).some(t => t.barcode.includes(debouncedQuery));
-    });
+      if (entry.nameLower.includes(q)) {
+        list.push(p);
+        continue;
+      }
+      if (
+        entry.barcode.includes(debouncedQuery) ||
+        entry.wholesaleBarcode.includes(debouncedQuery)
+      ) {
+        list.push(p);
+        continue;
+      }
+      if (
+        entry.additionalBarcodes.some(b => b.includes(debouncedQuery)) ||
+        entry.packBarcodes.some(b => b.includes(debouncedQuery))
+      ) {
+        list.push(p);
+      }
+    }
 
     if (sortBy === 'default') {
       return list;
@@ -767,7 +791,7 @@ export const ProductGrid = ({
       default:
         return sorted;
     }
-  }, [products, selectedCategory, debouncedQuery, sortBy]);
+  }, [indexedProducts, selectedCategory, debouncedQuery, sortBy]);
 
   // Intentional: Manual memoization prevents expensive re-renders of the grid
   const visibleProducts = useMemo(
@@ -788,7 +812,7 @@ export const ProductGrid = ({
   const cartQtyById = useMemo(() => {
     const map = new Map<string | number, number>();
     for (const item of cart) {
-      map.set(item.id, item.qty);
+      map.set(item.id, (map.get(item.id) || 0) + item.qty);
     }
     return map;
   }, [cart]);
@@ -830,7 +854,7 @@ export const ProductGrid = ({
     const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
     if (scrollHeight - scrollTop <= clientHeight + 100) {
       if (displayLimit < filteredProducts.length) {
-        setDisplayLimit((prev: number) => prev + 25);
+        setDisplayLimit((prev: number) => Math.min(prev + 50, filteredProducts.length));
       }
     }
   };

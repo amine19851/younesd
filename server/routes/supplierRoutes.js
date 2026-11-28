@@ -6,7 +6,11 @@ const { randomUUID: uuidv4 } = require('crypto');
 const { idem } = require('../services/idempotencyService');
 const { toCents, fromCents, addCents, mulCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
-const { assertValidQuantityValue, InsufficientStockError } = require('../checkoutGuards');
+const {
+  assertValidQuantityValue,
+  isFractionalUnitType,
+  InsufficientStockError,
+} = require('../checkoutGuards');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { logAudit } = require('../services/auditService');
 const { extractIdempotencyKey } = require('../idempotency');
@@ -596,7 +600,9 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
 
           const qty = assertValidQuantityValue(item.qty || item.quantity, {
             productId: prod.id,
-            isScale: item.isScale === true || prod.unitType === 'weight' || prod.isScale === 1,
+            isScale:
+              item.isScale === true || isFractionalUnitType(prod.unitType) || prod.isScale === 1,
+            unitType: prod.unitType,
             barcode: prod.barcode,
           });
           const targetLoc =

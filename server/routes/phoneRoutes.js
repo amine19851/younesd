@@ -191,10 +191,19 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
     enforceAndTrackAiUsage();
     const products = db
       .prepare(
-        "SELECT name, shopStock, warehouseStock, buyPrice, sellPrice FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
+        `SELECT name, shopStock, warehouseStock, minStock, metadata, buyPrice, sellPrice
+         FROM products
+         WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+           AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
       )
       .all();
-    const lowStock = products.filter(p => p.shopStock + p.warehouseStock <= 10).slice(0, 10);
+    const lowStock = products
+      .filter(p => {
+        const total = (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0);
+        const threshold = p.minStock != null && p.minStock > 0 ? p.minStock : 10;
+        return total <= threshold;
+      })
+      .slice(0, 10);
     const stats = getLiveTickerData();
 
     const model = genAI.getGenerativeModel({

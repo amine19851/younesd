@@ -115,11 +115,25 @@ export const createInventorySlice: StateCreator<
   },
 
   mergeDocumentsDelta: async (changedDocs: Partial<ErpDocument>[]) => {
-    const parsed = changedDocs.filter(Boolean).map(d => parseDocument(d));
+    const parsed = changedDocs.filter(Boolean).map(d => {
+      const rawClientDocId =
+        typeof (d as { clientDocId?: unknown }).clientDocId === 'string'
+          ? String((d as { clientDocId?: unknown }).clientDocId)
+          : undefined;
+      return { doc: { ...parseDocument(d), pendingSync: false }, clientDocId: rawClientDocId };
+    });
     if (parsed.length === 0) return;
+
+    const obsoleteClientIds = new Set<string>();
+    parsed.forEach(({ doc, clientDocId }) => {
+      if (clientDocId && clientDocId !== String(doc.id)) {
+        obsoleteClientIds.add(clientDocId);
+      }
+    });
+
     set((state: AppState) => {
-      const next = [...state.documents];
-      for (const doc of parsed) {
+      const next = state.documents.filter(d => !obsoleteClientIds.has(String(d.id)));
+      for (const { doc } of parsed) {
         const idx = next.findIndex(d => String(d.id) === String(doc.id));
         if (idx !== -1) next[idx] = doc;
         else next.unshift(doc);
@@ -128,7 +142,16 @@ export const createInventorySlice: StateCreator<
       next.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
       return { documents: next.length > 2000 ? next.slice(0, 2000) : next };
     });
-    await safeBulkPut(db.documents, parsed, 'merging documents delta to Dexie');
+    if (obsoleteClientIds.size > 0 && db.documents && typeof db.documents.delete === 'function') {
+      await Promise.all(
+        Array.from(obsoleteClientIds).map(cid => db.documents.delete(cid as never))
+      );
+    }
+    await safeBulkPut(
+      db.documents,
+      parsed.map(p => p.doc),
+      'merging documents delta to Dexie'
+    );
   },
 
   setDraftInvoices: async (updater: ArrayUpdater<ErpDocument>) => {

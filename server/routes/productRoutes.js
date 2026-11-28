@@ -10,7 +10,19 @@ const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { idem } = require('../services/idempotencyService');
 const { extractIdempotencyKey } = require('../idempotency');
 const { io } = require('./ioShim');
-const { normalizeSalePriceDinars, validatePricing, toCents } = require('../money');
+const {
+  normalizeSalePriceDinars,
+  validatePricing,
+  toCents,
+  fromCents,
+  mulCents,
+} = require('../money');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { logAudit } = require('../services/auditService');
+const {
+  computeWeightedAverageCostCents,
+  mergeExpiryBatchesWithLocation,
+} = require('../services/costingService');
 const {
   recordInventoryVarianceDocAndLedger,
   hasTable,
@@ -58,7 +70,7 @@ function syncProductBatches(
   `);
   const updateStmt = dbInstance.prepare(`
     UPDATE product_batches 
-    SET quantityCents = ?, expiryDate = ?
+    SET quantityCents = ?, expiryDate = ?, costCents = ?, location = ?
     WHERE id = ?
   `);
   const deleteStmt = dbInstance.prepare(`
@@ -67,7 +79,8 @@ function syncProductBatches(
 
   for (const b of list) {
     if (!b || !b.batchNo || !b.expiryDate) continue;
-    const loc = b.location === 'warehouse' ? 'warehouse' : defaultLocation;
+    const loc =
+      b.location === 'warehouse' ? 'warehouse' : b.location === 'shop' ? 'shop' : defaultLocation;
     const key = `${b.batchNo}::${loc}`;
     seenKeys.add(key);
     const qty = typeof b.qty === 'number' ? b.qty : parseFloat(b.qty) || 0;
@@ -76,7 +89,7 @@ function syncProductBatches(
 
     const existing = existingMap.get(key);
     if (existing) {
-      updateStmt.run(qtyCents, b.expiryDate, existing.id);
+      updateStmt.run(qtyCents, b.expiryDate, costCents, loc, existing.id);
     } else {
       const batchId = 'BATCH-' + crypto.randomUUID();
       insertStmt.run(
@@ -112,7 +125,7 @@ router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) =
     try {
       const batches = db
         .prepare(
-          'SELECT productId, batchNumber as batchNo, quantityCents as qtyCents, expiryDate FROM product_batches WHERE quantityCents > 0'
+          "SELECT productId, batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location, costCents FROM product_batches WHERE quantityCents > 0"
         )
         .all();
       const batchesByProd = {};
@@ -122,6 +135,8 @@ router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) =
           batchNo: b.batchNo,
           qty: b.qtyCents / 100,
           expiryDate: b.expiryDate,
+          location: b.location,
+          ...(b.costCents > 0 ? { cost: b.costCents / 100 } : {}),
         });
       }
 
@@ -208,41 +223,68 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
       let existingProd = null;
       if (existingId) {
         existingProd = db
-          .prepare('SELECT expiryBatches, buyPrice, buyPriceCents FROM products WHERE id = ?')
+          .prepare(
+            'SELECT expiryBatches, shopStock, warehouseStock, buyPrice, buyPriceCents, status, minStock FROM products WHERE id = ?'
+          )
           .get(existingId);
-        let mergedBatches = [];
-        try {
-          mergedBatches =
-            typeof existingProd?.expiryBatches === 'string'
-              ? JSON.parse(existingProd.expiryBatches || '[]')
-              : existingProd?.expiryBatches || [];
-        } catch {
-          mergedBatches = [];
-        }
         const incomingBatches = Array.isArray(p.expiryBatches) ? p.expiryBatches : [];
-        for (const b of incomingBatches) {
-          if (b && b.batchNo && b.expiryDate) {
-            const bLoc = b.location === 'warehouse' ? 'warehouse' : 'shop';
-            const idx = mergedBatches.findIndex(
-              mb => mb.batchNo === b.batchNo && (mb.location || 'shop') === bLoc
-            );
-            if (idx >= 0) {
-              mergedBatches[idx] = b;
-            } else {
-              mergedBatches.push(b);
-            }
-          }
-        }
+        const defaultMergeLoc =
+          (Number(p.warehouseStock) || 0) > 0 && (Number(p.shopStock) || 0) <= 0
+            ? 'warehouse'
+            : 'shop';
+        const mergedBatches = mergeExpiryBatchesWithLocation(
+          existingProd?.expiryBatches,
+          incomingBatches,
+          defaultMergeLoc
+        );
+
+        const existingQty =
+          (Number(existingProd?.shopStock) || 0) + (Number(existingProd?.warehouseStock) || 0);
+        const addedQty = (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0);
+        const existingBuyCents =
+          existingProd?.buyPriceCents ?? toCents(existingProd?.buyPrice || 0);
+        const incomingBuyCents =
+          p.buyPrice !== undefined && p.buyPrice !== null ? toCents(p.buyPrice) : existingBuyCents;
+        const resolvedMergeBuyCents =
+          addedQty > 0 && p.buyPrice !== undefined && p.buyPrice !== null
+            ? computeWeightedAverageCostCents({
+                existingQty,
+                existingCostCents: existingBuyCents,
+                addedQty,
+                addedCostCents: incomingBuyCents,
+              })
+            : incomingBuyCents;
+        const resolvedMergeBuyPrice =
+          p.buyPrice !== undefined && p.buyPrice !== null
+            ? fromCents(resolvedMergeBuyCents)
+            : (existingProd?.buyPrice ?? 0);
+
+        const newMergedTotalStock = existingQty + addedQty;
+        const effectiveMin =
+          p.minStock != null && p.minStock > 0
+            ? p.minStock
+            : existingProd?.minStock != null && existingProd.minStock > 0
+              ? existingProd.minStock
+              : 10;
+        const autoStatus =
+          existingProd?.status === 'deleted' || existingProd?.status === 'archived'
+            ? existingProd.status
+            : newMergedTotalStock <= 0
+              ? 'out'
+              : newMergedTotalStock <= effectiveMin
+                ? 'low'
+                : 'good';
 
         db.prepare(
           `
           UPDATE products SET 
             wholesaleBarcode = COALESCE(?, wholesaleBarcode), name = COALESCE(?, name), category = COALESCE(?, category),
             unitType = COALESCE(?, unitType), unitsPerPack = COALESCE(?, unitsPerPack),
-            buyPrice = COALESCE(?, buyPrice), sellPrice = COALESCE(?, sellPrice), creditPrice = COALESCE(?, creditPrice),
+            buyPrice = COALESCE(?, buyPrice), buyPriceCents = COALESCE(?, buyPriceCents),
+            sellPrice = COALESCE(?, sellPrice), creditPrice = COALESCE(?, creditPrice),
             wholesalePrice = COALESCE(?, wholesalePrice), semiWholesalePrice = COALESCE(?, semiWholesalePrice),
             shopStock = shopStock + ?, warehouseStock = warehouseStock + ?, minStock = COALESCE(?, minStock),
-            expiryBatches = ?, status = COALESCE(?, status), imageUrl = COALESCE(?, imageUrl), updated_at = datetime('now')
+            expiryBatches = ?, status = COALESCE(?, ?), imageUrl = COALESCE(?, imageUrl), updated_at = datetime('now')
           WHERE id = ?
         `
         ).run(
@@ -251,7 +293,8 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           p.category,
           p.unitType,
           p.unitsPerPack,
-          p.buyPrice,
+          resolvedMergeBuyPrice,
+          resolvedMergeBuyCents,
           p.sellPrice,
           p.creditPrice,
           p.wholesalePrice,
@@ -260,7 +303,8 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           p.warehouseStock || 0,
           p.minStock,
           JSON.stringify(mergedBatches),
-          p.status,
+          p.status ?? null,
+          autoStatus,
           p.imageUrl,
           existingId
         );
@@ -270,7 +314,8 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
             db,
             existingId,
             mergedBatches,
-            p.buyPrice ?? existingProd?.buyPrice ?? 0
+            fromCents(incomingBuyCents),
+            defaultMergeLoc
           );
         }
       } else {
@@ -400,7 +445,7 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
 // ==========================================
 // PUT /api/products/:id
 // ==========================================
-router.put('/products/:id', requireRole('admin'), (req, res) => {
+router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
   try {
     const { id } = req.params;
     const p = req.body;
@@ -497,10 +542,23 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
             ? p.metadata
             : JSON.stringify(p.metadata || {});
 
+      const resolvedMinStock =
+        Number.isFinite(effectiveMinStock) && effectiveMinStock >= 0 ? effectiveMinStock : 10;
+      const thresholdForStatus = resolvedMinStock > 0 ? resolvedMinStock : 10;
+      const totalStockAfterEdit = effectiveShopStock + effectiveWarehouseStock;
+      const autoStatus =
+        oldProduct.status === 'deleted' || oldProduct.status === 'archived'
+          ? oldProduct.status
+          : totalStockAfterEdit <= 0
+            ? 'out'
+            : totalStockAfterEdit <= thresholdForStatus
+              ? 'low'
+              : 'good';
+
       const stmt = db.prepare(`
         UPDATE products SET
           barcode = ?, wholesaleBarcode = ?, name = ?, category = ?, unitType = ?, unitsPerPack = ?,
-          buyPrice = ?, sellPrice = ?, creditPrice = ?, wholesalePrice = ?, semiWholesalePrice = ?,
+          buyPrice = ?, buyPriceCents = ?, sellPrice = ?, creditPrice = ?, wholesalePrice = ?, semiWholesalePrice = ?,
           shopStock = ?, warehouseStock = ?, minStock = ?, expiryBatches = ?, salesHistory = ?, status = ?,
           imageUrl = ?, metadata = ?
         WHERE id = ?
@@ -515,6 +573,7 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
         p.unitType !== undefined ? p.unitType : (oldProduct.unitType ?? 'piece'),
         p.unitsPerPack !== undefined ? p.unitsPerPack : (oldProduct.unitsPerPack ?? 1),
         effectiveBuyPrice,
+        effectiveBuyCents,
         effectiveSellPrice,
         p.creditPrice !== undefined ? p.creditPrice : (oldProduct.creditPrice ?? null),
         p.wholesalePrice !== undefined ? p.wholesalePrice : (oldProduct.wholesalePrice ?? null),
@@ -523,10 +582,10 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
           : (oldProduct.semiWholesalePrice ?? null),
         effectiveShopStock,
         effectiveWarehouseStock,
-        Number.isFinite(effectiveMinStock) && effectiveMinStock >= 0 ? effectiveMinStock : 5,
+        resolvedMinStock,
         resolvedExpiryBatches,
         resolvedSalesHistory,
-        p.status !== undefined ? p.status : (oldProduct.status ?? 'active'),
+        p.status !== undefined ? p.status : autoStatus,
         p.imageUrl !== undefined ? p.imageUrl : (oldProduct.imageUrl ?? null),
         resolvedMetadata,
         id
@@ -537,19 +596,38 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
       }
 
       if (oldProduct) {
-        const shopDiff = effectiveShopStock - (oldProduct.shopStock || 0);
-        const warehouseDiff = effectiveWarehouseStock - (oldProduct.warehouseStock || 0);
+        const oldShopStock = Number(oldProduct.shopStock) || 0;
+        const oldWarehouseStock = Number(oldProduct.warehouseStock) || 0;
+        const shopDiff = effectiveShopStock - oldShopStock;
+        const warehouseDiff = effectiveWarehouseStock - oldWarehouseStock;
         const netQtyDiff = shopDiff + warehouseDiff;
+        const oldBuyCents =
+          typeof oldProduct.buyPriceCents === 'number'
+            ? oldProduct.buyPriceCents
+            : toCents(oldProduct.buyPrice || 0);
+        const oldValCents = mulCents(oldBuyCents, oldShopStock + oldWarehouseStock);
+        const newValCents = mulCents(effectiveBuyCents, totalStockAfterEdit);
+        const totalValueDeltaCents = newValCents - oldValCents;
 
-        if (netQtyDiff !== 0) {
+        if (totalValueDeltaCents !== 0) {
+          const isPureReval = netQtyDiff === 0;
           adjDoc = recordInventoryVarianceDocAndLedger(db, {
-            qtyDelta: netQtyDiff,
+            rawValueCents: totalValueDeltaCents,
             unitCostCents: effectiveBuyCents,
-            docPrefix: 'DOC-INV-EDIT',
-            voucherType: 'Manual Product Stock Edit',
+            docPrefix: isPureReval ? 'DOC-REVAL' : 'DOC-INV-EDIT',
+            voucherType: isPureReval ? 'Inventory Revaluation' : 'Manual Product Stock Edit',
             reference: `PRODUCT-${oldProduct.id}`,
-            description: `تعديل رصيد المنتج: ${p.name || oldProduct.name || oldProduct.id}`,
-            metadata: { productId: oldProduct.id, shopDiff, warehouseDiff },
+            description: isPureReval
+              ? `إعادة تقييم مخزون: ${p.name || oldProduct.name || oldProduct.id}`
+              : `تعديل رصيد المنتج: ${p.name || oldProduct.name || oldProduct.id}`,
+            metadata: {
+              productId: oldProduct.id,
+              shopDiff,
+              warehouseDiff,
+              oldBuyCents,
+              newBuyCents: effectiveBuyCents,
+              totalValueDeltaCents,
+            },
             actorId: req.user?.id ?? null,
           });
         }
@@ -577,6 +655,23 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
             createdBy: req.user?.username || 'system',
           });
         }
+
+        logAudit(
+          req.user?.username || 'system',
+          'PRODUCT_UPDATE',
+          'product',
+          String(oldProduct.id),
+          {
+            oldBuyPrice: oldProduct.buyPrice,
+            newBuyPrice: effectiveBuyPrice,
+            oldShopStock,
+            newShopStock: effectiveShopStock,
+            oldWarehouseStock,
+            newWarehouseStock: effectiveWarehouseStock,
+            totalValueDeltaCents,
+          },
+          req.ip
+        );
       }
 
       updatedProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
@@ -611,6 +706,22 @@ router.put('/products/:id', requireRole('admin'), (req, res) => {
 router.delete('/products/:id', requireRole('admin'), (req, res) => {
   try {
     const { id } = req.params;
+    const forceDelete = req.query?.force === 'true' || req.body?.force === true;
+    const prod = db
+      .prepare('SELECT id, name, shopStock, warehouseStock FROM products WHERE id = ?')
+      .get(id);
+    if (!prod) {
+      return res.status(404).json({ success: false, error: 'المنتج غير موجود' });
+    }
+    const shopQty = Number(prod.shopStock) || 0;
+    const warehouseQty = Number(prod.warehouseStock) || 0;
+    if (!forceDelete && (shopQty > 0 || warehouseQty > 0)) {
+      return res.status(409).json({
+        success: false,
+        code: 'PRODUCT_HAS_STOCK',
+        error: `لا يمكن حذف المنتج "${prod.name}" لوجود رصيد متوفر (${shopQty + warehouseQty})`,
+      });
+    }
 
     try {
       db.prepare('DELETE FROM products WHERE id = ?').run(id);
@@ -738,7 +849,10 @@ router.get(
     SELECT pb.*, p.name as productName
     FROM product_batches pb
     JOIN products p ON p.id = pb.productId
-    WHERE pb.expiryDate <= ? AND pb.quantityCents > 0
+    WHERE pb.expiryDate <= ?
+      AND pb.quantityCents > 0
+      AND (p.status IS NULL OR (p.status != 'deleted' AND p.status != 'archived'))
+      AND (p.metadata IS NULL OR COALESCE(json_extract(p.metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
     ORDER BY pb.expiryDate ASC
   `
       )

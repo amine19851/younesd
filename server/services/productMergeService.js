@@ -75,9 +75,36 @@ function mergeProducts(db, params = {}) {
 
     let totalShopStock = 0;
     let totalWarehouseStock = 0;
+    const { computeWeightedAverageCostCents } = require('./costingService');
+    const targetQty = Math.max(
+      0,
+      (Number(targetRow.shopStock) || 0) + (Number(targetRow.warehouseStock) || 0)
+    );
+    let runningWacCents =
+      typeof targetRow.buyPriceCents === 'number'
+        ? targetRow.buyPriceCents
+        : Math.round((Number(targetRow.buyPrice) || 0) * 100);
+    let runningQty = targetQty;
+
     for (const src of found) {
-      totalShopStock += src.shopStock || 0;
-      totalWarehouseStock += src.warehouseStock || 0;
+      const sShop = src.shopStock || 0;
+      const sWh = src.warehouseStock || 0;
+      totalShopStock += sShop;
+      totalWarehouseStock += sWh;
+      const addedPositive = Math.max(0, sShop + sWh);
+      if (addedPositive > 0) {
+        const srcBuyCents =
+          typeof src.buyPriceCents === 'number'
+            ? src.buyPriceCents
+            : Math.round((Number(src.buyPrice) || 0) * 100);
+        runningWacCents = computeWeightedAverageCostCents({
+          existingQty: runningQty,
+          existingCostCents: runningWacCents,
+          addedQty: addedPositive,
+          addedCostCents: srcBuyCents,
+        });
+        runningQty += addedPositive;
+      }
     }
 
     // Preserve and merge alternative barcodes into target metadata
@@ -122,10 +149,18 @@ function mergeProducts(db, params = {}) {
     }
     metadata.additionalBarcodes = Array.from(additionalBarcodesSet);
 
-    // Update target stock and barcodes
+    // Update target stock, weighted average cost and barcodes
+    const wacDinars = Math.round(runningWacCents) / 100;
     db.prepare(
-      `UPDATE products SET shopStock = shopStock + ?, warehouseStock = warehouseStock + ?, metadata = ? WHERE id = ?`
-    ).run(totalShopStock, totalWarehouseStock, JSON.stringify(metadata), target);
+      `UPDATE products SET shopStock = shopStock + ?, warehouseStock = warehouseStock + ?, buyPrice = ?, buyPriceCents = ?, metadata = ? WHERE id = ?`
+    ).run(
+      totalShopStock,
+      totalWarehouseStock,
+      wacDinars,
+      runningWacCents,
+      JSON.stringify(metadata),
+      target
+    );
 
     // Safely reassign foreign keys in child tables so history & batches are never orphaned or lost
     const safeReassign = (table, column) => {

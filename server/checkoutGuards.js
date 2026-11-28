@@ -12,6 +12,13 @@ class InsufficientStockError extends Error {
   }
 }
 
+const FRACTIONAL_UNIT_TYPES = new Set(['weight', 'kilo', 'kg', 'g', 'liter', 'l', 'meter']);
+
+function isFractionalUnitType(unitType) {
+  if (typeof unitType !== 'string') return false;
+  return FRACTIONAL_UNIT_TYPES.has(unitType.trim().toLowerCase());
+}
+
 /** Quantity must be a finite number > 0. */
 function assertValidQty(item) {
   const qty = Number(item && item.qty);
@@ -23,7 +30,11 @@ function assertValidQty(item) {
   }
   const allowFractional =
     item &&
-    (item.isScale === true || item.barcode === '999999999' || item.productBarcode === '999999999');
+    (item.isScale === true ||
+      item.isScaleProd === true ||
+      isFractionalUnitType(item.unitType) ||
+      item.barcode === '999999999' ||
+      item.productBarcode === '999999999');
   if (!Number.isInteger(qty) && !allowFractional) {
     const e = new Error('INVALID_QTY');
     e.code = 'INVALID_QTY';
@@ -39,6 +50,8 @@ function assertValidQuantityValue(qtyRaw, meta = {}) {
     qty: qtyRaw,
     id: meta.productId,
     isScale: meta.isScale === true,
+    isScaleProd: meta.isScaleProd === true,
+    unitType: meta.unitType,
     barcode: meta.barcode,
     productBarcode: meta.productBarcode,
   });
@@ -55,6 +68,8 @@ function evaluateLineStock(product, requested) {
 }
 
 module.exports = {
+  FRACTIONAL_UNIT_TYPES,
+  isFractionalUnitType,
   InsufficientStockError,
   assertValidQty,
   assertValidQuantityValue,

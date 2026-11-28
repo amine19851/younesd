@@ -6,7 +6,12 @@ const dbModule = require('../db');
 const { db } = dbModule;
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { toCents, addCents, mulCents } = require('../money');
-const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
+const {
+  recordInventoryVarianceDocAndLedger,
+  hasTable,
+} = require('../services/inventoryAdjustmentLedger');
+const { reconcileBatchesAfterStockChange } = require('../services/costingService');
+const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const { requireRole } = require('../middleware/auth');
 
 const {
@@ -646,6 +651,23 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
               createdBy: String(req.user?.id || req.user?.username || 'system'),
             });
             updateShop.run(prod.id);
+          }
+          reconcileBatchesAfterStockChange(db, {
+            productId: prod.id,
+            newShopStock: Math.max(0, Number(prod.shopStock) || 0),
+            newWarehouseStock: Math.max(0, Number(prod.warehouseStock) || 0),
+          });
+        }
+
+        if (hasTable(db, 'product_batches')) {
+          const negBatches = db
+            .prepare('SELECT DISTINCT productId FROM product_batches WHERE quantityCents < 0')
+            .all();
+          if (negBatches.length > 0) {
+            db.prepare('DELETE FROM product_batches WHERE quantityCents < 0').run();
+            for (const row of negBatches) {
+              syncProductExpiryBatchesMirror(db, row.productId);
+            }
           }
         }
       } else if (type === 'missingBarcode' || type === 'barcode') {

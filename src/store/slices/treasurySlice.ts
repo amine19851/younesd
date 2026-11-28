@@ -47,10 +47,24 @@ export const createTreasurySlice: StateCreator<
   },
 
   mergeLedgerDelta: async (entries: Partial<LedgerEntry>[]) => {
-    const parsed = entries.filter(Boolean).map(e => parseLedgerEntry(e));
+    const parsed = entries
+      .filter(Boolean)
+      .map(e => ({ ...parseLedgerEntry(e), pendingSync: false }));
     if (parsed.length === 0) return;
+
+    const authoritativeDocRefs = new Set(
+      parsed.map(e => (e.documentRef ? String(e.documentRef) : '')).filter(Boolean)
+    );
+    const stalePendingIds: string[] = [];
+
     set((state: AppState) => {
-      const next = [...state.ledger];
+      const next = state.ledger.filter(l => {
+        if (l.pendingSync && l.documentRef && authoritativeDocRefs.has(String(l.documentRef))) {
+          stalePendingIds.push(String(l.id));
+          return false;
+        }
+        return true;
+      });
       for (const entry of parsed) {
         const idx = next.findIndex(l => String(l.id) === String(entry.id));
         if (idx !== -1) next[idx] = entry;
@@ -63,6 +77,9 @@ export const createTreasurySlice: StateCreator<
       );
       return { ledger: next.length > 1000 ? next.slice(0, 1000) : next };
     });
+    if (stalePendingIds.length > 0 && db.ledger && typeof db.ledger.delete === 'function') {
+      await Promise.all(stalePendingIds.map(id => db.ledger.delete(id as never)));
+    }
     await safeBulkPut(db.ledger, parsed, 'merging ledger delta to Dexie');
   },
 

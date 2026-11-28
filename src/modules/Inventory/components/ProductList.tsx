@@ -28,6 +28,7 @@ import { PRODUCT_CATEGORY_NAMES } from '../../../shared/constants/productCategor
 import { normalizeArabic } from '../../../shared/utils/normalizeArabic';
 import { exportProductsToCSV } from '../utils/exportProductsCsv';
 import { isLowStock, getProductThreshold } from '../sessions/logic/lowStock';
+import { toProductMetadata } from '../../../shared/utils/scaleBarcode';
 
 import { useConfirmDialog } from '../../../shared/components/modals/ConfirmDialogProvider';
 
@@ -155,17 +156,20 @@ export function ProductList({
       const normBarcode = normalizeArabic(item.barcode);
       const normWholesale = normalizeArabic(item.wholesaleBarcode);
       const normCat = normalizeArabic(item.category);
-      const meta =
-        item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata)
-          ? (item.metadata as Record<string, unknown>)
-          : {};
+      const meta = toProductMetadata(item.metadata);
       const addBarcodes = Array.isArray(meta.additionalBarcodes)
         ? meta.additionalBarcodes.map(normalizeArabic).join(' ')
+        : '';
+      const packBarcodes = Array.isArray(meta.packTiers)
+        ? meta.packTiers
+            .map(t => (t && typeof t.barcode === 'string' ? normalizeArabic(t.barcode) : ''))
+            .filter(Boolean)
+            .join(' ')
         : '';
 
       return {
         item,
-        searchKey: `${normName} ${normBarcode} ${normWholesale} ${normCat} ${addBarcodes}`,
+        searchKey: `${normName} ${normBarcode} ${normWholesale} ${normCat} ${addBarcodes} ${packBarcodes}`,
       };
     });
   }, [products]);
@@ -679,7 +683,13 @@ export function ProductList({
                               <span className="w-1 h-1 rounded-full bg-slate-300 dark:bg-slate-600"></span>
                               <span>
                                 الكرتون: {p.unitsPerPack || 1}{' '}
-                                {p.unitType === 'weight' ? 'كغ' : 'حبة'}
+                                {p.unitType === 'weight' ||
+                                p.unitType === 'kilo' ||
+                                p.unitType === 'kg'
+                                  ? 'كغ'
+                                  : p.unitType === 'liter' || p.unitType === 'l'
+                                    ? 'لتر'
+                                    : 'حبة'}
                               </span>
                             </div>
                           </div>
@@ -842,7 +852,7 @@ export function ProductList({
                     <div className="absolute top-2 left-2 px-2 py-1 bg-slate-900/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
                       منعدم الرصيد
                     </div>
-                  ) : p.status === 'low' ? (
+                  ) : p.status === 'low' || isLowStock(p) ? (
                     <div className="absolute top-2 left-2 px-2 py-1 bg-rose-500/90 backdrop-blur text-white text-[10px] font-bold rounded-lg shadow-sm">
                       مخزون منخفض
                     </div>

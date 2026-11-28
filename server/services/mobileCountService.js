@@ -67,17 +67,24 @@ function detectStaleMobileCount(db, countRow, product) {
   }
 
   if (countRow?.created_at != null && Number.isFinite(Number(countRow.created_at))) {
-    const scanCreatedAtSec = Number(countRow.created_at);
-    const offlineGapMove = db
+    const scanCreatedAtMs = Number(countRow.created_at) * 1000;
+    const recentShopLedgerMoves = db
       .prepare(
         `SELECT id, voucher_type, voucher_ref, qty_change, posting_date
          FROM stock_ledger
          WHERE product_id = ? AND location = 'shop'
-           AND posting_date > datetime(?, 'unixepoch', 'localtime')
          ORDER BY id DESC
-         LIMIT 1`
+         LIMIT 15`
       )
-      .get(product.id, scanCreatedAtSec);
+      .all(product.id);
+    const offlineGapMove = recentShopLedgerMoves.find(mv => {
+      const raw = String(mv?.posting_date || '').trim();
+      if (!raw) return false;
+      const ms = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(raw)
+        ? Date.parse(!raw.includes('T') && raw.includes(' ') ? raw.replace(' ', 'T') : raw)
+        : new Date(raw.includes('T') ? raw : raw.replace(' ', 'T')).getTime();
+      return Number.isFinite(ms) && ms > scanCreatedAtMs;
+    });
     if (offlineGapMove) {
       return {
         stale: true,

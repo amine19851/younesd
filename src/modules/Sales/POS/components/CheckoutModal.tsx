@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { Customer, CartItem } from '../../../../shared/types';
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
+import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
+import { fromCents } from '../../../../core/financial/money';
 import type { AppliedPromotion, LoyaltyPolicy } from '../../../../api/loyaltyPromoApi';
 
 /**
@@ -126,6 +128,7 @@ export interface CheckoutModalProps {
     sendWhatsApp: boolean;
     addChangeToCredit: boolean;
     redeemPoints?: number;
+    supervisorPin?: string;
   }) => Promise<void>;
   hasCustomer: boolean;
   selectedCustomer: Customer | null;
@@ -134,8 +137,10 @@ export interface CheckoutModalProps {
   creditMarkupPct?: number;
   isSubmitting?: boolean;
   loyaltyPolicy?: LoyaltyPolicy;
+  taxPolicy?: CartTaxPolicy | null;
   promotionDiscountDzd?: number;
   appliedPromotions?: AppliedPromotion[];
+  requirePinForVoid?: boolean;
 }
 
 export const CheckoutModal = ({
@@ -157,13 +162,16 @@ export const CheckoutModal = ({
   creditMarkupPct = 0,
   isSubmitting = false,
   loyaltyPolicy,
+  taxPolicy = null,
   promotionDiscountDzd = 0,
   appliedPromotions = [],
+  requirePinForVoid = false,
 }: CheckoutModalProps) => {
   const [confirming, setConfirming] = useState(false);
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [addChangeToCredit, setAddChangeToCredit] = useState(false);
   const [redeemPointsInput, setRedeemPointsInput] = useState(0);
+  const [supervisorPin, setSupervisorPin] = useState('');
 
   const matchedCustomers = useMemo(() => {
     const q = customerSearchQuery.trim().toLowerCase();
@@ -190,15 +198,28 @@ export const CheckoutModal = ({
   }, [cart, total]);
   const appliedDiscount = Math.max(0, Math.round((subtotalBeforeDiscount - total) * 100) / 100);
 
+  const wasOpenRef = useRef(isOpen);
   useEffect(() => {
     if (isOpen) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAddChangeToCredit(false);
       setRedeemPointsInput(0);
+      setSupervisorPin('');
       if (total === 0) setPaymentMethod?.('cash');
       if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived?.(0);
+    } else if (wasOpenRef.current) {
+      setCashReceived?.(0);
+      setCardReceived?.(0);
+      setSupervisorPin('');
     }
-  }, [isOpen, total, paymentMethod, cash, setPaymentMethod, setCashReceived]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen, total, paymentMethod, cash, setPaymentMethod, setCashReceived, setCardReceived]);
+
+  useEffect(() => {
+    if (isOpen && paymentMethod !== 'split' && (cardReceived || 0) !== 0) {
+      setCardReceived?.(0);
+    }
+  }, [isOpen, paymentMethod, cardReceived, setCardReceived]);
 
   const promoDiscount = !isNetReturn && total > 0 ? Math.max(0, promotionDiscountDzd || 0) : 0;
   const netAfterPromo =
@@ -219,8 +240,21 @@ export const CheckoutModal = ({
       ? Math.min(maxRedeemablePoints, Math.max(minRedeemPoints, redeemPointsInput))
       : 0;
   const loyaltyDiscountDzd = effectiveRedeemPoints * redeemRate;
+  const orderSummary = computeCartPayableSummary({
+    cart,
+    globalDiscount: appliedDiscount,
+    promoDiscountDzd: promoDiscount,
+    redeemDiscountDzd: loyaltyDiscountDzd,
+    taxPolicy,
+    isReturnMode: isNetReturn,
+  });
+  const exclusiveAddedTaxDzd = fromCents(orderSummary.exclusiveAddedTaxCents);
   const netPayableTotal =
-    !isNetReturn && total > 0 ? Math.max(0, netAfterPromo - loyaltyDiscountDzd) : Math.abs(total);
+    !isNetReturn && total > 0
+      ? cart.length > 0
+        ? fromCents(orderSummary.settledTotalCents)
+        : Math.max(0, netAfterPromo - loyaltyDiscountDzd)
+      : Math.abs(total);
 
   const mathResult = calculateCheckout({
     cartTotal: netPayableTotal,
@@ -285,13 +319,15 @@ export const CheckoutModal = ({
   const isCashShort = paymentMethod === 'cash' && total > 0 && cash < mathResult.effectiveTotal;
   const isDebtSettlementEmpty = total === 0 && effectivePaid <= 0;
   const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
+  const isPinMissingForReturn = Boolean(isNetReturn && requirePinForVoid && !supervisorPin.trim());
   const isConfirmDisabled =
     isCreditDisabled ||
     isCashShort ||
     isCardOverpaid ||
     confirming ||
     isDebtSettlementEmpty ||
-    isOverLimitPurchase;
+    isOverLimitPurchase ||
+    isPinMissingForReturn;
 
   const confirmingRef = useRef(false);
   const handleConfirm = useCallback(async () => {
@@ -303,12 +339,20 @@ export const CheckoutModal = ({
         sendWhatsApp: false,
         addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
         ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
+        ...(isNetReturn && supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
       });
     } finally {
       confirmingRef.current = false;
       setConfirming(false);
     }
-  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit, effectiveRedeemPoints]);
+  }, [
+    onConfirmSale,
+    hasOverpaymentForCredit,
+    addChangeToCredit,
+    effectiveRedeemPoints,
+    isNetReturn,
+    supervisorPin,
+  ]);
 
   const handleConfirmWhatsApp = useCallback(async () => {
     if (confirmingRef.current) return;
@@ -319,12 +363,20 @@ export const CheckoutModal = ({
         sendWhatsApp: true,
         addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
         ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
+        ...(isNetReturn && supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
       });
     } finally {
       confirmingRef.current = false;
       setConfirming(false);
     }
-  }, [onConfirmSale, hasOverpaymentForCredit, addChangeToCredit, effectiveRedeemPoints]);
+  }, [
+    onConfirmSale,
+    hasOverpaymentForCredit,
+    addChangeToCredit,
+    effectiveRedeemPoints,
+    isNetReturn,
+    supervisorPin,
+  ]);
 
   const keyStateRef = useRef({
     isConfirmDisabled,
@@ -885,6 +937,12 @@ export const CheckoutModal = ({
                           <span dir="ltr">-{formatDZD(promoDiscount)}</span>
                         </div>
                       )}
+                      {exclusiveAddedTaxDzd > 0 && (
+                        <div className="flex justify-between items-center text-[11px] font-bold text-indigo-300 bg-indigo-500/10 px-2.5 py-1 rounded-md border border-indigo-500/20">
+                          <span>ضريبة القيمة المضافة (TVA):</span>
+                          <span dir="ltr">+{formatDZD(exclusiveAddedTaxDzd)}</span>
+                        </div>
+                      )}
                       {maxRedeemablePoints >= minRedeemPoints && (
                         <div className="flex flex-col gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-500/10 px-2.5 py-1.5 rounded-md border border-amber-500/20">
                           <div className="flex justify-between items-center gap-2">
@@ -1071,6 +1129,21 @@ export const CheckoutModal = ({
 
               {/* Action Buttons (Pinned Sticky Footer) */}
               <div className="relative z-10 p-3.5 sm:p-4 bg-slate-900/98 backdrop-blur-md border-t border-white/10 flex flex-col gap-2 shrink-0 mt-auto shadow-2xl">
+                {isNetReturn && requirePinForVoid && (
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-bold text-amber-300">
+                      رمز المشرف السري للمرتجع (PIN)
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      value={supervisorPin}
+                      onChange={e => setSupervisorPin(e.target.value)}
+                      placeholder="أدخل رمز المشرف..."
+                      className="w-full px-3 py-2 rounded-lg bg-white/10 border border-amber-400/40 text-white text-sm font-mono focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+                )}
                 {hasCustomer && (
                   <button
                     disabled={isConfirmDisabled || isSubmitting || confirming}

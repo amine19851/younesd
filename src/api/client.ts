@@ -178,7 +178,17 @@ export const InventoryAPI = {
   diagnose: () => apiFetch<unknown>('/api/system/doctor/diagnose'),
 
   fix: (body: Record<string, unknown>) =>
-    apiFetch<unknown>('/api/system/doctor/fix', { method: 'POST', body: JSON.stringify(body) }),
+    apiFetch<unknown>('/api/system/doctor/fix', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...body,
+        idempotencyKey:
+          body.idempotencyKey ||
+          (typeof globalThis.crypto?.randomUUID === 'function'
+            ? globalThis.crypto.randomUUID()
+            : `fix-${String(body.type || 'op')}-${Date.now()}`),
+      }),
+    }),
 
   merge: (body: Record<string, unknown>) =>
     apiFetch<unknown>('/api/system/doctor/merge', { method: 'POST', body: JSON.stringify(body) }),

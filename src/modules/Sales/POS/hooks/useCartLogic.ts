@@ -5,6 +5,10 @@ export type PriceMode = 'retail' | 'wholesale';
 export type PaymentMethod = 'cash' | 'credit' | 'split';
 import type { Product, CartItem, CartAddOptions } from '../../../../shared/types';
 import { calculateCartTotals } from '../../../../core/financial/cartMath';
+import { computeCartPayableSummary, type CartTaxPolicy } from '../../../../core/financial/taxMath';
+import { fromCents } from '../../../../core/financial/money';
+import { evaluatePromotionsClient } from '../../../../shared/utils/promotions';
+import type { Promotion } from '../../../../api/loyaltyPromoApi';
 import { CartLineSchema } from '../../../../schemas/zodSchemas';
 import { useStore, type AppState } from '../../../../store/useStore';
 import { uuid } from '../../../../lib/uuid';
@@ -78,7 +82,10 @@ export function loadInitialCartSnapshot(): Partial<CartSnapshotV2> {
   return {};
 }
 
-export const useCartLogic = (customerCategory?: string | null) => {
+export const useCartLogic = (
+  customerCategory?: string | null,
+  displayOptions?: { activePromotions?: Promotion[]; taxPolicy?: CartTaxPolicy | null }
+) => {
   const settings = useStore((state: AppState) => state.settings);
   const initialSnapshot = useMemo(() => loadInitialCartSnapshot(), []);
 
@@ -87,7 +94,9 @@ export const useCartLogic = (customerCategory?: string | null) => {
     'retail'
   );
   const [globalDiscount, setGlobalDiscount] = useState<number>(initialSnapshot.globalDiscount ?? 0);
-  const [isReturnMode, setIsReturnMode] = useState<boolean>(initialSnapshot.isReturnMode ?? false);
+  const [isReturnMode, setIsReturnModeState] = useState<boolean>(
+    initialSnapshot.isReturnMode ?? false
+  );
   const [cashReceived, setCashReceived] = useState<number>(initialSnapshot.cashReceived ?? 0);
   const [cardReceived, setCardReceived] = useState<number>(initialSnapshot.cardReceived ?? 0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
@@ -210,7 +219,14 @@ export const useCartLogic = (customerCategory?: string | null) => {
     setCart((prev: CartItem[]) => {
       let changed = false;
       const next = prev.map((item: CartItem) => {
-        if (item.isScale || item.isManualPrice || item.barcode === '999999999') return item;
+        if (
+          item.isScale ||
+          item.isManualPrice ||
+          item.barcode === '999999999' ||
+          item.packBarcode
+        ) {
+          return item;
+        }
         if (isWholesale) {
           const targetPrice = item.wholesalePrice || item.sellPrice;
           if (!item.isWholesale || item.isSemiWholesale || item.price !== targetPrice) {
@@ -370,7 +386,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
             price: customPrice ?? tierPrice,
             isWholesale: initialIsWholesale,
             isSemiWholesale: initialIsSemiWholesale,
-            ...(customPrice !== undefined ? { isManualPrice: true } : {}),
+            ...(customPrice !== undefined && !options?.packBarcode ? { isManualPrice: true } : {}),
             ...(options?.packLabel ? { packLabel: options.packLabel } : {}),
             ...(options?.packBarcode ? { packBarcode: options.packBarcode } : {}),
             ...(options?.packUnits ? { packUnits: options.packUnits } : {}),
@@ -515,7 +531,14 @@ export const useCartLogic = (customerCategory?: string | null) => {
     setActivePriceTier(tier);
     setCart(prev =>
       prev.map(item => {
-        if (item.isScale || item.barcode === '999999999' || item.isManualPrice) return item;
+        if (
+          item.isScale ||
+          item.barcode === '999999999' ||
+          item.isManualPrice ||
+          item.packBarcode
+        ) {
+          return item;
+        }
         if (tier === 'wholesale') {
           return {
             ...item,
@@ -542,13 +565,30 @@ export const useCartLogic = (customerCategory?: string | null) => {
     );
   }, []);
 
+  const setIsReturnMode = useCallback((updater: boolean | ((prev: boolean) => boolean)) => {
+    setIsReturnModeState(prevMode => {
+      const nextMode = typeof updater === 'function' ? updater(prevMode) : updater;
+      if (nextMode !== prevMode) {
+        setCart(prevCart => {
+          if (prevCart.length === 0) return prevCart;
+          return prevCart.map(item => {
+            const absQty = Math.abs(item.qty);
+            const nextQty = nextMode ? -absQty : absQty;
+            return nextQty === item.qty ? item : { ...item, qty: nextQty };
+          });
+        });
+      }
+      return nextMode;
+    });
+  }, []);
+
   const clearCart = useCallback(() => {
     setCart([]);
     setActivePriceTier('retail');
     setGlobalDiscount(0);
     setCashReceived(0);
     setCardReceived(0);
-    setIsReturnMode(false);
+    setIsReturnModeState(false);
     setPaymentMethod('cash');
     try {
       localStorage.removeItem(PRIMARY_STORAGE_KEY);
@@ -562,7 +602,7 @@ export const useCartLogic = (customerCategory?: string | null) => {
     (restoredCart: CartItem[], method?: PaymentMethod, returnMode?: boolean) => {
       setCart(restoredCart);
       if (method) setPaymentMethod(method);
-      setIsReturnMode(Boolean(returnMode));
+      setIsReturnModeState(Boolean(returnMode));
     },
     []
   );
@@ -582,8 +622,36 @@ export const useCartLogic = (customerCategory?: string | null) => {
 
   const storeName = useStore((state: AppState) => state.settings?.storeName);
 
+  const activePromotions = displayOptions?.activePromotions;
+  const taxPolicy = displayOptions?.taxPolicy ?? null;
+  const promoDiscountDzd = useMemo(() => {
+    if (isReturnMode || !Array.isArray(activePromotions) || activePromotions.length === 0) {
+      return 0;
+    }
+    return evaluatePromotionsClient(activePromotions, cart).promotionDiscountDzd;
+  }, [activePromotions, cart, isReturnMode]);
+
+  const displaySummary = useMemo(
+    () =>
+      computeCartPayableSummary({
+        cart,
+        globalDiscount: appliedDiscount,
+        promoDiscountDzd,
+        taxPolicy,
+        isReturnMode,
+      }),
+    [cart, appliedDiscount, promoDiscountDzd, taxPolicy, isReturnMode]
+  );
+
   // Broadcast to Customer Display (Dual Broadcast: Local HDMI + Wireless Wi-Fi Socket)
   useEffect(() => {
+    const netDisplayTotal =
+      cart.length > 0 &&
+      (promoDiscountDzd > 0 || (taxPolicy?.tvaEnabled && taxPolicy?.tvaMode === 'exclusive'))
+        ? (isReturnMode || total < 0 ? -1 : 1) * fromCents(displaySummary.settledTotalCents)
+        : total;
+    const totalDisplayDiscount = fromCents(displaySummary.totalDiscountCents);
+
     broadcastCartToCustomerDisplay({
       cart: cart.map(item => ({
         cartItemId: item.cartItemId,
@@ -592,12 +660,21 @@ export const useCartLogic = (customerCategory?: string | null) => {
         qty: item.qty,
         isScale: item.isScale,
       })),
-      total,
+      total: netDisplayTotal,
       isReturnMode,
-      discount: appliedDiscount,
+      discount: totalDisplayDiscount > 0 ? totalDisplayDiscount : appliedDiscount,
       storeName: storeName || undefined,
     });
-  }, [cart, total, isReturnMode, appliedDiscount, storeName]);
+  }, [
+    cart,
+    total,
+    isReturnMode,
+    appliedDiscount,
+    storeName,
+    promoDiscountDzd,
+    taxPolicy,
+    displaySummary,
+  ]);
 
   return {
     cart,

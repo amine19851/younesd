@@ -21,6 +21,7 @@ import {
 import { Modal } from '../../shared/components/Modal';
 
 import { useInventory } from './hooks/useInventory';
+import { warehouseEnabled } from '../../shared/config/features';
 import { ProductList } from './components/ProductList';
 import { ProductForm } from './components/ProductForm';
 import { StockOperations } from './components/StockOperations';
@@ -47,10 +48,12 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
     batchNo: string;
     expiryDate: string;
     qty: number | '';
+    location: 'shop' | 'warehouse';
   }>({
     batchNo: '',
     expiryDate: '',
     qty: '',
+    location: warehouseEnabled ? 'warehouse' : 'shop',
   });
   const [showDoctorModal, setShowDoctorModal] = useState(false);
   const [isBarcodeLabelsModalOpen, setIsBarcodeLabelsModalOpen] = useState(false);
@@ -73,7 +76,12 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
 
   const openAddBatch = (id: string | number) => {
     setBatchModalProductId(id);
-    setBatchForm({ batchNo: '', expiryDate: '', qty: '' });
+    setBatchForm({
+      batchNo: '',
+      expiryDate: '',
+      qty: '',
+      location: warehouseEnabled ? 'warehouse' : 'shop',
+    });
   };
 
   const submitAddBatch = async () => {
@@ -86,6 +94,7 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
       batchNo: batchForm.batchNo.trim(),
       expiryDate: batchForm.expiryDate,
       qty: batchForm.qty,
+      ...(warehouseEnabled ? { location: batchForm.location } : {}),
     });
     if (success) {
       setBatchModalProductId(null);
@@ -383,9 +392,35 @@ export default function InventoryModule({ lang = 'ar' }: { lang?: 'ar' | 'fr' })
             />
           </div>
 
+          {warehouseEnabled && (
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                موقع الإضافة
+              </label>
+              <select
+                value={batchForm.location}
+                onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                  setBatchForm({
+                    ...batchForm,
+                    location: e.target.value === 'shop' ? 'shop' : 'warehouse',
+                  })
+                }
+                aria-label="موقع الدفعة"
+                className="w-full px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+              >
+                <option value="warehouse">المستودع (Warehouse)</option>
+                <option value="shop">المحل (Shop)</option>
+              </select>
+            </div>
+          )}
+
           <div className="p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 rounded-xl text-xs text-blue-800 dark:text-blue-200 flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
-            <span>ملاحظة: إضافة دفعة جديدة تزيد رصيد المستودع تلقائياً بمقدار الكمية المحددة.</span>
+            <span>
+              {warehouseEnabled && batchForm.location === 'shop'
+                ? 'ملاحظة: إضافة دفعة جديدة تزيد رصيد المحل تلقائياً بمقدار الكمية المحددة.'
+                : 'ملاحظة: إضافة دفعة جديدة تزيد رصيد المستودع تلقائياً بمقدار الكمية المحددة.'}
+            </span>
           </div>
 
           <div className="flex gap-3 pt-2">

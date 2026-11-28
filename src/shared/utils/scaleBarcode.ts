@@ -19,13 +19,16 @@ export interface ParseBarcodeOptions {
   validateChecksum?: boolean;
 }
 
-type ProductMetadata = Record<string, unknown> & {
+export type ProductMetadata = Record<string, unknown> & {
   additionalBarcodes?: string[];
   packTiers?: ProductPackTier[];
   scaleBarcodeType?: 'weight' | 'price';
+  isComposite?: boolean;
+  components?: Array<{ productId: string | number; quantity: number }>;
+  taxRatePct?: number | string;
 };
 
-function toProductMetadata(metadata: unknown): ProductMetadata {
+export function toProductMetadata(metadata: unknown): ProductMetadata {
   if (!metadata) return {};
   if (typeof metadata === 'object' && !Array.isArray(metadata)) return metadata as ProductMetadata;
   if (typeof metadata === 'string') {

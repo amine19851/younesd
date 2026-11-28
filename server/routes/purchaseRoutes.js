@@ -9,10 +9,14 @@ const { extractIdempotencyKey } = require('../idempotency');
 const { io } = require('./ioShim');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { ceilToDinarCents } = require('../settlementRounding');
-const { assertValidQuantityValue } = require('../checkoutGuards');
+const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
 const { fromCents, toCents, addCents, mulCents } = require('../money');
 const AppError = require('../errors/AppError');
 const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
+const {
+  computeWeightedAverageCostCents,
+  mergeExpiryBatchesWithLocation,
+} = require('../services/costingService');
 const {
   emitDocumentsDelta,
   emitLedgerDelta,
@@ -131,64 +135,75 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
 
         const qtyAdded = assertValidQuantityValue(p.qtyAdded || 0, {
           productId: p.productId || p.id,
-          isScale: p.isScale === true || existing.unitType === 'weight' || existing.isScale === 1,
+          isScale:
+            p.isScale === true || isFractionalUnitType(existing.unitType) || existing.isScale === 1,
+          unitType: existing.unitType,
           barcode: p.barcode || existing.barcode,
         });
+        const existingBuyCents =
+          typeof existing.buyPriceCents === 'number'
+            ? existing.buyPriceCents
+            : toCents(existing.buyPrice || 0);
         const resolvedBuyPrice =
           p.buyPrice !== undefined && p.buyPrice !== null && Number.isFinite(Number(p.buyPrice))
             ? Number(p.buyPrice)
             : Number(existing.buyPrice || 0);
         const unitBuyCents = toCents(resolvedBuyPrice);
+        const existingTotalQty =
+          (Number(existing.shopStock) || 0) + (Number(existing.warehouseStock) || 0);
+        const wacBuyCents =
+          qtyAdded > 0 && p.buyPrice !== undefined && p.buyPrice !== null
+            ? computeWeightedAverageCostCents({
+                existingQty: existingTotalQty,
+                existingCostCents: existingBuyCents,
+                addedQty: qtyAdded,
+                addedCostCents: unitBuyCents,
+              })
+            : unitBuyCents;
+        const wacBuyPrice = fromCents(wacBuyCents);
         const lineTotalCents = mulCents(unitBuyCents, qtyAdded);
         totalAmountCents = addCents(totalAmountCents, lineTotalCents);
 
-        const expiryBatches =
-          typeof existing.expiryBatches === 'string'
-            ? JSON.parse(existing.expiryBatches || '[]')
-            : existing.expiryBatches || [];
+        const targetLoc =
+          p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
+        const mergedBatches = mergeExpiryBatchesWithLocation(
+          existing.expiryBatches,
+          [
+            ...(Array.isArray(p.expiryBatches)
+              ? p.expiryBatches
+              : typeof p.expiryBatches === 'string' && p.expiryBatches.trim()
+                ? JSON.parse(p.expiryBatches)
+                : []),
+            ...(p.batchNumber && p.expiryDate
+              ? [
+                  {
+                    batchNo: p.batchNumber,
+                    qty: qtyAdded,
+                    expiryDate: p.expiryDate,
+                    location: targetLoc,
+                  },
+                ]
+              : []),
+          ],
+          targetLoc
+        );
         const incomingBatches =
           typeof p.expiryBatches === 'string'
             ? JSON.parse(p.expiryBatches || '[]')
             : p.expiryBatches || [];
-        const mergedBatches = [...expiryBatches];
-        incomingBatches.forEach(b => {
-          const existingIdx = mergedBatches.findIndex(mb => mb.batchNo === b.batchNo);
-          if (existingIdx === -1) {
-            mergedBatches.push(b);
-          } else {
-            mergedBatches[existingIdx] = {
-              ...mergedBatches[existingIdx],
-              qty: (Number(mergedBatches[existingIdx].qty) || 0) + (Number(b.qty) || 0),
-              expiryDate: b.expiryDate || mergedBatches[existingIdx].expiryDate,
-            };
-          }
-        });
-        if (
-          p.batchNumber &&
-          p.expiryDate &&
-          !mergedBatches.some(mb => mb.batchNo === p.batchNumber)
-        ) {
-          mergedBatches.push({
-            batchNo: p.batchNumber,
-            qty: qtyAdded,
-            expiryDate: p.expiryDate,
-          });
-        }
 
-        const targetLoc =
-          p.location === 'warehouse' || defaultLocation === 'warehouse' ? 'warehouse' : 'shop';
         if (targetLoc === 'warehouse') {
           updateWarehouseProductStmt.run(
-            resolvedBuyPrice,
-            unitBuyCents,
+            wacBuyPrice,
+            wacBuyCents,
             (existing.warehouseStock || 0) + qtyAdded,
             JSON.stringify(mergedBatches),
             existing.id
           );
         } else {
           updateShopProductStmt.run(
-            resolvedBuyPrice,
-            unitBuyCents,
+            wacBuyPrice,
+            wacBuyCents,
             (existing.shopStock || 0) + qtyAdded,
             JSON.stringify(mergedBatches),
             existing.id
@@ -213,14 +228,22 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
             batchNumber: p.batchNumber,
             expiryDate: p.expiryDate,
             qty: qtyAdded,
+            location: targetLoc,
           });
         } else if (Array.isArray(incomingBatches) && incomingBatches.length > 0) {
           for (const b of incomingBatches) {
             if (b && b.batchNo && b.expiryDate && Number(b.qty) > 0) {
+              const bLoc =
+                b.location === 'warehouse'
+                  ? 'warehouse'
+                  : b.location === 'shop'
+                    ? 'shop'
+                    : targetLoc;
               batchesToUpsert.push({
                 batchNumber: b.batchNo,
                 expiryDate: b.expiryDate,
                 qty: Number(b.qty),
+                location: bLoc,
               });
             }
           }
@@ -248,7 +271,7 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
               qtyStored,
               unitBuyCents,
               new Date().toISOString(),
-              targetLoc
+              bItem.location || targetLoc
             );
           }
 
@@ -314,9 +337,11 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
         items: purchaseLineItems,
       };
       const rawSupplierInvoiceId = req.body?.supplierInvoiceId || req.body?.invoiceId || null;
+      const rawPurchasePoId = req.body?.poId || req.body?.purchaseOrderId || null;
       const metadata = {
         ...(supplierId ? { supplierId } : {}),
         ...(rawSupplierInvoiceId ? { supplierInvoiceId: String(rawSupplierInvoiceId) } : {}),
+        ...(rawPurchasePoId ? { poId: String(rawPurchasePoId) } : {}),
       };
 
       resultDoc = {
@@ -661,6 +686,7 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard
       supplierId,
       poId,
       purchaseOrderId,
+      purchaseDocId,
       invoiceNumber,
       date = getNowAlgiersStamp(true),
       dueDate,
@@ -714,9 +740,24 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard
       const metaNotes = JSON.stringify({
         invoiceNumber: invoiceNumber || id,
         poId: rawPoId,
+        ...(purchaseDocId ? { purchaseDocId: String(purchaseDocId) } : {}),
         dueDate: dueDate || null,
         notes: notes || '',
       });
+
+      if (purchaseDocId) {
+        db.prepare(
+          `UPDATE documents
+           SET metadata = json_set(COALESCE(metadata, '{}'), '$.supplierInvoiceId', ?)
+           WHERE id = ? AND type = 'purchase'`
+        ).run(String(id), String(purchaseDocId));
+      } else if (rawPoId) {
+        db.prepare(
+          `UPDATE documents
+           SET metadata = json_set(COALESCE(metadata, '{}'), '$.supplierInvoiceId', ?)
+           WHERE type = 'purchase' AND json_extract(metadata, '$.poId') = ? AND json_extract(metadata, '$.supplierInvoiceId') IS NULL`
+        ).run(String(id), String(rawPoId));
+      }
 
       const existingInv = db
         .prepare('SELECT id FROM supplier_invoices WHERE id = ?')

@@ -69,6 +69,8 @@ export function useReturn() {
   const isSubmittingRef = useRef(false);
 
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
+  const setDocuments = useStore((state: AppState) => state.setDocuments);
+  const setCustomers = useStore((state: AppState) => state.setCustomers);
 
   const reset = useCallback(() => {
     isSubmittingRef.current = false;
@@ -330,6 +332,32 @@ export function useReturn() {
       if (res.products && Array.isArray(res.products)) {
         res.products.forEach(p => upsertProduct(p as unknown as Product));
       }
+      if (res.document && typeof setDocuments === 'function') {
+        const retDoc = res.document as unknown as ErpDocument;
+        void setDocuments(prev =>
+          prev.some(d => String(d.id) === String(retDoc.id))
+            ? prev.map(d => (String(d.id) === String(retDoc.id) ? retDoc : d))
+            : [retDoc, ...prev]
+        );
+      }
+      const custId = res.document?.metadata?.customerId;
+      if (
+        custId &&
+        typeof setCustomers === 'function' &&
+        typeof CustomersAPI?.getById === 'function'
+      ) {
+        try {
+          const custRes = await CustomersAPI.getById(String(custId));
+          const authoritativeCust = custRes?.customer;
+          if (authoritativeCust) {
+            void setCustomers(prev =>
+              prev.map(c => (String(c.id) === String(custId) ? { ...c, ...authoritativeCust } : c))
+            );
+          }
+        } catch {
+          // non-fatal if customer refresh fails offline
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'فشل في تنفيذ عملية الإرجاع');
       setStatus('error');
@@ -344,6 +372,8 @@ export function useReturn() {
     itemsToReturn,
     reason,
     refundMethod,
+    setCustomers,
+    setDocuments,
     upsertProduct,
   ]);
 

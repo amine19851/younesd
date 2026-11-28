@@ -95,7 +95,20 @@ export default function POSModule({
     return customers.find((c: Customer) => c.id === selectedCustomerId) || null;
   }, [customers, selectedCustomerId]);
 
-  const cartLogic = useCartLogic(selectedCustomer?.category);
+  const [activePromotions, setActivePromotions] = useState<Promotion[]>([]);
+  const [loyaltyPolicy, setLoyaltyPolicy] = useState<LoyaltyPolicy>({
+    loyaltyEnabled: true,
+    earnDzdPerPoint: 100,
+    redeemDzdPerPoint: 1,
+    minRedeemPoints: 10,
+  });
+  const [taxPolicy, setTaxPolicy] = useState<TaxPolicy>({
+    tvaEnabled: false,
+    taxPercent: 0,
+    tvaMode: 'inclusive',
+  });
+
+  const cartLogic = useCartLogic(selectedCustomer?.category, { activePromotions, taxPolicy });
   const products = useStore((state: AppState) => state.products);
   const upsertProduct = useStore((state: AppState) => state.upsertProduct);
 
@@ -104,6 +117,7 @@ export default function POSModule({
   const setLedger = useStore((state: AppState) => state.setLedger);
   const setDocuments = useStore((state: AppState) => state.setDocuments);
   const currentUser = useStore(state => state.currentUser);
+  const storeSettings = useStore((state: AppState) => state.settings);
   const isTrainingMode = useStore((state: AppState) => state.isTrainingMode);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isReturnsModalOpen, setIsReturnsModalOpen] = useState(false);
@@ -269,18 +283,6 @@ export default function POSModule({
   const [isShiftClosing, setIsShiftClosing] = useState(false);
   const [shiftCloseError, setShiftCloseError] = useState<string | null>(null);
   const [zReport, setZReport] = useState<ZReportData | null>(null);
-  const [activePromotions, setActivePromotions] = useState<Promotion[]>([]);
-  const [loyaltyPolicy, setLoyaltyPolicy] = useState<LoyaltyPolicy>({
-    loyaltyEnabled: true,
-    earnDzdPerPoint: 100,
-    redeemDzdPerPoint: 1,
-    minRedeemPoints: 10,
-  });
-  const [taxPolicy, setTaxPolicy] = useState<TaxPolicy>({
-    tvaEnabled: false,
-    taxPercent: 0,
-    tvaMode: 'inclusive',
-  });
   const [isAudioMuted, setIsAudioMuted] = useState(() => posSounds.isMuted);
 
   const handleToggleAudio = useCallback(() => {
@@ -972,6 +974,8 @@ export default function POSModule({
             isDiscountOpen={isDiscountOpen}
             setIsDiscountOpen={setIsDiscountOpen}
             isSubmitting={isSubmitting}
+            promoDiscountDzd={promoEvaluation.promotionDiscountDzd}
+            taxPolicy={taxPolicy}
           />
         </div>
 
@@ -1309,8 +1313,12 @@ export default function POSModule({
         setSelectedCustomerId={setSelectedCustomerId}
         creditMarkupPct={cartLogic.creditMarkupPct}
         loyaltyPolicy={loyaltyPolicy}
+        taxPolicy={taxPolicy}
         promotionDiscountDzd={promoEvaluation.promotionDiscountDzd}
         appliedPromotions={promoEvaluation.appliedPromotions}
+        requirePinForVoid={Boolean(
+          (storeSettings as Record<string, unknown> | undefined)?.requirePinForVoid
+        )}
       />
       <CustomerSelectModal
         isOpen={isCustomerModalOpen}
@@ -1369,51 +1377,86 @@ export default function POSModule({
           }
 
           if (mode === 'merge' && cartLogic.cart.length > 0) {
+            const targetReturnMode = cartLogic.isReturnMode;
             const merged = [...cartLogic.cart];
-            for (const item of resumedCart.cart) {
+            for (const rawItem of resumedCart.cart) {
+              const absQty = Math.abs(rawItem.qty);
+              const normalizedItem: CartItem = {
+                ...rawItem,
+                qty: targetReturnMode ? -absQty : absQty,
+              };
               const existingIdx = merged.findIndex(
                 existing =>
-                  existing.id === item.id &&
+                  existing.id === normalizedItem.id &&
+                  Boolean(existing.isWholesale) === Boolean(normalizedItem.isWholesale) &&
+                  Boolean(existing.isSemiWholesale) === Boolean(normalizedItem.isSemiWholesale) &&
+                  (existing.packBarcode || '') === (normalizedItem.packBarcode || '') &&
                   !existing.isScale &&
-                  !item.isScale &&
-                  existing.barcode !== '999999999'
+                  !normalizedItem.isScale &&
+                  existing.barcode !== '999999999' &&
+                  normalizedItem.barcode !== '999999999' &&
+                  !existing.isManualPrice &&
+                  !normalizedItem.isManualPrice
               );
               if (existingIdx >= 0 && merged[existingIdx]) {
                 merged[existingIdx] = {
                   ...merged[existingIdx]!,
-                  qty: merged[existingIdx]!.qty + item.qty,
+                  qty: merged[existingIdx]!.qty + normalizedItem.qty,
                 };
               } else {
-                merged.push(item);
+                merged.push(normalizedItem);
               }
             }
-            if (!allowNegativeStock) {
+            if (!allowNegativeStock && !targetReturnMode) {
+              const qtyByProd = new Map<string, { name: string; totalQty: number }>();
               for (const row of merged) {
                 if (row.qty > 0 && row.barcode !== '999999999') {
-                  const prod = products.find((p: Product) => String(p.id) === String(row.id));
-                  if (prod && row.qty > prod.shopStock) {
-                    notify.warning(
-                      `تنبيه: الكمية المطلوبة من "${row.name}" (${row.qty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
-                    );
-                  }
+                  const key = String(row.id);
+                  const cur = qtyByProd.get(key);
+                  qtyByProd.set(key, {
+                    name: row.name,
+                    totalQty: (cur?.totalQty || 0) + row.qty,
+                  });
+                }
+              }
+              for (const [idKey, info] of qtyByProd.entries()) {
+                const prod = products.find((p: Product) => String(p.id) === idKey);
+                if (prod && info.totalQty > prod.shopStock) {
+                  notify.warning(
+                    `تنبيه: الكمية المطلوبة من "${info.name}" (${info.totalQty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
+                  );
                 }
               }
             }
             cartLogic.restoreCart(
               merged,
               resumedCart.paymentMethod || cartLogic.paymentMethod,
-              false
+              targetReturnMode
             );
+            if (typeof resumedCart.globalDiscount === 'number' && resumedCart.globalDiscount > 0) {
+              cartLogic.setGlobalDiscount(
+                (cartLogic.globalDiscount || 0) + resumedCart.globalDiscount
+              );
+            }
           } else {
             if (!allowNegativeStock) {
+              const qtyByProd = new Map<string, { name: string; totalQty: number }>();
               for (const row of resumedCart.cart) {
                 if (row.qty > 0 && row.barcode !== '999999999') {
-                  const prod = products.find((p: Product) => String(p.id) === String(row.id));
-                  if (prod && row.qty > prod.shopStock) {
-                    notify.warning(
-                      `تنبيه: الكمية المطلوبة من "${row.name}" (${row.qty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
-                    );
-                  }
+                  const key = String(row.id);
+                  const cur = qtyByProd.get(key);
+                  qtyByProd.set(key, {
+                    name: row.name,
+                    totalQty: (cur?.totalQty || 0) + row.qty,
+                  });
+                }
+              }
+              for (const [idKey, info] of qtyByProd.entries()) {
+                const prod = products.find((p: Product) => String(p.id) === idKey);
+                if (prod && info.totalQty > prod.shopStock) {
+                  notify.warning(
+                    `تنبيه: الكمية المطلوبة من "${info.name}" (${info.totalQty}) تتجاوز المتوفر بالمخزن (${prod.shopStock})`
+                  );
                 }
               }
             }

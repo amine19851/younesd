@@ -14,7 +14,7 @@ function collectStringsFromPayload(val: unknown, out: Set<string>, depth = 0): v
   }
   if (typeof val === 'object') {
     const obj = val as Record<string, unknown>;
-    for (const key of ['id', 'documentRef', 'idempotencyKey', 'reference']) {
+    for (const key of ['id', 'clientDocId', 'documentRef', 'idempotencyKey', 'reference']) {
       const candidate = obj[key];
       if (typeof candidate === 'string' && candidate.trim()) {
         out.add(candidate.trim());
