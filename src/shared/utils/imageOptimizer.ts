@@ -159,6 +159,11 @@ export async function optimizeOcrImage(
       resolve(res);
     };
 
+    const safetyTimeoutMs =
+      (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') ||
+      (typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test')
+        ? 80
+        : 1500;
     const safetyTimer = setTimeout(() => {
       const { base64Data, mimeType: extractedMime } = stripBase64Prefix(rawDataUrl);
       const sizeBytes = getBase64SizeInBytes(rawDataUrl);
@@ -171,7 +176,7 @@ export async function optimizeOcrImage(
         sizeBytes,
         formattedSize: formatBytesArabic(sizeBytes),
       });
-    }, 400);
+    }, safetyTimeoutMs);
 
     const img = new Image();
 

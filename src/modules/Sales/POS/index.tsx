@@ -537,7 +537,7 @@ export default function POSModule({
       const amountCents = Math.round(amount * 100);
 
       try {
-        await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
+        const payRes = await CustomersAPI.pay(customerId, { amount, amountCents, idempotencyKey });
 
         const currentDebtCents =
           customer.currentDebtCents ?? (customer.debt ? Math.round(customer.debt * 100) : 0);
@@ -577,6 +577,12 @@ export default function POSModule({
         if (storeSettings.autoOpenDrawer !== false) {
           void printerService.openCashDrawer(storeSettings as unknown as PrinterConfig);
         }
+        return {
+          documentId:
+            payRes && payRes.document && 'id' in payRes.document
+              ? String((payRes.document as { id: string | number }).id)
+              : undefined,
+        };
       } catch (err) {
         logger.error('Error confirming debt payment from POS:', err);
         posSounds.playError();

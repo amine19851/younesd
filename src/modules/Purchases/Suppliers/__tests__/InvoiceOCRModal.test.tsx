@@ -22,6 +22,8 @@ vi.mock('../../../../api/client', () => ({
   AiAPI: {
     scanInvoice: vi.fn(),
     saveAlias: vi.fn().mockResolvedValue({ success: true }),
+    saveSupplierAlias: vi.fn().mockResolvedValue({ success: true }),
+    attachDocument: vi.fn().mockResolvedValue({ success: true }),
   },
 }));
 
@@ -344,5 +346,130 @@ describe('InvoiceOCRModal - مسح وصولات وفواتير الشراء با
       // التحقق من استدعاء حفظ الأسماء البديلة للأصناف المرتبطة
       expect(AiAPI.saveAlias).toHaveBeenCalled();
     });
+  });
+
+  it('يتعلم اسم المورد البديل تلقائياً ويمرر productId ويربط المرفق بالفاتورة الفعلية', async () => {
+    const ingestOcrInvoiceMock = vi.fn().mockResolvedValue({
+      newPO: { id: 'PO-tmp_SUP1' },
+      newInvoice: { id: 'INV-PO-tmp_SUP1' },
+    });
+    useStore.setState({
+      ingestOcrInvoice: ingestOcrInvoiceMock,
+    });
+
+    (AiAPI.scanInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: true,
+      meta: {
+        supplierName: 'SARL EL WIFAK DISTRIB',
+        invoiceNumber: 'FAC-778',
+        date: '2026-11-28',
+        subtotal: 6000,
+        taxAmount: 1140,
+        stampDuty: 72,
+        totalTTC: 7212,
+      },
+      products: [
+        {
+          productName: 'زيت المائدة إيليو 5 لتر',
+          barcode: '6130001001',
+          qty: 10,
+          buyPrice: 600,
+          total: 6000,
+          internalId: 'prod-1',
+          internalName: 'زيت المائدة إيليو 5 لتر',
+          matchType: 'exact',
+          isNew: false,
+        },
+      ],
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    const file = new File(['invoice-img'], 'invoice.jpg', { type: 'image/jpeg' });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const originalFileReader = window.FileReader;
+    class MockFileReader {
+      result = 'data:image/jpeg;base64,imgBase64Ok';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MockFileReader as unknown as typeof FileReader;
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.click(await screen.findByText('تأكيد وبدء المسح الذكي'));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('FAC-778')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون'));
+
+    await waitFor(() => {
+      expect(ingestOcrInvoiceMock).toHaveBeenCalledTimes(1);
+    });
+
+    const [ocrPayload] = ingestOcrInvoiceMock.mock.calls[0] as [
+      Array<{ productId?: string | number }>,
+    ];
+    expect(ocrPayload[0]?.productId).toBe('prod-1');
+    expect(AiAPI.saveSupplierAlias).toHaveBeenCalledWith('SARL EL WIFAK DISTRIB', 'sup-1');
+    expect(AiAPI.attachDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityType: 'supplier_invoice',
+        entityId: 'INV-PO-tmp_SUP1',
+        imageBase64: 'imgBase64Ok',
+      })
+    );
+
+    window.FileReader = originalFileReader;
+  });
+
+  it('ينتقل لمرحلة المراجعة اليدوية مع عرض النص المستخرج عند إرجاع needsManualReview', async () => {
+    (AiAPI.scanInvoice as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: false,
+      needsManualReview: true,
+      rawText: 'RAW TEXT SAMPLE 123',
+      error: 'Unstructured output',
+    });
+
+    render(
+      <InvoiceOCRModal
+        isOpen={true}
+        onClose={vi.fn()}
+        suppliers={mockSuppliers}
+        products={mockProducts}
+      />
+    );
+
+    const file = new File(['bad-img'], 'invoice.jpg', { type: 'image/jpeg' });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const originalFileReader = window.FileReader;
+    class MockFileReader {
+      result = 'data:image/jpeg;base64,rawImg';
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        setTimeout(() => this.onload?.(), 5);
+      }
+    }
+    window.FileReader = MockFileReader as unknown as typeof FileReader;
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.click(await screen.findByText('تأكيد وبدء المسح الذكي'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/RAW TEXT SAMPLE 123/)).toBeInTheDocument();
+      expect(screen.getByText('تأكيد واستلام الوصل وتغذية المخزون')).toBeInTheDocument();
+    });
+
+    window.FileReader = originalFileReader;
   });
 });

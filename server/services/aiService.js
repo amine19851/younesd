@@ -82,26 +82,30 @@ function getAiUsage() {
   }
 }
 
-function enforceAndTrackAiUsage(limit = DAILY_AI_QUOTA_LIMIT) {
+function resolveQuotaDayRow() {
   const today = getAlgiersDateString();
+  const dateRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('aiUsageDate');
+  const countRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('aiUsageCount');
+
+  let currentCount = 0;
+  if (dateRow?.value === today) {
+    currentCount = Math.max(0, parseInt(countRow?.value || '0', 10) || 0);
+  } else {
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      'aiUsageDate',
+      today
+    );
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+      'aiUsageCount',
+      '0'
+    );
+  }
+  return { today, currentCount };
+}
+
+function checkAiQuota(limit = DAILY_AI_QUOTA_LIMIT) {
   const tx = db.transaction(() => {
-    const dateRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('aiUsageDate');
-    const countRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('aiUsageCount');
-
-    let currentCount = 0;
-    if (dateRow?.value === today) {
-      currentCount = Math.max(0, parseInt(countRow?.value || '0', 10) || 0);
-    } else {
-      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-        'aiUsageDate',
-        today
-      );
-      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-        'aiUsageCount',
-        '0'
-      );
-    }
-
+    const { today, currentCount } = resolveQuotaDayRow();
     if (currentCount >= limit) {
       const err = new Error(
         `تم بلوغ الحد اليومي المجاني لطلبات الذكاء الاصطناعي (${limit}/${limit} طلب). يرجى المحاولة غداً.`
@@ -110,13 +114,30 @@ function enforceAndTrackAiUsage(limit = DAILY_AI_QUOTA_LIMIT) {
       err.code = 'AI_QUOTA_EXCEEDED';
       throw err;
     }
+    return { date: today, count: currentCount, limit };
+  });
 
+  return tx();
+}
+
+function incrementAiUsage(limit = DAILY_AI_QUOTA_LIMIT) {
+  const tx = db.transaction(() => {
+    const { today, currentCount } = resolveQuotaDayRow();
     const newCount = currentCount + 1;
     db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
       'aiUsageCount',
       newCount.toString()
     );
     return { date: today, count: newCount, limit };
+  });
+
+  return tx();
+}
+
+function enforceAndTrackAiUsage(limit = DAILY_AI_QUOTA_LIMIT) {
+  const tx = db.transaction(() => {
+    checkAiQuota(limit);
+    return incrementAiUsage(limit);
   });
 
   return tx();
@@ -150,6 +171,8 @@ module.exports = {
   getGeminiTemperature,
   getAlgiersDateString,
   getAiUsage,
+  checkAiQuota,
+  incrementAiUsage,
   enforceAndTrackAiUsage,
   trackAiUsage,
   safeParseAiJson,

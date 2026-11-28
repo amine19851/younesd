@@ -7,7 +7,7 @@ import { useStore, type AppState } from '../../../store/useStore';
 import type { Product, ProductPackTier } from '../../../shared/types';
 import { ProductsAPI, AiAPI } from '../../../api/client';
 import { UnifiedCameraCapture } from '../../../shared/components/ocr/UnifiedCameraCapture';
-import { stripBase64Prefix } from '../../../shared/utils/imageOptimizer';
+import { optimizeOcrImage } from '../../../shared/utils/imageOptimizer';
 import { uuid } from '../../../lib/uuid';
 import { toCents } from '../../../core/financial/money';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
@@ -235,6 +235,7 @@ export function ProductForm({
   } | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [showOcrCapture, setShowOcrCapture] = useState(false);
+  const [ocrCaptureMode, setOcrCaptureMode] = useState<'label' | 'expiry'>('label');
   const [isScanningOcr, setIsScanningOcr] = useState(false);
 
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -618,18 +619,48 @@ export function ProductForm({
   };
 
   const handleOcrProductCapture = async (dataUrl: string) => {
+    const mode = ocrCaptureMode;
     setShowOcrCapture(false);
     setIsScanningOcr(true);
     try {
-      const { base64Data, mimeType } = stripBase64Prefix(dataUrl);
-      const response = await AiAPI.scanProductLabel(base64Data, mimeType);
+      const optimized = await optimizeOcrImage(dataUrl);
+      if (mode === 'expiry') {
+        if (typeof AiAPI.extractDate !== 'function') {
+          notify.error('خدمة استخراج تاريخ الصلاحية غير متاحة حالياً.');
+          return;
+        }
+        const expRes = await AiAPI.extractDate(optimized.base64Data, optimized.mimeType);
+        if (expRes && expRes.success && expRes.data) {
+          const { expiryDate, batchNumber } = expRes.data;
+          setFormData(prev => ({
+            ...prev,
+            expiryDate: expiryDate || prev.expiryDate,
+            batchNo: batchNumber || prev.batchNo,
+          }));
+          if (expiryDate || batchNumber) {
+            notify.success('تم استخراج تاريخ الصلاحية ورقم الدفعة بنجاح عبر OCR');
+          } else {
+            notify.warning('لم يتم العثور على تاريخ صلاحية واضح في الصورة');
+          }
+        } else {
+          notify.error(expRes?.error || 'تعذر قراءة تاريخ الصلاحية، يرجى المحاولة بصورة أوضح');
+        }
+        return;
+      }
+
+      const response = await AiAPI.scanProductLabel(optimized.base64Data, optimized.mimeType);
 
       if (response && response.success && response.data) {
         const data = response.data;
         setFormData(prev => {
           const next = { ...prev };
           if (data.productName) {
-            next.name = data.productName;
+            const cleanName = data.productName.trim();
+            const weight = data.netWeightOrVolume ? String(data.netWeightOrVolume).trim() : '';
+            next.name =
+              weight && !cleanName.toLowerCase().includes(weight.toLowerCase())
+                ? `${cleanName} ${weight}`
+                : cleanName;
           }
           if (data.barcode && !next.barcode) {
             next.barcode = data.barcode;
@@ -645,15 +676,22 @@ export function ProductForm({
             next.batchNo = data.batchNumber;
           }
           if (data.suggestedCategory) {
-            const match = CATEGORIES.find(
-              c => c.label.toLowerCase() === data.suggestedCategory?.toLowerCase()
-            );
+            const catRaw = data.suggestedCategory.trim().toLowerCase();
+            const match =
+              CATEGORIES.find(c => c.label.toLowerCase() === catRaw) ||
+              CATEGORIES.find(
+                c =>
+                  (catRaw.includes('غذائ') && c.label === 'مواد أساسية') ||
+                  (catRaw.includes('تنظيف') && c.label === 'منظفات') ||
+                  c.label.toLowerCase().includes(catRaw) ||
+                  catRaw.includes(c.label.toLowerCase())
+              );
             if (match) {
               next.category = match.label;
             }
           }
-          if (!next.imageUrl) {
-            next.imageUrl = dataUrl;
+          if (!next.imageUrl && optimized.dataUrl) {
+            next.imageUrl = optimized.dataUrl;
           }
           return next;
         });
@@ -1030,7 +1068,10 @@ export function ProductForm({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowOcrCapture(true)}
+                      onClick={() => {
+                        setOcrCaptureMode('label');
+                        setShowOcrCapture(true);
+                      }}
                       disabled={isScanningOcr}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white font-bold text-xs shadow-sm transition-all active:scale-95 disabled:opacity-50"
                       title="مسح وتصوير عبوة المنتج بالذكاء الاصطناعي لاستخراج الاسم والباركود وتاريخ الصلاحية"
@@ -1422,20 +1463,35 @@ export function ProductForm({
 
                 {/* ── Section: تواريخ وصلاحية ── */}
                 <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3 pb-3 border-b border-slate-50 dark:border-slate-800/80">
-                    <div className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center text-sm font-black">
-                      📅
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-50 dark:border-slate-800/80">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center text-sm font-black">
+                        📅
+                      </div>
+                      <div>
+                        <h3 className="font-bold text-slate-800 dark:text-slate-100">
+                          تواريخ وصلاحية
+                        </h3>
+                        {productId && (
+                          <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
+                            تعديل تاريخ الانتهاء ورقم الدفعة
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <div>
-                      <h3 className="font-bold text-slate-800 dark:text-slate-100">
-                        تواريخ وصلاحية
-                      </h3>
-                      {productId && (
-                        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
-                          تعديل تاريخ الانتهاء ورقم الدفعة
-                        </p>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOcrCaptureMode('expiry');
+                        setShowOcrCapture(true);
+                      }}
+                      disabled={isScanningOcr}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 font-bold text-xs transition-all active:scale-95 disabled:opacity-50"
+                      title="تصوير تاريخ الصلاحية فقط"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>مسح الصلاحية</span>
+                    </button>
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -1903,7 +1959,9 @@ export function ProductForm({
             <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-6 border border-slate-200 dark:border-slate-800 space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                 <h3 className="font-black text-slate-800 dark:text-slate-100 text-base">
-                  مسح عبوة المنتج بالذكاء الاصطناعي (OCR)
+                  {ocrCaptureMode === 'expiry'
+                    ? 'مسح تاريخ الصلاحية ورقم الدفعة (OCR)'
+                    : 'مسح عبوة المنتج بالذكاء الاصطناعي (OCR)'}
                 </h3>
                 <button
                   type="button"
@@ -1916,8 +1974,16 @@ export function ProductForm({
               <UnifiedCameraCapture
                 onCapture={handleOcrProductCapture}
                 onCancel={() => setShowOcrCapture(false)}
-                title="تصوير عبوة المنتج أو ملصق الباركود"
-                description="وجه الكاميرا بوضوح نحو ملصق العبوة أو الباركود وتاريخ الصلاحية لاستخراج البيانات تلقائياً"
+                title={
+                  ocrCaptureMode === 'expiry'
+                    ? 'تصوير تاريخ الانتهاء (EXP / DLUO)'
+                    : 'تصوير عبوة المنتج أو ملصق الباركود'
+                }
+                description={
+                  ocrCaptureMode === 'expiry'
+                    ? 'وجه الكاميرا نحو منطقة تاريخ انتهاء الصلاحية ورقم الدفعة فقط'
+                    : 'وجه الكاميرا بوضوح نحو ملصق العبوة أو الباركود وتاريخ الصلاحية لاستخراج البيانات تلقائياً'
+                }
                 acceptPdf={false}
               />
             </div>

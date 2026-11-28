@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { useStore } from '../useStore';
 import { Supplier } from '../../data/procurementTypes';
 import { Product } from '../../shared/types';
+import { enqueue } from '../../db/outbox';
 
 vi.mock('../../db/database', () => ({
   db: {
@@ -199,6 +200,82 @@ describe('useStore', () => {
 
     // Test missing supplier error
     await expect(ingestOcrInvoice([], 'unknown-supplier', 100, 'INV-2')).rejects.toThrow();
+  });
+
+  it('ingestOcrInvoice computes WAC across shop+warehouse, links supplierInvoiceId, merges duplicate lines, and updates supplier balance', async () => {
+    vi.mocked(enqueue).mockClear();
+    const { ingestOcrInvoice, setSuppliers, setProducts } = useStore.getState();
+    await setSuppliers([
+      {
+        id: 'sup-wac',
+        name: 'مورد الاختبار',
+        debt: 1000,
+        outstandingBalance: 1000,
+        balanceCents: 100000,
+      } as Supplier,
+    ]);
+    await setProducts([
+      {
+        id: 'prod-wac-1',
+        barcode: 'WAC-001',
+        name: 'منتج متعدد المخزون',
+        shopStock: 10,
+        warehouseStock: 0,
+        buyPrice: 100,
+        buyPriceCents: 10000,
+        sellPrice: 150,
+        sellPriceCents: 15000,
+        minStock: 5,
+        category: 'عام',
+        salesHistory: [],
+        expiryBatches: [],
+      },
+    ]);
+
+    const res = await ingestOcrInvoice(
+      [
+        {
+          productId: 'prod-wac-1',
+          name: 'منتج متعدد المخزون',
+          qty: 5,
+          buyPrice: 200,
+          sellPrice: 250,
+          isNew: false,
+        },
+        {
+          productId: 'prod-wac-1',
+          name: 'منتج متعدد المخزون',
+          qty: 5,
+          buyPrice: 200,
+          sellPrice: 250,
+          isNew: false,
+        },
+      ],
+      'sup-wac',
+      2000,
+      'INV-WAC-2026'
+    );
+
+    const state = useStore.getState();
+    const updatedProd = state.products.find(p => p.id === 'prod-wac-1');
+    // Step 1: (10*100 + 5*200)/15 = 133.33 -> Step 2: (15*133.33 + 5*200)/20 = 150
+    expect(updatedProd?.buyPrice).toBe(150);
+    // Combined quantities (10 in shop + 5 + 5 added = 20 total)
+    expect((updatedProd?.shopStock || 0) + (updatedProd?.warehouseStock || 0)).toBe(20);
+
+    // Supplier debt/balance updated optimistically
+    const sup = state.suppliers.find(s => s.id === 'sup-wac');
+    expect(sup?.balanceCents).toBe(300000);
+    expect(sup?.debt).toBe(3000);
+
+    // Enqueued /api/purchase carries both supplierInvoiceId and poId to prevent profitService double counting
+    const enqueueCalls = vi.mocked(enqueue).mock.calls.map(c => c[0]);
+    const purchaseOp = enqueueCalls.find(op => op.endpoint === '/api/purchase');
+    expect(purchaseOp).toBeDefined();
+    expect((purchaseOp?.payload as Record<string, unknown>)?.supplierInvoiceId).toBe(
+      res.newInvoice.id
+    );
+    expect((purchaseOp?.payload as Record<string, unknown>)?.poId).toBe(res.newPO.id);
   });
 
   it('handles setSuppliers correctly', async () => {

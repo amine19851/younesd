@@ -75,7 +75,10 @@ const aiLimiter = rateLimit({
 });
 
 app.use('/api', globalLimiter);
-app.use(['/api/ai', '/api/ocr', '/api/voice-command', '/api/predictive-restock'], aiLimiter);
+app.use(
+  ['/api/ai', '/api/ocr', '/api/phone/ocr', '/api/voice-command', '/api/predictive-restock'],
+  aiLimiter
+);
 const { uploadsDir } = require('./config/paths');
 // Block public unauthenticated access to sensitive financial invoice scans & attachments
 app.use('/uploads/attachments', (req, res) => {
