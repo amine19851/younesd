@@ -434,18 +434,42 @@ router.post(
           metadata: paymentMetadata,
         };
 
-        db.prepare(
-          'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        ).run(
-          docId,
-          'payment',
-          nowStr,
-          fromCents(paymentAmountCents),
-          paymentAmountCents,
-          'posted',
-          JSON.stringify(details),
-          JSON.stringify(paymentMetadata)
-        );
+        const candidateActorId = req?.user?.id ?? req?.user?.uid ?? null;
+        const verifiedPayActorId =
+          candidateActorId !== null &&
+          candidateActorId !== undefined &&
+          db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateActorId)
+            ? candidateActorId
+            : null;
+        const { hasColumn } = require('../services/inventoryAdjustmentLedger');
+        if (hasColumn(db, 'documents', 'cashier_user_id')) {
+          db.prepare(
+            'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(
+            docId,
+            'payment',
+            nowStr,
+            fromCents(paymentAmountCents),
+            paymentAmountCents,
+            'posted',
+            JSON.stringify(details),
+            JSON.stringify(paymentMetadata),
+            verifiedPayActorId
+          );
+        } else {
+          db.prepare(
+            'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(
+            docId,
+            'payment',
+            nowStr,
+            fromCents(paymentAmountCents),
+            paymentAmountCents,
+            'posted',
+            JSON.stringify(details),
+            JSON.stringify(paymentMetadata)
+          );
+        }
 
         const entries = checkoutLogic.buildLedgerEntries({
           now: Date.now(),

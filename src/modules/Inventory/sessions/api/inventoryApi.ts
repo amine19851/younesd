@@ -1,5 +1,6 @@
-import { apiFetch } from '../../../../api/client';
+import { apiFetch, AppError } from '../../../../api/client';
 import { DEFAULT_LOW_STOCK_THRESHOLD } from '../../constants';
+import type { Product } from '../../../../shared/types';
 import type {
   InventorySession,
   SessionDetail,
@@ -98,30 +99,83 @@ export const inventoryApi = {
 
   submitSession: async (
     draft: NewSessionDraft,
-    onProgress?: (completed: number, total: number) => void
-  ): Promise<{ success: boolean; errors: SubmitSessionError[] }> => {
+    onProgress?: (completed: number, total: number) => void,
+    options?: { force?: boolean }
+  ): Promise<{ success: boolean; errors: SubmitSessionError[]; queuedOffline?: boolean }> => {
     const rowsToSubmit = draft.rows;
-    let completed = 0;
-    const errors: SubmitSessionError[] = [];
-
-    for (const row of rowsToSubmit) {
-      try {
-        await inventoryApi.submitAdjustment({
-          productId: row.productId,
-          countedShop: row.countedShop,
-          countedWarehouse: row.countedWarehouse,
-          reason: draft.reason,
-          created_by: draft.createdBy,
-          sessionId: draft.sessionId,
-          idempotencyKey: `${draft.sessionId}:${row.productId}`,
-        });
-        completed++;
-        if (onProgress) onProgress(completed, rowsToSubmit.length);
-      } catch (err) {
-        errors.push({ row, error: err });
-      }
+    if (rowsToSubmit.length === 0) {
+      return { success: true, errors: [], queuedOffline: false };
     }
 
-    return { success: errors.length === 0, errors };
+    const reconcilePayload = {
+      sessionId: draft.sessionId,
+      reason: draft.reason,
+      created_by: draft.createdBy,
+      force: options?.force === true,
+      idempotencyKey: draft.sessionId,
+      reconciliationItems: rowsToSubmit.map(r => ({
+        productId: r.productId,
+        shopStock: r.countedShop,
+        warehouseStock: r.countedWarehouse,
+        baseShop: r.oldShop,
+        baseWarehouse: r.oldWarehouse,
+        reason: draft.reason,
+      })),
+    };
+
+    try {
+      const res = await apiFetch<{
+        success?: boolean;
+        products?: Product[];
+      }>('/api/inventory/reconcile', {
+        method: 'POST',
+        body: JSON.stringify(reconcilePayload),
+      });
+
+      const storeState = useStore.getState();
+      if (Array.isArray(res?.products) && typeof storeState?.upsertProduct === 'function') {
+        for (const prod of res.products) {
+          await storeState.upsertProduct(prod);
+        }
+      }
+      if (onProgress) onProgress(rowsToSubmit.length, rowsToSubmit.length);
+      return { success: true, errors: [], queuedOffline: false };
+    } catch (err) {
+      if (err instanceof AppError && err.status === 0) {
+        await enqueue({
+          endpoint: '/api/inventory/reconcile',
+          method: 'POST',
+          payload: reconcilePayload,
+          idempotencyKey: draft.sessionId,
+        });
+        const storeState = useStore.getState();
+        if (typeof storeState?.upsertProduct === 'function') {
+          for (const row of rowsToSubmit) {
+            const localProduct = storeState.products.find(
+              p => Number(p.id) === Number(row.productId)
+            );
+            if (localProduct) {
+              const total = row.countedShop + row.countedWarehouse;
+              const threshold = getProductThreshold(localProduct);
+              const status = total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
+              await storeState.upsertProduct({
+                ...localProduct,
+                shopStock: row.countedShop,
+                warehouseStock: row.countedWarehouse,
+                status,
+              });
+            }
+          }
+        }
+        if (onProgress) onProgress(rowsToSubmit.length, rowsToSubmit.length);
+        return { success: true, errors: [], queuedOffline: true };
+      }
+
+      return {
+        success: false,
+        queuedOffline: false,
+        errors: rowsToSubmit.map(row => ({ row, error: err })),
+      };
+    }
   },
 };

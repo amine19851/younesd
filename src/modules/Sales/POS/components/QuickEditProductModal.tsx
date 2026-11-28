@@ -7,19 +7,13 @@ import { notify } from '../../../../shared/notify';
 import {
   getAdditionalBarcodes as getProdAdditionalBarcodes,
   getAllProductBarcodes,
+  toProductMetadata,
 } from '../../../../shared/utils/scaleBarcode';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
 const generateBarcode = () => {
   return Math.floor(10000000 + Math.random() * 90000000).toString();
-};
-
-const toProductMetadata = (metadata: Product['metadata']): Record<string, unknown> => {
-  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
-    return metadata as Record<string, unknown>;
-  }
-  return {};
 };
 
 // ─── Types ─────────────────────────────────────────────────────────────────────

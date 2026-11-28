@@ -342,15 +342,28 @@ class SyncEngine {
 
   async reconcileDocument(authoritativeDoc: unknown): Promise<void> {
     if (!authoritativeDoc || typeof authoritativeDoc !== 'object') return;
+    const rawDoc = authoritativeDoc as { clientDocId?: string };
+    const clientDocId = typeof rawDoc.clientDocId === 'string' ? rawDoc.clientDocId : undefined;
     const doc = parseDocument(authoritativeDoc);
-    await db.documents.put(doc as never);
+    if (
+      clientDocId &&
+      clientDocId !== doc.id &&
+      db.documents &&
+      typeof db.documents.delete === 'function'
+    ) {
+      await db.documents.delete(clientDocId as never);
+    }
+    await db.documents.put({ ...doc, pendingSync: false } as never);
     const state = useStore.getState();
     await state.setDocuments((prev: ErpDocument[]) => {
-      const idx = prev.findIndex(d => String(d.id) === String(doc.id));
-      if (idx === -1) return [doc, ...prev];
-      const next = [...prev];
-      next[idx] = doc;
-      return next;
+      const next = prev.filter(
+        d => !(clientDocId && clientDocId !== doc.id && String(d.id) === String(clientDocId))
+      );
+      const idx = next.findIndex(d => String(d.id) === String(doc.id));
+      if (idx === -1) return [{ ...doc, pendingSync: false }, ...next];
+      const updated = [...next];
+      updated[idx] = { ...doc, pendingSync: false };
+      return updated;
     });
   }
 

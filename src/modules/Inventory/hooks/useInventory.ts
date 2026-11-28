@@ -153,8 +153,8 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       updated.semiWholesalePrice = Math.round((newSell * 0.97) / 5) * 5;
     }
 
-    // Auto-update wholesale prices when sellPrice is manually changed
-    if (field === 'sellPrice') {
+    // Auto-update wholesale prices on sellPrice change ONLY when margin-linked explicitly
+    if (field === 'sellPrice' && globalLinkMargin && p.linkMargin) {
       updated.wholesalePrice = Math.round((numericValue * 0.95) / 5) * 5;
       updated.semiWholesalePrice = Math.round((numericValue * 0.97) / 5) * 5;
     }
@@ -171,10 +171,11 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       updated.creditPriceCents = toCents(updated.creditPrice);
     }
 
-    // Reevaluate status
-    const totalStock = updated.shopStock + updated.warehouseStock;
-    if (totalStock === 0) updated.status = 'out';
-    else if (totalStock <= updated.minStock) updated.status = 'low';
+    // Reevaluate status using unified threshold helper
+    const totalStock = (Number(updated.shopStock) || 0) + (Number(updated.warehouseStock) || 0);
+    const threshold = getProductThreshold(updated);
+    if (totalStock <= 0) updated.status = 'out';
+    else if (totalStock <= threshold) updated.status = 'low';
     else updated.status = 'good';
 
     try {
@@ -184,11 +185,25 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
       }
       return true;
     } catch (err: unknown) {
-      if (
-        err instanceof Error &&
-        err.name === 'AppError' &&
-        (err as { payload?: { code?: string } }).payload?.code === 'PRICE_BELOW_COST'
-      ) {
+      const isAppErr = typeof AppError === 'function' && err instanceof AppError;
+      const errStatus = isAppErr ? err.status : (err as { status?: number } | null)?.status;
+      const payloadCode =
+        isAppErr && err.payload && typeof err.payload === 'object'
+          ? (err.payload as { code?: string }).code
+          : (err as { payload?: { code?: string } } | null)?.payload?.code;
+
+      if (errStatus === 0) {
+        await enqueue({
+          endpoint: `/api/products/${id}`,
+          method: 'PUT',
+          payload: updated,
+          idempotencyKey: uuid(),
+        });
+        await upsertProduct(updated);
+        return true;
+      }
+
+      if (payloadCode === 'PRICE_BELOW_COST') {
         const confirmed = await notify.confirm(
           'سعر البيع أقل من سعر الشراء! هل هذا تخفيض أو اقتراب انتهاء الصلاحية؟ (موافقة للمتابعة)'
         );
@@ -208,6 +223,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         }
       }
       logger.error('Error updating product:', err);
+      notify.error(err instanceof Error ? err.message : 'تعذر حفظ تعديل المنتج');
       return false;
     }
   };
@@ -240,25 +256,36 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
 
     const loc = newBatchForm.location || (warehouseEnabled ? 'warehouse' : 'shop');
 
+    const batchPayload = {
+      batchNo,
+      expiryDate: newBatchForm.expiryDate,
+      qty: newBatchForm.qty,
+      cost: p.buyPrice || 0,
+      location: loc,
+    };
+
     try {
-      // 1. Try atomic direct batch upsert via backend (creates stock_ledger DOC-BATCH entry)
-      const res = await ProductsAPI.addBatch(productId, {
-        batchNo,
-        expiryDate: newBatchForm.expiryDate,
-        qty: newBatchForm.qty,
-        cost: p.buyPrice || 0,
-        location: loc,
-      });
+      // 1. Atomic direct batch upsert via backend (creates stock_ledger DOC-BATCH entry)
+      const res = await ProductsAPI.addBatch(productId, batchPayload);
 
       if (res && res.product) {
         await upsertProduct(res.product);
         return true;
       }
-    } catch (apiErr) {
-      logger.warn(
-        'Direct batch API failed or offline, falling back to local/optimistic update:',
-        apiErr
-      );
+      return false;
+    } catch (apiErr: unknown) {
+      const isOffline =
+        (typeof AppError === 'function' && apiErr instanceof AppError && apiErr.status === 0) ||
+        (apiErr &&
+          typeof apiErr === 'object' &&
+          'status' in apiErr &&
+          (apiErr as { status: number }).status === 0);
+      if (!isOffline) {
+        logger.warn('Direct batch API rejected request:', apiErr);
+        notify.error(apiErr instanceof Error ? apiErr.message : 'فشلت إضافة الدفعة');
+        return false;
+      }
+      logger.warn('Network offline, queuing batch addition:', apiErr);
     }
 
     updatedBatches.push({
@@ -281,15 +308,16 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     updated.status = total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
 
     try {
-      const res = await ProductsAPI.update(productId, updated);
-      if (res && res.product) {
-        await upsertProduct(res.product);
-      } else {
-        await upsertProduct(updated);
-      }
+      await enqueue({
+        endpoint: `/api/products/${productId}/batches`,
+        method: 'POST',
+        payload: batchPayload,
+        idempotencyKey: uuid(),
+      });
+      await upsertProduct(updated);
       return true;
     } catch (err) {
-      logger.error('Error adding batch:', err);
+      logger.error('Error queuing batch addition:', err);
       return false;
     }
   };
@@ -314,7 +342,7 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     if (!targetBatch) return false;
 
     try {
-      // 1. Try atomic direct batch deletion via backend
+      // 1. Atomic direct batch deletion via backend
       const res = await ProductsAPI.deleteBatch(
         productId,
         targetBatch.batchNo,
@@ -324,8 +352,20 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
         await upsertProduct(res.product);
         return true;
       }
-    } catch (apiErr) {
-      logger.warn('Direct delete batch API failed or offline, falling back:', apiErr);
+      return false;
+    } catch (apiErr: unknown) {
+      const isOffline =
+        (typeof AppError === 'function' && apiErr instanceof AppError && apiErr.status === 0) ||
+        (apiErr &&
+          typeof apiErr === 'object' &&
+          'status' in apiErr &&
+          (apiErr as { status: number }).status === 0);
+      if (!isOffline) {
+        logger.warn('Direct delete batch API rejected:', apiErr);
+        notify.error(apiErr instanceof Error ? apiErr.message : 'تعذر حذف الدفعة');
+        return false;
+      }
+      logger.warn('Offline while deleting batch, queuing in outbox:', apiErr);
     }
 
     const deletedQty = targetBatch.qty;
@@ -352,15 +392,19 @@ export function useInventory(lang: 'ar' | 'fr' = 'ar') {
     updated.status = total <= 0 ? 'out' : total <= threshold ? 'low' : 'good';
 
     try {
-      const res = await ProductsAPI.update(productId, updated);
-      if (res && res.product) {
-        await upsertProduct(res.product);
-      } else {
-        await upsertProduct(updated);
-      }
+      const locParam = targetBatch.location
+        ? `?location=${encodeURIComponent(String(targetBatch.location))}`
+        : '';
+      await enqueue({
+        endpoint: `/api/products/${productId}/batches/${encodeURIComponent(targetBatch.batchNo)}${locParam}`,
+        method: 'DELETE',
+        payload: {},
+        idempotencyKey: uuid(),
+      });
+      await upsertProduct(updated);
       return true;
     } catch (err) {
-      logger.error('Error deleting batch:', err);
+      logger.error('Error queuing batch delete:', err);
       return false;
     }
   };

@@ -422,8 +422,17 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
     // ignore if table not present in test db
   }
 
+  let hasSupplierInvoicesTable = false;
   try {
-    // 4b. Direct POS purchases recorded in documents
+    hasSupplierInvoicesTable = !!targetDb
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'supplier_invoices'")
+      .get();
+  } catch {
+    hasSupplierInvoicesTable = false;
+  }
+
+  try {
+    // 4b. Direct POS purchases recorded in documents (exclude POs already tracked in supplier_invoices)
     const docPurchaseRows = targetDb
       .prepare(
         `SELECT id, type, date, amount, amountCents, status, metadata 
@@ -432,6 +441,18 @@ function calculateProfit({ from, to, db: targetDb = defaultDb } = {}) {
            AND (status IS NULL OR (status != 'cancelled' AND status != 'ملغاة'))
            AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
            AND (json_extract(metadata, '$.supplierInvoiceId') IS NULL)
+           ${
+             hasSupplierInvoicesTable
+               ? `AND (
+                    json_extract(metadata, '$.poId') IS NULL
+                    OR NOT EXISTS (
+                      SELECT 1 FROM supplier_invoices si
+                      WHERE si.purchaseOrderId = CAST(json_extract(metadata, '$.poId') AS TEXT)
+                         OR json_extract(si.notes, '$.poId') = CAST(json_extract(metadata, '$.poId') AS TEXT)
+                    )
+                  )`
+               : ''
+           }
            AND date >= ? AND date < ?`
       )
       .all(candidateFrom, candidateTo);

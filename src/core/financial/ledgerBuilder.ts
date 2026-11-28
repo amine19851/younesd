@@ -15,6 +15,7 @@ export interface LedgerBuilderInput {
   surplusToCredit: number;
   cardAmount?: number;
   markupAmount?: number;
+  taxAmount?: number;
 }
 
 export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
@@ -26,6 +27,7 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   const newDebtFromSale = roundMoney(input.newDebtFromSale);
   const usedCreditBalance = roundMoney(input.usedCreditBalance);
   const markupAmount = roundMoney(input.markupAmount || 0);
+  const taxAmount = roundMoney(input.taxAmount || 0);
 
   let surplusToCredit = roundMoney(input.surplusToCredit);
 
@@ -42,7 +44,7 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   }
 
   if (isDebtSettlement) {
-    surplusToCredit = advancePayment;
+    surplusToCredit = roundMoney(advancePayment + cardAmount);
   }
 
   const dateStr = new Date(now).toISOString();
@@ -64,15 +66,29 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
   });
 
   if (isDebtSettlement) {
-    entries = [
-      makeEntry('1', 'Cash', advancePayment, 0, 'تسديد'),
-      makeEntry('2', 'AccountsReceivable', 0, advancePayment, 'تسديد'),
-    ];
+    const totalSettled = roundMoney(advancePayment + cardAmount);
+    entries = [];
+    if (moneyGt(advancePayment, 0)) {
+      entries.push(makeEntry('1', 'Cash', advancePayment, 0, 'تسديد'));
+    }
+    if (moneyGt(cardAmount, 0)) {
+      entries.push(makeEntry('1B', 'Bank', cardAmount, 0, 'تسديد بالبطاقة'));
+    }
+    if (moneyGt(totalSettled, 0)) {
+      entries.push(makeEntry('2', 'AccountsReceivable', 0, totalSettled, 'تسديد'));
+    }
   } else if (isNetReturn) {
-    entries = [
-      makeEntry('1', 'AccountsReceivable', 0, effectiveTotal, 'إرجاع مبيعات (رصيد دائن)'),
-      makeEntry('2', 'SalesRevenue', effectiveTotal, 0, 'إرجاع مبيعات'),
-    ];
+    const refundAccount =
+      paymentMethod === 'credit' || moneyGt(surplusToCredit, 0) ? 'AccountsReceivable' : 'Cash';
+    const safeRetTax = Math.max(0, Math.min(effectiveTotal, taxAmount));
+    const revReturn = Math.max(0, subMoney(effectiveTotal, safeRetTax));
+    entries = [makeEntry('1', refundAccount, 0, effectiveTotal, 'إرجاع مبيعات')];
+    if (moneyGt(revReturn, 0)) {
+      entries.push(makeEntry('2', 'SalesRevenue', revReturn, 0, 'إرجاع مبيعات'));
+    }
+    if (moneyGt(safeRetTax, 0)) {
+      entries.push(makeEntry('TAX', 'TaxPayable', safeRetTax, 0, 'عكس ضريبة القيمة المضافة (TVA)'));
+    }
   } else {
     // Normal Sale
     let cashAmount = advancePayment;
@@ -87,7 +103,14 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
       cashAmount = Math.max(0, subMoney(cashAmount, overpaid));
     }
 
-    const baseSalesRevenue = Math.max(0, subMoney(effectiveTotal, markupAmount));
+    const safeTaxAmount = Math.max(
+      0,
+      Math.min(Math.max(0, subMoney(effectiveTotal, markupAmount)), taxAmount)
+    );
+    const baseSalesRevenue = Math.max(
+      0,
+      subMoney(subMoney(effectiveTotal, markupAmount), safeTaxAmount)
+    );
     entries.push({
       id: `LED-${now}-SR`,
       date: dateStr,
@@ -97,6 +120,18 @@ export function buildLedgerEntries(input: LedgerBuilderInput): LedgerEntry[] {
       description: 'مبيعات نقاط البيع',
       documentRef: newDocId,
     });
+
+    if (moneyGt(safeTaxAmount, 0)) {
+      entries.push({
+        id: `LED-${now}-TAX`,
+        date: dateStr,
+        account: 'TaxPayable',
+        debit: 0,
+        credit: safeTaxAmount,
+        description: 'ضريبة القيمة المضافة المحصلة (TVA)',
+        documentRef: newDocId,
+      });
+    }
 
     if (moneyGt(markupAmount, 0)) {
       entries.push({

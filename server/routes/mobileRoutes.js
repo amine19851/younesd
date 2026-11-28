@@ -157,11 +157,13 @@ router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (r
     const barcode = typeof rawBarcode === 'string' ? rawBarcode.trim() : '';
     let product = db
       .prepare(
-        `SELECT id, name, barcode, shopStock, warehouseStock, sellPriceCents, wholesalePriceCents
+        `SELECT id, name, barcode, shopStock, warehouseStock, sellPriceCents, wholesalePriceCents, metadata
          FROM products WHERE (status IS NULL OR status != 'deleted') AND (barcode = ? OR wholesaleBarcode = ?) LIMIT 1`
       )
       .get(barcode, barcode);
     let scaleParsed = null;
+    let packTiers = [];
+    let matchedPackTier = null;
 
     if (!product && barcode) {
       const candidates = db
@@ -174,11 +176,14 @@ router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (r
         try {
           const meta =
             typeof cand.metadata === 'string' ? JSON.parse(cand.metadata) : cand.metadata;
-          if (
-            Array.isArray(meta?.additionalBarcodes) &&
-            meta.additionalBarcodes.includes(barcode)
-          ) {
+          const inAdditional =
+            Array.isArray(meta?.additionalBarcodes) && meta.additionalBarcodes.includes(barcode);
+          const matchedTier = Array.isArray(meta?.packTiers)
+            ? meta.packTiers.find(t => t && String(t.barcode || '').trim() === barcode)
+            : null;
+          if (inAdditional || matchedTier) {
             product = cand;
+            if (matchedTier) matchedPackTier = matchedTier;
             break;
           }
         } catch {
@@ -202,6 +207,20 @@ router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (r
 
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
+    try {
+      const meta =
+        product.metadata && typeof product.metadata === 'string'
+          ? JSON.parse(product.metadata)
+          : product.metadata || {};
+      if (Array.isArray(meta?.packTiers)) {
+        packTiers = meta.packTiers.filter(
+          t => t && typeof t.barcode === 'string' && t.barcode.trim() && Number(t.units) > 0
+        );
+      }
+    } catch {
+      packTiers = [];
+    }
+
     res.json({
       id: product.id,
       name: product.name,
@@ -210,6 +229,8 @@ router.get('/inventory/:barcode', requireRole('admin', 'manager', 'cashier'), (r
       warehouseStock: product.warehouseStock,
       sellPriceCents: product.sellPriceCents ?? 0,
       wholesalePriceCents: product.wholesalePriceCents ?? 0,
+      ...(packTiers.length > 0 ? { packTiers } : {}),
+      ...(matchedPackTier ? { matchedPackTier } : {}),
       ...(scaleParsed ? { scaleParsed } : {}),
     });
   } catch (err) {

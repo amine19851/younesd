@@ -15,6 +15,7 @@ import {
   getAdditionalBarcodes as getProductAdditionalBarcodes,
   getPackTiers as getProductPackTiers,
   getAllProductBarcodes,
+  toProductMetadata,
 } from '../../../shared/utils/scaleBarcode';
 import {
   compressImageFile,
@@ -22,13 +23,6 @@ import {
   formatBytesArabic,
 } from '../../../utils/imageCompression';
 
-type ProductMetadata = Record<string, unknown> & {
-  additionalBarcodes?: string[];
-  packTiers?: ProductPackTier[];
-  taxRatePct?: number;
-  isComposite?: boolean;
-  components?: Array<{ productId: string | number; quantity: number }>;
-};
 type ProductFormData = {
   name: string;
   barcode: string;
@@ -53,13 +47,6 @@ type ProductFormData = {
   imageUrl: string;
   isComposite: boolean;
   components: Array<{ productId: string | number; quantity: number }>;
-};
-
-const toProductMetadata = (metadata: Product['metadata']): ProductMetadata => {
-  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
-    return metadata as ProductMetadata;
-  }
-  return {};
 };
 
 import { PRODUCT_CATEGORIES } from '../../../shared/constants/productCategories';
@@ -778,19 +765,37 @@ export function ProductForm({
         return;
       }
 
+      const existingBatches = Array.isArray(existing.expiryBatches) ? existing.expiryBatches : [];
+      const firstBatchLoc =
+        existingBatches[0]?.location ||
+        (Number(formData.warehouseStock) > 0 && Number(formData.shopStock) === 0
+          ? 'warehouse'
+          : 'shop');
       const updatedExpiryBatches = normalizedFormData.expiryDate
-        ? [
-            {
-              batchNo:
-                normalizedFormData.batchNo ||
-                existing.expiryBatches?.[0]?.batchNo ||
-                `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
-              qty: totalStock,
-              expiryDate: normalizedFormData.expiryDate,
-            },
-            ...(existing.expiryBatches?.slice(1) || []),
-          ]
-        : existing.expiryBatches || [];
+        ? existingBatches.length > 1
+          ? [
+              {
+                ...existingBatches[0],
+                batchNo:
+                  normalizedFormData.batchNo ||
+                  existingBatches[0]?.batchNo ||
+                  `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+                expiryDate: normalizedFormData.expiryDate,
+              },
+              ...existingBatches.slice(1),
+            ]
+          : [
+              {
+                batchNo:
+                  normalizedFormData.batchNo ||
+                  existingBatches[0]?.batchNo ||
+                  `B-${new Date().getFullYear()}${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+                qty: totalStock,
+                expiryDate: normalizedFormData.expiryDate,
+                location: firstBatchLoc,
+              },
+            ]
+        : existingBatches;
 
       const updated = {
         ...existing,

@@ -1,6 +1,7 @@
 const { db } = require('../db');
 const { hasTable, hasColumn } = require('./inventoryAdjustmentLedger');
 const { findProductByBarcode } = require('./mobileCountService');
+const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
 
 let isWorking = false;
 let syncInterval = null;
@@ -49,6 +50,15 @@ function processSyncEvent(event) {
             : Math.floor(Date.now() / 1000);
 
         const matchedProduct = findProductByBarcode(db, event.entity_id);
+        if (matchedProduct && counted > 0) {
+          assertValidQuantityValue(counted, {
+            productId: matchedProduct.id,
+            isScale: isFractionalUnitType(matchedProduct.unitType) || matchedProduct.isScale === 1,
+            unitType: matchedProduct.unitType,
+            barcode: matchedProduct.barcode,
+            productBarcode: matchedProduct.barcode,
+          });
+        }
         const baselineStock = matchedProduct ? Number(matchedProduct.shopStock ?? 0) : null;
         const baselineLedgerId = hasTable(db, 'stock_ledger')
           ? (db.prepare('SELECT COALESCE(MAX(id), 0) AS maxId FROM stock_ledger').get()?.maxId ?? 0)

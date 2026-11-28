@@ -43,6 +43,7 @@ export function calculateCustomerBalancesAfterSale(
     (customer.loyaltyPoints || 0) - redeemedPts + earnedOrReversedPts
   );
 
+  const ltvDelta = isReturnMode || finalAmount < 0 ? -Math.abs(finalAmount) : Math.abs(finalAmount);
   return {
     ...customer,
     debt: txDebt,
@@ -50,7 +51,7 @@ export function calculateCustomerBalancesAfterSale(
     creditBalance: newCreditBalance,
     creditBalanceCents: toCents(newCreditBalance),
     loyaltyPoints: nextLoyaltyPoints,
-    lifetimeValue: addMoney(customer.lifetimeValue || 0, Math.abs(finalAmount)),
+    lifetimeValue: Math.max(0, addMoney(customer.lifetimeValue || 0, ltvDelta)),
   };
 }
 

@@ -153,6 +153,7 @@ function createSale(payload, ctx) {
     redeemPoints = 0,
     applyPromotions = true,
     creditMarkupPct: _creditMarkupPct = 0, // Server is authoritative; client value ignored (Rule 6)
+    clientDocId,
     newDoc,
     entries,
   } = payload;
@@ -203,8 +204,18 @@ function createSale(payload, ctx) {
   const existingDoc = db
     .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
     .get(idempotencyKey);
-  if (existingDoc)
-    return { success: true, duplicate: true, document: getDuplicate(existingDoc.id) };
+  if (existingDoc) {
+    const dupIdMap =
+      clientDocId && typeof clientDocId === 'string' && clientDocId !== existingDoc.id
+        ? { [clientDocId]: existingDoc.id }
+        : undefined;
+    return {
+      success: true,
+      duplicate: true,
+      document: getDuplicate(existingDoc.id),
+      ...(dupIdMap ? { idMap: dupIdMap } : {}),
+    };
+  }
 
   const bad1 = findNonWholeDinarField(ledgerAmountFields(newDoc, entries));
   if (bad1) {
@@ -428,7 +439,12 @@ function createSale(payload, ctx) {
         }
         if (!prod) throw new Error(`Product ${item.id} not found`);
 
-        const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
+        const qty = assertValidQty({
+          ...item,
+          productBarcode: prod.barcode,
+          unitType: item.unitType ?? prod.unitType,
+          isScaleProd: prod.isScale === 1,
+        });
 
         let meta = {};
         try {
@@ -491,18 +507,50 @@ function createSale(payload, ctx) {
         }
         let lineSellCents = requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`);
 
-        const wantsSemiWholesale = item.isSemiWholesale || customerCategory === 'شبه جملة';
-        const wantsWholesale = item.isWholesale || customerCategory === 'تاجر جملة';
+        const normCustCat =
+          typeof customerCategory === 'string' ? customerCategory.trim().toLowerCase() : '';
+        const isWholesaleCust =
+          normCustCat === 'wholesale' || normCustCat === 'تاجر جملة' || normCustCat === 'جملة';
+        const isSemiWholesaleCust =
+          normCustCat === 'semi_wholesale' ||
+          normCustCat === 'semi-wholesale' ||
+          normCustCat === 'شبه جملة' ||
+          normCustCat === 'نصف جملة';
 
-        if (wantsSemiWholesale) {
-          const swCents = prod.semiWholesalePriceCents ?? 0;
-          if (swCents > 0) lineSellCents = swCents;
-        } else if (wantsWholesale) {
+        const wantsWholesale = Boolean(
+          item.isWholesale || (!item.isSemiWholesale && isWholesaleCust)
+        );
+        const wantsSemiWholesale = Boolean(
+          item.isSemiWholesale || (!item.isWholesale && isSemiWholesaleCust)
+        );
+
+        if (wantsWholesale) {
           const wsCents = prod.wholesalePriceCents ?? 0;
           if (wsCents > 0) lineSellCents = wsCents;
+        } else if (wantsSemiWholesale) {
+          const swCents = prod.semiWholesalePriceCents ?? 0;
+          const wsCents = prod.wholesalePriceCents ?? 0;
+          if (swCents > 0) lineSellCents = swCents;
+          else if (wsCents > 0) lineSellCents = wsCents;
         }
 
-        if (item.priceCents !== undefined || item.price !== undefined) {
+        if (item.packBarcode && Array.isArray(meta.packTiers)) {
+          const matchedPack = meta.packTiers.find(t => t && t.barcode === item.packBarcode);
+          if (matchedPack) {
+            const packCents =
+              typeof matchedPack.unitPriceCents === 'number' && matchedPack.unitPriceCents > 0
+                ? matchedPack.unitPriceCents
+                : typeof matchedPack.unitPrice === 'number' && matchedPack.unitPrice > 0
+                  ? toCents(matchedPack.unitPrice)
+                  : 0;
+            if (packCents > 0) lineSellCents = packCents;
+          }
+        }
+
+        if (
+          item.isManualPrice !== false &&
+          (item.priceCents !== undefined || item.price !== undefined)
+        ) {
           const customCents = item.priceCents !== undefined ? item.priceCents : toCents(item.price);
           if (customCents < lineBuyCents) {
             const e = new AppError(
@@ -574,6 +622,9 @@ function createSale(payload, ctx) {
           priceCents: lineSellCents,
           costCents: lineBuyCents,
           name: prod.name,
+          ...(item.packLabel ? { packLabel: item.packLabel } : {}),
+          ...(item.packUnits ? { packUnits: item.packUnits } : {}),
+          ...(item.packBarcode ? { packBarcode: item.packBarcode } : {}),
           ...(taxPolicy.tvaEnabled ? { taxRatePct: resolveLineTaxRatePct(meta, taxPolicy) } : {}),
           ...(isComposite
             ? {
@@ -730,7 +781,7 @@ function createSale(payload, ctx) {
           ? resolvedAmountPaidCents
           : settledTotalCents;
 
-      if (paymentMethod === 'split') {
+      if (paymentMethod === 'split' || (settledTotalCents === 0 && resolvedCardPaidCents > 0)) {
         const cashCents =
           resolvedAmountPaidCents !== undefined && resolvedAmountPaidCents !== null
             ? resolvedAmountPaidCents
@@ -977,15 +1028,6 @@ function createSale(payload, ctx) {
           `BELOW_COGS: total ${fromCents(settledTotalCents)} < COGS ${totalCOGS}`;
       }
 
-      resultDoc = {
-        id: docId,
-        type: isReturn ? 'return' : 'sale',
-        date: nowStr,
-        amount: effectiveTotal,
-        status: 'posted',
-        details,
-      };
-
       const fallbackActorId = req?.user?.id ?? req?.user?.uid ?? null;
       const shiftLookupActorId = verifiedSaleActorId ?? fallbackActorId;
       const shift = shiftLookupActorId
@@ -995,15 +1037,37 @@ function createSale(payload, ctx) {
         : undefined;
       const metadata = customerId ? { customerId: Number(customerId) } : {};
       if (shift) metadata.shiftId = shift.id;
+      const isDebtSettlementDoc =
+        realCart.length === 0 && !isReturn && Boolean(customerId) && amountPaidCents > 0;
+      const resolvedDocType = isDebtSettlementDoc ? 'payment' : isReturn ? 'return' : 'sale';
+      const docAmountCents = isDebtSettlementDoc
+        ? amountPaidCents
+        : isReturn
+          ? -Math.abs(calcCents.effectiveTotal)
+          : calcCents.effectiveTotal;
+      const docAmountDisplay = isDebtSettlementDoc ? fromCents(amountPaidCents) : effectiveTotal;
+
+      resultDoc = {
+        id: docId,
+        type: resolvedDocType,
+        date: nowStr,
+        amount: docAmountDisplay,
+        amountCents: docAmountCents,
+        status: 'posted',
+        details,
+        metadata,
+        idempotencyKey,
+        ...(clientDocId && typeof clientDocId === 'string' ? { clientDocId } : {}),
+      };
 
       db.prepare(
         'INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata, idempotencyKey, cashier_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(
         docId,
-        isReturn ? 'return' : 'sale',
+        resolvedDocType,
         nowStr,
-        effectiveTotal,
-        isReturn ? -Math.abs(calcCents.effectiveTotal) : calcCents.effectiveTotal,
+        docAmountDisplay,
+        docAmountCents,
         'posted',
         JSON.stringify(details),
         JSON.stringify(metadata),
@@ -1072,28 +1136,30 @@ function createSale(payload, ctx) {
       const cogsDebitCents = toCents(cogsDebit);
       const cogsCreditCents = toCents(cogsCredit);
 
-      insertLedger.run(
-        `LED-${docId}-COGS`,
-        nowStr,
-        'COGS',
-        cogsDebit,
-        cogsCredit,
-        cogsDebitCents,
-        cogsCreditCents,
-        isReturn ? 'Cost of Goods Returned' : 'Cost of Goods Sold',
-        docId
-      );
-      insertLedger.run(
-        `LED-${docId}-INV`,
-        nowStr,
-        'Inventory',
-        cogsCredit,
-        cogsDebit,
-        cogsCreditCents,
-        cogsDebitCents,
-        isReturn ? 'Inventory increase' : 'Inventory reduction',
-        docId
-      );
+      if (!isDebtSettlementDoc) {
+        insertLedger.run(
+          `LED-${docId}-COGS`,
+          nowStr,
+          'COGS',
+          cogsDebit,
+          cogsCredit,
+          cogsDebitCents,
+          cogsCreditCents,
+          isReturn ? 'Cost of Goods Returned' : 'Cost of Goods Sold',
+          docId
+        );
+        insertLedger.run(
+          `LED-${docId}-INV`,
+          nowStr,
+          'Inventory',
+          cogsCredit,
+          cogsDebit,
+          cogsCreditCents,
+          cogsDebitCents,
+          isReturn ? 'Inventory increase' : 'Inventory reduction',
+          docId
+        );
+      }
 
       // idem.record(idempotencyKey, docId);
 
@@ -1141,7 +1207,11 @@ function createSale(payload, ctx) {
     if (broadcastLiveTicker) broadcastLiveTicker();
     emitDocumentsDelta(io, [resultDoc]);
     emitLedgerDelta(io, db, resultDoc.id);
-    return { success: true, document: resultDoc };
+    const idMap =
+      clientDocId && typeof clientDocId === 'string' && clientDocId !== resultDoc.id
+        ? { [clientDocId]: resultDoc.id }
+        : undefined;
+    return { success: true, document: resultDoc, ...(idMap ? { idMap } : {}) };
   } catch (error) {
     if (error && error.code === 'INSUFFICIENT_STOCK') {
       const e = new AppError(

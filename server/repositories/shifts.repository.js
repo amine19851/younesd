@@ -109,6 +109,7 @@ class ShiftsRepository {
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -121,6 +122,7 @@ class ShiftsRepository {
       .prepare(
         `SELECT COALESCE(SUM(COALESCE(amountCents, ROUND(amount*100))), 0) as total FROM documents
          WHERE type = 'sale' AND status = 'posted'
+           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
            AND json_extract(metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -145,7 +147,7 @@ class ShiftsRepository {
   countSalesForShift(shiftId) {
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) as n FROM documents WHERE type='sale' AND status='posted' AND json_extract(metadata,'$.shiftId') = ?`
+        `SELECT COUNT(*) as n FROM documents WHERE type='sale' AND status='posted' AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1) AND json_extract(metadata,'$.shiftId') = ?`
       )
       .get(shiftId);
     return row.n;
@@ -184,6 +186,7 @@ class ShiftsRepository {
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'sale'
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -199,14 +202,16 @@ class ShiftsRepository {
            AND d.type = 'payment'
            AND json_extract(d.metadata, '$.customerId') IS NOT NULL
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
     const customerPaymentsCents = custPayRow ? custPayRow.total : 0;
 
-    // 3. إيداعات نقدية في الصندوق (Cash In)
+    // 3. إيداعات ومسحوبات الصندوق اليدوية (Cash In / Cash Out)
     const events = this.sumCashEvents(shiftId);
     const cashInEventsCents = events.cashIn;
+    const cashOutEventsCents = events.cashOut;
 
     // 4. دفعات الموردين المسحوبة من الصندوق
     const supPayRow = this.db
@@ -218,12 +223,13 @@ class ShiftsRepository {
            AND d.type = 'payment'
            AND json_extract(d.metadata, '$.supplierId') IS NOT NULL
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
     const supplierPaymentsCents = supPayRow ? supPayRow.total : 0;
 
-    // 5. مصاريف ونثريات الصندوق (استبعاد الإيداعات الدائنة الإيجابية داخل cashflow)
+    // 5. مصاريف ونثريات الصندوق التشغيلية فقط (استبعاد التحويلات للخزنة/البنك/رأس المال واستبعاد events.cashOut)
     const expRow = this.db
       .prepare(
         `SELECT COALESCE(SUM(COALESCE(l.creditCents, ROUND(l.credit*100))), 0) as total
@@ -234,11 +240,19 @@ class ShiftsRepository {
            AND (json_extract(d.metadata, '$.supplierId') IS NULL)
            AND COALESCE(l.creditCents, ROUND(l.credit*100)) > 0
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
+           AND NOT EXISTS (
+             SELECT 1 FROM ledger l2
+             WHERE l2.documentRef = d.id
+               AND COALESCE(l2.debitCents, ROUND(l2.debit*100)) > 0
+               AND LOWER(l2.account) IN ('safe', 'bank', 'equity', 'owner equity', 'drawings')
+           )
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
     const ledgerExpensesCents = expRow ? expRow.total : 0;
-    const expensesCents = ledgerExpensesCents + events.cashOut;
+    const expensesCents = ledgerExpensesCents + cashOutEventsCents;
+    const operatingExpensesCents = ledgerExpensesCents;
 
     // 6. مرجوعات مبيعات نقدية للزبائن
     const retRow = this.db
@@ -250,6 +264,7 @@ class ShiftsRepository {
            AND d.type = 'return'
            AND json_extract(d.metadata, '$.supplierId') IS NULL
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -265,7 +280,7 @@ class ShiftsRepository {
       cashReturnsCents;
     const otherCashMovementsCents = totalLedgerCashCents - accountedLedgerCashCents;
 
-    // النقد المتوقع (متطابق رياضياً مع sumCashMovementsForShift)
+    // النقد المتوقع (متطابق رياضياً مع sumCashMovementsForShift + الأحداث غير الدفترية)
     const expectedCashCents =
       openingCashCents +
       cashSalesCents +
@@ -281,8 +296,10 @@ class ShiftsRepository {
       cashSalesCents,
       customerPaymentsCents,
       cashInEventsCents,
+      cashOutEventsCents,
       supplierPaymentsCents,
       expensesCents,
+      operatingExpensesCents,
       cashReturnsCents,
       otherCashMovementsCents,
       expectedCashCents,
@@ -317,18 +334,26 @@ class ShiftsRepository {
     let totalCogsCents = 0;
 
     for (const sale of sales) {
-      const revCents =
-        sale.amountCents != null && sale.amountCents > 0
-          ? sale.amountCents
-          : Math.round((sale.amount || 0) * 100);
-      totalRevenueCents += revCents;
-
       let details = {};
       try {
         details = JSON.parse(sale.details || '{}');
       } catch {
         details = {};
       }
+
+      const rawRevCents =
+        sale.amountCents != null && sale.amountCents > 0
+          ? sale.amountCents
+          : Math.round((sale.amount || 0) * 100);
+      const saleTaxCents =
+        details?.taxAmountCents != null
+          ? Number(details.taxAmountCents) || 0
+          : details?.taxAmount != null
+            ? Math.round(Number(details.taxAmount) * 100)
+            : 0;
+      const revCents =
+        saleTaxCents > 0 ? Math.max(0, rawRevCents - Math.abs(saleTaxCents)) : rawRevCents;
+      totalRevenueCents += revCents;
 
       const cart = Array.isArray(details) ? details : details.cart || [];
       for (const item of cart) {
@@ -376,18 +401,25 @@ class ShiftsRepository {
     let totalRestoredCogsCents = 0;
 
     for (const ret of returns) {
-      const retCents =
-        ret.amountCents != null && ret.amountCents > 0
-          ? ret.amountCents
-          : Math.round((ret.amount || 0) * 100);
-      totalReturnCents += retCents;
-
       let details = {};
       try {
         details = JSON.parse(ret.details || '{}');
       } catch {
         details = {};
       }
+
+      const rawRetCents =
+        ret.amountCents != null && ret.amountCents !== 0
+          ? Math.abs(ret.amountCents)
+          : Math.abs(Math.round((ret.amount || 0) * 100));
+      const retTaxCents =
+        details?.taxAmountCents != null
+          ? Math.abs(Number(details.taxAmountCents) || 0)
+          : details?.taxAmount != null
+            ? Math.abs(Math.round(Number(details.taxAmount) * 100))
+            : 0;
+      const retCents = retTaxCents > 0 ? Math.max(0, rawRetCents - retTaxCents) : rawRetCents;
+      totalReturnCents += retCents;
 
       const items = details.items || [];
       for (const it of items) {
@@ -400,9 +432,9 @@ class ShiftsRepository {
     const netCogsCents = Math.max(0, totalCogsCents - totalRestoredCogsCents);
     const grossProfitCents = netRevenueCents - netCogsCents;
 
-    // استخراج مصاريف الوردية
+    // استخراج المصاريف التشغيلية الفعلية للوردية (استبعاد مسحوبات الدرج cash_out والتحويلات للخزنة)
     const recon = this.getShiftReconciliation(shiftId);
-    const expensesCents = recon.expensesCents;
+    const expensesCents = recon.operatingExpensesCents ?? recon.expensesCents;
     const netProfitCents = grossProfitCents - expensesCents;
 
     const grossMarginPercent =

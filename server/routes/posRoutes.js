@@ -79,6 +79,7 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
         FROM documents d
         WHERE d.type = 'sale'
           AND d.status = 'posted'
+          AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
           AND json_extract(d.metadata, '$.shiftId') = ?
       `
         )
@@ -93,6 +94,7 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
         FROM documents d
         WHERE d.type = 'return'
           AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
+          AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
           AND json_extract(d.metadata, '$.supplierId') IS NULL
           AND json_extract(d.metadata, '$.shiftId') = ?
       `

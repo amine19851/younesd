@@ -334,11 +334,17 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
     try {
       const allProducts = db
         .prepare(
-          "SELECT name, warehouseStock, shopStock, minStock, salesHistory FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))"
+          `SELECT name, warehouseStock, shopStock, minStock, salesHistory
+           FROM products
+           WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+             AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))`
         )
         .all();
       const fallback = allProducts
-        .filter(p => p.shopStock + p.warehouseStock <= (p.minStock || 0))
+        .filter(p => {
+          const threshold = p.minStock != null && p.minStock > 0 ? p.minStock : 10;
+          return (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0) <= threshold;
+        })
         .map(p => {
           let h = [];
           try {
@@ -346,9 +352,10 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
           } catch {
             /* ignore */
           }
-          const totalStock = p.shopStock + p.warehouseStock;
+          const totalStock = (Number(p.shopStock) || 0) + (Number(p.warehouseStock) || 0);
+          const threshold = p.minStock != null && p.minStock > 0 ? p.minStock : 10;
           const avgD = h.length > 0 ? h.reduce((a, b) => a + (b.qty || 0), 0) / h.length : 1;
-          const recQty = Math.max(10, Math.round(avgD * 15 - totalStock + (p.minStock || 0)));
+          const recQty = Math.max(10, Math.round(avgD * 15 - totalStock + threshold));
           return {
             productName: p.name,
             recommendedQty: recQty,
@@ -679,7 +686,15 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
       .all();
     const lowStock = db
       .prepare(
-        "SELECT name, shopStock, minStock FROM products WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived')) AND shopStock <= minStock AND minStock > 0 LIMIT 5"
+        `SELECT name, shopStock, warehouseStock, minStock
+         FROM products
+         WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
+           AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
+           AND (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
+             WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
+             ELSE 10
+           END
+         LIMIT 5`
       )
       .all();
 

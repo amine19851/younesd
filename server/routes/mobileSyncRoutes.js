@@ -276,7 +276,8 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
         const oldWarehouse = product.warehouseStock || 0;
         const diff = countRow.counted_quantity - oldShop;
         const nextTotal = countRow.counted_quantity + oldWarehouse;
-        const minThreshold = product.minStock != null ? product.minStock : 5;
+        const minThreshold =
+          product.minStock != null && product.minStock > 0 ? product.minStock : 10;
         const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
 
         updateProductStmt.run(countRow.counted_quantity, newStatus, product.id);
@@ -326,6 +327,33 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
             const absValue = Math.abs(valueDiff);
             const absValueCents = Math.abs(wholeDinarValueDiffCents);
             const ledUid = crypto.randomUUID();
+            if (hasTable(db, 'documents')) {
+              const docDetails = JSON.stringify({
+                source: 'Mobile Bulk Count Approval',
+                productId: product.id,
+                deviceId: countRow.device_id,
+                oldShop,
+                counted: countRow.counted_quantity,
+                diff,
+                direction: valueDiff > 0 ? 'increase' : 'decrease',
+              });
+              const docMeta = JSON.stringify({
+                voucherType: 'Stock Reconciliation',
+                productId: product.id,
+                mobileCountId: countRow.id,
+              });
+              if (hasColumn(db, 'documents', 'amountCents')) {
+                db.prepare(
+                  `INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata)
+                   VALUES (?, 'adjustment', ?, ?, ?, 'posted', ?, ?)`
+                ).run(docRef, nowStr, absValue, absValueCents, docDetails, docMeta);
+              } else {
+                db.prepare(
+                  `INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata)
+                   VALUES (?, 'adjustment', ?, ?, 'posted', ?, ?)`
+                ).run(docRef, nowStr, absValue, docDetails, docMeta);
+              }
+            }
 
             if (valueDiff < 0) {
               insertLedgerStmt.run(
@@ -393,7 +421,13 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
       ioModule.io.emit('products_delta', updatedProducts);
       ioModule.io.emit('stock_ledger_updated', true);
     }
+    const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+    const mobDocIds = approvedCountIds.map(cId => `MOB-COUNT-${cId}`);
+    if (mobDocIds.length > 0 && hasTable(db, 'documents')) {
+      emitDocumentsDelta(ioModule.io, db, mobDocIds);
+    }
     for (const cId of approvedCountIds) {
+      emitLedgerDelta(ioModule.io, db, `MOB-COUNT-${cId}`);
       ioModule.io.emit('mobile_counts_updated', { action: 'approved', id: cId });
     }
 
@@ -472,7 +506,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       const oldWarehouse = product.warehouseStock || 0;
       const diff = countRow.counted_quantity - oldShop;
       const nextTotal = countRow.counted_quantity + oldWarehouse;
-      const minThreshold = product.minStock != null ? product.minStock : 5;
+      const minThreshold = product.minStock != null && product.minStock > 0 ? product.minStock : 10;
       const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
       db.prepare('UPDATE products SET shopStock = ?, status = ? WHERE id = ?').run(
         countRow.counted_quantity,
@@ -539,6 +573,34 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
             'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
           );
 
+          if (hasTable(db, 'documents')) {
+            const docDetails = JSON.stringify({
+              source: 'Mobile Count Approval',
+              productId: product.id,
+              deviceId: countRow.device_id,
+              oldShop,
+              counted: countRow.counted_quantity,
+              diff,
+              direction: valueDiff > 0 ? 'increase' : 'decrease',
+            });
+            const docMeta = JSON.stringify({
+              voucherType: 'Stock Reconciliation',
+              productId: product.id,
+              mobileCountId: Number(id),
+            });
+            if (hasColumn(db, 'documents', 'amountCents')) {
+              db.prepare(
+                `INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata)
+                 VALUES (?, 'adjustment', ?, ?, ?, 'posted', ?, ?)`
+              ).run(docRef, nowStr, absValue, absValueCents, docDetails, docMeta);
+            } else {
+              db.prepare(
+                `INSERT OR IGNORE INTO documents (id, type, date, amount, status, details, metadata)
+                 VALUES (?, 'adjustment', ?, ?, 'posted', ?, ?)`
+              ).run(docRef, nowStr, absValue, docDetails, docMeta);
+            }
+          }
+
           if (valueDiff < 0) {
             insertLedger.run(
               `LED-${ledUid}-${id}-SHR`,
@@ -595,7 +657,11 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
     ioModule.io.emit('products_delta', updatedProduct ? [updatedProduct] : []);
     ioModule.io.emit('stock_ledger_updated', true);
     ioModule.io.emit('mobile_counts_updated', { action: 'approved', id });
-    require('../services/realtimeDelta').emitLedgerDelta(ioModule.io, db, `MOB-COUNT-${id}`);
+    const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+    if (hasTable(db, 'documents')) {
+      emitDocumentsDelta(ioModule.io, db, [`MOB-COUNT-${id}`]);
+    }
+    emitLedgerDelta(ioModule.io, db, `MOB-COUNT-${id}`);
 
     res.json({
       success: true,

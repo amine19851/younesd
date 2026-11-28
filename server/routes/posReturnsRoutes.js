@@ -8,7 +8,7 @@ const {
   allocateWholeDinarLineTotals,
 } = require('../settlementRounding');
 const { allocateDiscountCents } = require('../discountAllocation');
-const { assertValidQty } = require('../checkoutGuards');
+const { assertValidQty, isFractionalUnitType } = require('../checkoutGuards');
 const { restoreBatchFEFO } = require('../services/fefoService');
 const {
   resolveSaleCompositeComponents,
@@ -40,7 +40,13 @@ const {
 const { ShiftsRepository } = require('../repositories/shifts.repository');
 const { preloadCartProducts } = require('../services/posService');
 const { reverseLoyaltyOnReturn } = require('../services/loyaltyAndPromoService');
-const { calculateProportionalReturnTaxCents } = require('../services/taxService');
+const {
+  getTaxPolicy,
+  resolveLineTaxRatePct,
+  calculateExclusiveOrderTaxCents,
+  finalizeOrderTaxCents,
+  calculateProportionalReturnTaxCents,
+} = require('../services/taxService');
 const { safeJsonParse, parseDocJsonFields, enforceVoidPinPolicy } = require('./posRouteHelpers');
 
 function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
@@ -1232,6 +1238,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
         paymentMethod,
         reason,
         idempotencyKey,
+        clientDocId,
         globalDiscount,
         globalDiscountCents,
       } = req.body || {};
@@ -1260,12 +1267,18 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
         .prepare('SELECT id FROM documents WHERE idempotencyKey = ?')
         .get(idempotencyKey);
       if (seen) {
+        const dupDoc = parseDocJsonFields(
+          db.prepare('SELECT * FROM documents WHERE id = ?').get(seen.id)
+        );
+        const dupIdMap =
+          clientDocId && typeof clientDocId === 'string' && clientDocId !== dupDoc?.id
+            ? { [clientDocId]: dupDoc.id }
+            : undefined;
         return res.json({
           success: true,
           duplicate: true,
-          document: parseDocJsonFields(
-            db.prepare('SELECT * FROM documents WHERE id = ?').get(seen.id)
-          ),
+          document: dupDoc,
+          ...(dupIdMap ? { idMap: dupIdMap } : {}),
         });
       }
 
@@ -1277,6 +1290,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           const docId = 'DOC-RET-' + crypto.randomUUID();
           const nowStr = getNowAlgiersStamp();
           const todayStr = getTodayAlgiers();
+          const taxPolicy = getTaxPolicy(db);
 
           const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
           const updateStock = db.prepare(
@@ -1301,17 +1315,47 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             }
             if (!prod) throw new AppError(`Product ${item.id} not found`, 404, 'PRODUCT_NOT_FOUND');
 
-            const qty = assertValidQty({ ...item, productBarcode: prod.barcode });
+            const qty = assertValidQty({
+              ...item,
+              productBarcode: prod.barcode,
+              unitType: item.unitType ?? prod.unitType,
+              isScaleProd: prod.isScale === 1,
+            });
             const isScaleItem =
-              item.isScale === true || prod.unitType === 'weight' || prod.isScale === 1;
+              item.isScale === true || isFractionalUnitType(prod.unitType) || prod.isScale === 1;
+            const prodMeta = safeJsonParse(prod.metadata, {});
+            const packTierPricesCents = Array.isArray(prodMeta.packTiers)
+              ? prodMeta.packTiers
+                  .map(t =>
+                    typeof t?.unitPriceCents === 'number' && t.unitPriceCents > 0
+                      ? t.unitPriceCents
+                      : typeof t?.unitPrice === 'number' && t.unitPrice > 0
+                        ? toCents(t.unitPrice)
+                        : 0
+                  )
+                  .filter(c => c > 0)
+              : [];
             const catalogSellCents = requireCents(prod, 'sellPriceCents', `منتج ${prod.name}`);
             const maxCatalogCents = Math.max(
               catalogSellCents,
               Number(prod.creditPriceCents || 0),
               Number(prod.wholesalePriceCents || 0),
-              Number(prod.semiWholesalePriceCents || 0)
+              Number(prod.semiWholesalePriceCents || 0),
+              ...packTierPricesCents
             );
             let lineSellCents = catalogSellCents;
+            if (item.packBarcode && Array.isArray(prodMeta.packTiers)) {
+              const matchedPack = prodMeta.packTiers.find(t => t && t.barcode === item.packBarcode);
+              if (matchedPack) {
+                const packCents =
+                  typeof matchedPack.unitPriceCents === 'number' && matchedPack.unitPriceCents > 0
+                    ? matchedPack.unitPriceCents
+                    : typeof matchedPack.unitPrice === 'number' && matchedPack.unitPrice > 0
+                      ? toCents(matchedPack.unitPrice)
+                      : 0;
+                if (packCents > 0) lineSellCents = packCents;
+              }
+            }
             if (item.priceCents !== undefined || item.price !== undefined) {
               lineSellCents =
                 item.priceCents !== undefined ? Number(item.priceCents) : toCents(item.price);
@@ -1334,10 +1378,19 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               );
             }
             const lineBuyCents = requireCents(prod, 'buyPriceCents', `منتج ${prod.name}`);
+            const taxRatePct = resolveLineTaxRatePct(prodMeta, taxPolicy);
 
             subtotalCents = addCents(subtotalCents, mulCents(lineSellCents, qty));
             totalCogsCents = addCents(totalCogsCents, mulCents(lineBuyCents, qty));
-            parsedLines.push({ prod, qty, lineSellCents, lineBuyCents, isScaleItem });
+            parsedLines.push({
+              prod,
+              meta: prodMeta,
+              qty,
+              lineSellCents,
+              lineBuyCents,
+              isScaleItem,
+              taxRatePct,
+            });
           }
 
           const discountCents =
@@ -1361,17 +1414,36 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           }
 
           const netBeforeRoundCents = subCents(subtotalCents, discountCents);
-          const settlement = settleTotalCents(netBeforeRoundCents);
-          const refundAmountCents = settlement.settledTotalCents;
-          const ledgerCogsCents = ceilToDinarCents(totalCogsCents);
-
           const lineSubtotals = parsedLines.map(l => mulCents(l.lineSellCents, l.qty));
           const lineDiscounts = allocateDiscountCents(lineSubtotals, discountCents);
           const discountedTotals = lineSubtotals.map((s, i) => subCents(s, lineDiscounts[i]));
+          const exclusiveTaxResult = calculateExclusiveOrderTaxCents(
+            parsedLines.map((l, idx) => ({
+              taxRatePct: l.taxRatePct,
+              discountedLineTotalCents: discountedTotals[idx] ?? 0,
+            })),
+            taxPolicy
+          );
+          const preSettlementRefundCents =
+            taxPolicy.tvaEnabled && taxPolicy.tvaMode === 'exclusive'
+              ? addCents(netBeforeRoundCents, exclusiveTaxResult.addedTaxCents)
+              : netBeforeRoundCents;
+
+          const settlement = settleTotalCents(preSettlementRefundCents);
+          const refundAmountCents = settlement.settledTotalCents;
+          const ledgerCogsCents = ceilToDinarCents(totalCogsCents);
+
           const allocatedRefunds = allocateWholeDinarLineTotals(
             discountedTotals,
             refundAmountCents
           );
+          const taxAmountCents = finalizeOrderTaxCents({
+            realCart: parsedLines.map(l => ({ taxRatePct: l.taxRatePct })),
+            discountedLineTotalsCents: allocatedRefunds,
+            settledTotalCents: refundAmountCents,
+            exclusiveAddedTaxCents: exclusiveTaxResult.addedTaxCents,
+            policy: taxPolicy,
+          });
 
           let refundMethod =
             rawRefundMethod === 'credit' || paymentMethod === 'credit' ? 'credit' : 'cash';
@@ -1448,24 +1520,46 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           });
 
           const refundAmount = fromCents(refundAmountCents);
+          const safeRetTaxCents = Math.max(0, Math.min(refundAmountCents, taxAmountCents));
+          const netSalesReturnCents = subCents(refundAmountCents, safeRetTaxCents);
           const cogsAmount = fromCents(ledgerCogsCents);
           const ledUid = crypto.randomUUID();
           const insertLedger = db.prepare(
             'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
           );
-          const creditAccount = refundMethod === 'credit' ? 'AccountsReceivable' : 'Cash';
+          const creditAccount =
+            refundMethod === 'credit'
+              ? 'AccountsReceivable'
+              : paymentMethod === 'card'
+                ? 'Bank'
+                : 'Cash';
           if (refundAmountCents > 0) {
-            insertLedger.run(
-              `LED-${ledUid}-SR`,
-              nowStr,
-              'SalesRevenue',
-              refundAmount,
-              0,
-              refundAmountCents,
-              0,
-              'إرجاع مبيعات (نقطة البيع)',
-              docId
-            );
+            if (netSalesReturnCents > 0) {
+              insertLedger.run(
+                `LED-${ledUid}-SR`,
+                nowStr,
+                'SalesRevenue',
+                fromCents(netSalesReturnCents),
+                0,
+                netSalesReturnCents,
+                0,
+                'إرجاع مبيعات (نقطة البيع)',
+                docId
+              );
+            }
+            if (safeRetTaxCents > 0) {
+              insertLedger.run(
+                `LED-${ledUid}-TAX`,
+                nowStr,
+                'TaxPayable',
+                fromCents(safeRetTaxCents),
+                0,
+                safeRetTaxCents,
+                0,
+                'عكس ضريبة القيمة المضافة للمرتجع (TVA)',
+                docId
+              );
+            }
             insertLedger.run(
               `LED-${ledUid}-CR`,
               nowStr,
@@ -1519,6 +1613,18 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             source: 'POS Quick Return',
             reason: reason || 'مرتجع سريع من نقطة البيع',
             items: returnDetails,
+            subtotalCents,
+            subtotal: fromCents(subtotalCents),
+            discountCents,
+            tvaEnabled: taxPolicy.tvaEnabled,
+            ...(taxPolicy.tvaEnabled
+              ? {
+                  tvaMode: taxPolicy.tvaMode,
+                  taxPercent: taxPolicy.taxPercent,
+                  taxAmountCents: safeRetTaxCents,
+                  taxAmount: fromCents(safeRetTaxCents),
+                }
+              : {}),
           };
           const returnMetadata = {
             refundMethod,
@@ -1535,6 +1641,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             status: 'posted',
             details: docDetails,
             metadata: returnMetadata,
+            ...(clientDocId && typeof clientDocId === 'string' ? { clientDocId } : {}),
           };
 
           db.prepare(
@@ -1631,7 +1738,16 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
         }
         if (typeof broadcastLiveTicker === 'function') broadcastLiveTicker();
 
-        return res.json({ success: true, document: resultDoc, products: updatedProducts });
+        const idMap =
+          clientDocId && typeof clientDocId === 'string' && clientDocId !== resultDoc.id
+            ? { [clientDocId]: resultDoc.id }
+            : undefined;
+        return res.json({
+          success: true,
+          document: resultDoc,
+          products: updatedProducts,
+          ...(idMap ? { idMap } : {}),
+        });
       } catch (error) {
         if (isStockLedgerError(error)) {
           return res.status(500).json({

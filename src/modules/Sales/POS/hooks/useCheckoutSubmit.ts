@@ -6,7 +6,8 @@ import { calculateCustomerBalancesAfterSale } from '../../../../core/financial/c
 import { calculateCheckout } from '../../../../core/financial/checkoutMath';
 import { updateInventoryAfterSale } from '../../../../core/financial/inventoryMath';
 import { buildLedgerEntries } from '../../../../core/financial/ledgerBuilder';
-import { toCents } from '../../../../core/financial/money';
+import { computeCartPayableSummary } from '../../../../core/financial/taxMath';
+import { fromCents, toCents } from '../../../../core/financial/money';
 import { enqueue } from '../../../../db/outbox';
 import { uuid } from '../../../../lib/uuid';
 import { useStore } from '../../../../store/useStore';
@@ -72,13 +73,15 @@ export function useCheckoutSubmit({
       sendWhatsApp,
       addChangeToCredit,
       redeemPoints = 0,
+      supervisorPin,
     }: {
       sendWhatsApp: boolean;
       addChangeToCredit: boolean;
       redeemPoints?: number;
+      supervisorPin?: string;
     }) => {
       let advancePayment = cartLogic.cashReceived || 0;
-      const cardPaid = cartLogic.cardReceived || 0;
+      const cardPaid = cartLogic.paymentMethod === 'split' ? cartLogic.cardReceived || 0 : 0;
       const totalPaid =
         cartLogic.paymentMethod === 'split' ? advancePayment + cardPaid : advancePayment;
 
@@ -91,15 +94,24 @@ export function useCheckoutSubmit({
         return;
       }
 
+      const isNetReturn = cartLogic.total < 0;
       const safeRedeemPoints =
         cartLogic.total > 0 && !isDebtSettlement && selectedCustomer
           ? Math.max(0, Math.floor(Number(redeemPoints) || 0))
           : 0;
       const redeemDiscountDzd =
         safeRedeemPoints * Math.max(1, Number(loyaltyPolicy?.redeemDzdPerPoint) || 1);
+      const orderSummary = computeCartPayableSummary({
+        cart: cartLogic.cart,
+        globalDiscount: cartLogic.globalDiscount || 0,
+        promoDiscountDzd: cartLogic.total > 0 && !isDebtSettlement ? promoDiscountDzd : 0,
+        redeemDiscountDzd,
+        taxPolicy,
+        isReturnMode: isNetReturn,
+      });
       const netSaleTarget =
         cartLogic.total > 0 && !isDebtSettlement
-          ? Math.max(0, cartLogic.total - Math.max(0, promoDiscountDzd) - redeemDiscountDzd)
+          ? fromCents(orderSummary.settledTotalCents)
           : Math.abs(cartLogic.total);
 
       if (
@@ -129,9 +141,7 @@ export function useCheckoutSubmit({
       }
 
       const now = Date.now();
-      const newDocId = `DOC-${cartLogic.total < 0 ? 'RET' : 'SALE'}-${now}`;
-
-      const isNetReturn = cartLogic.total < 0;
+      const newDocId = `DOC-${isNetReturn ? 'RET' : 'SALE'}-${now}-${uuid().slice(0, 6)}`;
 
       if (
         cartLogic.paymentMethod === 'cash' &&
@@ -175,27 +185,35 @@ export function useCheckoutSubmit({
           ? effectivePaid - mathResult.effectiveTotal
           : mathResult.surplusToCredit;
 
-      const newDoc = {
+      const settledDebtPaid = advancePayment + cardPaid;
+      const newDoc: ErpDocument & { clientDocId?: string } = {
         id: newDocId,
+        clientDocId: newDocId,
         type: isDebtSettlement ? 'payment' : isNetReturn ? 'return' : 'sale',
         date: new Date(now).toISOString(),
-        amount: isDebtSettlement ? advancePayment : finalAmount,
-        amountCents: toCents(isDebtSettlement ? advancePayment : finalAmount),
+        amount: isDebtSettlement ? settledDebtPaid : finalAmount,
+        amountCents: toCents(isDebtSettlement ? settledDebtPaid : finalAmount),
         cashier: cashierName,
-        markupAmount: mathResult.markupAmount,
-        markupAmountCents: toCents(mathResult.markupAmount),
-        markupPct: cartLogic.creditMarkupPct,
+        pendingSync: true,
+        metadata: selectedCustomer ? { customerId: selectedCustomer.id } : {},
         details: isDebtSettlement
           ? []
-          : cartLogic.cart.map((item: CartItem) => {
-              return {
+          : {
+              cart: cartLogic.cart.map((item: CartItem) => ({
                 id: item.id,
                 name: item.name,
                 qty: item.qty,
                 price: item.price || item.sellPrice || 0,
                 cost: item.buyPrice || 0,
-              };
-            }),
+              })),
+              discountCents: orderSummary.totalDiscountCents,
+              ...(orderSummary.totalTaxCents > 0
+                ? {
+                    taxAmountCents: orderSummary.totalTaxCents,
+                    taxAmount: fromCents(orderSummary.totalTaxCents),
+                  }
+                : {}),
+            },
       };
 
       const entries = buildLedgerEntries({
@@ -212,7 +230,11 @@ export function useCheckoutSubmit({
         usedCreditBalance,
         surplusToCredit,
         markupAmount: mathResult.markupAmount,
-      });
+        taxAmount: fromCents(orderSummary.totalTaxCents),
+      }).map(entry => ({
+        ...entry,
+        pendingSync: true,
+      }));
 
       try {
         const idempotencyKey = cartSessionId || crypto.randomUUID();
@@ -221,14 +243,18 @@ export function useCheckoutSubmit({
             endpoint: '/api/returns/quick',
             method: 'POST',
             payload: {
+              clientDocId: newDocId,
               cart: cartLogic.cart.map((i: CartItem) => ({
                 id: i.id,
                 qty: Math.abs(Number(i.qty) || 0),
                 isScale: i.isScale,
                 isWholesale: i.isWholesale,
                 isSemiWholesale: i.isSemiWholesale,
-                isManualPrice: i.isManualPrice,
+                isManualPrice: Boolean(i.isManualPrice),
                 unitType: i.unitType,
+                ...(i.packBarcode
+                  ? { packBarcode: i.packBarcode, packLabel: i.packLabel, packUnits: i.packUnits }
+                  : {}),
                 price: i.price,
                 priceCents: Math.round((i.price || 0) * 100),
               })),
@@ -236,10 +262,11 @@ export function useCheckoutSubmit({
               paymentMethod: cartLogic.paymentMethod,
               customerId: selectedCustomer?.id ?? null,
               idempotencyKey,
-              clientTotal: Math.abs(cartLogic.total),
-              clientTotalCents: Math.round(Math.abs(cartLogic.total) * 100),
+              clientTotal: Math.abs(netSaleTarget),
+              clientTotalCents: toCents(Math.abs(netSaleTarget)),
               globalDiscount: cartLogic.globalDiscount || 0,
-              globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
+              globalDiscountCents: toCents(cartLogic.globalDiscount || 0),
+              ...(supervisorPin ? { supervisorPin } : {}),
             },
             idempotencyKey,
           });
@@ -248,19 +275,30 @@ export function useCheckoutSubmit({
             endpoint: '/api/checkout',
             method: 'POST',
             payload: {
-              cart: cartLogic.cart.map((i: CartItem) => ({
-                id: i.id,
-                qty: i.qty,
-                barcode: i.barcode,
-                isScale: Boolean(i.isScale),
-                isWholesale: i.isWholesale,
-                isSemiWholesale: i.isSemiWholesale,
-                isManualPrice: i.isManualPrice,
-                unitType: i.unitType,
-                price: i.price,
-                priceCents: Math.round((i.price || 0) * 100),
-                ...(i.packLabel ? { packLabel: i.packLabel, packUnits: i.packUnits } : {}),
-              })),
+              clientDocId: newDocId,
+              cart: cartLogic.cart.map((i: CartItem) => {
+                const sendClientPrice = Boolean(
+                  i.isManualPrice || i.isScale || i.barcode === '999999999' || i.packBarcode
+                );
+                return {
+                  id: i.id,
+                  qty: i.qty,
+                  barcode: i.barcode,
+                  isScale: Boolean(i.isScale),
+                  isWholesale: Boolean(i.isWholesale),
+                  isSemiWholesale: Boolean(i.isSemiWholesale),
+                  isManualPrice: Boolean(i.isManualPrice),
+                  unitType: i.unitType,
+                  ...(sendClientPrice
+                    ? {
+                        price: i.price,
+                        priceCents: Math.round((i.price || 0) * 100),
+                      }
+                    : {}),
+                  ...(i.packBarcode ? { packBarcode: i.packBarcode } : {}),
+                  ...(i.packLabel ? { packLabel: i.packLabel, packUnits: i.packUnits } : {}),
+                };
+              }),
               paymentMethod: cartLogic.paymentMethod,
               customerId: selectedCustomer?.id ?? null,
               amountPaid: advancePayment,
@@ -269,10 +307,8 @@ export function useCheckoutSubmit({
               cardPaidCents: Math.round((cardPaid || 0) * 100),
               addChangeToCredit: Boolean(addChangeToCredit && selectedCustomer),
               idempotencyKey,
-              clientTotal: isNetReturn ? Math.abs(cartLogic.total) : netSaleTarget,
-              clientTotalCents: Math.round(
-                (isNetReturn ? Math.abs(cartLogic.total) : netSaleTarget) * 100
-              ),
+              clientTotal: netSaleTarget,
+              clientTotalCents: toCents(netSaleTarget),
               globalDiscount: cartLogic.globalDiscount || 0,
               globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
               ...(safeRedeemPoints > 0 ? { redeemPoints: safeRedeemPoints } : {}),
@@ -288,7 +324,7 @@ export function useCheckoutSubmit({
         const nextProducts = updateInventoryAfterSale(
           products,
           cartLogic.cart,
-          cartLogic.isReturnMode
+          isNetReturn
         ) as Product[];
         const origById = new Map(products.map(orig => [String(orig.id), orig]));
         nextProducts.forEach(nextProd => {
@@ -354,11 +390,8 @@ export function useCheckoutSubmit({
         const receiptTaxRate =
           taxPolicy?.tvaEnabled && (taxPolicy?.taxPercent || 0) > 0 ? taxPolicy.taxPercent : 0;
         const finalCents = toCents(Math.abs(finalAmount));
-        const receiptTaxCents =
-          receiptTaxRate > 0
-            ? Math.round((finalCents - Math.round(finalCents / (1 + receiptTaxRate / 100))) / 100) *
-              100
-            : 0;
+        const receiptTaxCents = orderSummary.totalTaxCents;
+        const receiptDiscountCents = orderSummary.totalDiscountCents;
 
         const receiptData: ReceiptData = {
           invoiceNumber: newDocId,
@@ -367,8 +400,8 @@ export function useCheckoutSubmit({
           customerName: selectedCustomer?.name,
           customerPhone: selectedCustomer?.phone,
           items: receiptItems,
-          subtotalCents: toCents(Math.abs(cartLogic.total) + (cartLogic.globalDiscount || 0)),
-          discountCents: toCents(cartLogic.globalDiscount || 0),
+          subtotalCents: orderSummary.subtotalCents,
+          discountCents: receiptDiscountCents,
           ...(receiptTaxCents > 0 ? { taxCents: receiptTaxCents, taxPercent: receiptTaxRate } : {}),
           totalCents: finalCents,
           payments: {
@@ -433,6 +466,11 @@ export function useCheckoutSubmit({
           notify.error(
             `المخزون غير كافٍ لـ "${apiErr.productName}" — المتوفر: ${apiErr.available}`
           );
+        } else if (
+          apiErr?.code === 'SUPERVISOR_PIN_REQUIRED' ||
+          apiErr?.code === 'INVALID_SUPERVISOR_PIN'
+        ) {
+          notify.error('رمز المشرف (PIN) مطلوب أو غير صحيح لإتمام المرتجع');
         } else {
           notify.error('فشل إتمام العملية. حاول مرة أخرى.');
         }
