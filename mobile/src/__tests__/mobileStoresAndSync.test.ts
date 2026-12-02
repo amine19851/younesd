@@ -431,6 +431,40 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       const errRes = await sendLiveBarcodeScan('613001');
       expect(errRes.ok).toBe(false);
     });
+
+    it('[MOB-03] passes AbortSignal to fetch and fails cleanly when request times out', async () => {
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'tok-timeout',
+        deviceId: 'scanner-timeout',
+      });
+      useInventoryStore.getState().addItem('123456', 2);
+
+      vi.useFakeTimers();
+      try {
+        const mockFetch = vi.fn((_url: string, init?: RequestInit) => {
+          expect(init?.signal).toBeDefined();
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              const abortErr = new Error('The operation was aborted');
+              abortErr.name = 'AbortError';
+              reject(abortErr);
+            });
+          });
+        });
+        vi.stubGlobal('fetch', mockFetch);
+
+        const pushPromise = pushUnsyncedItems();
+        await vi.advanceTimersByTimeAsync(15_001);
+        const result = await pushPromise;
+
+        expect(result.ok).toBe(false);
+        expect(result.error).toContain('Timeout');
+        expect(useInventoryStore.getState().scannedItems[0]?.isSynced).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('useSettingsStore', () => {

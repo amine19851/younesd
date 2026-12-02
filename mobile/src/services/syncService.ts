@@ -1,5 +1,6 @@
 import { useInventoryStore } from '../store/inventoryStore';
 import { useSettingsStore } from '../store/settingsStore';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 
 export type LiveScanResult = {
   ok: boolean;
@@ -37,7 +38,7 @@ export const pushUnsyncedItems = async (): Promise<PushSyncResult> => {
   }
 
   try {
-    const response = await fetch(API_URL, {
+    const response = await fetchWithTimeout(API_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -101,18 +102,22 @@ export const sendLiveBarcodeScan = async (barcode: string): Promise<LiveScanResu
 
   const endpoint = serverUrl.replace(/\/+$/, '') + '/api/mobile/live-scan';
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiToken}`,
-        'x-device-token': apiToken,
+    const response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiToken}`,
+          'x-device-token': apiToken,
+        },
+        body: JSON.stringify({
+          device_id: settings.deviceId || 'device-expo-mobile',
+          barcode: cleanBarcode,
+        }),
       },
-      body: JSON.stringify({
-        device_id: settings.deviceId || 'device-expo-mobile',
-        barcode: cleanBarcode,
-      }),
-    });
+      10_000
+    );
 
     const data = (await response.json().catch(() => null)) as {
       success?: boolean;

@@ -217,11 +217,16 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
         approvedProducts: [],
         staleCount: 0,
         staleIds: [],
+        missingCount: 0,
+        missingIds: [],
+        missingBarcodes: [],
       });
     }
 
     const approvedProductIds = [];
     const staleIds = [];
+    const missingIds = [];
+    const missingBarcodes = [];
     const approvedCountIds = [];
 
     db.transaction(() => {
@@ -255,6 +260,8 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
       for (const countRow of pendingRows) {
         const product = findProductByBarcode(db, countRow.barcode);
         if (!product) {
+          missingIds.push(countRow.id);
+          if (countRow.barcode) missingBarcodes.push(countRow.barcode);
           continue;
         }
 
@@ -448,6 +455,9 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
       approvedProducts: updatedProducts,
       staleCount: staleIds.length,
       staleIds,
+      missingCount: missingIds.length,
+      missingIds,
+      missingBarcodes,
     });
   } catch (error) {
     res.status(500).json({ error: error.message });

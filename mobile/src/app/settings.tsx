@@ -15,6 +15,7 @@ import { getMobilePalette } from '@/constants/theme';
 import { useSettingsStore } from '../store/settingsStore';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 
 export default function SettingsScreen() {
   const scheme = useColorScheme();
@@ -69,21 +70,27 @@ export default function SettingsScreen() {
         return;
       }
       setStatus('جاري فحص الاتصال...');
-      const res = await fetch(targetUrl + '/api/mobile/health', {
-        headers: targetToken
-          ? {
-              Authorization: `Bearer ${targetToken}`,
-              'x-device-token': targetToken,
-            }
-          : undefined,
-      });
+      const res = await fetchWithTimeout(
+        targetUrl + '/api/mobile/health',
+        {
+          headers: targetToken
+            ? {
+                Authorization: `Bearer ${targetToken}`,
+                'x-device-token': targetToken,
+              }
+            : undefined,
+        },
+        8_000
+      );
       if (res.ok) {
         setStatus('✅ نجاح: الاتصال بالخادم سليم ومصادق');
       } else {
         setStatus(`❌ فشل: الخادم رد بالرمز (${res.status})`);
       }
-    } catch {
-      setStatus('❌ خطأ: تعذر الوصول إلى الخادم عبر الشبكة');
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message.includes('Timeout') ? ' (انتهت المهلة)' : '';
+      setStatus(`❌ خطأ: تعذر الوصول إلى الخادم عبر الشبكة${reason}`);
     }
   };
 

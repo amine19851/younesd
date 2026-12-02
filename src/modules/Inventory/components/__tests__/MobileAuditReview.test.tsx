@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MobileAuditReview } from '../MobileAuditReview';
 import { MobileAPI } from '../../../../api/client';
+import { notify } from '../../../../shared/notify';
 
 vi.mock('../../../../api/client', () => ({
   getApiBase: () => 'http://localhost:3000',
@@ -244,6 +245,31 @@ describe('MobileAuditReview UI Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /اعتماد الكل/i }));
     await waitFor(() => {
       expect(MobileAPI.bulkApproveCounts).toHaveBeenCalledWith({ ids: [101, 102, 103] });
+    });
+  });
+
+  it('[STOCK-02] warns user when bulkApproveCounts reports missingCount > 0', async () => {
+    vi.mocked(MobileAPI.bulkApproveCounts).mockResolvedValueOnce({
+      success: true,
+      approvedCount: 2,
+      approvedProducts: [],
+      staleCount: 0,
+      missingCount: 1,
+      missingIds: [102],
+      missingBarcodes: ['613999000222'],
+    });
+
+    render(<MobileAuditReview lang="ar" />);
+    await waitFor(() => {
+      expect(screen.getByText('حليب معقم 1 لتر')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /اعتماد الكل/i }));
+    await waitFor(() => {
+      expect(MobileAPI.bulkApproveCounts).toHaveBeenCalled();
+      expect(notify.warning).toHaveBeenCalledWith(
+        expect.stringContaining('لعدم مطابقة الباركود لأي منتج')
+      );
     });
   });
 });

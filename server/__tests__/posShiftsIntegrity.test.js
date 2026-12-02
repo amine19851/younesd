@@ -237,7 +237,7 @@ describe('POS & Shifts Backend Integrity & Reconciliation (Phase 1)', () => {
     expect(diffRow.debitCents).toBe(50000); // debit for shortage
     expect(diffRow.creditCents).toBe(0);
 
-    const cashAdjustRow = overShortLedger.find(r => r.account === 'cash');
+    const cashAdjustRow = overShortLedger.find(r => r.account === 'Cash');
     expect(cashAdjustRow.creditCents).toBe(50000); // credit cash to reduce to actual
 
     // Second close call (idempotent no-op)

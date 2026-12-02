@@ -86,6 +86,14 @@ describe('money.ts - Integer Cent Math', () => {
     expect(toCents('-2.67')).toBe(-267); // "-2.67" -> -267 cents
     expect(toCents('0.5')).toBe(50); // "0.5" -> 50 cents
     expect(toCents('100')).toBe(10000); // "100" -> 10000 cents
+    expect(toCents('100.059')).toBe(10006); // rounds >2 decimals like numeric path
+    expect(toCents('2.675')).toBe(268);
+    expect(toCents('-2.675')).toBe(-268);
+    expect(toCents('99.995')).toBe(10000);
+    expect(toCents('.5')).toBe(50);
+    expect(() => toCents('100abc')).toThrow('toCents: bad string');
+    expect(() => toCents('')).toThrow('toCents: bad string');
+    expect(() => toCents('1.2.3')).toThrow('toCents: bad string');
   });
 
   it('formats correctly for ar and fr', () => {

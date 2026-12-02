@@ -7,6 +7,7 @@ import {
   type MobileResolvedBarcode,
   type MobileScaleOptions,
 } from '../utils/scaleBarcode';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout';
 
 export type CatalogProduct = MobileCatalogProductLike;
 
@@ -121,7 +122,7 @@ export const useCatalogStore = create<CatalogState>()(
               }
             }
             const endpoint = `${baseUrl}/api/mobile/pull?${params.toString()}`;
-            const res = await fetch(endpoint, { method: 'GET', headers: authHeaders });
+            const res = await fetchWithTimeout(endpoint, { method: 'GET', headers: authHeaders }, 20_000);
 
             if (!res.ok) {
               set({ isLoading: false });

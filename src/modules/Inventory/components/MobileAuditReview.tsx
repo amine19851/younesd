@@ -191,9 +191,18 @@ export function MobileAuditReview({ lang = 'ar' }: { lang?: 'ar' | 'fr' }) {
             await db.products.bulkPut(bulkRes.approvedProducts);
             await useStore.getState().updateProductsDelta(bulkRes.approvedProducts);
           }
-          if ((bulkRes.staleCount ?? 0) > 0) {
+          const staleSkipped = bulkRes.staleCount ?? 0;
+          const missingSkipped = bulkRes.missingCount ?? 0;
+          if (staleSkipped > 0 || missingSkipped > 0) {
+            const reasons: string[] = [];
+            if (staleSkipped > 0) {
+              reasons.push(`${staleSkipped} لوجود حركات مخزون بعد وقت الجرد`);
+            }
+            if (missingSkipped > 0) {
+              reasons.push(`${missingSkipped} لعدم مطابقة الباركود لأي منتج`);
+            }
             (notify.warning ?? notify.info)(
-              `تم اعتماد ${bulkRes.approvedCount} من أصل ${eligible.length} قراءة؛ تعذّر اعتماد ${bulkRes.staleCount} قراءة لوجود حركات مخزون بعد وقت الجرد`
+              `تم اعتماد ${bulkRes.approvedCount} من أصل ${eligible.length} قراءة؛ تعذّر اعتماد (${reasons.join('، ')})`
             );
           } else {
             notify.success(

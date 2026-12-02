@@ -713,6 +713,9 @@ export const MobileAPI = {
       approvedProducts: Product[];
       staleCount?: number;
       staleIds?: (number | string)[];
+      missingCount?: number;
+      missingIds?: (number | string)[];
+      missingBarcodes?: string[];
     }>('/api/mobile/counts/bulk-approve', {
       method: 'POST',
       body: JSON.stringify(body),

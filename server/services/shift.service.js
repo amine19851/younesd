@@ -312,7 +312,7 @@ function closeShift(db, actor, shiftId, openingFloatCents, actualCashCents, opts
             description: `Cash ${differenceCents > 0 ? 'over' : 'short'} at shift close by ${actor.fullName}`,
           },
           {
-            account: 'cash',
+            account: 'Cash',
             debitCents: differenceCents > 0 ? differenceCents : 0,
             creditCents: differenceCents < 0 ? -differenceCents : 0,
             documentRef: `SHIFT-${shiftId}`,
