@@ -8,6 +8,7 @@ const { idem } = require('../services/idempotencyService');
 const { extractIdempotencyKey } = require('../idempotency');
 const { io } = require('./ioShim');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
+const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
 const { fromCents, toCents, addCents, mulCents } = require('../money');
@@ -869,7 +870,16 @@ router.post(
 
     try {
       const invoiceId = String(req.params.id);
-      const { allocatedAmount, newPaidAmount, newStatus } = req.body || {};
+      const { allocatedAmount, newPaidAmount } = req.body || {};
+
+      if (
+        rejectNonWholeDinars(res, {
+          allocatedAmount,
+          newPaidAmount,
+        })
+      ) {
+        return;
+      }
 
       let updatedInvoice = null;
       db.transaction(() => {
@@ -879,14 +889,47 @@ router.post(
           err.statusCode = 404;
           throw err;
         }
-        const nextPaidCents =
-          newPaidAmount !== undefined
-            ? toCents(Number(newPaidAmount) || 0)
-            : (existing.paidAmountCents || 0) + toCents(Number(allocatedAmount) || 0);
-        const nextDueCents = Math.max(0, (existing.totalAmountCents || 0) - nextPaidCents);
+        if (existing.status === 'cancelled' || existing.status === 'ملغاة') {
+          const err = new Error('لا يمكن تسجيل دفعة على فاتورة مورد ملغاة');
+          err.statusCode = 409;
+          err.code = 'INVOICE_CANCELLED';
+          throw err;
+        }
+
+        const totalAmountCents = existing.totalAmountCents || 0;
+        const currentPaidCents = existing.paidAmountCents || 0;
+        let nextPaidCents;
+
+        if (newPaidAmount !== undefined && newPaidAmount !== null) {
+          const parsedNewPaid = Number(newPaidAmount);
+          if (!Number.isFinite(parsedNewPaid) || parsedNewPaid < 0) {
+            const err = new Error('قيمة المبلغ المدفوع غير صالحة');
+            err.statusCode = 400;
+            err.code = 'INVALID_AMOUNT';
+            throw err;
+          }
+          nextPaidCents = toCents(parsedNewPaid);
+        } else {
+          const parsedAllocated = Number(allocatedAmount);
+          if (!Number.isFinite(parsedAllocated) || parsedAllocated <= 0) {
+            const err = new Error('المبلغ المخصص للسداد يجب أن يكون أكبر من الصفر');
+            err.statusCode = 400;
+            err.code = 'INVALID_AMOUNT';
+            throw err;
+          }
+          nextPaidCents = currentPaidCents + toCents(parsedAllocated);
+        }
+
+        if (nextPaidCents < 0 || nextPaidCents > totalAmountCents) {
+          const err = new Error('إجمالي المبلغ المسدد يتجاوز القيمة الإجمالية لفاتورة المورد');
+          err.statusCode = 400;
+          err.code = 'ALLOCATION_EXCEEDS_INVOICE_TOTAL';
+          throw err;
+        }
+
+        const nextDueCents = Math.max(0, totalAmountCents - nextPaidCents);
         const resolvedStatus =
-          newStatus ||
-          (nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة');
+          nextDueCents === 0 ? 'مدفوعة' : nextPaidCents > 0 ? 'دفع جزئي' : 'غير مدفوعة';
 
         db.prepare(
           `UPDATE supplier_invoices
@@ -910,8 +953,19 @@ router.post(
       io.emit('supplier_invoices_updated', { invoice: updatedInvoice });
       return res.json({ success: true, invoice: updatedInvoice });
     } catch (err) {
-      if (err.statusCode === 404) {
-        return res.status(404).json({ success: false, error: 'فاتورة المورد غير موجودة' });
+      if (String(err.code || '').startsWith('SQLITE_CONSTRAINT') && idempotencyKey) {
+        const again = idem.findOp(idempotencyKey);
+        if (again) {
+          return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+        }
+      }
+      if (err.statusCode) {
+        return res.status(err.statusCode).json({
+          success: false,
+          code: err.code || 'VALIDATION_ERROR',
+          error:
+            err.message === 'SUPPLIER_INVOICE_NOT_FOUND' ? 'فاتورة المورد غير موجودة' : err.message,
+        });
       }
       return res.status(500).json({ success: false, error: err.message });
     }

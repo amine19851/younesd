@@ -12,9 +12,9 @@ const AUTH_TAG_LEN = 16;
 const HEADER_LEN = MAGIC_HEADER.length + SALT_LEN + IV_LEN; // 34 bytes
 const MIN_ENCRYPTED_SIZE = HEADER_LEN + AUTH_TAG_LEN;
 
-async function deriveBackupKey(passphrase, salt) {
-  if (typeof passphrase !== 'string' || passphrase.length < 4) {
-    const err = new Error('كلمة مرور تشفير النسخة الاحتياطية يجب أن لا تقل عن 4 أحرف');
+async function deriveBackupKey(passphrase, salt, minLength = 8) {
+  if (typeof passphrase !== 'string' || passphrase.length < minLength) {
+    const err = new Error(`كلمة مرور تشفير النسخة الاحتياطية يجب أن لا تقل عن ${minLength} أحرف`);
     err.code = 'INVALID_BACKUP_PASSPHRASE';
     throw err;
   }
@@ -42,7 +42,7 @@ async function isEncryptedBackupFile(filePath) {
 async function encryptBackupFile(srcPlainPath, destEncryptedPath, passphrase) {
   const salt = crypto.randomBytes(SALT_LEN);
   const iv = crypto.randomBytes(IV_LEN);
-  const key = await deriveBackupKey(passphrase, salt);
+  const key = await deriveBackupKey(passphrase, salt, 8);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
 
   const writeStream = fs.createWriteStream(destEncryptedPath);
@@ -100,7 +100,8 @@ async function decryptBackupFile(srcEncryptedPath, destPlainPath, passphrase) {
 
   const salt = headerBuf.subarray(6, 6 + SALT_LEN);
   const iv = headerBuf.subarray(6 + SALT_LEN, HEADER_LEN);
-  const key = await deriveBackupKey(passphrase, salt);
+  // Keep 4-char compatibility when decrypting historical encrypted backups
+  const key = await deriveBackupKey(passphrase, salt, 4);
   const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(authTag);
 

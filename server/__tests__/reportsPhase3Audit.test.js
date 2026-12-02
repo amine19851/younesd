@@ -332,5 +332,63 @@ describe('Phase 3 Audit & Enhancement Regression Suite (Server)', () => {
       expect(okRes.body.movements.length).toBe(1);
       expect(okRes.body.movements[0].valuation_rate).toBe(80);
     });
+
+    it('GET /api/reports/top-products strips TVA consistently with summary and handles malformed metadata & free returns', async () => {
+      dbMod.db
+        .prepare(
+          `INSERT INTO documents (id, type, date, amount, amountCents, status, details, metadata)
+           VALUES
+             ('DOC-TVA-1', 'sale', '2026-11-27 10:00', 1290, 129000, 'posted', ?, 'not-valid-json'),
+             ('DOC-TVA-RET', 'return', '2026-11-27 12:00', 0, 0, 'completed', ?, 'not-valid-json')`
+        )
+        .run(
+          JSON.stringify({
+            taxAmountCents: 19000,
+            cart: [
+              {
+                id: 10,
+                name: 'جهاز خاضع للضريبة',
+                qty: 1,
+                priceCents: 119000,
+                costCents: 80000,
+                taxRatePct: 19,
+                effectiveLineTotalCents: 119000,
+              },
+              {
+                id: 11,
+                name: 'حليب معفى مجاني',
+                qty: 1,
+                priceCents: 10000,
+                costCents: 7000,
+                taxRatePct: 0,
+                effectiveLineTotalCents: 10000,
+              },
+            ],
+          }),
+          JSON.stringify({
+            items: [
+              {
+                productId: 11,
+                name: 'حليب معفى مجاني',
+                returnQty: 1,
+                priceCents: 10000,
+                costCents: 7000,
+                lineRefundCents: 0,
+                lineCogsCents: 0,
+              },
+            ],
+          })
+        );
+
+      const topRes = await request(app).get(
+        '/api/reports/top-products?from=2026-11-27&to=2026-11-27&sortBy=revenue'
+      );
+      expect(topRes.status).toBe(200);
+      const taxedItem = topRes.body.items.find(i => Number(i.id) === 10);
+      expect(taxedItem).toBeDefined();
+      // 1190 TTC minus 190 TVA = 1000 HT revenue; profit = 1000 - 800 = 200 (matches profitService!)
+      expect(taxedItem.revenue).toBe(1000);
+      expect(taxedItem.profit).toBe(200);
+    });
   });
 });

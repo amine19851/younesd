@@ -219,5 +219,58 @@ describe('PrinterService', () => {
     expect(bytes).toContain(0x1d);
     expect(bytes).toContain(0x76);
     expect(bytes).toContain(0x30);
+    // Without cash payment, drawer kick (ESC p = 0x1b, 0x70) must NOT be emitted
+    expect(bytes[2] === 0x1b && bytes[3] === 0x70).toBe(false);
+  });
+
+  it('renderReceiptRaster emits drawer kick only on cash payment and renders TVA tax lines', () => {
+    const fillTextCalls: string[] = [];
+    const mockCtx = {
+      fillStyle: '',
+      fillRect: vi.fn(),
+      textBaseline: '',
+      direction: '',
+      textAlign: '',
+      font: '',
+      fillText: vi.fn((txt: string) => fillTextCalls.push(txt)),
+      strokeRect: vi.fn(),
+      strokeStyle: '',
+      lineWidth: 0,
+      setLineDash: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      getImageData: vi.fn().mockReturnValue({
+        data: new Uint8ClampedArray(576 * 100 * 4),
+        width: 576,
+        height: 100,
+      }),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx as never);
+
+    const cashBuilder = printerService.renderReceiptRaster(
+      {
+        ...dummyReceipt,
+        taxCents: 1900,
+        taxPercent: 19,
+        payments: { cashCents: 11900 },
+      },
+      { paperSize: '80mm', currency: 'د.ج', autoOpenDrawer: true }
+    );
+    const cashBytes = cashBuilder!.build();
+    expect(cashBytes[2]).toBe(0x1b);
+    expect(cashBytes[3]).toBe(0x70);
+    expect(fillTextCalls.some(t => t.includes('الضريبة (19%)'))).toBe(true);
+
+    const cardBuilder = printerService.renderReceiptRaster(
+      {
+        ...dummyReceipt,
+        payments: { cardCents: 10000 },
+      },
+      { paperSize: '80mm', currency: 'د.ج', autoOpenDrawer: true }
+    );
+    const cardBytes = cardBuilder!.build();
+    expect(cardBytes[2] === 0x1b && cardBytes[3] === 0x70).toBe(false);
   });
 });

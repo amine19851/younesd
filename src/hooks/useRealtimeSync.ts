@@ -122,7 +122,84 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
     const isCashierOnly = userRole === 'cashier';
     const isAdminOnly = userRole === 'admin';
     let lastSyncCursor = '';
+    let hasBootstrappedSession = false;
     let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const runDeltaSyncCatchup = async (headers: HeadersInit) => {
+      if (!lastSyncCursor) return;
+      const baseUrl = getApiBase();
+      const [prodDelta, suppDelta, custDelta, docDelta, ledDelta] = await Promise.all([
+        fetchSyncResourcePages<Product>(
+          baseUrl,
+          '/api/sync/products',
+          lastSyncCursor,
+          headers,
+          'products'
+        ),
+        !isCashierOnly
+          ? fetchSyncResourcePages<Supplier>(
+              baseUrl,
+              '/api/sync/suppliers',
+              lastSyncCursor,
+              headers,
+              'suppliers'
+            )
+          : Promise.resolve(null),
+        fetchSyncResourcePages<Customer>(
+          baseUrl,
+          '/api/sync/customers',
+          lastSyncCursor,
+          headers,
+          'customers'
+        ),
+        !isCashierOnly
+          ? fetchSyncResourcePages<ErpDocument>(
+              baseUrl,
+              '/api/sync/documents',
+              lastSyncCursor,
+              headers,
+              'documents'
+            )
+          : Promise.resolve(null),
+        isAdminOnly
+          ? fetchSyncResourcePages<LedgerEntry>(
+              baseUrl,
+              '/api/sync/ledger',
+              lastSyncCursor,
+              headers,
+              'ledger'
+            )
+          : Promise.resolve(null),
+      ]);
+      if (prodDelta.items.length > 0 || prodDelta.deletedIds.length > 0) {
+        await updateProductsDelta(prodDelta.items, prodDelta.deletedIds);
+      }
+      const latestServerTime = [
+        prodDelta.serverTime,
+        suppDelta?.serverTime,
+        custDelta.serverTime,
+        docDelta?.serverTime,
+        ledDelta?.serverTime,
+      ]
+        .filter((t): t is string => Boolean(t && typeof t === 'string'))
+        .sort()
+        .pop();
+      if (latestServerTime) {
+        lastSyncCursor = latestServerTime;
+      }
+      if (suppDelta && (suppDelta.items.length > 0 || suppDelta.deletedIds.length > 0)) {
+        await mergeSuppliersDelta(suppDelta.items, suppDelta.deletedIds);
+      }
+      if (custDelta.items.length > 0 || custDelta.deletedIds.length > 0) {
+        await mergeCustomersDelta(custDelta.items, custDelta.deletedIds);
+      }
+      if (docDelta && docDelta.items.length > 0) {
+        await mergeDocumentsDelta(docDelta.items);
+      }
+      if (ledDelta && ledDelta.items.length > 0) {
+        await mergeLedgerDelta(ledDelta.items);
+      }
+    };
 
     const scheduleSyncTrigger = () => {
       if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
@@ -147,21 +224,26 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         const token = getApiToken();
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
 
-        let healthServerTime: string | undefined;
-        const healthRes = await fetch(getApiBase() + '/api/health', {
-          headers,
-          credentials: 'include',
-        }).catch(() => null);
-        if (healthRes && healthRes.ok) {
-          const hData = (await healthRes.json().catch(() => null)) as {
-            serverTime?: string;
-          } | null;
-          if (hData?.serverTime) healthServerTime = hData.serverTime;
+        if (lastSyncCursor) {
+          await runDeltaSyncCatchup(headers);
+        } else {
+          let healthServerTime: string | undefined;
+          const healthRes = await fetch(getApiBase() + '/api/health', {
+            headers,
+            credentials: 'include',
+          }).catch(() => null);
+          if (healthRes && healthRes.ok) {
+            const hData = (await healthRes.json().catch(() => null)) as {
+              serverTime?: string;
+            } | null;
+            if (hData?.serverTime) healthServerTime = hData.serverTime;
+          }
+          lastSyncCursor =
+            healthServerTime || new Date().toISOString().replace('T', ' ').substring(0, 19);
         }
-        lastSyncCursor =
-          healthServerTime || new Date().toISOString().replace('T', ' ').substring(0, 19);
 
-        if (isCashierOnly) return;
+        if (isCashierOnly || hasBootstrappedSession) return;
+        hasBootstrappedSession = true;
 
         const [assetsRes, loansRes, expRes, tplRes, suppRes, poRes, invRes] = await Promise.all([
           fetch(getApiBase() + '/api/assets', { headers, credentials: 'include' }),
@@ -226,76 +308,7 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
 
         if (lastSyncCursor) {
-          const baseUrl = getApiBase();
-          const [prodDelta, suppDelta, custDelta, docDelta, ledDelta] = await Promise.all([
-            fetchSyncResourcePages<Product>(
-              baseUrl,
-              '/api/sync/products',
-              lastSyncCursor,
-              headers,
-              'products'
-            ),
-            !isCashierOnly
-              ? fetchSyncResourcePages<Supplier>(
-                  baseUrl,
-                  '/api/sync/suppliers',
-                  lastSyncCursor,
-                  headers,
-                  'suppliers'
-                )
-              : Promise.resolve(null),
-            fetchSyncResourcePages<Customer>(
-              baseUrl,
-              '/api/sync/customers',
-              lastSyncCursor,
-              headers,
-              'customers'
-            ),
-            !isCashierOnly
-              ? fetchSyncResourcePages<ErpDocument>(
-                  baseUrl,
-                  '/api/sync/documents',
-                  lastSyncCursor,
-                  headers,
-                  'documents'
-                )
-              : Promise.resolve(null),
-            isAdminOnly
-              ? fetchSyncResourcePages<LedgerEntry>(
-                  baseUrl,
-                  '/api/sync/ledger',
-                  lastSyncCursor,
-                  headers,
-                  'ledger'
-                )
-              : Promise.resolve(null),
-          ]);
-          if (prodDelta.items.length > 0 || prodDelta.deletedIds.length > 0) {
-            await updateProductsDelta(prodDelta.items, prodDelta.deletedIds);
-          }
-          const latestServerTime = [
-            prodDelta.serverTime,
-            suppDelta?.serverTime,
-            custDelta.serverTime,
-            docDelta?.serverTime,
-            ledDelta?.serverTime,
-          ]
-            .filter((t): t is string => Boolean(t && typeof t === 'string'))
-            .sort()
-            .pop();
-          if (latestServerTime) lastSyncCursor = latestServerTime;
-          if (suppDelta && (suppDelta.items.length > 0 || suppDelta.deletedIds.length > 0)) {
-            await mergeSuppliersDelta(suppDelta.items, suppDelta.deletedIds);
-          }
-          if (custDelta.items.length > 0 || custDelta.deletedIds.length > 0) {
-            await mergeCustomersDelta(custDelta.items, custDelta.deletedIds);
-          }
-          if (docDelta && docDelta.items.length > 0) {
-            await mergeDocumentsDelta(docDelta.items);
-          }
-          if (ledDelta && ledDelta.items.length > 0) {
-            await mergeLedgerDelta(ledDelta.items);
-          }
+          await runDeltaSyncCatchup(headers);
         } else {
           const [healthRes, prodRes, suppRes, custRes, docRes] = await Promise.all([
             fetch(getApiBase() + '/api/health', { headers, credentials: 'include' }).catch(

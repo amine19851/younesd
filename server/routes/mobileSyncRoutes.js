@@ -3,8 +3,10 @@ const crypto = require('crypto');
 const router = express.Router();
 const { db } = require('../db');
 const { requireRole } = require('../middleware/auth');
+const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { hasTable, hasColumn } = require('../services/inventoryAdjustmentLedger');
 const { findProductByBarcode, detectStaleMobileCount } = require('../services/mobileCountService');
+const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService');
 const { getNowAlgiersStamp } = require('../utils/time');
 
 /**
@@ -189,7 +191,7 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
 });
 
 // POST /api/mobile/counts/bulk-approve — approve multiple pending counts in one atomic transaction
-router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) => {
+router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
   try {
     const forceApprove = req.body?.force === true;
     const requestedIds = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : null;
@@ -235,7 +237,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
       );
 
       const updateProductStmt = db.prepare(
-        'UPDATE products SET shopStock = ?, status = ? WHERE id = ?'
+        "UPDATE products SET shopStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
       );
 
       const insertAdjustmentStmt = hasTable(db, 'inventory_adjustments')
@@ -281,6 +283,15 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), (req, res) 
         const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
 
         updateProductStmt.run(countRow.counted_quantity, newStatus, product.id);
+
+        if (diff > 0) {
+          restoreBatchFEFO(db, product.id, diff, [], { location: 'shop' });
+        } else if (diff < 0) {
+          deductBatchFEFO(db, product.id, Math.abs(diff), {
+            allowExpired: true,
+            location: 'shop',
+          });
+        }
 
         if (diff !== 0) {
           const valuationRateCents =
@@ -508,11 +519,18 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
       const nextTotal = countRow.counted_quantity + oldWarehouse;
       const minThreshold = product.minStock != null && product.minStock > 0 ? product.minStock : 10;
       const newStatus = nextTotal === 0 ? 'out' : nextTotal <= minThreshold ? 'low' : 'good';
-      db.prepare('UPDATE products SET shopStock = ?, status = ? WHERE id = ?').run(
-        countRow.counted_quantity,
-        newStatus,
-        product.id
-      );
+      db.prepare(
+        "UPDATE products SET shopStock = ?, status = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(countRow.counted_quantity, newStatus, product.id);
+
+      if (diff > 0) {
+        restoreBatchFEFO(db, product.id, diff, [], { location: 'shop' });
+      } else if (diff < 0) {
+        deductBatchFEFO(db, product.id, Math.abs(diff), {
+          allowExpired: true,
+          location: 'shop',
+        });
+      }
 
       // Record inventory adjustment in stock_ledger, inventory_adjustments, and ledger if there is a difference
       if (diff !== 0) {

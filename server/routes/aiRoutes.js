@@ -15,6 +15,7 @@ const {
   safeParseAiJson,
 } = require('../services/aiService');
 const { uploadsDir } = require('../config/paths');
+const { getAlgiersDate } = require('../services/profitService');
 const ocrService = require('../services/ocrService');
 const {
   createAiImageRouter,
@@ -678,7 +679,8 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
 
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const thirtyStr = thirtyDaysAgo.toISOString().substring(0, 10);
+    const thirtyStr =
+      getAlgiersDate(thirtyDaysAgo.toISOString()) || thirtyDaysAgo.toISOString().substring(0, 10);
 
     const ledger = db
       .prepare('SELECT voucher_type, voucher_ref FROM stock_ledger WHERE posting_date >= ?')
@@ -695,7 +697,7 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
         `SELECT name, shopStock, warehouseStock, minStock
          FROM products
          WHERE (status IS NULL OR (status != 'deleted' AND status != 'archived'))
-           AND (metadata IS NULL OR COALESCE(json_extract(metadata, '$.isComposite'), 0) NOT IN (1, 'true'))
+           AND COALESCE(CASE WHEN json_valid(metadata) = 1 THEN json_extract(metadata, '$.isComposite') END, 0) NOT IN (1, 'true')
            AND (COALESCE(shopStock, 0) + COALESCE(warehouseStock, 0)) <= CASE
              WHEN minStock IS NOT NULL AND minStock > 0 THEN minStock
              ELSE 10
@@ -708,6 +710,9 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
       db
         .prepare('SELECT SUM(currentDebtCents) as d FROM customers WHERE currentDebtCents > 0')
         .get()?.d || 0;
+    const suppliersDebt =
+      db.prepare('SELECT SUM(balanceCents) as d FROM suppliers WHERE balanceCents > 0').get()?.d ||
+      0;
     const suppliersCredit =
       db.prepare('SELECT SUM(balanceCents) as c FROM suppliers WHERE balanceCents < 0').get()?.c ||
       0;
@@ -719,6 +724,7 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
       lowStockItems: lowStock,
       financials: {
         customersDebtDZD: customersDebt / 100,
+        suppliersDebtDZD: suppliersDebt / 100,
         suppliersCreditDZD: Math.abs(suppliersCredit / 100),
       },
     };

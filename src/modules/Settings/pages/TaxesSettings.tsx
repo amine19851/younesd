@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useStore } from '../../../store/useStore';
 import {
   Percent,
@@ -32,15 +32,33 @@ export default function TaxesSettings() {
   const canEdit = !currentUser?.role?.name || currentUser.role.name === 'admin';
 
   const [isSaving, setIsSaving] = useState(false);
-  const [form, setForm] = useState({
-    currency: (settings.currency as string) || 'د.ج',
-    taxPercent: String(settings.taxPercent ?? 0),
-    tvaEnabled: Boolean(settings.tvaEnabled),
-    tvaMode: (settings.tvaMode === 'exclusive' ? 'exclusive' : 'inclusive') as
-      'inclusive' | 'exclusive',
-    creditMarkupPct: String(settings.creditMarkupPct ?? 5),
-    invoiceFooter: (settings.invoiceFooter as string) || '',
-  });
+  const storeForm = useMemo(
+    () => ({
+      currency: (settings.currency as string) || 'د.ج',
+      taxPercent: String(settings.taxPercent ?? 0),
+      tvaEnabled: Boolean(settings.tvaEnabled),
+      tvaMode: (settings.tvaMode === 'exclusive' ? 'exclusive' : 'inclusive') as
+        'inclusive' | 'exclusive',
+      creditMarkupPct: String(settings.creditMarkupPct ?? 5),
+      invoiceFooter: (settings.invoiceFooter as string) || '',
+    }),
+    [
+      settings.currency,
+      settings.taxPercent,
+      settings.tvaEnabled,
+      settings.tvaMode,
+      settings.creditMarkupPct,
+      settings.invoiceFooter,
+    ]
+  );
+  const [formDraft, setFormDraft] = useState<typeof storeForm | null>(null);
+  const form = formDraft ?? storeForm;
+  const setForm = (updater: React.SetStateAction<typeof storeForm>) => {
+    setFormDraft(prev => {
+      const current = prev ?? storeForm;
+      return typeof updater === 'function' ? updater(current) : updater;
+    });
+  };
 
   const [errors, setErrors] = useState<{
     creditMarkupPct?: string;
@@ -87,17 +105,10 @@ export default function TaxesSettings() {
       invoiceFooter: form.invoiceFooter,
     });
 
+    // Sync with hydrated store settings (reverts on failure or adopts persisted state on success)
+    setFormDraft(null);
     if (!res.success) {
-      // Revert to store settings on failure
-      setForm({
-        currency: (settings.currency as string) || 'د.ج',
-        taxPercent: String(settings.taxPercent ?? 0),
-        tvaEnabled: Boolean(settings.tvaEnabled),
-        tvaMode: (settings.tvaMode === 'exclusive' ? 'exclusive' : 'inclusive') as
-          'inclusive' | 'exclusive',
-        creditMarkupPct: String(settings.creditMarkupPct ?? 5),
-        invoiceFooter: (settings.invoiceFooter as string) || '',
-      });
+      setErrors({});
     }
     setIsSaving(false);
   };

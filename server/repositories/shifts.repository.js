@@ -109,7 +109,8 @@ class ShiftsRepository {
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
-           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
+           AND json_valid(d.metadata) = 1
+           AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -122,7 +123,8 @@ class ShiftsRepository {
       .prepare(
         `SELECT COALESCE(SUM(COALESCE(amountCents, ROUND(amount*100))), 0) as total FROM documents
          WHERE type = 'sale' AND status = 'posted'
-           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND json_valid(metadata) = 1
+           AND COALESCE(json_extract(metadata, '$.isVoided'), 0) != 1
            AND json_extract(metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -147,7 +149,7 @@ class ShiftsRepository {
   countSalesForShift(shiftId) {
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) as n FROM documents WHERE type='sale' AND status='posted' AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1) AND json_extract(metadata,'$.shiftId') = ?`
+        `SELECT COUNT(*) as n FROM documents WHERE type='sale' AND status='posted' AND json_valid(metadata) = 1 AND COALESCE(json_extract(metadata, '$.isVoided'), 0) != 1 AND json_extract(metadata,'$.shiftId') = ?`
       )
       .get(shiftId);
     return row.n;
@@ -186,7 +188,8 @@ class ShiftsRepository {
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'sale'
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
-           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
+           AND json_valid(d.metadata) = 1
+           AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -200,9 +203,10 @@ class ShiftsRepository {
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'payment'
+           AND json_valid(d.metadata) = 1
            AND json_extract(d.metadata, '$.customerId') IS NOT NULL
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
-           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
+           AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -221,9 +225,10 @@ class ShiftsRepository {
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'payment'
+           AND json_valid(d.metadata) = 1
            AND json_extract(d.metadata, '$.supplierId') IS NOT NULL
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
-           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
+           AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -237,10 +242,11 @@ class ShiftsRepository {
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND (d.type = 'cashflow' OR d.type = 'expense')
+           AND json_valid(d.metadata) = 1
            AND (json_extract(d.metadata, '$.supplierId') IS NULL)
            AND COALESCE(l.creditCents, ROUND(l.credit*100)) > 0
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
-           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
+           AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
            AND NOT EXISTS (
              SELECT 1 FROM ledger l2
              WHERE l2.documentRef = d.id
@@ -262,9 +268,10 @@ class ShiftsRepository {
          JOIN documents d ON d.id = l.documentRef
          WHERE LOWER(l.account) = 'cash'
            AND d.type = 'return'
+           AND json_valid(d.metadata) = 1
            AND json_extract(d.metadata, '$.supplierId') IS NULL
            AND d.status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
-           AND (json_extract(d.metadata, '$.isVoided') IS NULL OR json_extract(d.metadata, '$.isVoided') != 1)
+           AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
            AND json_extract(d.metadata, '$.shiftId') = ?`
       )
       .get(shiftId);
@@ -325,7 +332,8 @@ class ShiftsRepository {
         `SELECT id, details, amount, amountCents FROM documents
          WHERE type = 'sale'
            AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
-           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND json_valid(metadata) = 1
+           AND COALESCE(json_extract(metadata, '$.isVoided'), 0) != 1
            AND json_extract(metadata, '$.shiftId') = ?`
       )
       .all(shiftId);
@@ -390,9 +398,10 @@ class ShiftsRepository {
       .prepare(
         `SELECT id, details, amount, amountCents FROM documents
          WHERE type = 'return'
+           AND json_valid(metadata) = 1
            AND json_extract(metadata, '$.supplierId') IS NULL
            AND status IN ('posted', 'completed', 'مكتمل', 'مكتملة')
-           AND (json_extract(metadata, '$.isVoided') IS NULL OR json_extract(metadata, '$.isVoided') != 1)
+           AND COALESCE(json_extract(metadata, '$.isVoided'), 0) != 1
            AND json_extract(metadata, '$.shiftId') = ?`
       )
       .all(shiftId);

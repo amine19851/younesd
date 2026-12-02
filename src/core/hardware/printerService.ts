@@ -726,6 +726,16 @@ export class PrinterService {
       y += 22;
     }
 
+    if ((receipt.taxCents ?? 0) > 0) {
+      ctx.font = '13px Tahoma, Arial, sans-serif';
+      ctx.textAlign = 'right';
+      const taxLabel = receipt.taxPercent ? `الضريبة (${receipt.taxPercent}%):` : 'الضريبة (TVA):';
+      ctx.fillText(taxLabel, width - paddingX, y);
+      ctx.textAlign = 'left';
+      ctx.fillText(formatReceiptMoney(receipt.taxCents ?? 0, currency), paddingX, y);
+      y += 22;
+    }
+
     ctx.font = is58mm
       ? 'bold 16px Tahoma, Arial, sans-serif'
       : 'bold 18px Tahoma, Arial, sans-serif';
@@ -807,7 +817,8 @@ export class PrinterService {
 
     const builder = new EscposBuilder();
     builder.init();
-    if (config.autoOpenDrawer) {
+    const hasCashPayment = (receipt.payments?.cashCents ?? 0) > 0;
+    if (config.autoOpenDrawer && hasCashPayment) {
       builder.drawerKick(2);
     }
     builder.fromRgba(imgData.data, width, actualHeight);

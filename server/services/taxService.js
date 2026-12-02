@@ -1,5 +1,6 @@
 const { roundToStepCents } = require('../settlementRounding');
 const { readJsonMoneyCents } = require('../money');
+const { allocateDiscountCents } = require('../discountAllocation');
 
 const DEFAULT_TAX_POLICY = Object.freeze({
   tvaEnabled: false,
@@ -135,6 +136,33 @@ function calculateProportionalReturnTaxCents({ origDetails, refundCents, origTot
   return Math.max(0, Math.min(refundCents, Math.min(origTaxCents, wholeTax)));
 }
 
+/**
+ * Allocates order-level collected/reversed TVA across product lines so per-product
+ * revenue & profit reports strip TVA consistently with calculateProfit().
+ */
+function allocateTaxDeductionByLines(lineTotalsCents, items, totalTaxCents) {
+  const safeTax = Math.max(0, Math.round(Number(totalTaxCents) || 0));
+  if (!Array.isArray(lineTotalsCents) || lineTotalsCents.length === 0 || safeTax <= 0) {
+    return new Array(Array.isArray(lineTotalsCents) ? lineTotalsCents.length : 0).fill(0);
+  }
+  const positiveTotals = lineTotalsCents.map(v => Math.max(0, Math.round(Number(v) || 0)));
+  const totalRev = positiveTotals.reduce((s, v) => s + v, 0);
+  if (totalRev <= 0) {
+    return new Array(lineTotalsCents.length).fill(0);
+  }
+  const cappedTax = Math.min(safeTax, totalRev);
+  const taxWeights = positiveTotals.map((rev, idx) => {
+    const rate = Math.max(0, Number(items?.[idx]?.taxRatePct) || 0);
+    return rate > 0 ? Math.round(rev * rate) : 0;
+  });
+  const totalWeight = taxWeights.reduce((s, w) => s + w, 0);
+  const rawAllocs =
+    totalWeight > 0
+      ? allocateDiscountCents(taxWeights, cappedTax)
+      : allocateDiscountCents(positiveTotals, cappedTax);
+  return rawAllocs.map((alloc, idx) => Math.min(positiveTotals[idx], alloc));
+}
+
 module.exports = {
   DEFAULT_TAX_POLICY,
   getTaxPolicy,
@@ -142,4 +170,5 @@ module.exports = {
   calculateExclusiveOrderTaxCents,
   finalizeOrderTaxCents,
   calculateProportionalReturnTaxCents,
+  allocateTaxDeductionByLines,
 };

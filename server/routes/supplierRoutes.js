@@ -497,6 +497,13 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
       supplier: updatedSupplier,
     });
   } catch (err) {
+    const idemKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT') && idemKey) {
+      const again = idem.findOp(idemKey);
+      if (again) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+      }
+    }
     console.error('Error recording payment:', err);
     res.status(500).json({ success: false, error: err.message });
   }
@@ -559,14 +566,6 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
       db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateReturnUserId)
         ? candidateReturnUserId
         : null;
-    const shiftLookupId = verifiedReturnUserId ?? candidateReturnUserId;
-    const shift =
-      req && shiftLookupId
-        ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-            db
-          ).findOpenShiftForCashier(shiftLookupId)
-        : undefined;
-    if (shift) returnMetadata.shiftId = shift.id;
 
     const docId = idempotencyKey || 'DOC-SRET-' + uuidv4();
     const nowStr = getNowAlgiersStamp();
@@ -800,6 +799,13 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
       supplier: updatedSupplier,
     });
   } catch (err) {
+    const idemKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+    if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT') && idemKey) {
+      const again = idem.findOp(idemKey);
+      if (again) {
+        return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
+      }
+    }
     if (err instanceof InsufficientStockError || err?.code === 'INSUFFICIENT_STOCK') {
       return res.status(409).json({
         success: false,

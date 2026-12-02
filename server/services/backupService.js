@@ -470,16 +470,26 @@ function getBackupStatus() {
 
   const localAgeHours = getAge(status.lastBackupAt);
   const offsiteAgeHours = getAge(status.lastOffsiteCopyAt);
+  const cloudAgeHours = getAge(status.lastCloudSyncAt);
 
   status.localAgeHours = localAgeHours;
   status.offsiteAgeHours = offsiteAgeHours;
+  status.cloudAgeHours = cloudAgeHours;
 
-  status.localStale = localAgeHours !== null ? localAgeHours > 24 : true;
-  status.offsiteStale = status.offsiteConfigured
+  const localOffsiteStale = offsiteDirConfigured
     ? offsiteAgeHours !== null
       ? offsiteAgeHours > 24 * 7
       : true
     : false;
+  const cloudStale = cloudConfigured
+    ? cloudAgeHours !== null
+      ? cloudAgeHours > 24 * 7
+      : true
+    : false;
+
+  status.localStale = localAgeHours !== null ? localAgeHours > 24 : true;
+  status.cloudStale = cloudStale;
+  status.offsiteStale = localOffsiteStale || cloudStale;
   status.offsiteMissing = !status.offsiteConfigured;
 
   return status;
@@ -557,7 +567,7 @@ async function executeOffsiteCopy(localDbPath) {
 
     if (!destDir && !cloudConfig) return;
 
-    if (dbSettings.encEnabled && (!dbSettings.encPass || dbSettings.encPass.length < 4)) {
+    if (dbSettings.encEnabled && (!dbSettings.encPass || dbSettings.encPass.length < 8)) {
       throw new Error('OFFSITE_ENCRYPTION_PASSWORD_REQUIRED');
     }
 
@@ -727,12 +737,51 @@ async function executeOffsiteCopy(localDbPath) {
           await fs.promises.unlink(manifestTempPath).catch(() => {});
         }
 
+        const uploadSubdirToCloud = async (srcDir, prefix) => {
+          try {
+            await fs.promises.access(srcDir);
+          } catch {
+            return;
+          }
+          const entries = await fs.promises.readdir(srcDir, { withFileTypes: true });
+          for (const entry of entries) {
+            const full = path.join(srcDir, entry.name);
+            const objKey = `${prefix}/${entry.name}`;
+            if (entry.isDirectory()) {
+              await uploadSubdirToCloud(full, objKey);
+            } else if (entry.isFile()) {
+              if (dbSettings.encEnabled) {
+                const tmpAssetEnc = path.join(
+                  os.tmpdir(),
+                  `superpos-asset-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.spbak`
+                );
+                try {
+                  await encryptBackupFile(full, tmpAssetEnc, dbSettings.encPass);
+                  await uploadFileToS3Compatible(tmpAssetEnc, `${objKey}.spbak`, cloudConfig);
+                } finally {
+                  await fs.promises.unlink(tmpAssetEnc).catch(() => {});
+                }
+              } else {
+                await uploadFileToS3Compatible(full, objKey, cloudConfig);
+              }
+            }
+          }
+        };
+
+        await uploadSubdirToCloud(
+          localDbPath + '.attachments',
+          `superpos-backups/${dbFileName}.attachments`
+        );
+        await uploadSubdirToCloud(
+          localDbPath + '.uploads',
+          `superpos-backups/${dbFileName}.uploads`
+        );
+
         const syncedAt = new Date().toISOString();
         writeBackupStatus({
           lastCloudSyncAt: syncedAt,
           lastCloudError: null,
           lastCloudErrorAt: null,
-          ...(!destDir ? { lastOffsiteCopyAt: syncedAt, lastOffsiteError: null } : {}),
         });
       } catch (cloudErr) {
         writeBackupStatus({

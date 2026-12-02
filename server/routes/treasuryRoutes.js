@@ -16,7 +16,7 @@ const { logAudit } = require('../services/auditService');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 const { getNowAlgiersStamp } = require('../utils/time');
-const { getTodayAlgiers } = require('../services/profitService');
+const { getTodayAlgiers, getAlgiersDate } = require('../services/profitService');
 
 let io;
 function setIo(socketIo) {
@@ -493,8 +493,17 @@ router.post(
     if (!val.valid) return res.status(400).json({ error: val.error });
 
     const totalBatchCents = toCents(Number(totalDepreciationAmount) || 0);
+    const seenAssetIds = new Set();
     let sumItemDeltasCents = 0;
     for (const item of items) {
+      const aid = String(item.assetId || '').trim();
+      if (!aid || seenAssetIds.has(aid)) {
+        return res.status(400).json({
+          error: `توجد أصول مكررة داخل دفعة الإهلاك (${aid || 'غير محدد'})`,
+          code: 'DUPLICATE_ASSET_IN_BATCH',
+        });
+      }
+      seenAssetIds.add(aid);
       sumItemDeltasCents = addCents(
         sumItemDeltasCents,
         toCents(Number(item.depreciationForPeriod) || 0)
@@ -532,6 +541,20 @@ router.post(
             const err = new Error(`الأصل مستبعد مسبقاً: ${existing.name}`);
             err.status = 409;
             err.code = 'ASSET_ALREADY_DISPOSED';
+            throw err;
+          }
+
+          const depYmd = getAlgiersDate(date) || String(date || '').slice(0, 10);
+          const lastDepYmd = existing.lastDepreciationDate
+            ? getAlgiersDate(existing.lastDepreciationDate) ||
+              String(existing.lastDepreciationDate).slice(0, 10)
+            : '';
+          if (lastDepYmd && depYmd && depYmd <= lastDepYmd) {
+            const err = new Error(
+              `تم احتساب إهلاك الأصل (${existing.name}) مسبقاً حتى تاريخ ${lastDepYmd}`
+            );
+            err.status = 409;
+            err.code = 'ASSET_ALREADY_DEPRECIATED_FOR_PERIOD';
             throw err;
           }
 
@@ -807,7 +830,15 @@ router.post(
     const remainingCents = Math.max(0, totalCents - currentPaidCents);
     const paymentCents = toCents(numAmount);
 
-    if (remainingCents > 0 && paymentCents > remainingCents) {
+    if (remainingCents <= 0 || existingLoan.status === 'paid') {
+      return res.status(409).json({
+        error: 'تم سداد هذه السلفة بالكامل مسبقاً',
+        code: 'LOAN_ALREADY_PAID',
+        remainingCents: 0,
+      });
+    }
+
+    if (paymentCents > remainingCents) {
       return res.status(400).json({
         error: `المبلغ المدفوع (${numAmount} دج) يتجاوز الرصيد المتبقي للقرض (${remainingCents / 100} دج)`,
         code: 'OVERPAYMENT_NOT_ALLOWED',
@@ -873,70 +904,70 @@ router.post(
       const docAmount = newDoc?.amount ?? numAmount;
       const docAmountCents = toCents(docAmount);
 
-      const touchesCash =
-        Array.isArray(entries) && entries.length > 0
-          ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
-          : effectiveSource === 'cash';
-
-      const shift =
-        touchesCash && req && (req.user?.id || req.user?.uid)
-          ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-              db
-            ).findOpenShiftForCashier(req.user.id || req.user.uid)
-          : undefined;
-      const loanMetadata = {
-        loanId: id,
-        paymentSource: effectiveSource,
-      };
-      if (shift) loanMetadata.shiftId = shift.id;
-      if (req.user?.id || req.user?.uid) loanMetadata.recordedBy = req.user.id || req.user.uid;
-
-      db.prepare(
-        'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-      ).run(
-        docId,
-        newDoc?.type || 'loan_payment',
-        docDate,
-        docAmount,
-        docAmountCents,
-        newDoc?.status || 'posted',
-        newDoc?.reference || `سداد سلفة: ${existingLoan.employeeName}`,
-        JSON.stringify(loanMetadata)
-      );
-
-      if (entries && Array.isArray(entries) && entries.length > 0) {
-        insertTreasuryLedgerEntries(entries);
-      } else if (paymentApplied) {
-        // Auto-generate balanced entries to keep ledger in sync while respecting paymentSource
-        const debitAccount = effectiveSource === 'cash' ? 'Cash' : effectiveSource;
-        const insertLedger = db.prepare(
-          'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        insertLedger.run(
-          `LED-${docId}-1`,
-          docDate,
-          debitAccount,
-          docAmount,
-          0,
-          docAmountCents,
-          0,
-          `دخول نقدية سداد سلفة: ${existingLoan.employeeName}`,
-          docId
-        );
-        insertLedger.run(
-          `LED-${docId}-2`,
-          docDate,
-          'LoansReceivable',
-          0,
-          docAmount,
-          0,
-          docAmountCents,
-          `سداد سلفة: ${existingLoan.employeeName}`,
-          docId
-        );
-      }
-
       if (paymentApplied) {
+        const touchesCash =
+          Array.isArray(entries) && entries.length > 0
+            ? entries.some(e => String(e.account || '').toLowerCase() === 'cash')
+            : effectiveSource === 'cash';
+
+        const shift =
+          touchesCash && req && (req.user?.id || req.user?.uid)
+            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                db
+              ).findOpenShiftForCashier(req.user.id || req.user.uid)
+            : undefined;
+        const loanMetadata = {
+          loanId: id,
+          paymentSource: effectiveSource,
+        };
+        if (shift) loanMetadata.shiftId = shift.id;
+        if (req.user?.id || req.user?.uid) loanMetadata.recordedBy = req.user.id || req.user.uid;
+
+        db.prepare(
+          'INSERT OR IGNORE INTO documents (id, type, date, amount, amountCents, status, details, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          docId,
+          newDoc?.type || 'loan_payment',
+          docDate,
+          docAmount,
+          docAmountCents,
+          newDoc?.status || 'posted',
+          newDoc?.reference || `سداد سلفة: ${existingLoan.employeeName}`,
+          JSON.stringify(loanMetadata)
+        );
+
+        if (entries && Array.isArray(entries) && entries.length > 0) {
+          insertTreasuryLedgerEntries(entries);
+        } else {
+          // Auto-generate balanced entries to keep ledger in sync while respecting paymentSource
+          const debitAccount = effectiveSource === 'cash' ? 'Cash' : effectiveSource;
+          const insertLedger = db.prepare(
+            'INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+          insertLedger.run(
+            `LED-${docId}-1`,
+            docDate,
+            debitAccount,
+            docAmount,
+            0,
+            docAmountCents,
+            0,
+            `دخول نقدية سداد سلفة: ${existingLoan.employeeName}`,
+            docId
+          );
+          insertLedger.run(
+            `LED-${docId}-2`,
+            docDate,
+            'loans_receivable',
+            0,
+            docAmount,
+            0,
+            docAmountCents,
+            `سداد سلفة: ${existingLoan.employeeName}`,
+            docId
+          );
+        }
+
         logAudit(
           req.user?.fullName || req.user?.username || String(req.user?.id ?? 'system'),
           'LOAN_PAYMENT',

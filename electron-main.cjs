@@ -20,15 +20,20 @@ function getAllowedAppOrigins() {
   return origins;
 }
 
-function isAllowedNavigationUrl(targetUrl) {
+function isAllowedAppOriginUrl(targetUrl) {
   if (!targetUrl || typeof targetUrl !== 'string') return false;
-  if (targetUrl === 'about:blank' || targetUrl.startsWith('data:text/html')) return true;
   try {
     const parsed = new URL(targetUrl);
     return getAllowedAppOrigins().has(parsed.origin);
   } catch {
     return false;
   }
+}
+
+function isAllowedNavigationUrl(targetUrl) {
+  if (!targetUrl || typeof targetUrl !== 'string') return false;
+  if (targetUrl === 'about:blank' || targetUrl.startsWith('data:text/html')) return true;
+  return isAllowedAppOriginUrl(targetUrl);
 }
 
 function isSafeExternalOpenUrl(targetUrl) {
@@ -44,7 +49,7 @@ function isSafeExternalOpenUrl(targetUrl) {
 
 function isTrustedIpcSender(event) {
   if (!event || !event.senderFrame || !event.senderFrame.url) return false;
-  return isAllowedNavigationUrl(event.senderFrame.url);
+  return isAllowedAppOriginUrl(event.senderFrame.url);
 }
 
 function resolveBackendHost() {
@@ -743,7 +748,7 @@ function stopBackendGracefully() {
         }
         finish();
       }
-    }, 15000);
+    }, 45000);
 
     backendProcess.once('exit', () => {
       clearTimeout(timer);

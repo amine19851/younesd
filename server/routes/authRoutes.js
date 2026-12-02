@@ -75,6 +75,16 @@ router.post('/auth/login', async (req, res) => {
       return res.status(401).json({ error: 'default credentials expired' });
     }
 
+    // Auto-upgrade legacy bcrypt password hashes to argon2 on successful login
+    if (String(user.password_hash).startsWith('$2')) {
+      try {
+        const upgradedHash = await argon2.hash(password);
+        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(upgradedHash, user.id);
+      } catch {
+        // non-fatal hash migration failure
+      }
+    }
+
     clearAttempts(db, throttleKey, req.ip);
 
     const token = jwt.sign(

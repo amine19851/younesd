@@ -56,7 +56,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
   // ↩️ إرجاع فاتورة مبيعات (Invoice-linked Return)
   // ==========================================
   router.post('/returns', requireRole('admin', 'manager'), lockDateGuard, (req, res) => {
-    let { originalDocId, items, refundMethod, reason, idempotencyKey } = req.body;
+    let { originalDocId, items, refundMethod, paymentMethod, reason, idempotencyKey } = req.body;
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
     if (!originalDocId) return res.status(400).json({ error: 'originalDocId required' });
     if (!Array.isArray(items) || items.length === 0) {
@@ -954,7 +954,17 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
         const revReturnCents = Math.max(0, refundCents - returnTaxCents);
         const revReturnAmount = fromCents(revReturnCents);
 
-        const creditAccount = refundMethod === 'credit' ? 'AccountsReceivable' : 'Cash';
+        const normalizedMethod = String(refundMethod || paymentMethod || 'cash')
+          .trim()
+          .toLowerCase();
+        const creditAccount =
+          refundMethod === 'credit'
+            ? 'AccountsReceivable'
+            : normalizedMethod === 'card' ||
+                normalizedMethod === 'bank' ||
+                normalizedMethod === 'baridimob'
+              ? 'Bank'
+              : 'Cash';
         if (refundAmount > 0) {
           if (revReturnCents > 0) {
             insertLedger.run(
@@ -1031,7 +1041,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
 
         const returnMetadata = {
           ...safeJsonParse(origDoc.metadata, {}),
-          refundMethod,
+          refundMethod: creditAccount === 'AccountsReceivable' ? 'credit' : normalizedMethod,
           forcedCreditOverride: Boolean(forcedCreditOverride),
         };
         delete returnMetadata.shiftId;
@@ -1042,11 +1052,13 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           db.prepare('SELECT 1 FROM users WHERE id = ?').get(candidateActorId)
             ? candidateActorId
             : null;
-        const shiftLookupId = verifiedActorId ?? candidateActorId;
-        const shift = shiftLookupId
-          ? new ShiftsRepository(db).findOpenShiftForCashier(shiftLookupId)
-          : undefined;
-        if (shift) returnMetadata.shiftId = shift.id;
+        if (creditAccount === 'Cash') {
+          const shiftLookupId = verifiedActorId ?? candidateActorId;
+          const shift = shiftLookupId
+            ? new ShiftsRepository(db).findOpenShiftForCashier(shiftLookupId)
+            : undefined;
+          if (shift) returnMetadata.shiftId = shift.id;
+        }
 
         resultDoc = {
           id: docId,
@@ -1629,7 +1641,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           const returnMetadata = {
             refundMethod,
             ...(customerId ? { customerId: Number(customerId) } : {}),
-            ...(shift ? { shiftId: shift.id } : {}),
+            ...(creditAccount === 'Cash' && shift ? { shiftId: shift.id } : {}),
           };
 
           resultDoc = {

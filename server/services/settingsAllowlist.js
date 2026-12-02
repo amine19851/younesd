@@ -26,6 +26,8 @@ const PUBLIC_SETTING_KEYS = new Set([
   'scaleWeightPrefixes',
   'scalePricePrefixes',
   'scaleValidateChecksum',
+  'tvaEnabled',
+  'tvaMode',
 ]);
 
 const SETTINGS_KEY_ALLOWLIST = new Set([
@@ -62,8 +64,6 @@ const SETTINGS_KEY_ALLOWLIST = new Set([
   'loyaltyEarnDzdPerPoint',
   'loyaltyRedeemDzdPerPoint',
   'loyaltyMinRedeemPoints',
-  'tvaEnabled',
-  'tvaMode',
 ]);
 
 const { isTestEnvironment } = require('../lib/isTestEnvironment');

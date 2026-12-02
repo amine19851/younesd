@@ -186,6 +186,10 @@ function recordLoyaltyLedgerEntry(
   return { entryId, newBalance: nextPts, appliedDelta: nextPts - currentPts };
 }
 
+function escapeLikePattern(str) {
+  return String(str).replace(/[\\%_]/g, '\\$&');
+}
+
 function reverseLoyaltyOnReturn(
   db,
   { customerId, returnDocId, originalDocId = null, refundAmountCents = 0, origTotalCents = 0 }
@@ -196,39 +200,88 @@ function reverseLoyaltyOnReturn(
   const custId = Number(customerId);
 
   if (originalDocId && hasTable(db, 'loyalty_ledger')) {
+    const escapedDocId = escapeLikePattern(originalDocId);
+    const safeOrigTotal = Math.max(1, Number(origTotalCents) || 0);
+    const refundCents = Math.max(0, Number(refundAmountCents) || 0);
+    const isFullReturn = refundCents >= safeOrigTotal;
+
     const earnedRow = db
       .prepare(
         "SELECT COALESCE(SUM(points_delta), 0) AS earned FROM loyalty_ledger WHERE document_id = ? AND customer_id = ? AND reason = 'sale_earn'"
       )
       .get(String(originalDocId), custId);
     const earned = Math.max(0, Number(earnedRow?.earned || 0));
-    if (earned === 0) return { pointsDelta: 0 };
 
-    const priorRow = db
+    const redeemedRow = db
       .prepare(
-        "SELECT COALESCE(SUM(points_delta), 0) AS reversed FROM loyalty_ledger WHERE customer_id = ? AND reason = 'sale_return_earn_reversal' AND idempotency_key LIKE ?"
+        "SELECT COALESCE(SUM(points_delta), 0) AS redeemedNet FROM loyalty_ledger WHERE document_id = ? AND customer_id = ? AND reason = 'sale_redeem'"
       )
-      .get(custId, `ret-earn:${originalDocId}:%`);
-    const alreadyReversedAbs = Math.abs(Math.min(0, Number(priorRow?.reversed || 0)));
-    const remaining = Math.max(0, earned - alreadyReversedAbs);
-    if (remaining === 0) return { pointsDelta: 0 };
+      .get(String(originalDocId), custId);
+    const redeemed = Math.abs(Math.min(0, Number(redeemedRow?.redeemedNet || 0)));
 
-    const safeOrigTotal = Math.max(1, Number(origTotalCents) || 0);
-    const refundCents = Math.max(0, Number(refundAmountCents) || 0);
-    const proportional =
-      refundCents >= safeOrigTotal
-        ? remaining
-        : Math.min(remaining, Math.floor((earned * refundCents) / safeOrigTotal));
-    if (proportional <= 0) return { pointsDelta: 0 };
+    if (earned === 0 && redeemed === 0) return { pointsDelta: 0 };
 
-    const res = recordLoyaltyLedgerEntry(db, {
-      customerId: custId,
-      documentId: returnDocId,
-      pointsDelta: -proportional,
-      reason: 'sale_return_earn_reversal',
-      idempotencyKey: `ret-earn:${originalDocId}:${returnDocId}`,
-    });
-    return { pointsDelta: -proportional, newBalance: res.newBalance };
+    let netDelta = 0;
+    let earnedClawback = 0;
+    let redeemedRefund = 0;
+    let lastBalance;
+
+    if (earned > 0) {
+      const priorEarnRow = db
+        .prepare(
+          "SELECT COALESCE(SUM(points_delta), 0) AS reversed FROM loyalty_ledger WHERE customer_id = ? AND reason = 'sale_return_earn_reversal' AND idempotency_key LIKE ? ESCAPE '\\'"
+        )
+        .get(custId, `ret-earn:${escapedDocId}:%`);
+      const alreadyReversedAbs = Math.abs(Math.min(0, Number(priorEarnRow?.reversed || 0)));
+      const remainingEarn = Math.max(0, earned - alreadyReversedAbs);
+      const proportionalEarn = isFullReturn
+        ? remainingEarn
+        : Math.min(remainingEarn, Math.floor((earned * refundCents) / safeOrigTotal));
+      if (proportionalEarn > 0) {
+        const res = recordLoyaltyLedgerEntry(db, {
+          customerId: custId,
+          documentId: returnDocId,
+          pointsDelta: -proportionalEarn,
+          reason: 'sale_return_earn_reversal',
+          idempotencyKey: `ret-earn:${originalDocId}:${returnDocId}`,
+        });
+        earnedClawback = proportionalEarn;
+        netDelta -= proportionalEarn;
+        lastBalance = res.newBalance;
+      }
+    }
+
+    if (redeemed > 0) {
+      const priorRedeemRow = db
+        .prepare(
+          "SELECT COALESCE(SUM(points_delta), 0) AS refunded FROM loyalty_ledger WHERE customer_id = ? AND reason = 'sale_return_redeem_refund' AND idempotency_key LIKE ? ESCAPE '\\'"
+        )
+        .get(custId, `ret-redeem:${escapedDocId}:%`);
+      const alreadyRefunded = Math.max(0, Number(priorRedeemRow?.refunded || 0));
+      const remainingRedeem = Math.max(0, redeemed - alreadyRefunded);
+      const proportionalRedeem = isFullReturn
+        ? remainingRedeem
+        : Math.min(remainingRedeem, Math.floor((redeemed * refundCents) / safeOrigTotal));
+      if (proportionalRedeem > 0) {
+        const res = recordLoyaltyLedgerEntry(db, {
+          customerId: custId,
+          documentId: returnDocId,
+          pointsDelta: proportionalRedeem,
+          reason: 'sale_return_redeem_refund',
+          idempotencyKey: `ret-redeem:${originalDocId}:${returnDocId}`,
+        });
+        redeemedRefund = proportionalRedeem;
+        netDelta += proportionalRedeem;
+        lastBalance = res.newBalance;
+      }
+    }
+
+    return {
+      pointsDelta: netDelta,
+      ...(earnedClawback > 0 ? { earnedClawback } : {}),
+      ...(redeemedRefund > 0 ? { redeemedRefund } : {}),
+      ...(lastBalance !== undefined ? { newBalance: lastBalance } : {}),
+    };
   }
 
   const policy = getLoyaltyPolicy(db);

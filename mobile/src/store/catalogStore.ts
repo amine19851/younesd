@@ -31,7 +31,13 @@ function buildProductBarcodeMap(
   list: CatalogProduct[],
   initialMap: Record<string, CatalogProduct> = {}
 ): Record<string, CatalogProduct> {
-  const map: Record<string, CatalogProduct> = { ...initialMap };
+  const incomingIds = new Set(list.map(p => String(p.id)));
+  const map: Record<string, CatalogProduct> = {};
+  for (const [existingBc, existingProd] of Object.entries(initialMap)) {
+    if (!incomingIds.has(String(existingProd.id))) {
+      map[existingBc] = existingProd;
+    }
+  }
   for (const p of list) {
     if (p.barcode) {
       map[p.barcode.trim()] = p;

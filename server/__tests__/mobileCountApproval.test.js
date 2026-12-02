@@ -279,19 +279,21 @@ describe('Mobile Count Desktop Approval Workflow', () => {
     expect(res.body.approvedCount).toBe(2);
     expect(res.body.approvedProducts).toHaveLength(2);
 
-    // Verify prod 1 updated: shopStock 20, minStock 5 -> status 'good'
+    // Verify prod 1 updated: shopStock 20, minStock 5 -> status 'good' and updated_at bumped for sync
     const prod1 = db
-      .prepare('SELECT shopStock, status FROM products WHERE barcode = ?')
+      .prepare('SELECT shopStock, status, updated_at FROM products WHERE barcode = ?')
       .get('MOB-PROD-1');
     expect(prod1.shopStock).toBe(20);
     expect(prod1.status).toBe('good');
+    expect(prod1.updated_at).toBeTruthy();
 
     // Verify prod 2 updated: shopStock 0 -> status 'out'
     const prod2 = db
-      .prepare('SELECT shopStock, status FROM products WHERE barcode = ?')
+      .prepare('SELECT shopStock, status, updated_at FROM products WHERE barcode = ?')
       .get('MOB-PROD-2');
     expect(prod2.shopStock).toBe(0);
     expect(prod2.status).toBe('out');
+    expect(prod2.updated_at).toBeTruthy();
 
     // Verify count records are approved
     const c1 = db

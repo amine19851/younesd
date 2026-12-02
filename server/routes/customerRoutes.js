@@ -12,6 +12,7 @@ const checkoutLogic = require('../checkoutLogic');
 const { requireCents, fromCents, toCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { recordCustomerOpeningBalance } = require('../services/customerOpeningBalanceService');
+const { getNowAlgiersStamp } = require('../utils/time');
 const {
   formatCustomerForSync,
   emitCustomersDelta,
@@ -78,108 +79,124 @@ router.get('/customers', requireRole('admin', 'manager', 'cashier'), (req, res) 
   }
 });
 
+function openingDebtLockDateGuard(req, res, next) {
+  const hasOpeningDebt = Number(req.body?.debt) > 0 || Number(req.body?.currentDebtCents) > 0;
+  if (!hasOpeningDebt) return next();
+  return lockDateGuard(req, res, next);
+}
+
 // ==========================================
 // POST /api/customers
 // ==========================================
-router.post('/customers', requireRole('admin', 'manager'), validateCustomer, (req, res) => {
-  const idempotencyKey = extractIdempotencyKey(req);
-  try {
-    const c = req.body;
-    const rejected = rejectNonWholeDinars(res, {
-      creditLimit: c.creditLimit,
-      debt: c.debt,
-      lifetimeValue: c.lifetimeValue,
-    });
-    if (rejected) return;
-    if (idempotencyKey) {
-      const seen = idem.findOp(idempotencyKey);
-      if (seen)
-        return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
-    }
+router.post(
+  '/customers',
+  requireRole('admin', 'manager'),
+  validateCustomer,
+  openingDebtLockDateGuard,
+  (req, res) => {
+    const idempotencyKey = extractIdempotencyKey(req);
+    try {
+      const c = req.body;
+      const rejected = rejectNonWholeDinars(res, {
+        creditLimit: c.creditLimit,
+        debt: c.debt,
+        lifetimeValue: c.lifetimeValue,
+      });
+      if (rejected) return;
+      if (idempotencyKey) {
+        const seen = idem.findOp(idempotencyKey);
+        if (seen)
+          return res.json({ success: true, duplicate: true, ...JSON.parse(seen.result_payload) });
+      }
 
-    let formattedCust;
-    let idMap = {};
-    let openingDoc = null;
-    db.transaction(() => {
-      const openingDebtDzd = Number(c.debt) || 0;
-      const openingDebtCents = toCents(openingDebtDzd);
-      const creditLimitDzd =
-        c.creditLimit !== undefined && c.creditLimit !== null ? Number(c.creditLimit) : 10000;
-      const creditLimitCents =
-        c.creditLimitCents !== undefined && c.creditLimitCents !== null
-          ? Number(c.creditLimitCents)
-          : toCents(creditLimitDzd);
-      const info = db
-        .prepare(
-          `
+      let formattedCust;
+      let idMap = {};
+      let openingDoc = null;
+      db.transaction(() => {
+        const openingDebtDzd = Number(c.debt) || 0;
+        const openingDebtCents = toCents(openingDebtDzd);
+        const creditLimitDzd =
+          c.creditLimit !== undefined && c.creditLimit !== null ? Number(c.creditLimit) : 10000;
+        const creditLimitCents =
+          c.creditLimitCents !== undefined && c.creditLimitCents !== null
+            ? Number(c.creditLimitCents)
+            : toCents(creditLimitDzd);
+        const info = db
+          .prepare(
+            `
         INSERT INTO customers (
           name, phone, category, creditLimit, creditLimitCents, currentDebt, currentDebtCents, loyaltyPoints, lifetimeValue, blacklist, address, note, nif, nis, rc, art
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
-        )
-        .run(
-          c.name,
-          c.phone || '',
-          c.category || 'عادي',
-          creditLimitDzd,
-          creditLimitCents,
-          openingDebtDzd,
-          openingDebtCents,
-          c.loyaltyPoints || 0,
-          c.lifetimeValue || 0,
-          c.blacklist ? 1 : 0,
-          c.address || '',
-          c.note || '',
-          c.nif || null,
-          c.nis || null,
-          c.rc || null,
-          c.art || null
-        );
+          )
+          .run(
+            c.name,
+            c.phone || '',
+            c.category || 'عادي',
+            creditLimitDzd,
+            creditLimitCents,
+            openingDebtDzd,
+            openingDebtCents,
+            c.loyaltyPoints || 0,
+            c.lifetimeValue || 0,
+            c.blacklist ? 1 : 0,
+            c.address || '',
+            c.note || '',
+            c.nif || null,
+            c.nis || null,
+            c.rc || null,
+            c.art || null
+          );
 
-      const newCustId = info.lastInsertRowid;
-      if (openingDebtCents > 0) {
-        openingDoc = recordCustomerOpeningBalance(db, {
-          customerId: newCustId,
-          customerName: c.name,
-          openingDebtCents,
-          actorId: req.user?.id ?? null,
-        });
-      }
-      const newCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(newCustId);
-      formattedCust = formatCustomerForSync(newCust);
+        const newCustId = info.lastInsertRowid;
+        if (openingDebtCents > 0) {
+          openingDoc = recordCustomerOpeningBalance(db, {
+            customerId: newCustId,
+            customerName: c.name,
+            openingDebtCents,
+            actorId: req.user?.id ?? null,
+          });
+        }
+        const newCust = db.prepare('SELECT * FROM customers WHERE id = ?').get(newCustId);
+        formattedCust = formatCustomerForSync(newCust);
 
-      if (
-        c.id &&
-        typeof c.id === 'string' &&
-        (c.id.startsWith('tmp_') ||
-          c.id.startsWith('TMP-') ||
-          c.id.startsWith('cust-offline-') ||
-          c.id.includes('tmp_'))
-      ) {
-        idMap[c.id] = newCustId;
-      }
-      if (idempotencyKey) {
-        idem.recordOp(idempotencyKey, JSON.stringify({ customer: formattedCust, idMap }));
-      }
-    })();
+        if (
+          c.id &&
+          typeof c.id === 'string' &&
+          (c.id.startsWith('tmp_') ||
+            c.id.startsWith('TMP-') ||
+            c.id.startsWith('cust-offline-') ||
+            c.id.includes('tmp_'))
+        ) {
+          idMap[c.id] = newCustId;
+        }
+        if (idempotencyKey) {
+          idem.recordOp(idempotencyKey, JSON.stringify({ customer: formattedCust, idMap }));
+        }
+      })();
 
-    emitCustomersDelta(io, [formattedCust]);
-    if (openingDoc?.docId) {
-      emitDocumentsDelta(io, db, [openingDoc.docId]);
-      emitLedgerDelta(io, db, openingDoc.docId);
+      emitCustomersDelta(io, [formattedCust]);
+      if (openingDoc?.docId) {
+        emitDocumentsDelta(io, db, [openingDoc.docId]);
+        emitLedgerDelta(io, db, openingDoc.docId);
+      }
+      res.json({ success: true, customer: formattedCust, idMap });
+    } catch (error) {
+      if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
+        if (idempotencyKey) {
+          const again = idem.findOp(idempotencyKey);
+          if (again)
+            return res.json({
+              success: true,
+              duplicate: true,
+              ...JSON.parse(again.result_payload),
+            });
+        }
+      }
+      res.status(500).json({ error: error.message });
     }
-    res.json({ success: true, customer: formattedCust, idMap });
-  } catch (error) {
-    if (String(error.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      if (idempotencyKey) {
-        const again = idem.findOp(idempotencyKey);
-        if (again)
-          return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
-      }
-    }
-    res.status(500).json({ error: error.message });
   }
-});
+);
 
 // GET /api/customers/:id
 router.get('/customers/:id', requireRole('admin', 'manager', 'cashier'), (req, res) => {
@@ -223,6 +240,20 @@ router.put(
           throw err;
         }
 
+        if (c.status === 'archived' && existing.status !== 'archived') {
+          const hasDebt =
+            (existing.currentDebtCents && existing.currentDebtCents > 0) ||
+            (existing.debt && existing.debt > 0);
+          const hasCredit = existing.creditBalanceCents && existing.creditBalanceCents > 0;
+          if (hasDebt || hasCredit) {
+            const err = new Error(
+              'لا يمكن أرشفة الزبون لوجود رصيد مالي قائم (ديون أو رصيد دائن). يرجى تسوية الحساب أولاً.'
+            );
+            err.code = 'CUSTOMER_HAS_BALANCE';
+            throw err;
+          }
+        }
+
         const creditLimitVal =
           c.creditLimit !== undefined && c.creditLimit !== null
             ? Number(c.creditLimit)
@@ -232,10 +263,11 @@ router.put(
             ? Number(c.creditLimitCents)
             : toCents(creditLimitVal);
 
+        // loyaltyPoints are audit-controlled via loyalty_ledger and cannot be overwritten via PUT
         db.prepare(
           `
           UPDATE customers SET
-            name = ?, phone = ?, category = ?, creditLimit = ?, creditLimitCents = ?, loyaltyPoints = ?,
+            name = ?, phone = ?, category = ?, creditLimit = ?, creditLimitCents = ?,
             blacklist = ?, address = ?, note = ?, nif = ?, nis = ?, rc = ?, art = ?,
             status = COALESCE(?, status)
           WHERE id = ?
@@ -246,7 +278,6 @@ router.put(
           c.category !== undefined ? c.category : existing.category,
           creditLimitVal,
           creditLimitCents,
-          c.loyaltyPoints !== undefined ? Number(c.loyaltyPoints) : existing.loyaltyPoints,
           c.blacklist !== undefined ? (c.blacklist ? 1 : 0) : existing.blacklist,
           c.address !== undefined ? c.address : existing.address,
           c.note !== undefined ? c.note : existing.note,
@@ -272,7 +303,7 @@ router.put(
       if (error.code === 'NOT_FOUND') {
         return res.status(404).json({ success: false, error: 'Customer not found' });
       }
-      if (error.code === 'CUSTOMER_ARCHIVED') {
+      if (error.code === 'CUSTOMER_ARCHIVED' || error.code === 'CUSTOMER_HAS_BALANCE') {
         return res.status(400).json({ success: false, error: error.message, code: error.code });
       }
       res.status(500).json({ error: error.message });
@@ -309,8 +340,9 @@ router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
       hasHistory = !!db
         .prepare(
           `SELECT 1 FROM documents 
-           WHERE json_extract(metadata, '$.customerId') = ? 
-              OR json_extract(metadata, '$.customerId') = CAST(? AS TEXT) 
+           WHERE json_valid(metadata) = 1
+             AND (json_extract(metadata, '$.customerId') = ? 
+              OR json_extract(metadata, '$.customerId') = CAST(? AS TEXT)) 
            LIMIT 1`
         )
         .get(id, id);
@@ -344,9 +376,28 @@ router.post(
   lockDateGuard,
   (req, res) => {
     const { id } = req.params;
-    const { amount, amountCents } = req.body;
+    const { amount, amountCents, paymentMethod: rawPaymentMethod } = req.body;
     const idempotencyKey = extractIdempotencyKey(req);
     if (!idempotencyKey) return res.status(400).json({ error: 'idempotencyKey required' });
+
+    const methodNorm = String(rawPaymentMethod || 'cash')
+      .trim()
+      .toLowerCase();
+    const debitAccountByMethod = {
+      cash: 'Cash',
+      safe: 'Safe',
+      bank: 'Bank',
+      baridimob: 'Bank',
+      card: 'Bank',
+    };
+    const debitAccount = debitAccountByMethod[methodNorm];
+    if (!debitAccount) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PAYMENT_METHOD',
+        error: 'طريقة الدفع غير صالحة (المسموح: cash, safe, bank, baridimob, card)',
+      });
+    }
 
     let paymentAmountCents = amountCents;
     if (paymentAmountCents == null && typeof amount === 'number' && amount > 0) {
@@ -407,21 +458,28 @@ router.post(
         );
 
         const docId = 'DOC-PAY-' + require('crypto').randomUUID();
-        const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+        const nowStr = getNowAlgiersStamp();
         const details = {
           source: 'Server-Authoritative Payment',
           amountCents: paymentAmountCents,
           amount: fromCents(paymentAmountCents),
+          paymentMethod: methodNorm,
+          debitAccount,
         };
 
-        const paymentMetadata = { customerId: Number(id) };
-        const shift =
-          req && req.user
-            ? new (require('../repositories/shifts.repository').ShiftsRepository)(
-                db
-              ).findOpenShiftForCashier(req.user.id)
-            : undefined;
-        if (shift) paymentMetadata.shiftId = shift.id;
+        const paymentMetadata = {
+          customerId: Number(id),
+          ...(rawPaymentMethod != null ? { paymentMethod: methodNorm } : {}),
+        };
+        if (debitAccount === 'Cash') {
+          const shift =
+            req && req.user
+              ? new (require('../repositories/shifts.repository').ShiftsRepository)(
+                  db
+                ).findOpenShiftForCashier(req.user.id)
+              : undefined;
+          if (shift) paymentMetadata.shiftId = shift.id;
+        }
 
         resultDoc = {
           id: docId,
@@ -471,12 +529,33 @@ router.post(
           );
         }
 
-        const entries = checkoutLogic.buildLedgerEntries({
-          now: Date.now(),
-          newDocId: docId,
-          isDebtSettlement: true,
-          advancePayment: paymentAmountCents,
-        });
+        const entries =
+          debitAccount === 'Safe'
+            ? [
+                {
+                  date: nowStr,
+                  account: 'Safe',
+                  debit: paymentAmountCents,
+                  credit: 0,
+                  description: 'دفع دين إلى الخزنة',
+                  documentRef: docId,
+                },
+                {
+                  date: nowStr,
+                  account: 'AccountsReceivable',
+                  debit: 0,
+                  credit: paymentAmountCents,
+                  description: 'سداد دين',
+                  documentRef: docId,
+                },
+              ]
+            : checkoutLogic.buildLedgerEntries({
+                now: Date.now(),
+                newDocId: docId,
+                isDebtSettlement: true,
+                advancePayment: debitAccount === 'Cash' ? paymentAmountCents : 0,
+                cardAmount: debitAccount === 'Bank' ? paymentAmountCents : 0,
+              });
 
         const insertLedger = db.prepare(
           'INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -526,8 +605,10 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager', 'cashier'), 
       SELECT l.id, l.date, l.account, l.documentRef, d.type as docType, d.amount as docAmount, d.details as docDetails, l.description, l.debit, l.credit, l.debitCents, l.creditCents
       FROM ledger l
       JOIN documents d ON l.documentRef = d.id
-      WHERE (json_extract(d.metadata, '$.customerId') = ? OR json_extract(d.metadata, '$.customerId') = CAST(? AS TEXT))
+      WHERE json_valid(d.metadata) = 1
+        AND (json_extract(d.metadata, '$.customerId') = ? OR json_extract(d.metadata, '$.customerId') = CAST(? AS TEXT))
         AND (d.status IS NULL OR d.status NOT IN ('cancelled', 'ملغاة'))
+        AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
         AND l.id NOT LIKE 'LED-CANCEL-%'
       ORDER BY l.date ASC
     `;
@@ -566,6 +647,7 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager', 'cashier'), 
           id: row.id,
           date: row.date,
           type: type,
+          docType: row.docType,
           amount: fromCents(amountCents),
           amountCents: amountCents,
           description: row.description,
@@ -598,8 +680,10 @@ router.get('/customers/:id/reconcile', requireRole('admin', 'manager'), (req, re
       SELECT l.debit, l.credit, l.debitCents, l.creditCents, l.account
       FROM ledger l
       JOIN documents d ON l.documentRef = d.id
-      WHERE (json_extract(d.metadata, '$.customerId') = ? OR json_extract(d.metadata, '$.customerId') = CAST(? AS TEXT))
+      WHERE json_valid(d.metadata) = 1
+        AND (json_extract(d.metadata, '$.customerId') = ? OR json_extract(d.metadata, '$.customerId') = CAST(? AS TEXT))
         AND (d.status IS NULL OR d.status NOT IN ('cancelled', 'ملغاة'))
+        AND COALESCE(json_extract(d.metadata, '$.isVoided'), 0) != 1
         AND l.id NOT LIKE 'LED-CANCEL-%'
     `;
     const rows = db.prepare(query).all(Number(id), id);

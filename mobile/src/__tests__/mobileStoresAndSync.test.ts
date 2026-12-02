@@ -148,6 +148,35 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(useCatalogStore.getState().findProduct('UNKNOWN')).toBeUndefined();
     });
 
+    it('evicts stale secondary barcodes when updating an existing product via setProducts', () => {
+      const store = useCatalogStore.getState();
+      store.setProducts([
+        {
+          id: 5,
+          barcode: '613000500',
+          wholesaleBarcode: '613000501',
+          additionalBarcodes: ['613000502'],
+          name: 'عصير',
+          sellPriceCents: 12000,
+        },
+      ]);
+      expect(useCatalogStore.getState().findProduct('613000501')).toBeDefined();
+      expect(useCatalogStore.getState().findProduct('613000502')).toBeDefined();
+
+      // Remove wholesaleBarcode & additionalBarcodes on updated product
+      useCatalogStore.getState().setProducts([
+        {
+          id: 5,
+          barcode: '613000500',
+          name: 'عصير محدث',
+          sellPriceCents: 14000,
+        },
+      ]);
+      expect(useCatalogStore.getState().findProduct('613000500')?.name).toBe('عصير محدث');
+      expect(useCatalogStore.getState().findProduct('613000501')).toBeUndefined();
+      expect(useCatalogStore.getState().findProduct('613000502')).toBeUndefined();
+    });
+
     it('pulls catalog from /api/mobile/pull with auth headers and handles failures gracefully', async () => {
       const noCfg = await useCatalogStore.getState().pullCatalog('', '', 'dev-1');
       expect(noCfg.success).toBe(false);

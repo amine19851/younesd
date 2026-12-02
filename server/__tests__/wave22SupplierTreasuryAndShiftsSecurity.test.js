@@ -260,7 +260,7 @@ describe('Wave 22: Supplier, Treasury, Shifts and System Doctor Security Suite',
       expect(ledgerEntries).toHaveLength(2);
 
       const cashEntry = ledgerEntries.find(e => e.account === 'Cash');
-      const loanEntry = ledgerEntries.find(e => e.account === 'LoansReceivable');
+      const loanEntry = ledgerEntries.find(e => e.account === 'loans_receivable');
 
       expect(cashEntry.debitCents).toBe(200000);
       expect(cashEntry.creditCents).toBe(0);

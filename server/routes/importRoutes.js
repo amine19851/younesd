@@ -17,6 +17,8 @@ const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { recordInventoryVarianceDocAndLedger } = require('../services/inventoryAdjustmentLedger');
 const { recordCustomerOpeningBalance } = require('../services/customerOpeningBalanceService');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+const { findProductByBarcode } = require('../services/mobileCountService');
+const { isFractionalUnitType } = require('../checkoutGuards');
 const { io } = require('./ioShim');
 const crypto = require('crypto');
 
@@ -70,8 +72,8 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
             continue;
           }
 
-          // Ensure unique barcode
-          const existing = db.prepare('SELECT id FROM products WHERE barcode = ?').get(barcode);
+          // Ensure unique barcode across primary, wholesale, and additional barcodes
+          const existing = findProductByBarcode(db, barcode);
           if (existing) {
             skipped++;
             errors.push(`السطر ${p.row || i + 1}: الباركود ${barcode} موجود مسبقاً`);
@@ -106,6 +108,18 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
           ) {
             skipped++;
             errors.push(`السطر ${p.row || i + 1}: كمية المخزون لا يمكن أن تكون سالبة`);
+            continue;
+          }
+          const allowsFraction =
+            p.isScale === true || p.isScale === 1 || isFractionalUnitType(p.unitType);
+          if (
+            !allowsFraction &&
+            (!Number.isInteger(shopStock) || !Number.isInteger(warehouseStock))
+          ) {
+            skipped++;
+            errors.push(
+              `السطر ${p.row || i + 1}: كمية المخزون للمنتجات بالوحدة يجب أن تكون عدداً صحيحاً`
+            );
             continue;
           }
 
@@ -259,120 +273,126 @@ router.post('/customers', requireRole('admin', 'manager'), lockDateGuard, (req, 
     return res.status(400).json({ error: 'مصفوفة الزبائن فارغة أو غير صالحة' });
   }
 
-  const result = db.transaction(custs => {
-    let imported = 0;
-    let skipped = 0;
-    let errors = [];
-    const openingDocIds = [];
+  try {
+    const result = db.transaction(custs => {
+      let imported = 0;
+      let skipped = 0;
+      let errors = [];
+      const openingDocIds = [];
 
-    const insertStmt = db.prepare(`
+      const insertStmt = db.prepare(`
       INSERT INTO customers (
         name, phone, address, creditLimit, creditLimitCents, currentDebt, currentDebtCents
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
 
-    for (let i = 0; i < custs.length; i++) {
-      const c = custs[i];
-      try {
-        if (!c.name) {
-          skipped++;
-          errors.push(`السطر ${c.row || i + 1}: الاسم مفقود`);
-          continue;
-        }
-
-        const phone = String(c.phone || c.barcode || '').trim();
-
-        // Ensure unique phone among active (non-archived) customers if provided
-        if (phone) {
-          const existing = db
-            .prepare(
-              "SELECT id FROM customers WHERE phone = ? AND (status IS NULL OR status != 'archived')"
-            )
-            .get(phone);
-          if (existing) {
+      for (let i = 0; i < custs.length; i++) {
+        const c = custs[i];
+        try {
+          if (!c.name) {
             skipped++;
-            errors.push(`السطر ${c.row || i + 1}: الهاتف ${phone} موجود مسبقاً`);
+            errors.push(`السطر ${c.row || i + 1}: الاسم مفقود`);
             continue;
           }
-        }
 
-        const hasExplicitLimit =
-          c.creditLimit !== undefined && c.creditLimit !== null && c.creditLimit !== '';
-        const creditLimit = hasExplicitLimit ? Number(c.creditLimit) : 10000;
-        const rawDebt = Number(c.debt ?? c.balance ?? 0);
-        if (!Number.isFinite(creditLimit) || creditLimit < 0) {
-          skipped++;
-          errors.push(`السطر ${c.row || i + 1}: سقف الائتمان غير صالح`);
-          continue;
-        }
-        if (!Number.isFinite(rawDebt) || rawDebt < 0) {
-          skipped++;
-          errors.push(`السطر ${c.row || i + 1}: مبلغ الدين لا يمكن أن يكون سالباً`);
-          continue;
-        }
-        const creditLimitCents = toCents(creditLimit);
-        const rawDebtCents = toCents(rawDebt);
-        const wholeDebtCents = rawDebtCents > 0 ? ceilToDinarCents(rawDebtCents) : 0;
-        const currentDebt = fromCents(wholeDebtCents);
+          const phone = String(c.phone || c.barcode || '').trim();
 
-        const info = insertStmt.run(
-          String(c.name).trim(),
-          phone,
-          c.address || '',
-          creditLimit,
-          creditLimitCents,
-          currentDebt,
-          wholeDebtCents
-        );
-
-        if (wholeDebtCents > 0) {
-          const openingDoc = recordCustomerOpeningBalance(db, {
-            customerId: info.lastInsertRowid,
-            customerName: String(c.name).trim(),
-            openingDebtCents: wholeDebtCents,
-            actorId: req.user?.id ?? null,
-            source: 'Customer CSV Opening Balance',
-          });
-          if (openingDoc?.docId) {
-            openingDocIds.push(openingDoc.docId);
+          // Ensure unique phone among active (non-archived) customers if provided
+          if (phone) {
+            const existing = db
+              .prepare(
+                "SELECT id FROM customers WHERE phone = ? AND (status IS NULL OR status != 'archived')"
+              )
+              .get(phone);
+            if (existing) {
+              skipped++;
+              errors.push(`السطر ${c.row || i + 1}: الهاتف ${phone} موجود مسبقاً`);
+              continue;
+            }
           }
-        }
 
-        imported++;
-      } catch (err) {
-        skipped++;
-        errors.push(`السطر ${c.row || i + 1}: ${err.message}`);
+          const hasExplicitLimit =
+            c.creditLimit !== undefined && c.creditLimit !== null && c.creditLimit !== '';
+          const creditLimit = hasExplicitLimit ? Number(c.creditLimit) : 10000;
+          const rawDebt = Number(c.debt ?? c.balance ?? 0);
+          if (!Number.isFinite(creditLimit) || creditLimit < 0) {
+            skipped++;
+            errors.push(`السطر ${c.row || i + 1}: سقف الائتمان غير صالح`);
+            continue;
+          }
+          if (!Number.isFinite(rawDebt) || rawDebt < 0) {
+            skipped++;
+            errors.push(`السطر ${c.row || i + 1}: مبلغ الدين لا يمكن أن يكون سالباً`);
+            continue;
+          }
+          const creditLimitCents = toCents(creditLimit);
+          const rawDebtCents = toCents(rawDebt);
+          const wholeDebtCents = rawDebtCents > 0 ? ceilToDinarCents(rawDebtCents) : 0;
+          const currentDebt = fromCents(wholeDebtCents);
+
+          const info = insertStmt.run(
+            String(c.name).trim(),
+            phone,
+            c.address || '',
+            creditLimit,
+            creditLimitCents,
+            currentDebt,
+            wholeDebtCents
+          );
+
+          if (wholeDebtCents > 0) {
+            const openingDoc = recordCustomerOpeningBalance(db, {
+              customerId: info.lastInsertRowid,
+              customerName: String(c.name).trim(),
+              openingDebtCents: wholeDebtCents,
+              actorId: req.user?.id ?? null,
+              source: 'Customer CSV Opening Balance',
+            });
+            if (openingDoc?.docId) {
+              openingDocIds.push(openingDoc.docId);
+            }
+          }
+
+          imported++;
+        } catch (err) {
+          skipped++;
+          errors.push(`السطر ${c.row || i + 1}: ${err.message}`);
+        }
+      }
+
+      logAudit(
+        req.user?.username ||
+          req.user?.fullName ||
+          String(req.user?.id ?? req.user?.uid ?? 'system'),
+        'IMPORT_CUSTOMERS',
+        'customers',
+        null,
+        { imported, skipped },
+        req.ip
+      );
+      return { imported, skipped, errors, openingDocIds };
+    })(customers);
+
+    if (result.openingDocIds.length > 0) {
+      emitDocumentsDelta(io, db, result.openingDocIds);
+      for (const docId of result.openingDocIds) {
+        emitLedgerDelta(io, db, docId);
       }
     }
 
-    logAudit(
-      req.user?.username || req.user?.fullName || String(req.user?.id ?? req.user?.uid ?? 'system'),
-      'IMPORT_CUSTOMERS',
-      'customers',
-      null,
-      { imported, skipped },
-      req.ip
-    );
-    return { imported, skipped, errors, openingDocIds };
-  })(customers);
-
-  if (result.openingDocIds.length > 0) {
-    emitDocumentsDelta(io, db, result.openingDocIds);
-    for (const docId of result.openingDocIds) {
-      emitLedgerDelta(io, db, docId);
+    if (result.imported > 0) {
+      io.emit('customers_updated', { refresh: true });
     }
-  }
 
-  if (result.imported > 0) {
-    io.emit('customers_updated', { refresh: true });
+    res.json({
+      success: true,
+      imported: result.imported,
+      skipped: result.skipped,
+      errors: result.errors,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-
-  res.json({
-    success: true,
-    imported: result.imported,
-    skipped: result.skipped,
-    errors: result.errors,
-  });
 });
 
 router.setIo = require('./ioShim').setIo;

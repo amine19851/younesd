@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import TaxesSettings from '../TaxesSettings';
 import { useStore } from '../../../../store/useStore';
 import { DEFAULT_SETTINGS } from '../../parseSettings';
@@ -150,6 +150,31 @@ describe('TaxesSettings', () => {
           taxPercent: 19,
         })
       );
+    });
+  });
+
+  it('syncs form fields when store settings hydrate asynchronously after mount', async () => {
+    render(<TaxesSettings />);
+
+    expect(screen.getByTestId('tva-enabled-toggle')).not.toBeChecked();
+
+    act(() => {
+      useStore.setState({
+        settings: {
+          ...DEFAULT_SETTINGS,
+          tvaEnabled: true,
+          tvaMode: 'exclusive',
+          taxPercent: 19,
+          creditMarkupPct: 8,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tva-enabled-toggle')).toBeChecked();
+      expect(screen.getByTestId('tva-mode-select')).toHaveValue('exclusive');
+      expect(screen.getByTestId('tax-percent-input')).toHaveValue(19);
+      expect(screen.getByTestId('credit-markup-input')).toHaveValue(8);
     });
   });
 });
