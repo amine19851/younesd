@@ -115,7 +115,10 @@ router.post('/auth/login', async (req, res) => {
 // GET /api/auth/me  -> current user from token (set by auth middleware)
 router.get('/auth/me', (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'not authenticated' });
-  const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name || 'admin';
+  const role = typeof req.user.role === 'string' ? req.user.role : req.user.role?.name;
+  if (!role) {
+    return res.status(403).json({ error: 'Insufficient permission: user role is missing' });
+  }
   return res.json({
     id: req.user.id ?? req.user.uid ?? null,
     username: req.user.username || req.user.fullName || null,

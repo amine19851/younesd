@@ -131,7 +131,11 @@
     "workbox-build": {
       "glob": "^14.0.6"
     },
-    "engine.io": "^6.6.11",
+    "engine.io": "^6.6.13",
+    "cross-spawn": "^7.1.0",
+    "ws": "^8.23.1",
+    "tar": "^8.1.0",
+    "terser": "^5.51.4",
     "vite": "$vite",
     "source-map-js": "1.2.2"
   }

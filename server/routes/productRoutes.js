@@ -118,48 +118,114 @@ function syncProductBatches(
 // ==========================================
 router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) => {
   try {
-    const products = db
-      .prepare("SELECT * FROM products WHERE status IS NULL OR status != 'deleted'")
-      .all();
+    const paginated = req.query.paginated === '1' || req.query.paginated === 'true';
+    const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : NaN;
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(Math.floor(rawLimit), 5000)
+        : paginated
+          ? 200
+          : null;
+    const rawOffset = req.query.offset !== undefined ? Number(req.query.offset) : NaN;
+    const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+    const lastId = Number(req.query.last_id || req.query.lastId || req.query.cursor) || 0;
+    const search = (req.query.search ?? req.query.q ?? '').toString().trim();
+    const category = (req.query.category ?? '').toString().trim();
 
-    try {
-      const batches = db
-        .prepare(
-          "SELECT productId, batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location, costCents FROM product_batches WHERE quantityCents > 0"
-        )
-        .all();
-      const batchesByProd = {};
-      for (const b of batches) {
-        if (!batchesByProd[b.productId]) batchesByProd[b.productId] = [];
-        batchesByProd[b.productId].push({
-          batchNo: b.batchNo,
-          qty: b.qtyCents / 100,
-          expiryDate: b.expiryDate,
-          location: b.location,
-          ...(b.costCents > 0 ? { cost: b.costCents / 100 } : {}),
-        });
-      }
+    const clauses = ["(status IS NULL OR status != 'deleted')"];
+    const params = [];
 
-      const sales = db
-        .prepare(
-          "SELECT productId, date, qty FROM product_daily_sales WHERE date >= date('now', '-30 days')"
-        )
-        .all();
-      const salesByProd = {};
-      for (const s of sales) {
-        if (!salesByProd[s.productId]) salesByProd[s.productId] = [];
-        salesByProd[s.productId].push({ date: s.date, qty: s.qty });
-      }
-
-      for (const p of products) {
-        p.expiryBatches = batchesByProd[p.id] ? JSON.stringify(batchesByProd[p.id]) : '[]';
-        p.salesHistory = salesByProd[p.id] ? JSON.stringify(salesByProd[p.id]) : '[]';
-      }
-    } catch {
-      /* ignore if tables not fully migrated yet */
+    if (search) {
+      const escapedSearch = search.replace(/[\\%_]/g, '\\$&');
+      const like = `%${escapedSearch}%`;
+      clauses.push(
+        "(barcode = ? OR wholesaleBarcode = ? OR name LIKE ? ESCAPE '\\' OR barcode LIKE ? ESCAPE '\\' OR wholesaleBarcode LIKE ? ESCAPE '\\')"
+      );
+      params.push(search, search, like, like, like);
     }
 
-    res.json(products);
+    if (category && category !== 'all' && category !== 'الكل') {
+      clauses.push('category = ?');
+      params.push(category);
+    }
+
+    if (lastId > 0) {
+      clauses.push('id > ?');
+      params.push(lastId);
+    }
+
+    let sql = `SELECT * FROM products WHERE ${clauses.join(' AND ')} ORDER BY id ASC`;
+    if (limit !== null) {
+      const fetchLimit = paginated ? limit + 1 : limit;
+      sql += ' LIMIT ?';
+      params.push(fetchLimit);
+      if (lastId <= 0 && offset > 0) {
+        sql += ' OFFSET ?';
+        params.push(offset);
+      }
+    }
+
+    const rawProducts = db.prepare(sql).all(...params);
+    const hasMore = paginated && limit !== null && rawProducts.length > limit;
+    const products = hasMore ? rawProducts.slice(0, limit) : rawProducts;
+
+    if (products.length > 0) {
+      try {
+        const batchesByProd = {};
+        const salesByProd = {};
+        const productIds = products.map(p => p.id);
+        const CHUNK_SIZE = 500;
+
+        for (let i = 0; i < productIds.length; i += CHUNK_SIZE) {
+          const chunk = productIds.slice(i, i + CHUNK_SIZE);
+          const ph = chunk.map(() => '?').join(',');
+
+          const batches = db
+            .prepare(
+              `SELECT productId, batchNumber as batchNo, quantityCents as qtyCents, expiryDate, COALESCE(location, 'shop') as location, costCents FROM product_batches WHERE quantityCents > 0 AND productId IN (${ph})`
+            )
+            .all(...chunk);
+          for (const b of batches) {
+            if (!batchesByProd[b.productId]) batchesByProd[b.productId] = [];
+            batchesByProd[b.productId].push({
+              batchNo: b.batchNo,
+              qty: b.qtyCents / 100,
+              expiryDate: b.expiryDate,
+              location: b.location,
+              ...(b.costCents > 0 ? { cost: b.costCents / 100 } : {}),
+            });
+          }
+
+          const sales = db
+            .prepare(
+              `SELECT productId, date, qty FROM product_daily_sales WHERE date >= date('now', '-30 days') AND productId IN (${ph})`
+            )
+            .all(...chunk);
+          for (const s of sales) {
+            if (!salesByProd[s.productId]) salesByProd[s.productId] = [];
+            salesByProd[s.productId].push({ date: s.date, qty: s.qty });
+          }
+        }
+
+        for (const p of products) {
+          p.expiryBatches = batchesByProd[p.id] ? JSON.stringify(batchesByProd[p.id]) : '[]';
+          p.salesHistory = salesByProd[p.id] ? JSON.stringify(salesByProd[p.id]) : '[]';
+        }
+      } catch {
+        /* ignore if tables not fully migrated yet */
+      }
+    }
+
+    if (!paginated) {
+      return res.json(products);
+    }
+
+    const last = products[products.length - 1];
+    return res.json({
+      items: products,
+      hasMore,
+      nextCursor: last ? { lastId: last.id } : null,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

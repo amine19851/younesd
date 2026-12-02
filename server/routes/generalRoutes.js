@@ -418,7 +418,7 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard
       );
 
       const insertLedger = db.prepare(`
-        INSERT OR IGNORE INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
+        INSERT INTO ledger (id, date, account, debit, credit, debitCents, creditCents, description, documentRef)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
@@ -450,6 +450,12 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard
 
     res.json({ success: true, documentId: newDoc.id });
   } catch (err) {
+    if (String(err?.code || '').startsWith('SQLITE_CONSTRAINT')) {
+      return res.status(409).json({
+        error: 'معرّف قيد اليومية أو المستند مستخدم مسبقاً',
+        code: 'DUPLICATE_LEDGER_ENTRY_ID',
+      });
+    }
     res.status(500).json({ error: err.message });
   }
 });
