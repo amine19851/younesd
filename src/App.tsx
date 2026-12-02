@@ -351,7 +351,7 @@ function App() {
         localStorage.getItem('admin_reset_approved') === 'true' &&
         !localStorage.getItem('system_sanitized_v1')
       ) {
-        logger.debug('🧹 Running One-Time Factory Reset & Seeding Suppliers...');
+        logger.debug('🧹 Running One-Time Factory Reset & Sanitization...');
         try {
           await db.transactions.clear();
           await db.ledger.clear();
@@ -362,12 +362,6 @@ function App() {
           if (db.draft_invoices) await db.draft_invoices.clear();
           await db.suppliers.clear();
 
-          const supRes = await fetch('/imported_suppliers.json');
-          if (supRes.ok && supRes.headers.get('content-type')?.includes('application/json')) {
-            const sups = await supRes.json();
-            await db.suppliers.bulkPut(sups);
-            logger.debug('✅ Seeded Suppliers from Excel.');
-          }
           localStorage.setItem('system_sanitized_v1', 'true');
           localStorage.removeItem('admin_reset_approved'); // بعد نجاح العملية
         } catch (e) {

@@ -79,10 +79,10 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  storeName: 'سوبرماركت يونس (YOUNES SUPERMARKET)',
-  storeAddress: 'حي 5 جويلية، باب الزوار، الجزائر',
-  storePhone: '0550112233',
-  storeFooter: 'شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.',
+  storeName: '',
+  storeAddress: '',
+  storePhone: '',
+  storeFooter: 'شكراً لزيارتكم!',
   invoiceFooter: '',
   taxId: '',
   currency: 'د.ج',

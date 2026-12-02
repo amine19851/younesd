@@ -212,8 +212,9 @@ app.use('/api/hardware', hardwareRoutes.router);
 // Routes above pull it via require('../db') — this line gets the same cached instance.
 const { db } = require('./db');
 
-// 🛠️ Seed default settings (INSERT OR IGNORE — safe to run every boot).
-// Migrations create the settings table; this populates it with store defaults.
+// 🛠️ Seed default non-identifying system settings (INSERT OR IGNORE — safe to run every boot).
+// Store identity & fiscal IDs (storeName, storePhone, storeAddress, storeNif, storeRc, storeNis)
+// are left unseeded so new installs configure their own shop profile cleanly.
 {
   const defaults = [
     { key: 'geminiApiKey', value: process.env.GEMINI_API_KEY || '' },
@@ -224,13 +225,7 @@ const { db } = require('./db');
       key: 'geminiPrompt',
       value: 'قم بقراءة هذه الفاتورة واستخراج المنتجات والأسعار في شكل مصفوفة JSON.',
     },
-    { key: 'storeName', value: 'سوبرماركت يونس (YOUNES SUPERMARKET)' },
-    { key: 'storePhone', value: '0550112233' },
-    { key: 'storeAddress', value: 'حي 5 جويلية، باب الزوار، الجزائر' },
-    { key: 'storeNif', value: '198735120045612' },
-    { key: 'storeRc', value: '16/00-0987451B12' },
-    { key: 'storeNis', value: '0001234567891234' },
-    { key: 'storeFooter', value: 'شكراً لزيارتكم! البضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.' },
+    { key: 'storeFooter', value: 'شكراً لزيارتكم!' },
   ];
   const stmt = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
   db.transaction(() => {

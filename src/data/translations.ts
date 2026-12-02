@@ -325,9 +325,9 @@ export const translations: Record<'ar' | 'fr', TranslationSchema> = {
       addToCart: 'إضافة للسلة',
       stockShortage: 'تنبيه: الكمية المتاحة في المخزن غير كافية!',
       categoryAll: 'كل الفئات',
-      receiptTitle: 'إيصال مبيعات سوبرماركت يونس',
-      receiptHeader: 'حي 5 جويلية، باب الزوار، الجزائر\nهاتف: 0550112233',
-      receiptFooter: 'شكراً لزيارتكم!\nالبضاعة المباعة لا ترد ولا تستبدل بعد 3 أيام.',
+      receiptTitle: 'إيصال مبيعات SuperPOS',
+      receiptHeader: '',
+      receiptFooter: 'شكراً لزيارتكم!',
     },
 
     inventory: {
@@ -597,10 +597,9 @@ export const translations: Record<'ar' | 'fr', TranslationSchema> = {
       addToCart: 'Ajouter au panier',
       stockShortage: 'Attention: Quantité disponible en stock insuffisante !',
       categoryAll: 'Toutes les catégories',
-      receiptTitle: 'Ticket Supermarché Younes',
-      receiptHeader: 'Cité 5 Juillet, Bab Ezzouar, Alger\nTél: 0550112233',
-      receiptFooter:
-        'Merci pour votre visite !\nLes marchandises vendues ne sont ni reprises ni échangées après 3 jours.',
+      receiptTitle: 'Ticket de Caisse SuperPOS',
+      receiptHeader: '',
+      receiptFooter: 'Merci pour votre visite !',
     },
 
     inventory: {

@@ -110,4 +110,25 @@ describe('App Boot Auth Gate', () => {
       })
     );
   });
+
+  it('[CICD-01] does not fetch /imported_suppliers.json during admin factory reset boot', async () => {
+    localStorage.setItem('admin_reset_approved', 'true');
+    localStorage.removeItem('system_sanitized_v1');
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+
+    try {
+      render(<App />);
+      await act(async () => {
+        await new Promise(r => setTimeout(r, 100));
+      });
+
+      const fetchedUrls = fetchSpy.mock.calls.map(call => String(call[0]));
+      expect(fetchedUrls.some(url => url.includes('imported_suppliers.json'))).toBe(false);
+    } finally {
+      localStorage.removeItem('admin_reset_approved');
+      localStorage.removeItem('system_sanitized_v1');
+    }
+  });
 });
