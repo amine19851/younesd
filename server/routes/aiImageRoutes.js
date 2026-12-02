@@ -10,6 +10,7 @@ const { upload } = require('../middleware/upload');
 const { processImage } = require('../services/imageService');
 const { stringSimilarity } = require('../utils/stringSimilarity');
 const { uploadsDir } = require('../config/paths');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 function getHtml(targetUrl, userAgent) {
   return new Promise((resolve, reject) => {
@@ -411,8 +412,7 @@ function createAiImageRouter({ db, requireRole, io }) {
         res.json({ success: true, results });
       } catch (error) {
         cleanupUploadedFiles((req.files || []).filter(f => !processedFiles.has(f.path)));
-        if (process.env.NODE_ENV !== 'test') console.error('Bulk Upload Error:', error);
-        res.status(500).json({ error: error.message });
+        sendInternalError(res, error, 'Bulk Upload Error');
       }
     }
   );
@@ -468,8 +468,7 @@ function createAiImageRouter({ db, requireRole, io }) {
 
       res.json({ success: true, imageUrl: localImageUrl });
     } catch (error) {
-      if (process.env.NODE_ENV !== 'test') console.error('Fetch Temp Image Error:', error);
-      res.status(500).json({ error: error.message });
+      sendInternalError(res, error, 'Fetch Temp Image Error');
     }
   });
 
@@ -585,9 +584,8 @@ function createAiImageRouter({ db, requireRole, io }) {
           }
         })();
       } catch (error) {
-        if (process.env.NODE_ENV !== 'test') console.error('Bulk Auto Fetch Image Error:', error);
         if (!res.headersSent) {
-          res.status(500).json({ error: error.message });
+          sendInternalError(res, error, 'Bulk Auto Fetch Image Error');
         }
       }
     }

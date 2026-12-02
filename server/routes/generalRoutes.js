@@ -14,6 +14,7 @@ const {
   formatDocumentForSync,
 } = require('../services/realtimeDelta');
 const { getAlgiersDate } = require('../services/profitService');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 function resolveSafeLimit(raw, defaultLimit, maxLimit = 5000) {
   const n = Number(raw);
@@ -161,7 +162,7 @@ router.get('/ledger', requireRole('admin', 'manager'), (req, res) => {
       nextCursor: last ? { before: last.date, lastId: last.id } : null,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'generalRoutes');
   }
 });
 
@@ -186,7 +187,7 @@ router.get('/documents/:id', requireRole('admin', 'manager'), (req, res) => {
     if (!doc) return res.status(404).json({ success: false, error: 'المستند غير موجود' });
     return res.json(formatDocumentForSync(resolveDocumentCashier(doc)));
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return sendInternalError(res, err, 'GET /documents/:id');
   }
 });
 
@@ -286,7 +287,7 @@ router.get('/documents', requireRole('admin', 'manager'), (req, res) => {
       nextCursor: last ? { before: last.date, lastId: last.id } : null,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'generalRoutes');
   }
 });
 
@@ -328,7 +329,7 @@ router.get('/transactions', requireRole('admin', 'manager'), (req, res) => {
       nextCursor: last ? { before: last.date, lastId: last.id } : null,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'generalRoutes');
   }
 });
 
@@ -456,7 +457,7 @@ router.post('/documents/deposit', requireRole('admin', 'manager'), lockDateGuard
         code: 'DUPLICATE_LEDGER_ENTRY_ID',
       });
     }
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'POST /documents/deposit');
   }
 });
 

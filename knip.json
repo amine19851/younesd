@@ -26,7 +26,6 @@
     "@electron/asar",
     "asar"
   ],
-  "ignoreBinaries": ["gitleaks", "semgrep"],
   "rules": {
     "files": "error",
     "dependencies": "error",

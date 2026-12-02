@@ -8,6 +8,7 @@ const { hasTable, hasColumn } = require('../services/inventoryAdjustmentLedger')
 const { findProductByBarcode, detectStaleMobileCount } = require('../services/mobileCountService');
 const { deductBatchFEFO, restoreBatchFEFO } = require('../services/fefoService');
 const { getNowAlgiersStamp } = require('../utils/time');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 /**
  * Mobile V2 Sync API (Hub-and-Spoke Event Sourcing)
@@ -67,7 +68,7 @@ router.post('/register', requireRole('admin'), (req, res) => {
       token: rawToken,
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/register');
   }
 });
 
@@ -133,7 +134,7 @@ router.post(['/push', '/sync/push'], (req, res) => {
     }
     res.json({ success: true, received: events.length, inserted: insertedCount });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/push');
   }
 });
 
@@ -186,7 +187,7 @@ router.get('/counts/pending', requireRole('admin', 'manager'), (req, res) => {
 
     res.json({ success: true, counts });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'GET /mobile/counts/pending');
   }
 });
 
@@ -460,7 +461,7 @@ router.post('/counts/bulk-approve', requireRole('admin', 'manager'), lockDateGua
       missingBarcodes,
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/counts/bulk-approve');
   }
 });
 
@@ -708,7 +709,7 @@ router.post('/counts/:id/approve', requireRole('admin', 'manager'), (req, res) =
         ...(error.details ? { details: error.details } : {}),
       });
     }
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/counts/:id/approve');
   }
 });
 
@@ -740,7 +741,7 @@ router.post('/counts/:id/reject', requireRole('admin', 'manager'), (req, res) =>
 
     res.json({ success: true, rejected: true });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /mobile/counts/:id/reject');
   }
 });
 
@@ -890,7 +891,7 @@ router.get('/pull', (req, res) => {
       data: { products, deletedIds, deletedBarcodes },
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'GET /mobile/pull');
   }
 });
 
@@ -973,7 +974,7 @@ router.post('/live-scan', (req, res) => {
     ioModule.io.emit('phone_scan_barcode', { barcode, notFound: true });
     return res.json({ success: false, notFound: true, barcode, error: 'Product not found' });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'POST /mobile/live-scan', { includeSuccessFalse: true });
   }
 });
 

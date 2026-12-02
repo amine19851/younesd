@@ -21,6 +21,7 @@ const { findProductByBarcode } = require('../services/mobileCountService');
 const { isFractionalUnitType } = require('../checkoutGuards');
 const { io } = require('./ioShim');
 const crypto = require('crypto');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 const router = express.Router();
 
@@ -260,7 +261,7 @@ router.post('/products', requireRole('admin'), lockDateGuard, (req, res) => {
         code: 'LEDGER_WRITE_FAILED',
       });
     }
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'importRoutes');
   }
 });
 
@@ -391,7 +392,7 @@ router.post('/customers', requireRole('admin', 'manager'), lockDateGuard, (req, 
       errors: result.errors,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'POST /import/customers');
   }
 });
 

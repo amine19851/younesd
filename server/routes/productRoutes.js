@@ -19,6 +19,7 @@ const {
 } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { logAudit } = require('../services/auditService');
+const { sendInternalError } = require('../utils/sendInternalError');
 const {
   computeWeightedAverageCostCents,
   mergeExpiryBatchesWithLocation,
@@ -227,7 +228,7 @@ router.get('/products', requireRole('admin', 'manager', 'cashier'), (req, res) =
       nextCursor: last ? { lastId: last.id } : null,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /products');
   }
 });
 
@@ -504,7 +505,7 @@ router.post('/products', requireRole('admin'), validateProduct, (req, res) => {
           return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
       }
     }
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'POST /products');
   }
 });
 
@@ -762,7 +763,7 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
         code: 'LEDGER_WRITE_FAILED',
       });
     }
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'PUT /products/:id');
   }
 });
 
@@ -802,7 +803,7 @@ router.delete('/products/:id', requireRole('admin'), (req, res) => {
     io.emit('products_deleted', id);
     res.json({ success: true });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'DELETE /products/:id');
   }
 });
 

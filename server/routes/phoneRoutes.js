@@ -16,6 +16,7 @@ const ocrService = require('../services/ocrService');
 const { getLiveTickerData } = require('../services/statsService');
 const { requireRole } = require('../middleware/auth');
 const { resolveScannedProductWithDb } = require('../utils/scaleBarcode');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 let _io = null;
 const setIo = instance => {
@@ -71,7 +72,7 @@ router.post('/phone/barcode', requireRole('admin', 'manager', 'cashier'), (req, 
       return res.json({ success: false, notFound: true, barcode, error: 'Product not found' });
     }
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'POST /phone/barcode', { includeSuccessFalse: true });
   }
 });
 
@@ -203,9 +204,12 @@ router.post('/phone/ocr', requireRole('admin', 'manager'), async (req, res) => {
     io.emit('phone_scan_ocr_invoice', payload);
     res.json({ success: true, items: payload });
   } catch (error) {
-    res
-      .status(error.status || 500)
-      .json({ success: false, code: error.code, error: error.message });
+    if (error.status && error.status < 500) {
+      return res
+        .status(error.status)
+        .json({ success: false, code: error.code, error: error.message });
+    }
+    return sendInternalError(res, error, 'POST /phone/ocr', { includeSuccessFalse: true });
   }
 });
 
@@ -298,12 +302,14 @@ router.post('/phone/analytics', requireRole('admin', 'manager'), async (req, res
     const result = await model.generateContent(prompt);
     res.json({ success: true, answer: result.response.text().trim() });
   } catch (error) {
-    console.error('Analytics Error:', error);
-    res.status(error.status || 500).json({
-      success: false,
-      code: error.code,
-      error: error.message || 'فشل مساعد الذكاء الاصطناعي.',
-    });
+    if (error.status && error.status < 500) {
+      return res.status(error.status).json({
+        success: false,
+        code: error.code,
+        error: error.message || 'فشل مساعد الذكاء الاصطناعي.',
+      });
+    }
+    return sendInternalError(res, error, 'Analytics Error', { includeSuccessFalse: true });
   }
 });
 
@@ -320,7 +326,7 @@ router.post('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
     );
     res.json({ id: info.lastInsertRowid, barcode, status: 'pending' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'phoneRoutes /ghost-items');
   }
 });
 
@@ -333,7 +339,7 @@ router.get('/ghost-items', requireRole('admin', 'manager'), (req, res) => {
       .all();
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'phoneRoutes /ghost-items');
   }
 });
 

@@ -1,5 +1,11 @@
 const express = require('express');
-const { getUnguardedRoutes } = require('../services/routeGuardAudit');
+const {
+  getUnguardedRoutes,
+  getUnguardedGetRoutes,
+  PUBLIC_PATHS,
+  PUBLIC_GET_ALLOWLIST,
+  AUTHENTICATED_GET_ALLOWLIST,
+} = require('../services/routeGuardAudit');
 
 describe('Route Guard Audit', () => {
   it('identifies unguarded mutating routes correctly with a fixture', () => {
@@ -65,8 +71,62 @@ describe('Route Guard Audit', () => {
     expect(adminRes.status).toBe(200);
     expect(adminRes.body).toHaveProperty('security');
     expect(adminRes.body.security).toHaveProperty('mutatingRoutesWithoutRoleGuard');
+    expect(adminRes.body.security).toHaveProperty('getRoutesWithoutRoleGuard');
 
     expect(typeof adminRes.body.security.mutatingRoutesWithoutRoleGuard.count).toBe('number');
     expect(Array.isArray(adminRes.body.security.mutatingRoutesWithoutRoleGuard.routes)).toBe(true);
+    expect(adminRes.body.security.getRoutesWithoutRoleGuard.count).toBe(0);
+    expect(adminRes.body.security.getRoutesWithoutRoleGuard.routes).toEqual([]);
+  });
+
+  it('audits GET routes against explicit allowlists and router-level/permission guards', () => {
+    const app = express();
+    const apiRouter = express.Router();
+    const suppliersRouter = express.Router();
+    const usersRouter = express.Router();
+    const { requirePermission } = require('../middleware/requirePermission');
+
+    const requireRole = _role =>
+      function requireRole(req, res, next) {
+        next();
+      };
+    const dummyHandler = (req, res) => res.json({ ok: true });
+
+    // Router-level global guard (matches supplierRoutes.js)
+    suppliersRouter.use(requireRole('admin', 'manager'));
+    suppliersRouter.get('/', dummyHandler);
+    suppliersRouter.post('/', dummyHandler);
+
+    // Path-scoped router-level guard (matches usersRoutes.js)
+    usersRouter.use('/users', requireRole('admin'));
+    usersRouter.get('/users', dummyHandler);
+    usersRouter.post('/users', dummyHandler);
+    usersRouter.get('/public-leak', dummyHandler);
+
+    // Direct role / permission guards + allowlists
+    apiRouter.get('/health', dummyHandler);
+    apiRouter.get('/shifts/current', dummyHandler);
+    apiRouter.get('/carts/suspended', requirePermission('sale:create'), dummyHandler);
+    apiRouter.get('/reports/secret', dummyHandler);
+
+    app.use('/api/suppliers', suppliersRouter);
+    app.use('/api', usersRouter);
+    app.use('/api', apiRouter);
+
+    const rootRouter = app.router || app._router;
+    const unguardedGet = getUnguardedGetRoutes(rootRouter);
+    const unguardedMut = getUnguardedRoutes(rootRouter);
+
+    expect(unguardedMut).toEqual([]);
+    expect(unguardedGet).toContain('GET /api/reports/secret');
+    expect(unguardedGet).toContain('GET /api/public-leak');
+    expect(unguardedGet).not.toContain('GET /api/suppliers');
+    expect(unguardedGet).not.toContain('GET /api/users');
+    expect(unguardedGet).not.toContain('GET /api/health');
+    expect(unguardedGet).not.toContain('GET /api/shifts/current');
+    expect(unguardedGet).not.toContain('GET /api/carts/suspended');
+    expect(PUBLIC_GET_ALLOWLIST).toContain('/api/auth/users');
+    expect(AUTHENTICATED_GET_ALLOWLIST).toContain('/api/mobile/pull');
+    expect(Array.isArray(PUBLIC_PATHS)).toBe(true);
   });
 });

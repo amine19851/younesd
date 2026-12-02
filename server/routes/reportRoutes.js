@@ -13,6 +13,7 @@ const {
 const { allocateDiscountCents } = require('../discountAllocation');
 const { calculateProfit, getTodayAlgiers, getAlgiersDate } = require('../services/profitService');
 const { allocateTaxDeductionByLines } = require('../services/taxService');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 function getRange(req) {
   const today = getTodayAlgiers();
@@ -26,9 +27,12 @@ router.get('/reports/summary', requireRole('admin', 'manager'), (req, res) => {
     const summary = calculateProfit({ from, to, db });
     res.json(summary);
   } catch (err) {
-    res
-      .status(err.status || 500)
-      .json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    if (err.status && err.status < 500) {
+      return res
+        .status(err.status)
+        .json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    }
+    return sendInternalError(res, err, 'GET /reports/summary');
   }
 });
 
@@ -52,7 +56,7 @@ router.get('/reports/low-stock', requireRole('admin', 'manager'), (req, res) => 
       .all();
     res.json({ count: rows.length, items: rows });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'reportRoutes');
   }
 });
 
@@ -90,7 +94,7 @@ router.get('/reports/valuation', requireRole('admin', 'manager'), (req, res) => 
       byCategory,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'reportRoutes');
   }
 });
 
@@ -194,7 +198,7 @@ router.get('/reports/movements', requireRole('admin', 'manager'), (req, res) => 
       aggregatedProducts,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'reportRoutes');
   }
 });
 
@@ -428,7 +432,7 @@ router.get('/reports/top-products', requireRole('admin', 'manager'), (req, res) 
     });
     res.json({ from, to, items: topItems, corruptedDataCount });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'reportRoutes');
   }
 });
 

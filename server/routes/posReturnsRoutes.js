@@ -19,6 +19,7 @@ const { getNowAlgiersStamp, parseSaleTimestampUtc } = require('../utils/time');
 const dbModule = require('../db');
 const { isStockLedgerError } = require('../errors/stockLedgerErrors');
 const { requireRole } = require('../middleware/auth');
+const { sendInternalError } = require('../utils/sendInternalError');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { logAudit } = require('../services/auditService');
 const {
@@ -1230,8 +1231,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           error: error.message,
         });
       }
-      console.error('Return Error:', error);
-      return res.status(500).json({ success: false, error: error.message });
+      return sendInternalError(res, error, 'Return Error', { includeSuccessFalse: true });
     }
   });
 
@@ -1791,7 +1791,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             });
           }
         }
-        return res.status(500).json({ success: false, error: error.message });
+        return sendInternalError(res, error, 'Quick Return Error', { includeSuccessFalse: true });
       }
     })
   );

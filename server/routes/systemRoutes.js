@@ -13,6 +13,7 @@ const {
 const { reconcileBatchesAfterStockChange } = require('../services/costingService');
 const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const { requireRole } = require('../middleware/auth');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 const {
   createBackup,
@@ -69,13 +70,18 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
     }
 
     let unguardedRoutes = [];
+    let unguardedGetRoutes = [];
     try {
-      const { getUnguardedRoutes } = require('../services/routeGuardAudit');
+      const { getUnguardedRoutes, getUnguardedGetRoutes } = require('../services/routeGuardAudit');
       if (req.app && (req.app.router || req.app._router)) {
-        unguardedRoutes = getUnguardedRoutes(req.app.router || req.app._router);
+        const appRouter = req.app.router || req.app._router;
+        unguardedRoutes = getUnguardedRoutes(appRouter);
+        unguardedGetRoutes = getUnguardedGetRoutes(appRouter);
       }
     } catch (e) {
-      console.error('Audit error:', e);
+      if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+        console.error('Audit error:', e);
+      }
     }
 
     let userCount = 0;
@@ -96,12 +102,13 @@ router.get('/diagnostics', requireRole('admin'), (req, res) => {
       },
       security: {
         mutatingRoutesWithoutRoleGuard: { count: unguardedRoutes.length, routes: unguardedRoutes },
+        getRoutesWithoutRoleGuard: { count: unguardedGetRoutes.length, routes: unguardedGetRoutes },
       },
       backups: { lastBackupFile, count: backupCount },
       uptimeSeconds: process.uptime(),
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'GET /diagnostics');
   }
 });
 
@@ -176,7 +183,10 @@ router.post('/backup', requireRole('admin'), async (req, res) => {
     res.json({ success: true, message: `Backup created successfully in ${backupsDir}`, file });
   } catch (error) {
     logError('ManualBackup', error);
-    res.status(500).json({ success: false, message: error.message });
+    sendInternalError(res, error, 'POST /backup', {
+      includeSuccessFalse: true,
+      includeMessage: true,
+    });
   }
 });
 
@@ -234,8 +244,7 @@ router.get('/settings', (req, res) => {
 
     res.json({ success: true, settings: settingsPayload });
   } catch (error) {
-    console.error('Error fetching settings:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'GET /settings', { includeSuccessFalse: true });
   }
 });
 
@@ -386,8 +395,7 @@ router.post('/settings', requireRole('admin'), (req, res) => {
     }
     res.json(responsePayload);
   } catch (error) {
-    console.error('Error saving settings:', error);
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'POST /settings', { includeSuccessFalse: true });
   }
 });
 
@@ -459,7 +467,7 @@ router.get('/settings/:domain', requireRole('admin', 'manager'), (req, res) => {
     }
     res.json({ success: true, data: parsed });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'GET /settings/:domain', { includeSuccessFalse: true });
   }
 });
 
@@ -479,7 +487,7 @@ router.post('/settings/:domain', requireRole('admin'), (req, res) => {
     );
     res.json({ success: true });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'POST /settings/:domain', { includeSuccessFalse: true });
   }
 });
 
@@ -566,7 +574,7 @@ router.get('/system/doctor/diagnose', requireRole('admin'), (req, res) => {
       },
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'GET /system/doctor/diagnose', { includeSuccessFalse: true });
   }
 });
 
@@ -747,7 +755,9 @@ router.post('/system/doctor/fix', requireRole('admin'), requireIdempotency, (req
         code: 'LEDGER_WRITE_FAILED',
       });
     }
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'POST /system/doctor/fix-negative-stock', {
+      includeSuccessFalse: true,
+    });
   }
 });
 
@@ -779,8 +789,12 @@ router.post('/system/doctor/merge', requireRole('admin'), (req, res) => {
     }
     res.json({ success: true, merged });
   } catch (err) {
-    const status = err instanceof MergeError ? err.status : 500;
-    res.status(status).json({ success: false, error: err.message });
+    if (err instanceof MergeError && err.status < 500) {
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
+    return sendInternalError(res, err, 'POST /system/doctor/merge', {
+      includeSuccessFalse: true,
+    });
   }
 });
 
@@ -789,7 +803,7 @@ router.get('/system/network', requireRole('admin', 'manager', 'cashier'), (req, 
     const terminalId = typeof req.query?.terminalId === 'string' ? req.query.terminalId : 'term_1';
     res.json(getNetworkInfoPayload(terminalId));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /system/network');
   }
 });
 
@@ -861,7 +875,10 @@ router.post('/system/sync-offsite-backup', requireRole('admin'), async (req, res
     });
   } catch (error) {
     logError('SyncOffsiteBackup', error);
-    res.status(500).json({ success: false, message: error.message });
+    sendInternalError(res, error, 'POST /system/sync-offsite-backup', {
+      includeSuccessFalse: true,
+      includeMessage: true,
+    });
   }
 });
 
@@ -957,7 +974,7 @@ router.get('/system/pre-update-check', requireRole('manager', 'admin'), (req, re
       serverReadyForUpdate,
     });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'GET /system/pre-update-check', { includeSuccessFalse: true });
   }
 });
 

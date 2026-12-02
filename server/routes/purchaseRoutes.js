@@ -26,6 +26,7 @@ const {
 const crypto = require('crypto');
 const { getNowAlgiersStamp } = require('../utils/time');
 const { getTodayAlgiers } = require('../services/profitService');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 function parsePoRow(row) {
   if (!row) return null;
@@ -455,7 +456,7 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
       if (again)
         return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
     }
-    res.status(500).json({ error: 'Transaction Failed', details: error.message });
+    sendInternalError(res, error, 'POST /purchase');
   }
 });
 
@@ -483,7 +484,7 @@ router.get('/purchase-orders', requireRole('admin', 'manager'), (req, res) => {
       .all(...params, limit);
     return res.json({ success: true, purchaseOrders: rows.map(parsePoRow) });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'GET /purchase-orders', { includeSuccessFalse: true });
   }
 });
 
@@ -579,7 +580,9 @@ router.post('/purchase-orders', requireRole('admin', 'manager'), lockDateGuard, 
         .status(404)
         .json({ success: false, error: 'المورد غير موجود', code: 'SUPPLIER_NOT_FOUND' });
     }
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'purchaseRoutes SUPPLIER_NOT_FOUND fallback', {
+      includeSuccessFalse: true,
+    });
   }
 });
 
@@ -621,7 +624,7 @@ router.put('/purchase-orders/:id', requireRole('admin', 'manager'), lockDateGuar
     io.emit('purchase_orders_updated', { purchaseOrder: updated });
     return res.json({ success: true, purchaseOrder: updated });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'PUT /purchase-orders/:id', { includeSuccessFalse: true });
   }
 });
 
@@ -665,7 +668,7 @@ router.get('/supplier-invoices', requireRole('admin', 'manager'), (req, res) => 
       supplierInvoices: rows.map(r => formatSupplierInvoiceRow(r, itemsByInv.get(r.id) || [])),
     });
   } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'GET /supplier-invoices', { includeSuccessFalse: true });
   }
 });
 
@@ -848,7 +851,9 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard
         .status(404)
         .json({ success: false, error: 'المورد غير موجود', code: 'SUPPLIER_NOT_FOUND' });
     }
-    return res.status(500).json({ success: false, error: err.message });
+    return sendInternalError(res, err, 'purchaseRoutes SUPPLIER_NOT_FOUND fallback', {
+      includeSuccessFalse: true,
+    });
   }
 });
 
@@ -967,7 +972,9 @@ router.post(
             err.message === 'SUPPLIER_INVOICE_NOT_FOUND' ? 'فاتورة المورد غير موجودة' : err.message,
         });
       }
-      return res.status(500).json({ success: false, error: err.message });
+      return sendInternalError(res, err, 'POST /supplier-invoices/:id/payment', {
+        includeSuccessFalse: true,
+      });
     }
   }
 );

@@ -23,6 +23,7 @@ const {
 } = require('../services/inventoryAdjustmentLedger');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
 const { getNowAlgiersStamp } = require('../utils/time');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 function recordInventoryVarianceLedger(
   dbInstance,
@@ -515,7 +516,7 @@ router.post(
           code: 'LEDGER_WRITE_FAILED',
         });
       }
-      res.status(500).json({ error: error.message });
+      sendInternalError(res, error, 'POST /inventory/pack-unpack');
     }
   }
 );
@@ -810,7 +811,7 @@ router.get('/inventory/ledger', requireRole('admin'), (req, res) => {
       .all();
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /inventory/ledger');
   }
 });
 
@@ -1051,7 +1052,7 @@ router.post('/inventory/reconcile', requireRole('admin', 'manager'), lockDateGua
         code: 'LEDGER_WRITE_FAILED',
       });
     }
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'POST /inventory/reconcile');
   }
 });
 
@@ -1111,7 +1112,7 @@ router.get('/inventory/valuation', requireRole('admin', 'manager'), (req, res) =
       categoryBreakdown,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /inventory/valuation');
   }
 });
 

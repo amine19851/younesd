@@ -15,6 +15,7 @@ const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { logAudit } = require('../services/auditService');
 const { extractIdempotencyKey } = require('../idempotency');
 const { getNowAlgiersStamp } = require('../utils/time');
+const { sendInternalError } = require('../utils/sendInternalError');
 const {
   emitSuppliersDelta,
   emitDocumentsDelta,
@@ -43,8 +44,7 @@ router.get('/', (req, res) => {
       .all();
     res.json({ success: true, suppliers });
   } catch (err) {
-    console.error('Error fetching suppliers:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'GET /suppliers', { includeSuccessFalse: true });
   }
 });
 
@@ -166,8 +166,7 @@ router.post('/', (req, res) => {
         }
       }
     }
-    console.error('Error creating supplier:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'POST /suppliers', { includeSuccessFalse: true });
   }
 });
 
@@ -247,8 +246,7 @@ router.put('/:id', (req, res) => {
     if (updated) emitSuppliersDelta(io, [updated]);
     res.json({ success: true, supplier: updated });
   } catch (err) {
-    console.error('Error updating supplier:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'PUT /suppliers/:id', { includeSuccessFalse: true });
   }
 });
 
@@ -297,7 +295,7 @@ router.patch('/:id/archive', (req, res) => {
     io.emit('suppliers_delta', { deletedIds: [id] });
     res.json({ success: true, id });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'PATCH /suppliers/:id/archive', { includeSuccessFalse: true });
   }
 });
 
@@ -504,8 +502,7 @@ router.post('/:id/payment', lockDateGuard, (req, res) => {
         return res.json({ success: true, duplicate: true, ...JSON.parse(again.result_payload) });
       }
     }
-    console.error('Error recording payment:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'POST /suppliers/:id/payment', { includeSuccessFalse: true });
   }
 });
 
@@ -826,8 +823,7 @@ router.post('/:id/return', lockDateGuard, (req, res) => {
         error: err.message,
       });
     }
-    console.error('Error recording return:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'POST /suppliers/:id/return', { includeSuccessFalse: true });
   }
 });
 

@@ -14,6 +14,7 @@ const {
   getActivePromotions,
 } = require('../services/loyaltyAndPromoService');
 const { getTaxPolicy } = require('../services/taxService');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 let io = null;
 function setIo(socketIo) {
@@ -32,7 +33,7 @@ router.get('/loyalty/policy', requireRole('admin', 'manager', 'cashier'), (req, 
     const tax = getTaxPolicy(db);
     res.json({ success: true, policy, tax });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'loyaltyPromoRoutes', { includeSuccessFalse: true });
   }
 });
 
@@ -44,7 +45,7 @@ router.get('/pos/policy', requireRole('admin', 'manager', 'cashier'), (req, res)
       tax: getTaxPolicy(db),
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'loyaltyPromoRoutes', { includeSuccessFalse: true });
   }
 });
 
@@ -61,7 +62,7 @@ router.get(
           .status(err.statusCode)
           .json({ success: false, code: err.code, error: err.message });
       }
-      res.status(500).json({ success: false, error: err.message });
+      sendInternalError(res, err, 'loyaltyPromoRoutes', { includeSuccessFalse: true });
     }
   }
 );
@@ -71,7 +72,7 @@ router.get('/promotions/active', requireRole('admin', 'manager', 'cashier'), (re
     const promotions = getActivePromotions(db, getTodayAlgiers());
     res.json({ success: true, promotions });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'loyaltyPromoRoutes', { includeSuccessFalse: true });
   }
 });
 
@@ -80,7 +81,7 @@ router.get('/promotions', requireRole('admin', 'manager'), (req, res) => {
     const rows = db.prepare('SELECT * FROM promotions ORDER BY created_at DESC').all();
     res.json({ success: true, promotions: rows.map(formatPromotionRow) });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'loyaltyPromoRoutes', { includeSuccessFalse: true });
   }
 });
 
@@ -131,7 +132,7 @@ router.post('/promotions', requireRole('admin', 'manager'), (req, res) => {
         .status(err.statusCode)
         .json({ success: false, code: err.code, error: err.message });
     }
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'loyaltyPromoRoutes', { includeSuccessFalse: true });
   }
 });
 
@@ -187,7 +188,7 @@ router.put('/promotions/:id', requireRole('admin', 'manager'), (req, res) => {
         .status(err.statusCode)
         .json({ success: false, code: err.code, error: err.message });
     }
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'loyaltyPromoRoutes', { includeSuccessFalse: true });
   }
 });
 
@@ -209,7 +210,7 @@ router.delete('/promotions/:id', requireRole('admin', 'manager'), (req, res) => 
     emitPromotionsUpdated();
     res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'loyaltyPromoRoutes', { includeSuccessFalse: true });
   }
 });
 

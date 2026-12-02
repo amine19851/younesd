@@ -17,6 +17,7 @@ const {
 const { uploadsDir } = require('../config/paths');
 const { getAlgiersDate } = require('../services/profitService');
 const ocrService = require('../services/ocrService');
+const { sendInternalError } = require('../utils/sendInternalError');
 const {
   createAiImageRouter,
   isSafeExternalUrl,
@@ -145,8 +146,7 @@ router.post('/ocr/save-alias', requireRole('admin', 'manager'), (req, res) => {
     const result = ocrService.saveItemAlias(supplierItemName, internalProductId);
     res.json(result);
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Save Alias Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'Save Alias Error', { includeSuccessFalse: true });
   }
 });
 
@@ -160,8 +160,7 @@ router.post('/ocr/save-supplier-alias', requireRole('admin', 'manager'), (req, r
     const result = ocrService.saveSupplierAlias(rawSupplierName, internalSupplierId);
     res.json(result);
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Save Supplier Alias Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'Save Supplier Alias Error', { includeSuccessFalse: true });
   }
 });
 
@@ -218,8 +217,10 @@ router.post('/ocr/attach-document', requireRole('admin', 'manager'), (req, res) 
 
     res.json({ success: true, attachment });
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Attach Document Error:', err);
-    res.status(err.status || 500).json({ success: false, error: err.message });
+    if (err.status && err.status < 500) {
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
+    return sendInternalError(res, err, 'Attach Document Error', { includeSuccessFalse: true });
   }
 });
 
@@ -253,8 +254,7 @@ router.get('/ocr/attachments/:id/file', requireRole('admin', 'manager'), (req, r
     );
     fs.createReadStream(safePath).pipe(res);
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Get Attachment File Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'Get Attachment File Error', { includeSuccessFalse: true });
   }
 });
 
@@ -267,8 +267,7 @@ router.get(
       const attachments = ocrService.getDocumentAttachments(entityType, entityId);
       res.json({ success: true, attachments });
     } catch (err) {
-      if (process.env.NODE_ENV !== 'test') console.error('Get Attachments Error:', err);
-      res.status(500).json({ success: false, error: err.message });
+      sendInternalError(res, err, 'Get Attachments Error', { includeSuccessFalse: true });
     }
   }
 );
@@ -281,8 +280,7 @@ router.delete('/ocr/attachments/:id', requireRole('admin', 'manager'), (req, res
     }
     res.json(result);
   } catch (err) {
-    if (process.env.NODE_ENV !== 'test') console.error('Delete Attachment Error:', err);
-    res.status(500).json({ success: false, error: err.message });
+    sendInternalError(res, err, 'Delete Attachment Error', { includeSuccessFalse: true });
   }
 });
 
@@ -371,8 +369,10 @@ router.get('/predictive-restock', requireRole('admin', 'manager'), async (req, r
           };
         });
       res.json({ success: true, recommendations: fallback });
-    } catch {
-      res.status(500).json({ success: false, error: err.message });
+    } catch (err) {
+      sendInternalError(res, err, 'Predictive Restock Fallback Error', {
+        includeSuccessFalse: true,
+      });
     }
   }
 });
@@ -448,10 +448,12 @@ router.post('/voice-command', requireRole('admin', 'manager'), async (req, res) 
 
     res.json({ success: true, command: parsedCommand });
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Voice Command Error:', error);
-    res
-      .status(error.status || 500)
-      .json({ success: false, code: error.code, error: error.message || 'فشل تحليل الصوت.' });
+    if (error.status && error.status < 500) {
+      return res
+        .status(error.status)
+        .json({ success: false, code: error.code, error: error.message || 'فشل تحليل الصوت.' });
+    }
+    return sendInternalError(res, error, 'Voice Command Error', { includeSuccessFalse: true });
   }
 });
 
@@ -635,9 +637,8 @@ ${JSON.stringify(chunk)}
       }
     })();
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Bulk Auto Categorize Error:', error);
     if (!res.headersSent) {
-      res.status(500).json({ error: error.message });
+      sendInternalError(res, error, 'Bulk Auto Categorize Error');
     }
   }
 });
@@ -763,10 +764,12 @@ router.get('/ai/financial-insights', requireRole('admin', 'manager'), async (req
 
     res.json({ success: true, insights });
   } catch (error) {
-    if (process.env.NODE_ENV !== 'test') console.error('Financial Insights Error:', error);
-    res
-      .status(error.status || 500)
-      .json({ success: false, code: error.code, error: error.message });
+    if (error.status && error.status < 500) {
+      return res
+        .status(error.status)
+        .json({ success: false, code: error.code, error: error.message });
+    }
+    return sendInternalError(res, error, 'Financial Insights Error', { includeSuccessFalse: true });
   }
 });
 

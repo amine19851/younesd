@@ -13,6 +13,7 @@ const { requireCents, fromCents, toCents } = require('../money');
 const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { recordCustomerOpeningBalance } = require('../services/customerOpeningBalanceService');
 const { getNowAlgiersStamp } = require('../utils/time');
+const { sendInternalError } = require('../utils/sendInternalError');
 const {
   formatCustomerForSync,
   emitCustomersDelta,
@@ -75,7 +76,7 @@ router.get('/customers', requireRole('admin', 'manager', 'cashier'), (req, res) 
       nextCursor: last ? { lastId: last.id } : null,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /customers');
   }
 });
 
@@ -193,7 +194,7 @@ router.post(
             });
         }
       }
-      res.status(500).json({ error: error.message });
+      sendInternalError(res, error, 'POST /customers');
     }
   }
 );
@@ -205,7 +206,7 @@ router.get('/customers/:id', requireRole('admin', 'manager', 'cashier'), (req, r
     if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
     res.json({ success: true, customer });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    sendInternalError(res, error, 'GET /customers/:id', { includeSuccessFalse: true });
   }
 });
 
@@ -306,7 +307,7 @@ router.put(
       if (error.code === 'CUSTOMER_ARCHIVED' || error.code === 'CUSTOMER_HAS_BALANCE') {
         return res.status(400).json({ success: false, error: error.message, code: error.code });
       }
-      res.status(500).json({ error: error.message });
+      sendInternalError(res, error, 'PUT /customers/:id');
     }
   }
 );
@@ -363,7 +364,7 @@ router.delete('/customers/:id', requireRole('admin', 'manager'), (req, res) => {
     if (error.code === 'CUSTOMER_HAS_BALANCE') {
       return res.status(400).json({ error: error.message, code: error.code });
     }
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'DELETE /customers/:id');
   }
 });
 
@@ -591,7 +592,7 @@ router.post(
       if (error.code === 'CUSTOMER_NOT_FOUND' || error.message === 'Customer not found') {
         return res.status(404).json({ error: 'Customer not found', code: 'CUSTOMER_NOT_FOUND' });
       }
-      res.status(500).json({ error: 'Transaction Failed', details: error.message });
+      sendInternalError(res, error, 'POST /customers/:id/payment');
     }
   }
 );
@@ -661,7 +662,7 @@ router.get('/customers/:id/ledger', requireRole('admin', 'manager', 'cashier'), 
 
     res.json(ledgerEntries);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'GET /customers/:id/ledger');
   }
 });
 
@@ -717,7 +718,7 @@ router.get('/customers/:id/reconcile', requireRole('admin', 'manager'), (req, re
       discrepancyCents: currentDebtCents - creditBalanceCents - calculatedDebt,
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendInternalError(res, error, 'GET /customers/:id/reconcile');
   }
 });
 

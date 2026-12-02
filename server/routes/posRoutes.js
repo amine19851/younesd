@@ -12,6 +12,7 @@ const { logAudit } = require('../services/auditService');
 const { fromCents, mulCents, readMoneyCents } = require('../money');
 const { asyncHandler } = require('../middleware/asyncHandler');
 const { extractIdempotencyKey } = require('../idempotency');
+const { sendInternalError } = require('../utils/sendInternalError');
 const {
   emitDocumentsDelta,
   emitLedgerDelta,
@@ -165,7 +166,7 @@ router.get('/sales/today', requireRole('admin', 'manager', 'cashier'), (req, res
       date: today,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendInternalError(res, err, 'GET /sales/today');
   }
 });
 

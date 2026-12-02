@@ -1,5 +1,6 @@
 const express = require('express');
 const crypto = require('crypto');
+const { sendInternalError } = require('../utils/sendInternalError');
 
 /**
  * Factory for parked sales routes (/parked-sales), separated from posRoutes.js
@@ -70,10 +71,7 @@ function createParkedSalesRouter({
 
         return res.status(201).json({ success: true, id, amountCents, date: nowIso });
       } catch (error) {
-        console.error('Park Sale Error:', error);
-        return res
-          .status(500)
-          .json({ success: false, error: error?.message || 'Park sale failed' });
+        return sendInternalError(res, error, 'Park Sale Error', { includeSuccessFalse: true });
       }
     }
   );
@@ -91,8 +89,9 @@ function createParkedSalesRouter({
           .all();
         return res.json({ success: true, parkedSales: (rows || []).map(parseDocJsonFields) });
       } catch (error) {
-        console.error('Get Parked Sales Error:', error);
-        return res.status(500).json({ success: false, error: error?.message || 'Fetch failed' });
+        return sendInternalError(res, error, 'Get Parked Sales Error', {
+          includeSuccessFalse: true,
+        });
       }
     }
   );
@@ -121,8 +120,9 @@ function createParkedSalesRouter({
         io.emit('parked_sale:removed', { id });
         return res.json({ success: true, id });
       } catch (error) {
-        console.error('Remove Parked Sale Error:', error);
-        return res.status(500).json({ success: false, error: error?.message || 'Remove failed' });
+        return sendInternalError(res, error, 'Remove Parked Sale Error', {
+          includeSuccessFalse: true,
+        });
       }
     }
   );
