@@ -39,15 +39,41 @@ function processSyncEvent(event) {
 
     const processTransaction = db.transaction(() => {
       if (event.entity_type === 'inventory_count') {
-        const counted = Number(payload && payload.counted);
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw new Error('Invalid inventory_count payload: expected object');
+        }
+        const rawCounted = payload.counted;
+        const isValidCountedType = typeof rawCounted === 'number' || typeof rawCounted === 'string';
+        if (!isValidCountedType || (typeof rawCounted === 'string' && rawCounted.trim() === '')) {
+          throw new Error(`Invalid counted quantity: ${String(rawCounted)}`);
+        }
+        const counted = Number(rawCounted);
         if (!Number.isFinite(counted) || counted < 0) {
-          throw new Error(`Invalid counted quantity: ${payload ? payload.counted : 'empty'}`);
+          throw new Error(`Invalid counted quantity: ${String(rawCounted)}`);
         }
 
-        const eventCreatedAt =
-          event.created_at != null && Number.isFinite(Number(event.created_at))
-            ? Math.trunc(Number(event.created_at))
-            : Math.floor(Date.now() / 1000);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const MAX_PAST_SKEW_SEC = 365 * 24 * 60 * 60; // 1 year in the past
+        const MAX_FUTURE_SKEW_SEC = 24 * 60 * 60; // 24 hours in the future
+        let eventCreatedAt = nowSec;
+        if (
+          event.created_at !== null &&
+          event.created_at !== undefined &&
+          event.created_at !== ''
+        ) {
+          const parsedCreatedAt = Number(event.created_at);
+          if (!Number.isFinite(parsedCreatedAt)) {
+            throw new Error(`Invalid event created_at timestamp: ${String(event.created_at)}`);
+          }
+          const normalizedCreatedAt = Math.trunc(parsedCreatedAt);
+          if (
+            normalizedCreatedAt < nowSec - MAX_PAST_SKEW_SEC ||
+            normalizedCreatedAt > nowSec + MAX_FUTURE_SKEW_SEC
+          ) {
+            throw new Error(`Out-of-bounds event created_at timestamp: ${normalizedCreatedAt}`);
+          }
+          eventCreatedAt = normalizedCreatedAt;
+        }
 
         const matchedProduct = findProductByBarcode(db, event.entity_id);
         if (matchedProduct && counted > 0) {

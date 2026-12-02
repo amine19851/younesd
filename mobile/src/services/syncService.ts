@@ -111,7 +111,6 @@ export const sendLiveBarcodeScan = async (barcode: string): Promise<LiveScanResu
       body: JSON.stringify({
         device_id: settings.deviceId || 'device-expo-mobile',
         barcode: cleanBarcode,
-        token: apiToken,
       }),
     });
 

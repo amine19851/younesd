@@ -402,6 +402,22 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       expect(foundRes.ok).toBe(true);
       expect(foundRes.found).toBe(true);
       expect(foundRes.productName).toBe('قهوة أروما');
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://192.168.1.10:3000/api/mobile/live-scan',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            Authorization: 'Bearer tok-live',
+            'x-device-token': 'tok-live',
+          }),
+        })
+      );
+      const liveScanBody = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body));
+      expect(liveScanBody).toEqual({
+        device_id: 'scanner-live',
+        barcode: '613001',
+      });
+      expect(liveScanBody.token).toBeUndefined();
 
       mockFetch.mockResolvedValueOnce({
         ok: true,

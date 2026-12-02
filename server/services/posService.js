@@ -441,6 +441,7 @@ function createSale(payload, ctx) {
 
         const qty = assertValidQty({
           ...item,
+          id: prod.id,
           productBarcode: prod.barcode,
           unitType: item.unitType ?? prod.unitType,
           isScaleProd: prod.isScale === 1,
@@ -593,16 +594,16 @@ function createSale(payload, ctx) {
             if (updatedSub) changedProducts.push(updatedSub);
           });
           // Update main composite product history only, zero stock deduction
-          upsertDailySales.run(item.id, todayStr, qty);
+          upsertDailySales.run(prod.id, todayStr, qty);
         } else {
-          updateStock.run(qty, item.id); // may go negative on purpose
-          upsertDailySales.run(item.id, todayStr, qty);
+          updateStock.run(qty, prod.id); // may go negative on purpose
+          upsertDailySales.run(prod.id, todayStr, qty);
 
           // خصم FEFO من الدفعات (product_batches) إذا كانت موجودة
-          lineBatchAllocations = deductBatchFEFO(db, item.id, qty, { location: 'shop' }) || [];
+          lineBatchAllocations = deductBatchFEFO(db, prod.id, qty, { location: 'shop' }) || [];
         }
 
-        const updated = getProduct.get(item.id);
+        const updated = getProduct.get(prod.id);
         changedProducts.push(updated);
 
         promoCartLines.push({
@@ -615,7 +616,7 @@ function createSale(payload, ctx) {
         });
 
         realCart.push({
-          id: item.id,
+          id: prod.id,
           qty,
           price: fromCents(lineSellCents),
           cost: fromCents(lineBuyCents),
