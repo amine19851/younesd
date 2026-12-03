@@ -239,6 +239,103 @@ function validateAssetDispose(req, res, next) {
   next();
 }
 
+/** POST /api/returns body guard */
+const ReturnSchema = z
+  .object({
+    idempotencyKey: z
+      .string({ required_error: 'idempotencyKey required' })
+      .trim()
+      .min(1, 'idempotencyKey required'),
+    originalDocId: z.union([
+      z.string().trim().min(1, 'originalDocId required'),
+      z.number().finite('originalDocId required'),
+    ]),
+    items: z
+      .array(
+        z
+          .object({
+            productId: z.union([z.string().trim().min(1), z.number().finite()]).optional(),
+            returnQty: z.number().finite().optional(),
+          })
+          .passthrough()
+      )
+      .min(1, 'items array required'),
+    refundMethod: z.string().nullable().optional(),
+    paymentMethod: z.string().nullable().optional(),
+    reason: z.string().nullable().optional(),
+  })
+  .passthrough();
+
+function validateReturn(req, res, next) {
+  if (!req.body) {
+    return res
+      .status(400)
+      .json({ success: false, code: 'VALIDATION_ERROR', error: 'Request body is required' });
+  }
+  const parsed = ReturnSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const msg =
+      issue?.path?.length && issue.message !== 'Required'
+        ? `${issue.path.join('.')}: ${issue.message}`
+        : issue?.message || 'Validation failed';
+    return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', error: msg });
+  }
+  next();
+}
+
+/** POST /api/returns/quick body guard */
+const QuickReturnSchema = z
+  .object({
+    idempotencyKey: z
+      .string({ required_error: 'idempotencyKey required' })
+      .trim()
+      .min(1, 'idempotencyKey required'),
+    cart: z
+      .array(
+        z
+          .object({
+            id: z.union([z.string().trim().min(1), z.number().finite()]).optional(),
+            productId: z.union([z.string().trim().min(1), z.number().finite()]).optional(),
+            barcode: z.string().trim().min(1).optional(),
+            qty: z.number().finite().optional(),
+            quantity: z.number().finite().optional(),
+            price: z.number().finite().positive().optional(),
+            priceCents: z.number().int().positive().optional(),
+          })
+          .passthrough()
+      )
+      .min(1, 'cart items array required'),
+    customerId: z
+      .union([z.string().trim().min(1), z.number().finite()])
+      .nullable()
+      .optional(),
+    refundMethod: z.string().nullable().optional(),
+    paymentMethod: z.string().nullable().optional(),
+    reason: z.string().nullable().optional(),
+    globalDiscount: z.number().finite().min(0).optional(),
+    globalDiscountCents: z.number().int().min(0).optional(),
+  })
+  .passthrough();
+
+function validateQuickReturn(req, res, next) {
+  if (!req.body) {
+    return res
+      .status(400)
+      .json({ success: false, code: 'VALIDATION_ERROR', error: 'Request body is required' });
+  }
+  const parsed = QuickReturnSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const msg =
+      issue?.path?.length && issue.message !== 'Required'
+        ? `${issue.path.join('.')}: ${issue.message}`
+        : issue?.message || 'Validation failed';
+    return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', error: msg });
+  }
+  next();
+}
+
 module.exports = {
   validateCheckout,
   validateProduct,
@@ -249,4 +346,6 @@ module.exports = {
   validateAsset,
   validateDepreciationBatch,
   validateAssetDispose,
+  validateReturn,
+  validateQuickReturn,
 };

@@ -80,14 +80,24 @@ app.use(
   aiLimiter
 );
 const { uploadsDir } = require('./config/paths');
+const { ALLOWED_IMAGE_EXTENSIONS } = require('./middleware/upload');
 // Block public unauthenticated access to sensitive financial invoice scans & attachments
 app.use('/uploads/attachments', (req, res) => {
   res.status(403).json({ error: 'forbidden: attachments require authentication' });
 });
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', (req, res, next) => {
+  const reqPath = (req.path || '').split('?')[0];
+  const ext = path.extname(path.basename(reqPath)).toLowerCase();
+  if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+    return res.status(403).json({ error: 'forbidden: unsupported upload asset type' });
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
+app.use('/uploads', express.static(uploadsDir, { dotfiles: 'deny', index: false }));
 const legacyUploadsDir = path.join(__dirname, '../public/uploads');
 if (legacyUploadsDir !== uploadsDir && fs.existsSync(legacyUploadsDir)) {
-  app.use('/uploads', express.static(legacyUploadsDir));
+  app.use('/uploads', express.static(legacyUploadsDir, { dotfiles: 'deny', index: false }));
 }
 
 const rootPkg = (() => {

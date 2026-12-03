@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-03T00:18:00+01:00",
+  "updatedAt": "2026-12-04T00:22:00+01:00",
   "sourceOfTruth": {
     "codeState": "github",
     "decisions": "PROJECT_REFERENCE/11_DECISIONS.md",
@@ -624,7 +624,7 @@
     "preserveRoot": "C:\\Users\\amine\\SuperPOS_PRESERVE_20260819_110043"
   },
   "localRemediationState": {
-    "measuredAt": "2026-12-03T00:18:00+01:00",
+    "measuredAt": "2026-12-04T00:22:00+01:00",
     "branch": "fix/audit-remediation-waves-1-5",
     "localMainSha": "50ba5eaa7c4fac8622136967a39a740830225d26",
     "auditBaselineSha": "ffe3d83603b7da91542bec4d45d0ba018a865fe0",
@@ -633,7 +633,8 @@
       "Bundle 2 (04a9cf2): CICD-01, DB-01",
       "Bundle 3 (52a16cd): MONEY-01, MONEY-02, AUTH-01, PERF-01, CICD-02",
       "Bundle 4 (5e009b0): STOCK-02, MONEY-04, MONEY-05, MOB-03",
-      "Bundle 5: QUAL-02, AUTH-03, VAL-01, DOC-01, DOC-02"
+      "Bundle 5 (3efe5f9): QUAL-02, AUTH-03, VAL-01, DOC-01, DOC-02",
+      "Bundle 6: NO_PROXY gate fix, dompurify override, pre-merge-checklist, AUTH-02, AUTH-04, STOCK-04, VAL-02"
     ]
   },
   "remoteSnapshot": {

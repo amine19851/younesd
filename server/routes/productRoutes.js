@@ -41,16 +41,36 @@ function syncProductBatches(
   defaultCost = 0,
   defaultLocation = 'shop'
 ) {
-  if (expiryBatches === undefined || expiryBatches === null) return;
+  if (expiryBatches === undefined || expiryBatches === null) {
+    return { added: [], updated: [], removed: [] };
+  }
   let list = [];
   if (typeof expiryBatches === 'string') {
-    list = expiryBatches.trim() ? JSON.parse(expiryBatches) : [];
+    if (expiryBatches.trim()) {
+      try {
+        list = JSON.parse(expiryBatches);
+      } catch {
+        const err = new Error('Invalid expiryBatches JSON format');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
   } else if (Array.isArray(expiryBatches)) {
     list = expiryBatches;
+  } else {
+    const err = new Error('expiryBatches must be an array or JSON string');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (!Array.isArray(list)) {
+    const err = new Error('expiryBatches must decode to an array');
+    err.statusCode = 400;
+    throw err;
   }
 
   if (!hasTable(dbInstance, 'product_batches')) {
-    return;
+    return { added: [], updated: [], removed: [] };
   }
 
   const existingBatches = dbInstance
@@ -65,6 +85,9 @@ function syncProductBatches(
   }
 
   const seenKeys = new Set();
+  const added = [];
+  const updated = [];
+  const removed = [];
   const insertStmt = dbInstance.prepare(`
     INSERT INTO product_batches (id, productId, batchNumber, location, expiryDate, quantityCents, costCents, createdAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -84,13 +107,26 @@ function syncProductBatches(
       b.location === 'warehouse' ? 'warehouse' : b.location === 'shop' ? 'shop' : defaultLocation;
     const key = `${b.batchNo}::${loc}`;
     seenKeys.add(key);
-    const qty = typeof b.qty === 'number' ? b.qty : parseFloat(b.qty) || 0;
-    const qtyCents = Math.round(qty * 100);
+    const rawQty = b.qty === undefined || b.qty === null || b.qty === '' ? 0 : Number(b.qty);
+    if (!Number.isFinite(rawQty) || rawQty < 0) {
+      const err = new Error(`Invalid batch quantity for ${b.batchNo}`);
+      err.statusCode = 400;
+      throw err;
+    }
+    const qtyCents = Math.round(rawQty * 100);
     const costCents = Math.round((typeof b.cost === 'number' ? b.cost : defaultCost) * 100);
 
     const existing = existingMap.get(key);
     if (existing) {
       updateStmt.run(qtyCents, b.expiryDate, costCents, loc, existing.id);
+      if (existing.quantityCents !== qtyCents || existing.expiryDate !== b.expiryDate) {
+        updated.push({
+          batchNumber: b.batchNo,
+          location: loc,
+          fromQtyCents: existing.quantityCents,
+          toQtyCents: qtyCents,
+        });
+      }
     } else {
       const batchId = 'BATCH-' + crypto.randomUUID();
       insertStmt.run(
@@ -103,6 +139,7 @@ function syncProductBatches(
         costCents,
         new Date().toISOString()
       );
+      added.push({ batchNumber: b.batchNo, location: loc, qtyCents });
     }
   }
 
@@ -110,8 +147,15 @@ function syncProductBatches(
     const key = `${eb.batchNumber}::${eb.location || 'shop'}`;
     if (!seenKeys.has(key)) {
       deleteStmt.run(eb.id);
+      removed.push({
+        batchNumber: eb.batchNumber,
+        location: eb.location || 'shop',
+        qtyCents: eb.quantityCents,
+      });
     }
   }
+
+  return { added, updated, removed };
 }
 
 // ==========================================
@@ -516,6 +560,12 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
   try {
     const { id } = req.params;
     const p = req.body;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) {
+      return res.status(400).json({ error: 'Invalid product payload' });
+    }
+    if (p.name !== undefined && (typeof p.name !== 'string' || !p.name.trim())) {
+      return res.status(400).json({ error: 'Product name must be a non-empty string' });
+    }
     if (p.sellPrice !== undefined) p.sellPrice = normalizeSalePriceDinars(p.sellPrice);
     if (p.creditPrice !== undefined) p.creditPrice = normalizeSalePriceDinars(p.creditPrice);
     if (p.wholesalePrice !== undefined)
@@ -658,8 +708,24 @@ router.put('/products/:id', requireRole('admin'), lockDateGuard, (req, res) => {
         id
       );
 
+      let batchSyncDelta = null;
       if (p.expiryBatches !== undefined) {
-        syncProductBatches(db, id, p.expiryBatches, effectiveBuyPrice);
+        batchSyncDelta = syncProductBatches(db, id, p.expiryBatches, effectiveBuyPrice);
+        if (
+          batchSyncDelta &&
+          (batchSyncDelta.added.length > 0 ||
+            batchSyncDelta.updated.length > 0 ||
+            batchSyncDelta.removed.length > 0)
+        ) {
+          logAudit(
+            req.user?.username || 'system',
+            'PRODUCT_BATCHES_SYNCED',
+            'product',
+            String(id),
+            batchSyncDelta,
+            req.ip
+          );
+        }
       }
 
       if (oldProduct) {

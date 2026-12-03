@@ -31,6 +31,15 @@ async function verifyPasswordHash(password, storedHash) {
 
 // POST /api/auth/login  { username, password } -> { token, role, username, displayName }
 router.post('/auth/login', async (req, res) => {
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.ENABLE_LEGACY_PASSWORD_LOGIN !== 'true'
+  ) {
+    return res.status(410).json({
+      code: 'LEGACY_LOGIN_DISABLED',
+      error: 'Legacy password login is disabled in production; use PIN authentication.',
+    });
+  }
   try {
     const { username, password } = req.body || {};
     if (!username || !password) {
