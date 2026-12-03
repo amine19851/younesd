@@ -266,6 +266,28 @@ const ReturnSchema = z
   })
   .passthrough();
 
+const PRESERVED_RETURN_MESSAGES = new Set([
+  'idempotencyKey required',
+  'originalDocId required',
+  'items array required',
+  'cart items array required',
+]);
+
+function rejectReturnValidation(res, parsedError) {
+  const issue = parsedError?.issues?.[0];
+  let msg = 'Validation failed';
+  if (issue) {
+    if (PRESERVED_RETURN_MESSAGES.has(issue.message)) {
+      msg = issue.message;
+    } else if (issue.path?.length && issue.message !== 'Required') {
+      msg = `${issue.path.join('.')}: ${issue.message}`;
+    } else {
+      msg = issue.message || 'Validation failed';
+    }
+  }
+  return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', error: msg });
+}
+
 function validateReturn(req, res, next) {
   if (!req.body) {
     return res
@@ -274,12 +296,7 @@ function validateReturn(req, res, next) {
   }
   const parsed = ReturnSchema.safeParse(req.body);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const msg =
-      issue?.path?.length && issue.message !== 'Required'
-        ? `${issue.path.join('.')}: ${issue.message}`
-        : issue?.message || 'Validation failed';
-    return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', error: msg });
+    return rejectReturnValidation(res, parsed.error);
   }
   next();
 }
@@ -326,12 +343,7 @@ function validateQuickReturn(req, res, next) {
   }
   const parsed = QuickReturnSchema.safeParse(req.body);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const msg =
-      issue?.path?.length && issue.message !== 'Required'
-        ? `${issue.path.join('.')}: ${issue.message}`
-        : issue?.message || 'Validation failed';
-    return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', error: msg });
+    return rejectReturnValidation(res, parsed.error);
   }
   next();
 }
