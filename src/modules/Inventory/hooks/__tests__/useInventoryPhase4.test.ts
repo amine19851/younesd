@@ -52,17 +52,15 @@ describe('Phase 4 Frontend Inventory Guards & Session Draft Preservation', () =>
     const upsertSpy = vi.fn().mockResolvedValue(undefined);
     useStore.setState({ products: [prod], upsertProduct: upsertSpy });
 
-    const updateSpy = vi
-      .spyOn(ProductsAPI, 'update')
-      .mockResolvedValueOnce({
-        success: true,
-        product: {
-          ...prod,
-          sellPrice: 1100,
-          wholesalePrice: 820,
-          semiWholesalePrice: 890,
-        } as Product,
-      });
+    const updateSpy = vi.spyOn(ProductsAPI, 'update').mockResolvedValueOnce({
+      success: true,
+      product: {
+        ...prod,
+        sellPrice: 1100,
+        wholesalePrice: 820,
+        semiWholesalePrice: 890,
+      } as Product,
+    });
 
     const { result } = renderHook(() => useInventory());
     await act(async () => {
