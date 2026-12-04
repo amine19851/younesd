@@ -16,6 +16,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { buildMobileAuthHeaders } from '../services/mobileAuthHeaders';
 
 export default function SettingsScreen() {
   const scheme = useColorScheme();
@@ -69,15 +70,17 @@ export default function SettingsScreen() {
         setStatus('يرجى إدخال رابط الخادم أولاً');
         return;
       }
+      const targetDevId = (devId || deviceId || '').trim();
       setStatus('جاري فحص الاتصال...');
       const res = await fetchWithTimeout(
         targetUrl + '/api/mobile/health',
         {
           headers: targetToken
-            ? {
-                Authorization: `Bearer ${targetToken}`,
-                'x-device-token': targetToken,
-              }
+            ? buildMobileAuthHeaders({
+                apiToken: targetToken,
+                deviceId: targetDevId,
+                includeContentType: false,
+              })
             : undefined,
         },
         8_000

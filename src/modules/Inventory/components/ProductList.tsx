@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Search,
   Filter,
@@ -17,7 +18,8 @@ import {
   Tag,
   Loader2,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { resolveVirtualTableSlice } from '../../../shared/utils/virtualTableSlice';
 import { useInventory } from '../hooks/useInventory';
 import { getAssetUrl } from '../../../api/client';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
@@ -282,10 +284,30 @@ export function ProductList({
     }
   };
 
-  const totalPages = Math.ceil(filteredProducts.length / itemsPerPage);
-  const paginatedProducts = filteredProducts.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
+  const totalPages = itemsPerPage === 0 ? 1 : Math.ceil(filteredProducts.length / itemsPerPage);
+  const paginatedProducts = useMemo(() => {
+    if (itemsPerPage === 0) return filteredProducts;
+    return filteredProducts.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  }, [filteredProducts, currentPage, itemsPerPage]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rowVirtualizer = useVirtualizer({
+    count: viewMode === 'table' ? paginatedProducts.length : 0,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: () => 68,
+    overscan: 8,
+  });
+  const virtualTableRows = rowVirtualizer.getVirtualItems();
+  const {
+    indices: renderedTableIndices,
+    paddingTop: tablePaddingTop,
+    paddingBottom: tablePaddingBottom,
+  } = resolveVirtualTableSlice(
+    paginatedProducts.length,
+    virtualTableRows,
+    rowVirtualizer.getTotalSize(),
+    68
   );
 
   const isMountedRef = useRef(true);
@@ -516,9 +538,9 @@ export function ProductList({
       {/* Content */}
       <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden">
         {viewMode === 'table' ? (
-          <div className="overflow-x-auto">
+          <div ref={tableScrollRef} className="overflow-auto max-h-[65vh]">
             <table className="w-full text-right whitespace-nowrap">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800/95 border-b border-slate-200 dark:border-slate-800">
                 <tr>
                   <th
                     onClick={() => handleSort('name')}
@@ -654,13 +676,21 @@ export function ProductList({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                <AnimatePresence>
-                  {paginatedProducts.map((p: Product, rowIdx: number) => (
-                    <motion.tr
+                {tablePaddingTop > 0 && (
+                  <tr aria-hidden="true">
+                    <td
+                      colSpan={9}
+                      style={{ height: `${tablePaddingTop}px`, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
+                {renderedTableIndices.map(rowIdx => {
+                  const p = paginatedProducts[rowIdx];
+                  if (!p) return null;
+                  return (
+                    <tr
                       key={p.id}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
+                      data-index={rowIdx}
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors group"
                     >
                       <td className="p-4">
@@ -816,9 +846,17 @@ export function ProductList({
                           </div>
                         </div>
                       </td>
-                    </motion.tr>
-                  ))}
-                </AnimatePresence>
+                    </tr>
+                  );
+                })}
+                {tablePaddingBottom > 0 && (
+                  <tr aria-hidden="true">
+                    <td
+                      colSpan={9}
+                      style={{ height: `${tablePaddingBottom}px`, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -1028,6 +1066,7 @@ export function ProductList({
               <option value={100}>100</option>
               <option value={200}>200</option>
               <option value={500}>500</option>
+              <option value={0}>الكل (تمرير سريع)</option>
             </select>
             <span className="text-xs text-slate-400 dark:text-slate-500">
               (إجمالي الأصناف: {filteredProducts.length})

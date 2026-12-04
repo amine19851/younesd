@@ -52,6 +52,8 @@ export interface AppSettings {
   enforceOpenShift: boolean;
   allowNegativeStock: boolean;
   lockDate: string;
+  returnWindowHours: number;
+  quickReturnMaxCashDzd: number;
 
   // Pricing & Taxes
   taxPercent: number;
@@ -109,6 +111,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enforceOpenShift: false,
   allowNegativeStock: true, // matches initial Zustand state
   lockDate: '',
+  returnWindowHours: 24,
+  quickReturnMaxCashDzd: 0,
   taxPercent: 0,
   tvaEnabled: false,
   tvaMode: 'inclusive',
@@ -121,7 +125,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   barcodeSound: true,
   showLogoOnInvoice: false,
   geminiApiKey: '',
-  geminiModel: 'gemini-3.8-flash',
+  geminiModel: 'gemini-4-hydrogen',
   geminiTemperature: 0.2,
   scaleWeightPrefixes: '20,21,24,25,26,27,28,29',
   scalePricePrefixes: '22,23',
@@ -217,6 +221,8 @@ export const ALLOWLISTED_KEYS = new Set([
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
   'geminiApiKey',
   'geminiModel',
   'geminiTemperature',
@@ -226,6 +232,8 @@ export const ALLOWLISTED_KEYS = new Set([
   'loyaltyEarnDzdPerPoint',
   'loyaltyRedeemDzdPerPoint',
   'loyaltyMinRedeemPoints',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
 ]);
 
 const BOOLEAN_KEYS = new Set([
@@ -241,6 +249,8 @@ const BOOLEAN_KEYS = new Set([
   'requirePinForVoid',
   'enforceShiftBalance',
   'enforceOpenShift',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
   'allowNegativeStock',
   'showLogoOnInvoice',
   'barcodeSound',
@@ -257,6 +267,8 @@ const NUMBER_KEYS = new Set([
   'loyaltyEarnDzdPerPoint',
   'loyaltyRedeemDzdPerPoint',
   'loyaltyMinRedeemPoints',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
 ]);
 
 export function parseSettings(raw?: Record<string, unknown> | null): AppSettings {

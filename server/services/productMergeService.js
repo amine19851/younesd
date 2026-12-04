@@ -286,6 +286,14 @@ function mergeProducts(db, params = {}) {
       /* ignore redirect recording errors */
     }
 
+    // Reassign product attachments atomically before deleting source product rows
+    try {
+      const { reassignEntityAttachments } = require('./ocrService');
+      reassignEntityAttachments('product', sources, target);
+    } catch {
+      /* ignore if document_attachments unavailable in isolated merge tests */
+    }
+
     // Delete sources safely after all relations and stocks have been reassigned
     db.prepare(`DELETE FROM products WHERE id IN (${placeholders})`).run(...sources);
 

@@ -51,6 +51,30 @@ const {
 } = require('../services/taxService');
 const { safeJsonParse, parseDocJsonFields, enforceVoidPinPolicy } = require('./posRouteHelpers');
 
+function getReturnPolicySettings(dbInstance) {
+  const rows = dbInstance
+    .prepare(
+      "SELECT key, value FROM settings WHERE key IN ('returnWindowHours', 'quickReturnMaxCashDzd')"
+    )
+    .all();
+  let returnWindowHours = 24;
+  let quickReturnMaxCashDzd = 0;
+  for (const r of rows) {
+    if (r.key === 'returnWindowHours') {
+      const parsed = Number(r.value);
+      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 8760) {
+        returnWindowHours = parsed;
+      }
+    } else if (r.key === 'quickReturnMaxCashDzd') {
+      const parsed = Number(r.value);
+      if (Number.isInteger(parsed) && parsed >= 0) {
+        quickReturnMaxCashDzd = parsed;
+      }
+    }
+  }
+  return { returnWindowHours, quickReturnMaxCashDzd };
+}
+
 function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
   const router = express.Router();
 
@@ -103,13 +127,14 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
             throw err;
           }
 
+          const { returnWindowHours } = getReturnPolicySettings(db);
           const rawDate = origDoc.date || origDoc.createdAt;
           const saleDate = parseSaleTimestampUtc(rawDate);
           const now = Date.now();
-          const oneDayMs = 24 * 60 * 60 * 1000;
-          if (isNaN(saleDate) || saleDate <= 0 || now - saleDate > oneDayMs) {
+          const windowMs = returnWindowHours * 60 * 60 * 1000;
+          if (isNaN(saleDate) || saleDate <= 0 || now - saleDate > windowMs) {
             const err = new Error(
-              'Return period expired: returns are only allowed within 24 hours of purchase'
+              `Return period expired: returns are only allowed within ${returnWindowHours} hours of purchase`
             );
             err.code = 'RETURN_PERIOD_EXPIRED';
             throw err;
@@ -139,6 +164,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
 
           let refundAmountCents = 0;
           let cogsAmountCents = 0;
+
           const returnDetails = [];
           const stockUpdates = [];
 
@@ -1283,6 +1309,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
         refundMethod: rawRefundMethod,
         paymentMethod,
         reason,
+        originalDocId,
         idempotencyKey,
         clientDocId,
         globalDiscount,
@@ -1337,6 +1364,98 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
           const nowStr = getNowAlgiersStamp();
           const todayStr = getTodayAlgiers();
           const taxPolicy = getTaxPolicy(db);
+          const { returnWindowHours, quickReturnMaxCashDzd } = getReturnPolicySettings(db);
+
+          let linkedOrigSoldByProd = null;
+          let linkedOrigMaxPriceCentsByProd = null;
+          let linkedPriorReturnedByProd = null;
+          if (originalDocId) {
+            const origDoc = db
+              .prepare('SELECT * FROM documents WHERE id = ? AND type = ?')
+              .get(originalDocId, 'sale');
+            if (!origDoc) {
+              throw new AppError(
+                'فاتورة البيع الأصلية غير موجودة',
+                404,
+                'ORIGINAL_INVOICE_NOT_FOUND'
+              );
+            }
+            if (origDoc.status === 'cancelled') {
+              throw new AppError('لا يمكن الإرجاع من فاتورة بيع ملغاة', 400, 'INVOICE_CANCELLED');
+            }
+            const rawDate = origDoc.date || origDoc.createdAt;
+            const saleDate = parseSaleTimestampUtc(rawDate);
+            const windowMs = returnWindowHours * 60 * 60 * 1000;
+            if (isNaN(saleDate) || saleDate <= 0 || Date.now() - saleDate > windowMs) {
+              throw new AppError(
+                `انتهت مدة سماح الإرجاع (${returnWindowHours} ساعة)`,
+                400,
+                'RETURN_PERIOD_EXPIRED'
+              );
+            }
+
+            const origParsed = safeJsonParse(origDoc.details, {});
+            const origItems = Array.isArray(origParsed) ? origParsed : origParsed.cart || [];
+            const origDiscountCents = readJsonMoneyCents(origParsed, 'discountCents', 'discount');
+            const origPromoDiscountCents = readJsonMoneyCents(
+              origParsed,
+              'promotionDiscountCents',
+              'promotionDiscount'
+            );
+            const combinedOrigDiscountCents =
+              origDiscountCents > 0 ? origDiscountCents : origPromoDiscountCents;
+            const origRawSubtotalCents = origItems.reduce((acc, it) => {
+              const pCents = readJsonMoneyCents(it, 'priceCents', 'price');
+              const q = Math.abs(Number(it?.qty ?? it?.quantity) || 0);
+              return addCents(acc, mulCents(Math.max(0, pCents), q));
+            }, 0);
+            const effectiveRatio =
+              origRawSubtotalCents > 0
+                ? Math.max(
+                    0,
+                    Math.min(
+                      1,
+                      (origRawSubtotalCents - combinedOrigDiscountCents) / origRawSubtotalCents
+                    )
+                  )
+                : 1;
+
+            linkedOrigSoldByProd = new Map();
+            linkedOrigMaxPriceCentsByProd = new Map();
+            for (const origIt of origItems) {
+              const pid = String(origIt?.id ?? origIt?.productId ?? '').trim();
+              const q = Math.abs(Number(origIt?.qty ?? origIt?.quantity) || 0);
+              if (!pid || q <= 0) continue;
+              linkedOrigSoldByProd.set(pid, (linkedOrigSoldByProd.get(pid) || 0) + q);
+              const lineUnitCents = readJsonMoneyCents(origIt, 'priceCents', 'price');
+              const effectiveCappedCents = Math.floor(lineUnitCents * effectiveRatio);
+              const prevMax = linkedOrigMaxPriceCentsByProd.get(pid) ?? 0;
+              if (effectiveCappedCents > prevMax) {
+                linkedOrigMaxPriceCentsByProd.set(pid, effectiveCappedCents);
+              }
+            }
+
+            linkedPriorReturnedByProd = new Map();
+            const priorRows = db
+              .prepare(
+                "SELECT status, details FROM documents WHERE type = 'return' AND status != 'cancelled' AND json_valid(details) = 1 AND json_extract(details, '$.originalDocId') = ?"
+              )
+              .all(originalDocId);
+            for (const pr of priorRows) {
+              const pd = safeJsonParse(pr.details, {});
+              const pItems = Array.isArray(pd.items) ? pd.items : [];
+              for (const pit of pItems) {
+                const pid = String(pit?.productId ?? '').trim();
+                const pq = Math.abs(Number(pit?.returnQty) || 0);
+                if (pid && pq > 0) {
+                  linkedPriorReturnedByProd.set(
+                    pid,
+                    (linkedPriorReturnedByProd.get(pid) || 0) + pq
+                  );
+                }
+              }
+            }
+          }
 
           const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
           const updateStock = db.prepare(
@@ -1367,6 +1486,26 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               unitType: item.unitType ?? prod.unitType,
               isScaleProd: prod.isScale === 1,
             });
+            if (linkedOrigSoldByProd) {
+              const pidKey = String(prod.id);
+              const soldQty = linkedOrigSoldByProd.get(pidKey) || 0;
+              const prevRetQty = linkedPriorReturnedByProd?.get(pidKey) || 0;
+              if (soldQty <= 0) {
+                throw new AppError(
+                  `المنتج "${prod.name}" غير موجود في الفاتورة الأصلية`,
+                  400,
+                  'ITEM_NOT_IN_ORIGINAL_SALE'
+                );
+              }
+              if (prevRetQty + qty > soldQty + EPS) {
+                throw new AppError(
+                  `الكمية المرتجعة للمنتج "${prod.name}" تتجاوز الكمية المتبقية في الفاتورة الأصلية`,
+                  400,
+                  'RETURN_QTY_EXCEEDS_ORIGINAL'
+                );
+              }
+              linkedPriorReturnedByProd.set(pidKey, prevRetQty + qty);
+            }
             const isScaleItem =
               item.isScale === true || isFractionalUnitType(prod.unitType) || prod.isScale === 1;
             const prodMeta = safeJsonParse(prod.metadata, {});
@@ -1422,6 +1561,16 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
                 403,
                 'RETURN_PRICE_EXCEEDS_CATALOG'
               );
+            }
+            if (linkedOrigMaxPriceCentsByProd) {
+              const origCapCents = linkedOrigMaxPriceCentsByProd.get(String(prod.id));
+              if (origCapCents > 0 && lineSellCents > origCapCents) {
+                throw new AppError(
+                  `سعر إرجاع "${prod.name}" يتجاوز السعر الفعلي المدفوع في الفاتورة الأصلية`,
+                  400,
+                  'RETURN_PRICE_EXCEEDS_ORIGINAL'
+                );
+              }
             }
             const lineBuyCents = requireCents(prod, 'buyPriceCents', `منتج ${prod.name}`);
             const taxRatePct = resolveLineTaxRatePct(prodMeta, taxPolicy);
@@ -1500,6 +1649,19 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
               const curDebt = readMoneyCents(customerRow, 'currentDebtCents', 'currentDebt');
               if (curDebt > 0) refundMethod = 'credit';
             }
+          }
+
+          if (
+            !isPrivilegedReturn &&
+            refundMethod === 'cash' &&
+            quickReturnMaxCashDzd > 0 &&
+            refundAmountCents > toCents(quickReturnMaxCashDzd)
+          ) {
+            throw new AppError(
+              `قيمة المرتجع النقدي تتجاوز الحد المسموح للكاشير (${quickReturnMaxCashDzd} دج) وتتطلب موافقة المشرف`,
+              403,
+              'QUICK_RETURN_LIMIT_EXCEEDED'
+            );
           }
 
           const returnDetails = [];
@@ -1657,6 +1819,7 @@ function createPosReturnsRouter({ db, io, broadcastLiveTicker }) {
 
           const docDetails = {
             source: 'POS Quick Return',
+            ...(originalDocId ? { originalDocId } : {}),
             reason: reason || 'مرتجع سريع من نقطة البيع',
             items: returnDetails,
             subtotalCents,

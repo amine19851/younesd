@@ -13,8 +13,13 @@ export function logError(context: string, error: Error | string): void;
 export function restoreBackup(
   sourcePath: string,
   destPath: string,
-  options?: { minBytes?: number }
-): { success: boolean; rollbackPath: string | null };
+  options?: { minBytes?: number; uploadsDir?: string | null; skipCompanionDirs?: boolean }
+): {
+  success: boolean;
+  rollbackPath: string | null;
+  attachmentsRestored?: boolean;
+  uploadsRestored?: boolean;
+};
 export function verifyBackupFile(
   destPath: string,
   sourceDb?: unknown,

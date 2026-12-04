@@ -8,6 +8,7 @@ import {
   type MobileScaleOptions,
 } from '../utils/scaleBarcode';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout';
+import { buildMobileAuthHeaders } from '../services/mobileAuthHeaders';
 
 export type CatalogProduct = MobileCatalogProductLike;
 
@@ -100,12 +101,7 @@ export const useCatalogStore = create<CatalogState>()(
         set({ isLoading: true });
         try {
           const baseUrl = serverUrl.replace(/\/+$/, '');
-          const authHeaders = {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiToken.trim()}`,
-            'x-device-id': deviceId || 'device-expo-mobile',
-            'x-device-token': apiToken.trim(),
-          };
+          const authHeaders = buildMobileAuthHeaders({ apiToken, deviceId });
           const allProducts: CatalogProduct[] = [];
           const allDeletedIds = new Set<string>();
           const allDeletedBarcodes = new Set<string>();

@@ -7,6 +7,7 @@ const Database = require('better-sqlite3');
 const { backupsDir, logsDir } = require('../config/paths');
 const { encryptBackupFile } = require('./backupCrypto');
 const { uploadFileToS3Compatible } = require('./s3UploadService');
+const { copyDirRecursiveSync, restoreCompanionDirsSync } = require('./backupCompanionHelper');
 
 function hashFileSha256Sync(filePath) {
   const hash = crypto.createHash('sha256');
@@ -108,28 +109,6 @@ function verifyBackupFile(destPath, sourceDb = null, minBytes = 10240) {
 }
 
 let activeBackupPromise = null;
-
-function copyDirRecursiveSync(srcDir, targetDir, excludeNames = new Set()) {
-  if (!fs.existsSync(srcDir)) return 0;
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
-  let copiedCount = 0;
-  for (const entry of entries) {
-    if (excludeNames.has(entry.name)) continue;
-    const srcEntry = path.join(srcDir, entry.name);
-    const destEntry = path.join(targetDir, entry.name);
-    if (entry.isDirectory()) {
-      const subCount = copyDirRecursiveSync(srcEntry, destEntry);
-      copiedCount += subCount;
-    } else if (entry.isFile()) {
-      if (!fs.existsSync(targetDir)) {
-        fs.mkdirSync(targetDir, { recursive: true });
-      }
-      fs.copyFileSync(srcEntry, destEntry);
-      copiedCount++;
-    }
-  }
-  return copiedCount;
-}
 
 async function copyDirRecursiveAsync(srcDir, targetDir) {
   let hasDir = false;
@@ -1034,11 +1013,36 @@ function restoreBackup(srcPath, targetDbPath, options = {}) {
       destDb.close();
     }
 
-    return { success: true, rollbackPath };
+    // 8. Restore companion .attachments and .uploads atomically (with rollback on error)
+    let companionRes = {
+      attachmentsRestored: false,
+      uploadsRestored: false,
+      targetUploadsRoot: null,
+    };
+    if (!options.skipCompanionDirs) {
+      companionRes = restoreCompanionDirsSync({
+        srcBackupPath: srcPath,
+        targetDbPath,
+        uploadsDir: options.uploadsDir || null,
+      });
+    }
+
+    return {
+      success: true,
+      rollbackPath,
+      attachmentsRestored: companionRes.attachmentsRestored,
+      uploadsRestored: companionRes.uploadsRestored,
+    };
   } catch (err) {
     let finalErr = err;
-    if (err.code === 'EBUSY' || err.code === 'EPERM') {
+    if (!swapped && (err.code === 'EBUSY' || err.code === 'EPERM')) {
       const lockErr = new Error('Database file is in use. Stop the SuperPOS server and retry.');
+      lockErr.code = 'TARGET_IN_USE';
+      finalErr = lockErr;
+    } else if (swapped && (err.code === 'EBUSY' || err.code === 'EPERM')) {
+      const lockErr = new Error(
+        'Uploads/attachments directory is in use. Close any open file previews and retry.'
+      );
       lockErr.code = 'TARGET_IN_USE';
       finalErr = lockErr;
     }

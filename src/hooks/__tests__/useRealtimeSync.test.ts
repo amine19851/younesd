@@ -504,4 +504,91 @@ describe('useRealtimeSync - Suppliers Realtime Sync', () => {
       useStore.setState({ currentUser: null });
     }
   });
+
+  it('uses incremental cursor sync endpoints instead of full-table fetch on empty fallback when cursor exists', async () => {
+    useStore.setState({
+      currentUser: { role: { name: 'admin' } } as never,
+      products: [{ id: 1, name: 'قديم', barcode: '1', buyPrice: 10, sellPrice: 20 } as never],
+      customers: [{ id: 10, name: 'عميل قديم', debt: 0, creditBalance: 0 } as never],
+      documents: [
+        { id: 'DOC-OLD', type: 'sale', date: '2026-11-19', amount: 50, details: [] } as never,
+      ],
+    });
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/health')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ status: 'ok', serverTime: '2026-12-04 10:00:00' }),
+        });
+      }
+      if (url.includes('/api/sync/products')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              serverTime: '2026-12-04 10:05:00',
+              hasMore: false,
+              products: [{ id: 2, name: 'صنف تزايدي', barcode: '2', buyPrice: 10, sellPrice: 20 }],
+              deletedIds: [],
+            }),
+        });
+      }
+      if (url.includes('/api/sync/customers')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              serverTime: '2026-12-04 10:06:00',
+              hasMore: false,
+              customers: [{ id: 20, name: 'عميل تزايدي', debt: 0, creditBalance: 0 }],
+              deletedIds: [],
+            }),
+        });
+      }
+      if (url.includes('/api/sync/documents')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              serverTime: '2026-12-04 10:07:00',
+              hasMore: false,
+              documents: [
+                { id: 'DOC-DELTA', type: 'sale', date: '2026-12-04', amount: 120, details: [] },
+              ],
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    global.fetch = fetchMock;
+
+    const hookResult = renderHook(() => useRealtimeSync('192.168.1.50', true));
+    try {
+      await act(async () => {
+        await socketHandlers['connect']!();
+      });
+      fetchMock.mockClear();
+
+      await act(async () => {
+        await socketHandlers['products_updated']!({ refresh: true });
+        await socketHandlers['customers_updated']!(undefined);
+        await socketHandlers['documents_updated']!(undefined);
+      });
+
+      const calledUrls = fetchMock.mock.calls.map(c => String(c[0]));
+      expect(calledUrls.some(u => u.includes('/api/sync/products?since='))).toBe(true);
+      expect(calledUrls.some(u => u.includes('/api/sync/customers?since='))).toBe(true);
+      expect(calledUrls.some(u => u.includes('/api/sync/documents?since='))).toBe(true);
+      expect(calledUrls.some(u => /\/api\/(products|customers|documents)(\?|$)/.test(u))).toBe(
+        false
+      );
+      expect(useStore.getState().products.some(p => Number(p.id) === 2)).toBe(true);
+      expect(useStore.getState().customers.some(c => Number(c.id) === 20)).toBe(true);
+      expect(useStore.getState().documents.some(d => d.id === 'DOC-DELTA')).toBe(true);
+    } finally {
+      hookResult.unmount();
+      useStore.setState({ currentUser: null });
+    }
+  });
 });

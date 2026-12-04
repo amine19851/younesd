@@ -9,7 +9,42 @@ const { getOrCreateDesktopJwtSecret } = require('./electron-secret-helper.cjs');
 
 let mainWindow;
 let backendProcess = null;
-const BACKEND_PORT = process.env.PORT || 3000;
+let BACKEND_PORT = Number(process.env.PORT) || 3000;
+
+function isPortAvailable(port) {
+  return new Promise(resolve => {
+    let net;
+    try {
+      net = require('net');
+    } catch {
+      return resolve(true);
+    }
+    if (!net || typeof net.createServer !== 'function') {
+      return resolve(true);
+    }
+    const probe = net.createServer();
+    probe.unref();
+    probe.once('error', () => {
+      resolve(false);
+    });
+    probe.listen(port, '127.0.0.1', () => {
+      probe.close(() => resolve(true));
+    });
+  });
+}
+
+async function resolveAvailableBackendPort(preferredPort = 3000, maxAttempts = 20) {
+  for (let offset = 0; offset <= maxAttempts; offset++) {
+    const candidate = preferredPort + offset;
+    if (await isPortAvailable(candidate)) {
+      if (offset > 0) {
+        console.warn(`[electron] Port ${preferredPort} busy, using fallback port ${candidate}`);
+      }
+      return candidate;
+    }
+  }
+  return preferredPort;
+}
 
 function getAllowedAppOrigins() {
   const origins = new Set([`http://127.0.0.1:${BACKEND_PORT}`, `http://localhost:${BACKEND_PORT}`]);
@@ -278,7 +313,7 @@ async function createWindow() {
 <html dir="rtl" style="font-family:system-ui,sans-serif;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
   <div style="text-align:center;max-width:550px;padding:36px;background:#1e293b;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,0.5);border:1px solid #334155;">
     <h1 style="color:#ef4444;font-size:24px;margin-bottom:12px;">⚠️ تعذر تشغيل خادم SuperPOS المحلي</h1>
-    <p style="color:#94a3b8;font-size:15px;line-height:1.6;margin-bottom:16px;">لم يتمكن النظام من الاتصال بالخادم المحلي على المنفذ ${BACKEND_PORT}. يرجى التحقق من سجل الأخطاء أدناه.</p>
+    <p style="color:#94a3b8;font-size:15px;line-height:1.6;margin-bottom:16px;">لم يتمكن النظام من الاتصال بالخادم المحلي على المنفذ ${BACKEND_PORT}. قد يكون المنفذ محجوزاً من برنامج آخر أو محظوراً من جدار الحماية. يرجى التحقق من سجل الأخطاء أدناه.</p>
     <div style="background:#0f172a;padding:12px;border-radius:8px;font-size:12px;color:#cbd5e1;word-break:break-all;text-align:left;direction:ltr;margin-bottom:20px;border:1px solid #1e293b;">
       <strong>Log file:</strong><br/>${logPath}
     </div>
@@ -434,124 +469,38 @@ if (ipcMain && typeof ipcMain.handle === 'function') {
       }
 
       // Restore companion attachments and non-attachment product uploads atomically with rollback
+      const { restoreCompanionDirsAsync } = require(
+        path.join(resolvedServerDir, 'services', 'backupCompanionHelper.js')
+      );
       const targetUploadsRoot =
         app.isPackaged || dbDir !== serverDir
           ? path.join(dbDir, 'uploads')
           : path.join(__dirname, 'public', 'uploads');
 
-      const copyDirRecursive = async (srcDir, destDir) => {
-        fs.mkdirSync(destDir, { recursive: true });
-        const entries = fs.readdirSync(srcDir, { withFileTypes: true });
-        for (const entry of entries) {
-          const srcEntry = path.join(srcDir, entry.name);
-          if (entry.isDirectory()) {
-            await copyDirRecursive(srcEntry, path.join(destDir, entry.name));
-          } else if (entry.isFile()) {
-            if (isEncrypted && entry.name.endsWith('.spbak') && passphrase) {
-              const outName = entry.name.replace(/\.spbak$/i, '');
-              await decryptBackupFile(srcEntry, path.join(destDir, outName), passphrase);
-            } else {
-              fs.copyFileSync(srcEntry, path.join(destDir, entry.name));
-            }
-          }
-        }
-      };
-
-      const companionBase = isEncrypted
-        ? backupFilePath.replace(/\.spbak$/i, '').replace(/\.enc$/i, '')
-        : backupFilePath;
-      const attDir = fs.existsSync(companionBase + '.attachments')
-        ? companionBase + '.attachments'
-        : backupFilePath + '.attachments';
-
-      if (fs.existsSync(attDir)) {
-        const targetAttDir = path.join(targetUploadsRoot, 'attachments');
-        const attBackupDir = fs.existsSync(targetAttDir)
-          ? path.join(targetUploadsRoot, `attachments-pre-restore-${Date.now()}`)
-          : null;
-        try {
-          if (attBackupDir) {
-            fs.renameSync(targetAttDir, attBackupDir);
-          }
-          await copyDirRecursive(attDir, targetAttDir);
-          if (attBackupDir && fs.existsSync(attBackupDir)) {
-            fs.rmSync(attBackupDir, { recursive: true, force: true });
-          }
-        } catch (attErr) {
+      try {
+        await restoreCompanionDirsAsync({
+          srcBackupPath: backupFilePath,
+          targetUploadsRoot,
+          isEncrypted,
+          passphrase,
+          decryptFileFn: decryptBackupFile,
+        });
+      } catch (companionErr) {
+        if (safetyBackup && fs.existsSync(safetyBackup)) {
           try {
-            if (fs.existsSync(targetAttDir)) {
-              fs.rmSync(targetAttDir, { recursive: true, force: true });
-            }
-            if (attBackupDir && fs.existsSync(attBackupDir)) {
-              fs.renameSync(attBackupDir, targetAttDir);
-            }
-          } catch {
-            /* ignore attachments rollback failure */
-          }
-          throw attErr;
-        }
-      }
-
-      const uploadsBackupSrc = fs.existsSync(companionBase + '.uploads')
-        ? companionBase + '.uploads'
-        : backupFilePath + '.uploads';
-      if (fs.existsSync(uploadsBackupSrc)) {
-        fs.mkdirSync(targetUploadsRoot, { recursive: true });
-        const nonAttBackupDir = path.join(
-          path.dirname(targetUploadsRoot),
-          `uploads-pre-restore-${Date.now()}`
-        );
-        const movedEntries = [];
-        try {
-          const existingEntries = fs.readdirSync(targetUploadsRoot);
-          for (const name of existingEntries) {
-            if (name === 'attachments' || name.startsWith('attachments-pre-restore-')) continue;
-            fs.mkdirSync(nonAttBackupDir, { recursive: true });
-            fs.renameSync(path.join(targetUploadsRoot, name), path.join(nonAttBackupDir, name));
-            movedEntries.push(name);
-          }
-          const incomingEntries = fs.readdirSync(uploadsBackupSrc, { withFileTypes: true });
-          for (const entry of incomingEntries) {
-            if (entry.name === 'attachments') continue;
-            const srcEntry = path.join(uploadsBackupSrc, entry.name);
-            if (entry.isDirectory()) {
-              await copyDirRecursive(srcEntry, path.join(targetUploadsRoot, entry.name));
-            } else if (entry.isFile()) {
-              if (isEncrypted && entry.name.endsWith('.spbak') && passphrase) {
-                const outName = entry.name.replace(/\.spbak$/i, '');
-                await decryptBackupFile(
-                  srcEntry,
-                  path.join(targetUploadsRoot, outName),
-                  passphrase
-                );
-              } else {
-                fs.copyFileSync(srcEntry, path.join(targetUploadsRoot, entry.name));
+            fs.copyFileSync(safetyBackup, targetDb);
+            for (const suffix of ['-wal', '-shm']) {
+              try {
+                if (fs.existsSync(targetDb + suffix)) fs.unlinkSync(targetDb + suffix);
+              } catch {
+                /* ignore */
               }
             }
-          }
-          if (fs.existsSync(nonAttBackupDir)) {
-            fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
-          }
-        } catch (upErr) {
-          try {
-            for (const entry of fs.readdirSync(targetUploadsRoot)) {
-              if (entry === 'attachments' || entry.startsWith('attachments-pre-restore-')) continue;
-              fs.rmSync(path.join(targetUploadsRoot, entry), { recursive: true, force: true });
-            }
-            for (const name of movedEntries) {
-              const bk = path.join(nonAttBackupDir, name);
-              if (fs.existsSync(bk)) {
-                fs.renameSync(bk, path.join(targetUploadsRoot, name));
-              }
-            }
-            if (fs.existsSync(nonAttBackupDir)) {
-              fs.rmSync(nonAttBackupDir, { recursive: true, force: true });
-            }
           } catch {
-            /* ignore uploads rollback failure */
+            /* ignore DB rollback failure */
           }
-          throw upErr;
         }
+        throw companionErr;
       }
 
       // Restart backend server
@@ -797,27 +746,49 @@ if (!gotTheLock) {
       });
     }
 
-    startBackend();
-    createWindow();
+    const startUpdater = () => {
+      try {
+        const { autoUpdater } = require('electron-updater');
+        autoUpdater.autoDownload = false;
+        autoUpdater.on('error', err => {
+          console.warn('[updater] error:', err?.message || err);
+        });
+        autoUpdater.on('update-available', info => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('fromMain', {
+              type: 'update-available',
+              version: info?.version || null,
+            });
+          }
+        });
+        autoUpdater.on('update-not-available', () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('fromMain', {
+              type: 'update-not-available',
+            });
+          }
+        });
+        autoUpdater.checkForUpdatesAndNotify();
+      } catch {
+        // electron-updater is omitted in base packaging wave per ADR-BUILD-02
+      }
+    };
 
-    // Auto Updater hook (aligned with pre-update readiness workflow; safe no-op when electron-updater is omitted)
-    try {
-      const { autoUpdater } = require('electron-updater');
-      autoUpdater.autoDownload = false;
-      autoUpdater.on('error', err => {
-        console.warn('[updater] error:', err?.message || err);
-      });
-      autoUpdater.on('update-available', info => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('fromMain', {
-            type: 'update-available',
-            version: info?.version || null,
-          });
-        }
-      });
-      autoUpdater.checkForUpdatesAndNotify();
-    } catch {
-      // electron-updater is omitted in base packaging wave per ADR-BUILD-02
+    const bootDesktop = () => {
+      startBackend();
+      createWindow();
+      startUpdater();
+    };
+
+    if (!process.env.PORT && app.isPackaged) {
+      void resolveAvailableBackendPort(BACKEND_PORT)
+        .then(resolved => {
+          BACKEND_PORT = resolved;
+        })
+        .catch(() => {})
+        .finally(bootDesktop);
+    } else {
+      bootDesktop();
     }
   });
 

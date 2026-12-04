@@ -28,6 +28,8 @@ const PUBLIC_SETTING_KEYS = new Set([
   'scaleValidateChecksum',
   'tvaEnabled',
   'tvaMode',
+  'returnWindowHours',
+  'quickReturnMaxCashDzd',
 ]);
 
 const SETTINGS_KEY_ALLOWLIST = new Set([

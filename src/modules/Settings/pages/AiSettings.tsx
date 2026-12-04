@@ -17,12 +17,33 @@ import {
   Save,
   Loader2,
   RefreshCw,
+  Search,
+  Tags,
+  Truck,
 } from 'lucide-react';
 
 interface AiUsageResponse {
   success: boolean;
   count: number;
   limit: number;
+}
+
+interface ItemAliasRow {
+  id: number;
+  supplier_item_name: string;
+  supplier_id: string;
+  internal_product_id: number;
+  product_name?: string | null;
+  supplier_name?: string | null;
+  created_at?: string;
+}
+
+interface SupplierAliasRow {
+  id: number;
+  raw_supplier_name: string;
+  internal_supplier_id: string;
+  supplier_name?: string | null;
+  created_at?: string;
 }
 
 interface TestGeminiResponse {
@@ -32,30 +53,49 @@ interface TestGeminiResponse {
 
 const AVAILABLE_MODELS = [
   {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash (موصى به)',
-    badge: 'الجيل الأحدث',
-    desc: 'النموذج الأسرع والأعلى دقة للتعرف على فواتير الموردين (OCR) والأوامر الصوتية باللغتين العربية والفرنسية.',
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen (موصى به)',
+    badge: 'الجيل الرابع الأحدث',
+    desc: 'النموذج الأسرع والأعلى دقة متعددة الوسائط لقراءة فواتير الموردين (OCR) باللغتين العربية والفرنسية والملفات الطويلة.',
   },
   {
     id: 'gemini-3.5-flash-lite',
     name: 'Gemini 3.5 Flash-Lite',
     badge: 'فائق السرعة',
-    desc: 'نموذج مخفف واقتصادي، مثالي للاتصال المحدود والاستجابة الفورية.',
+    desc: 'نموذج مخفف واقتصادي فائق الاستجابة، مثالي للاتصالات المحدودة وعمليات المسح السريع.',
   },
   {
-    id: 'gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash',
-    badge: 'مستقر',
-    desc: 'نموذج مستقر ذو دقة عالية واستهلاك متوازن.',
+    id: 'gemini-4-argon',
+    name: 'Gemini 4 Argon',
+    badge: 'تحليل متوازن',
+    desc: 'نموذج متطور من الجيل الرابع لمعالجة الجداول الفاتورية المعقدة والتصنيف الذكي بدقة عالية.',
   },
   {
-    id: 'gemini-2.5-flash-lite',
-    name: 'Gemini 2.5 Flash-Lite',
-    badge: 'اقتصادي موثوق',
-    desc: 'نموذج نشط وسريع من الجيل 2.5 كبديل احتياطي عالي الاعتمادية.',
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash-Lite',
+    badge: 'اقتصادي خفيف',
+    desc: 'نموذج خفيف احتياطي عالي الاعتمادية للطلبات المتكررة البسيطة.',
   },
 ];
+
+const RETIRED_UI_MODELS = new Set([
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+]);
+
+function normalizeUiModelId(rawModel: unknown): string {
+  const clean = typeof rawModel === 'string' ? rawModel.trim() : '';
+  if (!clean || RETIRED_UI_MODELS.has(clean)) {
+    return clean === 'gemini-2.5-flash-lite' ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
+  }
+  return clean;
+}
 
 export default function AiSettings() {
   const settings = useStore(state => state.settings);
@@ -68,7 +108,7 @@ export default function AiSettings() {
 
   const [form, setForm] = useState({
     geminiApiKey: '',
-    geminiModel: (settings.geminiModel as string) || 'gemini-3.8-flash',
+    geminiModel: normalizeUiModelId(settings.geminiModel),
   });
 
   const [showKey, setShowKey] = useState(false);
@@ -81,6 +121,70 @@ export default function AiSettings() {
   // Usage state
   const [usage, setUsage] = useState<{ count: number; limit: number } | null>(null);
   const [isLoadingUsage, setIsLoadingUsage] = useState(false);
+
+  // OCR Aliases management state
+  const [aliasTab, setAliasTab] = useState<'items' | 'suppliers'>('items');
+  const [aliasSearch, setAliasSearch] = useState('');
+  const [itemAliases, setItemAliases] = useState<ItemAliasRow[]>([]);
+  const [supplierAliases, setSupplierAliases] = useState<SupplierAliasRow[]>([]);
+  const [isLoadingAliases, setIsLoadingAliases] = useState(false);
+
+  const canManageAliases =
+    !currentUser?.role ||
+    (typeof currentUser.role === 'string'
+      ? currentUser.role === 'admin' || currentUser.role === 'manager'
+      : currentUser.role.name === 'admin' || currentUser.role.name === 'manager');
+
+  const fetchAliases = useCallback(
+    async (searchTerm = aliasSearch) => {
+      if (!canManageAliases) return;
+      setIsLoadingAliases(true);
+      try {
+        const q = searchTerm.trim() ? `?search=${encodeURIComponent(searchTerm.trim())}` : '';
+        const [itemsRes, supRes] = await Promise.all([
+          apiFetch<{ success: boolean; aliases?: ItemAliasRow[] }>(`/api/ocr/aliases${q}`),
+          apiFetch<{ success: boolean; aliases?: SupplierAliasRow[] }>(
+            `/api/ocr/supplier-aliases${q}`
+          ),
+        ]);
+        setItemAliases(Array.isArray(itemsRes?.aliases) ? itemsRes.aliases : []);
+        setSupplierAliases(Array.isArray(supRes?.aliases) ? supRes.aliases : []);
+      } catch {
+        /* ignore */
+      } finally {
+        setIsLoadingAliases(false);
+      }
+    },
+    [aliasSearch, canManageAliases]
+  );
+
+  const handleDeleteItemAlias = async (id: number) => {
+    try {
+      const res = await apiFetch<{ success: boolean }>(`/api/ocr/aliases/${id}`, {
+        method: 'DELETE',
+      });
+      if (res?.success) {
+        setItemAliases(prev => prev.filter(a => a.id !== id));
+        toast.success('تم حذف الاسم البديل للمنتج');
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'تعذر حذف الاسم البديل');
+    }
+  };
+
+  const handleDeleteSupplierAlias = async (id: number) => {
+    try {
+      const res = await apiFetch<{ success: boolean }>(`/api/ocr/supplier-aliases/${id}`, {
+        method: 'DELETE',
+      });
+      if (res?.success) {
+        setSupplierAliases(prev => prev.filter(a => a.id !== id));
+        toast.success('تم حذف الاسم البديل للمورد');
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'تعذر حذف الاسم البديل');
+    }
+  };
 
   const fetchUsage = useCallback(async () => {
     try {
@@ -109,10 +213,22 @@ export default function AiSettings() {
         }
       })
       .catch(() => {});
+    if (canManageAliases) {
+      void Promise.all([
+        apiFetch<{ success: boolean; aliases?: ItemAliasRow[] }>('/api/ocr/aliases'),
+        apiFetch<{ success: boolean; aliases?: SupplierAliasRow[] }>('/api/ocr/supplier-aliases'),
+      ])
+        .then(([itemsRes, supRes]) => {
+          if (!active) return;
+          if (Array.isArray(itemsRes?.aliases)) setItemAliases(itemsRes.aliases);
+          if (Array.isArray(supRes?.aliases)) setSupplierAliases(supRes.aliases);
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
     };
-  }, []);
+  }, [canManageAliases]);
 
   const handleTestConnection = async () => {
     if (!canEdit) return;
@@ -219,7 +335,7 @@ export default function AiSettings() {
             <h2 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
               محرك الذكاء الاصطناعي والمسح الضوئي (Gemini AI & OCR)
               <span className="text-xs bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300 font-bold px-2.5 py-0.5 rounded-full">
-                Gen 3.8
+                Gen 4
               </span>
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
@@ -505,6 +621,144 @@ export default function AiSettings() {
           </div>
         </div>
       </div>
+
+      {/* OCR Auto-Learned Aliases Management Card */}
+      {canManageAliases && (
+        <div
+          data-testid="ocr-aliases-card"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-black text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                <Tags className="w-4 h-4 text-indigo-600" />
+                قاموس الأسماء البديلة المكتسبة للـ OCR (Aliases)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                مراجعة وحذف أي ربط خاطئ بين مسميات فواتير الموردين وأصناف أو موردي المتجر.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAliasTab('items')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                  aliasTab === 'items'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Tags className="w-3.5 h-3.5" />
+                الأصناف ({itemAliases.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAliasTab('suppliers')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                  aliasTab === 'suppliers'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Truck className="w-3.5 h-3.5" />
+                الموردون ({supplierAliases.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={aliasSearch}
+                onChange={e => setAliasSearch(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void fetchAliases(aliasSearch);
+                  }
+                }}
+                placeholder="ابحث بالاسم الوارد في الفاتورة أو اسم الصنف/المورد..."
+                className="w-full pr-9 pl-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void fetchAliases(aliasSearch)}
+              disabled={isLoadingAliases}
+              aria-label="بحث وتحديث البدائل"
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingAliases ? 'animate-spin' : ''}`} />
+              <span>تحديث</span>
+            </button>
+          </div>
+
+          <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-100 dark:border-slate-800 rounded-xl">
+            {aliasTab === 'items' ? (
+              itemAliases.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  لا توجد أسماء بديلة مسجلة للأصناف حالياً.
+                </div>
+              ) : (
+                itemAliases.map(a => (
+                  <div
+                    key={a.id}
+                    className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                        {a.supplier_item_name} ←{' '}
+                        <span className="text-indigo-600 dark:text-indigo-400">
+                          {a.product_name || `#${a.internal_product_id}`}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {a.supplier_name ? `مقيد بالمورد: ${a.supplier_name}` : 'عام لكل الموردين'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteItemAlias(a.id)}
+                      aria-label={`حذف البديل ${a.supplier_item_name}`}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )
+            ) : supplierAliases.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                لا توجد أسماء بديلة مسجلة للموردين حالياً.
+              </div>
+            ) : (
+              supplierAliases.map(a => (
+                <div
+                  key={a.id}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                >
+                  <div className="min-w-0 flex-1 font-bold text-slate-800 dark:text-slate-100 truncate">
+                    {a.raw_supplier_name} ←{' '}
+                    <span className="text-indigo-600 dark:text-indigo-400">
+                      {a.supplier_name || `#${a.internal_supplier_id}`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteSupplierAlias(a.id)}
+                    aria-label={`حذف بديل المورد ${a.raw_supplier_name}`}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

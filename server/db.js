@@ -24,8 +24,55 @@ if (dbUrl || authToken) {
 }
 
 const dbDir = process.env.DATABASE_DIR || __dirname;
-require('fs').mkdirSync(dbDir, { recursive: true });
-const db = new Database(path.join(dbDir, 'database.sqlite'));
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const { isTestEnvironment } = require('./lib/isTestEnvironment');
+fs.mkdirSync(dbDir, { recursive: true });
+const targetDbPath = path.join(dbDir, 'database.sqlite');
+
+function computeMigrationsSchemaHash(migrationsDir) {
+  try {
+    if (!fs.existsSync(migrationsDir)) return null;
+    const files = fs
+      .readdirSync(migrationsDir)
+      .filter(f => f.endsWith('.sql'))
+      .sort();
+    const h = crypto.createHash('sha256');
+    for (const f of files) {
+      h.update(f);
+      h.update(fs.readFileSync(path.join(migrationsDir, f)));
+    }
+    h.update(process.env.ADMIN_INITIAL_PASSWORD || 'admin123');
+    return h.digest('hex').slice(0, 16);
+  } catch {
+    return null;
+  }
+}
+
+let testTemplatePath = null;
+let shouldPersistTestTemplate = false;
+if (isTestEnvironment() && !process.env.SUPERPOS_FRESH_DB && !fs.existsSync(targetDbPath)) {
+  const schemaHash = computeMigrationsSchemaHash(path.join(__dirname, 'migrations'));
+  if (schemaHash) {
+    testTemplatePath = path.join(os.tmpdir(), `superpos-vitest-tpl-${schemaHash}.sqlite`);
+    if (fs.existsSync(testTemplatePath)) {
+      try {
+        if (fs.statSync(testTemplatePath).size > 0) {
+          fs.copyFileSync(testTemplatePath, targetDbPath);
+        } else {
+          shouldPersistTestTemplate = true;
+        }
+      } catch {
+        shouldPersistTestTemplate = true;
+      }
+    } else {
+      shouldPersistTestTemplate = true;
+    }
+  }
+}
+
+const db = new Database(targetDbPath);
 db.pragma('journal_mode = WAL');
 db.pragma('synchronous = FULL');
 db.pragma('foreign_keys = ON');
@@ -65,8 +112,6 @@ function seedInitialAdmin() {
          LIMIT 1`
       )
       .get();
-
-    const { isTestEnvironment } = require('./lib/isTestEnvironment');
 
     if (existingAdmin) {
       if (existingAdmin.username && existingAdmin.password_hash) {
@@ -122,6 +167,26 @@ function seedInitialAdmin() {
 }
 
 seedInitialAdmin();
+
+if (shouldPersistTestTemplate && testTemplatePath && !fs.existsSync(testTemplatePath)) {
+  const stagingTpl = `${testTemplatePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    db.prepare('VACUUM INTO ?').run(stagingTpl);
+    if (!fs.existsSync(testTemplatePath)) {
+      fs.renameSync(stagingTpl, testTemplatePath);
+    }
+  } catch {
+    /* ignore template caching failure or concurrent race */
+  } finally {
+    if (fs.existsSync(stagingTpl)) {
+      try {
+        fs.unlinkSync(stagingTpl);
+      } catch {
+        /* ignored */
+      }
+    }
+  }
+}
 
 const { InvalidStockLedgerInputError } = require('./errors/stockLedgerErrors');
 

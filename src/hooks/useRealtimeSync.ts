@@ -201,6 +201,54 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
       }
     };
 
+    const pullIncrementalResource = async (
+      resource: 'products' | 'customers' | 'documents',
+      headers: HeadersInit
+    ): Promise<boolean> => {
+      if (!lastSyncCursor) return false;
+      const baseUrl = getApiBase();
+      if (resource === 'products') {
+        const delta = await fetchSyncResourcePages<Product>(
+          baseUrl,
+          '/api/sync/products',
+          lastSyncCursor,
+          headers,
+          'products'
+        );
+        if (delta.items.length > 0 || delta.deletedIds.length > 0) {
+          await updateProductsDelta(delta.items, delta.deletedIds);
+        }
+        if (delta.serverTime) lastSyncCursor = delta.serverTime;
+        return true;
+      }
+      if (resource === 'customers') {
+        const delta = await fetchSyncResourcePages<Customer>(
+          baseUrl,
+          '/api/sync/customers',
+          lastSyncCursor,
+          headers,
+          'customers'
+        );
+        if (delta.items.length > 0 || delta.deletedIds.length > 0) {
+          await mergeCustomersDelta(delta.items, delta.deletedIds);
+        }
+        if (delta.serverTime) lastSyncCursor = delta.serverTime;
+        return true;
+      }
+      const delta = await fetchSyncResourcePages<ErpDocument>(
+        baseUrl,
+        '/api/sync/documents',
+        lastSyncCursor,
+        headers,
+        'documents'
+      );
+      if (delta.items.length > 0) {
+        await mergeDocumentsDelta(delta.items);
+      }
+      if (delta.serverTime) lastSyncCursor = delta.serverTime;
+      return true;
+    };
+
     const scheduleSyncTrigger = () => {
       if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
       syncDebounceTimer = setTimeout(() => {
@@ -436,6 +484,9 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         try {
           const token = getApiToken();
           const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+          if (await pullIncrementalResource('products', headers)) {
+            return;
+          }
           const res = await fetch(getApiBase() + '/api/products', {
             headers,
             credentials: 'include',
@@ -478,6 +529,9 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         if (!Array.isArray(list)) {
           const token = getApiToken();
           const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+          if (await pullIncrementalResource('customers', headers)) {
+            return;
+          }
           const res = await fetch(getApiBase() + '/api/customers', {
             headers,
             credentials: 'include',
@@ -533,6 +587,10 @@ export const useRealtimeSync = (serverIp: string, isAuthenticated: boolean) => {
         try {
           const token = getApiToken();
           const headers: HeadersInit = token ? { Authorization: 'Bearer ' + token } : {};
+          if (await pullIncrementalResource('documents', headers)) {
+            scheduleSyncTrigger();
+            return;
+          }
           const res = await fetch(getApiBase() + '/api/documents', {
             headers,
             credentials: 'include',

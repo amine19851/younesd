@@ -33,6 +33,7 @@ const {
   deleteDirectProductBatch,
 } = require('../services/batchStockService');
 const { emitDocumentsDelta, emitLedgerDelta } = require('../services/realtimeDelta');
+const { deleteEntityAttachments } = require('../services/ocrService');
 
 function syncProductBatches(
   dbInstance,
@@ -858,6 +859,11 @@ router.delete('/products/:id', requireRole('admin'), (req, res) => {
 
     try {
       db.prepare('DELETE FROM products WHERE id = ?').run(id);
+      try {
+        deleteEntityAttachments('product', id);
+      } catch {
+        /* ignore attachment cleanup failure if optional table missing */
+      }
     } catch (dbErr) {
       if (dbErr.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
         db.prepare("UPDATE products SET status = 'deleted' WHERE id = ?").run(id);

@@ -22,11 +22,14 @@ const {
   syncBackupSchedule,
   waitForOffsiteIdle,
 } = require('../services/backupService');
-const { getAiUsage, getGeminiModelName } = require('../services/aiService');
+const {
+  getAiUsage,
+  getGeminiModelName,
+  resolveActiveGeminiModel,
+  runInteractionWithTimeout,
+} = require('../services/aiService');
 const { computeDisplayPairToken } = require('../services/socketService');
 const { backupsDir } = require('../config/paths');
-// For test-gemini if needed, wait, GoogleGenerativeAI is instantiated directly in settings/test-gemini
-const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 let _io = null;
 const setIo = instance => {
@@ -260,6 +263,26 @@ router.post('/settings', requireRole('admin'), (req, res) => {
   try {
     const ignoredKeys = [];
     for (const [key, value] of Object.entries(settingsToUpdate || {})) {
+      if (key === 'returnWindowHours') {
+        const hours = Number(value);
+        if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_RETURN_WINDOW',
+            error: 'نافذة سماح المرتجعات يجب أن تكون عدداً صحيحاً بين 1 و 8760 ساعة',
+          });
+        }
+      }
+      if (key === 'quickReturnMaxCashDzd') {
+        const maxCash = Number(value);
+        if (!Number.isInteger(maxCash) || maxCash < 0 || maxCash > 100000000) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_QUICK_RETURN_LIMIT',
+            error: 'الحد الأقصى للمرتجع النقدي السريع غير صالح',
+          });
+        }
+      }
       if (key === 'lockDate') {
         const str = value === null || value === undefined ? '' : String(value).trim();
         if (str !== '') {
@@ -310,6 +333,8 @@ router.post('/settings', requireRole('admin'), (req, res) => {
           requirePinForVoid: 'UPDATE_SECURITY_POLICY_SETTING',
           enforceOpenShift: 'UPDATE_SECURITY_POLICY_SETTING',
           enforceShiftBalance: 'UPDATE_SECURITY_POLICY_SETTING',
+          returnWindowHours: 'UPDATE_SECURITY_POLICY_SETTING',
+          quickReturnMaxCashDzd: 'UPDATE_SECURITY_POLICY_SETTING',
         };
         if (Object.prototype.hasOwnProperty.call(AUDITED_SETTING_ACTIONS, key)) {
           const oldRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -338,6 +363,26 @@ router.post('/settings', requireRole('admin'), (req, res) => {
         }
 
         let storedValue;
+        if (key === 'returnWindowHours') {
+          const hours = Number(value);
+          if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+            return res.status(400).json({
+              success: false,
+              code: 'INVALID_RETURN_WINDOW',
+              error: 'نافذة سماح المرتجعات يجب أن تكون عدداً صحيحاً بين 1 و 8760 ساعة',
+            });
+          }
+        }
+        if (key === 'quickReturnMaxCashDzd') {
+          const maxCash = Number(value);
+          if (!Number.isInteger(maxCash) || maxCash < 0 || maxCash > 100000000) {
+            return res.status(400).json({
+              success: false,
+              code: 'INVALID_QUICK_RETURN_LIMIT',
+              error: 'الحد الأقصى للمرتجع النقدي السريع غير صالح',
+            });
+          }
+        }
         if (key === 'lockDate') {
           storedValue = value === null || value === undefined ? '' : String(value).trim();
         } else if (BOOLEAN_POLICY_KEYS.has(key)) {
@@ -411,19 +456,30 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
   if (!apiKey) {
     return res.json({ success: false, message: 'API Key is required.' });
   }
+  const controller = new AbortController();
+  const abortIfClosed = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.on('close', abortIfClosed);
   try {
-    const testGenAI = new GoogleGenerativeAI(apiKey);
-    const targetModel =
+    const rawTarget =
       (modelName && String(modelName).trim()) ||
-      (typeof getGeminiModelName === 'function' ? getGeminiModelName() : 'gemini-3.8-flash');
+      (typeof getGeminiModelName === 'function' ? getGeminiModelName() : 'gemini-4-hydrogen');
+    const targetModel =
+      typeof resolveActiveGeminiModel === 'function'
+        ? resolveActiveGeminiModel(rawTarget)
+        : rawTarget;
 
-    const testModel = testGenAI.getGenerativeModel({ model: targetModel });
-    const result = await testModel.generateContent(
-      "Reply with EXACTLY the word 'OK' and nothing else."
-    );
+    const { text } = await runInteractionWithTimeout({
+      apiKey,
+      model: targetModel,
+      input: "Reply with EXACTLY the word 'OK' and nothing else.",
+      timeoutMs: 15000,
+      signal: controller.signal,
+    });
 
-    const text = result.response.text().trim();
-    if (text.includes('OK') || text.includes('ok')) {
+    const cleanText = String(text || '').trim();
+    if (cleanText.includes('OK') || cleanText.includes('ok')) {
       res.json({
         success: true,
         message: 'تم الاتصال بنجاح! النموذج المختبر: ' + targetModel,
@@ -431,12 +487,23 @@ router.post('/settings/test-gemini', requireRole('admin'), async (req, res) => {
     } else {
       res.json({
         success: true,
-        message: `تم الاتصال بالنموذج (${targetModel})، لكن وردت استجابة غير متوقعة: ${text}`,
+        message: `تم الاتصال بالنموذج (${targetModel})، لكن وردت استجابة غير متوقعة: ${cleanText}`,
       });
     }
   } catch (error) {
-    console.error('Gemini Test Error:', error);
-    res.json({ success: false, message: 'فشل الاتصال: ' + error.message });
+    if (process.env.NODE_ENV !== 'test') {
+      console.error('Gemini Test Error:', error);
+    }
+    const status = Number(error?.status || error?.statusCode || 0);
+    const errMsg =
+      status === 401 || status === 403
+        ? 'مفتاح API غير صالح أو لا يملك صلاحية الوصول.'
+        : error?.code === 'AI_TIMEOUT'
+          ? 'انتهت مهلة الاتصال بخدمة Gemini.'
+          : String(error?.message || 'فشل الاتصال بخدمة Gemini');
+    res.json({ success: false, message: 'فشل الاتصال: ' + errMsg });
+  } finally {
+    res.off('close', abortIfClosed);
   }
 });
 

@@ -36,7 +36,11 @@ vi.mock('expo-secure-store', () => ({
 import { useInventoryStore } from '../store/inventoryStore';
 import { useCatalogStore } from '../store/catalogStore';
 import { useSettingsStore } from '../store/settingsStore';
-import { pushUnsyncedItems, sendLiveBarcodeScan } from '../services/syncService';
+import {
+  pushUnsyncedItems,
+  sendLiveBarcodeScan,
+  sendPhoneOcrInvoice,
+} from '../services/syncService';
 import {
   registerSecureStoreDriver,
   saveSecureToken,
@@ -409,6 +413,7 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
           headers: expect.objectContaining({
             Authorization: 'Bearer tok-live',
             'x-device-token': 'tok-live',
+            'x-device-id': 'scanner-live',
           }),
         })
       );
@@ -430,6 +435,42 @@ describe('Mobile App Stores & SyncService Suite (Wave 5)', () => {
       mockFetch.mockRejectedValueOnce(new Error('Network down'));
       const errRes = await sendLiveBarcodeScan('613001');
       expect(errRes.ok).toBe(false);
+    });
+
+    it('sends phone OCR invoice image or text with unified x-device-id and x-device-token headers', async () => {
+      useSettingsStore.getState().setSettings({
+        serverUrl: 'http://192.168.1.10:3000',
+        apiToken: 'tok-ocr',
+        deviceId: 'phone-ocr-1',
+      });
+
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          items: {
+            meta: { supplierName: 'مؤسسة الفجر' },
+            products: [{ name: 'سكر', qty: 10 }],
+          },
+        }),
+      });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const res = await sendPhoneOcrInvoice({ imageBase64: 'AAA=' });
+      expect(res.ok).toBe(true);
+      expect(res.productCount).toBe(1);
+      expect(res.supplierName).toBe('مؤسسة الفجر');
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://192.168.1.10:3000/api/phone/ocr',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            Authorization: 'Bearer tok-ocr',
+            'x-device-token': 'tok-ocr',
+            'x-device-id': 'phone-ocr-1',
+          }),
+        })
+      );
     });
 
     it('[MOB-03] passes AbortSignal to fetch and fails cleanly when request times out', async () => {

@@ -330,6 +330,7 @@ const QuickReturnSchema = z
     refundMethod: z.string().nullable().optional(),
     paymentMethod: z.string().nullable().optional(),
     reason: z.string().nullable().optional(),
+    originalDocId: z.string().trim().min(1).nullable().optional(),
     globalDiscount: z.number().finite().min(0).optional(),
     globalDiscountCents: z.number().int().min(0).optional(),
   })

@@ -57,4 +57,25 @@ describe('INV-CLEAN-1: BatchManager tests', () => {
     expect(screen.getByText('B-2026-01')).toBeDefined();
     expect(screen.getByText('25')).toBeDefined();
   });
+
+  it('bounds DOM row count via virtualization helper on large batch lists', () => {
+    for (let i = 3; i <= 100; i++) {
+      mockExpirationBatches.push({
+        productId: i,
+        productName: `دفعة منتج ${i}`,
+        batchNo: `B-2026-${String(i).padStart(2, '0')}`,
+        qty: 5,
+        expiryDate: '2026-12-31',
+        daysLeft: 60,
+      });
+    }
+    try {
+      const { container } = render(<BatchManager />);
+      const rows = container.querySelectorAll('tbody tr[data-index]');
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.length).toBeLessThan(100);
+    } finally {
+      mockExpirationBatches.splice(2);
+    }
+  });
 });
