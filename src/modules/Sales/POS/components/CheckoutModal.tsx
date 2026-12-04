@@ -129,6 +129,7 @@ export interface CheckoutModalProps {
     addChangeToCredit: boolean;
     redeemPoints?: number;
     supervisorPin?: string;
+    allowOverCreditLimit?: boolean;
   }) => Promise<void>;
   hasCustomer: boolean;
   selectedCustomer: Customer | null;
@@ -141,6 +142,7 @@ export interface CheckoutModalProps {
   promotionDiscountDzd?: number;
   appliedPromotions?: AppliedPromotion[];
   requirePinForVoid?: boolean;
+  canOverrideCreditLimit?: boolean;
 }
 
 export const CheckoutModal = ({
@@ -166,12 +168,14 @@ export const CheckoutModal = ({
   promotionDiscountDzd = 0,
   appliedPromotions = [],
   requirePinForVoid = false,
+  canOverrideCreditLimit = false,
 }: CheckoutModalProps) => {
   const [confirming, setConfirming] = useState(false);
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [addChangeToCredit, setAddChangeToCredit] = useState(false);
   const [redeemPointsInput, setRedeemPointsInput] = useState(0);
   const [supervisorPin, setSupervisorPin] = useState('');
+  const [allowOverCreditLimit, setAllowOverCreditLimit] = useState(false);
 
   const matchedCustomers = useMemo(() => {
     const q = customerSearchQuery.trim().toLowerCase();
@@ -205,6 +209,7 @@ export const CheckoutModal = ({
       setAddChangeToCredit(false);
       setRedeemPointsInput(0);
       setSupervisorPin('');
+      setAllowOverCreditLimit(false);
       if (total === 0) setPaymentMethod?.('cash');
       if (paymentMethod === 'cash' && cash === 0 && total > 0) setCashReceived?.(0);
     } else if (wasOpenRef.current) {
@@ -314,8 +319,18 @@ export const CheckoutModal = ({
   const isCreditDisabled =
     (isCredit || (isSplit && effectivePaid < mathResult.effectiveTotal)) && !hasCustomer;
   const limit = selectedCustomer?.creditLimit || 0;
+  const isBlacklistedCreditPurchase = Boolean(
+    !isNetReturn && hasCustomer && selectedCustomer?.blacklist && mathResult.newDebtFromSale > 0
+  );
   const isOverLimitPurchase =
-    !isNetReturn && (isCredit || isSplit) && hasCustomer && limit > 0 && finalDebt > limit;
+    !isNetReturn &&
+    (isCredit || isSplit) &&
+    hasCustomer &&
+    mathResult.newDebtFromSale > 0 &&
+    limit > 0 &&
+    finalDebt > limit;
+  const isOverLimitBlocked =
+    isOverLimitPurchase && !(canOverrideCreditLimit && allowOverCreditLimit);
   const isCashShort = paymentMethod === 'cash' && total > 0 && cash < mathResult.effectiveTotal;
   const isDebtSettlementEmpty = total === 0 && effectivePaid <= 0;
   const isCardOverpaid = isSplit && total > 0 && card > mathResult.effectiveTotal;
@@ -326,57 +341,46 @@ export const CheckoutModal = ({
     isCardOverpaid ||
     confirming ||
     isDebtSettlementEmpty ||
-    isOverLimitPurchase ||
+    isBlacklistedCreditPurchase ||
+    isOverLimitBlocked ||
     isPinMissingForReturn;
 
   const confirmingRef = useRef(false);
-  const handleConfirm = useCallback(async () => {
-    if (confirmingRef.current) return;
-    confirmingRef.current = true;
-    setConfirming(true);
-    try {
-      await onConfirmSale({
-        sendWhatsApp: false,
-        addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
-        ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
-        ...(isNetReturn && supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
-      });
-    } finally {
-      confirmingRef.current = false;
-      setConfirming(false);
-    }
-  }, [
-    onConfirmSale,
-    hasOverpaymentForCredit,
-    addChangeToCredit,
-    effectiveRedeemPoints,
-    isNetReturn,
-    supervisorPin,
-  ]);
+  const submitCheckout = useCallback(
+    async (sendWhatsApp: boolean) => {
+      if (confirmingRef.current) return;
+      confirmingRef.current = true;
+      setConfirming(true);
+      try {
+        await onConfirmSale({
+          sendWhatsApp,
+          addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
+          ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
+          ...(isNetReturn && supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
+          ...(isOverLimitPurchase && canOverrideCreditLimit && allowOverCreditLimit
+            ? { allowOverCreditLimit: true }
+            : {}),
+        });
+      } finally {
+        confirmingRef.current = false;
+        setConfirming(false);
+      }
+    },
+    [
+      onConfirmSale,
+      hasOverpaymentForCredit,
+      addChangeToCredit,
+      effectiveRedeemPoints,
+      isNetReturn,
+      supervisorPin,
+      isOverLimitPurchase,
+      canOverrideCreditLimit,
+      allowOverCreditLimit,
+    ]
+  );
 
-  const handleConfirmWhatsApp = useCallback(async () => {
-    if (confirmingRef.current) return;
-    confirmingRef.current = true;
-    setConfirming(true);
-    try {
-      await onConfirmSale({
-        sendWhatsApp: true,
-        addChangeToCredit: Boolean(hasOverpaymentForCredit && addChangeToCredit),
-        ...(effectiveRedeemPoints > 0 ? { redeemPoints: effectiveRedeemPoints } : {}),
-        ...(isNetReturn && supervisorPin.trim() ? { supervisorPin: supervisorPin.trim() } : {}),
-      });
-    } finally {
-      confirmingRef.current = false;
-      setConfirming(false);
-    }
-  }, [
-    onConfirmSale,
-    hasOverpaymentForCredit,
-    addChangeToCredit,
-    effectiveRedeemPoints,
-    isNetReturn,
-    supervisorPin,
-  ]);
+  const handleConfirm = useCallback(() => submitCheckout(false), [submitCheckout]);
+  const handleConfirmWhatsApp = useCallback(() => submitCheckout(true), [submitCheckout]);
 
   const keyStateRef = useRef({
     isConfirmDisabled,
@@ -650,10 +654,35 @@ export const CheckoutModal = ({
                       );
                     })}
                   </div>
+                  {isBlacklistedCreditPurchase && (
+                    <div
+                      role="alert"
+                      className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800/70 rounded-xl text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2"
+                    >
+                      <ShieldAlert size={16} className="shrink-0" />
+                      <span>الزبون مدرج في القائمة السوداء! البيع بالدين أو الآجل مرفوض.</span>
+                    </div>
+                  )}
                   {isOverLimitPurchase && (
-                    <div className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl text-rose-600 dark:text-rose-300 text-xs font-bold flex items-center gap-2">
-                      <ShieldAlert size={16} />
-                      <span>تجاوز الزبون سقف الكريدي المسموح به! الدفع الآجل غير ممكن.</span>
+                    <div
+                      role="alert"
+                      className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl text-rose-600 dark:text-rose-300 text-xs font-bold flex flex-col gap-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <ShieldAlert size={16} className="shrink-0" />
+                        <span>تجاوز الزبون سقف الكريدي المسموح به! الدفع الآجل غير ممكن.</span>
+                      </div>
+                      {canOverrideCreditLimit && (
+                        <label className="flex items-center gap-2 text-[11px] font-extrabold text-amber-800 dark:text-amber-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={allowOverCreditLimit}
+                            onChange={e => setAllowOverCreditLimit(e.target.checked)}
+                            className="rounded border-rose-400 text-rose-600 focus:ring-rose-500"
+                          />
+                          <span>تجاوز السقف الائتماني بصلاحية المدير/المشرف</span>
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>

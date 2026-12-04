@@ -74,11 +74,13 @@ export function useCheckoutSubmit({
       addChangeToCredit,
       redeemPoints = 0,
       supervisorPin,
+      allowOverCreditLimit = false,
     }: {
       sendWhatsApp: boolean;
       addChangeToCredit: boolean;
       redeemPoints?: number;
       supervisorPin?: string;
+      allowOverCreditLimit?: boolean;
     }) => {
       let advancePayment = cartLogic.cashReceived || 0;
       const cardPaid = cartLogic.paymentMethod === 'split' ? cartLogic.cardReceived || 0 : 0;
@@ -123,25 +125,6 @@ export function useCheckoutSubmit({
         notify.warning('البيع الآجل أو المتبقي كدين يتطلب اختيار زبون.');
         return;
       }
-      if (isSubmittingRef.current) return;
-      isSubmittingRef.current = true;
-      setIsSubmitting(true);
-
-      if (isTrainingMode) {
-        notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
-        posSounds.playSuccess();
-        cartLogic.clearCart();
-        setIsCheckoutOpen(false);
-        setSelectedCustomerId(null);
-        setResetSignal((s: number) => s + 1);
-        setCartSessionId(uuid());
-        isSubmittingRef.current = false;
-        setIsSubmitting(false);
-        return;
-      }
-
-      const now = Date.now();
-      const newDocId = `DOC-${isNetReturn ? 'RET' : 'SALE'}-${now}-${uuid().slice(0, 6)}`;
 
       if (
         cartLogic.paymentMethod === 'cash' &&
@@ -165,6 +148,61 @@ export function useCheckoutSubmit({
         customerCreditBalance: selectedCustomer?.creditBalance || 0,
         isReturn: isNetReturn,
       });
+
+      const rawRole = (
+        useStore.getState() as unknown as {
+          currentUser?: { role?: string | { name?: string } };
+        }
+      )?.currentUser?.role;
+      const currentRole = typeof rawRole === 'string' ? rawRole : rawRole?.name;
+      const isManagerOrAdmin = currentRole === 'admin' || currentRole === 'manager';
+
+      // Client-side pre-guard mirroring server blacklist & credit limit rules before Outbox enqueue
+      if (
+        !isTrainingMode &&
+        !isDebtSettlement &&
+        !isNetReturn &&
+        selectedCustomer &&
+        mathResult.newDebtFromSale > 0
+      ) {
+        if (selectedCustomer.blacklist) {
+          posSounds.playError();
+          notify.error('لا يمكن البيع بالدين لزبون مدرج في القائمة السوداء.');
+          return;
+        }
+        const creditLimit = Number(selectedCustomer.creditLimit ?? 0);
+        if (
+          creditLimit > 0 &&
+          mathResult.finalDebt > creditLimit &&
+          !(allowOverCreditLimit && isManagerOrAdmin)
+        ) {
+          posSounds.playError();
+          notify.error(
+            `تجاوز الزبون الحد الائتماني المسموح به (${creditLimit.toLocaleString('fr-DZ')} دج). الدين النهائي المتوقع: ${mathResult.finalDebt.toLocaleString('fr-DZ')} دج.`
+          );
+          return;
+        }
+      }
+
+      if (isSubmittingRef.current) return;
+      isSubmittingRef.current = true;
+      setIsSubmitting(true);
+
+      if (isTrainingMode) {
+        notify.success('تمت العملية في وضع التدريب بنجاح (لم يتم الحفظ في القاعدة).');
+        posSounds.playSuccess();
+        cartLogic.clearCart();
+        setIsCheckoutOpen(false);
+        setSelectedCustomerId(null);
+        setResetSignal((s: number) => s + 1);
+        setCartSessionId(uuid());
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        return;
+      }
+
+      const now = Date.now();
+      const newDocId = `DOC-${isNetReturn ? 'RET' : 'SALE'}-${now}-${uuid().slice(0, 6)}`;
 
       const finalAmount = isNetReturn ? -mathResult.effectiveTotal : mathResult.effectiveTotal;
 
@@ -236,6 +274,34 @@ export function useCheckoutSubmit({
         pendingSync: true,
       }));
 
+      const nextProducts = updateInventoryAfterSale(
+        products,
+        cartLogic.cart,
+        isNetReturn
+      ) as Product[];
+      const origById = new Map(products.map(orig => [String(orig.id), orig]));
+      const changedProducts: Product[] = [];
+      const productRollbacks: Array<{ id: string | number; previousShopStock: number }> = [];
+      nextProducts.forEach(nextProd => {
+        const prevProd = origById.get(String(nextProd.id));
+        if (!prevProd || nextProd.shopStock !== prevProd.shopStock) {
+          changedProducts.push(nextProd);
+          if (prevProd) {
+            productRollbacks.push({
+              id: prevProd.id,
+              previousShopStock: Number(prevProd.shopStock ?? 0),
+            });
+          }
+        }
+      });
+
+      const optimisticRollback = {
+        type: 'checkout_optimistic' as const,
+        clientDocId: newDocId,
+        previousCustomer: selectedCustomer ? { ...selectedCustomer } : null,
+        productRollbacks,
+      };
+
       try {
         const idempotencyKey = cartSessionId || crypto.randomUUID();
         if (isNetReturn) {
@@ -269,6 +335,7 @@ export function useCheckoutSubmit({
               ...(supervisorPin ? { supervisorPin } : {}),
             },
             idempotencyKey,
+            rollback: optimisticRollback,
           });
         } else {
           await enqueue({
@@ -312,26 +379,19 @@ export function useCheckoutSubmit({
               globalDiscount: cartLogic.globalDiscount || 0,
               globalDiscountCents: Math.round((cartLogic.globalDiscount || 0) * 100),
               ...(safeRedeemPoints > 0 ? { redeemPoints: safeRedeemPoints } : {}),
+              ...(allowOverCreditLimit && isManagerOrAdmin ? { allowOverCreditLimit: true } : {}),
               creditMarkupPct: cartLogic.creditMarkupPct,
             },
             idempotencyKey,
+            rollback: optimisticRollback,
           });
         }
 
         setDocuments((prev: ErpDocument[]) => [newDoc, ...prev]);
         setLedger((prev: LedgerEntry[]) => [...entries, ...prev]);
 
-        const nextProducts = updateInventoryAfterSale(
-          products,
-          cartLogic.cart,
-          isNetReturn
-        ) as Product[];
-        const origById = new Map(products.map(orig => [String(orig.id), orig]));
-        nextProducts.forEach(nextProd => {
-          const prevProd = origById.get(String(nextProd.id));
-          if (!prevProd || nextProd.shopStock !== prevProd.shopStock) {
-            upsertProduct(nextProd);
-          }
+        changedProducts.forEach(nextProd => {
+          upsertProduct(nextProd);
         });
 
         if (selectedCustomer) {

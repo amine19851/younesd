@@ -466,5 +466,39 @@ describe('OUTBOX-409-1: Checkout Business Rejection Preservation & Quarantine', 
       expect(rows[0]?.status).toBe('deadletter');
       expect(rows[0]?.lastError).toContain('INSUFFICIENT_STOCK');
     });
+
+    it('immediately quarantines 400 CUSTOMER_BLACKLISTED, invokes rollback, and alerts cashier toast', async () => {
+      const toastMod = await import('react-hot-toast');
+      vi.stubGlobal('navigator', { onLine: false });
+      await enqueue({
+        endpoint: '/api/checkout',
+        method: 'POST',
+        payload: { paymentMethod: 'credit', customerId: 9 },
+        idempotencyKey: 'idem-blacklist-400',
+        rollback: { type: 'checkout_optimistic', clientDocId: 'DOC-TMP-9' },
+      });
+
+      fetchMock.mockResolvedValueOnce({
+        status: 400,
+        ok: false,
+        json: async () => ({
+          code: 'CUSTOMER_BLACKLISTED',
+          error: 'لا يمكن البيع بالدين لزبون مدرج في القائمة السوداء',
+        }),
+      });
+
+      vi.stubGlobal('navigator', { onLine: true });
+      await flushOutbox();
+
+      const rows = await db.outbox.toArray();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.status).toBe('deadletter');
+      expect(rows[0]?.lastError).toContain('immediately (business rejection)');
+      expect(mockRollbackOutboxItem).toHaveBeenCalledTimes(1);
+      expect(toastMod.default.error).toHaveBeenCalledWith(
+        expect.stringContaining('تعذر إتمام المزامنة مع الخادم'),
+        expect.any(Object)
+      );
+    });
   });
 });

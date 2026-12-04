@@ -125,4 +125,51 @@ describe('CheckoutModal', () => {
       addChangeToCredit: true,
     });
   });
+
+  it('disables confirmation and warns when selling on credit to a blacklisted customer', () => {
+    render(
+      <CheckoutModal
+        {...defaultProps}
+        paymentMethod="credit"
+        hasCustomer={true}
+        selectedCustomer={{ id: '1', name: 'محظور', debt: 0, blacklist: true }}
+      />
+    );
+    expect(screen.getByText(/الزبون مدرج في القائمة السوداء/)).toBeDefined();
+    const confirmBtn = screen
+      .getByText('إتمام العملية وطباعة الفاتورة')
+      .closest('button') as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+  });
+
+  it('allows manager override checkbox when customer exceeds creditLimit', async () => {
+    mockOnConfirmSale.mockClear();
+    render(
+      <CheckoutModal
+        {...defaultProps}
+        paymentMethod="credit"
+        hasCustomer={true}
+        canOverrideCreditLimit={true}
+        creditMarkupPct={0}
+        selectedCustomer={{ id: '2', name: 'تاجر', debt: 500, creditLimit: 550 }}
+      />
+    );
+    const confirmBtn = screen
+      .getByText('إتمام العملية وطباعة الفاتورة')
+      .closest('button') as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+
+    const overrideCheckbox = screen.getByLabelText(/تجاوز السقف الائتماني بصلاحية المدير/);
+    fireEvent.click(overrideCheckbox);
+    expect(confirmBtn.disabled).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(confirmBtn);
+    });
+    expect(mockOnConfirmSale).toHaveBeenLastCalledWith({
+      sendWhatsApp: false,
+      addChangeToCredit: false,
+      allowOverCreditLimit: true,
+    });
+  });
 });

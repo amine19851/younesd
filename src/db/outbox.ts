@@ -15,6 +15,46 @@ export type OutboxStatus =
 const MAX_CLIENT_RETRIES = 5; // 400 / 404 / 422 ...
 const MAX_SERVER_RETRIES = 20; // real 5xx responses only (network errors NOT counted)
 
+const DETERMINISTIC_BUSINESS_REJECTION_CODES = new Set([
+  'CUSTOMER_BLACKLISTED',
+  'CREDIT_LIMIT_EXCEEDED',
+  'INSUFFICIENT_STOCK',
+  'UNDERPAID_ANONYMOUS',
+  'PRICE_BELOW_COST',
+]);
+
+function notifyDeadletterQuarantine(endpoint: string, reason: string, idempotencyKey?: string) {
+  toast.error(`⚠️ تعذر إتمام المزامنة مع الخادم (${reason}). راجع الصندوق الصادر.`, {
+    id: 'outbox-deadletter',
+    duration: 8000,
+  });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('superpos:outbox-deadletter', {
+        detail: { endpoint, reason, idempotencyKey },
+      })
+    );
+  }
+}
+
+async function quarantineToDeadletter(
+  freshItem: OutboxItem,
+  finalEndpoint: string,
+  lastError: string,
+  displayReason: string
+): Promise<void> {
+  if (freshItem.rollback && typeof syncEngine?.rollbackOutboxItem === 'function') {
+    await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
+  }
+  await db.outbox.update(freshItem.id!, {
+    status: 'deadletter',
+    retries: freshItem.retries + 1,
+    lastError,
+    updatedAt: Date.now(),
+  });
+  notifyDeadletterQuarantine(finalEndpoint, displayReason, freshItem.idempotencyKey);
+}
+
 function isConfirmedDuplicate409(body: { duplicate?: unknown; code?: unknown } | null): boolean {
   if (!body) return false;
   if (body.duplicate === true) return true;
@@ -179,12 +219,12 @@ async function runFlushPass(): Promise<void> {
 
       // 403 — forbidden for THIS item only -> quarantine it, keep flushing rest.
       if (res.status === 403) {
-        await db.outbox.update(freshItem.id!, {
-          status: 'deadletter',
-          retries: freshItem.retries + 1,
-          lastError: 'Forbidden 403 — requires higher role (admin). Needs manual review.',
-          updatedAt: Date.now(),
-        });
+        await quarantineToDeadletter(
+          freshItem,
+          finalEndpoint,
+          'Forbidden 403 — requires higher role (admin). Needs manual review.',
+          'صلاحية غير كافية (403)'
+        );
         continue;
       }
 
@@ -204,10 +244,6 @@ async function runFlushPass(): Promise<void> {
           continue;
         }
 
-        if (freshItem.rollback && typeof syncEngine?.rollbackOutboxItem === 'function') {
-          await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
-        }
-
         const reason = body?.error || body?.message || 'Business conflict';
         const conflictCode =
           typeof body?.code === 'string' && body.code.length > 0 ? body.code : 'CONFLICT_409';
@@ -216,12 +252,7 @@ async function runFlushPass(): Promise<void> {
             ? 'Conflict 409 — Invoice already cancelled with different key. Rolled back.'
             : `Business rejection 409 (${conflictCode}): ${reason}`;
 
-        await db.outbox.update(freshItem.id!, {
-          status: 'deadletter',
-          retries: freshItem.retries + 1,
-          lastError,
-          updatedAt: Date.now(),
-        });
+        await quarantineToDeadletter(freshItem, finalEndpoint, lastError, reason);
         continue;
       }
 
@@ -240,29 +271,34 @@ async function runFlushPass(): Promise<void> {
         break;
       }
 
-      // other 4xx (400/404/422...) -> halt pass in FIFO while retrying; quarantine on permanent failure.
+      // other 4xx (400/404/422...) -> quarantine permanent business codes immediately or after MAX_CLIENT_RETRIES.
       if (res.status >= 400 && res.status < 500) {
         const body = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
-        const serverReason = body?.error || body?.message || body?.code || '';
+        const bodyCode = typeof body?.code === 'string' ? body.code : '';
+        const serverReason = body?.error || body?.message || bodyCode || '';
         const detail = serverReason ? ` (${serverReason})` : '';
 
+        const isDeterministicBusinessReject = DETERMINISTIC_BUSINESS_REJECTION_CODES.has(bodyCode);
         const nextRetries = freshItem.retries + 1;
-        const permanent = nextRetries >= MAX_CLIENT_RETRIES;
-        if (permanent && freshItem.rollback?.type === 'cancel_invoice') {
-          if (typeof syncEngine?.rollbackOutboxItem === 'function') {
-            await syncEngine.rollbackOutboxItem(freshItem).catch(console.error);
-          }
+        const permanent = isDeterministicBusinessReject || nextRetries >= MAX_CLIENT_RETRIES;
+
+        if (permanent) {
+          await quarantineToDeadletter(
+            freshItem,
+            finalEndpoint,
+            `Client ${res.status}${detail} — deadlettered${isDeterministicBusinessReject ? ' immediately (business rejection)' : ' after retries'}`,
+            serverReason || `رفض من الخادم (${res.status})`
+          );
+          continue;
         }
+
         await db.outbox.update(freshItem.id!, {
-          status: permanent ? 'deadletter' : 'failed',
+          status: 'failed',
           retries: nextRetries,
-          lastError: `Client ${res.status}${detail}${permanent ? ' — deadlettered after retries' : ' — will retry'}`,
+          lastError: `Client ${res.status}${detail} — will retry`,
           updatedAt: Date.now(),
         });
-        if (!permanent) {
-          break;
-        }
-        continue;
+        break;
       }
 
       if (!res.ok) throw new Error(`Server ${res.status}`); // 5xx -> retry later
@@ -324,12 +360,21 @@ async function runFlushPass(): Promise<void> {
       const isServerError = message.startsWith('Server ');
       const nextRetries = freshItem.retries + 1;
       const permanent = isServerError && nextRetries >= MAX_SERVER_RETRIES;
-      await db.outbox.update(freshItem.id!, {
-        status: permanent ? 'deadletter' : 'failed',
-        retries: nextRetries,
-        lastError: message + (permanent ? ' — deadlettered after retries' : ''),
-        updatedAt: Date.now(),
-      });
+      if (permanent) {
+        await quarantineToDeadletter(
+          freshItem,
+          normalizeEndpoint(freshItem.endpoint),
+          message + ' — deadlettered after retries',
+          message
+        );
+      } else {
+        await db.outbox.update(freshItem.id!, {
+          status: 'failed',
+          retries: nextRetries,
+          lastError: message,
+          updatedAt: Date.now(),
+        });
+      }
       // Strict FIFO: on network or server error, halt this pass so subsequent items are not processed out of order
       break;
     }
@@ -508,6 +553,14 @@ export async function getUnsentCount(): Promise<number> {
  */
 export function useUnsentCount(): number {
   return useLiveQuery(() => db.outbox.count(), [], 0);
+}
+
+export async function getDeadletterCount(): Promise<number> {
+  return db.outbox.where('status').equals('deadletter').count();
+}
+
+export function useDeadletterCount(): number {
+  return useLiveQuery(() => db.outbox.where('status').equals('deadletter').count(), [], 0);
 }
 
 if (typeof window !== 'undefined') {

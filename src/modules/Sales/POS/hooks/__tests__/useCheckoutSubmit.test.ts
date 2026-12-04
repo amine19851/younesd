@@ -483,5 +483,51 @@ describe('useCheckoutSubmit', () => {
     expect(enq.payload.cart[0].isScale).toBe(true);
     expect(enq.payload.cart[0].barcode).toBe('00123');
     expect(enq.payload.cart[0].qty).toBe(0.375);
+    expect(enq.rollback).toEqual(
+      expect.objectContaining({
+        type: 'checkout_optimistic',
+      })
+    );
+  });
+
+  /* ─── 18. حارس القائمة السوداء والحد الائتماني قبل الإدراج المحلي ─── */
+  it('يرفض البيع بالدين لزبون في القائمة السوداء قبل enqueue دون مس الأرصدة', async () => {
+    const customer = makeCustomer({ blacklist: true, debt: 0 });
+    const cartLogic = makeCartLogic({
+      paymentMethod: 'credit' as const,
+      cashReceived: 0,
+      total: 200,
+    });
+    const setDocuments = vi.fn();
+    const setCustomers = vi.fn();
+    const props = makeProps({
+      selectedCustomer: customer,
+      cartLogic,
+      setDocuments,
+      setCustomers,
+    });
+
+    await runCheckout(props);
+
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(setDocuments).not.toHaveBeenCalled();
+    expect(setCustomers).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('القائمة السوداء'));
+    expect(posSounds.playError).toHaveBeenCalledOnce();
+  });
+
+  it('يرفض البيع بالدين المتجاوز للحد الائتماني قبل enqueue ما لم يكن بتجاوز مشرف', async () => {
+    const customer = makeCustomer({ creditLimit: 500, debt: 400, creditBalance: 0 });
+    const cartLogic = makeCartLogic({
+      paymentMethod: 'credit' as const,
+      cashReceived: 0,
+      total: 200,
+    });
+    const props = makeProps({ selectedCustomer: customer, cartLogic });
+
+    await runCheckout(props);
+
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('الحد الائتماني'));
   });
 });

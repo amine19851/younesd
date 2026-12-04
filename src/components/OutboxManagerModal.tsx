@@ -183,6 +183,7 @@ export function OutboxManagerModal({ isOpen, onClose, lang = 'ar' }: OutboxManag
   const hasQuarantined = items.some(
     item => item.status === 'blocked' || item.status === 'deadletter'
   );
+  const deadletterCount = items.filter(item => item.status === 'deadletter').length;
 
   return (
     <div
@@ -255,6 +256,21 @@ export function OutboxManagerModal({ isOpen, onClose, lang = 'ar' }: OutboxManag
             </button>
           )}
         </div>
+
+        {/* Deadletter Warning Banner */}
+        {deadletterCount > 0 && (
+          <div
+            role="alert"
+            className="px-6 py-3 bg-rose-600/10 dark:bg-rose-950/70 border-b border-rose-200 dark:border-rose-800 flex items-center gap-2.5 text-xs font-extrabold text-rose-800 dark:text-rose-200"
+          >
+            <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? `تنبيه حرج: توجد ${deadletterCount} عملية/عمليات مرفوضة من الخادم (deadletter) لم يتم اعتمادها في السجل الرسمي. راجع سبب الرفض أدناه ثم أعد الإرسال أو احذفها.`
+                : `Alerte critique : ${deadletterCount} opération(s) rejetée(s) en quarantaine. Vérifiez la raison ci-dessous avant de relancer ou supprimer.`}
+            </span>
+          </div>
+        )}
 
         {/* Inline Confirmation Banner */}
         {pendingConfirm && (
