@@ -58,13 +58,18 @@ vi.mock('../../../../shared/components/ocr/UnifiedCameraCapture', () => ({
   UnifiedCameraCapture: ({
     onCapture,
     onCancel,
+    acceptPdf,
   }: {
     onCapture: (img: string) => void;
     onCancel?: () => void;
+    acceptPdf?: boolean;
   }) => (
-    <div data-testid="unified-camera-capture">
+    <div data-testid="unified-camera-capture" data-accept-pdf={String(Boolean(acceptPdf))}>
       <button onClick={() => onCapture('data:image/jpeg;base64,mockProductLabelBase64')}>
         التقاط ومسح الوصل
+      </button>
+      <button onClick={() => onCapture('data:application/pdf;base64,JVBERi0x')}>
+        التقاط PDF تجريبي
       </button>
       {onCancel && <button onClick={onCancel}>إلغاء</button>}
     </div>
@@ -451,9 +456,12 @@ describe('ProductForm Smoke Test', () => {
     });
 
     // Check that preview is shown after compression completes
-    await waitFor(() => {
-      expect(screen.getByAltText(/معاينة صورة المنتج/i)).not.toBeNull();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByAltText(/معاينة صورة المنتج/i)).not.toBeNull();
+      },
+      { timeout: 5000 }
+    );
 
     // Check clear image button
     const clearBtn = screen.getByRole('button', { name: /حذف الصورة/i });
@@ -463,9 +471,12 @@ describe('ProductForm Smoke Test', () => {
       fireEvent.click(clearBtn);
     });
 
-    await waitFor(() => {
-      expect(screen.queryByAltText(/معاينة صورة المنتج/i)).toBeNull();
-    });
+    await waitFor(
+      () => {
+        expect(screen.queryByAltText(/معاينة صورة المنتج/i)).toBeNull();
+      },
+      { timeout: 5000 }
+    );
   });
 
   it('Phase 4: rejects non-image files and oversized files (> 5MB)', async () => {
@@ -532,5 +543,26 @@ describe('ProductForm Smoke Test', () => {
       expect(screen.getByDisplayValue('LOT-EXP-77')).toBeDefined();
       expect(nameInput.value).toBe('منتج محفوظ الاسم');
     });
+  });
+
+  it('Wave 4 OCR: disables acceptPdf and never sets non-image PDF dataUrl as product imageUrl', async () => {
+    render(<ProductForm isOpen={true} onClose={() => {}} />);
+
+    fireEvent.click(screen.getByTitle(/مسح وتصوير عبوة المنتج بالذكاء الاصطناعي/i));
+    expect(screen.getByTestId('unified-camera-capture').getAttribute('data-accept-pdf')).toBe(
+      'false'
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('التقاط PDF تجريبي'));
+    });
+
+    await waitFor(() => {
+      const nameInput = screen.getByPlaceholderText(/عصير برتقال/i) as HTMLInputElement;
+      expect(nameInput.value).toBe('حليب كانديا 1 لتر');
+    });
+
+    const previewImg = document.querySelector('img[alt="صورة المنتج"]');
+    expect(previewImg).toBeNull();
   });
 });

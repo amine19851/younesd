@@ -268,10 +268,17 @@ describe('useStore', () => {
     expect(sup?.balanceCents).toBe(300000);
     expect(sup?.debt).toBe(3000);
 
-    // Enqueued /api/purchase carries both supplierInvoiceId and poId to prevent profitService double counting
+    // Enqueued /api/purchase-orders + /api/purchase + /api/supplier-invoices with stable PO ID & adjustments
     const enqueueCalls = vi.mocked(enqueue).mock.calls.map(c => c[0]);
-    const purchaseOp = enqueueCalls.find(op => op.endpoint === '/api/purchase');
-    expect(purchaseOp).toBeDefined();
+    const poIdx = enqueueCalls.findIndex(op => op.endpoint === '/api/purchase-orders');
+    const purIdx = enqueueCalls.findIndex(op => op.endpoint === '/api/purchase');
+    const invIdx = enqueueCalls.findIndex(op => op.endpoint === '/api/supplier-invoices');
+    expect(poIdx).toBeGreaterThanOrEqual(0);
+    expect(purIdx).toBeGreaterThan(poIdx);
+    expect(invIdx).toBeGreaterThan(purIdx);
+    expect(res.newPO.id).not.toContain('PO-tmp_');
+
+    const purchaseOp = enqueueCalls[purIdx];
     expect((purchaseOp?.payload as Record<string, unknown>)?.supplierInvoiceId).toBe(
       res.newInvoice.id
     );

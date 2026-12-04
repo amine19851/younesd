@@ -8,11 +8,26 @@
 
 import { getBase64SizeInBytes, formatBytesArabic } from '../../utils/imageCompression';
 
+export const MAX_CLIENT_OCR_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export type OcrDocumentPreset = 'invoice' | 'receipt' | 'label';
+
+export const OCR_PRESET_CONFIGS: Record<
+  OcrDocumentPreset,
+  { maxWidth: number; maxHeight: number; quality: number; enhanceContrast: boolean }
+> = {
+  invoice: { maxWidth: 2200, maxHeight: 3000, quality: 0.86, enhanceContrast: false },
+  receipt: { maxWidth: 1800, maxHeight: 2400, quality: 0.84, enhanceContrast: true },
+  label: { maxWidth: 1600, maxHeight: 1600, quality: 0.82, enhanceContrast: false },
+};
+
 export interface OcrOptimizationOptions {
+  preset?: OcrDocumentPreset;
   maxWidth?: number;
   maxHeight?: number;
   quality?: number;
   mimeType?: 'image/jpeg' | 'image/webp';
+  enhanceContrast?: boolean;
 }
 
 export interface OptimizedOcrImage {
@@ -115,7 +130,16 @@ export async function optimizeOcrImage(
   source: File | string,
   options: OcrOptimizationOptions = {}
 ): Promise<OptimizedOcrImage> {
-  const { maxWidth = 1600, maxHeight = 1600, quality = 0.82, mimeType = 'image/jpeg' } = options;
+  const presetCfg = options.preset ? OCR_PRESET_CONFIGS[options.preset] : undefined;
+  const maxWidth = options.maxWidth ?? presetCfg?.maxWidth ?? 1600;
+  const maxHeight = options.maxHeight ?? presetCfg?.maxHeight ?? 1600;
+  const quality = options.quality ?? presetCfg?.quality ?? 0.82;
+  const mimeType = options.mimeType ?? 'image/jpeg';
+  const enhanceContrast = options.enhanceContrast ?? presetCfg?.enhanceContrast ?? false;
+
+  if (source instanceof File && source.size > MAX_CLIENT_OCR_BYTES) {
+    throw new Error('حجم الملف يتجاوز الحد المسموح به (10 ميغابايت). يرجى تصغير الملف أو تقسيمه.');
+  }
 
   let rawDataUrl: string;
 
@@ -139,6 +163,9 @@ export async function optimizeOcrImage(
   ) {
     const { base64Data, mimeType: extractedMime } = stripBase64Prefix(rawDataUrl);
     const sizeBytes = getBase64SizeInBytes(rawDataUrl);
+    if (sizeBytes > MAX_CLIENT_OCR_BYTES) {
+      throw new Error('حجم الملف يتجاوز الحد المسموح به (10 ميغابايت).');
+    }
     return {
       dataUrl: rawDataUrl,
       base64Data,
@@ -221,7 +248,23 @@ export async function optimizeOcrImage(
           ctx.fillRect(0, 0, width, height);
         }
 
+        if (enhanceContrast && 'filter' in ctx) {
+          try {
+            ctx.filter = 'contrast(1.18) brightness(1.03)';
+          } catch {
+            /* ignore unsupported filter in jsdom */
+          }
+        }
+
         ctx.drawImage(img, 0, 0, width, height);
+
+        if (enhanceContrast && 'filter' in ctx) {
+          try {
+            ctx.filter = 'none';
+          } catch {
+            /* ignore */
+          }
+        }
 
         const optimizedDataUrl = canvas.toDataURL(mimeType, quality);
         const { base64Data, mimeType: finalMime } = stripBase64Prefix(optimizedDataUrl);

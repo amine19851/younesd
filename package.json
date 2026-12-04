@@ -25,6 +25,7 @@
     "audit:deps": "npm audit --audit-level=high",
     "check:all": "npm run typecheck && npm run typecheck:mobile && npm run lint && npm run format:check && npm run test:cov && npm run test:mobile && npm run build:check && npm run deadcode && npm run audit:deps",
     "check:security": "node scripts/check-security.mjs",
+    "check:security:local": "node scripts/check-security.mjs --allow-missing",
     "prepare": "husky",
     "preview": "vite preview",
     "verify:precommit": "node scripts/with-gate-env.mjs npx lint-staged",
@@ -45,7 +46,7 @@
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
-    "@google/generative-ai": "^0.24.1",
+    "@google/genai": "^3.7.0",
     "@tanstack/react-virtual": "^3.14.13",
     "clsx": "^2.1.1",
     "dexie": "^4.4.3",

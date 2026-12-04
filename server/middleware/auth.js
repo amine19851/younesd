@@ -51,7 +51,12 @@ function authMiddleware(req, res, next) {
   const isMobileDevicePull =
     normalizedPath === '/mobile/pull' &&
     Boolean(req.query?.device_id || req.headers['x-device-id'] || req.headers['x-device-token']);
-  if (PUBLIC_PATH_SET.has(normalizedPath) || isMobileDevicePull) return next();
+  const isMobileDevicePhoneOcr =
+    normalizedPath === '/phone/ocr' &&
+    Boolean(req.headers['x-device-id'] && req.headers['x-device-token']);
+  if (PUBLIC_PATH_SET.has(normalizedPath) || isMobileDevicePull || isMobileDevicePhoneOcr) {
+    return next();
+  }
 
   if (req.sessionExpiredReason === 'disabled') {
     return res.status(401).json({ error: 'Token revoked or account disabled' });

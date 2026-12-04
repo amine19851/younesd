@@ -11,7 +11,7 @@ const { lockDateGuard } = require('../middleware/lockDateGuard');
 const { rejectNonWholeDinars } = require('./treasuryRoutes');
 const { ceilToDinarCents } = require('../settlementRounding');
 const { assertValidQuantityValue, isFractionalUnitType } = require('../checkoutGuards');
-const { fromCents, toCents, addCents, mulCents } = require('../money');
+const { fromCents, toCents, addCents, subCents, mulCents } = require('../money');
 const AppError = require('../errors/AppError');
 const { syncProductExpiryBatchesMirror } = require('../services/fefoService');
 const {
@@ -65,6 +65,10 @@ function formatSupplierInvoiceRow(row, items = []) {
     invoiceNumber: meta.invoiceNumber || row.id,
     poId: meta.poId || row.purchaseOrderId || undefined,
     dueDate: meta.dueDate || undefined,
+    ...(typeof meta.subtotalAmount === 'number' ? { subtotalAmount: meta.subtotalAmount } : {}),
+    ...(typeof meta.discountAmount === 'number' ? { discountAmount: meta.discountAmount } : {}),
+    ...(typeof meta.taxAmount === 'number' ? { taxAmount: meta.taxAmount } : {}),
+    ...(typeof meta.stampDuty === 'number' ? { stampDuty: meta.stampDuty } : {}),
     totalAmount: fromCents(row.totalAmountCents || 0),
     paidAmount: fromCents(row.paidAmountCents || 0),
     dueAmount: fromCents(row.dueAmountCents || 0),
@@ -298,9 +302,37 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
         });
       });
 
-      const roundedTotalCents = ceilToDinarCents(totalAmountCents);
+      const discountNum = Number(req.body?.discountAmount ?? req.body?.discount ?? 0) || 0;
+      const taxNum = Number(req.body?.taxAmount ?? req.body?.tva ?? 0) || 0;
+      const stampDutyNum = Number(req.body?.stampDuty ?? req.body?.timbre ?? 0) || 0;
+      if (
+        !Number.isFinite(discountNum) ||
+        discountNum < 0 ||
+        !Number.isFinite(taxNum) ||
+        taxNum < 0 ||
+        !Number.isFinite(stampDutyNum) ||
+        stampDutyNum < 0
+      ) {
+        throw new AppError(
+          'قيم الخصم والضريبة والطابع الجبائي يجب أن تكون أرقاماً غير سالبة',
+          400,
+          'INVALID_INVOICE_ADJUSTMENTS'
+        );
+      }
+
+      const itemsSubtotalCents = totalAmountCents;
+      const discountCents = toCents(discountNum);
+      const taxCents = toCents(taxNum);
+      const stampDutyCents = toCents(stampDutyNum);
+      const hasAdjustments = discountCents > 0 || taxCents > 0 || stampDutyCents > 0;
+      const rawPayableCents = Math.max(
+        0,
+        subCents(addCents(itemsSubtotalCents, taxCents, stampDutyCents), discountCents)
+      );
+
+      const roundedTotalCents = ceilToDinarCents(rawPayableCents);
       const totalAmount = fromCents(roundedTotalCents);
-      const roundingVarianceCents = roundedTotalCents - totalAmountCents;
+      const roundingVarianceCents = roundedTotalCents - rawPayableCents;
 
       if (supplierObj) {
         const currentBalanceCents = supplierObj.balanceCents ?? 0;
@@ -333,7 +365,11 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
       const details = {
         source: 'Server-Authoritative Purchase',
         itemsCount: productsList.length,
-        rawTotalCents: totalAmountCents,
+        subtotalCents: itemsSubtotalCents,
+        discountCents,
+        taxCents,
+        stampDutyCents,
+        rawTotalCents: rawPayableCents,
         roundedTotalCents,
         roundingVarianceCents,
         items: purchaseLineItems,
@@ -392,21 +428,107 @@ router.post('/purchase', requireRole('admin', 'manager'), lockDateGuard, (req, r
       const insertLedger = db.prepare(
         'INSERT INTO ledger (id, date, account, debit, credit, description, documentRef) VALUES (?, ?, ?, ?, ?, ?, ?)'
       );
-      insertLedger.run(
-        `LED-${docId}-1`,
-        nowStr,
-        'Inventory',
-        totalAmount,
-        0,
-        `وصل استلام مشتريات - ${docId}`,
-        docId
-      );
-
       const apDesc = supplierName
         ? `ذمم موردين - ${supplierName} - ${docId}`
         : `ذمم موردين - ${docId}`;
 
-      insertLedger.run(`LED-${docId}-2`, nowStr, 'AccountsPayable', 0, totalAmount, apDesc, docId);
+      if (!hasAdjustments) {
+        insertLedger.run(
+          `LED-${docId}-1`,
+          nowStr,
+          'Inventory',
+          totalAmount,
+          0,
+          `وصل استلام مشتريات - ${docId}`,
+          docId
+        );
+        insertLedger.run(
+          `LED-${docId}-2`,
+          nowStr,
+          'AccountsPayable',
+          0,
+          totalAmount,
+          apDesc,
+          docId
+        );
+      } else {
+        const invLedgerCents = Math.round(itemsSubtotalCents / 100) * 100;
+        const taxLedgerCents = Math.round(taxCents / 100) * 100;
+        const stampLedgerCents = Math.round(stampDutyCents / 100) * 100;
+        const discLedgerCents = Math.round(discountCents / 100) * 100;
+        const apCreditCents = roundedTotalCents;
+
+        let seq = 1;
+        if (invLedgerCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'Inventory',
+            fromCents(invLedgerCents),
+            0,
+            `وصل استلام مشتريات - ${docId}`,
+            docId
+          );
+        }
+        if (taxLedgerCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'TaxPayable',
+            fromCents(taxLedgerCents),
+            0,
+            `ضريبة TVA مشتريات - ${docId}`,
+            docId
+          );
+        }
+        if (stampLedgerCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'StampDuty',
+            fromCents(stampLedgerCents),
+            0,
+            `طابع جبائي مشتريات - ${docId}`,
+            docId
+          );
+        }
+        if (discLedgerCents > 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'PurchaseDiscounts',
+            0,
+            fromCents(discLedgerCents),
+            `خصم تجاري مكتسب - ${docId}`,
+            docId
+          );
+        }
+
+        insertLedger.run(
+          `LED-${docId}-${seq++}`,
+          nowStr,
+          'AccountsPayable',
+          0,
+          fromCents(apCreditCents),
+          apDesc,
+          docId
+        );
+
+        const totalDebitsCents = invLedgerCents + taxLedgerCents + stampLedgerCents;
+        const totalCreditsCents = apCreditCents + discLedgerCents;
+        const ledgerRoundingDiffCents = totalCreditsCents - totalDebitsCents;
+        if (ledgerRoundingDiffCents !== 0) {
+          insertLedger.run(
+            `LED-${docId}-${seq++}`,
+            nowStr,
+            'rounding_adjustment',
+            ledgerRoundingDiffCents > 0 ? fromCents(ledgerRoundingDiffCents) : 0,
+            ledgerRoundingDiffCents < 0 ? fromCents(-ledgerRoundingDiffCents) : 0,
+            `تسوية تدوير فاتورة مشتريات - ${docId}`,
+            docId
+          );
+        }
+      }
 
       if (supplierId) {
         db.prepare('UPDATE suppliers SET balanceCents = balanceCents + ? WHERE id = ?').run(
@@ -741,11 +863,17 @@ router.post('/supplier-invoices', requireRole('admin', 'manager'), lockDateGuard
         if (poExists) validPoId = String(rawPoId);
       }
 
+      const { subtotalAmount, discountAmount, taxAmount, stampDuty } = req.body || {};
+
       const metaNotes = JSON.stringify({
         invoiceNumber: invoiceNumber || id,
         poId: rawPoId,
         ...(purchaseDocId ? { purchaseDocId: String(purchaseDocId) } : {}),
         dueDate: dueDate || null,
+        ...(subtotalAmount !== undefined ? { subtotalAmount: Number(subtotalAmount) || 0 } : {}),
+        ...(discountAmount !== undefined ? { discountAmount: Number(discountAmount) || 0 } : {}),
+        ...(taxAmount !== undefined ? { taxAmount: Number(taxAmount) || 0 } : {}),
+        ...(stampDuty !== undefined ? { stampDuty: Number(stampDuty) || 0 } : {}),
         notes: notes || '',
       });
 

@@ -92,7 +92,11 @@ describe('OCR Phase 1 - Multi-Touchpoint Handlers & Document Attachments', () =>
 
   describe('الأرشفة والمرفقات الرقمية المشفرة (Digital Document Attachments)', () => {
     it('يحفظ المرفق الرقمي ويحسب كود التجزئة SHA-256 ويسجله في قاعدة البيانات', () => {
-      const fakeImageBase64 = Buffer.from('TEST-IMAGE-CONTENT-FOR-OCR').toString('base64');
+      const fakeJpegBytes = Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+        Buffer.from('TEST-IMAGE-CONTENT-FOR-OCR'),
+      ]);
+      const fakeImageBase64 = fakeJpegBytes.toString('base64');
       const entityId = 'TEST-EXP-001';
 
       const result = ocrService.saveDocumentAttachment({
@@ -126,6 +130,35 @@ describe('OCR Phase 1 - Multi-Touchpoint Handlers & Document Attachments', () =>
       expect(emptyList).toHaveLength(0);
     });
 
+    it('يمنع تكرار تخزين المرفق لنفس الكيان وبصمة SHA-256 ويعيد المرفق الموجود', () => {
+      const fakeJpegBytes = Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+        Buffer.from('TEST-DEDUP-IMAGE-BYTES-W3'),
+      ]);
+      const base64 = fakeJpegBytes.toString('base64');
+      const entityId = 'TEST-EXP-DEDUP-01';
+
+      const first = ocrService.saveDocumentAttachment({
+        entityType: 'expense',
+        entityId,
+        imageBase64: base64,
+        mimeType: 'image/jpeg',
+      });
+      const second = ocrService.saveDocumentAttachment({
+        entityType: 'expense',
+        entityId,
+        imageBase64: base64,
+        mimeType: 'image/jpeg',
+      });
+
+      expect(first.id).toBeTruthy();
+      expect(second.id).toBe(first.id);
+      expect(second.deduplicated).toBe(true);
+      expect(ocrService.getDocumentAttachments('expense', entityId)).toHaveLength(1);
+
+      ocrService.deleteDocumentAttachment(first.id);
+    });
+
     it('يرمي خطأ عند استدعاء حفظ المرفق بمعاملات ناقصة أو صورة غير صالحة', () => {
       expect(() =>
         ocrService.saveDocumentAttachment({
@@ -157,6 +190,15 @@ describe('OCR Phase 1 - Multi-Touchpoint Handlers & Document Attachments', () =>
           entityType: 'unknown_entity',
           entityId: 'TEST-BAD-ENT',
           imageBase64: Buffer.from('abc').toString('base64'),
+          mimeType: 'image/jpeg',
+        })
+      ).toThrow();
+
+      expect(() =>
+        ocrService.saveDocumentAttachment({
+          entityType: 'expense',
+          entityId: 'TEST-SPOOFED-SIG',
+          imageBase64: Buffer.from('<script>alert(1)</script>').toString('base64'),
           mimeType: 'image/jpeg',
         })
       ).toThrow();

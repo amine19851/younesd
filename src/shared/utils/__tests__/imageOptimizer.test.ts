@@ -4,7 +4,13 @@
 // ==========================================
 
 import { describe, it, expect } from 'vitest';
-import { stripBase64Prefix, optimizeOcrImage, rotateImage } from '../imageOptimizer';
+import {
+  stripBase64Prefix,
+  optimizeOcrImage,
+  rotateImage,
+  OCR_PRESET_CONFIGS,
+  MAX_CLIENT_OCR_BYTES,
+} from '../imageOptimizer';
 
 describe('Image Optimizer for OCR (imageOptimizer.ts)', () => {
   it('يستخرج كود Base64 الخام ونوع MIME بدقة عبر stripBase64Prefix', () => {
@@ -49,5 +55,18 @@ describe('Image Optimizer for OCR (imageOptimizer.ts)', () => {
     const sample = 'data:image/jpeg;base64,sampleFakeContent';
     const rotated = await rotateImage(sample, 90);
     expect(rotated).toBeDefined();
+  });
+
+  it('يدعم إعدادات الوثائق المسبقة (invoice/receipt/label) ويرفض الملفات الأكبر من 10 ميغابايت', async () => {
+    expect(OCR_PRESET_CONFIGS.invoice.maxHeight).toBe(3000);
+    expect(OCR_PRESET_CONFIGS.receipt.enhanceContrast).toBe(true);
+    expect(OCR_PRESET_CONFIGS.label.maxWidth).toBe(1600);
+
+    const res = await optimizeOcrImage('data:image/jpeg;base64,abc123', { preset: 'receipt' });
+    expect(res.mimeType).toBe('image/jpeg');
+
+    const hugeFile = new File(['x'], 'huge.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(hugeFile, 'size', { value: MAX_CLIENT_OCR_BYTES + 1024 });
+    await expect(optimizeOcrImage(hugeFile, { preset: 'invoice' })).rejects.toThrow(/10 ميغابايت/);
   });
 });

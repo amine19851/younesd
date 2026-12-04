@@ -1,5 +1,6 @@
 import { StateCreator } from 'zustand';
-import { AppState, ArrayUpdater, OcrInvoiceProduct } from '../storeTypes';
+import { AppState, ArrayUpdater, OcrInvoiceProduct, OcrIngestOptions } from '../storeTypes';
+import { calculateInvoiceDueDate } from '../../modules/Purchases/Suppliers/utils/supplierInvoiceUtils';
 import { Product, ErpDocument } from '../../shared/types';
 import {
   Supplier,
@@ -169,23 +170,31 @@ export const createInventorySlice: StateCreator<
     ocrProducts: OcrInvoiceProduct[],
     supplierId: string | number,
     totalAmount: number,
-    invoiceNumber?: string
+    invoiceNumber?: string,
+    options?: OcrIngestOptions
   ) => {
     const state = get();
 
     if (!supplierId || supplierId === '') {
       throw new Error('Cannot ingest OCR invoice: supplierId is missing.');
     }
-    const supplierExists = state.suppliers.some((s: Supplier) => s.id === supplierId);
-    if (!supplierExists) {
+    const supplierObj = state.suppliers.find((s: Supplier) => s.id === supplierId);
+    if (!supplierObj) {
       throw new Error(
         `Cannot ingest OCR invoice: Supplier with id ${supplierId} does not exist in local state.`
       );
     }
 
-    const newPoId = `PO-tmp_${uuid()}`;
+    const newPoId = `PO-${uuid()}`;
     const newInvoiceId = `INV-${newPoId}`;
-    const invoiceDate = new Date().toISOString().split('T')[0] ?? new Date().toISOString();
+    const rawDate = options?.invoiceDate ? String(options.invoiceDate).trim() : '';
+    const invoiceDate = /^\d{4}-\d{2}-\d{2}/.test(rawDate)
+      ? rawDate.slice(0, 10)
+      : (new Date().toISOString().split('T')[0] ?? new Date().toISOString());
+    const dueDate = calculateInvoiceDueDate(invoiceDate, supplierObj.paymentTerms);
+    const discountAmount = Math.max(0, Number(options?.discountAmount) || 0);
+    const taxAmount = Math.max(0, Number(options?.taxAmount) || 0);
+    const stampDuty = Math.max(0, Number(options?.stampDuty) || 0);
 
     const poItems: PurchaseOrderItem[] = [];
     const updatedProductsMap = new Map<string, Product>();
@@ -333,6 +342,11 @@ export const createInventorySlice: StateCreator<
 
     const productsToUpdate = Array.from(updatedProductsMap.values());
 
+    const subtotalAmount =
+      options?.subtotalAmount !== undefined
+        ? Number(options.subtotalAmount) || 0
+        : fromCents(poItems.reduce((sumCents, it) => sumCents + toCents(Number(it.total) || 0), 0));
+
     const newPO: PurchaseOrder = {
       id: newPoId,
       supplierId,
@@ -347,6 +361,7 @@ export const createInventorySlice: StateCreator<
       supplierId,
       poId: newPoId,
       date: invoiceDate,
+      dueDate,
       totalAmount,
       paidAmount: 0,
       status: 'غير مدفوعة',
@@ -358,6 +373,19 @@ export const createInventorySlice: StateCreator<
     if (productsToUpdate.length > 0) {
       await state.updateProductsDelta(productsToUpdate);
     }
+
+    // Queue Purchase Order FIRST so supplier_invoices can link purchaseOrderId and PO survives reload
+    await enqueue({
+      endpoint: '/api/purchase-orders',
+      method: 'POST',
+      payload: {
+        ...newPO,
+        orderNumber: invoiceNumber || newPoId,
+        supplierName: supplierObj.name,
+        idempotencyKey: `PO-CREATE-${newPoId}`,
+      },
+      idempotencyKey: `PO-CREATE-${newPoId}`,
+    });
 
     // Queue brand-new products BEFORE /api/purchase so reconcileIds maps tmp_ -> real ID
     // Keep server initial stocks at 0 so the subsequent /api/purchase adds warehouseStock once without 2x duplication
@@ -387,6 +415,9 @@ export const createInventorySlice: StateCreator<
         poId: newPoId,
         supplierInvoiceId: newInvoice.id,
         location: targetLocation,
+        discountAmount,
+        taxAmount,
+        stampDuty,
         products: purchaseProductsPayload,
       },
       idempotencyKey,
@@ -395,7 +426,13 @@ export const createInventorySlice: StateCreator<
     await enqueue({
       endpoint: '/api/supplier-invoices',
       method: 'POST',
-      payload: newInvoice,
+      payload: {
+        ...newInvoice,
+        subtotalAmount,
+        discountAmount,
+        taxAmount,
+        stampDuty,
+      },
       idempotencyKey: `SUP-INV-${newInvoice.id}`,
     });
 

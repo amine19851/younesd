@@ -97,17 +97,25 @@ export const QuickPaymentModal = ({
     setShowOcrCapture(false);
     setIsScanningOcr(true);
     try {
-      const optimized = await optimizeOcrImage(dataUrl);
+      const optimized = await optimizeOcrImage(dataUrl, { preset: 'receipt' });
       setScannedSlipImage(optimized.dataUrl);
       const response = await AiAPI.scanPaymentSlip(optimized.base64Data, optimized.mimeType);
 
       if (response && response.success && response.data) {
         const data = response.data;
-        if (data.amount && data.amount > 0) {
-          handleAmountChange(data.amount);
+        const rawAmount = Number(data.amount) || 0;
+        const roundedAmount = Math.max(0, Math.round(rawAmount));
+        if (roundedAmount > 0) {
+          handleAmountChange(roundedAmount);
         }
         setScannedSlipData(data);
-        notify.success('تم استخراج مبلغ التحويل والبيانات بنجاح عبر OCR');
+        if (rawAmount > 0 && rawAmount !== roundedAmount) {
+          notify.success(
+            `تم استخراج المبلغ (${rawAmount} دج وتقريبه إلى ${roundedAmount} دج) وبيانات التحويل بنجاح عبر OCR`
+          );
+        } else {
+          notify.success('تم استخراج مبلغ التحويل والبيانات بنجاح عبر OCR');
+        }
       } else {
         notify.error(
           response?.error || 'تعذر التعرف على بيانات إشعار التحويل، يرجى المحاولة بصورة أوضح'

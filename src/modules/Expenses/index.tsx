@@ -16,8 +16,10 @@ import {
   Camera,
   Sparkles,
   Loader2,
+  Paperclip,
 } from 'lucide-react';
 import { UnifiedCameraCapture } from '../../shared/components/ocr/UnifiedCameraCapture';
+import { EntityAttachmentsModal } from '../../shared/components/ocr/EntityAttachmentsModal';
 import { optimizeOcrImage, stripBase64Prefix } from '../../shared/utils/imageOptimizer';
 import { AiAPI } from '../../api/client';
 import { formatDZD } from '../../shared/utils/format';
@@ -101,35 +103,50 @@ export default function Expenses() {
   const [showOcrCapture, setShowOcrCapture] = useState<boolean>(false);
   const [isScanningOcr, setIsScanningOcr] = useState<boolean>(false);
   const [scannedReceiptImage, setScannedReceiptImage] = useState<string | null>(null);
+  const [selectedExpenseForAttachments, setSelectedExpenseForAttachments] =
+    useState<Expense | null>(null);
 
   const handleOcrExpenseCapture = async (dataUrl: string) => {
     setShowOcrCapture(false);
     setIsScanningOcr(true);
     try {
-      const optimized = await optimizeOcrImage(dataUrl);
+      const optimized = await optimizeOcrImage(dataUrl, { preset: 'receipt' });
       setScannedReceiptImage(optimized.dataUrl);
       const response = await AiAPI.scanExpense(optimized.base64Data, optimized.mimeType);
       if (response && response.success && response.data) {
         const { recipient, amount, date, notes, category, invoiceNumber } = response.data;
+        const rawAmount = Number(amount) || 0;
+        const roundedAmount = Math.max(0, Math.round(rawAmount));
         const cleanNotes = String(notes || '').trim();
         const cleanInv = String(invoiceNumber || '').trim();
         const baseNotes = cleanNotes || (recipient ? `مصاريف ${recipient}` : '');
-        const combinedNotes =
+        const roundedHint =
+          rawAmount > 0 && rawAmount !== roundedAmount
+            ? ` [المبلغ الأصلي بالوصل: ${rawAmount} دج]`
+            : '';
+        const notesWithInv =
           cleanInv && !baseNotes.includes(cleanInv)
             ? baseNotes
               ? `${baseNotes} (فاتورة #${cleanInv})`
               : `فاتورة #${cleanInv}`
             : baseNotes;
+        const combinedNotes = `${notesWithInv}${roundedHint}`.trim();
 
         setExpenseForm(prev => ({
           ...prev,
-          amount: amount > 0 ? String(amount) : prev.amount,
+          amount: roundedAmount > 0 ? String(roundedAmount) : prev.amount,
           recipient: recipient || prev.recipient,
           date: date || prev.date,
           category: mapOcrExpenseCategory(category),
           notes: combinedNotes || prev.notes,
         }));
-        notify.success('تم استخراج وقراءة بيانات وصل المصروف بنجاح!');
+        if (rawAmount > 0 && rawAmount !== roundedAmount) {
+          notify.warning(
+            `تم تقريب المبلغ المستخرج (${rawAmount} دج) إلى ${roundedAmount} دج ليتوافق مع الدينار الصحيح.`
+          );
+        } else {
+          notify.success('تم استخراج وقراءة بيانات وصل المصروف بنجاح!');
+        }
       } else {
         notify.warning(response?.error || 'تعذر استخراج بيانات المصروف بدقة.');
       }
@@ -687,16 +704,27 @@ export default function Expenses() {
                       {formatDZD(exp.amount)}
                     </td>
                     <td className="p-3.5 text-center">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedExpenseForVoucher(exp)}
-                        title="معاينة وطباعة سند الصرف"
-                        aria-label="معاينة وطباعة سند الصرف"
-                        className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors inline-flex items-center gap-1"
-                      >
-                        <Printer size={14} />
-                        <span className="text-[11px] font-bold">طباعة السند</span>
-                      </button>
+                      <div className="inline-flex items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedExpenseForVoucher(exp)}
+                          title="معاينة وطباعة سند الصرف"
+                          aria-label="معاينة وطباعة سند الصرف"
+                          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors inline-flex items-center gap-1"
+                        >
+                          <Printer size={14} />
+                          <span className="text-[11px] font-bold">طباعة السند</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedExpenseForAttachments(exp)}
+                          title="عرض المرفقات الرقمية للمصروف"
+                          aria-label="عرض المرفقات الرقمية للمصروف"
+                          className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 transition-colors inline-flex items-center gap-1"
+                        >
+                          <Paperclip size={14} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1223,6 +1251,15 @@ export default function Expenses() {
         isOpen={Boolean(selectedExpenseForVoucher)}
         onClose={() => setSelectedExpenseForVoucher(null)}
         expense={selectedExpenseForVoucher}
+      />
+
+      {/* المرفقات الرقمية المؤرشفة للمصروف */}
+      <EntityAttachmentsModal
+        isOpen={Boolean(selectedExpenseForAttachments)}
+        onClose={() => setSelectedExpenseForAttachments(null)}
+        entityType="expense"
+        entityId={selectedExpenseForAttachments?.id ?? null}
+        title={`مرفقات المصروف: ${selectedExpenseForAttachments?.reference || ''}`}
       />
     </div>
   );

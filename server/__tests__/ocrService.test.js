@@ -3,7 +3,7 @@
 // server/__tests__/ocrService.test.js
 // ==========================================
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const { db } = require('../db');
 const ocrService = require('../services/ocrService');
 const aiService = require('../services/aiService');
@@ -79,15 +79,22 @@ describe('OCR Service (ocrService.js) - محرك التعرف الذكي وال�
     expect(modelsWithFictional).not.toContain('gemini-3.5-flash');
     expect(modelsWithFictional).not.toContain('gemini-1.5-flash');
     expect(modelsWithFictional).not.toContain('gemini-2.0-flash-exp');
-    expect(modelsWithFictional).toContain('gemini-2.5-flash');
-    expect(modelsWithFictional).toContain('gemini-2.5-flash-lite');
-    expect(modelsWithFictional).toContain('gemini-2.0-flash');
+    expect(modelsWithFictional).not.toContain('gemini-2.5-flash');
+    expect(modelsWithFictional).not.toContain('gemini-2.0-flash');
+    expect(modelsWithFictional).toContain('gemini-4-hydrogen');
+    expect(modelsWithFictional).toContain('gemini-3.5-flash-lite');
+    expect(modelsWithFictional).toContain('gemini-4-argon');
+    expect(modelsWithFictional).toContain('gemini-3.1-flash-lite');
 
     const modelsWithPreview = ocrService.getValidFallbackModels('gemini-3-flash-preview');
     expect(modelsWithPreview).not.toContain('gemini-3-flash-preview');
 
     const modelsWithRetired = ocrService.getValidFallbackModels('gemini-1.5-flash');
     expect(modelsWithRetired).not.toContain('gemini-1.5-flash');
+    expect(aiService.resolveActiveGeminiModel('gemini-2.5-flash-lite')).toBe(
+      'gemini-3.5-flash-lite'
+    );
+    expect(aiService.resolveActiveGeminiModel('gemini-3.8-flash')).toBe('gemini-4-hydrogen');
   });
 
   it('يطابق المنتجات التامة بالاسم (Exact Name Match) ويرصد ارتفاع الأسعار', () => {
@@ -325,5 +332,156 @@ describe('OCR Service (ocrService.js) - محرك التعرف الذكي وال�
     expect(q1.count).toBe(q2.count);
     const inc = aiService.incrementAiUsage();
     expect(inc.count).toBe(q1.count + 1);
+  });
+
+  it('يتحقق من التوقيع الثنائي (Magic Bytes) ويرفض الملفات المزيفة قبل استهلاك الكوتا', async () => {
+    const jpegBuf = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+    const pdfBuf = Buffer.from('%PDF-1.7\n1 0 obj', 'latin1');
+    const spoofedHtmlBuf = Buffer.from('<script>alert(1)</script>', 'utf8');
+
+    expect(ocrService.detectMimeFromBuffer(jpegBuf)).toBe('image/jpeg');
+    expect(ocrService.detectMimeFromBuffer(pdfBuf)).toBe('application/pdf');
+    expect(ocrService.detectMimeFromBuffer(spoofedHtmlBuf)).toBeNull();
+
+    const quotaBefore = aiService.checkAiQuota().count;
+    await expect(
+      ocrService.scanSupplierInvoice({
+        image: `data:image/jpeg;base64,${spoofedHtmlBuf.toString('base64')}`,
+        customApiKey: 'test-key-1234',
+      })
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_FILE_SIGNATURE' });
+
+    await expect(
+      ocrService.scanSupplierInvoice({
+        image: `data:application/pdf;base64,${jpegBuf.toString('base64')}`,
+        customApiKey: 'test-key-1234',
+      })
+    ).rejects.toMatchObject({ status: 400, code: 'MIME_SIGNATURE_MISMATCH' });
+
+    expect(aiService.checkAiQuota().count).toBe(quotaBefore);
+  });
+
+  it('يفعل المهلة الزمنية لكل محاولة نموذج وينتقل إلى النموذج الاحتياطي الأسرع بنجاح', async () => {
+    const mockCreate = vi
+      .fn()
+      .mockImplementationOnce(
+        (_params, opts) =>
+          new Promise((_resolve, reject) => {
+            opts.signal.addEventListener('abort', () => reject(opts.signal.reason), { once: true });
+          })
+      )
+      .mockResolvedValueOnce({
+        output_text: JSON.stringify({
+          meta: { supplierName: 'مورد تجريبي', subtotal: 500, totalTTC: 500 },
+          products: [],
+        }),
+      });
+
+    const spyClient = { interactions: { create: mockCreate } };
+    const result = await aiService.runAiWithFallback({
+      prompt: 'test',
+      client: spyClient,
+      customApiKey: 'fake-key',
+      preferredModel: 'gemini-4-hydrogen',
+      perAttemptTimeoutMs: 40,
+      totalBudgetMs: 3000,
+      trackQuota: false,
+      failureMessage: 'failed',
+    });
+
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    expect(mockCreate.mock.calls[0][0].model).toBe('gemini-4-hydrogen');
+    expect(mockCreate.mock.calls[1][0].model).toBe('gemini-3.5-flash-lite');
+    expect(result.usedModel).toBe('gemini-3.5-flash-lite');
+  });
+
+  it('يفضل الأسماء البديلة المخصصة للمورد على الاسم العام ويطبع الحروف العربية واللاتينية', () => {
+    db.prepare(
+      `INSERT OR IGNORE INTO suppliers (id, name, company, phone, balanceCents)
+       VALUES (?, ?, ?, ?, 0), (?, ?, ?, ?, 0)`
+    ).run(
+      'OCR-SUP-A',
+      'مورد ألف',
+      'SUP A',
+      '0550000001',
+      'OCR-SUP-B',
+      'مورد باء',
+      'SUP B',
+      '0550000002'
+    );
+
+    const accentProd = db
+      .prepare(
+        `INSERT INTO products (name, barcode, buyPrice, sellPrice, warehouseStock, category)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run('Cafe Creme 250g', 'OCR-ACCENT-1', 300, 420, 5, 'مشروبات');
+    const accentProdId = accentProd.lastInsertRowid;
+
+    try {
+      // حفظ اسم بديل عام وآخر مخصص للمورد A
+      ocrService.saveItemAlias('TEST-SCOPED-ITEM', secondProductId);
+      ocrService.saveItemAlias('TEST-SCOPED-ITEM', testProductId, 'OCR-SUP-A');
+
+      const resSupA = ocrService.enrichItemsAndValidateMath(
+        [{ productName: 'TEST-SCOPED-ITEM', qty: 1, buyPrice: 600, total: 600 }],
+        { supplierId: 'OCR-SUP-A', subtotal: 600, totalTTC: 600 }
+      );
+      expect(resSupA.products[0].matchType).toBe('alias');
+      expect(resSupA.products[0].internalId).toBe(testProductId);
+
+      const resSupB = ocrService.enrichItemsAndValidateMath(
+        [{ productName: 'TEST-SCOPED-ITEM', qty: 1, buyPrice: 450, total: 450 }],
+        { supplierId: 'OCR-SUP-B', subtotal: 450, totalTTC: 450 }
+      );
+      expect(resSupB.products[0].matchType).toBe('alias');
+      expect(resSupB.products[0].internalId).toBe(secondProductId);
+
+      // تطبيع الهمزات/الأرقام والحروف اللاتينية المشكلة في المطابقة التامة
+      const normRes = ocrService.enrichItemsAndValidateMath(
+        [{ productName: 'Café Crème ٢٥٠g', qty: 2, buyPrice: 300, total: 600 }],
+        { subtotal: 600, totalTTC: 600 }
+      );
+      expect(normRes.products[0].matchType).toBe('exact');
+      expect(normRes.products[0].internalId).toBe(accentProdId);
+    } finally {
+      db.prepare('DELETE FROM item_aliases WHERE internal_product_id = ?').run(accentProdId);
+      db.prepare('DELETE FROM item_aliases WHERE supplier_id IN (?, ?)').run(
+        'OCR-SUP-A',
+        'OCR-SUP-B'
+      );
+      db.prepare('DELETE FROM products WHERE id = ?').run(accentProdId);
+      db.prepare('DELETE FROM suppliers WHERE id IN (?, ?)').run('OCR-SUP-A', 'OCR-SUP-B');
+    }
+  });
+
+  it('يرتب نتائج المطابقة الضبابية حسب التشابه الفعلي ويرفض الحفظ لمعرفات غير موجودة', () => {
+    const p1 = db
+      .prepare(
+        `INSERT INTO products (name, barcode, buyPrice, sellPrice, warehouseStock, category)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run('شوكولاتة بالحليب واللوز 200غ', 'OCR-RANK-1', 250, 320, 5, 'حلويات').lastInsertRowid;
+    const p2 = db
+      .prepare(
+        `INSERT INTO products (name, barcode, buyPrice, sellPrice, warehouseStock, category)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run('شوكولاتة داكنة 100غ', 'OCR-RANK-2', 200, 260, 5, 'حلويات').lastInsertRowid;
+
+    try {
+      const fuzzyRes = ocrService.enrichItemsAndValidateMath(
+        [{ productName: 'شوكولاتة داكنة بالحليب 100 غ', qty: 1, buyPrice: 200, total: 200 }],
+        { subtotal: 200, totalTTC: 200 }
+      );
+      expect(fuzzyRes.products[0].internalId).toBe(p2);
+
+      expect(() => ocrService.saveItemAlias('TEST-MISSING-PROD', 999999999)).toThrow();
+      expect(() =>
+        ocrService.saveSupplierAlias('TEST-MISSING-SUP', 'SUP-DOES-NOT-EXIST')
+      ).toThrow();
+    } finally {
+      db.prepare('DELETE FROM products WHERE id IN (?, ?)').run(p1, p2);
+    }
   });
 });

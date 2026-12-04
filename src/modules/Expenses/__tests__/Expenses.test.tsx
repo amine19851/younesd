@@ -367,4 +367,36 @@ describe('Expenses Module', () => {
       attachSpy.mockRestore();
     }
   });
+
+  it('يفتح نافذة المرفقات الرقمية للمصروف ويجلب المرفقات عند النقر على أيقونة المرفقات', async () => {
+    const getAttSpy = vi.spyOn(AiAPI, 'getAttachments').mockResolvedValueOnce({
+      success: true,
+      attachments: [
+        {
+          id: 'ATT-EXP-1',
+          entity_type: 'expense',
+          entity_id: 'exp-1',
+          file_path: 'attachments/exp-1.jpg',
+          file_hash: 'abc',
+          mime_type: 'image/jpeg',
+          file_size: 2048,
+          created_at: '2026-12-01',
+        },
+      ],
+    });
+
+    try {
+      render(<Expenses />);
+      const attachBtns = screen.getAllByRole('button', { name: 'عرض المرفقات الرقمية للمصروف' });
+      expect(attachBtns.length).toBeGreaterThan(0);
+      fireEvent.click(attachBtns[0]!);
+
+      await waitFor(() => {
+        expect(getAttSpy).toHaveBeenCalledWith('expense', 'exp-1');
+        expect(screen.getByText(/image\/jpeg \(2 KB\)/)).toBeInTheDocument();
+      });
+    } finally {
+      getAttSpy.mockRestore();
+    }
+  });
 });

@@ -597,7 +597,8 @@
       "server/migrations/0042_supplier_extended_fields.sql",
       "server/migrations/0043_wave4_ledger_product_indexes.sql",
       "server/migrations/0044_loyalty_and_promotions.sql",
-      "server/migrations/0045_normalize_loans_receivable_account.sql"
+      "server/migrations/0045_normalize_loans_receivable_account.sql",
+      "server/migrations/0046_ocr_supplier_scoped_aliases_and_dedup.sql"
     ],
     "fullSchemaMigration": "server/migrations/0002_full_schema.sql",
     "pr74Measured": {
@@ -612,8 +613,8 @@
       "foreignKeyViolations": 0,
       "independentLegacyParity": true
     },
-    "latestMigrationFile": "server/migrations/0045_normalize_loans_receivable_account.sql",
-    "migratedSchemaFilesCount": 46,
+    "latestMigrationFile": "server/migrations/0046_ocr_supplier_scoped_aliases_and_dedup.sql",
+    "migratedSchemaFilesCount": 47,
     "freshSchemaExpectedUserVersion": 8,
     "liveDatabaseUserVersion": null
   },

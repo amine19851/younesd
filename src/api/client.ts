@@ -365,19 +365,43 @@ export const UsersAPI = {
 };
 
 export const AiAPI = {
-  scanInvoice: (image: string, mimeType: string) =>
+  scanInvoice: (
+    image: string,
+    mimeType: string,
+    images?: Array<{ image: string; mimeType: string }>
+  ) =>
     apiFetch<unknown>('/api/ocr/scan-invoice', {
       method: 'POST',
-      body: JSON.stringify({ image, mimeType }),
+      body: JSON.stringify(
+        images && images.length > 0 ? { image, mimeType, images } : { image, mimeType }
+      ),
       timeoutMs: 45000,
       retries: 0,
     }),
 
-  saveAlias: (supplierItemName: string, internalProductId: string | number) =>
-    apiFetch<{ success: boolean }>('/api/ocr/save-alias', {
+  saveAlias: (
+    supplierItemName: string,
+    internalProductId: string | number,
+    supplierId?: string | number
+  ) =>
+    apiFetch<{ success: boolean; supplierId?: string }>('/api/ocr/save-alias', {
       method: 'POST',
-      body: JSON.stringify({ supplierItemName, internalProductId }),
+      body: JSON.stringify({ supplierItemName, internalProductId, supplierId }),
     }),
+
+  checkDuplicateInvoice: (supplierId: string | number, invoiceNumber: string) =>
+    apiFetch<{
+      success: boolean;
+      duplicate?: {
+        duplicateInvoiceId: string;
+        invoiceNumber: string;
+        date: string;
+        totalAmountCents: number;
+      } | null;
+      warning?: string | null;
+    }>(
+      `/api/ocr/check-duplicate-invoice?supplierId=${encodeURIComponent(String(supplierId))}&invoiceNumber=${encodeURIComponent(invoiceNumber)}`
+    ),
 
   saveSupplierAlias: (rawSupplierName: string, internalSupplierId: string | number) =>
     apiFetch<{ success: boolean }>('/api/ocr/save-supplier-alias', {

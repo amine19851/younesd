@@ -6,9 +6,13 @@
  * capturing -> optimizing -> scanning -> reviewing -> state reset
  */
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { notify } from '../notify';
-import { optimizeOcrImage, OptimizedOcrImage } from '../utils/imageOptimizer';
+import {
+  optimizeOcrImage,
+  OptimizedOcrImage,
+  OcrOptimizationOptions,
+} from '../utils/imageOptimizer';
 
 export type OcrScanStatus = 'idle' | 'optimizing' | 'scanning' | 'success' | 'error';
 
@@ -20,8 +24,9 @@ export interface UseOcrScannerReturn {
   lastOptimizedImage: OptimizedOcrImage | null;
   processScan: <T>(
     imageSource: File | string,
-    scannerApiCall: (base64Data: string, mimeType: string) => Promise<T>,
-    onSuccess: (data: T) => void
+    scannerApiCall: (base64Data: string, mimeType: string, signal?: AbortSignal) => Promise<T>,
+    onSuccess: (data: T) => void,
+    optimizationOptions?: OcrOptimizationOptions
   ) => Promise<boolean>;
   reset: () => void;
 }
@@ -33,22 +38,42 @@ export function useOcrScanner(): UseOcrScannerReturn {
   const [lastOptimizedImage, setLastOptimizedImage] = useState<OptimizedOcrImage | null>(null);
 
   const isSubmittingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const cancelOngoingScan = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelOngoingScan();
+      isSubmittingRef.current = false;
+    };
+  }, [cancelOngoingScan]);
 
   const reset = useCallback(() => {
+    cancelOngoingScan();
     isSubmittingRef.current = false;
     setStatus('idle');
     setProgressText('');
     setErrorMessage(null);
-  }, []);
+  }, [cancelOngoingScan]);
 
   const processScan = useCallback(
     async <T>(
       imageSource: File | string,
-      scannerApiCall: (base64Data: string, mimeType: string) => Promise<T>,
-      onSuccess: (data: T) => void
+      scannerApiCall: (base64Data: string, mimeType: string, signal?: AbortSignal) => Promise<T>,
+      onSuccess: (data: T) => void,
+      optimizationOptions?: OcrOptimizationOptions
     ): Promise<boolean> => {
       if (isSubmittingRef.current) return false;
       isSubmittingRef.current = true;
+      cancelOngoingScan();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       setErrorMessage(null);
       setStatus('optimizing');
@@ -56,7 +81,8 @@ export function useOcrScanner(): UseOcrScannerReturn {
 
       try {
         // Step 1: Pre-process and compress on client side
-        const optimized = await optimizeOcrImage(imageSource);
+        const optimized = await optimizeOcrImage(imageSource, optimizationOptions);
+        if (controller.signal.aborted) return false;
         setLastOptimizedImage(optimized);
 
         if (!optimized.base64Data) {
@@ -67,13 +93,24 @@ export function useOcrScanner(): UseOcrScannerReturn {
         setStatus('scanning');
         setProgressText('جاري تحليل المستند واستخراج البيانات بالذكاء الاصطناعي...');
 
-        const result = await scannerApiCall(optimized.base64Data, optimized.mimeType);
+        const result =
+          scannerApiCall.length >= 3
+            ? await scannerApiCall(optimized.base64Data, optimized.mimeType, controller.signal)
+            : await scannerApiCall(optimized.base64Data, optimized.mimeType);
+        if (controller.signal.aborted) return false;
 
         setStatus('success');
         setProgressText('تم استخراج البيانات بنجاح.');
         onSuccess(result);
         return true;
       } catch (err: unknown) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          setStatus('idle');
+          return false;
+        }
         setStatus('error');
         const message =
           err instanceof Error
@@ -83,10 +120,13 @@ export function useOcrScanner(): UseOcrScannerReturn {
         notify.error(message);
         return false;
       } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
         isSubmittingRef.current = false;
       }
     },
-    []
+    [cancelOngoingScan]
   );
 
   return {

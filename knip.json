@@ -20,7 +20,7 @@
   "ignoreDependencies": [
     "electron-updater",
     "lint-staged",
-    "@google/generative-ai",
+    "@google/genai",
     "dotenv",
     "supertest",
     "@electron/asar",

@@ -103,4 +103,43 @@ describe('useOcrScanner Hook', () => {
     expect(result.current.status).toBe('idle');
     expect(result.current.errorMessage).toBeNull();
   });
+
+  it('يمرر خيارات التحسين ويلغي الطلب الجاري عبر AbortSignal عند reset', async () => {
+    const { optimizeOcrImage } = await import('../../utils/imageOptimizer');
+    const { result } = renderHook(() => useOcrScanner());
+
+    let capturedSignal: AbortSignal | undefined;
+    const onSuccess = vi.fn();
+
+    let scanPromise!: Promise<boolean>;
+    await act(async () => {
+      scanPromise = result.current.processScan(
+        'data:image/jpeg;base64,abc',
+        (_b64, _mime, signal) => {
+          capturedSignal = signal;
+          return new Promise(resolve => {
+            signal?.addEventListener('abort', () => resolve({ success: true, data: 'late' }), {
+              once: true,
+            });
+          });
+        },
+        onSuccess,
+        { preset: 'receipt' }
+      );
+      await Promise.resolve();
+    });
+
+    expect(optimizeOcrImage).toHaveBeenCalledWith('data:image/jpeg;base64,abc', {
+      preset: 'receipt',
+    });
+
+    act(() => {
+      result.current.reset();
+    });
+
+    const settled = await scanPromise;
+    expect(settled).toBe(false);
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
 });

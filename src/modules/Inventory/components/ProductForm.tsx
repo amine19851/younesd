@@ -623,7 +623,7 @@ export function ProductForm({
     setShowOcrCapture(false);
     setIsScanningOcr(true);
     try {
-      const optimized = await optimizeOcrImage(dataUrl);
+      const optimized = await optimizeOcrImage(dataUrl, { preset: 'label' });
       if (mode === 'expiry') {
         if (typeof AiAPI.extractDate !== 'function') {
           notify.error('خدمة استخراج تاريخ الصلاحية غير متاحة حالياً.');
@@ -690,7 +690,12 @@ export function ProductForm({
               next.category = match.label;
             }
           }
-          if (!next.imageUrl && optimized.dataUrl) {
+          if (
+            !next.imageUrl &&
+            optimized.dataUrl &&
+            optimized.mimeType.startsWith('image/') &&
+            optimized.dataUrl.startsWith('data:image/')
+          ) {
             next.imageUrl = optimized.dataUrl;
           }
           return next;

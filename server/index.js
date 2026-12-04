@@ -127,7 +127,7 @@ const { attachSession } = require('./middleware/attachSession');
 app.use(attachSession);
 app.use('/api', authMiddleware);
 
-app.use(['/api/ocr', '/api/ai/generate'], express.json({ limit: '50mb' }));
+app.use(['/api/ocr', '/api/ai/generate'], express.json({ limit: '20mb' }));
 app.use(express.json({ limit: '5mb' }));
 
 app.use((err, req, res, next) => {
@@ -228,7 +228,7 @@ const { db } = require('./db');
 {
   const defaults = [
     { key: 'geminiApiKey', value: process.env.GEMINI_API_KEY || '' },
-    { key: 'geminiModel', value: 'gemini-3.8-flash' },
+    { key: 'geminiModel', value: 'gemini-4-hydrogen' },
     { key: 'geminiTemperature', value: '0.2' },
     { key: 'autoBackupLocal', value: 'true' },
     {
