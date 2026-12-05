@@ -55,6 +55,7 @@ test.describe('Wave 5 Production Readiness E2E Flows', () => {
 
     expect(loginRes.ok()).toBe(true);
     authCookie = loginRes.headers()['set-cookie'] || '';
+    expect(authCookie).toContain('session_token=');
 
     // Ensure dedicated product exists for Wave 5 E2E tests
     const barcode = 'E2E-W5-888';
@@ -189,7 +190,10 @@ test.describe('Wave 5 Production Readiness E2E Flows', () => {
     const currentShiftRes = await request.get(`${E2E_API_URL}/api/shifts/current`, {
       headers: { Cookie: authCookie },
     });
-    expect(currentShiftRes.ok()).toBe(true);
+    expect(
+      currentShiftRes.ok(),
+      `GET /api/shifts/current failed: status=${currentShiftRes.status()} body=${await currentShiftRes.text()}`
+    ).toBe(true);
     const currentShiftBody = await currentShiftRes.json();
     if (!currentShiftBody.shift) {
       const openRes = await request.post(`${E2E_API_URL}/api/shifts/open`, {
@@ -226,7 +230,10 @@ test.describe('Wave 5 Production Readiness E2E Flows', () => {
         amountPaid: 900,
       },
     });
-    expect(saleRes.ok()).toBe(true);
+    expect(
+      saleRes.ok(),
+      `POST /api/checkout failed: status=${saleRes.status()} body=${await saleRes.text()}`
+    ).toBe(true);
     const saleBody = await saleRes.json();
     const docId = saleBody.document?.id ?? saleBody.documentId ?? saleBody.id;
     expect(docId).toBeTruthy();
@@ -248,7 +255,10 @@ test.describe('Wave 5 Production Readiness E2E Flows', () => {
         ],
       },
     });
-    expect(returnRes.ok()).toBe(true);
+    expect(
+      returnRes.ok(),
+      `POST /api/returns failed: status=${returnRes.status()} body=${await returnRes.text()}`
+    ).toBe(true);
 
     // 4. Verify net stock changed by exactly -1 (-3 sold + 2 returned)
     const prodAfterRes = await request.get(`${E2E_API_URL}/api/products`, {

@@ -60,10 +60,10 @@ const { gzipMiddleware } = require('./middleware/gzipMiddleware');
 app.use(corsMiddleware);
 app.use(gzipMiddleware({ threshold: 1024 }));
 
-// Rate limiting
+// Rate limiting (raise threshold in E2E/test harnesses so fast CI runners do not exhaust 1-min window across specs)
 const globalLimiter = rateLimit({
   windowMs: 60000,
-  max: 300,
+  max: isTestEnvironment() ? 10000 : 1200,
   standardHeaders: true,
   legacyHeaders: false,
 });

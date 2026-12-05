@@ -171,14 +171,28 @@ describe('Bundle 6 Hardening & Tooling Regressions', () => {
   });
 
   describe('Supply chain & tooling readiness', () => {
-    it('pins dompurify >= 3.4.18 via root overrides', () => {
+    it('pins dompurify >= 3.4.18 via root overrides and lockfile', () => {
+      const assertPatchedDompurify = ver => {
+        expect(typeof ver).toBe('string');
+        expect(ver).not.toBe('3.4.17');
+        const [maj = 0, min = 0, patch = 0] = ver.split('.').map(Number);
+        expect(maj > 3 || (maj === 3 && (min > 4 || (min === 4 && patch >= 18)))).toBe(true);
+      };
+
       const rootDir = path.join(__dirname, '..', '..');
       const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
       expect(pkg.overrides.dompurify).toBe('^3.4.18');
-      const resolvedPkg = JSON.parse(
-        fs.readFileSync(path.join(rootDir, 'node_modules', 'dompurify', 'package.json'), 'utf8')
-      );
-      expect(resolvedPkg.version).not.toBe('3.4.17');
+
+      // In server-only CI jobs root node_modules is not installed; always verify root package-lock.json
+      const lock = JSON.parse(fs.readFileSync(path.join(rootDir, 'package-lock.json'), 'utf8'));
+      const lockedVersion = lock.packages?.['node_modules/dompurify']?.version;
+      assertPatchedDompurify(lockedVersion);
+
+      const nodeModulesPkgPath = path.join(rootDir, 'node_modules', 'dompurify', 'package.json');
+      if (fs.existsSync(nodeModulesPkgPath)) {
+        const resolvedPkg = JSON.parse(fs.readFileSync(nodeModulesPkgPath, 'utf8'));
+        assertPatchedDompurify(resolvedPkg.version);
+      }
     });
 
     it('pre-merge-checklist secret scanner ignores URL template placeholders and flags literal secrets', async () => {
