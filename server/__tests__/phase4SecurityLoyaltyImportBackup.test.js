@@ -123,8 +123,9 @@ describe('Phase 4 Audit Regressions: Electron, Loyalty, Import, Backup & Auth Up
       });
 
     expect(importRes.status).toBe(200);
-    expect(importRes.body.imported).toBe(1);
-    expect(importRes.body.skipped).toBe(3);
+    const { imported, skipped } = importRes.body;
+    expect(imported).toBe(1);
+    expect(skipped).toBe(3);
   });
 
   it('4. backupCrypto requires 8+ char passphrase for new encryption while decrypting 4-char legacy backups', async () => {

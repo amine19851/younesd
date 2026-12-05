@@ -113,10 +113,11 @@ describe('Wave 5 Remediation: Security Audit Logs & Log Rotation', () => {
         const testDb = new Db(dbPath, { readonly: true });
         try {
           const integrity = testDb.pragma('integrity_check', { simple: true });
-          if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') process.exit(11);
-          if (checkFk === '1') {
+          if (integrity !== 'ok' && integrity?.integrity_check !== 'ok') {
+            process.exitCode = 11;
+          } else if (checkFk === '1') {
             const fk = testDb.pragma('foreign_key_check');
-            if (Array.isArray(fk) && fk.length > 0) process.exit(12);
+            if (Array.isArray(fk) && fk.length > 0) process.exitCode = 12;
           }
         } finally {
           testDb.close();
